@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Enemy forms (row 342, docs/enemy-forms.md): the kill gate. A form is offered only for an enemy kind the player has
-// killed on this save. The game keeps that record itself, per save and solo, for its enemy book: a saved Int
+// killed enough times on this save (design-form-unlock-counts: its kind's number, coop_form_thresholds.inc). The game
+// keeps that record itself, per save and solo, for its enemy book: a saved Int
 // `DefeatedEnemyNum.<actor>` (GameDataList, 134 of them; `HaveDefeatedEnemy_<actor>` is the game's own "that Int > 0").
 // Each enemy names the counter it raises in its own EnemyCommonParam (DefeatedNumGameDataHash with
 // IsIncrementDefeatedNumOnDeath), and variants name their base kind's (Enemy_Stalchild_Big and the Stalchild both raise
 // DefeatedEnemyNum.Enemy_Stalchild): coop_enemy_defeat_counters.inc, written from the romfs by
-// tools/puppet_pack/defeat_counters.py. A kind is unlocked while its counter is above 0 in the loaded save, and another
-// save has its own. The only save change of ours is a credited kill (below): the game's own record 0 -> 1, never more.
+// tools/puppet_pack/defeat_counters.py. A kind is unlocked while its counter in the loaded save is at or above the
+// kind's number (NeededFor: Stalchild 50 .. Iron Knuckle 3, generated from how common the kind is in the game's
+// placement files by tools/puppet_pack/form_thresholds.py), and another save has its own. The only save change of ours
+// is a credited kill (below).
 //
 // Kill credit. The game raises the counter in its death procedure (main+0x2de8210 -> 0xf06de0 sets the pending bit
 // 0x800 -> 0x94ba80 adds 1 to the param's hash through main+0x1100a00), and no step there checks who killed the enemy.
 // So a kill made while in a form counts as the player's with no help (the form's hit takes the enemy's life, the
 // enemy's own death runs in our game). A kill that lands in another game (an enemy that game owns, killed by our hit)
-// runs the death there, not here: that game tells ours (forms-sync-342's KILL_CREDIT) and Credit() sets 1 here the
-// game's own way (the Int's queued set, coop::host::GameFlags::set_int), only while the counter is still 0: a kill our
-// game already counted (a copy's own death here) or a credit sent twice writes nothing.
+// runs the death there, not here: that game tells ours (forms-sync-342's KILL_CREDIT) and Credit() adds 1 here the
+// game's own way (the Int's queued set, coop::host::GameFlags::set_int: read n, write n + 1; design-form-unlock-counts
+// phase 2b). The count gate (coop_kill_gate.h, Hookshot) refuses a copy's own death here and the owner game's own
+// count of a kill credited away, so a credit is the only count of that death. Without the gate (Lichii) a credit
+// writes 1 only while the counter is 0, as before (CountGate).
 //
 // Threads: Frame runs on the module frame (present thread); Unlocked, UnlockedKinds, Generation and Credit may be
 // called from any thread.
@@ -26,8 +31,10 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace CoopEnemyFormsUnlock {
@@ -62,6 +69,39 @@ bool IsCounter(std::uint32_t hash);
 // Every row of coop_enemy_defeat_counters.inc, sorted by actor (tests).
 const std::vector<Counter>& Counters();
 
+// design-form-unlock-counts phase 1: how many kills of a counter unlock its form (coop_form_thresholds.inc, written by
+// tools/puppet_pack/form_thresholds.py from the game's placement files; appendix E.2's rule: endless maker 50,
+// supply >= 60: 30, 30-59: 20, 20-29: 12, 12-19: 8, 6-11: 5, 3-5: 4, 1-2: 3; a NoRespawn kind at most its supply).
+struct Threshold {
+    std::string_view counter;  // the counter's actor (DefeatedEnemyNum.<it>)
+    std::uint32_t hash;
+    std::int32_t supply;  // placed in one pass of one save (the larger age's view + the dungeons)
+    bool endless;         // a placed maker keeps making it (the Stalchild areas, the Guay spawners)
+    bool once;            // every placement is NoRespawn (met `supply` times on one save)
+    std::int32_t needed;
+};
+// Every row of coop_form_thresholds.inc, sorted by counter (tests).
+const std::vector<Threshold>& Thresholds();
+// A kind with no row (never for a form kind: the tests hold every one to a row).
+inline constexpr std::int32_t kNeededDefault = 3;
+// design-form-unlock-counts phase 2b (any thread): whether the count gate (coop_kill_gate.h) decides our game's own
+// kill counts: Hookshot sets it when its hookshot.exe wraps the game's add (patch 0070). False (the Lichii emulator,
+// an older hookshot.exe): a copy's death here counts by itself, so a credit writes 1 only while the counter is 0.
+void SetCountGate(bool on);
+bool CountGate();
+// design-form-unlock-counts phase 2b, the SHARED KILL: a boss or mini-boss the game keeps dead (its name starts
+// `Enemy_DungeonBoss_` or `Enemy_MiddleBoss_`, its counter's row is `once` and not `endless`): every player in the
+// owner game's scene gets the kill when a player's hit killed it. Everything else (Stalchild, the mini-bosses that come
+// back, Enemy_Guay_Boss): the last hitter only.
+bool SharedKill(std::string_view actor);
+// The kills that unlock `kind` (an actor: its counter's row); kNeededDefault when it has no counter or no row.
+std::int32_t NeededFor(std::string_view kind);
+// A kind's kills on the loaded save (the last value read) and the kills it needs.
+struct Progress {
+    std::int32_t kills = 0;
+    std::int32_t needed = kNeededDefault;
+};
+
 using ReadInt = std::function<std::optional<std::int32_t>(std::uint32_t hash)>;
 using WriteInt = std::function<bool(std::uint32_t hash, std::int32_t value)>;
 
@@ -70,19 +110,45 @@ class Book {
 public:
     // Reads the counter of each of `kinds` (the form kinds, in their order). A kind with no counter is never unlocked;
     // a read that fails (none) keeps that kind as it was. True when the unlocked set changed (Generation goes up).
-    // `all` (LICHII_COOP_FORMS_ALL): every one of `kinds` is unlocked, counter or not, and nothing is read.
+    // `all` (LICHII_COOP_FORMS_ALL): every one of `kinds` is unlocked, counter or not (the counters are still read, for
+    // the unlock notice below).
+    // design-form-unlock-banner: a kind is EARNED while its own counter passes the gate (at or above NeededFor: the
+    // design-form-unlock-counts gate), `all` or not. A kind
+    // is KNOWN after its first successful read since Clear / Rebase (that read is the baseline: nothing announced). A
+    // known kind that goes earned false -> true is NEW (TakeNew). With `all` ON instead: a known kind whose counter
+    // rises (n -> more, any n) is new once until Clear (the owner's playtest kit, where every common counter is already
+    // at or above its number); a rise above the gate with `all` OFF is nothing. A failed read changes nothing.
     bool Read(const std::vector<std::string_view>& kinds, const ReadInt& read, bool all = false);
     // No game (the title, a load): nothing unlocked. True when that changed the set.
     bool Clear();
+    // A load may have come (no player reading): forget which kinds are known, so the next read is a baseline and the
+    // forms a loaded save already has are never announced. The unlocked set stays as it is.
+    void Rebase();
     bool Unlocked(std::string_view kind) const;
     // The unlocked kinds in the order Read had them.
     std::vector<std::string> Kinds() const;
     std::uint64_t Generation() const { return generation_; }
+    // The kinds whose own counter passes the gate (any `all`).
+    std::size_t Earned() const;
+    // The kinds that became new since the last call, in the order they came (each once).
+    std::vector<std::string> TakeNew();
+    // True once after the first read that knew a kind since Clear / Rebase (a baseline was taken).
+    bool TakeBaseline() { return std::exchange(baseline_taken_, false); }
+    // design-form-unlock-counts: the kind's kills (its last read) and needed; none before its first read since Clear.
+    std::optional<Progress> ProgressOf(std::string_view kind) const;
+    // The listed kinds read at least once whose kills are below their number, in the order Read had them.
+    std::vector<std::pair<std::string, Progress>> OnTheWay() const;
 
 private:
     std::vector<std::string> order_;
     std::map<std::string, bool, std::less<>> unlocked_;
     std::uint64_t generation_ = 0;
+    std::map<std::string, bool, std::less<>> earned_;          // the counter passes the gate
+    std::map<std::string, std::int32_t, std::less<>> last_;    // the last value read (known kinds)
+    std::set<std::string, std::less<>> known_;                 // read once since Clear / Rebase
+    std::set<std::string, std::less<>> risen_;                 // `all` ON: announced by a rise (until Clear)
+    std::vector<std::string> new_;
+    bool baseline_taken_ = false;
 };
 
 // Kills another game landed for us, waiting to be added to our counters.
@@ -91,9 +157,18 @@ public:
     static constexpr std::size_t kMax = 64;
     // False (dropped): not a counter, or kMax already wait.
     bool Add(std::uint32_t hash);
-    // Each waiting counter still at 0 (or below) is set to 1; one above 0 is left as it is (already counted). A read
-    // or write that fails keeps it for the next call (the game's queue was full). Returns the hashes written.
-    std::vector<std::uint32_t> Apply(const ReadInt& read, const WriteInt& write);
+    // One counter written: its value before and after.
+    struct Added {
+        std::uint32_t hash = 0;
+        std::int32_t from = 0;
+        std::int32_t to = 0;
+        bool operator==(const Added&) const = default;
+    };
+    // `gate` (CountGate(): the count gate is wrapped in): each waiting credit adds 1 to its counter (read n, write
+    // n + 1; k credits of one counter: one write of n + k). No gate (the Lichii emulator): a counter still at 0 (or
+    // below) is set to 1, one above 0 is left as it is (a copy's own death here counted it). A read or write that
+    // fails keeps them for the next call (the game's queue was full). Returns the counters written.
+    std::vector<Added> Apply(const ReadInt& read, const WriteInt& write, bool gate);
     std::size_t Waiting() const { return waiting_.size(); }
     // The save left (title, load): its waiting credits are dropped, never written into the next save.
     void Clear() { waiting_.clear(); }
@@ -119,8 +194,20 @@ bool Unlocked(std::string_view kind);
 std::vector<std::string> UnlockedKinds();
 // Goes up each time the unlocked set changes (a kill of a new kind, another save loaded, back to the title).
 std::uint64_t Generation();
+// design-form-unlock-counts (any thread): Book::ProgressOf of the module's book (for the swap menu's "Wolfos  2/8").
+std::optional<Progress> ProgressOf(std::string_view kind);
 // For forms-sync-342 (any thread): another game landed a kill for us; `counter_hash` is CounterFor(the dead enemy's
 // actor)->hash in that game. False: not a counter (dropped) or too many waiting.
 bool Credit(std::uint32_t counter_hash);
+
+// design-form-unlock-banner (any thread): a frame with no player reading (a reload, a death, a load): Book::Rebase.
+void Loading();
+// The kinds earned during play since the last call (Book::TakeNew), for the unlock notice (coop_form_unlock_notice.h).
+std::vector<std::string> TakeNewlyEarned();
+// One log line after a baseline read whose counts differ from the last one said since the title: "form unlock notice:
+// baseline (N kinds on, E earned)" (E: kinds whose own counter passes the gate). With LICHII_COOP_FORMS_ALL the line
+// also lists each kind on the way: "; would unlock at: Enemy_Wolfos 2/8, ..." (design-form-unlock-counts: the
+// owner's playtest kit shows his counts). None most frames.
+std::optional<std::string> TakeBaselineLine();
 
 }  // namespace CoopEnemyFormsUnlock

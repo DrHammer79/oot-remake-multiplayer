@@ -88,19 +88,19 @@ TEST_CASE("pvp native: a copy that is lifted or holding a bomb is not re-made un
 }
 
 TEST_CASE("pvp native: only our Link's hits and our own shots, blasts or casts are sent") {
-    CHECK(StrikeSource(RecordFrom{true, std::nullopt, false, false}, 1) == proto::PvpSource::sword);
+    CHECK(StrikeSource(RecordFrom{true, std::nullopt, false, false, false}, 1) == proto::PvpSource::sword);
     const proto::ObjectId ours{proto::ObjectKind::made, 1, 5};
     const proto::ObjectId theirs{proto::ObjectKind::made, 3, 5};
     const proto::ObjectId placed{proto::ObjectKind::placed, 0, 5};
-    CHECK(StrikeSource(RecordFrom{false, ours, false, false}, 1) == proto::PvpSource::shot);
-    CHECK(StrikeSource(RecordFrom{false, ours, true, false}, 1) == proto::PvpSource::blast);
-    CHECK_FALSE(StrikeSource(RecordFrom{false, theirs, false, false}, 1));
-    CHECK_FALSE(StrikeSource(RecordFrom{false, placed, false, false}, 1));
+    CHECK(StrikeSource(RecordFrom{false, ours, false, false, false}, 1) == proto::PvpSource::shot);
+    CHECK(StrikeSource(RecordFrom{false, ours, true, false, false}, 1) == proto::PvpSource::blast);
+    CHECK_FALSE(StrikeSource(RecordFrom{false, theirs, false, false, false}, 1));
+    CHECK_FALSE(StrikeSource(RecordFrom{false, placed, false, false, false}, 1));
     CHECK_FALSE(StrikeSource(RecordFrom{}, 1));  // an enemy's hit on a copy
-    CHECK_FALSE(StrikeSource(RecordFrom{false, ours, false, false}, 0));
+    CHECK_FALSE(StrikeSource(RecordFrom{false, ours, false, false, false}, 0));
     // Gap 8: Din's Fire, our cast's own actor (no made object): `other`.
-    CHECK(StrikeSource(RecordFrom{false, std::nullopt, false, true}, 1) == proto::PvpSource::other);
-    CHECK_FALSE(StrikeSource(RecordFrom{false, std::nullopt, false, true}, 0));
+    CHECK(StrikeSource(RecordFrom{false, std::nullopt, false, true, false}, 1) == proto::PvpSource::other);
+    CHECK_FALSE(StrikeSource(RecordFrom{false, std::nullopt, false, true, false}, 0));
 }
 
 TEST_CASE("pvp native: gap 8: our arrow's hit on a copy becomes a strike that names its made object") {
@@ -758,7 +758,7 @@ TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {
     CHECK_FALSE(Guarding(false, false, ahead, self, Vec3{0, 0, 2}));
 }
 
-// Gap 5 (reports/hot-pvp-study.md, reports/pvp-guard.md): blocking failed while strafing. The game's guard is
+// Gap 5 (reports/pvp-study.md, reports/pvp-guard.md): blocking failed while strafing. The game's guard is
 // EquipmentUser +0x13a0 bit 5, set from ANY AS slot (main+0x20f430..0x20f5e8), and its angle is
 // GuardableAngleMaxDeg 120 from the facing, cut to BackwardAtkAngleMinDegForToggle 90 while Z-targeting.
 TEST_CASE("pvp native: guarding is the game's guard bit at the game's angle (gap 5)") {
@@ -936,7 +936,7 @@ TEST_CASE("pvp native: gap 11: a zero-life kind (a nut's, the boomerang's stun) 
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::taken);
     CHECK(d->take == 0);
-    CHECK(d->replay);  // the impact plays, nothing falls (Heroes of Time's floor too)
+    CHECK(d->replay);  // the impact plays, nothing falls
 }
 
 TEST_CASE("pvp native: gap 7: a _Pvp copy's Life step takes the hit, never the death, and heals back") {
@@ -1603,4 +1603,438 @@ TEST_CASE("pvp native (pvp-knockdown): a strike's kind carries the record's stre
     const auto s = MakeStrike(hit, 1, 1, 5'000'000, Vec3{0, 0, 0});
     REQUIRE(s);
     CHECK(s->kind == kind);
+}
+
+// design-form-attack A3m step 2: our enemy form's hit on a copy is no strike (coop_objects.cpp shows it only; the
+// victim's game shows the form as its Foe copy, whose swing is the enemy's own hit): a record of nothing of ours
+// (no Link, made object or cast) makes no strike source.
+TEST_CASE("pvp native: form attack A3m: no form strike: a record that is not our Link's is no sword strike") {
+    CHECK_FALSE(StrikeSource(RecordFrom{false, std::nullopt, false, false, false}, 1));
+    CHECK(StrikeSource(RecordFrom{true, std::nullopt, false, false, false}, 1) == proto::PvpSource::sword);
+}
+
+// A3m: the formed attacker's kind reach is gone with the form strike: a sword strike reaches as its weapon's Range.
+TEST_CASE("pvp native: form attack A3m: a sword strike's reach is the weapon's") {
+    Scene sc;
+    sc.attacker.Clear();
+    for (std::uint64_t t = kNow - 900'000; t <= kNow; t += 50'000) sc.attacker.Push(t, Vec3{3, 0, 0});
+    auto s = Strike();
+    s.source = proto::PvpSource::sword;
+    s.from = {3, 0, 0};  // 2.9 m from the hit place: past a sword's reach
+    CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
+    CHECK(StrikeReach(sc.view, s.source) == doctest::Approx(SwordReach(std::nullopt)));
+    sc.view.weapon_range = 4.0f;
+    CHECK(StrikeReach(sc.view, s.source) == doctest::Approx(4.0f + kJitterM));
+    CHECK_FALSE(Refusal(s, sc.view, kNow));
+    CHECK(StrikeReach(sc.view, proto::PvpSource::other) == doctest::Approx(SwordReach(std::nullopt)));
+}
+
+// design-form-damage D1 step 2: a strike on a victim whose own enemy form is on goes to the FORM's Life (HurtOurForm)
+// with path B's amount; never the game's hit on our Link (HurtOurLinkNative), whose sensors carry the no-hit bit under
+// a form, and never Link's hearts. Form off: as before.
+TEST_CASE("pvp native: form damage D1: our form on -> the strike goes to the form's life, never Link's") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto d = DecidePathB(Strike(1), true, sc.view, PathBInput{12}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    REQUIRE(d->take == 2);  // the Master Sword's slash from our tables
+    CHECK(ApplyPathB(*d, true) == PathBApply::form_life);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);  // PVP_RESULT: taken with that amount
+    CHECK(d->result.amount == 2);
+    CHECK(ApplyPathB(*d, false) == PathBApply::link_native);  // form off: the game's own hit, as today
+    // Guarded (take 0): the form takes nothing and nothing is replayed on our hidden Link.
+    d = DecidePathB(Strike(2), true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    REQUIRE(d->replay);
+    CHECK(ApplyPathB(*d, true) == PathBApply::none);
+    CHECK(ApplyPathB(*d, false) == PathBApply::link_native);
+    // A strike that settles (no replay): nothing either way.
+    PathBDecision settled;
+    CHECK(ApplyPathB(settled, true) == PathBApply::none);
+    CHECK(ApplyPathB(settled, false) == PathBApply::none);
+}
+
+TEST_CASE("pvp native: form damage D1: a strike on our form is judged against the form's life, held to its max") {
+    // The life a strike is judged against: the form's while our form is on and read; else our Link's.
+    CHECK(StrikeLife(48, true, 2) == std::optional<std::int32_t>(2));
+    CHECK(StrikeLife(48, false, 2) == std::optional<std::int32_t>(48));
+    CHECK(StrikeLife(48, true, std::nullopt) == std::optional<std::int32_t>(48));  // the form's life not read yet
+    CHECK_FALSE(StrikeLife(std::nullopt, false, 2));
+    // The amount given to the form: the strike's own, held to 0..MaxLife.
+    CHECK(FormTake(2, 18) == 2);
+    CHECK(FormTake(40, 18) == 18);
+    CHECK(FormTake(-3, 18) == 0);
+    CHECK(FormTake(4, 0) == 0);  // max not known: nothing
+    // A Stalchild form (life 2 of 2): the Master Sword's 2 takes all of it; the result's life is the form's (0).
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    sc.view.local.life = StrikeLife(48, true, 2);
+    auto d = DecidePathB(Strike(1), true, sc.view, PathBInput{12}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    CHECK(d->result.life == 0);
+    CHECK(ApplyPathB(*d, true) == PathBApply::form_life);
+    // A Stalfos form (18): 2 off, 16 left; Link's 48 is no part of it.
+    sc.view.local.life = StrikeLife(48, true, 18);
+    d = DecidePathB(Strike(2), true, sc.view, PathBInput{12}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    CHECK(d->result.life == 16);
+    // A dead form (life 0, its death playing): no more is taken.
+    sc.view.local.life = StrikeLife(48, true, 0);
+    d = DecidePathB(Strike(3), true, sc.view, PathBInput{12}, t, seq, mercy, kNow);
+    if (d) CHECK(d->take == 0);
+}
+
+// design-pvp-nut-stun phase 1. The owner's owner-0140b play (P2 threw, P1 was hit): P 26357 is the nut flash's record
+// ("+0x228 0: .. 00000009 40000001 .."); P 11505, 11643, 11930, 12426, 25628 are that play's other records of ours
+// (sword, bow, boomerang, slingshot, spin), with the game's count.
+TEST_CASE("pvp nut stun P1: only the nut flash's record (its two words, counted 0) is a nut's flash") {
+    CHECK(IsNutFlash(0x00000009, 0x40000001, 0));        // P 26357 (and the 5 other nut hits)
+    CHECK_FALSE(IsNutFlash(0x00000009, 0x40000001, 1));  // counted: not the nut's (its BaseAttackPower is 0)
+    struct Logged {
+        std::uint32_t k0, k1;
+        std::int32_t amount;
+    };
+    for (const Logged l : {Logged{0x00000000, 0x00000000, 1}, Logged{0x00000001, 0x00000100, 1},
+                           Logged{0x00840001, 0x40000000, 2}, Logged{0x80060010, 0x40000111, 2},
+                           Logged{0x00060000, 0x40000100, 2}, Logged{0x00060001, 0x40040000, 1},
+                           Logged{0x00000001, 0x40000101, 6}}) {
+        CHECK_FALSE(IsNutFlash(l.k0, l.k1, l.amount));
+        CHECK_FALSE(IsNutFlash(l.k0, l.k1, 0));  // also at 0 (a slash in the copy's invincible frames)
+    }
+}
+
+TEST_CASE("pvp nut stun P1: our nut's flash is a shot naming our nut, amount 0, and no nut known is no strike at all") {
+    const proto::ObjectId nut{proto::ObjectKind::made, 1, 41};
+    const proto::ObjectId theirs{proto::ObjectKind::made, 3, 41};
+    CHECK(StrikeSource(RecordFrom{true, nut, false, false, true}, 1) == proto::PvpSource::shot);
+    // Never the sword strike it was (fact 9: a quarter heart): without our nut, nothing is sent.
+    CHECK_FALSE(StrikeSource(RecordFrom{true, std::nullopt, false, false, true}, 1));
+    CHECK_FALSE(StrikeSource(RecordFrom{true, theirs, false, false, true}, 1));
+    CHECK_FALSE(StrikeSource(RecordFrom{true, nut, false, false, true}, 0));
+    CHECK_FALSE(StrikeSource(RecordFrom{false, nut, false, false, true}, 1));  // not our Link's record
+    CopyHit hit;
+    hit.victim = 2;
+    hit.from.our_link = true;
+    hit.from.stun = true;
+    hit.from.made = nut;
+    hit.kind[0] = kNutFlashKind0;
+    hit.kind[1] = kNutFlashKind1;
+    hit.amount = 0;
+    hit.at = {0, 1.0f, 0};
+    hit.attacker_at = {3.5f, 0, 0};  // inside the flash's 4 m sphere, past a shot's 1.5 m rewind reach
+    const auto s = MakeStrike(hit, 1, 13, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(s);
+    CHECK(s->source == proto::PvpSource::shot);
+    CHECK(s->object == nut);
+    CHECK(s->amount == 0);
+    CHECK(s->kind[0] == kNutFlashKind0);
+    CHECK(s->kind[1] == kNutFlashKind1);
+    // The codec's rule (strike_object_ok): a shot names our own made object, so the strike goes on the wire.
+    std::vector<std::uint8_t> bytes;
+    CHECK(proto::encode(proto::Message{*s}, bytes) == proto::Error::none);
+    // A shot with no object is what the codec refuses (the DESIGN QUESTION of 2026-12-04 01:53).
+    auto bare = *s;
+    bare.object = proto::ObjectId{};
+    CHECK(proto::encode(proto::Message{bare}, bytes) != proto::Error::none);
+    // Every other record of ours is unchanged: our Link's slash stays a sword strike with the game's count.
+    CopyHit slash = hit;
+    slash.from.stun = false;
+    slash.from.made.reset();
+    slash.kind[0] = 0x00060001;
+    slash.kind[1] = 0x40040000;
+    slash.amount = 1;
+    const auto sw = MakeStrike(slash, 1, 14, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(sw);
+    CHECK(sw->source == proto::PvpSource::sword);
+    CHECK(sw->amount == 1);
+    CHECK(sw->object == proto::ObjectId{});
+}
+
+namespace {
+proto::PvpStrike NutStrike(std::uint32_t seq) {
+    auto s = Strike(seq);
+    s.source = proto::PvpSource::shot;
+    s.object = proto::ObjectId{proto::ObjectKind::made, 1, 41};
+    s.kind = {};
+    s.kind[0] = kNutFlashKind0;
+    s.kind[1] = kNutFlashKind1;
+    s.amount = 0;
+    s.from = {3.5f, 0, 0};  // 3.5 m away: inside the nut's 4 m sphere
+    return s;
+}
+}  // namespace
+
+TEST_CASE("pvp nut stun P1: the victim takes a nut's strike as a stun: no life, no replay of the record, PVP_RESULT 0") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    const auto s = NutStrike(1);
+    CHECK(IsStunStrike(s, 0));
+    CHECK_FALSE(IsStunStrike(s, 1));
+    auto d = DecidePathB(s, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK(d->stun);
+    CHECK(d->take == 0);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);  // review n1: 3.5 m away, taken on the attacker's word
+    CHECK(d->result.amount == 0);
+    CHECK(d->result.life == 48);
+    CHECK(ApplyPathB(*d, false) == PathBApply::stun);  // never link_native (the record's no-life hit)
+    CHECK(ApplyPathB(*d, true) == PathBApply::stun);   // our form on: phase 2 decides
+    CHECK_FALSE(mercy.Refuses(kNow + 1));               // the sword mercy is untouched
+    // One runs or just ended (the stun mercy, CoopPvpStunGame::Refuses): invincible, nothing applied.
+    d = DecidePathB(NutStrike(2), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                    StunGate{true, false, 0});
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->result.outcome == proto::PvpOutcome::invincible);
+    CHECK(ApplyPathB(*d, false) == PathBApply::none);
+    // Gate S1: our Link carried by another player: kept off, no stun (the carry holds him already).
+    d = DecidePathB(NutStrike(9), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                    StunGate{false, true, 0});
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->result.outcome == proto::PvpOutcome::kept_off);
+    CHECK(ApplyPathB(*d, false) == PathBApply::none);
+    // A carried player's slash is unchanged (S1 is the stun's rule only).
+    d = DecidePathB(Strike(10), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                    StunGate{false, true, 0});
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    // Guarded stays guarded (no stun), as for any strike.
+    d = DecidePathB(NutStrike(13), true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->result.outcome == proto::PvpOutcome::guarded);
+    // Kept off (downed) and PvP off: no stun.
+    Scene down;
+    down.view.downed = true;
+    d = DecidePathB(NutStrike(14), true, down.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::kept_off);
+    CHECK_FALSE(d->stun);
+    CHECK_FALSE(DecidePathB(NutStrike(15), false, sc.view, PathBInput{11}, t, seq, mercy, kNow));
+    // An older thrower's nut (source sword, counted 0) still takes the weapon's count as before: no stun.
+    auto old = NutStrike(16);
+    old.source = proto::PvpSource::sword;
+    old.object = {};
+    d = DecidePathB(old, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take > 0);
+    // A sword strike counted 0 still takes the weapon's count (sweep-fix-b1), unchanged.
+    auto zero = Strike(17);
+    zero.kind[1] = 9;
+    zero.amount = 0;
+    d = DecidePathB(zero, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 5'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take > 0);
+    // Another shot counted 0 that is not the nut's flash (another kind) is not a stun: taken 0 as before.
+    auto other = NutStrike(18);
+    other.kind[0] = 0x00000001;
+    other.kind[1] = 0x00000100;
+    d = DecidePathB(other, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 6'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take == 0);
+    CHECK(ApplyPathB(*d, false) == PathBApply::link_native);
+}
+
+TEST_CASE("pvp nut stun phase 3: a result about another player starts or ends the stun look on our copy of them") {
+    proto::PvpResult r;
+    r.player_number = 2;  // the victim
+    r.attacker = 1;
+    r.outcome = proto::PvpOutcome::taken;
+    r.amount = 0;
+    r.kind[0] = kNutFlashKind0;
+    r.kind[1] = kNutFlashKind1;
+    CHECK(CopyStunOf(r, 1) == CopyStunLook::start);  // the thrower's game
+    CHECK(CopyStunOf(r, 3) == CopyStunLook::start);  // a third game
+    CHECK(CopyStunOf(r, 2) == CopyStunLook::none);   // the victim: its own round
+    CHECK(CopyStunOf(r, 0) == CopyStunLook::none);
+    proto::PvpResult refused = r;
+    refused.outcome = proto::PvpOutcome::invincible;  // the stun mercy (or one runs)
+    CHECK(CopyStunOf(refused, 3) == CopyStunLook::none);
+    proto::PvpResult guarded = r;
+    guarded.outcome = proto::PvpOutcome::guarded;
+    CHECK(CopyStunOf(guarded, 3) == CopyStunLook::none);
+    proto::PvpResult other0 = r;  // another kind taking 0 (a seed in invincible frames): no look
+    other0.kind[0] = 0x00840001;  // a sword record (P 11930)
+    other0.kind[1] = 0x40000000;
+    CHECK(CopyStunOf(other0, 3) == CopyStunLook::none);
+    proto::PvpResult hit = other0;  // a damaging hit landed: their game ends the stun on its flinch
+    hit.amount = 1;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::end);
+    CHECK(CopyStunOf(hit, 1) == CopyStunLook::end);
+    hit.outcome = proto::PvpOutcome::guard_broken;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::end);
+    hit.outcome = proto::PvpOutcome::guarded;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::none);
+}
+
+// --- design-pvp-nut-stun phase 4: the boomerang and the hookshot ---
+
+TEST_CASE("pvp nut stun phase 4: the stun table by kind words, and the thrower's hook rule (A)/(B)") {
+    CHECK(StunKindOf(0x00000009, 0x40000001) == StunKind::nut);
+    CHECK(StunKindOf(0x00000001, 0x00000100) == StunKind::boomerang);  // P 11643
+    // every other logged record (review-0140-f section 3): none
+    CHECK(StunKindOf(0, 0) == StunKind::none);
+    CHECK(StunKindOf(0x00840001, 0x40000000) == StunKind::none);
+    CHECK(StunKindOf(0x80060010, 0x40000111) == StunKind::none);
+    CHECK(StunKindOf(0x00060000, 0x40000100) == StunKind::none);
+    CHECK(StunKindOf(0x00000001, 0x40000101) == StunKind::none);
+    CHECK(StunKindOf(0x00060001, 0x40040000) == StunKind::none);
+    // (A) the attacker is our hook
+    HookHit a;
+    a.attacker_our_hook = true;
+    a.hook_made = true;
+    CHECK(HookRuleOf(a) == HookRule::stun);
+    a.counted = 1;
+    CHECK(HookRuleOf(a) == HookRule::today);
+    a.counted = 0;
+    a.hook_made = false;
+    CHECK(HookRuleOf(a) == HookRule::today);
+    // (B) our Link counted 0, not the nut's words, our hook out (noted within kHookOutUs)
+    HookHit b;
+    b.our_link = true;
+    b.hook_out = true;
+    b.hook_made = true;
+    CHECK(HookRuleOf(b) == HookRule::stun);
+    HookHit b1 = b;
+    b1.counted = 1;  // a count above 0: as today
+    CHECK(HookRuleOf(b1) == HookRule::today);
+    HookHit bn = b;
+    bn.nut_kind = true;  // the nut's row, not the hook's
+    CHECK(HookRuleOf(bn) == HookRule::today);
+    HookHit bnm = b;
+    bnm.hook_made = false;
+    CHECK(HookRuleOf(bnm) == HookRule::today);
+    HookHit none = b;
+    none.hook_out = false;  // no hook out (noted 300 ms ago: NewestOf's kHookOutUs window says no)
+    CHECK(HookRuleOf(none) == HookRule::not_hook);
+    CHECK(HookRuleOf(HookHit{}) == HookRule::not_hook);
+    CHECK(kHookOutUs == 100'000);
+    // (B) is then sent as the nut's is: a shot naming the hook
+    RecordFrom from;
+    from.our_link = true;
+    from.stun = true;
+    from.made = proto::ObjectId{proto::ObjectKind::made, 1, 77};
+    CHECK(StrikeSource(from, 1) == proto::PvpSource::shot);
+}
+
+TEST_CASE("pvp nut stun phase 4: the victim stuns on a hook's shot / 0 only when its object is the thrower's hook") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto hook = NutStrike(1);
+    hook.kind[0] = 0x00000005;  // (no hook words are known: any)
+    hook.kind[1] = 0x40000002;
+    const auto hook_cause = static_cast<std::uint8_t>(proto::DamageCause::hookshot);
+    CHECK(IsStunStrike(hook, 0, hook_cause));
+    CHECK_FALSE(IsStunStrike(hook, 0));  // object not known: a no-life hit, as before
+    CHECK_FALSE(IsStunStrike(hook, 0, static_cast<std::uint8_t>(proto::DamageCause::arrow)));
+    CHECK_FALSE(IsStunStrike(hook, 1, hook_cause));
+    auto d = DecidePathB(hook, true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                         StunGate{false, false, hook_cause});
+    REQUIRE(d);
+    CHECK(d->stun);
+    CHECK(d->take == 0);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(ApplyPathB(*d, false) == PathBApply::stun);
+    d = DecidePathB(NutStrike(2), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                    StunGate{false, false, 0});
+    REQUIRE(d);
+    CHECK(d->stun);  // the nut needs no object cause (its words)
+    auto unknown = hook;
+    unknown.seq = 3;
+    d = DecidePathB(unknown, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 6'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take == 0);
+}
+
+TEST_CASE("pvp nut stun phase 4: a boomerang keeps its damage and also stuns, the mercy refuses only the stun (s1)") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto boom = Strike(1);
+    boom.kind[0] = kBoomerangKind0;
+    boom.kind[1] = kBoomerangKind1;
+    boom.amount = 1;
+    auto d = DecidePathB(boom, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take == 1);  // unchanged: a sword-filed strike, the game's count
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(ApplyPathB(*d, false) == PathBApply::link_native);
+    CHECK(StunAfterHit(boom, *d, false));
+    CHECK_FALSE(StunAfterHit(boom, *d, true));  // carried (S1): damage only
+    // in the stun mercy (one runs or just ended): the damage stays taken, never invincible
+    boom.seq = 2;
+    d = DecidePathB(boom, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 5'000'000, nullptr, std::nullopt, nullptr,
+                    StunGate{true, false, 0});
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 1);
+    // guarded: no stun
+    boom.seq = 3;
+    d = DecidePathB(boom, true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow + 10'000'000);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::guarded);
+    CHECK_FALSE(StunAfterHit(boom, *d, false));
+    // a slash is no boomerang
+    d = DecidePathB(Strike(4), true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 15'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(StunAfterHit(Strike(4), *d, false));
+    // others' screens: the boomerang's taken result starts the look on the copy
+    proto::PvpResult r;
+    r.player_number = 2;
+    r.attacker = 1;
+    r.outcome = proto::PvpOutcome::taken;
+    r.amount = 1;
+    r.kind[0] = kBoomerangKind0;
+    r.kind[1] = kBoomerangKind1;
+    CHECK(CopyStunOf(r, 3) == CopyStunLook::start_on_pose);
+    CHECK(CopyStunOf(r, 1) == CopyStunLook::start_on_pose);
+}
+
+TEST_CASE("pvp nut stun F2: the thrower starts the look on its copy for its own hook stun taken with 0") {
+    HookStunsSent sent;
+    sent.Sent(2, 7);
+    sent.Sent(3, 8);
+    proto::PvpResult r;
+    r.player_number = 2;
+    r.attacker = 1;
+    r.seq = 7;
+    r.outcome = proto::PvpOutcome::taken;
+    r.amount = 0;
+    CHECK_FALSE(sent.Taken(r, 3));  // not ours
+    CHECK(sent.Taken(r, 1));
+    CHECK_FALSE(sent.Taken(r, 1));  // once
+    proto::PvpResult refused = r;
+    refused.player_number = 3;
+    refused.seq = 8;
+    refused.outcome = proto::PvpOutcome::invincible;  // the victim's stun mercy: no look
+    CHECK_FALSE(sent.Taken(refused, 1));
+    proto::PvpResult other = r;
+    other.seq = 9;  // a strike that was no hook stun
+    CHECK_FALSE(sent.Taken(other, 1));
+    for (std::uint32_t q = 0; q < 40; ++q) {
+        sent.Sent(4, 100 + q);  // only the newest kKept are kept
+    }
+    proto::PvpResult old = r;
+    old.player_number = 4;
+    old.seq = 100;
+    CHECK_FALSE(sent.Taken(old, 1));
+    old.seq = 139;
+    CHECK(sent.Taken(old, 1));
 }

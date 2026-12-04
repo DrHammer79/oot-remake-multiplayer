@@ -1,11 +1,10 @@
 # Enemy forms: play as the enemies you beat
 
-Status: OUT of 0.13.0 (forms-off-0131, owner 2026-12-01 on rc cf2afc107: "Swapping to playable enemies is really
-broken and shouldn't be included. Seems like it has a mind of its own and goes after other players. You don't have
-full control and the menu is bad."). The code stays for a redo (full control, no AI, a proper menu) behind one switch,
-`CoopEnemyForms::kBuilt` in `lichii/hook/coop_enemy_forms.h`, which is `false`: no D-pad Down hold or strip, no kill
-gate, nothing sent, a peer's `PLAYER_FORM`/`FORM_MOVES`/`KILL_CREDIT` dropped, and the kit's pack is made without
-`--enemy-forms`. `LICHII_COOP_ENEMY_FORMS` and `LICHII_COOP_FORMS_ALL` below do nothing until the redo sets it to `true`.
+Status: ON again for 0.13.2 (owner 2026-12-03: "throw in everything you have built for 0.14.0 including playable
+enemies"). Out of 0.13.0 and 0.13.1 (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
+icons) is in: the CMake option `COOP_ENEMY_FORMS_BUILT` (lichii/hook/core.cmake, hookshot/CMakeLists.txt) now defaults
+to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. `LICHII_COOP_ENEMY_FORMS=0`
+turns forms off.
 
 ## The goal
 
@@ -14,8 +13,9 @@ and back into Link. The choice is a strip like the game's R item choice, opened 
 picture of each enemy. In co-op the others see the real enemy, moving and attacking exactly as on the owner's game.
 
 Owner's decisions (2026-11-29): normal enemies first, then mini-bosses, bosses last; while in a form you have Link's
-hearts; doors, ladders and crawlspaces turn you back into Link; hold D-pad Down (if the game leaves it free; the
-keyboard gets a matching key).
+hearts; doors, ladders and crawlspaces turn you back into Link. The forms button is the left stick held in (owner
+12-04; it was D-pad Down, which the Randomizer now uses to switch boots: design-ootrr-buttons); on the keyboard it is
+the left stick press key (Longshot's default: Ctrl).
 
 ## What the game gives us (read from the romfs and our merged code)
 
@@ -73,14 +73,20 @@ keyboard gets a matching key).
   commands in another order: the Stalchild's starts BasicAttack, Appear, Disappear; that order is not the verb.)
 - **What A would do** (the player work's do action, `kWorkDoAction`) is the attention ActionType enum, whose names
   follow in the same main: Talk 1, OpenDoor 4, OpenShutter 5, Crawl 14 (issue 337's proven value), OpenForEvent 20,
-  TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, any of these sends the player back to Link.
-- **D-pad Down** is the hold (0.5 s) that turns into the form and back. The game's HUD has a bottom slot in its d-pad
-  guide (`Pa_GuideCross_00`, `N_Down_00`), so the button is the game's too. Without the swap strip (P1, no native
-  banner) every press reaches the game at once and only the rest of a hold that turned into the form is kept from it.
-  With the strip (a form unlocked, plain Link) a press is held back while it may still open the strip (under
-  `Strip::kOpenMs`, with the rest of the D-pad); let go before that, it is a tap and the game gets the whole press from
-  the let go, as long as it was held and at least `Strip::kTapMs` (give-revive-0130: it was a fixed 100 ms, which cut a
-  longer press short), after reads without it, so the game sees a new press. A hold of `kOpenMs` is the strip's.
+  TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, A pressed at any of these sends the player back to Link (the prompt alone does not: design-forms-control-452 P2).
+- **Hold the left stick in** (0.5 s) to open the forms menu (design-ootrr-buttons, owner 12-04: "holding the left
+  stick down"). The D-pad stays the game's and the Randomizer's (D-pad Up held: next mask or Lens; D-pad Down held:
+  other boots): no D-pad button is ours unless the forms menu is open. The game itself reads the left stick press only
+  in events (hold it to hide the text box); there it is the game's as it comes. Armed (free play, a form to take or one
+  on), the press is kept from the game from its first read until let go. A tap does nothing. Holding the right stick in
+  too (the Randomizer's Spawn enemies chord) never opens the menu. On the keyboard: the key bound to the left stick
+  press (Longshot's default Ctrl; with Longshot's Sprint row on, the pad's stick press is Sprint and only that key
+  opens it). Without the swap strip (P1, no native banner) the same hold turns into the form and back.
+  The strip shows while the stick stays held in, as the game's own R item choice (row 467, owner 12-04: "like how it
+  works with equipment swap"): the right stick (the free thumb), the left stick or D-pad Left/Right move the cursor
+  (held: repeats after 400 ms, then every 150 ms); letting go takes the slot under the cursor (no move = no change as
+  plain Link). In a form the menu opens on Link: hold, then let go or A = back to Link. A also takes, B closes. While it
+  is open A, B, the D-pad and both sticks reach neither Link, the form nor the camera.
 - The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
   in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
   turns them off); a pack without the form actor keeps plain Link.
@@ -91,9 +97,9 @@ On by default: the kit's pack is made with `--enemy-forms` (kit-paths.ps1 `Get-K
 the emulator's puppet-pack.ps1); `LICHII_COOP_ENEMY_FORMS=0` turns the forms off in the module. Solo and in a session
 alike (nothing needs Host or Join).
 
-- **D-pad Down** (the pad hook, after down but not out): held 0.5 s turns into the Stalchild and back. Every press is
-  the game's at once, also the first 0.5 s of a hold; once the hold has turned the player, the rest of it is not handed
-  on (so Link, back, never gets a held D-pad Down). A menu, an event, adult Link: D-pad Down only the game's.
+- **The left stick held in** (the pad hook, after down but not out; without the strip): held 0.5 s turns into the
+  chosen kind and back. An armed press is kept from the game until let go. A menu, an event, adult Link: the press is
+  only the game's. The D-pad is never ours here.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_Stalchild`, at Link's place; the director deletes it when the player is back to Link.
 - **Its moves**: its fight brain verb (`Enemy_Stalchild_LandBattle`) is set (again each second until a node is known)
@@ -115,7 +121,7 @@ alike (nothing needs Host or Join).
   buttons and the camera stick), and put on the form's place each frame by the physics-aware setter, so the camera,
   loading zones and his do action follow the form.
 - **Back to Link** (Link shown again where the form was): the hold again, a loading zone, an event, Link's death, a
-  door/ladder/crawlspace/talk under Link, the form gone, and every missing part: no form actor in the pack, the
+  A at a door/ladder/crawlspace/talk prompt under Link, the form gone, and every missing part: no form actor in the pack, the
   create not done in 4 s, no node from its AI within 3 s more. Each is one `coop: enemy form:` log line.
 - **Link's hearts** (owner): the form's own Life takes the game's hits (its reactions play); each frame what it lost is
   taken off Link (in a session as the game's own hit on Link, `HurtOurLink`, so down but not out and PvP see it; solo
@@ -153,13 +159,23 @@ crashed every form, rc17f/rc17j). The pack makes a kind only when the player's o
 - its LandBattle container has an AI with an `ExecuteBSAInvokeActionVerbWithArgs` node.
 
 A kind that fails is left out of the pack, so the hook never makes it. Row 0 (the Stalchild) is the kind made until a
-kind is chosen (`CoopEnemyFormsGame::ChooseKind`, for the swap strip). A chosen kind for both ages arms D-pad Down
-for adult Link too. The museum's framing radius per kind is kept in the table for the camera, but not used yet (no
-camera distance setter is cited). Leave rules are the same for every kind.
+kind is chosen (`CoopEnemyFormsGame::ChooseKind`, for the swap strip). A chosen kind for both ages arms the forms button
+for adult Link too. The museum's framing radius per kind (`camera_radius_m`) sizes the form camera (row 458,
+`lichii/hook/coop_form_camera.h`): in the gameplay view hook (`hos_coop_view`, patch 0019) the game's own eye and target
+are stretched, target raised by h and eye pushed back by k along the game's own line (k = radius / 2 m, 1 to 2.6;
+h = 0.35 per metre over 2 m, up to 1.2 m), gliding over 0.4 s on swap in and out. Link-sized kinds (2 m and under) and
+Link keep the game's camera exactly; near a wall (the game's own eye under 3.5 m from the target) less is added, none
+at 1.5 m; an event or cutscene gives the game's camera back at once. Each form logs one `form camera:` line (its
+factors and the game's own distance). Leave rules are the same for every kind.
 
 ## The kill gate (P2, `lichii/hook/coop_enemy_forms_unlock.h`)
 
-- A form is offered only for a kind killed on this save. The record is the game's own, for its enemy book: the saved
+- A form is offered only for a kind killed enough times on this save: its own number (design-form-unlock-counts,
+  `lichii/hook/coop_form_thresholds.inc`, written from the romfs by `tools/puppet_pack/form_thresholds.py`): how
+  common the kind is in the game's placement files sets it, from Stalchild 50 (made all night in Hyrule Field) and
+  Blue Tektite 30 down to Iron Knuckle and Big Octo 3 (rule: endless maker 50 | supply >= 60: 30 | 30-59: 20 |
+  20-29: 12 | 12-19: 8 | 6-11: 5 | 3-5: 4 | 1-2: 3; a kind whose every placement is the game's `NoRespawn` needs at
+  most its supply). The record is the game's own, for its enemy book: the saved
   Int `DefeatedEnemyNum.<actor>` (GameDataList: 134 of them; the BoolExp `HaveDefeatedEnemy_<actor>` is "that Int
   > 0"). Another save has its own kills, a new save has none, solo too.
 - Which counter an enemy raises is in its own EnemyCommonParam (`DefeatedNumGameDataHash`, with
@@ -171,9 +187,11 @@ camera distance setter is cited). Leave rules are the same for every kind.
   0x800 when the death's param bool +0x99 is 1; 0x94ba80 then reads the param's +0x157 (IsIncrementDefeatedNumOnDeath)
   and +0xf0 (the hash) and adds 1 through main+0x1100a00. No step checks who killed the enemy, so a kill made while
   in a form counts as the player's with no help of ours.
-- Until a kind's counter is above 0: holding D-pad Down does nothing of ours (DownArmed false: the button is the
-  game's as with forms off) and a start is refused (`not now: no enemy of this kind killed on this save yet`).
-  Counters are read every 500 ms; the log says `unlocked kinds (killed on this save): ...` on each change.
+- Until a kind's counter reaches its number: holding the left stick in does nothing of ours (StickArmed false: the button is the
+  game's as with forms off) and a start is refused (`not now: not enough kills of this kind on this save yet`).
+  Counters are read every 500 ms; the log says `unlocked kinds (kills/needed on this save): Enemy_Wolfos 8/8, ...`
+  on each change. With `LICHII_COOP_FORMS_ALL=1` the load's `form unlock notice: baseline` line also lists where
+  each kind not yet earned stands (`would unlock at: Enemy_Wolfos 2/8, ...`).
 - A kill that lands in another game (an enemy that game owns, killed by our hit) raises that game's counter, not
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` sets it 0 -> 1 here through
   the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
@@ -209,13 +227,19 @@ camera distance setter is cited). Leave rules are the same for every kind.
   carries its Link there). A game whose pack has no copy does the same.
 - Only kinds whose copy is in the pack's forms list (and that the hook knows) are ever shown as a copy.
 
+## Sounds (design-form-sound, `lichii/hook/coop_link_sound.h` "Form sounds")
+- The form's sounds come from the body itself: its own action, AS node and clip start them through the game's sound link system, on our screen from the form body and on the others' from its copy (same actor and sound user), so they are in step with the animation each player sees. No wire message, no sound table of ours.
+- While our Link is inside, his own sounds and effects are answered by the emit wrap (not played, not sent); the low-health beep, heart and Lens sounds stay. Back to Link: his sounds return at once.
+- A move that is cut short or frozen loses the sounds after that point: that is a move / attack fix, never a started sound.
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.
 - The game's own way to hide Link and take his body away while kept alive (candidates: the AI node
   `ExecutePhysicsSetCharacterMoveStateFree`, our spectate code's model switch).
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`).
-- The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer
+- Whether the form camera's wall rule (1.5 m / 2 m) keeps the eye out of walls in tight rooms (row 458 phase 1: from
+  the owner's play and the logged distances); whether a kill by a form counts as the Player's for rewards checked by killer
   (Gold Skulltula tokens, Big Poes: their own AI checks the attacker; the kill counter does not, above).
 - Which item or action the game gives the d-pad's bottom slot (`N_Down_00`); every press reaches it at once, so a hold
   that turns the player also does that once at its start.
@@ -223,3 +247,11 @@ camera distance setter is cited). Leave rules are the same for every kind.
   with `the form's AI named no node`).
 - P3: that the enemy's own attack moves run on an actor without `SensorHitRef` (the copy) with no fault (the puppets
   have none, but run no enemy attack); and that the copy's fight AI asks a move, as our own form's (it names the node).
+
+## Moves end when the game says (design-forms-control-452 P2)
+- A move the pad asks (attack, A, R) plays until the game moves the form's main action slot on: its verb is seen in
+  the slot, then another (Wait, a hit reaction, Fall). Nothing is asked meanwhile, so a slow frame rate never cuts a
+  move. A move never seen ending is over after 120 game frames. A press made in the last 20 frames of a move plays
+  right after it; a hit reaction plays whole. Each end is one `form move: verb V played F frames, ended by ...` line.
+- A held walk is asked again every 6 frames (or at once on a turn), its place 2 m plus a second at the form's own
+  speed ahead, so it never stops and goes.

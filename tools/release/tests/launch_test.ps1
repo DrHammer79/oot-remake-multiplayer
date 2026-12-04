@@ -123,6 +123,21 @@ try {
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
     $a = Read-KitServerAccess $opt
     Check ($a.Allow -eq '' -and $a.Bind -eq '') 'server_allow behind # is off'
+    # 0.13.2 (row 438): Update-KitNativeOnce turns a forced '=0' on once at the start; a later 0 stays.
+    [System.IO.File]::WriteAllText($opt, "LICHII_COOP_PUPPET=1`r`nLICHII_COOP_NATIVE_PLAYER=0`r`noptions_migrated_native = 0130`r`n")
+    $said = Update-KitNativeOnce $opt
+    $o = Read-KitOptions $opt 6>$null
+    $txt = [System.IO.File]::ReadAllText($opt)
+    Check ($o['LICHII_COOP_NATIVE_PLAYER'] -eq '1' -and $txt -match '(?m)^options_native_on = 0132\r$' -and $said -match 'on again' -and
+        -not ($txt -match "[^\r]`n")) "native once: a forced =0 becomes =1, the marker added, CRLF kept [$said]"
+    [System.IO.File]::WriteAllText($opt, ($txt -replace 'LICHII_COOP_NATIVE_PLAYER=1', 'LICHII_COOP_NATIVE_PLAYER=0'))
+    $said = Update-KitNativeOnce $opt
+    Check ((Read-KitOptions $opt 6>$null)['LICHII_COOP_NATIVE_PLAYER'] -eq '0' -and -not $said) 'native once: once only (a later 0 stays 0)'
+    [System.IO.File]::WriteAllText($opt, "LICHII_COOP_PUPPET=1`r`n")
+    $said = Update-KitNativeOnce $opt
+    $txt = [System.IO.File]::ReadAllText($opt)
+    Check (-not $said -and $txt -notmatch 'NATIVE_PLAYER' -and $txt -match 'options_native_on = 0132') 'native once: no line stays without one (the module default is on), the marker added'
+    Check ((Update-KitNativeOnce (Join-Path $env:TEMP 'no-such-coop-options.ini')) -eq '') 'native once: no file, nothing'
     Check ($a.Pvp) 'no pvp line: PvP is on (row 309: on by default)'
     # pvp (the host's server only): read for the server, never set for the emulator.
     [System.IO.File]::WriteAllText($opt, "pvp = on`r`nLICHII_COOP_PUPPET=1`r`n")
@@ -211,7 +226,9 @@ try {
     [System.IO.File]::WriteAllBytes((Join-Path $tool 'Zeta.py'), [System.Text.Encoding]::ASCII.GetBytes("x`r`n"))
     [System.IO.File]::WriteAllBytes((Join-Path $tool '__init__.py'), [byte[]]@())
     [System.IO.File]::WriteAllBytes((Join-Path $tool 'a.pyc'), [System.Text.Encoding]::ASCII.GetBytes('no'))
-    $hash = 'b9d822a64cc6285dd1aa300d77f64ea0c86f775240885dad79ae4f2f7694f5e0'
+    [System.IO.File]::WriteAllBytes((Join-Path $tool 'v.json'), [System.Text.Encoding]::ASCII.GetBytes("{}`n"))   # (hashed too: row 489)
+    [System.IO.File]::WriteAllBytes((Join-Path $tool 'n.txt'), [System.Text.Encoding]::ASCII.GetBytes('no'))
+    $hash = '9c54e1f73bc80c39d222138a26ef6cb37eb8ec3a3a13d31b38456050d565c3bc'
     Check ((Get-PuppetToolHash $tool) -eq $hash) "the pack tool hash is build.py's [$(Get-PuppetToolHash $tool)]"
     $man = Join-Path $ph 'coop_puppet.json'
     Write-File (Join-Path $ph 'romfs\x') 'tunic'   # (the "x" the tunics below name: a complete pack)
@@ -223,9 +240,36 @@ try {
     (Get-Item (Join-Path $tool 'b_c.py')).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(10)
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'the same tool, its files dated hours ahead (a zip from another time zone): nothing said'
     Check ($null -eq (Get-PuppetPackHint $man (Join-Path $ph 'no-tool'))) 'no tool folder: nothing said'
+    # Row 489: a pack whose voice step made no voices says why at each start, but is never made again for it (the hint
+    # is the remake reason: that would make it on every start).
+    Check (-not (Get-PuppetPackVoiceNote $man)) 'no characters in the pack: no voice note'
+    Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"characters`": {`"mod`": `"m`", `"barslist`": {`"voices`": true, `"voices_made`": false, `"voices_why`": `"[Errno 2] No such file: voice_table.json`", `"voices_no_numpy`": false}}}"
+    Check ((Get-PuppetPackVoiceNote $man) -match '^Character Select''s characters are silent: \[Errno 2\] No such file: voice_table\.json\. Run make-puppet-pack\.cmd again') "voices not made: the note names why [$(Get-PuppetPackVoiceNote $man)]"
+    Check (-not (Get-PuppetPackHint $man $tool)) 'voices not made: no remake hint (no pack made on every start)'
+    Write-File $man "{`"actors`": [], `"characters`": {`"mod`": `"m`", `"barslist`": {`"voices`": true, `"voices_made`": false, `"voices_why`": `"numpy is not installed`", `"voices_no_numpy`": true}}}"
+    Check (-not (Get-PuppetPackVoiceNote $man)) 'no numpy (by design, C2-1): no voice note'
+    Write-File $man "{`"actors`": [], `"characters`": {`"mod`": `"m`", `"barslist`": {`"voices`": true, `"voices_made`": true}}}"
+    Check (-not (Get-PuppetPackVoiceNote $man)) 'voices made: no voice note'
+    Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`"}"   # (as before, for the checks below)
     # puppets-missing-0121: 0.13.0 rc1's pack (made with --puppet-liftable) showed no young Link of the others: made again
     # while the kit's command does not ask for lifting; and the kit's command asks for neither body nor lifting.
     Check (@(Get-KitPackArgs '' '' '') -contains '--puppet-carry') 'the kit''s pack command: --puppet-carry (row 7, puppet-carry-0121: the pose on <copy>_Carry twins)'
+    # Row 342 redo P0 (forms-342-next): the marker's own flag, only for a kit whose module carries hookshot\ENEMY-FORMS.txt
+    # (make_kit_hookshot.ps1, from the build's CMakeCache); never from the player's PC's settings.
+    Check (@(Get-KitPackArgs '' '' '') -contains '--enemy-forms') 'the kit''s pack command: --enemy-forms (enemy forms on from 0.13.2)'
+    # Row 490: the voice cache folder only when the caller names one (hookshot-build.ps1 does; the lanes do not).
+    $vcArgs = @(Get-KitPackArgs '' '' '' 'X:\kit\hookshot\voice-cache')
+    $vcAt = [array]::IndexOf($vcArgs, '--voice-cache')
+    Check ($vcAt -ge 0 -and $vcArgs[$vcAt + 1] -eq 'X:\kit\hookshot\voice-cache') "the kit's pack command: --voice-cache <folder> when given (row 490) [$vcArgs]"
+    Check (-not (@(Get-KitPackArgs '' '' '') -contains '--voice-cache')) 'the pack command with three arguments: no --voice-cache (row 490)'
+    $formsHs = Join-Path $ph 'forms-hookshot'
+    New-Item -ItemType Directory -Force -Path $formsHs | Out-Null
+    $env:COOP_ENEMY_FORMS_BUILT = '1'
+    Check (@(Get-KitFormsPackArgs $formsHs).Count -eq 0) 'a kit without hookshot\ENEMY-FORMS.txt: no --enemy-forms, whatever the PC''s environment says'
+    Remove-Item Env:COOP_ENEMY_FORMS_BUILT
+    Write-File (Join-Path $formsHs 'ENEMY-FORMS.txt') 'test'
+    Check ((@(Get-KitFormsPackArgs $formsHs) -join ' ') -eq '--enemy-forms') 'a kit with hookshot\ENEMY-FORMS.txt (a forms test module): --enemy-forms'
+    Check (@(Get-KitFormsPackArgs '').Count -eq 0) 'no hookshot folder: no --enemy-forms'
     Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"liftable`": true}"
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'a lifting pack while the kit asks for lifting: nothing said (lift-create-0121)'
     Write-File $man '{"actors": [], "sound": true, "tunics": {"Red": ["x"]}}'
@@ -883,10 +927,15 @@ try {
     Write-File (Join-Path $ng 'mods\randomizer-half\romfs\x.bin') 'x'
     Write-File (Join-Path $ng 'mods\oot-remake-randomizer\randomizer-AB.ootrr') '{}'
     Write-File (Join-Path $ng 'mods\oot-remake-randomizer\randomizer-AB.spoiler.txt') 'chests'
+    Write-File (Join-Path $ng 'mods\oot-remake-randomizer\randomizer-AB-keysanity.ootrr') '{}'
+    # (row 474: a tab-built seed copied from another PC, coop-rando.txt but no seed file here: kept, never removed)
+    Write-File (Join-Path $ng 'mods\randomizer-CP-full_open-1234\coop-seed.txt') "CP`n"
+    Write-File (Join-Path $ng 'mods\randomizer-CP-full_open-1234\coop-rando.txt') "full_open`n"
+    Write-File (Join-Path $ng 'mods\randomizer-CP-full_open-1234\spoiler.txt') 'cp chests'
     Write-File (Join-Path $ng 'mods\oot-remake-randomizer\settings.txt') 'on=1'
     Write-File (Join-Path $ng 'mods\hd-textures\romfs\y.bin') 'y'
-    $gone = @(Remove-KitRandoSeeds $ng 'v0.6.0')
-    Check ($gone.Count -eq 2 -and ($gone -join ' ') -match 'randomizer-AB removed for OOTRR v0\.6\.0' -and
+    $gone = @(Remove-KitRandoSeeds $ng 'v0.6.0' 'v0.5.0')
+    Check ($gone.Count -eq 3 -and ($gone -join ' ') -match 'randomizer-AB removed for OOTRR v0\.6\.0' -and
            -not (Test-Path -LiteralPath (Join-Path $ng 'mods\randomizer-AB')) -and
            -not (Test-Path -LiteralPath (Join-Path $ng 'mods\randomizer-AB-keysanity')) -and
            -not (Test-Path -LiteralPath (Join-Path $ng 'mods\oot-remake-randomizer\randomizer-AB.ootrr')) -and
@@ -895,6 +944,12 @@ try {
            (Test-Path -LiteralPath (Join-Path $ng 'mods\oot-remake-randomizer\settings.txt')) -and
            (Test-Path -LiteralPath (Join-Path $ng 'mods\hd-textures\romfs\y.bin')) -and
            (Test-Path -LiteralPath (Join-Path $ng 'mods\randomizer-hand\coop-seed.txt'))) 'new OOTRR: other mods, the control folder, an unbuilt folder and a hand-put seed stay'
+    $cp = Join-Path $ng 'mods\randomizer-CP-full_open-1234'
+    $cpLine = @($gone | Where-Object { $_ -match 'randomizer-CP' })
+    Check ($cpLine.Count -eq 1 -and $cpLine[0] -match 'kept \(made with OOTRR v0\.5\.0, and this PC has no seed file to make it again with v0\.6\.0\)' -and
+           $cpLine[0] -match 'type its seed CP in Mods > Randomizer' -and $cpLine[0] -notmatch 'removed|makes it again at' -and
+           (Read-File (Join-Path $cp 'spoiler.txt')) -eq 'cp chests' -and (Read-File (Join-Path $cp 'coop-rando.txt')) -eq "full_open`n" -and
+           (Read-File (Join-Path $cp 'coop-seed-kept.txt')) -eq '') "new OOTRR (row 474): a copied seed without its seed file here is kept untouched, marked, said [$($cpLine -join ' | ')]"
     Check (@(Remove-KitRandoSeeds (Join-Path $hk 'no-such-game') 'v0.6.0').Count -eq 0) 'new OOTRR: no mods folder -> nothing'
     # Install-KitOotrr (player report 2026-11-19, Velvet: no tools\ootrr\ootrr.exe on every start after Update.bat, the
     # randomizer broken; the old step deleted tools\ootrr before unpacking, so any failure after that left none).
@@ -1435,6 +1490,17 @@ print("Done: 1 file. The mod folder is ready.")
             $pinT = "# pin`nrelease=t`nurl=https://example.invalid/cs`nzip=CS-t.zip`nzip_sha256=$zshaT`nzip_folder=CS-t/mods/OoT Character Select`n" +
                     "tool_folder=CS-t/build-from-your-game`nfolder=OoT Character Select`noverlay_url=https://example.invalid/characters.json`noverlay_sha256=$(((Get-FileHash -LiteralPath (Join-Path $cDl 'charsel-characters.json') -Algorithm SHA256).Hash.ToLowerInvariant()))`n"
             Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') $pinT
+            # Row 491: the tool zip made again from $Src, and the pin rewritten with ITS hash. Windows' tar.exe stores each
+            # file's last ACCESS time, which reading the files moves (this PC: last-access updates on), so a zip made again
+            # from the same folder is not the pinned one: the install then tried a download and failed for that reason.
+            # Every re-tar goes through here; $zshaT/$pinT stay the template only. Returns the new hash.
+            function New-ToolZip([string]$Src) {
+                Remove-Item -LiteralPath $zipT -Force -ErrorAction SilentlyContinue
+                & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $Src 'CS-t'
+                $h = (Get-FileHash -LiteralPath $zipT -Algorithm SHA256).Hash.ToLowerInvariant()
+                Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ($pinT -replace $zshaT, $h)
+                return $h
+            }
             $r = Install-KitCharacterSelect $ck $cm
             Check (-not $r.Ok -and ($r.Lines -join ' ') -match 'no game RomFS' -and -not (Test-Path -LiteralPath $csDir)) "Character Select tool: no game RomFS -> not installed, the reason says why [$($r.Lines -join ' | ')]"
             Write-File (Join-Path $cg 'romfs\Pack\ZsDic.pack.zs') 'z'
@@ -1443,7 +1509,7 @@ print("Done: 1 file. The mod folder is ready.")
             Check ($r.Ok -and (Test-Path -LiteralPath $made) -and (Get-Content -LiteralPath $made -Raw) -notmatch '--exclude' -and (Get-Content -LiteralPath $made -Raw) -match '--romfs' -and
                    -not (Test-Path -LiteralPath (Join-Path $cDl 'charsel-tool'))) "Character Select tool: the RomFS there -> the tool makes its files in the mod folder (full part: no --exclude), its stderr warning is no failure, its folder is cleaned up [$($r.Lines -join ' | ')]"
             Remove-Item -LiteralPath $csDir -Recurse -Force
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src2 'CS-t'   # (the zip is deleted after an install)
+            $null = New-ToolZip $src2   # (the zip is deleted after an install)
             $r = Install-KitCharacterSelect $ck $cm '' 'ui'
             Check ($r.Ok -and (Get-Content -LiteralPath $made -Raw).EndsWith("--exclude $KitCharselToolExclude")) 'Character Select tool: part ui passes --exclude, the NPC rule byte for byte (its | ( ) ^ $ reach the tool as written)'
             # Row 280: a kept file that names a file of the release neither the part nor the game has (here the tool's
@@ -1458,10 +1524,7 @@ print("Done: 1 file. The mod folder is ready.")
             Write-File (Join-Path $src5 'CS-t\mods\OoT Character Select\romfs\Pack\Actor\Player_Adult.pack.zs') 'pack: Model/Gone_Skel.Skeleton.bfres'
             Write-File (Join-Path $src5 'CS-t\mods\OoT Character Select\romfs\Pack\Actor\Player_Child.pack.zs') 'pack: Model/Player_Child.Player_Child.bfres'
             Write-File (Join-Path $src5 'CS-t\build-from-your-game\recipes.json') '{"files": [{"path": "Model/Gone_Skel.Skeleton.bfres.zs"}, {"path": "Model/Made_By_Tool.bin"}]}'
-            Remove-Item -LiteralPath $zipT -Force -ErrorAction SilentlyContinue
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src5 'CS-t'
-            $zshaG = (Get-FileHash -LiteralPath $zipT -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ($pinT -replace $zshaT, $zshaG)
+            $null = New-ToolZip $src5
             $r = Install-KitCharacterSelect $ck $cm
             $note = Join-Path $csDir 'coop-fallback.txt'
             $listed = if (Test-Path -LiteralPath (Join-Path $csDir 'coop-release-files.txt')) { Get-Content -LiteralPath (Join-Path $csDir 'coop-release-files.txt') } else { @() }
@@ -1476,10 +1539,8 @@ print("Done: 1 file. The mod folder is ready.")
             Remove-Item -LiteralPath $pcDir -Recurse -Force
             Remove-Item -LiteralPath $csDir -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item -Path (Join-Path $cm '_OoT Character Select.*') -Recurse -Force -ErrorAction SilentlyContinue
-            # (the cases after this one use the plain tool release and its pin again)
-            Remove-Item -LiteralPath $zipT -Force -ErrorAction SilentlyContinue
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src2 'CS-t'
-            Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') $pinT
+            # (the cases after this one use the plain tool release again, pinned to the zip made now)
+            $null = New-ToolZip $src2
             # Arguments reach a program exactly as given (no shell between): '&', '|', '^', '%', spaces, quotes, a trailing backslash.
             $argsT = @('a b&c', 'x|y^z %PATH%', 'q"uote', 'tail\', 'two\\"', '', 'plain')
             $echoOut = Join-Path $ck 'argv-echo.txt'
@@ -1488,20 +1549,20 @@ print("Done: 1 file. The mod folder is ready.")
             Check ($echo.Code -eq 0 -and $gotT -ceq ($argsT -join "`n")) "Invoke-KitToolLimited: every argument reaches the program byte for byte [exit $($echo.Code): $gotT]"
             Remove-Item -LiteralPath $csDir -Recurse -Force -ErrorAction SilentlyContinue
             # An empty NPC rule would exclude nothing (NPC files in the ui part): refused, nothing installed.
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src2 'CS-t'
+            $zshaN = New-ToolZip $src2
+            # (row 491: the zip is the pinned one, so the install reaches the NPC rule guard, not a download)
+            Check ((Get-FileHash -LiteralPath $zipT -Algorithm SHA256).Hash.ToLowerInvariant() -eq $zshaN -and
+                   (Read-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt')) -match "zip_sha256=$zshaN") 'Character Select tool: the tool zip is the pinned one (empty NPC rule case)'
             $ruleKept = $KitCharselToolExclude; $KitCharselToolExclude = ''
             $r = Install-KitCharacterSelect $ck $cm '' 'ui'
             $KitCharselToolExclude = $ruleKept
-            Check (-not $r.Ok -and "$($r.Why)" -match 'NPC rule' -and -not (Test-Path -LiteralPath $csDir)) 'Character Select tool: an empty NPC rule -> part ui refused, nothing installed'
+            Check (-not $r.Ok -and "$($r.Why)" -match 'NPC rule' -and -not (Test-Path -LiteralPath $csDir)) "Character Select tool: an empty NPC rule -> part ui refused, nothing installed [$($r.Why)]"
             Remove-Item -LiteralPath $csDir -Recurse -Force -ErrorAction SilentlyContinue
             # (the tool folder is unpacked fresh at each install: the failing marker goes into the zip's tool folder via a second zip)
             $src3 = Join-Path $ck 'src-tool3'
             Copy-Item -LiteralPath (Join-Path $src2 'CS-t') -Destination (Join-Path $src3 'CS-t') -Recurse
             Write-File (Join-Path $src3 'CS-t\build-from-your-game\FAIL_TOOL') 'x'
-            Remove-Item -LiteralPath $zipT -Force -ErrorAction SilentlyContinue
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src3 'CS-t'
-            $zshaF = (Get-FileHash -LiteralPath $zipT -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ($pinT -replace $zshaT, $zshaF)
+            $zshaF = New-ToolZip $src3   # (also the hash of the last case below)
             $r = Install-KitCharacterSelect $ck $cm
             Check (-not $r.Ok -and ($r.Lines -join ' ') -match 'making its files from your game failed \(2287 files could not be made' -and ($r.Lines -join ' ') -match 'refused file by file' -and
                    -not (Test-Path -LiteralPath $csDir)) "Character Select tool: a failing tool (exit 1) -> not installed, its last line and the other-version sentence shown [$($r.Lines -join ' | ')]"
@@ -1510,10 +1571,7 @@ print("Done: 1 file. The mod folder is ready.")
             $src4 = Join-Path $ck 'src-tool4'
             Copy-Item -LiteralPath (Join-Path $src2 'CS-t') -Destination (Join-Path $src4 'CS-t') -Recurse
             Write-File (Join-Path $src4 'CS-t\build-from-your-game\HANG_TOOL') 'x'
-            Remove-Item -LiteralPath $zipT -Force -ErrorAction SilentlyContinue
-            & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipT -C $src4 'CS-t'
-            $zshaH = (Get-FileHash -LiteralPath $zipT -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ($pinT -replace $zshaT, $zshaH)
+            $null = New-ToolZip $src4
             $env:CS_HANG_PID_FILE = Join-Path $ck 'hang-child.pid'
             $idleKept = $KitCharselToolIdle; $KitCharselToolIdle = 4
             $t0 = Get-Date
@@ -1549,10 +1607,25 @@ print("Done: 1 file. The mod folder is ready.")
     Check ((@(Get-KitOtherSizeTables (Join-Path $rg 'mods')) | ForEach-Object { $_.Directory.Parent.Parent.Parent.Name }) -join ',' -eq 'coop-puppet') 'rando seeds: the other mods'' size tables are the pack''s (deep), not a seed''s or an off folder''s'
     Check ((@(Get-KitStaleRandoSeeds $rg) -join ',') -eq 'randomizer-AB') 'rando seeds: a seed older than the puppet pack is stale'
     $lines = @(Update-KitRandoSeeds $rg)
-    Check (-not (Test-Path -LiteralPath (Join-Path $rg 'mods\randomizer-AB')) -and $lines.Count -eq 1 -and $lines[0] -match 'removed') 'rando seeds: no OOTRR to build it again -> the seed is removed, said once'
-    Check (@(Get-KitStaleRandoSeeds $rg).Count -eq 0) 'rando seeds: nothing stale after'
+    # (row 474: never removed any more; kept as it is, marked, and the line says so and how to play it)
+    Check ((Read-File (Join-Path $rg "mods\randomizer-AB\$rst")) -eq 'seed' -and $lines.Count -eq 1 -and
+           $lines[0] -match 'seed randomizer-AB kept as it is \(it could not be built again here for the new puppet pack: no OOTRR here\)' -and
+           $lines[0] -match 'type its seed AB with the same Settings' -and $lines[0] -notmatch 'removed|the game builds it' -and
+           (Read-File (Join-Path $rg 'mods\randomizer-AB\coop-seed-kept.txt')) -eq '') "rando seeds: no OOTRR to build it again -> the seed is kept, marked, said once [$($lines -join ' | ')]"
+    Check (@(Get-KitStaleRandoSeeds $rg).Count -eq 0) 'rando seeds: nothing stale after (an empty kept note: not stale this start)'
+    Complete-KitSeedKeptNotes (Join-Path $rg 'mods')
+    Check ((Read-File (Join-Path $rg 'mods\randomizer-AB\coop-seed-kept.txt')) -eq (Get-KitSeedTablesText (Join-Path $rg 'mods')) -and
+           @(Get-KitStaleRandoSeeds $rg).Count -eq 0) 'rando seeds: the merge fills the kept note; the next start: not stale (no module step)'
+    Write-File (Join-Path $rg 'mods\randomizer-AB\coop-seed-tables.txt') 'tables of another PC'
+    Check (@(Get-KitStaleRandoSeeds $rg).Count -eq 0) 'rando seeds: a kept note wins over a copied coop-seed-tables.txt'
+    $kn = [System.IO.File]::ReadAllText((Join-Path $rg 'mods\randomizer-AB\coop-seed-kept.txt'))
+    Complete-KitSeedKeptNotes (Join-Path $rg 'mods')
+    Check ((Read-File (Join-Path $rg 'mods\randomizer-AB\coop-seed-kept.txt')) -eq $kn) 'rando seeds: a filled kept note is not written again by a merge'
+    Write-File (Join-Path $rg "mods\contents\0400486024DEC000\coop-puppet\$rst") 'pack made again'
+    Check ((@(Get-KitStaleRandoSeeds $rg) -join ',') -eq 'randomizer-AB') 'rando seeds: a kept seed is tried again when a table it was kept beside changes'
     Check (Test-Path -LiteralPath (Join-Path $rg "mods\randomizer-hand\$rst")) 'rando seeds: a hand-put seed older than the pack stays'
     Remove-Item -LiteralPath (Join-Path $rg 'mods\randomizer-hand') -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $rg 'mods\randomizer-AB') -Recurse -Force
     # Built again with OOTRR (a fake: writes the seed as `ootrr build` does): the game's own files OOTRR does not
     # write stay in the seed, so the players still find spoiler.txt and settings.txt (player report 0.11.3).
     Write-File (Join-Path $rg "mods\randomizer-AB\$rst") 'seed'
@@ -1565,6 +1638,16 @@ print("Done: 1 file. The mod folder is ready.")
     (Get-Item (Join-Path $rg "mods\randomizer-AB\$rst")).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-1)
     $fake = Join-Path $hk 'fake-ootrr.ps1'
     Write-File $fake @'
+# generate <settings> <word> <seed file> --spoiler <spoiler>: a seed file whose "settings" is the one asked (or
+# FAKE_GEN_SETTINGS), and the spoiler FAKE_GEN_SPOILER (else 'chests'); FAKE_GEN_FAIL=1: exit 1, nothing written
+if ($args[0] -eq 'generate') {
+    Add-Content -LiteralPath $env:FAKE_GEN_ARGS -Value ($args -join '|')
+    if ($env:FAKE_GEN_FAIL -eq '1') { exit 1 }
+    $set = if ($env:FAKE_GEN_SETTINGS) { $env:FAKE_GEN_SETTINGS } else { $args[1] }
+    [System.IO.File]::WriteAllText($args[3], "{`"format`": `"ootrr-seed`", `"settings`": `"$set`", `"placements`": {}}")
+    [System.IO.File]::WriteAllText($args[5], $(if ($env:FAKE_GEN_SPOILER) { $env:FAKE_GEN_SPOILER } else { 'chests' }))
+    exit 0
+}
 # build <seed file> <romfs> <load dir> <name> --host hookshot
 $out = Join-Path $args[3] $args[4]
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'romfs\System\Resource') | Out-Null
@@ -1579,6 +1662,62 @@ exit 0
     Check ((Get-Content -Raw -LiteralPath (Join-Path $ab 'spoiler.txt')) -eq 'chests' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'settings.txt')).Trim() -eq 'OOTRR1-XZLA' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'coop-rando.txt')).Trim() -eq 'default') 'rando seeds: built again, spoiler.txt, settings.txt and the preset kept'
+    # Row 474: a host's tab seed copied by hand (coop-rando.txt, settings.txt, spoiler.txt; no seed file in this PC's
+    # control folder), older than the pack. Made again from its settings string + word only when proven the same world.
+    $cpName = 'randomizer-N8B-full_open-e0f7'
+    $cp = Join-Path $rg "mods\$cpName"
+    $cpCtl = Join-Path $rg 'mods\oot-remake-randomizer'
+    $env:FAKE_GEN_ARGS = Join-Path $hk 'fake-gen-args.txt'
+    $putCopy = {
+        param([bool]$Settings = $true, [bool]$Spoiler = $true)
+        if (Test-Path -LiteralPath $cp) { Remove-Item -LiteralPath $cp -Recurse -Force }
+        Remove-Item -LiteralPath (Join-Path $cpCtl "$cpName.ootrr"), (Join-Path $cpCtl "$cpName.spoiler.txt"), $env:FAKE_GEN_ARGS -Force -ErrorAction SilentlyContinue
+        Write-File (Join-Path $cp $rst) 'seed'
+        Write-File (Join-Path $cp 'coop-seed.txt') "N8BDPA24`n"
+        Write-File (Join-Path $cp 'coop-rando.txt') "full_open`n"
+        Write-File (Join-Path $cp 'coop-seed-tables.txt') "tables of the host's PC`n"
+        if ($Spoiler) { Write-File (Join-Path $cp 'spoiler.txt') 'chests' }
+        if ($Settings) { Write-File (Join-Path $cp 'settings.txt') "OOTRR1-FULLOPEN`n" }
+        (Get-Item (Join-Path $cp $rst)).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-1)
+    }
+    $copyState = { (@(Get-ChildItem -LiteralPath $cp -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName.Substring($cp.Length))=$((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join ';') }
+    $keptCase = {
+        param([string]$What, [string]$Why, [hashtable]$Env, [bool]$Settings = $true, [bool]$Spoiler = $true)
+        & $putCopy $Settings $Spoiler
+        $before = & $copyState
+        foreach ($k in $Env.Keys) { Set-Item "Env:\$k" $Env[$k] }
+        try { $l = @(Update-KitRandoSeeds $rg $fake) } finally { foreach ($k in $Env.Keys) { Remove-Item "Env:\$k" -ErrorAction SilentlyContinue } }
+        $after = (& $copyState) -replace ';\\coop-seed-kept\.txt=[0-9A-F]+', ''
+        Check ($after -eq $before -and (Read-File (Join-Path $cp 'coop-seed-kept.txt')) -eq '' -and $l.Count -eq 1 -and
+               $l[0] -match "seed $cpName kept as it is \(it could not be built again here for the new puppet pack: $Why\)" -and
+               $l[0] -match 'type its seed N8BDPA24 with the same Settings' -and $l[0] -notmatch 'removed' -and
+               -not (Test-Path -LiteralPath (Join-Path $cpCtl "$cpName.ootrr"))) "rando seeds (row 474): $What -> kept byte-identical, marked, no seed file left [$($l -join ' | ')]"
+    }
+    & $putCopy
+    $lines = @(Update-KitRandoSeeds $rg $fake)
+    Check ($lines.Count -eq 1 -and $lines[0] -match "seed $cpName built again" -and (Read-File (Join-Path $cp $rst)).Trim() -eq 'new' -and
+           (Read-File $env:FAKE_GEN_ARGS).Trim() -eq "generate|OOTRR1-FULLOPEN|N8BDPA24|$(Join-Path $cpCtl "_seed-build\$cpName.ootrr")|--spoiler|$(Join-Path $cpCtl "_seed-build\$cpName.spoiler.txt")") "rando seeds (row 474): a copied seed without its seed file is made from settings.txt + word, proven, built [$($lines -join ' | ')]"
+    Check ((Test-Path -LiteralPath (Join-Path $cpCtl "$cpName.ootrr")) -and (Read-File (Join-Path $cpCtl "$cpName.spoiler.txt")) -eq 'chests' -and
+           (Read-File (Join-Path $cp 'spoiler.txt')) -eq 'chests' -and (Read-File (Join-Path $cp 'settings.txt')) -eq "OOTRR1-FULLOPEN`n" -and
+           (Read-File (Join-Path $cp 'coop-rando.txt')).Trim() -eq 'full_open' -and -not (Test-Path -LiteralPath (Join-Path $cp 'coop-seed-kept.txt')) -and
+           (Read-File (Join-Path $cp 'coop-seed-tables.txt')) -eq (Get-KitSeedTablesText (Join-Path $rg 'mods')) -and
+           -not (Test-Path -LiteralPath (Join-Path $cpCtl '_seed-old')) -and @(Get-KitStaleRandoSeeds $rg).Count -eq 0) 'rando seeds (row 474): built: seed file + spoiler in the control folder, spoiler/settings from that generate, the preset kept, no kept note, not stale'
+    & $keptCase 'the generate gives another spoiler log' 'not the same seed here' @{ FAKE_GEN_SPOILER = 'other chests' }
+    & $keptCase 'the generate gives another settings string' 'not the same seed here' @{ FAKE_GEN_SETTINGS = 'OOTRR1-OTHER' }
+    & $keptCase 'the generate fails' 'OOTRR could not make it' @{ FAKE_GEN_FAIL = '1' }
+    & $keptCase 'no settings.txt' 'no settings string in it' @{} $false $true
+    & $keptCase 'no spoiler.txt' 'no spoiler log in it' @{} $true $false
+    Check (-not (Test-Path -LiteralPath $env:FAKE_GEN_ARGS)) 'rando seeds (row 474): no settings string / no spoiler -> no generate by name'
+    # case C: the old folder held open (cannot be moved aside) -> the old folder stays as it was, kept
+    & $putCopy
+    $before = & $copyState
+    $held = [System.IO.File]::Open((Join-Path $cp 'spoiler.txt'), 'Open', 'Read', 'Read')
+    try { $lines = @(Update-KitRandoSeeds $rg $fake) } finally { $held.Close() }
+    $after = (& $copyState) -replace ';\\coop-seed-kept\.txt=[0-9A-F]+', ''
+    Check ($after -eq $before -and $lines.Count -eq 1 -and $lines[0] -match 'kept as it is \(it could not be built again here for the new puppet pack: it could not be put in place\)' -and
+           -not (Test-Path -LiteralPath (Join-Path $cpCtl '_seed-old'))) "rando seeds (row 474): a move that fails keeps the old folder whole [$($lines -join ' | ')]"
+    Remove-Item -LiteralPath $cp -Recurse -Force
+    Remove-Item Env:\FAKE_GEN_ARGS -ErrorAction SilentlyContinue
     $env:OOT_COOP_OFFLINE = $offlineWas
     Check ((Test-KitPuppetPackStale (Join-Path $hk 'none\coop_puppet.json') (Join-Path $hk 'no-tool')) -and
         -not (Test-KitPuppetPackStale $pack (Join-Path $hk 'no-tool'))) 'pack stale: a missing pack yes, a current one no'

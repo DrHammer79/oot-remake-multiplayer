@@ -2313,7 +2313,7 @@ TEST_CASE("player life: type 251, session channel, quarter hearts, both ways") {
 }
 
 TEST_CASE("party wait mode: type 560, protocol 19, the session channel, both sides, two bytes") {
-  CHECK(kProtocolVersion == 19);  // party-wait-298's bump (PARTY_WAIT_MODE); the next bump changes this pin
+  CHECK(kProtocolVersion >= 19);  // party-wait-298's bump (PARTY_WAIT_MODE); 20 is row 447's (long setting values)
   CHECK(static_cast<int>(MessageType::party_wait_mode) == 560);
   CHECK(channel_of(MessageType::party_wait_mode) == kChannelSession);
   CHECK_FALSE(allowed_on_channel(MessageType::party_wait_mode, kChannelOwnership));
@@ -2881,6 +2881,62 @@ TEST_CASE("player ride: type 385, samples channel, horse and offset, both ways")
   CHECK(decode(flag_two, back) != Error::none);
 }
 
+TEST_CASE("navi state: type 546, samples channel, her XLink look state and target, both ways (design-navi-target)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::navi_state) == 546);
+  CHECK(channel_of(MessageType::navi_state) == kChannelPlayerSamples);
+  CHECK(allowed_on_channel(MessageType::navi_state, kChannelPlayerSamples));
+  CHECK_FALSE(allowed_on_channel(MessageType::navi_state, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::navi_state));
+  CHECK(may_send(Sender::server, MessageType::navi_state));
+
+  Message back;
+  const NaviState locked{3, kNaviAttentionEnemy, kNaviLockingOn, 0, {}};
+  const Bytes b = must_encode(Message{locked});
+  CHECK(b.size() == 4 + 4 + 12);  // type, length; u8 player, type, flags, target; 3 floats
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{locked});
+  CHECK(sender_of(back) == std::optional<std::uint8_t>{3});
+
+  const NaviState on_player{0, kNaviAttentionAsEnemyGimmick, kNaviLockingOn | kNaviHidden, 7, {0.2f, 1.8f, -49.5f}};
+  REQUIRE(decode(must_encode(Message{on_player}), back) == Error::none);
+  CHECK(back == Message{on_player});
+  CHECK(check_received(Message{on_player}, Sender::client, kChannelPlayerSamples) == Error::none);
+  CHECK(check_received(Message{locked}, Sender::client, kChannelPlayerSamples) == Error::wrong_sender);
+  CHECK(check_received(Message{locked}, Sender::server, kChannelPlayerSamples) == Error::none);
+
+  Bytes out;
+  NaviState bad = locked;
+  bad.type = kNaviAttentionAsEnemyGimmick + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // past the game's enum
+  bad = locked;
+  bad.flags = 0x04;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // unknown flag bit
+  bad = locked;
+  bad.target = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = locked;
+  bad.target = 3;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // never locked on herself
+  bad = locked;
+  bad.rel[1] = 1.0f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // no target: no place
+  bad = on_player;
+  bad.rel[0] = kMaxNaviOffset + 0.5f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on_player;
+  bad.rel[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = locked;
+  bad.player_number = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  Bytes short_state = b;
+  short_state.pop_back();
+  CHECK(decode(short_state, back) != Error::none);
+  Bytes odd = b;
+  odd[5] = 9;  // type byte
+  CHECK(decode(odd, back) == Error::bad_value);
+}
+
 TEST_CASE("navi sample: type 545, samples channel, offset and turn in its Link's frame, both ways (row 316)") {
   CHECK(static_cast<std::uint16_t>(MessageType::navi_sample) == 545);
   CHECK(channel_of(MessageType::navi_sample) == kChannelPlayerSamples);
@@ -3151,6 +3207,54 @@ TEST_CASE("mod settings: type 491, session channel, unique keys (modloader)") {
   CHECK(encode(longer, out) == Error::string_too_long);
 }
 
+TEST_CASE("mod settings: a long OOTRR settings string goes whole, all values within one packet (row 447, protocol 20)") {
+  CHECK(kProtocolVersion == 20);  // row 447's bump (MOD_SETTINGS values past 400); the next bump changes this pin
+  // The player's string was about 700 characters (OOTRR1-AMAQABABAAD...AQD365): refused at 400 before.
+  const std::string player = "OOTRR1-" + std::string(700, 'Q');
+  const std::string longest = "OOTRR1-" + std::string(kMaxModSettingValueChars - 7, 'Q');
+  for (const std::string& value : {player, longest}) {
+    ModSettings m{0, {{"oot-remake-randomizer", "seed", "abcd1234"}, {"oot-remake-randomizer", "settings", value}}};
+    const Bytes b = must_encode(Message{m});
+    Message back;
+    REQUIRE(decode(b, back) == Error::none);
+    CHECK(std::get<ModSettings>(back).settings[1].value == value);
+    JoinWorld w;
+    w.host_name = "Saria";
+    w.rando = m.settings;
+    const Bytes rb = must_encode(Message{Refused{RefuseReason::wrong_world, w}});
+    REQUIRE(decode(rb, back) == Error::none);
+    REQUIRE(std::get<Refused>(back).world.has_value());
+    CHECK(std::get<Refused>(back).world->rando[1].value == value);
+  }
+  // Every entry's budget does not grow: all values of one message together at most kMaxModSettingValuesBytes.
+  Bytes out;
+  ModSettings two{0, {{"a", "x", longest}, {"a", "y", longest}}};
+  CHECK(encode(two, out) == Error::string_too_long);
+  JoinWorld w2;
+  w2.host_name = "Saria";
+  w2.rando = two.settings;
+  CHECK(encode(Refused{RefuseReason::wrong_world, w2}, out) == Error::string_too_long);
+  // The fullest message the rules let through still fits one packet (a body of at most 65535 bytes): 32 entries
+  // with the longest ids and keys, values of exactly kMaxModSettingValuesBytes together.
+  ModSettings full;
+  std::size_t left = kMaxModSettingValuesBytes;
+  for (std::size_t i = 0; i < kMaxModSettingEntries; ++i) {
+    std::string id(kMaxModIdChars, 'm');
+    id.replace(0, 2, std::to_string(10 + i));
+    const std::size_t n = i == 0 ? std::min(left, kMaxModSettingValueChars) : left / (kMaxModSettingEntries - i);
+    full.settings.push_back({id, std::string(kMaxModSettingKeyChars, 'k'), std::string(n, 'v')});
+    left -= n;
+  }
+  CHECK(left == 0);
+  const Bytes fb = must_encode(Message{full});
+  CHECK(fb.size() <= 4 + 0xffff);
+  Message back;
+  REQUIRE(decode(fb, back) == Error::none);
+  CHECK(std::get<ModSettings>(back) == full);
+  full.settings[1].value += "v";   // one byte past the budget
+  CHECK(encode(full, out) == Error::string_too_long);
+}
+
 TEST_CASE("mod data: type 492, session channel, 0 to 64 bytes, a mod id and key (issue 250)") {
   CHECK(static_cast<int>(MessageType::mod_data) == 492);
   CHECK(channel_of(MessageType::mod_data) == kChannelSession);
@@ -3397,7 +3501,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   CHECK(check_received(ask, Sender::client, kChannelSession) == Error::wrong_channel);
   CHECK(check_received(LiftAsk{1, 2, 0}, Sender::server, kChannelOwnership) == Error::none);
   Bytes b = must_encode(ask);
-  CHECK(b.size() == kHeaderSize + 4);  // lift-hot-model: u16 lift last
+  CHECK(b.size() == kHeaderSize + 4);  // lift-model: u16 lift last
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LiftAsk>(back) == std::get<LiftAsk>(ask));
@@ -3444,7 +3548,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   CHECK(sender_of(self) == std::optional<std::uint8_t>(1));
 }
 
-// lift-hot-model: the lift's number is the last u16 of LIFT_ASK, LIFT_ANSWER and LIFT_PLACE; a body without it (a game
+// lift-model: the lift's number is the last u16 of LIFT_ASK, LIFT_ANSWER and LIFT_PLACE; a body without it (a game
 // before it) reads as lift 0, which matches any lift.
 TEST_CASE("player lift messages: the lift number, and a body without it") {
   const Message messages[] = {LiftAsk{0, 2, 0x1234}, LiftAnswer{0, 1, LiftRefusal::freed, 0x1234},
@@ -3918,10 +4022,11 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 
   BossAction walk{0x2a, 0, 0x1, {Vec3{1.0f, 2.0f, 3.0f}, std::nullopt, std::nullopt}, std::nullopt, true};
   BossAction swing{0x2b, 0, 0, {}, std::array<float, 2>{0.5f, -1.0f}, false};
-  const FormMoves moves{0, 3, 9, {FormMove{8, walk}, FormMove{9, swing}}};
+  const FormMoves moves{0, 3, 9, {FormMove{8, walk, ""}, FormMove{9, swing, "Fast"}}};
   const Bytes mb = must_encode(Message{moves});
-  // player, epoch, seq, count; per move seq + verb, slot, flags, mask + floats (3 for walk, 2 for swing)
-  CHECK(mb.size() == 4 + 1 + 4 + 4 + 1 + (4 + 4 + 4 + 2 + 1 + 12) + (4 + 4 + 4 + 2 + 1 + 8));
+  // player, epoch, seq, count; per move seq + verb, slot, flags, mask + floats (3 for walk, 2 for swing), then its
+  // variation (u16 length + chars: design-form-actions-all P2)
+  CHECK(mb.size() == 4 + 1 + 4 + 4 + 1 + (4 + 4 + 4 + 2 + 1 + 12 + 2) + (4 + 4 + 4 + 2 + 1 + 8 + 2 + 4));
   REQUIRE(decode(mb, back) == Error::none);
   CHECK(back == Message{moves});
   CHECK(check_received(Message{moves}, Sender::client, kChannelPlayerSamples) == Error::none);
@@ -3941,8 +4046,20 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   bad_moves = moves;
   bad_moves.recent[0].action.places[0] = Vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
   CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  // design-form-actions-all P2: a bad variation name drops the whole message.
+  bad_moves = moves;
+  bad_moves.recent[1].variant = "Has space";
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves.recent[1].variant = std::string(kMaxBossVariantChars + 1, 'a');
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  Bytes bad_name = mb;
+  bad_name[bad_name.size() - 2] = ' ';  // ("Fast" -> "Fa t" on the wire)
+  CHECK(decode(bad_name, back) == Error::bad_value);
+  bad_moves = moves;
+  bad_moves.recent[1].variant = std::string(kMaxBossVariantChars, 'a');
+  CHECK(encode(Message{bad_moves}, out) == Error::none);
   bad_moves = FormMoves{0, 1, 20, {}};
-  for (std::uint32_t s = 11; s <= 20; ++s) bad_moves.recent.push_back(FormMove{s, walk});
+  for (std::uint32_t s = 11; s <= 20; ++s) bad_moves.recent.push_back(FormMove{s, walk, ""});
   CHECK(encode(Message{bad_moves}, out) == Error::bad_value);  // more than kMaxBossChanges
   Bytes count_byte = mb;
   count_byte[4 + 1 + 4 + 4] = static_cast<std::uint8_t>(kMaxBossChanges + 1);
@@ -4039,7 +4156,7 @@ TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's wo
   w.host_release = "v0.12.0";
   w.host_seeds = {ModEntry{"randomizer-abc", "", {}}};   // (a hash may be zero here)
   w.rando = {{"oot-remake-randomizer", "seed", "abc"},
-             {"oot-remake-randomizer", "settings", "OOTRR1-" + std::string(393, 'A')}};   // 400 characters
+             {"oot-remake-randomizer", "settings", "OOTRR1-" + std::string(kMaxModSettingValueChars - 7, 'A')}};
   Refused r{RefuseReason::wrong_world, w};
   b = must_encode(r);
   REQUIRE(decode(b, m) == Error::none);
@@ -4052,10 +4169,10 @@ TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's wo
   no_name.host_name.clear();
   CHECK(encode(Refused{RefuseReason::wrong_world, no_name}, out) == Error::bad_value);
   JoinWorld long_value = w;
-  long_value.rando[1].value += "A";   // 401
+  long_value.rando[1].value += "A";   // one past kMaxModSettingValueChars
   CHECK(encode(Refused{RefuseReason::wrong_world, long_value}, out) == Error::string_too_long);
-  // A MOD_SETTINGS value of 400 characters goes (256 before), 401 does not.
-  ModSettings settings{0, {{"oot-remake-randomizer", "settings", std::string(400, 'A')}}};
+  // A MOD_SETTINGS value of kMaxModSettingValueChars goes (256 before protocol 19, 400 in 19), one more does not.
+  ModSettings settings{0, {{"oot-remake-randomizer", "settings", std::string(kMaxModSettingValueChars, 'A')}}};
   CHECK(encode(settings, out) == Error::none);
   settings.settings[0].value += "A";
   CHECK(encode(settings, out) == Error::string_too_long);

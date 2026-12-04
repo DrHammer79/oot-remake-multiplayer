@@ -297,6 +297,23 @@ Error encode_body(const Welcome& m, Writer& w) {
   return Error::none;
 }
 
+// MOD_SETTINGS' and REFUSED's mod settings: valid ids and keys, a mod id and key once, each value at most
+// kMaxModSettingValueChars and all values together at most kMaxModSettingValuesBytes (protocol 20, row 447).
+Error check_mod_setting_values(const std::vector<ModSetting>& settings) {
+  std::size_t bytes = 0;
+  for (std::size_t i = 0; i < settings.size(); ++i) {
+    const ModSetting& s = settings[i];
+    if (!valid_mod_id(s.mod_id) || !valid_mod_key(s.key)) return Error::bad_value;
+    COOP_TRY(check_string(s.value, kMaxModSettingValueChars));
+    bytes += s.value.size();
+    if (bytes > kMaxModSettingValuesBytes) return Error::string_too_long;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (settings[j].mod_id == s.mod_id && settings[j].key == s.key) return Error::bad_value;
+    }
+  }
+  return Error::none;
+}
+
 // REFUSED: u8 reason; with wrong_world (and only then) the host's world: u8 mismatch (1 to 3), str host name, str host
 // release, the host's seeds (as HELLO's, hashes may be zero), u8 count and per randomizer setting str mod id, str key,
 // str value.
@@ -308,15 +325,7 @@ Error check_join_world(const JoinWorld& w) {
   COOP_TRY(check_string(w.host_release, kMaxBuildIdChars));
   COOP_TRY(check_seeds(w.host_seeds, /*hashed=*/false));
   if (w.rando.size() > kMaxModSettingEntries) return Error::bad_value;
-  for (std::size_t i = 0; i < w.rando.size(); ++i) {
-    const ModSetting& s = w.rando[i];
-    if (!valid_mod_id(s.mod_id) || !valid_mod_key(s.key)) return Error::bad_value;
-    COOP_TRY(check_string(s.value, kMaxModSettingValueChars));
-    for (std::size_t j = 0; j < i; ++j) {
-      if (w.rando[j].mod_id == s.mod_id && w.rando[j].key == s.key) return Error::bad_value;
-    }
-  }
-  return Error::none;
+  return check_mod_setting_values(w.rando);
 }
 
 Error encode_body(const Refused& m, Writer& w) {
@@ -1538,6 +1547,40 @@ Error decode_body(Reader& r, NaviSample& m) {
   for (float& f : m.offset) COOP_READ(r.f32(f));
   for (float& f : m.rotation) COOP_READ(r.f32(f));
   return check_navi_sample(m);
+}
+
+Error check_navi_state(const NaviState& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  if (m.type > kNaviAttentionAsEnemyGimmick) return Error::bad_value;
+  if ((m.flags & ~(kNaviLockingOn | kNaviHidden)) != 0) return Error::bad_value;
+  if (m.target > kMaxPlayers) return Error::bad_value;
+  if (m.target != 0 && m.target == m.player_number) return Error::bad_value;
+  if (!all_finite(m.rel)) return Error::bad_value;
+  for (float f : m.rel) {
+    if (std::fabs(f) > kMaxNaviOffset || (m.target == 0 && f != 0.0f)) return Error::bad_value;
+  }
+  return Error::none;
+}
+
+// NAVI_STATE: u8 player, u8 type, u8 flags, u8 target, rel 3 x f32.
+Error encode_body(const NaviState& m, Writer& w) {
+  COOP_TRY(check_navi_state(m));
+  w.u8(m.player_number);
+  w.u8(m.type);
+  w.u8(m.flags);
+  w.u8(m.target);
+  for (float f : m.rel) w.f32(f);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, NaviState& m) {
+  m = NaviState{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.type));
+  COOP_READ(r.u8(m.flags));
+  COOP_READ(r.u8(m.target));
+  for (float& f : m.rel) COOP_READ(r.f32(f));
+  return check_navi_state(m);
 }
 
 Error check_player_input(const PlayerInput& m) {
@@ -2927,15 +2970,7 @@ Error decode_body(Reader& r, ModList& m) {
 
 Error check_mod_settings(const ModSettings& m) {
   if (!valid_player_or_self(m.player_number) || m.settings.size() > kMaxModSettingEntries) return Error::bad_value;
-  for (std::size_t i = 0; i < m.settings.size(); ++i) {
-    const ModSetting& s = m.settings[i];
-    if (!valid_mod_id(s.mod_id) || !valid_mod_key(s.key)) return Error::bad_value;
-    COOP_TRY(check_string(s.value, kMaxModSettingValueChars));
-    for (std::size_t j = 0; j < i; ++j) {
-      if (m.settings[j].mod_id == s.mod_id && m.settings[j].key == s.key) return Error::bad_value;
-    }
-  }
-  return Error::none;
+  return check_mod_setting_values(m.settings);
 }
 
 // Split screen (docs/protocol.md, "Local players").
@@ -3482,7 +3517,7 @@ Error decode_body(Reader& r, BombShare& m) {
   return Error::none;
 }
 
-// LIFT_ASK: u8 player, u8 lifted (1 to 4, not the player), u16 lift (the lift's number; lift-hot-model: always
+// LIFT_ASK: u8 player, u8 lifted (1 to 4, not the player), u16 lift (the lift's number; lift-model: always
 // written; a body without it, from a game before it, reads as 0).
 Error encode_body(const LiftAsk& m, Writer& w) {
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number) {
@@ -3763,8 +3798,9 @@ Error decode_body(Reader& r, PlayerForm& m) {
   return check_player_form(m);
 }
 
-// FORM_MOVES: u8 player, u32 epoch (not 0), u32 seq, u8 count (0 to kMaxBossChanges), then per move u32 seq and the
-// action as component 20 writes it (write_boss_action). Seqs rising, none 0, none above seq; floats finite.
+// FORM_MOVES: u8 player, u32 epoch (not 0), u32 seq, u8 count (0 to kMaxBossChanges), then per move u32 seq, the
+// action as component 20 writes it (write_boss_action) and its variation (string, empty: the plain command;
+// design-form-actions-all P2). Seqs rising, none 0, none above seq; floats finite; names ValidVariantName.
 Error check_form_moves(const FormMoves& m) {
   if (!valid_player_or_self(m.player_number) || m.epoch == 0) return Error::bad_value;
   if (m.recent.size() > kMaxBossChanges) return Error::bad_value;
@@ -3776,6 +3812,7 @@ Error check_form_moves(const FormMoves& m) {
       if (p && !all_finite(*p)) return Error::bad_value;
     }
     if (move.action.extra && !all_finite(*move.action.extra)) return Error::bad_value;
+    if (!ValidVariantName(move.variant)) return Error::bad_value;
   }
   return Error::none;
 }
@@ -3789,6 +3826,7 @@ Error encode_body(const FormMoves& m, Writer& w) {
   for (const FormMove& move : m.recent) {
     w.u32(move.seq);
     write_boss_action(move.action, w);
+    w.str(move.variant);
   }
   return Error::none;
 }
@@ -3805,6 +3843,7 @@ Error decode_body(Reader& r, FormMoves& m) {
   for (FormMove& move : m.recent) {
     COOP_READ(r.u32(move.seq));
     COOP_TRY(read_boss_action(r, move.action));
+    COOP_TRY(r.str(move.variant, kMaxBossVariantChars));
   }
   return check_form_moves(m);
 }
@@ -4251,7 +4290,7 @@ MessageType type_of(const Message& message) {
       MessageType::boss_alive,
       MessageType::emote,
       MessageType::party_wait_mode,
-      MessageType::navi_sample,
+      MessageType::navi_sample, MessageType::navi_state,
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
   };
@@ -4267,6 +4306,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::form_moves:
     case MessageType::test_payload:
@@ -4387,6 +4427,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::form_moves:
     case MessageType::local_sample:
@@ -4472,6 +4513,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::test_payload:
     case MessageType::join_partner:
@@ -4566,7 +4608,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, SavePart> || std::is_same_v<T, PlayerLife> ||
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
-                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> ||
+                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
                       std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> ||
                       std::is_same_v<T, PlatformClock> ||
@@ -4709,6 +4751,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_pose: return decode_as<PlayerPose>(body, out);
     case MessageType::player_ride: return decode_as<PlayerRide>(body, out);
     case MessageType::navi_sample: return decode_as<NaviSample>(body, out);
+    case MessageType::navi_state: return decode_as<NaviState>(body, out);
     case MessageType::player_input: return decode_as<PlayerInput>(body, out);
     case MessageType::time_of_day: return decode_as<TimeOfDay>(body, out);
     case MessageType::object_group: return decode_as<ObjectGroup>(body, out);

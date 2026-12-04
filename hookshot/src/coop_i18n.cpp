@@ -442,7 +442,7 @@ constexpr Entry kzh_Hans[] = {
     {"Counts after a restart.", "重启后生效。"},
     {"Type or Ctrl+V, then Enter. Esc: as it was.", "输入或按 Ctrl+V，然后按 Enter。Esc：保持原样。"},
     {"{} characters ({} of {} bytes)", "{} 个字符（{} / {} 字节）"},
-    {"Restart the game to use the changes.", "重启游戏以应用改动。"},
+    {"Reset the game to use the changes.", "重启游戏以应用改动。"},
     {"Switch", "切换"},
     {"Co-op: waiting for the host's list of mods.", "联机：正在等待房主的模组列表。"},
     {"Co-op: your mods match the host's.", "联机：你的模组与房主一致。"},
@@ -1879,7 +1879,7 @@ constexpr Entry kzh_Hant[] = {
     {"Counts after a restart.", "重新啟動後生效。"},
     {"Type or Ctrl+V, then Enter. Esc: as it was.", "輸入或按 Ctrl+V，然後按 Enter。Esc：保持原樣。"},
     {"{} characters ({} of {} bytes)", "{} 個字符（{} / {} 字節）"},
-    {"Restart the game to use the changes.", "重新啟動遊戲以套用變更。"},
+    {"Reset the game to use the changes.", "重新啟動遊戲以套用變更。"},
     {"Switch", "切換"},
     {"Co-op: waiting for the host's list of mods.", "連線：正在等待房主的模組清單。"},
     {"Co-op: your mods match the host's.", "連線：你的模組與房主一致。"},
@@ -3314,6 +3314,10 @@ constexpr Shape kShapes[] = {
     // the shapes with an empty end below ("Player {}"), which a name could also fit.
     {"", " took the blue warp", "{} took the blue warp", false},
     {"", " left the boss room", "{} left the boss room", false},
+    // design-form-unlock-banner (lichii/hook/coop_form_unlock_notice.h): "<the game's name of the enemy> form
+    // unlocked! ..." on the game's banner, the name put in by TrAround. Before " left" (a longer end first).
+    {"", " form unlocked! Hold the left stick down to swap.", "{} form unlocked! Hold the left stick down to swap.", false},
+    {"", " form unlocked! Child Link can swap to it.", "{} form unlocked! Child Link can swap to it.", false},
     // The chat's join and leave notices (lichii/hook/coop_hook.cpp): "<name> joined" / "<name> left".
     // They had no shape, so the whole line missed the table and stayed English ("Saria left").
     // After " left the boss room": longest end first.

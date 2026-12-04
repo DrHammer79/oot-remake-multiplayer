@@ -83,6 +83,7 @@
 #include "coop_camera.h"
 #include "coop_colors.h"
 #include "coop_chat.h"
+#include "coop_hud_hearts.h"
 #include "coop_hud.h"  // the HUD's hearts (PLAYER_LIFE), docs/overlay.md
 #include "coop_cheats.h"
 #include "coop_link_life.h"
@@ -132,7 +133,9 @@
 #include "coop_ride.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
+#include "coop_form_unlock_notice.h"
 #include "coop_form_copies_game.h"
 #include "coop_voice.h"
 #include "coop_settings.h"
@@ -145,6 +148,8 @@
 #include "coop_map_refresh.h"
 #include "coop_life_gauge.h"
 #include "coop_time.h"
+#include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
+#include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
 #include "coop_boundary.h"
 #include "coop_world.h"
@@ -679,7 +684,7 @@ public:
         }
         // Row 219 (#84): every one-time placement of the game as served (the kit's start lists them, a seed's
         // one-time pots too), shared from the start: the host's snapshot then carries one taken before a save +
-        // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime).
+        // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime). Row 471: + gold twins.
         CoopPickups::SetOneTime({});
         if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
             std::string note;
@@ -690,9 +695,20 @@ public:
                 for (const std::uint64_t key : list->holders) {
                     session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
                 }
+                // Row 471: an OOTRR >= 0.9.0 seed's gold pots, crates, rocks, grass and beehives: the revealed
+                // pickup's key and the spot's RandoBrk.* Bool, so the item is given once for the group (the flag
+                // one way like a chest's opened Bool: the scene then places the game's own actor in every game).
+                for (const std::uint64_t key : list->twins) {
+                    session_->share_pickup(coop::protocol::FlagKey::key64_flag(key));
+                }
+                for (const std::uint32_t flag : list->flags) {
+                    session_->share_pickup_named(coop::protocol::FlagKey(flag, std::uint16_t{0}));
+                }
                 CoopPickups::SetOneTime(*list);
-                LOG_INFO(Core, "coop: flags: {} one-time pickups and {} one-time holders shared from {}",
-                         list->pickups.size(), list->holders.size(), file);
+                LOG_INFO(Core,
+                         "coop: flags: {} one-time pickups, {} one-time holders, {} gold-twin pickups and {} "
+                         "gold-twin flags shared from {}",
+                         list->pickups.size(), list->holders.size(), list->twins.size(), list->flags.size(), file);
             }
             if (!note.empty()) {
                 LOG_INFO(Core, "coop: flags: {}", note);
@@ -1279,7 +1295,13 @@ public:
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
         if (memory) {  // docs/flags.md, "Saves": no scene for a while is the title screen
-            session_->set_scene_readable(coop::host::PlayerReader(*memory).read_scene().has_value());
+            const bool scene_reads = coop::host::PlayerReader(*memory).read_scene().has_value();
+            session_->set_scene_readable(scene_reads);
+            // Our double defence, told to the others (design-race-hearts-dd). Only while the scene reads: at the
+            // title or in a load the flag may read false and would clear what we said.
+            CoopHud::SetOwnDefence(scene_reads
+                                       ? coop::host::GameFlags(*memory).get_bool(CoopHudHearts::kDefenceUpHash)
+                                       : std::nullopt);
         }
 #ifdef COOP_HOOKSHOT
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").
@@ -1572,6 +1594,13 @@ public:
                 if (coop::host::is_hud_dungeon_item(r.key)) {
                     CoopMapRefresh::TheRefresher().Want(SteadyMs(), r.key.hash, r.after.value);
                 }
+            }
+        }
+        // Row 73 phase 2: a locked door's open Bool from another game (live, join, a host save load) opens a lock
+        // our game has loaded already (it reads the Bool only at its room's load): a key is lent at it.
+        for (const auto& r : report.received) {
+            if (r.key.kind == coop::protocol::FlagKeyKind::named && r.key.index == 0) {
+                CoopObjects::LockDoorFlagReceived(r.key.hash, r.before.value, r.after.value, r.from);
             }
         }
         // Chat notices (docs/setup.md): what another player's change gave us.
@@ -1953,12 +1982,22 @@ public:
                 for (auto& s : shown) {
                     const auto* player = p.player(s.number);
                     s.head = HeadHeight(player ? player->age() : std::nullopt);
+                    // Row 449: a carrier's tag over the player it holds up (not on the carried Link).
+                    if (const std::uint8_t carried = CoopPuppet::CarriedForTag(s.number)) {
+                        const auto* held = carried == CoopPuppet::kTagCarriesUs ? nullptr : p.player(carried);
+                        const std::optional<coop::protocol::Age> held_age =
+                            carried == CoopPuppet::kTagCarriesUs ? (reading ? reading->age : std::nullopt)
+                                                                 : (held ? held->age() : std::nullopt);
+                        s.head = CoopPuppet::CarrierTagHead(s.head, carried, HeadHeight(held_age));
+                    }
                 }
                 // The same rule as the puppet: no marker for a player in
                 // another scene or while our own cutscene runs; and none while
-                // their copy here is not live (row 352: marker_shown).
+                // their copy here is not live (row 352: marker_shown), unless
+                // it will not come here at all (row 469: NoCopyPuppets).
                 const bool copies_on = CoopPuppet::PuppetsOn();
                 const std::uint32_t live = CoopPuppet::LivePuppets();
+                const std::uint32_t no_copy = CoopPuppet::NoCopyPuppets();
                 for (const auto& s : shown) {
                     const auto* player = p.player(s.number);
                     const std::optional<std::string_view> theirs =
@@ -1966,9 +2005,10 @@ public:
                     const std::optional<std::string_view> ours =
                         coop::host::view_of(view.scene);
                     const bool copy_live = s.number < 32 && (live & (1u << s.number)) != 0;
+                    const bool copy_none = s.number < 32 && (no_copy & (1u << s.number)) != 0;
                     if (!coop::host::marker_shown(
                             coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
-                            copies_on, copy_live)) {
+                            copies_on, copy_live, copy_none)) {
                         view.hidden.push_back(s.number);
                     }
                     // Their voice: the place alone (row 155: our talk hides the puppet, not the voice).
@@ -1982,6 +2022,8 @@ public:
         // Local co-op (coop_local_game.h): the first Link this frame, then its Core's step, before the puppets are planned.
         CoopLocalGame::Frame({view.game && view.scene.has_value(), view.position,
                               view.age == coop::protocol::Age::adult});
+        // design-forms-native-463 P1 (b): a player whose enemy form's copy is live here has no Link body.
+        CoopPuppet::SetFormed(CoopFormCopiesGame::HideLinkOf());
         CoopPuppet::Publish(view.game ? base_ : 0, view.scene, view.position, event,
                             report.connected ? session_.get() : nullptr, report.server_now_us);
         // Proximity voice (docs/voice.md): our microphone out, theirs at their Links.
@@ -2096,6 +2138,9 @@ public:
             for (const auto& form : CoopEnemyForms::kForms) {
                 kinds.push_back(form.enemy);
             }
+            // design-form-unlock-banner: no player reading (a reload, a death, a load): the next counter read is a
+            // baseline, so the forms a loaded save already has are never announced.
+            if (!reading) CoopEnemyFormsUnlock::Loading();
             for (const auto& line : CoopEnemyFormsUnlock::Frame(
                      CoopEnemyFormsGame::SwitchOn(), view.game && memory.has_value(), kinds,
                      [&memory](std::uint32_t h) -> std::optional<std::int32_t> {
@@ -2110,8 +2155,25 @@ public:
                      CoopEnemyFormsGame::AllUnlocked())) {
                 LOG_INFO(Core, "coop: enemy form: {}", line);
             }
+            if (const auto line = CoopEnemyFormsUnlock::TakeBaselineLine()) {
+                LOG_INFO(Core, "coop: enemy form: {}", *line);
+            }
+            // design-form-unlock-banner: a kind earned just now waits for free play (the swap button's own rule: in
+            // play, no event, no menu (the world-running pause is a menu too), no swap strip), then the native step
+            // shows it on the game's banner once (coop_hookshot.cpp NativeStep, coop_form_unlock_notice.h).
+            for (const auto& line : CoopFormUnlockNotice::Frame(
+                     CoopEnemyFormsUnlock::TakeNewlyEarned(), CoopSave::TitleUp(),
+                     view.game && reading && !reading->event_running.value_or(false) &&
+                         !reading->in_menu.value_or(false) && !CoopEnemyFormsGame::StripOpen(),
+                     reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                             : std::nullopt,
+                     static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    std::chrono::steady_clock::now().time_since_epoch())
+                                                    .count()))) {
+                LOG_INFO(Core, "coop: enemy form: {}", line);
+            }
         }
-        // Row 342: our enemy form (coop_enemy_forms_game.h), solo too: hold D-pad Down.
+        // Row 342: our enemy form (coop_enemy_forms_game.h), solo too: hold the left stick in.
         CoopEnemyFormsGame::Frame(view.game ? base_ : 0, view.scene,
                                   reading && reading->event_running.value_or(false),
                                   reading && reading->in_menu.value_or(false),
@@ -2135,8 +2197,13 @@ public:
                         reading && reading->event_running.value_or(false),  // issue 192: no nudge in a cutscene
                         // Row 164 follow-up: our game paused (a menu in front, no event), for the host's catch-up.
                         // Row 299: not while the world runs under the menu (its clock runs: nothing to make up).
-                        reading && reading->in_menu.value_or(false) && !reading->menu_world_runs &&
-                            !reading->event_running.value_or(false));
+                        // pause-run-v2 phase 3: with "World runs" in force an event of ours too (the others' clocks
+                        // run on through it; a clock that ran through it makes nothing up: CoopTime::ClockMayStand).
+                        CoopTime::ClockMayStand(reading && reading->in_menu.value_or(false) &&
+                                                    !reading->menu_world_runs &&
+                                                    !reading->event_running.value_or(false),
+                                                reading && reading->event_running.value_or(false),
+                                                CoopPauseWorldMode::InForce()));
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
@@ -2442,8 +2509,10 @@ public:
 
 private:
     // Row 238 (coop_life_gauge.h): after co-op wrote life, max life or magic (any Int write of the flag setter, the
-    // object walk's writes to our Link), the game's own refresh action's work, in its order: the HUD found by its
-    // hash, then the heart gauge's refresh and the magic gauge's. Logs the heart gauge's own max before and after.
+    // object walk's writes to our Link), the game's own refresh action, whole and in its order (design-magic-flash):
+    // the start half (the HUD found by its hash, the heart gauge's refresh, the magic gauge's), then each frame the
+    // update half (the HUD again, the hearts step, the magic step) until it ends (CoopLifeGauge::Runner). Logs the heart
+    // gauge's own max and the magic gauge's state byte and timer at the start and at the end; writes neither.
     // LICHII_COOP_LIFE_GAUGE=0 turns it off.
     void AddLifeGaugeCaller() {
         if (EnvString("LICHII_COOP_LIFE_GAUGE") == "0") {
@@ -2454,14 +2523,19 @@ private:
             if (CoopLifeGauge::Shown(hash)) CoopLifeGauge::TheRefresher().Want(SteadyMs());
         });
         struct Step {
-            int at = 0;             // 0: nothing asked; 1: the HUD asked; 2: hearts refreshed; 3: magic refreshed
-            std::uint64_t hud = 0;  // the HUD object (this frame only)
-            std::int32_t max_before = -1;
+            CoopLifeGauge::Runner runner;
+            std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
+            int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
+            bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
+            int form_writes = 0;           // FormGauge writes logged this form (the first ones, then every 200th)
         };
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
                                                              -> std::optional<CoopPuppet::Call> {
             namespace lg = CoopLifeGauge::addr;
+            using Call = CoopLifeGauge::Runner::Call;
+            using Event = CoopLifeGauge::Runner::Event;
+            auto& r = s.runner;
             const auto u64_at = [&guest](std::uint64_t at) {
                 std::uint64_t v = 0;
                 return at != 0 && guest.Read(at, &v, sizeof v) ? v : 0;
@@ -2470,58 +2544,149 @@ private:
                 std::int32_t v = -1;
                 return guest.Read(at, &v, sizeof v) ? v : -1;
             };
-            CoopPuppet::Call c;
+            const auto magic_state = [&guest](std::uint64_t magic) {
+                std::uint8_t v = 0;
+                return magic != 0 && guest.Read(magic + lg::kMagicState, &v, sizeof v) ? int{v} : -1;
+            };
+            const auto magic_timer = [&guest](std::uint64_t magic) {
+                float v = -1.0f;
+                return magic != 0 && guest.Read(magic + lg::kMagicTimer, &v, sizeof v) ? v : -1.0f;
+            };
+            // design-form-damage D1 (CoopLifeGauge::FormGauge): with a form on, the heart gauge found by this frame's
+            // HUD lookup shows the form's pair, written as the game's refresh writes it, only when it differs.
+            const auto form_words = [&](std::uint64_t hearts) {
+                const auto pair = CoopLifeGauge::TheFormGauge().Pair();
+                if (!pair) {
+                    s.form_writes = 0;
+                    return;
+                }
+                CoopLifeGauge::GaugeWords now;
+                if (hearts == 0 || !guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) ||
+                    !guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) ||
+                    !guest.Read(hearts + lg::kGaugeFlags, &now.flags, sizeof now.flags)) {
+                    return;
+                }
+                const auto w = CoopLifeGauge::FormWords(now, *pair);
+                if (!w) return;
+                guest.Write(hearts + lg::kGaugeFlags, &w->flags, sizeof w->flags);
+                guest.Write(hearts + lg::kGaugeLife, &w->life, sizeof w->life);
+                guest.Write(hearts + lg::kGaugeShownLife, &w->shown_life, sizeof w->shown_life);
+                guest.Write(hearts + lg::kGaugeMax, &w->max, sizeof w->max);
+                guest.Write(hearts + lg::kGaugeShownMax, &w->shown_max, sizeof w->shown_max);
+                if (s.form_writes < 8 || s.form_writes % 200 == 0) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: wrote life {} max {} (was {} of {}), flags 0x{:04x} -> "
+                                   "0x{:04x} (design-form-damage N7)", w->life, w->max, now.life, now.max, now.flags,
+                             w->flags);
+                }
+                ++s.form_writes;
+            };
+            Call next = Call::kNone;
+            bool form_find_back = false;
             if (!after_call) {
-                // The last frame's calls ran out before this chain ended (CoopSvc::kCallsPerFrame): asked again.
-                if (s.at != 0) CoopLifeGauge::TheRefresher().Want(SteadyMs());
-                s = {};
-                if (base_ == 0 || !CoopLifeGauge::TheRefresher().Due(SteadyMs())) return std::nullopt;
-                const std::uint64_t registry = u64_at(u64_at(base_ + lg::kHudRegistry));
-                if (registry == 0) {
-                    LOG_INFO(Core, "coop: life gauge: no HUD registry now: not refreshed");
+                const bool idle = r.Idle();
+                next = r.Frame(base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs()),
+                               base_ != 0 && CoopLifeGauge::TheRefresher().InPlay());
+                if (idle) s.max_before = -1;
+                s.form_find = false;
+                if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
+                    CoopLifeGauge::TheFormGauge().Pair()) {
+                    s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
+                    next = Call::kFind;
+                }
+            } else if (std::exchange(s.form_find, false)) {
+                // FormGauge's own HUD lookup returned (the Runner asked nothing this frame).
+                form_find_back = true;
+                const std::uint64_t hud = result;
+                form_words(hud ? u64_at(hud + lg::kHudHearts) : 0);
+            } else {
+                // The call asked last returned: the HUD lookup or a gauge call.
+                if (r.Asked() == Call::kFind) {
+                    const std::uint64_t hud = result;
+                    const std::uint64_t hearts = hud ? u64_at(hud + lg::kHudHearts) : 0;
+                    if (hearts != 0 && s.max_before < 0) s.max_before = s32_at(hearts + lg::kGaugeMax);
+                    next = r.Found(hud, hearts, hud ? u64_at(hud + lg::kHudMagic) : 0);
+                    form_words(hearts);
+                } else {
+                    next = r.Returned(result);
+                }
+            }
+            if (form_find_back) return std::nullopt;
+            std::uint64_t registry = 0;
+            if (next == Call::kFind && (registry = u64_at(u64_at(base_ + lg::kHudRegistry))) == 0) {
+                if (s.form_find) {
+                    s.form_find = false;  // no HUD registry now (a load): no lookup
                     return std::nullopt;
                 }
-                s.at = 1;
+                next = r.Found(0, 0, 0);  // no HUD registry now (a load): as no HUD
+            }
+            switch (r.TakeEvent()) {
+            case Event::kStarted:
+                s.state_start = magic_state(r.Magic());
+                LOG_INFO(Core, "coop: life gauge: started: HUD max {}, magic state 0x{:02x} timer {:.0f}",
+                         s32_at(r.Hearts() + lg::kGaugeMax), s.state_start < 0 ? 0 : s.state_start,
+                         magic_timer(r.Magic()));
+                break;
+            case Event::kEnded: {
+                const std::uint64_t hearts = r.Hearts();
+                float shown = 0.0f;
+                if (!guest.Read(hearts + lg::kGaugeShownMax, &shown, sizeof shown)) shown = -1.0f;
+                const auto link = CoopObjects::OurLife();
+                const int state_end = magic_state(r.Magic());
+                LOG_INFO(Core,
+                         "coop: life gauge: the game's refresh ran: HUD max {} -> {} (shown {}), life {}; our Link's "
+                         "life {} of {} (quarter hearts); hearts {} frames, magic {} frames, magic state 0x{:02x} -> "
+                         "0x{:02x} timer {:.0f}",
+                         s.max_before, s32_at(hearts + lg::kGaugeMax), shown, s32_at(hearts + lg::kGaugeLife),
+                         link ? link->life : -1, link ? link->max : -1, r.HeartsFrames(), r.MagicFrames(),
+                         s.state_start < 0 ? 0 : s.state_start, state_end < 0 ? 0 : state_end,
+                         magic_timer(r.Magic()));
+                s.max_before = -1;
+                break;
+            }
+            case Event::kNoGauge:
+                LOG_INFO(Core, "coop: life gauge: no HUD or heart gauge now: not refreshed");
+                s.max_before = -1;
+                break;
+            case Event::kDropped:
+                LOG_INFO(Core, "coop: life gauge: the HUD changed (a scene load) after {} hearts / {} magic frames: "
+                               "stopped", r.HeartsFrames(), r.MagicFrames());
+                s.max_before = -1;
+                break;
+            case Event::kCapped:
+                LOG_WARNING(Core, "coop: life gauge: the hearts step did not end in {} frames (magic {} frames, state "
+                                  "0x{:02x}): stopped", CoopLifeGauge::Runner::kMostStepFrames, r.MagicFrames(),
+                            std::max(0, magic_state(r.Magic())));
+                s.max_before = -1;
+                break;
+            case Event::kNone:
+                break;
+            }
+            CoopPuppet::Call c;
+            switch (next) {
+            case Call::kFind:
                 c.function = base_ + lg::kFindByHash;
                 c.x[0] = registry;
                 c.x[1] = lg::kHudHash;
-                return c;
-            }
-            if (s.at == 1) {
-                s.hud = result;
-                const std::uint64_t hearts = u64_at(s.hud + lg::kHudHearts);
-                if (s.hud == 0 || hearts == 0) {
-                    LOG_INFO(Core, "coop: life gauge: the HUD has no heart gauge now: not refreshed");
-                    s = {};
-                    return std::nullopt;
-                }
-                s.max_before = s32_at(hearts + lg::kGaugeMax);
-                s.at = 2;
+                break;
+            case Call::kHeartsStart:
                 c.function = base_ + lg::kHeartsRefresh;
-                c.x[0] = hearts;
-                return c;
+                c.x[0] = r.Hearts();
+                break;
+            case Call::kMagicStart:
+                c.function = base_ + lg::kMagicRefresh;
+                c.x[0] = r.Magic();
+                break;
+            case Call::kHeartsStep:
+                c.function = base_ + lg::kHeartsStep;
+                c.x[0] = r.Hearts();
+                break;
+            case Call::kMagicStep:
+                c.function = base_ + lg::kMagicStep;
+                c.x[0] = r.Magic();
+                break;
+            case Call::kNone: return std::nullopt;
             }
-            if (s.at == 2) {
-                s.at = 3;
-                if (const std::uint64_t magic = u64_at(s.hud + lg::kHudMagic)) {
-                    c.function = base_ + lg::kMagicRefresh;
-                    c.x[0] = magic;
-                    return c;
-                }
-            }
-            if (s.at == 3) {
-                const std::uint64_t hearts = u64_at(s.hud + lg::kHudHearts);
-                float shown = 0.0f;
-                if (hearts == 0 || !guest.Read(hearts + lg::kGaugeShownMax, &shown, sizeof shown)) shown = -1.0f;
-                const auto link = CoopObjects::OurLife();
-                LOG_INFO(Core,
-                         "coop: life gauge: the game's refresh ran: HUD max {} -> {} (shown {}), life {}; our Link's "
-                         "life {} of {} (quarter hearts)",
-                         s.max_before, hearts ? s32_at(hearts + lg::kGaugeMax) : -1, shown,
-                         hearts ? s32_at(hearts + lg::kGaugeLife) : -1, link ? link->life : -1, link ? link->max : -1);
-            }
-            s = {};
-            return std::nullopt;
+            return c;
         });
     }
 
@@ -2758,6 +2923,7 @@ private:
             view.position = reading->position;
             view.scene = reading->scene;
             view.age = reading->age;
+            if (reading->scene) CoopKillGate::TheTable().SetScene(*reading->scene);  // (the count gate's hall rule)
             ApplyEventOwner(*reading);
             // PLAYER_STATUS's in_menu/paused (coop/host/sampler.hpp status_bits; docs/puppet.md "Away"; dead is the
             // reader's own, PlayerReader::read_life): the game's menu screens (Longshot's patch 0018: one of them in
@@ -4135,6 +4301,14 @@ void LocalFrameOff(Core::System& system, bool writes) {
         // Solo: only what InPlay and Facts need.
         const auto position = reader.read_position();
         facts = {position.has_value(), position, position && reader.read_age() == coop::protocol::Age::adult};
+    }
+    // design-form-unlock-counts 2a: the count gate's hall rule holds solo too (our scene, while forms are on).
+    if (CoopEnemyFormsGame::SwitchOn()) {
+        if (full && full->scene) {
+            CoopKillGate::TheTable().SetScene(*full->scene);
+        } else if (const auto scene = reader.read_scene()) {
+            CoopKillGate::TheTable().SetScene(*scene);
+        }
     }
     if (writes) {
         CoopLocalGame::Frame(facts);

@@ -123,6 +123,13 @@ void NoteOurLinkStepHit(std::uint64_t print, const std::array<std::uint32_t, 0x9
 // flash, sparks and sound, nothing is taken. Any thread.
 void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<float, 3>& at,
                   const std::array<std::uint32_t, kPvpKindWords>& kind);
+// design-form-damage D1 step 2 (coop_pvp_native_game.cpp): a PvP strike on our enemy form `form` (its live actor,
+// CoopEnemyFormsGame::OurFormActor) is the game's own hit on the form's Life, as the enemy copies' hits are given
+// (Mover::Hit, D10): `amount` (the hitter's game applied the enemy's defence; the form takes it as it is, N6), at `at`
+// from `from`, with the strike's kind words and strength word; no attacker (another game's). Its reaction and death are
+// the enemy's own. Link's hearts are never touched. Any thread.
+void HurtOurForm(std::uint64_t form, std::int32_t amount, const std::array<float, 3>& at,
+                 const std::array<float, 3>& from, const std::array<std::uint32_t, kPvpKindWords>& kind);
 
 // Emulator thread, each frame (G1, coop/host/event_owner.hpp): whether an event
 // runs in our game (`in_event`: the actors it binds here act for it and their
@@ -178,6 +185,11 @@ void OwnCountDrops(const std::vector<std::uint32_t>& key_flags);
 // The host loaded a save (host-save's FLAG_RESET): forget the kept lock
 // breaks (WorldSync::ForgetKept). For the integrator to call on that event.
 void ForgetKeptBreaks();
+// Row 73 phase 2 (reports/design-locked-door.md): one entry of the flag sync's received list
+// (FlagWatcher::Received: live, join or reset). A locked door's open Bool (CoopDungeon::LockDoorFlags)
+// going from 0 to 1 hands each of that door's locks to WorldSync::DoorOpenedElsewhere in the next walk,
+// after a host save load's ForgetKeptBreaks. Other flags are ignored. Any thread.
+void LockDoorFlagReceived(std::uint32_t flag, std::uint32_t before, std::uint32_t after, std::uint8_t from);
 
 // Test only (coop_testinput's "kill NAME" step): the nearest actor of that
 // name to our Link takes a hit of its whole life from our Link in the next

@@ -63,6 +63,8 @@ add_executable(coop_tests
   lichii/callers_test.cpp
   lichii/hit_replay_test.cpp
   lichii/fairy_test.cpp
+  lichii/navi_state_test.cpp
+  lichii/navi_override_test.cpp
   lichii/navi_probe_test.cpp
   lichii/map_refresh_test.cpp
   lichii/life_gauge_test.cpp
@@ -84,6 +86,7 @@ add_executable(coop_tests
   lichii/enemy_shots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_shots.cpp
   lichii/drops_test.cpp
   lichii/guard_test.cpp
+  lichii/event_refused_test.cpp
   lichii/boundary_test.cpp
   lichii/event_member_test.cpp
   lichii/snap_test.cpp
@@ -131,9 +134,14 @@ add_executable(coop_tests
   lichii/boss_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_native.cpp
   lichii/enemy_forms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp
   lichii/enemy_forms_unlock_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms_unlock.cpp
+  lichii/form_unlock_notice_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_unlock_notice.cpp
+  lichii/kill_gate_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_kill_gate.cpp
   lichii/enemy_forms_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms_ui.cpp
   lichii/form_copies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_copies.cpp
+  lichii/form_grab_test.cpp
+  lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shots.cpp
+  lichii/form_anchor_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_anchor.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_char_colours.cpp
   lichii/boss_orders_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_orders.cpp
   lichii/brain_state_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_brain_state.cpp
   lichii/boss_shooter_table_test.cpp
@@ -149,6 +157,7 @@ add_executable(coop_tests
   lichii/party_wait_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_party_wait.cpp
   lichii/pvp_test.cpp
   lichii/pvp_native_test.cpp
+  lichii/pvp_stun_test.cpp
   lichii/pvp_rewind_test.cpp
   lichii/dbno_test.cpp
   lichii/dbno_body_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_dbno_body.cpp
@@ -254,13 +263,18 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/native_tags_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_tags.cpp
   hookshot/map_icons_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_map_icons.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
+  hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
+  hookshot/event_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_event_run.cpp
   hookshot/chatbox_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_chatbox.cpp
   hookshot/players_open_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_players_open.cpp
   hookshot/cheats_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_cheats_panel.cpp
   hookshot/png_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_png.cpp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
+  hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
   hookshot/party_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_party_hud.cpp
   hookshot/window_brand_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_window_brand.cpp
+  hookshot/local_pace_test.cpp
+  hookshot/kit_restart_test.cpp
   hookshot/title_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_title_menu.cpp
   hookshot/pause_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_menu.cpp
   hookshot/chat_commands_test.cpp

@@ -82,7 +82,12 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
+#include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_enemy_forms_unlock.h"
+#include "coop_form_unlock_notice.h"
+#include "coop_form_camera.h"
+#include "coop_form_swap_screen.h"
 #include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
 #include "coop_mod_api.h"
@@ -120,6 +125,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_objects.h"
+#include "coop_copy_gate.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_player_game.h"
@@ -129,6 +135,7 @@
 #include "coop_player_input.h"
 #include "coop_png.h"
 #include "coop_window_brand.h"
+#include "coop_local_pace.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
@@ -146,6 +153,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_event_run.h"
 #include "coop_longshot_settings.h"
 #include "coop_title.h"
 #include "coop_title_menu.h"
@@ -165,12 +173,18 @@
 #include "hos_coop_steer_move.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_item_step.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
+#include "hos_coop_event_pause.h"
+#include "hos_coop_event_veto.h"
+#include "hos_coop_kill_count.h"
+#include "coop_kill_gate.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
 #include "coop_fairy.h"
+#include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_pads.h"
@@ -203,7 +217,7 @@ namespace {
 const HosCoopApi* g_api = nullptr;
 std::string g_build;
 std::atomic<bool> g_on{false};  // (read on the game's threads by the world hooks)
-std::array<std::atomic<std::uint64_t>, 40> g_wrap_entry_calls{};   // (rows 368/369 probe: phase 0 calls per wrap id)
+std::array<std::atomic<std::uint64_t>, 64> g_wrap_entry_calls{};   // (rows 368/369 probe: phase 0 calls per wrap id)
 // Original game (coop_original.h): the module off, Hookshot's F1 menu with the switch's tab alone.
 std::atomic<bool> g_original_on{false};
 std::mutex g_original_mutex;
@@ -291,8 +305,11 @@ bool PuppetGuardInExe() {
 // Where that failed after all, the puppets' director learns it before the puppet exists (GearIsUnsafe,
 // issue 232), and the create is refused unless HOS_COOP_NULL_READS=0 asked for the faults
 // (coop_hookshot.h RefuseUnarmed: every held piece and the puppet itself read through null). True: make it.
+// Row 480: an enemy form (CoopForm*) arms it too (coop_hookshot.h NeedsNullPage); a refused form is asked again
+// by the forms code until its make time ends (coop_enemy_forms.h Session::kMakeMs), then the player is back to Link.
+// SetNullReadsZero(false) on a form's failed Arm: the same state a puppet's would set (the page is per game).
 bool ArmNullPage(const std::string& actor) {
-    if (actor.rfind("CoopPuppet_", 0) != 0) {
+    if (!CoopHookshot::NeedsNullPage(actor)) {
         return true;
     }
     const std::string env = Env("HOS_COOP_NULL_READS");
@@ -302,6 +319,15 @@ bool ArmNullPage(const std::string& actor) {
     }
     if (!CoopHookshot::RefuseUnarmed(actor, armed, env)) {
         return true;
+    }
+    if (actor.rfind("CoopForm", 0) == 0) {
+        static std::atomic<bool> said_form{false};
+        if (!said_form.exchange(true)) {
+            LOG_WARNING(Core, "coop: {} not made: null-pointer reads cannot give 0 in this longshot.exe (see the null "
+                              "page line above); the form is not made, back to Link (row 480)",
+                        actor);
+        }
+        return false;
     }
     static std::atomic<bool> said{false};
     if (!said.exchange(true)) {
@@ -315,6 +341,28 @@ bool ArmNullPage(const std::string& actor) {
 // Whether a perceived puppet is safe here (coop_null_page.h Armable); if not, quiet puppets everywhere.
 bool PerceivedSafe() {
     return CoopNullPage::Armable(Env("HOS_COOP_NULL_READS"), CoopNullPage::Query());
+}
+
+// Row 469 (design-fix-469 step 7): a run-long refusal of every Link puppet (null reads not armable, no puppet guard),
+// set by Refused() below on the first create it stops; a string literal, nullptr while none.
+std::atomic<const char*> g_run_hold{nullptr};
+
+// Row 469 step 7: each calc frame, before the Director runs: tell it which bodies Refused() would stop now, so it asks
+// for none of them (no refusal counted as the game's, no colour/carry fallback, no 'game does not know' line) and shows
+// those players by name tag and fairy at once (CoopPuppet::NoCopyMask).
+void HoldBodies() {
+    if (const CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr && r->HoldPack()) {
+        CoopPuppet::SetCreatesHeld(true,
+                                   r->RowsMissing() ? "the game's actor table comes from a mod without the puppet "
+                                                      "pack's rows"
+                                                    : "the randomizer seed's size table is being checked or was made "
+                                                      "again: restart the game",
+                                   "Coop");
+    } else if (const char* run = g_run_hold.load(std::memory_order_relaxed); run != nullptr) {
+        CoopPuppet::SetCreatesHeld(true, run, "CoopPuppet_");
+    } else {
+        CoopPuppet::SetCreatesHeld(false);
+    }
 }
 
 // coop_hookshot.h AllowLinkPuppets / RefuseCreate: without patch 0002 a Link-model puppet crashes Hookshot's game.
@@ -356,8 +404,15 @@ bool Refused(const CoopPuppet::Call& c) {
         }
     }
     if (!CoopHookshot::RefuseCreate(actor, allow)) {
-        return !ArmNullPage(actor);
+        if (ArmNullPage(actor)) return false;
+        // (a refused form sets it too: the same cause refuses every Link puppet, so holding them now is the same answer
+        //  their own first create would get; forms are not held by it, CoopPuppet_ only)
+        g_run_hold.store("null-pointer reads cannot give 0 in this longshot.exe", std::memory_order_relaxed);
+        HoldBodies();  // (row 469: held before the Director reads this answer)
+        return true;
     }
+    g_run_hold.store("this longshot.exe has no puppet guard", std::memory_order_relaxed);
+    HoldBodies();
     static bool said = false;
     if (!said) {
         said = true;
@@ -491,6 +546,13 @@ void SetBossNative() {
     if (t.TurnsOn() != turns) {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
+    }
+    // enemy-sync phase 2: copies held from their owner's first state (the kill switch until phase 7).
+    const bool held = CoopBossNative::CopyBodySwitch(Env("LICHII_COOP_COPY_BODY"));
+    if (t.HeldFromFirstOn() != held) {
+        t.SetHeldFromFirst(held);
+        LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
+                 held ? "on" : "off");
     }
     if (t.BrainOn() == brain && t.ActionsOn() == actions) {
         return;
@@ -673,7 +735,8 @@ void LogBossNative() {
         c.copy_life_held == said.copy_life_held && c.copy_killed == said.copy_killed &&
         c.copy_finished == said.copy_finished && c.copy_shot_hits == said.copy_shot_hits &&
         c.copy_hits_to_owner == said.copy_hits_to_owner && c.copy_own_stuns == said.copy_own_stuns &&
-        c.plain_wakes == said.plain_wakes && c.plain_deaths == said.plain_deaths &&
+        c.copy_rallies == said.copy_rallies && c.made_ours_late == said.made_ours_late &&
+        c.plain_deaths == said.plain_deaths &&
         c.action_slot_busy == said.action_slot_busy && c.action_busy_again == said.action_busy_again &&
         c.body_deaths == said.body_deaths &&
         c.variant_named == said.variant_named && c.variant_plain == said.variant_plain &&
@@ -689,10 +752,10 @@ void LogBossNative() {
     said_ms = now;
     said = c;
     LOG_INFO(Core, "coop: bosses: ours sent {} brain + {} action verbs ({} by plug); copies: {} own skipped, {} brain + "
-                   "{} action verbs put in ({} waited for a node; {} answered a busy slot, {} of them asked again next frame), {} own run in our event or after our hit ({} late, {} hits by our shots, {} own stuns; "
+                   "{} action verbs put in ({} waited for a node; {} answered a busy slot, {} of them asked again next frame), {} own run in our event, a death or a rally ({} late, {} hits by our shots, {} own stuns, {} rallies, {} made ours after our hit; "
                    "{} hits that took life left to the owner), "
                    "{} own minions not made; {} own Life steps held at 1, {} let die after the owner's, {} ended in their death; "
-                   "plain enemies: {} own other phases told, {} own wakes run, {} deaths begun; {} boss bodies dead before the outro; "
+                   "plain enemies: {} own other phases told, {} deaths begun; {} boss bodies dead before the outro; "
                    "owner's brain verbs given to copies {} ({} the copy was in already); variations put in: {} named, {} "
                    "plain, {} not known, {} past the name pools; {} through another node (the move's chose another "
                    "variation), {} with no such node left (row 222); {} own asks of the owner's move run ({} renamed to its "
@@ -701,8 +764,8 @@ void LogBossNative() {
                    "with its own AI in another move; {} owner's repeats not sent, {} left out by a copy, {} early asks "
                    "learnt, {} moves asked again (not taken; {} given up)",
              c.owner_brain, c.owner_action, c.plug_actions, c.copy_skipped, c.brain_applied, c.action_applied,
-             c.action_waiting, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_hits_to_owner, c.minions_stopped, c.copy_life_held,
-             c.copy_killed, c.copy_finished, c.plain_wants, c.plain_wakes, c.plain_deaths, c.body_deaths, c.brain_came,
+             c.action_waiting, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_rallies, c.made_ours_late, c.copy_hits_to_owner, c.minions_stopped, c.copy_life_held,
+             c.copy_killed, c.copy_finished, c.plain_wants, c.plain_deaths, c.body_deaths, c.brain_came,
              c.brain_already, c.variant_named, c.variant_plain, c.variant_unknown, c.variant_pool_full,
              c.variant_node_moved, c.variant_node_conflict, c.copy_own_move, c.own_move_renamed, c.owner_move_left, c.owner_variants, g_plug_read.load(),
              g_plug_unread.load(), c.own_starts_held, c.own_start_reasks, c.own_start_holds_capped,
@@ -999,6 +1062,7 @@ void NativeTags(void* ctx) {
 
 void RunCalls(void* ctx) {
     BridgeGuest guest;
+    HoldBodies();  // row 469
     CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
@@ -1761,12 +1825,17 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
         menu_up = g_party.game_menu_up;
     }
     if (PartyTest() && !menu_up) blocks = CoopPartyHud::TestBlocks(now), own = CoopPartyHud::TestOwn();
-    // Double defence is one for all players (a shared flag): ours is theirs. Race mode shares no flag and no message
-    // carries theirs, so it is off on their hearts then.
-    if (!blocks.empty() && !CoopRaceMode::InForce()) {
-        CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
-        const bool defence = coop::host::GameFlags(memory).get_bool(CoopPartyHud::kDefenceUpHash).value_or(false);
-        for (auto& b : blocks) b.double_defence = defence;
+    // Double defence (design-race-hearts-dd): each block has what that player's own game said (MOD_DATA
+    // coop/defence, set where the blocks are built). In co-op the flag is shared, so our own also counts for everyone
+    // (as before, and for a 0.13.0 player who says nothing); race mode shares no flag: only what each one said.
+    if (!blocks.empty()) {
+        const bool race = CoopRaceMode::InForce();
+        bool own_flag = false;
+        if (!race) {
+            CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
+            own_flag = coop::host::GameFlags(memory).get_bool(CoopHudHearts::kDefenceUpHash).value_or(false);
+        }
+        for (auto& b : blocks) b.double_defence = CoopHudHearts::ShowsDefence(b.double_defence, race, own_flag);
     }
     PartyGame party(game, ctx);
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
@@ -1988,6 +2057,12 @@ void NativeStep(void* ctx) {
     NativeGame game(ctx);
     const std::uint64_t now = SteadyMs();
     PartyStep(game, ctx, now);   // (its own memory: on even when the chat's texts got none)
+    {   // row 342 P-MENU: the form swap screen (coop_form_swap_screen.h) shows the open strip; its own memory
+        auto& swap = CoopFormSwapScreen::TheScreen();
+        swap.Step(game, CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
+                                                      CoopI18n::GameLanguage()));
+        for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
     if (g_native.block == Native::Block::kFailed) return;
     if (g_native.block == Native::Block::kNone) {
         const auto block =
@@ -2114,6 +2189,20 @@ void NativeStep(void* ctx) {
     }
     if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
+    // design-form-unlock-banner: a form unlocked just now (coop_form_unlock_notice.h; waited for free play), only with
+    // no held line and no page up: "<the game's name> form unlocked! Hold the left stick down to swap." as an ordinary notice.
+    if (const auto r = CoopFormUnlockNotice::Take()) {
+        const auto name = CoopEnemyFormsGame::KindName(
+            r->enemy, +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage());
+        if (!name) {
+            LOG_INFO(Core, "coop: native ui: form unlock notice: {} not in the pack, no notice", r->enemy);
+        } else {
+            const std::string text = CoopI18n::TrAround(
+                "", *name, r->fits_age ? CoopFormUnlockNotice::kTail : CoopFormUnlockNotice::kTailChild);
+            g_native.feed.Update({{text, true, 0, 0}}, now);
+            LOG_INFO(Core, "coop: native ui: form unlock notice: {}", text);
+        }
+    }
     std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now);
     if (!line) return;
     if (g_native.banner.Show(game, g_native.ring, *line, now)) {
@@ -2310,6 +2399,7 @@ CoopDraw::Scene DrawScene() {
             b.hearts = CoopHudHearts::Quarters(life->life, life->max);
         }
         b.dim = dim_hold.Dim(row.number, row.state == "connected", dim_now);
+        b.double_defence = CoopHud::PlayerDefence(row.number);   // what their own game said (design-race-hearts-dd)
         party.push_back(std::move(b));
     }
     {   // row 141: the blocks go below the game's own HUD as it is laid out now
@@ -2655,12 +2745,18 @@ bool Start(const HosCoopApi* api) {
     // Row 63: the host's Gold Skulltula choice (coop-options.ini gold_skulltulas) before co-op starts, so a Host.bat
     // start, the first player in, puts it in force at its welcome (lane run of 2026-11-23: read later, it was lost).
     CoopFiles::ReadOptions();
-    // Seed gate: co-op starts before the mods (below): a join made now waits for their seeds (CoopModsRuntime::Start
-    // gives them) instead of naming none (release gate 0.13.0: refused by the host on the same seed).
+    // The mods folder and the code mods (docs/mods.md) BEFORE co-op starts, as a Host or Join from the menu has them
+    // (start-order-audit, 0.13.0): CoopHook::Start makes the session at once (Coop::Begin), and what the seed gives
+    // has to be known by then: the seed's ids for HELLO (CoopModShare's provider, seed-gate-0130), its shops
+    // (Begin's shop_sale_: the sold counters shared) and its tokens off the Skulltulas (Begin's set_tokens_anywhere,
+    // row 331). Started after it, a co-op-at-start game (Join.bat, Host.bat, a server in coop.ini, Local Co-op's
+    // games, row 281's rejoin) played a seed with shops without them shared. Nothing in the mods' start needs the
+    // session (its chat and rejoin calls are asked later; the code mods start at the first frame).
+    CoopModsRuntime::Start();
+    // Seed gate: a provider is set by now; this only makes a join wait should the mods ever start later again.
     CoopModShare::ExpectProvider();
     CoopHook::Start();
     g_on = true;
-    CoopModsRuntime::Start();  // the mods folder and the code mods (docs/mods.md)
     // (mod API v2: the menu screens' calls) A code mod's button choice waits while co-op is busy at the title, unless
     // the player pressed A on the title's first button just before: then it is theirs (Save Profiles' file select
     // takes that A and presses Continue for the file picked; refused, the player was left at the title).
@@ -2680,7 +2776,9 @@ bool Start(const HosCoopApi* api) {
     CoopTitle::Init(api);
     CoopPauseTab::Init(api);   // the pause menu's Multiplayer tab (patch 0030)
     CoopPauseWorld::Init(api);   // row 299's PauseMgr probe (test only: the bridge asks)
+    CoopEventRun::Init(api);     // design-pause-run-v2 phase 1: events stop only their own cast (patch 0067)
     CoopLongshotSettings::Init(api);   // Longshot's own settings for the Settings tab (patch 0032; none from an older Hookshot)
+    CoopLocalPace::Init(api);   // rows 436 + 83: the local pace's hold (patch 0071's frame_cap; none from an older Hookshot)
     CoopPause::Init(server);
     CoopTestInput::SetMenuOpener(CoopPause::TestMenu);   // (the autotest's menu step; only a commands file asks it)
     CoopTeleport::SetMenuProbe(GameMenuCovers);   // teleport-load-0130: no map change event under a game menu
@@ -2724,6 +2822,13 @@ void TestState() {
     }
 }
 
+// Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
+// load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
+// second, solo too.
+static bool LocalPaceInPlay() {
+    return g_api != nullptr && !CoopTitle::Up() && !CoopNativeUi::SceneLoading();
+}
+
 void Frame(void* ctx, int site) {
     if (g_original_on) {
         return;   // (original game: not even the window's title)
@@ -2735,6 +2840,7 @@ void Frame(void* ctx, int site) {
         CoopGameClock::NoteFrame();   // the game's clock: one frame ran (coop_game_clock.h), solo too
     }
     CoopWindowBrand::Tick(CoopRuntime::GameDir());  // the window's title and icon, co-op on or idle (solo too)
+    CoopLocalPace::Tick(site == HOS_COOP_SITE_FRAME, LocalPaceInPlay);  // rows 436 + 83: games sharing this PC (solo too)
     if (site == HOS_COOP_SITE_FRAME) {  // row 271: this game's memory once a minute, solo too (coop_host_menu.h)
         // Row 292: read on a thread of its own, never in the frame. fps-spike-0121: counters only; the heap walk froze
         // the whole game even off the frame, so it runs only for a memory hunt (OOT_COOP_MEMORY_HEAPS=1).
@@ -2805,6 +2911,7 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
             }
             CoopNativeUi::SetSceneLoading(loading);
+            CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;
@@ -2921,6 +3028,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)
                          ? "wrapped (our copies of Link keep their players' gear)"
                          : "not wrapped in this hookshot.exe (patch 0058): a copy's gear is worn again once if replaced");
+            LOG_INFO(Core, "coop: puppets: the game's selected-item step {}",
+                     WrapIn(HOS_COOP_WRAP_ITEM_STEP)
+                         ? "wrapped (my item switch leaves another player's held item in their hands)"
+                         : "not wrapped in this hookshot.exe (patch 0066): a held piece my item switch takes off is worn again");
             LOG_INFO(Core, "coop: down but not out: the game's slot play {}",
                      WrapIn(HOS_COOP_WRAP_POSE_SLOT) ? "wrapped (the Player's own state steps do not stand a held Link up)"
                                                      : "not wrapped in this hookshot.exe (patch 0059)");
@@ -2929,6 +3040,20 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA)
                          ? "wrapped (a downed Link's Crawl view is set on the game's thread)"
                          : "not wrapped in this hookshot.exe (patch 0064): no Crawl view for a downed Link");
+            LOG_INFO(Core, "coop: event run: the game's pause of one actor {}",
+                     WrapIn(HOS_COOP_WRAP_EVENT_PAUSE) && WrapIn(HOS_COOP_WRAP_EVENT_PAUSE_QUICK)
+                         ? "wrapped (with World runs in force, an event stops only its own cast)"
+                         : "not wrapped in this hookshot.exe (patch 0067): events stop the world as in solo");
+            LOG_INFO(Core, "coop: native player: the Player's event veto vote {}",
+                     WrapIn(HOS_COOP_WRAP_EVENT_VETO)
+                         ? "wrapped (another player's copy never holds our NPC talks, signs and chests)"
+                         : "not wrapped in this hookshot.exe (patch 0069): a native copy refuses our NPC talks and chests");
+            // design-form-unlock-counts 2b (review-0140-k): credits add 1 only with the gate (else 1 while 0).
+            CoopEnemyFormsUnlock::SetCountGate(WrapIn(HOS_COOP_WRAP_KILL_COUNT));
+            LOG_INFO(Core, "coop: enemy forms: the game's kill count add {}",
+                     WrapIn(HOS_COOP_WRAP_KILL_COUNT)
+                         ? "wrapped (no kill counts in the Boss Rush hall, for a copy, or with another enemy's hit)"
+                         : "not wrapped in this hookshot.exe (patch 0070): every death the game counts adds a kill");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3105,8 +3230,69 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     CoopRuntime::Read(value + 8, &life, sizeof life)) {
                     life_before = life;
                 }
-                *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before);
+                *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before,
+                                                        rec[CoopHitReplay::kRecStrength]);
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
+            }
+        }
+        // design-form-attack A1 step 4b: the hits our own form's Life takes, read here where its step has them (the
+        // form's Life step is a Life step as any: TakeHits on the present thread only sees the life fall). A new record
+        // (its Fingerprint moved, not our replay): the attacker the game takes is logged; our own form's own swing
+        // (step 3c makes it impossible: PlayerAttack never pairs with Player) is refused with sum 0, as OnOurLinkStep
+        // refuses, so it never reaches Link's hearts (fable-gate F1's fence; its line seen = 3c failed).
+        if (taken_copy && a != 0 && a == CoopEnemyFormsGame::OurFormLife()) {
+            static std::atomic<std::uint64_t> form_last_life{0};
+            static std::atomic<std::uint64_t> form_last_print{CoopHitReplay::kNoPrint};
+            static std::atomic<std::uint32_t> form_hits_said{0};
+            static std::atomic<std::uint32_t> form_self_said{0};
+            const std::uint64_t id = CoopHitReplay::Fingerprint(*taken_copy);
+            const bool same_life = form_last_life.exchange(a, std::memory_order_relaxed) == a;
+            const std::uint64_t before = form_last_print.exchange(id, std::memory_order_relaxed);
+            CoopPvpNative::CopyRecord rec{};
+            if (same_life && before != id && replay_taken == CoopHitReplay::kNoId &&
+                CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
+                CoopPvpNative::RecordHasAttack(rec)) {
+                const std::uint64_t attacker = CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead);
+                std::uint64_t table = 0, bsa = 0;
+                const bool own = attacker != 0 &&
+                                 CoopRuntime::Read(attacker + CoopBossNative::addr::kActorComponents, &table,
+                                                   sizeof table) &&
+                                 table != 0 &&
+                                 CoopRuntime::Read(table + CoopBossNative::addr::kComponentBsa, &bsa, sizeof bsa) &&
+                                 CoopEnemyFormsGame::IsForm(bsa);
+                // design-form-damage D3 step 3: our form's life after this step (the life word read as our Link's
+                // above, Life +0x1c10 -> +8; D19), for a Foe hit's PVP_HURT.
+                const auto form_life_after = [&]() -> std::optional<std::int32_t> {
+                    std::uint64_t value = 0;
+                    std::int32_t life = 0;
+                    if (CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                        CoopRuntime::Read(value + 8, &life, sizeof life)) {
+                        return std::max(life - std::max(*sum, 0), 0);
+                    }
+                    return std::nullopt;
+                };
+                if (own) {
+                    *sum = 0;
+                    if (const auto n = ++form_self_said; n <= 8 || (n & (n - 1)) == 0) {
+                        LOG_WARNING(Core, "coop: form: own swing on itself dropped (3c: must never happen; {} so far)", n);
+                    }
+                } else if (CoopFormCopiesGame::FoeCopyOf(attacker)) {
+                    // A formed player's Foe copy hit our form: the game's own hit; PVP_HURT names them (logged there).
+                    CoopFormCopiesGame::NoteFoeStepHit(attacker, *sum, form_life_after(), rec[CoopHitReplay::kRecStrength],
+                                                       true);
+                } else if (const auto n = ++form_hits_said; n <= 64 || (n & (n - 1)) == 0) {
+                    std::uint8_t player = 0;
+                    for (std::uint8_t m = 1; attacker != 0 && m <= coop::protocol::kMaxPlayers; ++m) {
+                        if (CoopPuppet::TheDirector().LivePvpActor(m) == attacker) {
+                            player = m;
+                        }
+                    }
+                    if (player != 0) {
+                        LOG_INFO(Core, "coop: form: hit from P{}'s copy (sum {}; {} hits so far)", player, *sum, n);
+                    } else {
+                        LOG_INFO(Core, "coop: form: hit from actor {:#x} (sum {}; {} hits so far)", attacker, *sum, n);
+                    }
+                }
             }
         }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
@@ -3353,6 +3539,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
     }
+    if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {
+        // design-pause-run-v2 phase 1 (patch 0067, hos_coop_event_pause.h): the game's pause of one actor (x0 the
+        // actor, w1 the kind). Hot (every pause of every actor): first here, one atomic read when not in force.
+        return CoopEventRun::Wrap(id, phase, x);
+    }
     if (id == HOS_COOP_WRAP_LOCAL_LAYERS) {
         // Split screen's views (patch 0052, coop_local_layer.h SetUp): the game's scene set-up, once at boot. Only a
         // split-screen start (LICHII_COOP_LOCAL_SPLIT=2..4) adds the other players' layers to Main's list; the
@@ -3366,14 +3557,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // controller. Only our Link's check: the reading actor ([[[node+8]+8]+0x1f0], node in x19) is ours.
         // Row 299 the same way: a game menu in front with the world running under it (the host's "World runs in
         // menus", CoopPauseWorld::WorldRuns): the pad works the menu, never our Link (phase 0's run: the stick
-        // walked Link under the open menu).
+        // walked Link under the open menu). Not under the ocarina's notes (CoopPauseWorld::OurInputOff): the notes
+        // are played with our Link's pad.
         thread_local bool lift_held_off = false;
         if (phase == 1 && std::exchange(lift_held_off, false)) {
             x[0] = 1;
             return 0;
         }
         if (phase == 0 && ((CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
-                           CoopPauseWorld::WorldRuns())) {
+                           CoopPauseWorld::OurInputOff())) {
             namespace a = CoopPlayerInput::addr;
             std::uint64_t owner = 0, holder = 0, actor = 0;
             const auto link = CoopObjects::OurLinkActor();
@@ -3395,15 +3587,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (id == CoopPlayerInput::kPadButtons || id == CoopPlayerInput::kPadSticks) {
             // Rows 317 and 299, the same cause: our Link's own input held off (another player's Link holds ours;
             // a game menu over a world that runs) was wrap 18's, which never runs: our Link gets nothing here.
-            const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
-                                  CoopPauseWorld::WorldRuns();
+            // The ocarina's notes keep our Link's pad (CoopPauseWorld::OurInputOff): the songs are played with it.
+            const bool menu_off = CoopPauseWorld::OurInputOff();
+            const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) || menu_off;
             std::uint64_t actor = 0;
             const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
             if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
                 if (id == CoopPlayerInput::kPadButtons) {
                     // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
                     // attack out of Fall); never under a game menu over a running world.
-                    if (CoopPauseWorld::WorldRuns() || !CoopLiftPlayerGame::OurFlightButtons()) {
+                    if (menu_off || !CoopLiftPlayerGame::OurFlightButtons()) {
                         x[10] = 0, x[9] = 0, x[8] = 0;
                     }
                 } else {
@@ -3487,11 +3680,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_SOUND_EMIT) {
-        // A sound the game starts (patch 0014): kept when it is on our own Link (coop_link_sound.h). Reads only.
+        // A sound the game starts (patch 0014): kept when it is on our own Link (coop_link_sound.h). While our Link
+        // is inside an enemy form, his own emits are answered here instead (design-form-sound: x0 = 0, the game's
+        // function not run, nothing caught or sent; the form body's own action makes the enemy's sounds).
         if (phase == 0) {
-            CoopLinkSound::OnEmit(x[0], x[1], [](std::uint64_t a, void* out, std::size_t n) {
-                return CoopRuntime::Read(a, out, n);
-            });
+            const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+            if (CoopEnemyFormsGame::OurFormOn() && CoopLinkSound::AnswerFormEmit(x[0], x[1], read)) {
+                x[0] = 0;
+                return 1;
+            }
+            CoopLinkSound::OnFormEmit(x[0], x[1], read);  // counts our form body's / the copies' emits only
+            CoopLinkSound::OnEmit(x[0], x[1], read);
         }
         return 0;
     }
@@ -3552,6 +3751,102 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             if (named) {
                 named = false;
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+                CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
+            }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_EVENT_VETO) {
+        // design-native-veto (patch 0069, hos_coop_event_veto.h): a Player's slot on the event manager's veto signal
+        // (x0 the Player component, x1 the event argument), called for every Player before an NPC talk, sign or
+        // chest; one "busy" refuses it. A remote native copy's Player (CoopNativeGuard lists its table) answers
+        // "not busy" here and the game's function is not run: its state is its player's in THEIR game and must not
+        // decide our events. Our Link (never dropped, even if listed), a local co-op player and every solo game get
+        // the game's own answer. Phase 1: nothing.
+        if (phase == 0) {
+            const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+            std::uint64_t local_table = 0;
+            if (const auto link = CoopObjects::OurLinkActor()) {
+                CoopRuntime::Read(*link + CoopNativeGuard::kActorTable, &local_table, sizeof local_table);
+            }
+            if (const std::uint8_t copy = CoopNativeGuard::DropVetoVote(read, x[0], local_table)) {
+                CoopNativeGuard::NoteVetoDropped(copy);
+                x[0] = 0;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_KILL_COUNT) {
+        // design-form-unlock-counts phase 2a (patch 0070, hos_coop_kill_count.h): the game's one add to an enemy kind's
+        // saved kill counter (x0 a component, [x0+0x18] its actor; it adds only while bit 0x800 of [x0+0x2c] is set,
+        // and clears it). The count gate (coop_kill_gate.h) decides at phase 0: "no" clears the bit as the game's
+        // function would and the function is not run. Bit clear: nothing (the function returns at once). Phase 1:
+        // nothing. One log line per decision (kills are rare).
+        if (phase == 0) {
+            const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+            constexpr std::uint64_t kCountBits = 0x2c;
+            constexpr std::uint16_t kCountBit = 0x800;
+            constexpr std::uint64_t kComponentActor = 0x18;
+            std::uint16_t bits = 0;
+            if (x[0] == 0 || !read(x[0] + kCountBits, &bits, sizeof bits) || (bits & kCountBit) == 0) {
+                return 0;
+            }
+            const auto name_of = [&read](std::uint64_t actor) {
+                std::uint64_t text = 0;
+                char buf[64] = {};
+                if (actor != 0 && read(actor + CoopFairy::addr::kActorName, &text, sizeof text) && text != 0 &&
+                    read(text, buf, sizeof buf - 1)) {
+                    buf[sizeof buf - 1] = 0;
+                    return std::string(buf);
+                }
+                return std::string();
+            };
+            std::uint64_t actor = 0;
+            read(x[0] + kComponentActor, &actor, sizeof actor);
+            std::uint64_t attacker = 0;
+            std::uint32_t taken = CoopHitReplay::kNoId;
+            std::uint64_t table = 0;
+            std::uint64_t life = 0;
+            if (actor != 0 && read(actor + CoopHitReplay::kActorComponents, &table, sizeof table) && table != 0 &&
+                read(table + CoopHitReplay::kComponentLife, &life, sizeof life) && life != 0) {
+                attacker = CoopHitReplay::ResolveLifeAttacker(life, read);
+                read(life + CoopHitReplay::kLifeLastRecordId, &taken, sizeof taken);
+            }
+            const std::string attacker_name = name_of(attacker);
+            const std::string scene = CoopKillGate::TheTable().Scene();
+            const CoopKillGate::Table::Entry entry = CoopKillGate::TheTable().Look(actor);
+            const bool enemy_shot = attacker != 0 && CoopEnemyShots::IsEnemyShot(attacker_name);
+            // v3.3 (phase 2b step 2x): a shot our own live form made (our Dodongo form's fire) is our hit.
+            std::string_view form_enemy;
+            if (enemy_shot && CoopEnemyFormsGame::OurFormOn()) {
+                const std::string_view form = CoopEnemyFormsGame::CameraKind();  // the live form's actor
+                for (const auto& kind : CoopEnemyForms::kKinds) {
+                    if (!form.empty() && kind.actor == form) {
+                        form_enemy = kind.enemy;
+                        break;
+                    }
+                }
+            }
+            const CoopKillGate::Attacker who = CoopKillGate::Classify(
+                attacker, attacker_name, enemy_shot,
+                enemy_shot && CoopKillGate::OwnFormShot(CoopEnemyShots::MakersOf(attacker_name), form_enemy));
+            const CoopKillGate::Verdict verdict = CoopKillGate::Decide(CoopKillGate::Facts{
+                .switch_on = CoopEnemyFormsGame::SwitchOn(),
+                .hall = CoopKillGate::IsHall(scene),
+                .copy = entry.copy,
+                .credited = entry.credited,
+                .attacker = who,
+            });
+            if (verdict.why == CoopKillGate::Why::off) {
+                return 0;  // (forms off: the game's own add, nothing of ours, no line)
+            }
+            LOG_INFO(Core, "coop: enemy forms: {}",
+                     CoopKillGate::Line(name_of(actor), actor, scene, verdict, attacker_name, who, taken));
+            if (!verdict.counted) {
+                const std::uint16_t cleared = static_cast<std::uint16_t>(bits & ~kCountBit);
+                CoopRuntime::Write(x[0] + kCountBits, &cleared, sizeof cleared);
+                return 1;
             }
         }
         return 0;
@@ -3559,14 +3854,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
         // Native boss sync: a boss's brain verb change (x0 BSA, w1 verb, w2 force). A copy's own is skipped
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
-        // no caller reads one). Row 342: our enemy form's own brain never changes its brain verb (it stays in the
-        // fight whose AI names the node the pad's moves are asked with: coop_enemy_forms_game.h OnBrainVerb).
-        // Refused only while it is in its fight brain verb (rc17f/rc17j crash, CoopEnemyForms::RefuseOwnBrainVerb).
+        // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their
+        // fight brain verb (coop_form_copies_game.h). Our own form has no AI (row 342 P-AI): nothing to refuse.
         std::int32_t brain_was = 0;
         CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
-        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call, brain_was) ||
-            CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
-            x[0] = 0;  // (row 342 P3: so is the others' forms' copies', coop_form_copies_game.h)
+        if (CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
+            x[0] = 0;
             return 1;
         }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
@@ -3689,6 +3982,41 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         return 0;
     }
+    if (id == HOS_COOP_WRAP_ITEM_STEP && phase == 0) {
+        // design-carry-slot phase 1 (patch 0066, hos_coop_item_step.h): a Player's item object follows the save's
+        // selected item (x0 the item object, +0x110 its actor). It reads OUR save on every Player actor, and on a
+        // change takes the old item's piece off (the hand slot emptied), so my item switch took another player's held
+        // piece out of their hands on my screen. For the actors the Director dresses itself it is skipped (1; x0 0,
+        // which the selected-item step never reads); our own Link and a local co-op player's are never among them.
+        // Fast: one read and a compare per published actor.
+        std::uint64_t actor = 0;
+        if (x[0] == 0 || !CoopRuntime::Read(x[0] + 0x110, &actor, sizeof actor) ||
+            !CoopPuppet::TheDirector().DressedByUs(actor)) {
+            return 0;
+        }
+        // Once per skipped actor (design Not proven 5): the item its item object is left with, and that item's code.
+        static std::array<std::atomic<std::uint64_t>, 32> said{};
+        bool known = false;
+        for (const auto& s : said) known = known || s.load(std::memory_order_relaxed) == actor;
+        if (!known) {
+            static std::mutex said_mutex;
+            static std::size_t said_next = 0;
+            std::lock_guard<std::mutex> guard(said_mutex);
+            bool again = false;
+            for (const auto& s : said) again = again || s.load(std::memory_order_relaxed) == actor;
+            if (!again) {
+                said[said_next++ % said.size()].store(actor, std::memory_order_relaxed);
+                std::int32_t item = -1;
+                std::int32_t code = -1;
+                CoopRuntime::Read(x[0] + 0x10, &item, sizeof item);
+                CoopRuntime::Read(x[0] + 0x44, &code, sizeof code);
+                LOG_INFO(Core, "coop: puppets: actor {:#x} item step skipped: its item object holds item {}, code {}",
+                         actor, item, code);
+            }
+        }
+        x[0] = 0;
+        return 1;
+    }
     if (id == HOS_COOP_WRAP_EQUIP_SKIP && phase == 0) {
         // gear-refused-0130 (patch 0058, hos_coop_equip_skip.h): the game's equip from the save (x0 an EquipmentUser,
         // +0x18 its actor; w1 the slot kind). An EquipmentUser's own setup calls it once ready, 0..N frames after the
@@ -3754,10 +4082,35 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // played. Fast: one compare for every other controller.
         // lift-anim-0131: the same for our carried Link's controller and a third game's held carriers'
         // (coop_carried_pose.h).
+        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
+        // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy is a body (phase 6:
+        // a boss's and its parts' too). Its
+        // own AI's slot-0 play is answered "played" and not played; the Mover's play of the owner's animation runs
+        // inside our own game call (RunCalls' OwnCall, synchronous on this thread: t_own_call) and goes on. Its own
+        // plain stun still plays (the N4 fallback; phase 4 keeps it uncovered: CoversOwnReaction). Fast: `slot`
+        // first, then one load with no copies.
+        if (slot == 0 && x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
+            std::uint64_t text = 0;
+            char name[CoopCopyGate::Table::kName] = {};
+            const auto read_name = [&] {
+                return x[1] != 0 && CoopRuntime::Read(x[1], &text, sizeof text) && text != 0 &&
+                       CoopRuntime::Read(text, name, sizeof name - 1);
+            };
+            // Phase 6: a boss copy's own stun (row 169, its weak-point hit's only sign) plays too, until its bound.
+            const auto own_stun = [](std::string_view n, CoopCopyGate::Pass pass) {
+                return pass == CoopCopyGate::Pass::plain_stun ? CoopObjects::IsPlainStunAnimation(n)
+                       : pass == CoopCopyGate::Pass::boss_stun ? CoopObjects::IsStunAnimation(n)
+                                                                : false;
+            };
+            if (CoopCopyGate::TheTable().Gated(x[0]) && !t_own_call && read_name() &&
+                CoopCopyGate::TheTable().Refuse(x[0], slot, t_own_call, std::string_view(name), own_stun)) {
+                x[0] = 1;
+                return 1;
+            }
+        }
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
         const std::uint64_t carried = CoopCarriedPose::TheBody().HeldController();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
-        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
         if (x[0] == 0 || (x[0] != held && x[0] != carried && !carriers) || slot != 0) {
             return 0;
         }
@@ -3852,16 +4205,34 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         const bool brain_read =
             CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_now, sizeof brain_now);
         const std::optional<std::int32_t> brain = brain_read ? std::optional(brain_now) : std::nullopt;
-        // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt (only from an ask in its
-        // fight brain verb, rc17j); driven by the pad, its own other asks are answered as taken.
-        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer, brain) ||
+        // Row 342 P-AI: our enemy form's moves are only the pad's (coop_enemy_forms_game.h OnRequest): any other ask
+        // but the world's is answered as taken.
+        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer) ||
                                            CoopFormCopiesGame::OnRequest(x[0], r, t_own_call, &form_answer, brain)) {
             x[0] = form_answer;  // (row 342 P3: and the others' forms' copies, driven by their players' moves)
             return 1;
         }
+        // Row 461 (design-fix-460-461; owner: "When I first lifted the other player the player voided out."): our Link
+        // in another player's hands is not falling: its own PreAbyss (the game's void-out reaction) is answered as
+        // taken while held (coop_lift_player.h HeldSkipsVerb). Before the crawl, so a downed Link carried (row 317)
+        // is covered in the hands and the crawl's own rule runs once out of them.
+        if (!t_own_call && crawl.IsOurs(x[0])) {
+            if (const auto held_ask = CoopBossNative::ActionFromRequest(r);
+                held_ask && CoopLiftPlayer::HeldSkipsVerb(CoopPuppet::OurLinkHeldInHands(), held_ask->verb)) {
+                CoopPuppet::NoteHeldPreAbyssSkipped();
+                x[0] = CoopBossNative::addr::kActionTaken;
+                return 1;
+            }
+        }
         // Down but not out (coop_dbno_body.h): while our Link is down it stays in the game's Crawl; the
         // game's other actions for it (a hit's reaction, walk, items) are skipped, answered as taken.
         if (crawl.Skip(x[0], r, t_own_call)) {
+            x[0] = CoopBossNative::addr::kActionTaken;
+            return 1;
+        }
+        // design-pvp-nut-stun: while a nut's stun holds our Link in the game's Paralyze, the game's other actions on its
+        // slot are skipped (the world's and the body's reactions run). After the crawl's: a downed Link is never stunned.
+        if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {
             x[0] = CoopBossNative::addr::kActionTaken;
             return 1;
         }
@@ -4020,11 +4391,16 @@ void NaviGlowFrame() {
             search_ms = now_ms;
             own_navi = CoopFairy::FindActor(guest, base, "Npc_Navi");
         }
+        // design-navi-target phase 1 (OWNER 06:59, Q7): in a session, while our Navi is on a target, the game's
+        // target colour shows untinted on her too (listed neutral); solo her Customize glow is kept as before.
+        const std::optional<std::uint8_t> own_type = CoopFairy::OwnNaviAttention();
+        const std::optional<std::uint32_t> own_shown =
+            CoopNaviState::OwnGlow(own_glow, own_type.has_value(), own_type.value_or(0));
         const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
         if (user != 0) {
-            entries[count++] = {user, own_glow ? (*own_glow & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
-            glows += own_glow ? 1 : 0;
-            first = own_glow ? (*own_glow & 0xFFFFFFu) : first;
+            entries[count++] = {user, own_shown ? (*own_shown & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
+            glows += own_shown ? 1 : 0;
+            first = own_shown ? (*own_shown & 0xFFFFFFu) : first;
         }
     }
     for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {
@@ -4042,6 +4418,9 @@ void NaviGlowFrame() {
             }
         }
         ever = ever || glow.has_value();
+        // design-navi-target phase 1: while her player's Navi is on a target, the game's target colour shows
+        // untinted (her player's glow steps aside; listed as neutral, so a halo tinted before goes back).
+        glow = CoopNaviState::FairyGlow(glow, CoopFairy::NaviAttention(number));
         if (!glow && !ever) {
             continue;
         }
@@ -4771,17 +5150,26 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
     CoopExportGuard::Guard(site, [&] {
         if (g_on) {
             CoopPauseTab::OnScreen(ctx, screen);
-            {
+            // Row 462: the kind is worked out inside CoopPauseWorld::OnScreen's turn (one thread at a time).
+            CoopPauseWorld::OnScreen(ctx, +[]() -> CoopPauseWorld::MenuKind {
                 // (row 299: the host's "World runs in menus" lets the menu's holds go; a test's `menu hold release N`)
                 // The quick-switch item menu counts as a menu in front too, as PLAYER_STATUS's in_menu does
                 // (coop_hook.cpp): should it take one of the menu's holds, our Link's input is held off under it and
                 // the others see us not away; if it takes none, nothing is let go and it pauses as in 0.12.0.
+                // design-pause-run phase 1: which menu it is, for its backdrop (MenuBG_00 for + and -, ShortCutBG_00
+                // for the R item choice; the item choice is asked first, as its own screen's state says it).
                 const auto menu_state = CoopMapPage::MenuState();
-                const bool menu_up = (menu_state && (menu_state->menu_open ||
-                                                     CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false))) ||
-                                     CoopPauseTab::GameMenuUp();
-                CoopPauseWorld::OnScreen(ctx, menu_up);
-            }
+                const bool quick = menu_state && CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false);
+                // design-pause-run-v2 phase 1a: the ocarina's notes screen (Ocarina_00) is a menu kind too, so in a
+                // session its holds go and the world runs behind the notes (solo: kIdle, the game's pause).
+                const bool ocarina = menu_state && menu_state->screens_known &&
+                                     CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count);
+                const bool menu = (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp();
+                return quick     ? CoopPauseWorld::MenuKind::kQuick
+                       : ocarina ? CoopPauseWorld::MenuKind::kOcarina
+                       : menu    ? CoopPauseWorld::MenuKind::kMenu
+                                 : CoopPauseWorld::MenuKind::kNone;
+            });
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's
                 // choose_focused would press the game's button under our page)
@@ -4890,7 +5278,44 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                 target[i] += (*off)[i];
             }
             framed = 1;
+        } else {
+            // design-form-move P1 (6): while a form is live (no event), the game's view moved onto the body by
+            // d = body place - Link place, both read here (Link is carried on the body a frame at a time).
+            std::uint64_t shift_form = 0;
+            std::optional<double> shifted;
+            if (const auto on = CoopEnemyFormsGame::ViewActors()) {
+                shift_form = on->first;
+                BridgeGuest guest;
+                std::array<float, 3> body{}, link{};
+                double moved = 0;
+                if (guest.Read(on->first + CoopPuppet::addr::kActorPosition, body.data(), sizeof body) &&
+                    guest.Read(on->second + CoopPuppet::addr::kActorPosition, link.data(), sizeof link) &&
+                    CoopFormCamera::ShiftOnto(eye, target, body, link, CoopEnemyFormsGame::CameraEvent(), &moved)) {
+                    shifted = moved;
+                    framed = 1;
+                }
+            }
+            if (const auto line = CoopFormCamera::TheShiftLog().Step(shift_form, shifted)) {
+                LOG_INFO(Core, "coop: enemy form: {}", *line);
+            }
+            // Row 458 (coop_form_camera.h): a big form's camera, the game's own view stretched back and up, gliding on
+            // swap in / out; at rest (no form, a Link-sized one) the game's view untouched. An event: the game's at once.
+            const std::uint64_t now = SteadyMs();
+            auto& glide = CoopFormCamera::TheGlide();
+            const auto f = glide.Step(CoopEnemyFormsGame::CameraRadius(), CoopEnemyFormsGame::CameraEvent(), now);
+            CoopFormCamera::Used used;
+            if (CoopFormCamera::Apply(eye, target, f, &used)) {
+                framed = 1;
+            }
+            if (glide.TakeSettled(now)) {
+                const auto to = glide.Target();
+                LOG_INFO(Core, "coop: enemy form: form camera: {} radius {:.2f}, factor {:.2f}, height {:.2f}; game "
+                               "distance {:.2f} m, used factor {:.2f} height {:.2f}",
+                         CoopEnemyFormsGame::CameraKind(), glide.Radius().value_or(0.0f), to.k, to.h,
+                         used.game_distance_m, used.k, used.h);
+            }
         }
+        CoopFormCamera::PublishViewYaw(CoopFormCamera::ViewYaw(eye, target));  // (design-form-move P1 (3))
         CoopCamera::NoteView(eye, target);
         return framed;
     });
@@ -4943,8 +5368,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
                 }
-                // Row 342: holding D-pad Down turns into the enemy form and back; while it is on the pad is the
-                // form's (coop_enemy_forms_game.h).
+                // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
+                // on the pad is the form's (coop_enemy_forms_game.h).
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

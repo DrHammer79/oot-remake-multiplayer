@@ -1,13 +1,20 @@
 // Tests for enemy forms in co-op, the pure part (lichii/hook/coop_form_copies.cpp, row 342 P3).
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <set>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_enemy_forms_game.h"
 #include "coop_form_copies.h"
 
 using namespace CoopFormCopies;
@@ -149,7 +156,7 @@ TEST_CASE("form copies: a copy is wanted in our scene with our pack, Link hidden
     c.Form(On(2, 1), 0);
     auto wants = c.Plan(kField, kPack, 0);
     REQUIRE(wants.size() == 1);
-    CHECK(wants[0] == Copies::Want{2, 1, "CoopFormCopy_Stalchild"});
+    CHECK(wants[0] == Copies::Want{2, 1, "CoopFormCopy_Stalchild", false});
     CHECK(c.HideLinkOf().empty());  // not made yet: their Link copy stays shown
     c.Live(2, 1, true);
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
@@ -272,12 +279,12 @@ TEST_CASE("form copies: the copy asks each move once, in order, fresh or behind 
     CHECK(next.moves[0].seq == 17);
 
     // A late, older FORM_MOVES (unreliable) changes nothing; another epoch's moves are not this copy's.
-    proto::FormMoves old{2, 1, 2, {proto::FormMove{2, Act(1)}}};
+    proto::FormMoves old{2, 1, 2, {proto::FormMove{2, Act(1), ""}}};
     c.Moves(old);
     CHECK(c.After(2, 1, 17).moves.empty());
     CHECK(c.After(2, 2, 0).moves.empty());
     // Moves of a new epoch that came before its PLAYER_FORM are kept for it.
-    proto::FormMoves early{2, 2, 1, {proto::FormMove{1, Act(4)}}};
+    proto::FormMoves early{2, 2, 1, {proto::FormMove{1, Act(4), ""}}};
     c.Moves(early);
     CHECK(c.After(2, 2, 0).moves.size() == 1);
     CHECK(c.After(2, 1, 17).moves.empty());
@@ -330,4 +337,600 @@ TEST_CASE("form copies: a kill credit is ours only when we are the killer, then 
     CHECK_FALSE(CreditFor({3, 2, "Enemy_Stalchild"}, 0, table));  // our number not known yet
     CHECK_FALSE(CreditFor({3, 2, "Npc_Talon"}, 2, table));        // no counter for it
     CHECK_FALSE(CreditFor({3, 2, "Enemy_Stalchild"}, 2, nullptr));
+}
+
+// design-forms-control-452 P4: the copy plays each move whole, never a late walk over a newer attack.
+TEST_CASE("form copies P4: the move a copy asks now") {
+    using CoopFormCopies::Copies;
+    auto move = [](std::uint32_t seq, std::int32_t verb) {
+        coop::protocol::FormMove m;
+        m.seq = seq;
+        m.action.verb = verb;
+        return m;
+    };
+    // An attack seq 5 asked, then a late Walk seq 4: not asked.
+    CHECK_FALSE(Copies::ToAsk({move(4, 1)}, 5));
+    // The attack's end: the Wait seq 6 is asked.
+    auto m = Copies::ToAsk({move(6, 40)}, 5);
+    REQUIRE(m);
+    CHECK(m->seq == 6u);
+    // Walks before a newer attack: the attack goes now (the walks would only cut it).
+    m = Copies::ToAsk({move(6, 1), move(7, 4), move(8, 112), move(9, 1)}, 5);
+    REQUIRE(m);
+    CHECK(m->seq == 8u);
+    // Moves that play go in order: the older attack first.
+    m = Copies::ToAsk({move(6, 112), move(7, 13)}, 5);
+    REQUIRE(m);
+    CHECK(m->seq == 6u);
+    // Plain walks in order.
+    m = Copies::ToAsk({move(6, 1), move(7, 1)}, 5);
+    REQUIRE(m);
+    CHECK(m->seq == 6u);
+    CHECK_FALSE(Copies::ToAsk({}, 0));
+}
+
+// design-forms-native-463 P1 (a): a copy has no AI, so it asks its player's moves at once with no AI node (node 0, as
+// the game's own node-less ask), never gated on a node learnt from its own AI and never after a brain verb is set.
+TEST_CASE("form copies native P1: a live copy asks at once with no AI node") {
+    using CoopFormCopies::Copies;
+    proto::FormMove first;
+    first.seq = 1;
+    first.action = Act(112);
+    first.action.changed = true;
+    proto::FormMove walk;
+    walk.seq = 2;
+    walk.action = Act(1);
+    walk.action.changed = false;
+    const std::vector<proto::FormMove> pending{first, walk};
+    // Its first frame live: the first move pending is asked, node 0, `changed` the move's own.
+    const auto ask = Copies::AskNow(true, pending, 0);
+    REQUIRE(ask);
+    CHECK(ask->move.seq == 1u);
+    CHECK(ask->node == 0u);
+    CHECK(ask->node == Copies::kCopyNode);
+    CHECK(ask->changed);
+    // Not live yet: nothing asked.
+    CHECK_FALSE(Copies::AskNow(false, pending, 0));
+    // After the attack: the walk, with its own `changed`.
+    const auto ask2 = Copies::AskNow(true, {walk}, 1);
+    REQUIRE(ask2);
+    CHECK(ask2->move.seq == 2u);
+    CHECK_FALSE(ask2->changed);
+    CHECK(ask2->node == 0u);
+    // Nothing newer than what it asked: nothing.
+    CHECK_FALSE(Copies::AskNow(true, {walk}, 2));
+}
+
+// design-forms-native-463 P1 (c, review A1): the victim's game knows a formed attacker's kind from its PLAYER_FORM.
+TEST_CASE("form copies native P1: the kind a player's form is now") {
+    Copies c;
+    CHECK_FALSE(c.FormKindOf(2));  // never heard
+    c.Form(On(2, 1, "HyruleField", "Enemy_Moblin"), 1000);
+    REQUIRE(c.FormKindOf(2));
+    CHECK(*c.FormKindOf(2) == "Enemy_Moblin");
+    CHECK_FALSE(c.FormKindOf(3));
+    c.Form(Off(2, 1), 2000);
+    CHECK_FALSE(c.FormKindOf(2));  // their Link again
+}
+
+namespace {
+
+// design-form-move P1: a fake guest that records every write (address -> bytes).
+struct FakeGuest {
+    std::map<std::uint64_t, std::vector<std::uint8_t>> writes;
+    bool fail = false;
+    WriteFn Fn() {
+        return [this](std::uint64_t at, const void* data, std::size_t size) {
+            if (fail) {
+                return false;
+            }
+            const auto* b = static_cast<const std::uint8_t*>(data);
+            writes[at].assign(b, b + size);
+            return true;
+        };
+    }
+    template <typename T>
+    std::optional<T> Got(std::uint64_t at) const {
+        const auto it = writes.find(at);
+        if (it == writes.end() || it->second.size() != sizeof(T)) {
+            return std::nullopt;
+        }
+        T v{};
+        std::memcpy(&v, it->second.data(), sizeof v);
+        return v;
+    }
+};
+
+constexpr std::uint64_t kCopyActor = 0x1000;
+constexpr Rows kFacingZ{1, 0, 0, 0, 1, 0, 0, 0, 1};
+constexpr Rows kFacingX{0, 0, 1, 0, 1, 0, -1, 0, 0};  // turned 90 degrees about y
+
+}  // namespace
+
+TEST_CASE("form move P1: the copy takes its player's whole transform") {
+    const Place here{1.0f, 2.0f, 3.0f};
+    const Place there{4.0f, 2.0f, 3.0f};
+
+    SUBCASE("a target with rotation: place, rows and the pending transform written, one setter call") {
+        const auto plan = SnapNow(here, kFacingZ, there, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->place);
+        CHECK(plan->rows);
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, there, kFacingX));  // true = the ONE kSetMatrix call
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == there);
+        CHECK(g.Got<Rows>(kCopyActor + 0x328) == kFacingX);
+        CHECK(g.Got<Place>(kCopyActor + 0x358) == there);
+        CHECK(g.Got<Rows>(kCopyActor + 0x364) == kFacingX);
+        CHECK(g.writes.size() == 4);
+    }
+    SUBCASE("the player turns on the spot: same place, new rows -> a set") {
+        const auto plan = SnapNow(here, kFacingZ, here, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->rows);
+        CHECK(plan->place);  // (the setter applies the whole transform: the place is written with the rows)
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, here, kFacingX));
+        CHECK(g.Got<Rows>(kCopyActor + 0x328) == kFacingX);
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == here);
+    }
+    SUBCASE("its own rows unread: they are written") {
+        const auto plan = SnapNow(here, std::nullopt, here, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->rows);
+    }
+    SUBCASE("no rotation in the sample: place only, no row or pending write") {
+        const auto plan = SnapNow(here, kFacingZ, there, std::nullopt);
+        REQUIRE(plan);
+        CHECK(plan->place);
+        CHECK_FALSE(plan->rows);
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, there, std::nullopt));
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == there);
+        CHECK(g.writes.size() == 1);
+        // ... and standing still with no rotation: nothing.
+        CHECK_FALSE(SnapNow(there, kFacingZ, there, std::nullopt));
+    }
+    SUBCASE("rows not finite: place only") {
+        Rows bad = kFacingX;
+        bad[4] = std::numeric_limits<float>::quiet_NaN();
+        CHECK_FALSE(RowsUsable(bad));
+        const auto plan = SnapNow(here, kFacingZ, there, bad);
+        REQUIRE(plan);
+        CHECK_FALSE(plan->rows);
+        CHECK_FALSE(SnapNow(here, kFacingZ, here, bad));
+    }
+    SUBCASE("place and rows already match (within 0.01 m / 0.001): nothing written") {
+        Rows near = kFacingX;
+        near[0] += 0.0005f;
+        CHECK_FALSE(SnapNow(here, kFacingX, Place{1.005f, 2.0f, 3.0f}, near));
+    }
+    SUBCASE("a row off by more than 0.001 is a set") {
+        Rows off = kFacingX;
+        off[0] += 0.01f;
+        CHECK(SnapNow(here, kFacingX, here, off));
+    }
+    SUBCASE("the place write fails: no setter call, nothing else written") {
+        const auto plan = SnapNow(here, kFacingZ, there, kFacingX);
+        REQUIRE(plan);
+        FakeGuest g;
+        g.fail = true;
+        CHECK_FALSE(WriteSnap(g.Fn(), kCopyActor, *plan, there, kFacingX));
+        CHECK(g.writes.empty());
+    }
+    SUBCASE("the log's facing yaw") {
+        CHECK(YawDegrees(kFacingZ) == doctest::Approx(0.0f));
+        CHECK(YawDegrees(kFacingX) == doctest::Approx(90.0f));
+    }
+}
+
+// design-form-move round 5 P2: the copy repeats a locomotion verb every frame, changed 0, 4 m along the sampled facing.
+namespace {
+// The caller's Move rule (coop_form_copies_game.cpp), frame by frame over `frames`: a new move by AskNow (its seq is
+// then done), else the repeat by RepeatNow. Every ask made, in order.
+struct Copy {
+    Loco loco{1, 4, false};
+    std::uint32_t done = 0;
+    std::optional<proto::FormMove> repeat;
+    bool lead = false;
+    std::vector<Copies::Ask> Frame(const std::vector<proto::FormMove>& moves, std::optional<std::int32_t> slot,
+                                   const Place& at, const std::optional<Rows>& rows) {
+        std::vector<Copies::Ask> asks;
+        auto ask = Copies::AskNow(true, moves, done);
+        if (ask) {
+            // (design-forms-487 R1 (6): every verb repeats; only a walk / run leads)
+            repeat = ask->move.action.verb != 0 ? std::optional<proto::FormMove>(ask->move) : std::nullopt;
+            lead = RepeatsEachFrame(ask->move.action.verb, loco, ask->move.variant);
+            done = ask->move.seq;
+        } else {
+            ask = Copies::RepeatNow(true, repeat, slot, at, rows, lead);
+        }
+        if (ask) {
+            asks.push_back(*ask);
+        }
+        return asks;
+    }
+};
+// Rows facing yaw `deg` (forward = (sin, 0, cos), as rows[2], rows[8]).
+Rows Facing(float deg) {
+    const float y = deg * 3.14159265f / 180.0f;
+    return Rows{std::cos(y), 0, std::sin(y), 0, 1, 0, -std::sin(y), 0, std::cos(y)};
+}
+}  // namespace
+
+TEST_CASE("form move r5 P2: a received Walk: one changed ask, then a changed-0 ask EVERY frame 4 m along the facing") {
+    Copy c;
+    proto::BossAction walk = Act(1, 9.0f);
+    walk.flags = 0x10;  // (a start-over the sender's ask might carry: never on a repeat)
+    const std::vector<proto::FormMove> moves{{1, walk, ""}};
+    const Place at{10, 2, 20};
+    auto asks = c.Frame(moves, 40, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].changed);  // (the move's own)
+    CHECK(asks[0].move.action.verb == 1);
+    for (int f = 2; f <= 300; ++f) {
+        CAPTURE(f);
+        asks = c.Frame(moves, 1, at, Facing(90));
+        REQUIRE(asks.size() == 1);
+        CHECK(asks[0].move.action.verb == 1);
+        CHECK_FALSE(asks[0].changed);
+        CHECK_FALSE(asks[0].move.action.changed);
+        CHECK(asks[0].move.action.flags == 0);
+        CHECK(asks[0].node == Copies::kCopyNode);
+        REQUIRE(asks[0].move.action.places[0]);
+        CHECK(asks[0].move.action.places[0]->at(0) == doctest::Approx(14.0f));  // 4 m along +X (yaw 90)
+        CHECK(asks[0].move.action.places[0]->at(1) == doctest::Approx(2.0f));
+        CHECK(asks[0].move.action.places[0]->at(2) == doctest::Approx(20.0f).epsilon(1e-4));
+    }
+    // The player turns: the place follows the sampled facing (yaw 0 = +Z).
+    asks = c.Frame(moves, 1, at, Facing(0));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.places[0]->at(0) == doctest::Approx(10.0f).epsilon(1e-4));
+    CHECK(asks[0].move.action.places[0]->at(2) == doctest::Approx(24.0f));
+}
+
+TEST_CASE("forms-487 R1 (6): Wait and abilities repeat too (own place, no start-over), a new verb replaces the repeat, a world verb blocks it") {
+    Copy c;
+    std::vector<proto::FormMove> moves{{1, Act(4), ""}};  // Run
+    const Place at{0, 0, 0};
+    REQUIRE(c.Frame(moves, 40, at, Facing(0)).size() == 1);
+    CHECK(c.Frame(moves, 4, at, Facing(0)).size() == 1);  // repeated
+    // A world verb in the slot (Fall 33, a hit reaction): no ask while it holds.
+    CHECK(c.Frame(moves, 33, at, Facing(0)).empty());
+    CHECK(c.Frame(moves, 32, at, Facing(0)).empty());
+    CHECK(c.Frame(moves, 4, at, Facing(0)).size() == 1);  // (back on its walk: repeated again)
+    // Wait received: one changed ask, then Wait asked again every frame, the walk no more.
+    moves.push_back({2, Act(40), ""});
+    auto asks = c.Frame(moves, 4, at, Facing(0));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.verb == 40);
+    for (int f = 0; f < 100; ++f) {
+        asks = c.Frame(moves, 40, at, Facing(0));
+        REQUIRE(asks.size() == 1);
+        CHECK(asks[0].move.action.verb == 40);
+        CHECK_FALSE(asks[0].move.action.changed);
+    }
+    // An ability (BasicAttack 20) with its own place and a start-over: repeated each frame at THAT place, no flags.
+    proto::BossAction bite = Act(20, 3.0f);
+    bite.flags = 0x10;
+    moves.push_back({3, bite, ""});
+    asks = c.Frame(moves, 40, at, Facing(0));
+    REQUIRE(asks.size() == 1);
+    REQUIRE(asks[0].move.action.places[0]);
+    const float own_x = asks[0].move.action.places[0]->at(0);
+    CHECK(own_x == doctest::Approx(3.0f));
+    for (int f = 0; f < 100; ++f) {
+        asks = c.Frame(moves, 20, at, Facing(90));
+        REQUIRE(asks.size() == 1);
+        CHECK(asks[0].move.action.verb == 20);
+        CHECK(asks[0].move.action.flags == 0);
+        CHECK_FALSE(asks[0].move.action.changed);
+        REQUIRE(asks[0].move.action.places[0]);
+        CHECK(asks[0].move.action.places[0]->at(0) == doctest::Approx(own_x));  // (not the walk's lead: 4 m along +X)
+    }
+    // Not live: nothing.
+    const std::optional<proto::FormMove> walk = proto::FormMove{4, Act(1), ""};
+    CHECK_FALSE(Copies::RepeatNow(false, walk, 1, at, Facing(0)));
+    CHECK_FALSE(Copies::RepeatNow(true, std::nullopt, 1, at, Facing(0)));
+    CHECK(Copies::RepeatNow(true, walk, std::nullopt, at, Facing(0)));  // (slot unread: asked)
+}
+
+TEST_CASE("form move r5 P2: which verbs repeat: the kind's walk and run, never a hop kind's") {
+    const Loco wolfos{1, 4, false};
+    CHECK(RepeatsEachFrame(1, wolfos));
+    CHECK(RepeatsEachFrame(4, wolfos));
+    CHECK_FALSE(RepeatsEachFrame(40, wolfos));
+    CHECK_FALSE(RepeatsEachFrame(20, wolfos));
+    CHECK_FALSE(RepeatsEachFrame(0, Loco{}));
+    const Loco moblin{1, 0, false};  // walk only
+    CHECK(RepeatsEachFrame(1, moblin));
+    CHECK_FALSE(RepeatsEachFrame(4, moblin));
+    const Loco stalfos{4, 0, false};  // its walk is Run
+    CHECK(RepeatsEachFrame(4, stalfos));
+    // A hop kind (Tektite, fact 19): its move is asked once per FORM_MOVES, as an ability.
+    const Loco tektite{4, 0, true};
+    CHECK_FALSE(RepeatsEachFrame(4, tektite));
+    Copy c;
+    c.loco = tektite;
+    const std::vector<proto::FormMove> moves{{1, Act(4), ""}};
+    REQUIRE(c.Frame(moves, 40, Place{}, Facing(0)).size() == 1);
+    // design-forms-487 R1 (6): the hop is repeated as an ability (its own place, not the walk's lead).
+    const auto again = c.Frame(moves, 4, Place{}, Facing(0));
+    REQUIRE(again.size() == 1);
+    CHECK_FALSE(c.lead);
+    CHECK(again[0].move.action.flags == 0);
+}
+
+TEST_CASE("form move r5 P2: the lead place: along the facing, the copy's place when the rows say nothing") {
+    const Place at{1, 2, 3};
+    const Place p = LeadPlace(at, Facing(180), kRepeatLeadM);
+    CHECK(p[0] == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(p[2] == doctest::Approx(-1.0f));
+    CHECK(LeadPlace(at, std::nullopt, kRepeatLeadM) == at);
+    Rows up{};  // no flat forward
+    up[5] = 1;
+    CHECK(LeadPlace(at, up, kRepeatLeadM) == at);
+    Rows bad = Facing(0);
+    bad[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(LeadPlace(at, bad, kRepeatLeadM) == at);
+    CHECK(kRepeatLeadM == 4.0f);
+}
+
+TEST_CASE("form move r5 P2: the gap bound is 1.5 x native x frame time: a normal Wolfos run is not flagged") {
+    CHECK(GapBoundM() == doctest::Approx(0.5f));             // the fastest kind (Wolfos run 10 m/s) at 30 a second
+    CHECK(GapBoundM(6.6f) == doctest::Approx(0.33f));        // the gate's example
+    CHECK_FALSE(0.4f > GapBoundM());                         // a 0.4 m Wolfos run step: no DESIGN QUESTION
+    CHECK(0.6f > GapBoundM());
+}
+
+// design-form-attack A3m step 1: PvP on for a player (as for their _Pvp body) -> their Foe copy when the pack has it;
+// else (PvP off, or no Foe: Like Like, an older pack) the plain copy; neither in the pack: none.
+TEST_CASE("form attack A3m: the copy's name: the Foe with PvP on and in the pack, else the plain copy") {
+    const std::set<std::string> both{"CoopFormCopy_ReDead", "CoopFormFoe_ReDead"};
+    CHECK(CopyActorFor("Enemy_ReDead", true, both) == std::optional<std::string>{"CoopFormFoe_ReDead"});
+    CHECK(CopyActorFor("Enemy_ReDead", false, both) == std::optional<std::string>{"CoopFormCopy_ReDead"});
+    const std::set<std::string> plain{"CoopFormCopy_LikeLike"};  // FOE_REFUSED: no Foe in the pack
+    CHECK(CopyActorFor("Enemy_LikeLike", true, plain) == std::optional<std::string>{"CoopFormCopy_LikeLike"});
+    CHECK_FALSE(CopyActorFor("Enemy_ReDead", true, std::set<std::string>{}));
+    CHECK_FALSE(CopyActorFor("Npc_Talon", true, both));
+    CHECK(IsFoeActor("CoopFormFoe_ReDead"));
+    CHECK_FALSE(IsFoeActor("CoopFormCopy_ReDead"));
+    CHECK_FALSE(IsFoeActor("CoopFormFoe_"));
+    // The manifest lists the Foe beside the copy (phase A3p); only kinds the hook knows.
+    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormCopy_Stalchild"}, {"actor": "CoopFormFoe_Stalchild"}]})") ==
+          std::set<std::string>{"CoopFormCopy_Stalchild", "CoopFormFoe_Stalchild"});
+    CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormFoe_Octorok"}]})").empty());
+}
+
+TEST_CASE("form attack A3m: a PvP switch remakes the copy as a kind change does") {
+    const std::set<std::string> pack{"CoopFormCopy_Stalchild", "CoopFormFoe_Stalchild"};
+    Copies c;
+    c.Form(On(2, 1), 0);
+    auto wants = c.Plan(kField, pack, 0, nullptr, {2});
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0] == Copies::Want{2, 1, "CoopFormFoe_Stalchild", true});
+    c.Live(2, 1, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    // PvP off for player 2: the plain copy, a new copy (not live yet), its own make time.
+    wants = c.Plan(kField, pack, 1000, nullptr, {});
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0] == Copies::Want{2, 1, "CoopFormCopy_Stalchild", false});
+    CHECK(c.HideLinkOf().empty());
+    CHECK(c.Plan(kField, pack, 1000 + Copies::kMakeMs - 1, nullptr, {}).size() == 1);  // not given up: time anew
+    // Held (a Foe under our riding Link): the new copy's make time starts again each frame of the hold.
+    c.Delay(2, 1000 + Copies::kMakeMs);
+    CHECK(c.Plan(kField, pack, 1000 + 2 * Copies::kMakeMs - 1, nullptr, {}).size() == 1);
+    c.Live(2, 1, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    // Unchanged PvP: the same copy, still live.
+    CHECK(c.Plan(kField, pack, 1000 + 2 * Copies::kMakeMs, nullptr, {}).size() == 1);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+}
+
+// Step 1b (C15): a Foe's sensors are not cleared (attack sensors live); a plain copy's are.
+TEST_CASE("form attack A3m: a Foe copy keeps its sensors list, a plain copy clears both") {
+    CHECK(ClearsSensors(false));
+    CHECK_FALSE(ClearsSensors(true));
+}
+
+// Step 1c (C17 + C18): a Foe copy our Link rides is held, asked Wait once, deleted once he is free.
+TEST_CASE("form attack A3m: a ridden Foe copy's delete is held until the game's own release") {
+    Hold h;
+    const RiderView free{false, false, true};
+    const RiderView rides{true, true, false};
+    const RiderView landing{false, false, false};  // off it, the Rider not idle yet
+    const RiderView horse{false, true, true};      // rides something else
+    // Nothing wanted: nothing.
+    CHECK(HoldDelete(h, false, rides) == HoldStep::none);
+    // Not ridden: runs at once.
+    CHECK(HoldDelete(h, true, free) == HoldStep::run);
+    CHECK(h.frames == 0);
+    CHECK(HoldDelete(h, true, horse) == HoldStep::run);
+    // Ridden: held, ONE Wait, then held quietly.
+    h = Hold{};
+    CHECK(HoldDelete(h, true, rides) == HoldStep::hold_wait);
+    CHECK(HoldDelete(h, true, rides) == HoldStep::hold);
+    CHECK(HoldDelete(h, true, landing) == HoldStep::hold);  // the release landing: still held
+    CHECK(HoldDelete(h, true, free) == HoldStep::run);      // free: runs once
+    CHECK(h.frames == 3);
+    CHECK_FALSE(h.held);
+    // A hold that is no longer wanted (the copy wanted again) starts afresh.
+    h = Hold{};
+    CHECK(HoldDelete(h, true, rides) == HoldStep::hold_wait);
+    CHECK(HoldDelete(h, false, rides) == HoldStep::none);
+    CHECK(HoldDelete(h, true, rides) == HoldStep::hold_wait);
+    // Held too long: said once at kHoldLongFrames, the copy stays.
+    h = Hold{};
+    int longs = 0;
+    for (std::uint32_t i = 0; i < kHoldLongFrames + 50; ++i) {
+        const HoldStep step = HoldDelete(h, true, rides);
+        CHECK(step != HoldStep::run);
+        longs += step == HoldStep::hold_long ? 1 : 0;
+    }
+    CHECK(longs == 1);
+}
+
+// design-form-damage D3 step 3: a formed player's Foe copy hit our Link (or our form) in our game: one PVP_HURT naming
+// them, the amount the game took, the life after; died at life 0; nothing for a hit that took nothing.
+TEST_CASE("form damage D3: a Foe hit is one PVP_HURT with that player as the attacker") {
+    namespace fc = CoopFormCopies;
+    fc::FoeHit h;
+    h.player = 2;
+    h.amount = 12;  // an Iron Knuckle's axe: BaseAttackPower 12 x1 (design-form-damage D1)
+    h.life_after = 0;
+    h.strength = 0x3020100u;
+    auto hurt = fc::HurtOf(h);
+    REQUIRE(hurt);
+    CHECK(hurt->attacker == 2);
+    CHECK(hurt->amount == 12);
+    CHECK(hurt->life == 0);
+    CHECK(hurt->flags == coop::protocol::pvp_hurt::died);
+    CHECK(hurt->player_number == coop::protocol::kPlayerSelf);
+    h.life_after = 10;
+    hurt = fc::HurtOf(h);
+    REQUIRE(hurt);
+    CHECK(hurt->life == 10);
+    CHECK(hurt->flags == 0);
+    h.amount = 0;  // guarded / invincible frames: the game took nothing
+    CHECK_FALSE(fc::HurtOf(h));
+    h.amount = 2;
+    h.player = 0;
+    CHECK_FALSE(fc::HurtOf(h));
+    h.player = coop::protocol::kMaxPlayers + 1;
+    CHECK_FALSE(fc::HurtOf(h));
+    h.player = 1;
+    h.amount = 500;  // held to the protocol's range
+    REQUIRE(fc::HurtOf(h));
+    CHECK(fc::HurtOf(h)->amount == coop::protocol::kMaxPvpLife);
+}
+
+TEST_CASE("form damage D3: the Foe hit line names player, kind, body, quarters and strength") {
+    namespace fc = CoopFormCopies;
+    fc::FoeHit h;
+    h.player = 3;
+    h.amount = 2;
+    h.life_after = 10;
+    h.strength = 0x10u;
+    CHECK(fc::FoeHitLine(h, "Enemy_Stalchild") ==
+          "form foe: P3's Enemy_Stalchild hit our Link: 2 quarters, strength 0x10, life 10");
+    h.on_form = true;
+    h.life_after.reset();
+    CHECK(fc::FoeHitLine(h, "") == "form foe: P3's form hit our form: 2 quarters, strength 0x10, life not read");
+}
+
+TEST_CASE("form copies actions P2: a move's variation goes on the wire and the copy asks verb and name once") {
+    // design-form-actions-all P2: the sender keeps each taken move's variation (the request's plug name).
+    Sender s;
+    Sender::Ours ours{true, 3, "Enemy_ReDead", "HyruleField"};
+    s.Taken(3, Act(1));
+    s.Taken(3, Act(1), "Paralysis");  // the ReDead's scream (ZR)
+    s.Taken(3, Act(8), "Left");
+    auto out = s.Tick(ours, false, 0);
+    REQUIRE(out.moves);
+    REQUIRE(out.moves->recent.size() == 3);
+    CHECK(out.moves->recent[0].variant.empty());
+    CHECK(out.moves->recent[1].variant == "Paralysis");
+    CHECK(out.moves->recent[2].variant == "Left");
+    const auto bytes = proto::encode(proto::Message{*out.moves});
+    REQUIRE(bytes.has_value());
+    proto::Message back;
+    REQUIRE(proto::decode(*bytes, back) == proto::Error::none);
+    CHECK(std::get<proto::FormMoves>(back) == *out.moves);
+
+    // On the other game: the scream is a move that plays, never a skipped walk; asked once with its name.
+    Copies c;
+    c.Form(On(2, 3, "HyruleField", "Enemy_ReDead"), 0);
+    c.Moves(Relayed(*out.moves, 2));
+    const auto next = c.After(2, 3, 1);  // (a copy that asked seq 1, the walk: a fresh one starts from the newest)
+    const auto first = Copies::AskNow(true, next.moves, 1);
+    REQUIRE(first);
+    CHECK(first->move.seq == 2);
+    std::uint32_t done = first->move.seq;
+    std::vector<proto::FormMove> asked{first->move};
+    while (const auto a = Copies::AskNow(true, next.moves, done)) {
+        asked.push_back(a->move);
+        done = a->move.seq;
+    }
+    std::vector<std::string> names;
+    for (const auto& m : asked) {
+        names.push_back(std::to_string(m.action.verb) + ":" + m.variant);
+    }
+    CHECK(std::find(names.begin(), names.end(), "1:Paralysis") != names.end());
+    CHECK(std::count(names.begin(), names.end(), "1:Paralysis") == 1);
+    CHECK(names.back() == "8:Left");
+    // A plain walk followed by the scream: the walk is skipped (late locomotion), the scream asked.
+    proto::FormMove walk{5, Act(1), ""};
+    proto::FormMove scream{6, Act(1), "Paralysis"};
+    const auto pick = Copies::ToAsk({walk, scream}, 4);
+    REQUIRE(pick);
+    CHECK(pick->seq == 6);
+    CHECK(pick->variant == "Paralysis");
+    // The scream then a walk: the scream plays first (in order), not passed over as a walk.
+    const auto first2 = Copies::ToAsk({proto::FormMove{5, Act(1), "Paralysis"}, proto::FormMove{6, Act(1), ""}}, 4);
+    REQUIRE(first2);
+    CHECK(first2->seq == 5);
+}
+
+// design-form-actions-all P2 step 4: a Foe copy (A3m, PvP on) is asked through the same path as a plain copy: the same
+// move with its variation, and the request (CoopEnemyFormsGame::PutPlug / VariantPlug, coop_form_copies_game.cpp Ask)
+// carries the plug (has-plug 1, the name's slot).
+TEST_CASE("form copies actions P2: a Foe copy given Walk:Paralysis is asked it with the plug") {
+    const std::set<std::string> pack{"CoopFormCopy_ReDead", "CoopFormFoe_ReDead"};
+    Copies c;
+    c.Form(On(2, 1, "HyruleField", "Enemy_ReDead"), 0);
+    const auto wants = c.Plan(kField, pack, 0, nullptr, {2});
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0].actor == "CoopFormFoe_ReDead");
+    c.Live(2, 1, true);
+    proto::FormMoves m{2, 1, 2, {proto::FormMove{1, Act(1), ""}, proto::FormMove{2, Act(1), "Paralysis"}}};
+    c.Moves(m);
+    const auto next = c.After(2, 1, 1);
+    const auto ask = Copies::AskNow(true, next.moves, 1);
+    REQUIRE(ask);
+    CHECK(ask->move.action.verb == 1);
+    CHECK(ask->move.variant == "Paralysis");
+    const std::uint64_t block = 0x9000'0000;
+    CoopBossNative::Request r{};
+    CoopEnemyFormsGame::PutPlug(r, CoopEnemyFormsGame::VariantPlug(block, ask->move.variant));
+    CHECK(r[CoopBossNative::addr::kReqHasPlug] == 1);
+    std::uint64_t plug = 0;
+    std::memcpy(&plug, r.data() + CoopBossNative::addr::kReqPlug, sizeof plug);
+    CHECK(plug == block + CoopEnemyFormsGame::kVariantPoolAt +
+                      *CoopEnemyForms::VariantIndex("Paralysis") * CoopBossNative::addr::kVariantSlotSize);
+    CHECK(wants[0].foe);
+}
+
+// review-0140-j: a received Walk:Paralysis (the ReDead / Gibdo scream) is one ability: asked once, never repeated
+// every frame as their plain Walk is; the plain Walk after it repeats again.
+TEST_CASE("form actions P2: a copy repeats Walk:Paralysis as an ability (no lead), the plain walk after it leads") {
+    CHECK_FALSE(RepeatsEachFrame(1, Loco{1, 0, false}, "Paralysis"));
+    CHECK(RepeatsEachFrame(1, Loco{1, 0, false}));
+    Copy c;
+    c.loco = Loco{1, 0, false};  // (ReDead: walk 1, no run)
+    std::vector<proto::FormMove> moves{proto::FormMove{1, Act(1, 9.0f), "Paralysis"}};
+    const Place at{10, 2, 20};
+    auto asks = c.Frame(moves, 40, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.variant == "Paralysis");
+    // design-forms-487 R1 (6): repeated as the ability it is (its variation and own place, never the walk's lead).
+    CHECK(c.repeat);
+    CHECK_FALSE(c.lead);
+    for (int f = 2; f <= 60; ++f) {
+        CAPTURE(f);
+        asks = c.Frame(moves, 1, at, Facing(90));
+        REQUIRE(asks.size() == 1);
+        CHECK(asks[0].move.variant == "Paralysis");
+        REQUIRE(asks[0].move.action.places[0]);
+        CHECK(asks[0].move.action.places[0]->at(0) == doctest::Approx(9.0f));
+    }
+    moves.push_back(proto::FormMove{2, Act(1, 9.0f), ""});
+    asks = c.Frame(moves, 1, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.variant.empty());
+    REQUIRE(c.repeat);
+    asks = c.Frame(moves, 1, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.verb == 1);
+    CHECK(asks[0].move.variant.empty());
+    CHECK_FALSE(asks[0].changed);
 }

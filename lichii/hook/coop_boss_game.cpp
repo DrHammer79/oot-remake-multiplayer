@@ -22,6 +22,7 @@
 #include "coop_boss_beaten.h"
 #include "coop_caller_orders.h"
 #include "coop_boss_native.h"
+#include "coop_event_refused.h"  // design-pause-run-v2 phase 3: BossEventHolds
 #include "coop_boss_scenes.h"
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
@@ -590,7 +591,19 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
            const std::optional<coop::protocol::Vec3>& position, bool event_running, std::optional<bool> shut_in,
            coop::host::Session* session, std::uint64_t server_now_us) {
     // Native boss sync: during our event a copy boss runs its own changes (the intro's, the death's; boss-fix).
-    CoopBossNative::TheTable().SetEvent(main_base != 0 && event_running);
+    // design-pause-run-v2 phase 3 (appendix D2.3): not when the game left every boss actor of ours out of the event
+    // (the event run's gate refused their pause: a sign, Navi, a text in the boss room): the fight goes on, the copies
+    // stay on their owner's changes. None refused (solo, option off, the emulator, the intro, the death): as before.
+    bool boss_event = main_base != 0 && event_running;
+    if (boss_event && CoopEventRefused::TheSet().Size() != 0) {
+        const auto actors = CoopBossNative::TheTable().Actors();
+        std::size_t refused = 0;
+        for (const std::uint64_t a : actors) {
+            if (CoopEventRefused::TheSet().Has(a)) ++refused;
+        }
+        boss_event = CoopEventRefused::BossEventHolds(true, actors.size(), refused);
+    }
+    CoopBossNative::TheTable().SetEvent(boss_event);
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us);
 }
 

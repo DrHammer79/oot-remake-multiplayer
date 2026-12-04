@@ -15,10 +15,10 @@
 #  - Every game in a window, side by side (2: each the whole height of its half) or in quarters (3, 4) of the primary
 #    monitor, placed in physical pixels (DPI aware), each drawing a picture of its window's own shape and size
 #    (HOS_OUTPUT_RES / HOS_ASPECT, Hookshot patch 0047: no bars, no 16:9 band in a tall half); games 2..N open without
-#    taking the focus. Each keeps the player's own frame cap, uncapped as a single game (as up to 0.11.12);
-#    coop-options.ini local_fps = 30 or 60 gives every game the same steady cap instead: two to four games can want
-#    more than one PC gives, and Windows hands the window in front the bigger share, so on a weak PC the others get
-#    uneven leftovers (row 83 / #245). Discord's status comes from game 1 only.
+#    taking the focus. While 2+ games run on this PC each holds itself to 60 at most (the module's local pace, patch
+#    0071; rows 436 + 83: no launcher code, LICHII_COOP_LOCAL_PACE=off keeps the player's own cap); a PC that cannot
+#    hold 60 in every window still gives the windows behind uneven leftovers: local_fps = 30 there. Discord's status
+#    comes from game 1 only.
 #  - Nobody's title is pressed: each player loads a save (or presses Continue) as in any join.
 #  - Game 1 closing ends its server, so the others get the usual "the host left".
 
@@ -382,26 +382,38 @@ function Get-KitLocalClient([int[]]$Rect, [int[]]$Frame) {
     return , @([int]$w, [int]$h)
 }
 
-# The game's own output height in $Folder's longshot_options.ini (output_res=<w>x<h>, or a number saved before:
-# host/nn_applet.c hos_output_parse), 0 when it has none (the game picks its own then).
-function Get-KitLocalOutputHeight([string]$Folder) {
+# The game's own output size in $Folder's longshot_options.ini (output_res=<w>x<h>, or a number saved before:
+# host/nn_applet.c hos_output_parse; a number is 16:9 at its height), @(0, 0) when it has none (the game picks its own then).
+function Get-KitLocalOutputSize([string]$Folder) {
     $text = ''
-    try { $text = [System.IO.File]::ReadAllText((Join-Path $Folder 'longshot_options.ini')) } catch { return 0 }
+    try { $text = [System.IO.File]::ReadAllText((Join-Path $Folder 'longshot_options.ini')) } catch { return , @(0, 0) }
     $v = Get-KitLocalIniValue $text 'output_res'
-    if ($v -match '^\s*(\d+)\s*[xX]\s*(\d+)\s*$') { return [int]$Matches[2] }
-    switch ("$v".Trim()) { '1' { return 1440 } '2' { return 2160 } '3' { return 1080 } '4' { return 1440 } '5' { return 2880 } }
-    return 0
+    if ($v -match '^\s*(\d+)\s*[xX]\s*(\d+)\s*$') { return , @([int]$Matches[1], [int]$Matches[2]) }
+    $h = 0
+    switch ("$v".Trim()) { '1' { $h = 1440 } '2' { $h = 2160 } '3' { $h = 1080 } '4' { $h = 1440 } '5' { $h = 2880 } }
+    if ($h -le 0) { return , @(0, 0) }
+    return , @([int][math]::Round($h * 16 / 9), $h)
 }
 
-# A game's run switches for its window's shape (Hookshot patch 0047): HOS_OUTPUT_RES the client area's size (a multiple
-# of 8 each way; no taller than the player's own output_res when they chose one, and at most 5120 x 2880's pixels, the
-# shape kept), HOS_ASPECT its shape (w:h, also when the size is not taken), HOS_WINDOW_SIZE the client at 96 dpi (so the
-# window opens at its size). @{} for no client (Get-KitLocalClient @(0, 0)): the game's own picture.
-function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int]$OwnHeight = 0) {
+# (its height only, 0 when none)
+function Get-KitLocalOutputHeight([string]$Folder) { return (Get-KitLocalOutputSize $Folder)[1] }
+
+# A game's run switches for its window's shape (Hookshot patch 0047): HOS_OUTPUT_RES the client area's size in physical
+# pixels (a multiple of 8 each way; at most 5120 x 2880's pixels, the shape kept), HOS_ASPECT its shape (w:h, also when
+# the size is not taken), HOS_WINDOW_SIZE the client at 96 dpi (so the window opens at its size). @{} for no client
+# (Get-KitLocalClient @(0, 0)): the game's own picture.
+# $Own (the player's own output_res, Get-KitLocalOutputSize; @(0, 0) none) lowers the size only as much as it lowered the
+# picture before the fill (row 451): its pixels over the width its shape had letterboxed in this window. A 4K screen
+# at 150 % with output_res 1920x1080: a 1898 x 2032 half had a 1898-wide 16:9 band, 1920 >= 1898: the full 1896x2032
+# (it was 1008x1080, the own HEIGHT kept, a picture stretched 1.9x); output_res 1280x720 there: two thirds each way.
+function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0)) {
     if (-not $Client -or $Client[0] -le 0 -or $Client[1] -le 0) { return @{} }
     $w = [double]$Client[0]; $h = [double]$Client[1]
     $k = 1.0
-    if ($OwnHeight -gt 0 -and $OwnHeight -lt $h) { $k = $OwnHeight / $h }
+    if ($Own -and $Own.Count -ge 2 -and $Own[0] -gt 0 -and $Own[1] -gt 0) {
+        $band = [math]::Min($w, $h * $Own[0] / $Own[1])   # (the width the player's own shape had in this window)
+        if ($Own[0] -lt $band) { $k = $Own[0] / $band }
+    }
     if ($w * $h * $k * $k -gt 5120.0 * 2880) { $k = [math]::Sqrt(5120.0 * 2880 / ($w * $h)) }
     $ow = [int]([math]::Floor($w * $k / 8) * 8); $oh = [int]([math]::Floor($h * $k / 8) * 8)
     if ($Dpi -le 0) { $Dpi = 96 }
@@ -497,10 +509,10 @@ function Get-KitLocalLayout([int]$Count, [int[]]$Work = $null) {
     return @{ Rects = $rects; Dpi = $dpi; Frame = $frame; Clients = $clients }
 }
 
-# The switches for player $Player's window in $Layout, with the player's own output height from $Folder's options file.
+# The switches for player $Player's window in $Layout, with the player's own output_res from $Folder's options file.
 function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Folder) {
     if (-not $Layout -or $Player -lt 1 -or $Player -gt $Layout.Clients.Count) { return @{} }
-    return Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $Layout.Dpi (Get-KitLocalOutputHeight $Folder)
+    return Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $Layout.Dpi (Get-KitLocalOutputSize $Folder)
 }
 
 # One window to its place (physical pixels, not activated); a line for the log: the rect asked, the client it got.
@@ -563,13 +575,14 @@ function Write-KitLocalInstances([string]$Game, [string[]]$Folders) {
 # beside the game: "on <views>" (split screen; local co-op then starts by itself in play, a controller each) or
 # "failed: <why>". Failed, no answer in $WaitSeconds (a module that was not loaded yet when the world was set up), or
 # the game closed: that game is closed and $null comes back, so the caller starts one window per player as before
-# (said once). On by default; coop-options.ini local_split = off: $null at once (one window per player). $Launch and
+# (said once). Off unless coop-options.ini says local_split = on (row 439: never seen working in a player's game; after a
+# local co-op start that went to it, players said nothing happened): $null at once (one window per player). $Launch and
 # $Close: tests (a scriptblock starting the game: the process; one closing it). Returns the game's process when it is on.
 $script:KitLocalSplitFile = 'coop-local-split.txt'
 function Get-KitLocalSplitWanted([string]$Kit) {
     $text = ''
     try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { }
-    return ((Get-KitLocalIniValue $text 'local_split') -ne 'off')   # (on by default: only local_split = off turns it off)
+    return ((Get-KitLocalIniValue $text 'local_split') -eq 'on')   # (row 439: off by default, a window per player; only local_split = on tries it)
 }
 # What the game's answer file says: @{ State = 'on' | 'failed' | 'none'; Views; Why }.
 function Read-KitLocalSplitAnswer([string]$Path) {
@@ -623,6 +636,41 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
     return $null
 }
 
+# Has the game in $Folder, started at $Since, logged its button-prompts line (host/prompts.c build(): 'prompts: <face>
+# icons, ...')? Until then it is writing cache\prompts\ (External.bfotf.zs, rsizetable.zs), which every local player's
+# game shares through the cache link (Sync-KitLocalInstance): a second game starting then rewrote the font the first one
+# was reading (owner crash 04:33 UTC 12-04, reports/design-crash-0433.md). Each start moves the last log to
+# longshot_log.1.txt, so a log not written since $Since is the run before's and does not count.
+$script:KitLocalPromptsLine = 'prompts: \w+ icons, '
+function Test-KitLocalPastPrompts([string]$Folder, [datetime]$Since) {
+    $log = Join-Path $Folder 'logs\longshot_log.txt'
+    try {
+        $f = Get-Item -LiteralPath $log -ErrorAction Stop
+        if ($f.LastWriteTime -lt $Since) { return $false }
+        $s = New-Object System.IO.FileStream($log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+            ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        try { $text = (New-Object System.IO.StreamReader($s)).ReadToEnd() } finally { $s.Dispose() }
+        return [regex]::IsMatch($text, $script:KitLocalPromptsLine)
+    } catch { return $false }
+}
+
+# Before the next local game starts: at least $Pause s after $Game (in $Folder) started at $Since, and then until it is
+# past its prompts (Test-KitLocalPastPrompts), it exited, or $Cap s passed since its start (an older game build, a log
+# that cannot be read: the next game starts anyway). Returns why it went on: prompts, exited or cap.
+function Wait-KitLocalPastPrompts($Game, [string]$Folder, [datetime]$Since, [int]$Pause = 12, [int]$Cap = 90, [int]$PollMs = 500) {
+    $least = $Since.AddSeconds($Pause)
+    $until = $Since.AddSeconds([math]::Max($Cap, $Pause))
+    while ($true) {
+        $now = Get-Date
+        if ($now -ge $least) {
+            if (Test-KitLocalPastPrompts $Folder $Since) { return 'prompts' }
+            if ($Game -and $Game.HasExited) { return 'exited' }
+            if ($now -ge $until) { return 'cap' }
+        }
+        Start-Sleep -Milliseconds $PollMs
+    }
+}
+
 # The whole start: $Players games of $Exe (the kit's built game). Returns the game processes (game 1 first); one game
 # when split screen is on (Start-KitLocalSplit), else one per player.
 function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pause = 12) {
@@ -669,9 +717,12 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
         for ($p = 1; $p -le $Players; $p++) {
             $exeN = if ($p -eq 1) { $Exe } else { Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe) }
             Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
+            $since = Get-Date
             $g = Start-Process -FilePath $exeN -WorkingDirectory (Split-Path -Parent $exeN) -PassThru
             $games += $g
-            if ($p -lt $Players) { Start-Sleep -Seconds $Pause }   # (game 1 first: it hosts; the first player in hosts)
+            # (game 1 first: it hosts; the first player in hosts. Each next game only once this one is past its prompts:
+            # the games share cache\prompts\, design-crash-0433)
+            if ($p -lt $Players) { [void](Wait-KitLocalPastPrompts $g (Split-Path -Parent $exeN) $since $Pause) }
         }
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
@@ -700,13 +751,84 @@ function Get-KitLocalRunning([string]$Game) {
     return @($out | Sort-Object -Unique)
 }
 
+# Row 446: game 1 started alone keeps the picture shape it started with (the game reads HOS_ASPECT / HOS_OUTPUT_RES
+# once, at its start: Hookshot patch 0047), so in its half it showed bars while the games started here filled theirs.
+# With -Restart (the module asks it only after the player pressed Start twice: "Save first"), game 1 ($HostPid, the
+# exe $Exe) is closed as its window's close button does (WM_CLOSE: the game exits) and started again as
+# Start-KitLocalCoop starts game 1: its part's shape, OOT_COOP_LOCAL_HOST on the same $Port and $Password (the same
+# session, so the others join it), controller 1 and the keyboard, its own folder and saves (its player loads a save or
+# presses Continue, as every player of the session does). Never a lost game: when the window does not take the close or
+# the game does not end within $CloseSeconds, game 1 keeps running as it is (it hosts already) and 'kept' comes back.
+# Returns @{ State = 'restarted' | 'kept' | 'lost'; Game = the new process or $null; Why = '' or one line }.
+# $Launch: tests (a scriptblock starting the game: the process); $Close: tests (closing the old one: $true when asked).
+function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Layout,
+        [int]$CloseSeconds = 20, [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
+    $old = $null
+    try { $old = Get-Process -Id $HostPid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "Game 1 (process $HostPid) was not found, so it was not restarted." } }
+    $path = "$($old.Path)"
+    $same = $true   # (the process's exe not readable: it is the pid game 1 gave for itself)
+    if ($path) { try { $same = [string]::Equals([System.IO.Path]::GetFullPath($path), [System.IO.Path]::GetFullPath($Exe), [StringComparison]::OrdinalIgnoreCase) } catch { $same = $false } }
+    if (-not $same) {
+        return @{ State = 'kept'; Game = $null; Why = 'Game 1 was not restarted (another program has its process number).' }
+    }
+    $asked = $false
+    try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
+    if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
+    $ended = $false
+    try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
+    if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
+    $dir = Split-Path -Parent $Exe
+    $saved = @{}
+    $keys = $script:KitLocalRunKeys + @('HOS_RESTART_OF')
+    foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $script:KitLocalPlayer1Color = "$($saved['LICHII_COOP_COLOR'])"   # (the colour the kit gave game 1, kept)
+    $g = $null; $why = ''
+    try {
+        Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue   # (game 1 may itself have been a restart of Longshot's)
+        Set-KitLocalEnvironment 1 $Port $Password $Fps (Get-KitLocalPlayerShape $Layout 1 $dir)
+        $since = Get-Date   # (its log from here on is the new run's: Wait-KitLocalPastPrompts)
+        for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the old one's files may still be let go)
+            try {
+                $g = if ($Launch) { & $Launch } else { Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru -ErrorAction Stop }
+            } catch { $why = $_.Exception.Message }
+            if (-not $g -and $try -lt 2) { Start-Sleep -Seconds 2 }
+        }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    if (-not $g) { return @{ State = 'lost'; Game = $null; Why = "Game 1 did not start again: $why" } }
+    return @{ State = 'restarted'; Game = $g; Why = ''; Since = $since }
+}
+
+# Row 446: a problem the player must see when no game is left to show it (game 1 closed for its restart and did not
+# start again): one line in the kit's logs\local-coop.log (collect-logs takes logs\*.log) and a message box on the
+# screen (the launcher has no window of its own). $script:KitLocalNotify: tests (a scriptblock taking the text) in place
+# of the box.
+$script:KitLocalNotify = $null
+function Show-KitLocalProblem([string]$Kit, [string]$Text) {
+    try {
+        $log = Join-Path $Kit 'logs\local-coop.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+        [System.IO.File]::AppendAllText($log, "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) $Text`r`n")
+    } catch { }
+    if ($script:KitLocalNotify) { & $script:KitLocalNotify $Text; return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [void][System.Windows.Forms.MessageBox]::Show($Text, 'Squadala: local co-op', [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button1,
+            [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)   # (in front of the games)
+    } catch { }
+}
+
 # Started from game 1 (its Local co-op page, Start the games / Start missing games: the module runs
 # local-coop-start.ps1): game 1 runs already and hosts the session on $Port with $Password; the games of players 2 to
 # $Players that do not run are started into it, as Start-KitLocalCoop starts them (the same folders, files, controllers,
 # frame cap), and placed in their part of the screen (game 1's own window is moved too unless it fills the screen).
 # A game that runs already is left as it is (its player is in, or joins again from its own menu). $Result gets what
 # happened, for the game's page: started=2,3 / running=4 / failed=... / problem=<one line>. Returns the started games.
-function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result) {
+# -Restart (row 446): game 1 is restarted first with its part's shape (Restart-KitLocalHost), then the others start.
+function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result,
+        [switch]$Restart, [int]$Pause = 12) {
     $game = Split-Path -Parent $Exe
     $Players = [math]::Max(2, [math]::Min(4, $Players))
     $running = @(Get-KitLocalRunning $game)
@@ -736,40 +858,64 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $layout = Get-KitLocalLayout $Players
+    $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
+    if ($Restart -and $HostPid -gt 0) {
+        $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout
+        Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
+        if ($r.State -eq 'restarted') {
+            $host1 = $r.Game
+            # (game 1 first: it hosts; the others keep trying until it is up. They start once it is past its prompts: the
+            # games share cache\prompts\, design-crash-0433)
+            if ($want.Count) { [void](Wait-KitLocalPastPrompts $host1 $game $(if ($r.Since) { $r.Since } else { Get-Date }) $Pause) }
+        } elseif ($r.State -eq 'lost') {
+            # (game 1 closed and did not start again: no host for the others, so none is started; nobody's page is left
+            # to say it, so the player is told on the screen and in the kit's log)
+            $failed += $want; $want = @()
+            $problem = "$($r.Why) No other game was started. Start Squadala.bat again (or Start Squadala Local Co-op.bat) to play."
+            Show-KitLocalProblem $Kit "Local co-op: game 1 closed to restart and did not start again. $problem"
+        } elseif ($r.Why) { $problem = $r.Why }
+    }
     try {
+        $last = $null   # (the game started before: the next one waits until it is past its prompts, design-crash-0433)
         foreach ($p in $want) {
             $exeN = Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)
+            if ($last) { [void](Wait-KitLocalPastPrompts $last.Game $last.Folder $last.Since $Pause) }
             Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
             $g = $null
+            $since = Get-Date
             try { $g = Start-Process -FilePath $exeN -WorkingDirectory (Split-Path -Parent $exeN) -PassThru -ErrorAction Stop } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
-            if ($g) { $started += $p; $games += $g } else { $failed += $p }
+            if ($g) { $started += $p; $games += $g; $last = @{ Game = $g; Folder = (Split-Path -Parent $exeN); Since = $since } } else { $failed += $p }
         }
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a game that did not start says more than the RAM)
+    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first, then a game that did not start, then the RAM)
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()   # (one line of the result file)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
     if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
     # The windows: every game of the session in its part of the screen (game 1 too when it is in a window). Game 1 started
-    # alone keeps the picture's shape it started with (the game sets it at its start): its picture fits its part, with
-    # bars at two sides when the shapes differ, until it is started again from Start Squadala.bat with the others.
+    # alone keeps the picture's shape it started with (the game sets it at its start) unless it was restarted (-Restart,
+    # row 446): kept, its picture fits its part with bars at two sides when the shapes differ.
     try {
         Initialize-KitLocalWin32
         $rects = $layout.Rects
-        if ($HostPid -gt 0) {
+        if ($HostPid -gt 0 -and -not $host1) {
             $h = [KitLocalWin32]::MainWindow([uint32]$HostPid)
             if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalWindowPlace $h $rects[0] 1 }
         }
+        # (each window once it shows: game 1 started again (row 446) first, player 1's part, then the started ones)
+        $place = @(); $who = @()
+        if ($host1) { $place += $host1; $who += 1 }
+        for ($i = 0; $i -lt $games.Count; $i++) { $place += $games[$i]; $who += $started[$i] }
         $until = (Get-Date).AddSeconds(120)
         $placed = @{}
-        while ($placed.Count -lt $games.Count -and (Get-Date) -lt $until) {
-            for ($i = 0; $i -lt $games.Count; $i++) {
+        while ($placed.Count -lt $place.Count -and (Get-Date) -lt $until) {
+            for ($i = 0; $i -lt $place.Count; $i++) {
                 if ($placed[$i]) { continue }
-                if ($games[$i].HasExited) { $placed[$i] = $true; continue }
-                $h = [KitLocalWin32]::MainWindow([uint32]$games[$i].Id)
+                if ($place[$i].HasExited) { $placed[$i] = $true; continue }
+                $h = [KitLocalWin32]::MainWindow([uint32]$place[$i].Id)
                 if ($h -eq [IntPtr]::Zero) { continue }
-                Set-KitLocalWindowPlace $h $rects[$started[$i] - 1] $started[$i]
+                Set-KitLocalWindowPlace $h $rects[$who[$i] - 1] $who[$i]
                 $placed[$i] = $true
             }
             Start-Sleep -Milliseconds 500

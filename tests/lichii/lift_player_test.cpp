@@ -59,7 +59,7 @@ TEST_CASE("lift player: a copy the game raises beside our Link is asked for once
     CHECK_FALSE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
     const auto out = lifter.Frame(kLink, {Lifted()}, now += kFrame);
     REQUIRE(out.ask);
-    CHECK(*out.ask == proto::LiftAsk{proto::kPlayerSelf, 2, 1});  // lift-hot-model: the first lift is number 1
+    CHECK(*out.ask == proto::LiftAsk{proto::kPlayerSelf, 2, 1});  // lift-model: the first lift is number 1
     CHECK(lifter.Held() == 2);
     CHECK(lifter.Now() == Lifter::State::asking);
     // Waiting: no second ask, no place before the yes.
@@ -220,6 +220,62 @@ TEST_CASE("lift player: a Link down but not out is lifted and carried (row 317)"
     CHECK_FALSE(s.freed);
     CHECK(s.input_off);
     CHECK(v.Carried());
+}
+
+TEST_CASE("lift player: a game that cannot hold our Link refuses at once (row 438)") {
+    // Player Wolf (row 438): 'when i pick up someone it only picks up on my screen then drops them'. Real Players off
+    // (the kit's default) and the carry seat off: nothing on the lifted game holds its Link, so a yes was freed
+    // kNoHoldUs later with the input off meanwhile (repro-lift-0130n-1 B 11096 -> 11156). Now: refused at once.
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    {
+        Victim v;
+        Local l = Here();
+        l.can_hold = false;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::not_sharing);
+        CHECK(v.By() == 0);
+        CHECK_FALSE(v.Carried());
+        const auto s = v.Frame(l, kFrame);
+        CHECK_FALSE(s.input_off);  // never taken: the input stays the player's
+        CHECK_FALSE(s.freed);
+    }
+    {
+        Victim v;  // the grown-up rule still answers first
+        Local l = Here();
+        l.can_hold = false;
+        l.young = false;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::not_young);
+    }
+    {
+        Victim v;  // a game that can hold: as before
+        Local l = Here();
+        l.can_hold = true;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::none);
+        CHECK(v.By() == 1);
+    }
+}
+
+TEST_CASE("lift player: carry-form: a player in an enemy form is not lifted (busy)") {
+    // owner 12-04: "the carry prompt should go away when you're a form"; a formed player is neither carried nor carries.
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    {
+        Victim v;
+        Local l = Here();
+        l.formed = true;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::busy);
+        CHECK(v.By() == 0);
+        CHECK_FALSE(v.Carried());
+        const auto s = v.Frame(l, kFrame);
+        CHECK_FALSE(s.input_off);
+    }
+    {
+        Victim v;  // back to Link: lifted as before
+        Local l = Here();
+        l.formed = false;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::none);
+        CHECK(v.By() == 1);
+    }
 }
 
 TEST_CASE("lift player: the lifted game decides (event, down, busy, far, lifting someone)") {
@@ -990,9 +1046,9 @@ TEST_CASE("lift player: round 8, every skip of a copy our Link's lift is on is s
     }
 }
 
-// lift-hot-model: Heroes of Time's carried-thing model, our player lift. Each lift has a number; a stale answer or
+// lift-model: the carried-thing model of our player lift. Each lift has a number; a stale answer or
 // place of an older lift never ends the next one; the game lets go of a held copy by its own drop.
-TEST_CASE("lift-hot-model: a late 'freed' of the last lift does not end the next one") {
+TEST_CASE("lift-model: a late 'freed' of the last lift does not end the next one") {
     Lifter lifter = Lifting();
     std::uint64_t now = 0;
     lifter.Frame(kLink, {Lifted()}, now += kFrame);
@@ -1024,7 +1080,7 @@ TEST_CASE("lift-hot-model: a late 'freed' of the last lift does not end the next
     CHECK(lifter.Held() == 0);
 }
 
-TEST_CASE("lift-hot-model: the lift count goes on over a reset (a reconnect)") {
+TEST_CASE("lift-model: the lift count goes on over a reset (a reconnect)") {
     Lifter lifter = Lifting();
     std::uint64_t now = 0;
     lifter.Frame(kLink, {Lifted()}, now += kFrame);
@@ -1039,7 +1095,7 @@ TEST_CASE("lift-hot-model: the lift count goes on over a reset (a reconnect)") {
     CHECK(lifter.Now() == Lifter::State::asking);
 }
 
-TEST_CASE("lift-hot-model: the lifted game echoes the lift and takes only its places") {
+TEST_CASE("lift-model: the lifted game echoes the lift and takes only its places") {
     const Vec3 close_by{10.5f, 0.0f, 10.0f};
     Victim v;
     // A refusal names the asked lift too.
@@ -1064,14 +1120,54 @@ TEST_CASE("lift-hot-model: the lifted game echoes the lift and takes only its pl
     CHECK(v.Lift() == 0);
 }
 
-TEST_CASE("lift-hot-model: SameLift: 0 (a game before the number) matches any") {
+TEST_CASE("lift-model: SameLift: 0 (a game before the number) matches any") {
     CHECK(SameLift(3, 3));
     CHECK_FALSE(SameLift(3, 4));
     CHECK(SameLift(0, 4));
     CHECK(SameLift(4, 0));
 }
 
-TEST_CASE("lift-hot-model: a held copy is let go by the game's own drop before it is placed, parked or deleted") {
+TEST_CASE("row 448: no let-go call while our own event (a loading zone, door, warp) holds our Link") {
+    // owner-0140 crash: carried into the Market loading zone, kLetGo ran inside the scene exit.
+    CHECK(release::WaitsForEvent(true, true));        // held in our event: the game's event keeps the carry
+    CHECK_FALSE(release::WaitsForEvent(true, false));  // held, no event: the let-go as before (LetGo::Frame)
+    CHECK_FALSE(release::WaitsForEvent(false, true));  // not held: nothing to wait for (hidden/parked as before)
+    CHECK_FALSE(release::WaitsForEvent(false, false));
+    static_assert(release::WaitsForEvent(true, true), "constexpr");
+}
+
+TEST_CASE("row 448 third games: a donor a carrier holds is not let go, parked or deleted inside our own event") {
+    // The director is not built in the unit tests, so its source is checked: ThirdLetGoFirst asks no carrier let-go
+    // (third_going stays false) and waits while our event runs, as LetGoFirst does for our own Link's Lifter.
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_puppet.cpp",
+                    std::ios::binary);
+    REQUIRE(f);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string src = ss.str();
+    const auto at = src.find("bool Director::ThirdLetGoFirst(");
+    REQUIRE(at != std::string::npos);
+    const std::string body = src.substr(at, src.find("\n}\n", at) - at);
+    const auto wait = body.find("release::WaitsForEvent(true, input_.local_event)");
+    REQUIRE(wait != std::string::npos);
+    CHECK(wait < body.find("slot.third_going = true;"));
+    // A drop already asked is left as it is (review: reset, the carry was wanted again inside the event).
+    CHECK(body.substr(wait, body.find("return true;", wait) - wait).find("third_going = false") == std::string::npos);
+    // ThirdHoldCall makes no carrier call (take, let-go, throw) in our event, before any of them is built.
+    const auto hold = src.find("std::optional<Call> Director::ThirdHoldCall(");
+    REQUIRE(hold != std::string::npos);
+    const std::string hold_body = src.substr(hold, src.find("\n}\n", hold) - hold);
+    const auto gate = hold_body.find("if (input_.local_event) {");
+    REQUIRE(gate != std::string::npos);
+    CHECK(gate < hold_body.find("SelfThrow::Do"));
+    CHECK(gate < hold_body.find("third_hold.Frame("));
+    // A carrier deleted in our event waits (no ending let-go call inside it).
+    const auto del = src.find("if (input_.local_event) return std::nullopt;");
+    REQUIRE(del != std::string::npos);
+    CHECK(del < src.find("ThirdHoldCall(slot, guest, true)"));
+}
+
+TEST_CASE("lift-model: a held copy is let go by the game's own drop before it is placed, parked or deleted") {
     // The game's own functions (dump/main.plain, coop_lift_player.h namespace release).
     CHECK(release::kLetGo == 0x2e50d00);
     CHECK(release::kGetLifter == 0x973230);
@@ -1093,7 +1189,7 @@ TEST_CASE("lift-hot-model: a held copy is let go by the game's own drop before i
     CHECK(g.Frame(true, false) == LetGo::Do::let_go);
 }
 
-// lift-hot-model-b: a third game sees another pair's lift by the server's copies of its places and its end.
+// lift-model-b: a third game sees another pair's lift by the server's copies of its places and its end.
 TEST_CASE("player lift: a third game's watcher starts on a held place and ends on every end path") {
     using P = proto::LiftPhase;
     const std::uint8_t self = 3;
@@ -1156,7 +1252,7 @@ TEST_CASE("player lift: a third game's watcher keeps one lift per player") {
     CHECK(w.Carries().size() == 1);
 }
 
-TEST_CASE("lift-hot-model-b step 2: a carrier's Lifter takes the donor by the game's own carry and drops it at every end") {
+TEST_CASE("lift-model-b step 2: a carrier's Lifter takes the donor by the game's own carry and drops it at every end") {
     using D = ThirdHold::Do;
     ThirdHold h;
     // Held carry, not held yet: bind, lift, then the link is let go the frame after (as the game's caller does).
@@ -1203,7 +1299,7 @@ TEST_CASE("lift-hot-model-b step 2: a carrier's Lifter takes the donor by the ga
     CHECK(l.Frame(false, false, false) == D::nothing);
 }
 
-TEST_CASE("lift-hot-model-b step 2: the link gate takes a donor only when its record names it with its generation") {
+TEST_CASE("lift-model-b step 2: the link gate takes a donor only when its record names it with its generation") {
     CHECK(LinkGateOk(0x1000, 0x1000, 7, 7));
     CHECK_FALSE(LinkGateOk(0x1000, 0x2000, 7, 7));       // the record is another actor's
     CHECK_FALSE(LinkGateOk(0x1000, 0x1000, 6, 7));       // an older generation
@@ -1212,7 +1308,7 @@ TEST_CASE("lift-hot-model-b step 2: the link gate takes a donor only when its re
     CHECK(third_hold::kLinkGeneration == 0x1ffffffffull);  // main+0x8954a0's one store at +0x10
 }
 
-TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor stays left to the game while its carrier gets no call, and is freed on every end") {
+TEST_CASE("lift-model-b step 2 (review-c123-35): a held donor stays left to the game while its carrier gets no call, and is freed on every end") {
     using D = ThirdHold::Do;
     // A small director: the carrier slot (live real Player carrying P2) and the game's Lifter. The carrier is judged
     // only on the frames the call budget reaches it; the donor every frame: placed or deleted only when not held.
@@ -1257,7 +1353,7 @@ TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor stays left to 
     CHECK(CarrierHolds(true, 2, 2, true, false));
 }
 
-TEST_CASE("lift-hot-model-b (review-c123-35 nit): a carrier that goes idle without a delete starts its next carry clean") {
+TEST_CASE("lift-model-b (review-c123-35 nit): a carrier that goes idle without a delete starts its next carry clean") {
     using D = ThirdHold::Do;
     // A carrier mid-carry: bound cell, carries P2, its Lifter held P2's donor when last read, the gate line said.
     ThirdHold h;
@@ -1602,8 +1698,9 @@ TEST_CASE("row 419: a thrown flight ends on the game's own landing (Fall, then a
         CHECK(s.flying);
         CHECK_FALSE(s.released);
     }
-    // Landed by the game's own fall: released, input back, the lift over.
+    // Landed by the game's own fall (row 460: its thrown state over): released, input back, the lift over.
     l.main_verb = verb::kFall + 1;
+    v.SetThrownState(ThrownState::over);
     const auto s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.input_off);
@@ -1639,8 +1736,9 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
         CHECK(s.input_off);
         CHECK_FALSE(s.released);
     }
-    // Its own landing (any other verb) ends the flight: everything back.
+    // Its own landing (any other verb, the game's thrown state over: row 460) ends the flight: everything back.
     l.main_verb = verb::kFall - 1;  // Land
+    v.SetThrownState(ThrownState::over);
     s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.buttons);
@@ -1651,7 +1749,93 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
     l.main_verb = verb::kJumpAttack;
     CHECK(w.Frame(l, now += kFrame).attacking);
     l.main_verb = verb::kFall - 1;
+    w.SetThrownState(ThrownState::over);
     CHECK(w.Frame(l, now += kFrame).released);
+}
+
+TEST_CASE("row 460: a thrown Link's landing is the game's thrown state over, not the throw's first-frame Land blip") {
+    // P2 log owner-0140b 11522-11547: f0-f4 Fall 33 rising, f5 Land 32 still rising (Liftable state 6): the throw ended
+    // there and the Link went straight up. design-fix-460-461 section 2, shapes (a)-(d).
+    SUBCASE("(a) Fall x4, Land x2 with the state on, Fall again: still flying") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 4; ++i) CHECK_FALSE(v.Frame(l, now += kFrame).released);
+        l.main_verb = verb::kFall - 1;
+        for (int i = 0; i < 2; ++i) {
+            const auto s = v.Frame(l, now += kFrame);
+            CHECK(s.flying);
+            CHECK_FALSE(s.released);
+        }
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        CHECK(v.Thrown());
+    }
+    SUBCASE("(b) Fall, then Land with the state over: released that frame") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        v.SetThrownState(ThrownState::over);
+        l.main_verb = verb::kFall - 1;
+        CHECK(v.Frame(l, now += kFrame).released);
+        CHECK(v.By() == 0);
+    }
+    for (const ThrownState st : {ThrownState::on, ThrownState::unseen}) {
+        CAPTURE(static_cast<int>(st));
+        // (c) Fall, then Land held with the state on (still 6 after a real landing) or never seen: released after
+        // kLandHoldUs, not before.
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(st);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 10; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall - 1;
+        const std::uint64_t off = now + kFrame;
+        bool released = false;
+        while (!released && now < off + kLandHoldUs + 2 * kFrame) released = v.Frame(l, now += kFrame).released;
+        CHECK(released);
+        CHECK(now >= off + kLandHoldUs);
+    }
+    SUBCASE("(d) Land f0-f5, then Fall (the 14-throw shape): flying until the landing, as before") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall - 1;
+        for (int i = 0; i < 6; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        v.SetThrownState(ThrownState::over);
+        l.main_verb = verb::kFall - 1;
+        CHECK(v.Frame(l, now += kFrame).released);
+    }
+    SUBCASE("review A1: a failed read of the Liftable state never counts as over") {
+        constexpr std::uint32_t k6 = thrown_fly::kStateThrown;
+        CHECK(NextThrownState(ThrownState::unseen, true, k6, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::on, false, 0xffffffffu, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::on, false, 0, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::unseen, false, 0, k6) == ThrownState::unseen);
+        CHECK(NextThrownState(ThrownState::on, true, 0, k6) == ThrownState::over);
+        CHECK(NextThrownState(ThrownState::unseen, true, 0, k6) == ThrownState::unseen);  // never 6: not over
+        CHECK(NextThrownState(ThrownState::over, true, k6, k6) == ThrownState::on);
+    }
+    SUBCASE("the state is cleared when not thrown (a new lift starts unseen)") {
+        Victim v;
+        v.SetThrownState(ThrownState::over);  // not lifted: kept unseen
+        std::uint64_t now = 0;
+        Victim w = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        l.main_verb = verb::kFall;
+        CHECK(w.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall - 1;
+        CHECK_FALSE(w.Frame(l, now += kFrame).released);  // unseen and not held: still flying
+    }
 }
 
 TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player controller is called") {
@@ -1976,6 +2160,26 @@ std::string SourceOf(const char* file) {
 }
 }  // namespace
 
+TEST_CASE("carry-form: a form is not lifted from its start, not only once its copy is live") {
+    // Coordinator #257 (designer gap on 7cfc5a1fa): OurFormOn is form_live, false for up to 4 s after the start; the
+    // lifted game must say busy from the Session's start (s.on).
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormStarted();") != std::string::npos);
+    CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormOn()") == std::string::npos);
+    const std::string forms = SourceOf("coop_enemy_forms_game.cpp");
+    const auto at = forms.find("bool OurFormStarted() noexcept {");
+    REQUIRE(at != std::string::npos);
+    const auto body = forms.substr(at, forms.find('}', at) - at);
+    CHECK(body.find("TheShared().on.load(") != std::string::npos);
+    // In that window the Victim refuses as for any form.
+    const proto::LiftAsk ask{1, 2};
+    Victim v;
+    Local l = Here();
+    l.formed = true;
+    CHECK(v.Ask(ask, l, Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::busy);
+    CHECK(v.By() == 0);
+}
+
 TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable gate step is left") {
     const std::string src = SourceOf("coop_objects.cpp");
     CHECK(src.find("HeldStillStep(") == std::string::npos);
@@ -2057,7 +2261,8 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(off < fn.find("th::kBind"));
     CHECK(fn.find("const bool carry_held = seat_on && !ending") != std::string::npos);
     // with the seat ride on, the player carrying our Link is shown by their copy for the whole carry
-    CHECK(src.find("if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;") !=
+    CHECK(src.find("if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) {\n"
+                   "                native = false;") !=
           std::string::npos);
 }
 
@@ -3420,6 +3625,7 @@ TEST_CASE("carry-walk-fable: thrown, out of the hands and never in Fall: its own
         l.main_verb = verb::kFall;
         for (int i = 0; i < 120; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);  // 2 s in the air
         l.main_verb = 1;
+        v.SetThrownState(ThrownState::over);  // row 460: the game's thrown state over
         CHECK(v.Frame(l, now += kFrame).released);
     }
     SUBCASE("the hold not known, or the verb not read: the guard as before") {
@@ -3517,4 +3723,25 @@ TEST_CASE("thrown_fly: our thrown Link's mover gets the flat part of the game's 
     CHECK_FALSE(m.Skip(0x1000, 0x7fff0000, 101 + tf::Mover::kFreshUs));  // not renewed: a load, a pause
     m.Clear();
     CHECK_FALSE(m.Skip(0x1000, 0x7fff0000, 100));
+}
+
+TEST_CASE("row 461: our Link in another player's hands does not take its own PreAbyss (the void-out), nothing else") {
+    using CoopLiftPlayer::HeldSkipsVerb;
+    namespace verb = CoopLiftPlayer::verb;
+    CHECK(verb::kPreAbyss == 156);  // coop_dbno_body.h:199 verb::kPreAbyss
+    CHECK(HeldSkipsVerb(true, 156));
+    for (const std::int32_t v : {33, 32, 84, 159, 141, 114, 46}) {
+        CHECK_FALSE(HeldSkipsVerb(true, v));  // Fall, Land, Swim, PreEvent, PreDie, JumpAttack, Throw run as before
+    }
+    CHECK_FALSE(HeldSkipsVerb(false, 156));  // thrown, set down, dropped, solo: the game's PreAbyss runs
+    // The wrap asks it for our own Link, before the crawl's skip, never for our own call.
+    const std::string src = SourceOf("../../hookshot/src/coop_hookshot.cpp");
+    const auto a = src.find("HeldSkipsVerb(CoopPuppet::OurLinkHeldInHands(), held_ask->verb)");
+    REQUIRE(a != std::string::npos);
+    const auto c = src.find("if (crawl.Skip(x[0], r, t_own_call)) {");
+    REQUIRE(c != std::string::npos);
+    CHECK(a < c);
+    CHECK(src.rfind("if (!t_own_call && crawl.IsOurs(x[0])) {", a) > src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
+    const std::string puppet = SourceOf("coop_puppet.cpp");
+    CHECK(puppet.find("== OurCarry::held &&\n           g_our_lifter_holds.load(") != std::string::npos);
 }

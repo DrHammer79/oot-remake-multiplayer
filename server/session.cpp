@@ -1346,7 +1346,7 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message) {
 void Session::on_lift(ConnectionId id, Connection& c, Message& message,
                       std::uint64_t now_us) {
   std::uint8_t to_number = 0;
-  std::uint16_t lift = 0;  // lift-hot-model: an answer of ours names the ask's lift
+  std::uint16_t lift = 0;  // lift-model: an answer of ours names the ask's lift
   if (const auto* a = std::get_if<LiftAsk>(&message)) {
     to_number = a->lifted;
     lift = a->lift;
@@ -1402,7 +1402,7 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
   send(*target, channel_of(message), message);
   ++stats_.lifts_relayed;
   ++stats_.relayed;
-  // lift-hot-model-b (third games): a lift's places and its end (an answer) also go to every other sharing game in
+  // lift-model-b (third games): a lift's places and its end (an answer) also go to every other sharing game in
   // the sender's scene (either era), so a third game can show the carry with the game's own hold
   // (CoopLiftPlayer::Watcher). An ask stays the named player's only: it takes nothing on a third game.
   if (std::holds_alternative<LiftAsk>(message)) return;
@@ -1849,7 +1849,9 @@ void Session::replay_spawns(ConnectionId id, const Connection& c) {
     if (owner == connections_.end()) continue;
     const std::uint8_t number = owner->second.number;
     send(id, kChannelOwnership,
-         ObjectSpawn{number, oid, o.actor, o.spawn_flags, o.last_state.value_or(ObjectState{})});
+         ObjectSpawn{number, oid, o.actor,
+                     static_cast<std::uint8_t>(o.spawn_flags | object_spawn::settled),  // not new for them
+                     o.last_state.value_or(ObjectState{})});
     // A spawn implies the maker (or the sender) at epoch 0; say so when it
     // is otherwise.
     if (o.epoch != 0 || (o.made && number != oid.maker)) {
@@ -3869,6 +3871,7 @@ std::string rate_limited_text(const Stats& stats, std::size_t most) {
       case MessageType::player_pose: return "PLAYER_POSE";
       case MessageType::player_input: return "PLAYER_INPUT";
       case MessageType::navi_sample: return "NAVI_SAMPLE";
+      case MessageType::navi_state: return "NAVI_STATE";
       case MessageType::player_ride: return "PLAYER_RIDE";
       case MessageType::lift_place: return "LIFT_PLACE";
       case MessageType::form_moves: return "FORM_MOVES";

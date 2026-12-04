@@ -2174,6 +2174,35 @@ TEST_CASE("a made object belongs to its maker, it goes on every screen when the 
   CHECK(h.session.object_count() == 0);
 }
 
+TEST_CASE("design-farore-puppet: a Farore's Wind point is relayed as set, replayed as settled, gone with its maker") {
+  ObjectHarness h;
+  h.receive(1, present_in("Graveyard", {}), kChannelOwnership);
+  h.receive(2, present_in("Graveyard", {}), kChannelOwnership);
+  h.clear();
+  const ObjectId point{ObjectKind::made, 1, 31};
+  h.receive(1, ObjectSpawn{0, point, "FaroreWindWarpPoint", object_spawn::projectile, state_at(5, 0)},
+            kChannelOwnership);
+  // The first relay is as sent: just set (the watcher's copy plays the set flash).
+  REQUIRE(messages_to<ObjectSpawn>(h, 2).size() == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 2)[0].flags == object_spawn::projectile);
+  // A player entering later gets it settled (no flash); the stored flags are unchanged.
+  h.clear();
+  h.receive(3, present_in("Graveyard", {}), kChannelOwnership);
+  REQUIRE(messages_to<ObjectSpawn>(h, 3).size() == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 3)[0].flags == (object_spawn::projectile | object_spawn::settled));
+  CHECK(messages_to<ObjectSpawn>(h, 3)[0].player_number == 1);
+  // Its maker leaves the scene: gone on every screen there, nobody else takes it.
+  h.clear();
+  h.receive(1, present_in("Kakariko", {}), kChannelOwnership);
+  for (const ConnectionId to : {ConnectionId{2}, ConnectionId{3}}) {
+    const auto removes = messages_to<ObjectRemove>(h, to);
+    REQUIRE(removes.size() == 1);
+    CHECK(removes[0].id == point);
+    CHECK(removes[0].reason == RemoveReason::gone);
+  }
+  CHECK(h.session.object_count() == 0);
+}
+
 TEST_CASE("the maker's remove of a made object is relayed and forgets it") {
   ObjectHarness h;
   h.receive(1, present_in("Graveyard", {}), kChannelOwnership);
@@ -4503,9 +4532,10 @@ TEST_CASE("a player entering a scene later gets the spawns still alive in it") {
   h.receive(3, present_in("Field", {}), kChannelOwnership);
   CHECK(messages_to<ObjectSpawn>(h, 3) ==
         std::vector<ObjectSpawn>{
-            {1, placed(7), "Enemy_Skulltula_Gold", 0, state_at(0, 12)},
-            {1, stalchild, "Enemy_Stalchild", 0, state_at(4, 2)},  // where it is now
-            {1, arrow, "NormalArrow", object_spawn::projectile, state_at(3, 1)}});
+            {1, placed(7), "Enemy_Skulltula_Gold", object_spawn::settled, state_at(0, 12)},
+            {1, stalchild, "Enemy_Stalchild", object_spawn::settled, state_at(4, 2)},  // where it is now
+            // design-farore-puppet: every spawn sent again says it is not new (settled).
+            {1, arrow, "NormalArrow", object_spawn::projectile | object_spawn::settled, state_at(3, 1)}});
   CHECK(h.session.stats().spawns_replayed == 3);
   // Once: the next list brings nothing, and its maker never gets its own.
   h.clear();
@@ -4541,7 +4571,7 @@ TEST_CASE("a made enemy goes on with a player who has its copy when its owner le
   h.clear();
   h.receive(3, present_in("Field", {}), kChannelOwnership);
   CHECK(messages_to<ObjectSpawn>(h, 3) ==
-        std::vector<ObjectSpawn>{{2, stalchild, "Enemy_Stalchild", 0, state_at(3, 2)}});
+        std::vector<ObjectSpawn>{{2, stalchild, "Enemy_Stalchild", object_spawn::settled, state_at(3, 2)}});
   CHECK(messages_to<ObjectOwner>(h, 3) == std::vector<ObjectOwner>{{stalchild, 2, 1, 0}});
 }
 
@@ -8791,7 +8821,7 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   h.receive(1, LiftShare{true}, kChannelOwnership);
   h.receive(1, LiftAsk{0, 2, 6}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  // lift-hot-model: the server's own answer names the asked lift.
+  // lift-model: the server's own answer names the asked lift.
   CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_sharing, 6});
   CHECK(h.session.stats().lifts_not_sharing == 1);
   // Both share: the ask goes to the lifted only, with the lifter written in.
@@ -8803,7 +8833,7 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   h.clear();
   h.receive(1, LiftAsk{0, 2, 9}, kChannelOwnership);
   CHECK(h.to(3).empty());
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 9});  // lift-hot-model: the number passes through
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 9});  // lift-model: the number passes through
   // The answer to the lifter only, and the places to the lifted only.
   h.clear();
   h.receive(2, LiftAnswer{0, 1, LiftRefusal::none, 0}, kChannelOwnership);

@@ -193,12 +193,14 @@ inline std::vector<Message> every_message() {
                            {12.5f, -3.0f, 840.25f}});
   all.push_back(NaviSample{0, kNaviShown, {0.2f, 0.8f, -0.1f}, {0, 0.38f, 0, 0.92f}});
   all.push_back(NaviSample{3, 0, {}, {0, 0, 0, 1}});
+  all.push_back(NaviState{0, kNaviAttentionEnemy, kNaviLockingOn, 0, {}});
+  all.push_back(NaviState{2, kNaviAttentionNone, kNaviHidden, 5, {0.1f, 1.9f, -0.4f}});
   all.push_back(PlayerForm{0, 1, true, "Enemy_Stalchild", "HyruleField"});
   all.push_back(PlayerForm{4, 7, false, "", ""});
   {
     BossAction walk{0x2a, 0, 0x1, {Vec3{1.0f, 2.0f, 3.0f}, std::nullopt, std::nullopt}, std::nullopt, true};
     BossAction swing{0x2b, 0, 0, {}, std::array<float, 2>{0.5f, -1.0f}, false};
-    all.push_back(FormMoves{0, 3, 9, {FormMove{8, walk}, FormMove{9, swing}}});
+    all.push_back(FormMoves{0, 3, 9, {FormMove{8, walk, ""}, FormMove{9, swing, "Paralysis"}}});
     all.push_back(FormMoves{2, 1, 0, {}});
     all.push_back(KillCredit{0, 2, "Enemy_Stalchild"});
     all.push_back(KillCredit{3, 1, "Enemy_Moblin"});

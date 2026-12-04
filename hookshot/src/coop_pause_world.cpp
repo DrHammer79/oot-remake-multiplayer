@@ -74,6 +74,13 @@ const Hold* MenuHeld(const Snapshot& s) {
     return nullptr;
 }
 
+const Hold* Releasable(const Snapshot& s, MenuGate g) {
+    for (const Hold& h : s.held) {
+        if (MayGo(h.key, g)) return &h;
+    }
+    return nullptr;
+}
+
 std::string Json(const Snapshot& s) {
     if (!s.ok) return "{\"ok\":false,\"why\":\"" + s.why + "\"}";
     std::string out = "{\"ok\":true,\"manager\":\"" + Hex(s.manager) + "\",\"holds\":" + std::to_string(s.holds) +
@@ -86,6 +93,57 @@ std::string Json(const Snapshot& s) {
                "\",\"count\":" + std::to_string(h.count) + "}";
     }
     return out + "]}";
+}
+
+const char* MenuName(MenuKind k) {
+    switch (k) {
+    case MenuKind::kMenu: return "menu";
+    case MenuKind::kQuick: return "quick";
+    case MenuKind::kForms: return "forms";
+    case MenuKind::kOcarina: return "ocarina";
+    case MenuKind::kNone: break;
+    }
+    return "none";
+}
+
+std::int32_t LayerIndex(const ReadFn& read, std::uint64_t registry, std::uint32_t tag) {
+    std::uint32_t bits = 0;
+    if (registry == 0 || !read(registry + kRegistryBits, &bits, sizeof bits)) return -1;
+    for (std::uint32_t i = 0; i < 32; ++i) {
+        if (((bits >> i) & 1u) == 0) continue;
+        std::uint64_t g = 0, tags = 0;
+        std::uint32_t cap = 0, n = 0;
+        if (!read(registry + kRegistryGroups + 8ull * i, &g, sizeof g) || g == 0) continue;
+        if (!read(g + kGroupCount, &n, sizeof n) || !read(g + kGroupCap, &cap, sizeof cap)) return -1;
+        if (static_cast<std::int32_t>(n) < 1 || n - 1 >= cap) continue;
+        if (!read(g + kGroupTags, &tags, sizeof tags) || tags == 0) return -1;
+        // (the run's search: lo 0, hi n-1, mid (lo+hi)/2; equal = found; below = lo mid+1, else hi mid-1; then tags[lo])
+        std::int32_t lo = 0, hi = static_cast<std::int32_t>(n) - 1;
+        bool found = false;
+        while (lo < hi) {
+            const std::int32_t mid = (lo + hi) / 2;
+            std::uint32_t t = 0;
+            if (!read(tags + 4ull * static_cast<std::uint32_t>(mid), &t, sizeof t)) return -1;
+            if (t == tag) {
+                found = true;
+                break;
+            }
+            if (t < tag) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (!found) {
+            std::uint32_t t = 0;
+            if (lo < 0 || !read(tags + 4ull * static_cast<std::uint32_t>(lo), &t, sizeof t)) return -1;
+            found = t == tag;
+        }
+        if (!found) continue;
+        std::int32_t index = -1;
+        return read(g + kGroupIndex, &index, sizeof index) ? index : -1;   // (the first hit wins, as the run's)
+    }
+    return -1;
 }
 
 std::vector<std::string> AllHoldLines(const ReadFn& read, std::uint64_t main_base) {

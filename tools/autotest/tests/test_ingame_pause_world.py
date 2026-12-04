@@ -79,7 +79,7 @@ class PauseWorldMode(unittest.TestCase):
         self.assertIn("phase1: B's status bits of A, option off, + menu: 9", notes, notes)
         self.assertIn("phase1: B's status bits of A, option on, + menu: 0", notes, notes)
         self.assertIn('probe: - menu holds (option off): {"2": ["0x6b6b", 1]}', notes, notes)
-        self.assertIn('"name": "World runs in menus"', notes, notes)
+        self.assertIn('"name": "World never pauses"', notes, notes)
 
     def test_a_hit_in_the_stick_window_is_done_again(self):
         """A Stalfos hit (Life fell) in the stick window is not 'Link moved': the window is done again (review-rows-c130-12

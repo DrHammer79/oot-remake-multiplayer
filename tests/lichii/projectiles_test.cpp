@@ -1426,6 +1426,31 @@ TEST_CASE("shots: PvP gap 8, our shot's address names its made object, a blast, 
     CHECK_FALSE(d->cast);
 }
 
+TEST_CASE("shots: design-pvp-nut-stun fact 16, the newest of our nuts names the nut flash's strike") {
+    shots::OwnShots own;
+    const auto nut_cause = static_cast<std::uint8_t>(proto::DamageCause::nut);
+    const auto arrow_cause = static_cast<std::uint8_t>(proto::DamageCause::arrow);
+    CHECK(shots::CauseOf(shots::Kind::nut) == proto::DamageCause::nut);
+    CHECK_FALSE(own.NewestOf(nut_cause, 1'000'000));  // none thrown
+    const proto::ObjectId nut1{proto::ObjectKind::made, 1, 40};
+    const proto::ObjectId nut2{proto::ObjectKind::made, 1, 41};
+    own.Note(0x7000, 1'000'000, shots::OwnShots::Shot{nut1, false, false, nut_cause});
+    own.Note(0x7100, 1'100'000, shots::OwnShots::Shot{proto::ObjectId{proto::ObjectKind::made, 1, 50}, false, false,
+                                                      arrow_cause});
+    own.Note(0x7200, 1'200'000, shots::OwnShots::Shot{nut2, false, false, nut_cause});
+    own.Note(0x7300, 1'300'000, shots::OwnShots::Shot{std::nullopt, false, false, nut_cause});  // no id: never named
+    const auto n = own.NewestOf(nut_cause, 1'400'000);
+    REQUIRE(n);
+    CHECK(n->made == nut2);
+    // The spawn sync notes a nut every frame it lives: the one noted last is the newest.
+    own.Note(0x7000, 1'500'000, shots::OwnShots::Shot{nut1, false, false, nut_cause});
+    CHECK(own.NewestOf(nut_cause, 1'500'000)->made == nut1);
+    // Kept as Find keeps it (kKeepUs after it was last seen), then nothing.
+    CHECK(own.NewestOf(nut_cause, 1'500'000 + shots::OwnShots::kKeepUs));
+    CHECK_FALSE(own.NewestOf(nut_cause, 1'500'001 + shots::OwnShots::kKeepUs));
+    CHECK_FALSE(own.NewestOf(0, 1'500'000));
+}
+
 TEST_CASE("objects: issue 133, a lifeless enemy's death here is a kill only when it is ours") {
     using CoopObjects::LifelessKillHere;
     CHECK(LifelessKillHere("Enemy_Scrub_Deku_Leaf", true, false, true, "Wait", false));
@@ -1650,7 +1675,7 @@ TEST_CASE("objects: row 175, the Mover's report of a painting's own death marks 
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Pct_Wait");
     CHECK(plays[0].keep_own_death);  // the owner's idle never covers its own death
-    CHECK(plays[0].stun_plain);  // ai-stuns: a plain enemy keeps only its own plain stun (no Down, no Fall)
+    CHECK_FALSE(plays[0].keep_own_stun);  // design-enemy-sync phase 4: a plain enemy's stun is its owner's
     send.clear();
 
     // The Mover saw its own 'Pct_Die' in slot 0 and did not cover it; the walk has not seen it yet.

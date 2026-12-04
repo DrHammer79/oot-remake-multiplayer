@@ -2,6 +2,9 @@
 #include "coop_form_copies.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
 #include <utility>
 
 #include "coop_enemy_forms.h"
@@ -13,6 +16,52 @@ std::optional<std::string> CopyActorFor(std::string_view kind) {
         return std::nullopt;
     }
     return std::string(kCopyPrefix) + std::string(kind.substr(kEnemyPrefix.size()));
+}
+
+std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack) {
+    const auto plain = CopyActorFor(kind);
+    if (!plain) {
+        return std::nullopt;
+    }
+    if (pvp_on) {
+        std::string foe = std::string(kFoePrefix) + std::string(kind.substr(kEnemyPrefix.size()));
+        if (pack.contains(foe)) {
+            return foe;
+        }
+    }
+    if (pack.contains(*plain)) {
+        return plain;
+    }
+    return std::nullopt;
+}
+
+bool IsFoeActor(std::string_view actor) {
+    return actor.starts_with(kFoePrefix) && actor.size() > kFoePrefix.size();
+}
+
+HoldStep HoldDelete(Hold& h, bool delete_wanted, const RiderView& rider) {
+    if (!delete_wanted) {
+        h = Hold{};
+        return HoldStep::none;
+    }
+    const bool landing = h.held && !rider.rides_any && !rider.idle;  // (released, the Rider not idle yet)
+    if (rider.rides_this || landing) {
+        if (!h.held) {
+            h.held = true;
+            h.frames = 0;
+        }
+        ++h.frames;
+        if (!h.wait_asked) {
+            h.wait_asked = true;
+            return HoldStep::hold_wait;
+        }
+        return h.frames == kHoldLongFrames ? HoldStep::hold_long : HoldStep::hold;
+    }
+    // Free: the delete runs (h.frames still says how long it was held, for the caller's line); then a fresh hold.
+    const std::uint32_t frames = h.frames;
+    h = Hold{};
+    h.frames = frames;
+    return HoldStep::run;
 }
 
 std::set<std::string> PackCopiesIn(std::string_view manifest) {
@@ -27,6 +76,13 @@ std::set<std::string> PackCopiesIn(std::string_view manifest) {
         if (copy && rest.find("\"" + *copy + "\"") != std::string_view::npos) {
             out.insert(*copy);
         }
+        // (A3m: its Foe, listed by phase A3p's build beside it; a kind with none shows its plain copy.)
+        if (copy) {
+            const std::string foe = std::string(kFoePrefix) + copy->substr(kCopyPrefix.size());
+            if (rest.find("\"" + foe + "\"") != std::string_view::npos) {
+                out.insert(foe);
+            }
+        }
     }
     return out;
 }
@@ -39,6 +95,71 @@ std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now) {
         }
     }
     return out;
+}
+
+bool RowsUsable(const std::optional<Rows>& rows) {
+    return rows && std::all_of(rows->begin(), rows->end(), [](float v) { return std::isfinite(v); });
+}
+
+std::optional<SnapPlan> SnapNow(const Place& at, const std::optional<Rows>& rows_at, const Place& target,
+                                const std::optional<Rows>& rows_want) {
+    const float dx = at[0] - target[0], dy = at[1] - target[1], dz = at[2] - target[2];
+    SnapPlan plan;
+    plan.place = std::sqrt(dx * dx + dy * dy + dz * dz) > kSnapPlaceM;
+    if (RowsUsable(rows_want)) {
+        bool differ = !rows_at;
+        for (std::size_t i = 0; !differ && i < rows_want->size(); ++i) {
+            // (a NaN read of its own rows differs too: !(d <= eps))
+            differ = !(std::fabs((*rows_at)[i] - (*rows_want)[i]) <= kSnapRowEps);
+        }
+        plan.rows = differ || plan.place;
+        // The setter applies the whole +0x31c..+0x34b transform: a turn on the spot writes the place as well.
+        plan.place = plan.place || plan.rows;
+    }
+    if (!plan.place && !plan.rows) {
+        return std::nullopt;
+    }
+    return plan;
+}
+
+void WritePendingTransform(const WriteFn& write, std::uint64_t actor, const Place& target, const Rows& rows) {
+    write(actor + kSnapPositionPending, target.data(), sizeof target);
+    write(actor + kSnapRotationPending, rows.data(), sizeof rows);
+}
+
+bool WriteSnap(const WriteFn& write, std::uint64_t actor, const SnapPlan& plan, const Place& target,
+               const std::optional<Rows>& rows_want) {
+    if (!write || actor == 0 || !plan.place || !write(actor + kSnapPosition, target.data(), sizeof target)) {
+        return false;
+    }
+    if (plan.rows && RowsUsable(rows_want) && write(actor + kSnapRotation, rows_want->data(), sizeof *rows_want)) {
+        WritePendingTransform(write, actor, target, *rows_want);
+    }
+    return true;
+}
+
+float YawDegrees(const Rows& rows) {
+    return static_cast<float>(std::atan2(rows[2], rows[8]) * 180.0 / 3.14159265358979323846);
+}
+
+std::optional<proto::PvpHurt> HurtOf(const FoeHit& h) {
+    if (h.player == 0 || h.player > proto::kMaxPlayers || h.amount <= 0) {
+        return std::nullopt;
+    }
+    proto::PvpHurt hurt;
+    hurt.attacker = h.player;
+    hurt.amount = std::clamp<std::int32_t>(h.amount, 0, proto::kMaxPvpLife);
+    hurt.life = std::clamp<std::int32_t>(h.life_after.value_or(0), 0, proto::kMaxPvpLife);
+    hurt.flags = h.life_after && *h.life_after <= 0 ? proto::pvp_hurt::died : 0;
+    return hurt;
+}
+
+std::string FoeHitLine(const FoeHit& h, std::string_view kind) {
+    char strength[16];
+    std::snprintf(strength, sizeof strength, "%#x", h.strength);
+    return "form foe: P" + std::to_string(h.player) + "'s " + (kind.empty() ? std::string("form") : std::string(kind)) +
+           " hit our " + (h.on_form ? "form" : "Link") + ": " + std::to_string(h.amount) + " quarters, strength " +
+           strength + ", life " + (h.life_after ? std::to_string(*h.life_after) : std::string("not read"));
 }
 
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
@@ -56,7 +177,7 @@ bool WorldVerb(std::int32_t verb) {
 
 // ---- Sender ----
 
-void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action) {
+void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action, std::string_view variant) {
     if (epoch == 0) {
         return;
     }
@@ -68,7 +189,7 @@ void Sender::Taken(std::uint32_t epoch, const proto::BossAction& action) {
         moves_sent_ms_ = 0;
     }
     ++moves_.seq;
-    moves_.recent.push_back(proto::FormMove{moves_.seq, action});
+    moves_.recent.push_back(proto::FormMove{moves_.seq, action, std::string(variant)});
     if (moves_.recent.size() > proto::kMaxBossChanges) {
         moves_.recent.erase(moves_.recent.begin());
     }
@@ -140,6 +261,24 @@ void Copies::Moves(const proto::FormMoves& m) {
     p.moves = m;
 }
 
+void Copies::HoldBack(std::uint8_t player, bool on) {
+    const auto it = players_.find(player);
+    if (it == players_.end() || it->second.held == on) {
+        return;
+    }
+    Player& p = it->second;
+    p.held = on;
+    if (!on && p.moves) {
+        p.held_newest = p.moves->recent.empty() ? 0 : p.moves->recent.back().seq;
+        p.held_epoch = p.moves->epoch;
+    }
+}
+
+bool Copies::Held(std::uint8_t player) const {
+    const auto it = players_.find(player);
+    return it != players_.end() && it->second.held;
+}
+
 void Copies::Forget(std::uint8_t player) {
     players_.erase(player);
 }
@@ -149,28 +288,29 @@ void Copies::Clear() {
 }
 
 std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, const std::set<std::string>& pack,
-                                       std::uint64_t now_ms, std::vector<Want>* gave_up) {
+                                       std::uint64_t now_ms, std::vector<Want>* gave_up,
+                                       const std::set<std::uint8_t>& pvp) {
     std::vector<Want> out;
     for (auto& [number, p] : players_) {
         std::optional<std::string> actor;
         if (p.form && p.form->on && scene && p.form->scene == *scene && now_ms - p.heard_ms < kStaleMs &&
             p.given_up != p.form->epoch) {
-            actor = CopyActorFor(p.form->kind);
-            if (actor && !pack.contains(*actor)) {
-                actor.reset();  // (an old pack, or a kind this pack has no copy of: their Link copy stays)
-            }
+            // (none: an old pack, or a kind this pack has no copy of: their Link copy stays)
+            actor = CopyActorFor(p.form->kind, pvp.contains(number), pack);
         }
         if (!actor) {
             p.wanted = false;
             p.live = false;
             continue;
         }
-        if (!p.wanted) {
+        if (!p.wanted || p.wanted_actor != *actor) {
+            // (A3m: a PvP switch is a new copy, as a kind change is: its own make time, not live yet)
             p.wanted = true;
+            p.wanted_actor = *actor;
             p.wanted_ms = now_ms;
             p.live = false;
         }
-        Want w{number, p.form->epoch, *actor};
+        Want w{number, p.form->epoch, *actor, IsFoeActor(*actor)};
         if (!p.live && now_ms - p.wanted_ms >= kMakeMs) {
             p.given_up = p.form->epoch;
             p.wanted = false;
@@ -192,6 +332,13 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live) {
     it->second.live = live;
 }
 
+void Copies::Delay(std::uint8_t player, std::uint64_t now_ms) {
+    const auto it = players_.find(player);
+    if (it != players_.end() && it->second.wanted && !it->second.live) {
+        it->second.wanted_ms = now_ms;
+    }
+}
+
 std::set<std::uint8_t> Copies::HideLinkOf() const {
     std::set<std::uint8_t> out;
     for (const auto& [number, p] : players_) {
@@ -202,17 +349,29 @@ std::set<std::uint8_t> Copies::HideLinkOf() const {
     return out;
 }
 
+std::optional<std::string> Copies::FormKindOf(std::uint8_t player) const {
+    const auto it = players_.find(player);
+    if (it == players_.end() || !it->second.form || !it->second.form->on || it->second.form->kind.empty()) {
+        return std::nullopt;
+    }
+    return it->second.form->kind;
+}
+
 Copies::Next Copies::After(std::uint8_t player, std::uint32_t epoch, std::uint32_t done) const {
     Next next;
     const auto it = players_.find(player);
     if (it == players_.end() || !it->second.moves || it->second.moves->epoch != epoch) {
         return next;
     }
+    if (it->second.held) {
+        return next;  // design-form-grab phase 1: held back (kept, not asked)
+    }
     const proto::FormMoves& m = *it->second.moves;
     if (m.recent.empty() || m.recent.back().seq <= done) {
         return next;
     }
-    if (done == 0 || m.recent.front().seq > done + 1) {
+    const bool after_hold = it->second.held_epoch == epoch && done < it->second.held_newest;
+    if (done == 0 || after_hold || m.recent.front().seq > done + 1) {
         // A fresh copy, or it missed more than the message holds: the state now, the newest move only.
         next.restart = true;
         next.moves.push_back(m.recent.back());
@@ -224,6 +383,73 @@ Copies::Next Copies::After(std::uint8_t player, std::uint32_t epoch, std::uint32
         }
     }
     return next;
+}
+
+std::optional<proto::FormMove> Copies::ToAsk(const std::vector<proto::FormMove>& moves, std::uint32_t done) {
+    // (The game's verb enum, coop_enemy_forms.h verb: Walk 1, Run 4, Wait 40: the stick's and the idle moves; a
+    // variation of one, the ReDead's scream Walk:Paralysis, is a move that plays: design-form-actions-all P2.)
+    const auto plain = [](const proto::FormMove& m) {
+        const std::int32_t v = m.action.verb;
+        return m.variant.empty() && (v == 1 || v == 4 || v == 40);
+    };
+    std::optional<proto::FormMove> pick;
+    for (const proto::FormMove& m : moves) {
+        if (m.seq <= done) {
+            continue;
+        }
+        if (!pick) {
+            pick = m;
+        } else if (plain(*pick) && !plain(m)) {
+            pick = m;  // (the older walk / wait skipped: the newer move goes now)
+        }
+        if (!plain(*pick)) {
+            break;  // (a move that plays: asked in order, the next ones after it)
+        }
+    }
+    return pick;
+}
+
+std::optional<Copies::Ask> Copies::AskNow(bool live, const std::vector<proto::FormMove>& moves, std::uint32_t done) {
+    if (!live) {
+        return std::nullopt;
+    }
+    const auto pick = ToAsk(moves, done);
+    if (!pick) {
+        return std::nullopt;
+    }
+    return Ask{*pick, kCopyNode, pick->action.changed};
+}
+
+float GapBoundM(float native_mps) {
+    return 1.5f * native_mps * kGapFrameS;
+}
+
+bool RepeatsEachFrame(std::int32_t verb, const Loco& kind, std::string_view variant) {
+    return variant.empty() && !kind.hop && verb != 0 && (verb == kind.walk || verb == kind.run);
+}
+
+Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {
+    if (!RowsUsable(rows) || ((*rows)[2] == 0.0f && (*rows)[8] == 0.0f)) {
+        return at;
+    }
+    const float yaw = std::atan2((*rows)[2], (*rows)[8]);
+    return {at[0] + m * std::sin(yaw), at[1], at[2] + m * std::cos(yaw)};
+}
+
+std::optional<Copies::Ask> Copies::RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
+                                             std::optional<std::int32_t> slot, const Place& at,
+                                             const std::optional<Rows>& rows, bool lead) {
+    if (!live || !repeat || (slot && WorldVerb(*slot))) {
+        return std::nullopt;
+    }
+    Ask a{*repeat, kCopyNode, false};
+    a.move.action.flags = 0;  // (no start-over: a repeat only updates the place, fact 2)
+    a.move.action.changed = false;
+    if (lead) {
+        const Place p = LeadPlace(at, rows, kRepeatLeadM);
+        a.move.action.places[0] = proto::Vec3{p[0], p[1], p[2]};
+    }
+    return a;
 }
 
 }  // namespace CoopFormCopies

@@ -8,21 +8,52 @@
 namespace CoopEnemyFormsUi {
 
 std::vector<Entry> StripEntries(const std::vector<Entry>& kinds, const std::set<std::string>& pack_forms,
-                                const UnlockedFn& unlocked) {
+                                const UnlockedFn& unlocked, const ProgressFn& progress) {
     std::vector<Entry> out{Entry{}};
+    std::vector<Entry> on_the_way;  // (design-form-unlock-counts: after the unlocked kinds)
+    const auto listed = [&](std::string_view enemy) {
+        const auto same = [&](const Entry& e) { return e.enemy == enemy; };
+        return std::find_if(out.begin(), out.end(), same) != out.end() ||
+               std::find_if(on_the_way.begin(), on_the_way.end(), same) != on_the_way.end();
+    };
     for (const Entry& k : kinds) {
-        if (k.IsLink() || k.actor.empty() || pack_forms.count(std::string(k.actor)) == 0) {
+        if (k.IsLink() || k.actor.empty() || pack_forms.count(std::string(k.actor)) == 0 || listed(k.enemy)) {
             continue;
         }
-        if (!unlocked || !unlocked(k.enemy)) {
-            continue;
+        const std::optional<Count> c = progress ? progress(k.enemy) : std::nullopt;
+        Entry e(k.enemy, k.actor);
+        if (c && c->needed > 0) {
+            e.kills = c->kills;
+            e.needed = c->needed;
         }
-        if (std::find_if(out.begin(), out.end(), [&](const Entry& e) { return e.enemy == k.enemy; }) != out.end()) {
-            continue;
+        if (unlocked && unlocked(k.enemy)) {
+            out.push_back(e);
+        } else if (c && c->kills >= 1 && c->kills < c->needed) {
+            e.locked = true;
+            on_the_way.push_back(e);
         }
-        out.push_back(k);
     }
+    out.insert(out.end(), on_the_way.begin(), on_the_way.end());
     return out;
+}
+
+std::size_t Takeable(const std::vector<Entry>& entries) {
+    return static_cast<std::size_t>(
+        std::count_if(entries.begin(), entries.end(), [](const Entry& e) { return !e.locked; }));
+}
+
+std::size_t Follow(const std::vector<Entry>& before, std::size_t cursor, const std::vector<Entry>& after) {
+    if (after.empty()) {
+        return 0;
+    }
+    if (cursor < before.size()) {
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i].enemy == before[cursor].enemy) {
+                return i;
+            }
+        }
+    }
+    return std::min(cursor, after.size() - 1);
 }
 
 std::string NameLabel(const Entry& e) {
@@ -147,15 +178,7 @@ std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
     if (cursor >= entries.size()) {
         return {};
     }
-    const auto shown = [&](const Entry& e) {
-        if (!e.IsLink()) {
-            if (std::string game = GameName(names, e.actor, game_code); !game.empty()) {
-                return game;  // (the game's own text, already in its language: never through `word`)
-            }
-        }
-        const std::string en = ShownName(e);
-        return word ? word(en) : en;
-    };
+    const auto shown = [&](const Entry& e) { return SlotName(e, word, names, game_code); };
     const std::string left = cursor > 0 ? shown(entries[cursor - 1]) + "  " : std::string();
     const std::string mid = "[ " + shown(entries[cursor]) + " ]";
     const std::string right = cursor + 1 < entries.size() ? "  " + shown(entries[cursor + 1]) : std::string();
@@ -182,6 +205,50 @@ std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy) {
     return 0;
 }
 
+std::string SlotName(const Entry& e, const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                     std::string_view game_code) {
+    if (!e.IsLink()) {
+        if (std::string game = GameName(names, e.actor, game_code); !game.empty()) {
+            // (the game's own text, already in its language: never through `word`)
+            return e.ShowsCount() ? game + "  " + std::to_string(e.kills) + "/" + std::to_string(e.needed) : game;
+        }
+    }
+    const std::string en = ShownName(e);
+    std::string name = word ? word(en) : en;
+    if (!e.IsLink() && e.ShowsCount()) {
+        name += "  " + std::to_string(e.kills) + "/" + std::to_string(e.needed);
+    }
+    return name;
+}
+
+std::array<int, kSwapSlots> SwapWindow(std::size_t count, std::size_t cursor) {
+    std::array<int, kSwapSlots> out;
+    out.fill(kNoEntry);
+    if (cursor >= count) {
+        return out;
+    }
+    for (std::size_t s = 0; s < kSwapSlots; ++s) {
+        // (slot s shows entry cursor + s - kSwapMiddle, when there is one)
+        if (cursor + s >= kSwapMiddle && cursor + s - kSwapMiddle < count) {
+            out[s] = static_cast<int>(cursor + s - kSwapMiddle);
+        }
+    }
+    return out;
+}
+
+SwapView MakeSwapView(const std::vector<Entry>& entries, std::size_t cursor,
+                      const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                      std::string_view game_code) {
+    SwapView v;
+    v.cursor = cursor;
+    for (const Entry& e : entries) {
+        v.names.push_back(SlotName(e, word, names, game_code));
+        v.actors.emplace_back(e.actor);
+    }
+    v.slots = SwapWindow(entries.size(), cursor);
+    return v;
+}
+
 bool Strip::Move(int step, std::size_t count) {
     const std::size_t was = cursor_;
     if (step < 0 && cursor_ > 0) {
@@ -199,32 +266,27 @@ void Strip::Close() {
 }
 
 Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
-                       std::size_t current) {
-    Out o = Decide(p, now_ms, armed, count, in_form, current);
+                       std::size_t current, std::size_t open_on, const std::vector<bool>& locked) {
+    Out o = Decide(p, now_ms, armed, count, in_form, current, open_on, locked);
     if (o.eat) {
         o.eat_mask |= pad::kEatenWhileOpen;
     }
-    // A held-back tap: the game gets D-pad Down from the let go for as long as it was held, at least kTapMs (a new press
-    // ends it: held back again).
-    if (p.down) {
-        tap_until_ms_ = 0;
-    } else if (tap_until_ms_ != 0) {
-        if (now_ms < tap_until_ms_) {
-            o.down_to_game = true;
-        } else {
-            tap_until_ms_ = 0;
-        }
+    // design-ootrr-buttons 4.3 (B0): the left stick press is kept from the game from the first armed read of a hold
+    // until it is let go, also when arming ends under the hold (the game's events read a held press as "hide the text
+    // box": Sequence/Event.module.ainb HoldLSPush).
+    if (stick_ours_) {
+        o.eat_mask |= pad::stick_l;
     }
     // What was kept from the game stays kept while it is held (never a new press for the game at the let go).
-    const std::uint64_t held = (p.cancel ? pad::b : 0) | (p.left ? pad::left : 0) | (p.up ? pad::up : 0) |
-                               (p.right ? pad::right : 0);
+    const std::uint64_t held = (p.select ? pad::a : 0) | (p.cancel ? pad::b : 0) | (p.left ? pad::left : 0) |
+                               (p.up ? pad::up : 0) | (p.right ? pad::right : 0) | (p.down ? pad::down : 0);
     kept_ = (kept_ | (o.eat_mask & pad::kKeptUntilLetGo)) & held;
     o.eat_mask |= kept_;
     return o;
 }
 
 Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
-                         std::size_t current) {
+                         std::size_t current, std::size_t open_on, const std::vector<bool>& locked) {
     Out o;
     count = std::max<std::size_t>(count, 1);  // (Link is always there)
     if (!in_form || current >= count) {
@@ -232,57 +294,86 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
     }
     // Whether slot c is what the player is now (no pick for it).
     const auto is_now = [&](std::size_t c) { return in_form ? c != 0 && c == current : c == 0; };
+    // A slot on the way (design-form-unlock-counts): shown, never taken.
+    const auto on_the_way = [&](std::size_t c) { return c < locked.size() && locked[c]; };
     if (cursor_ >= count) {
         cursor_ = count - 1;
+    }
+    if (!p.opener) {
+        stick_ours_ = false;
+        game_hold_ = false;
     }
     if (!armed) {
         if (open_) {
             Close();
             o.closed = true;
+            o.closed_by = "not armed";
         }
         since_ms_.reset();
-        spent_ = p.down;  // a hold that began (or went on) unarmed is never counted
+        spent_ = p.opener;  // a hold that began (or went on) unarmed is never counted
         ours_ = false;
-        o.down_to_game = p.down;
+        if (p.opener && !stick_ours_) {
+            game_hold_ = true;  // (begun unarmed: the game's as it comes until let go)
+        }
         return o;
     }
-    if (!p.down) {
+    // A stick past kStickOn left / right (until back under kStickOff) is a direction, as the D-pad's: the right stick
+    // (row 467: the thumb that is free while the left one holds the stick in) or the left one, whichever is further out.
+    const float stick_x = std::fabs(p.stick_rx) > std::fabs(p.stick_x) ? p.stick_rx : p.stick_x;
+    if (std::fabs(stick_x) >= kStickOn) {
+        stick_out_ = true;
+    } else if (std::fabs(stick_x) < kStickOff) {
+        stick_out_ = false;
+    }
+    const Dir stick_dir = stick_out_ ? (stick_x < 0 ? Dir::left : Dir::right) : Dir::none;
+    const Dir pad_dir = p.left != p.right ? (p.left ? Dir::left : Dir::right) : Dir::none;
+    const Dir dir = pad_dir != Dir::none ? pad_dir : stick_dir;
+    if (!p.opener) {
         if (open_) {
+            // Row 467 (owner 12-04, "like how it works with equipment swap": the game's R item choice shows only while
+            // R is held, ls32-src/host/oot_menu.c:436): letting go of the stick takes the slot under the cursor; a let
+            // go with no move is the slot it opened on: no change as plain Link, back to Link in a form.
             o.closed = true;
-            if (!is_now(cursor_)) {
+            o.closed_by = "let go";
+            if (on_the_way(cursor_)) {
+                o.refused = true;  // (not yet its number: no change)
+            } else if (!is_now(cursor_)) {
                 o.pick = cursor_;
             }
             Close();
-        } else if (since_ms_ && !spent_ && in_form) {
-            o.pick = 0;  // a tap in a form: back to Link
-        } else if (since_ms_ && !spent_ && !ours_) {
-            // A tap held back from the game: the game's from now (Step), as long as the player held it (give-revive-0130:
-            // a fixed kTapMs cut a longer press the game's D-pad Down item reads while held), never under kTapMs.
-            tap_until_ms_ = now_ms + std::max(kTapMs, now_ms - *since_ms_);
         }
+        // (a tap does nothing, plain Link and in a form: design-ootrr-buttons 2.5)
         since_ms_.reset();
         spent_ = false;
         ours_ = false;
         return o;
     }
+    if (!game_hold_ && !open_ && !ours_ && p.stick_r) {
+        // R3 (design-ootrr-buttons 4.3): both sticks in is OOTRR's Spawn enemies chord; the hold is the game's.
+        game_hold_ = true;
+        spent_ = true;
+        stick_ours_ = false;
+    }
+    if (!game_hold_) {
+        stick_ours_ = true;
+    }
     if (!since_ms_) {
         since_ms_ = now_ms;
-        if (!in_form && count < 2) {
-            spent_ = true;  // nothing to take: the whole hold is the game's from its first read
-        }
     }
-    if (!open_ && !spent_ && now_ms - *since_ms_ >= kOpenMs) {
+    if (!open_ && since_ms_ && !spent_ && now_ms - *since_ms_ >= kOpenMs) {
         spent_ = true;
         if (count >= 2) {
             open_ = true;
             ours_ = true;
             o.opened = true;
-            cursor_ = current;
+            // (design-form-unlock-counts 4.3: the glue's slot; in a form Link's, so "back to Link" is hold then let go,
+            // as Link the last form's)
+            cursor_ = std::min(open_on, count - 1);
             // What is already held when it opens does not step: a new press does.
-            held_dir_ = p.left != p.right ? (p.left ? Dir::left : Dir::right) : Dir::none;
+            held_dir_ = dir;
             next_repeat_ms_ = now_ms + kRepeatFirstMs;
-            stick_out_ = std::fabs(p.stick_x) >= kStickOn;
             cancel_held_ = p.cancel;
+            select_held_ = p.select;
         } else if (in_form) {
             o.pick = 0;  // in a form with nothing else to take: the hold is back to Link
             ours_ = true;
@@ -290,12 +381,27 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
     }
     const bool cancel_press = p.cancel && !cancel_held_;
     cancel_held_ = p.cancel;
+    const bool select_press = p.select && !select_held_;
+    select_held_ = p.select;
     if (open_ && cancel_press) {
         Close();
         o.closed = true;
+        o.closed_by = "B";
+    } else if (open_ && select_press && on_the_way(cursor_)) {
+        o.refused = true;  // (A on a slot on the way: nothing, the strip stays open)
+    } else if (open_ && select_press) {
+        // (A: the slot under the cursor now; the rest of the hold stays ours)
+        o.closed = true;
+        o.closed_by = "A";
+        if (!is_now(cursor_)) {
+            o.pick = cursor_;
+        }
+        Close();
     } else if (open_) {
+        // The D-pad or the stick (the D-pad first when both): one step per new push, held again after kRepeatFirstMs,
+        // then every kRepeatMs (forms-p0-452: the stick repeats as the D-pad).
         int step = 0;
-        const Dir d = p.left != p.right ? (p.left ? Dir::left : Dir::right) : Dir::none;
+        const Dir d = dir;
         if (d != held_dir_) {
             held_dir_ = d;
             if (d != Dir::none) {
@@ -306,15 +412,6 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
             step = d == Dir::left ? -1 : 1;
             next_repeat_ms_ = now_ms + kRepeatMs;
         }
-        const float x = std::fabs(p.stick_x);
-        if (!stick_out_ && x >= kStickOn) {
-            stick_out_ = true;
-            if (step == 0) {
-                step = p.stick_x < 0 ? -1 : 1;
-            }
-        } else if (stick_out_ && x < kStickOff) {
-            stick_out_ = false;
-        }
         if (step != 0) {
             o.moved = Move(step, count);
         }
@@ -322,13 +419,7 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
     o.open = open_;
     o.cursor = cursor_;
     o.eat = ours_;
-    // Plain Link: held back while the hold may become the strip's (not yet kOpenMs), with the rest of the D-pad;
-    // the game's only for a hold that cannot be ours (nothing to take, begun unarmed). In a form the pad is the form's.
-    const bool may_be_ours = !spent_ && !ours_;
-    if (may_be_ours) {
-        o.eat_mask |= pad::kDpad;
-    }
-    o.down_to_game = !in_form && !ours_ && !may_be_ours;
+    // (the D-pad is the game's and OOTRR's until the strip is open: design-ootrr-buttons 4.3)
     return o;
 }
 

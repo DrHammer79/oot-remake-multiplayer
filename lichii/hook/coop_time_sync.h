@@ -48,6 +48,17 @@ namespace CoopTime {
 // Seconds from a to b the short way round midnight (-43200 to 43199).
 std::int32_t Ahead(std::uint32_t a, std::uint32_t b);
 
+// What the hook gives Sync::SetPaused each frame: whether our game may have stopped its clock for something the
+// others' clocks run on through. Row 164 follow-up: a game menu in front that stops the world (`menu_paused`: no
+// event of ours, not under "World runs"). pause-run-v2 phase 3: also an event in our game while the host's "World
+// runs" is in force (`event_running`, `world_runs_in_force`): the others' worlds and clocks never stop for it, so a
+// host whose game stood its clock in the event makes the time up after it, as after a pause (only the reads where
+// the clock stood count: a clock that ran through the event makes nothing up). Not in force: an event is no pause
+// here (solo, co-op idle and option off are as before).
+inline bool ClockMayStand(bool menu_paused, bool event_running, bool world_runs_in_force) {
+    return menu_paused || (world_runs_in_force && event_running);
+}
+
 class Sync {
 public:
     static constexpr std::uint64_t kSendEveryUs = 1'000'000;
@@ -104,6 +115,9 @@ public:
     // Nudges stopped for this session (they did not hold).
     bool NudgesOff() const { return nudges_off_; }
     std::uint64_t CatchUps() const { return catch_ups_; }  // a host's catch-ups after its pause, all told
+    // pause-run-v2 phase 3: pauses whose stood time was dropped because the clock jumped inside them (an event that
+    // sets the time, a Sun's Song, a jump from another game): the new time is the group's, nothing is made up on it.
+    std::uint64_t CatchUpsDropped() const { return catch_up_dropped_; }
     // Present thread: a save was loaded in our game just now (the hook's
     // "save load seen"). Same clock as Tick's now_us.
     void SaveLoaded(std::uint64_t now_us);
@@ -134,6 +148,7 @@ private:
     std::uint64_t nudge_at_ = 0;
     bool in_event_ = false;
     bool paused_ = false;             // SetPaused
+    std::uint64_t catch_up_dropped_ = 0;  // catch-ups dropped by a clock jump inside the pause (pause-run-v2 phase 3)
     bool pause_from_moving_ = false;  // our clock ran just before the pause began (not indoors, no time change)
     bool moving_ = false;             // our clock's last step outside a pause moved forward
     std::uint64_t catch_up_us_ = 0;  // real time our clock stood in a pause that stopped it, to make up

@@ -112,7 +112,7 @@ def test_pause_world_probe(pair):
     pair.notes.append("probe: holds after the menu shut equal free play's: %s" % (held_keys(after) == held_keys(before)))
 
 
-# ---- Row 299 phase 1: the host option "World runs in menus" (docs/pause-world.md "Phase 1") ----------------------
+# ---- Row 299 phase 1: the host option "World never pauses" (docs/pause-world.md "Phase 1") ----------------------
 # Game A works the menus; B only runs (and reads A's status). The option is turned on with the module's own test step
 # `act menu world on|off` (hookshot/src/coop_pause.cpp TestMenu -> CoopPauseWorldMode::TestSet, which puts it in force
 # on that game at once: lichii/hook/coop_pause_world_mode.cpp). Its way to the guests (the host's MOD_SETTINGS) is the
@@ -126,7 +126,7 @@ def test_pause_world_probe(pair):
 # - state pause_world {held, in_force, world_runs, menu_up} coop_pause_world_module.cpp StateJson;
 # - B's view of A: coop.players[].status, the PLAYER_STATUS bits B last received from A (hookshot/src/coop_playtest.cpp,
 #   coop/protocol/messages.hpp status: paused 1, in_menu 8);
-# - the Settings page's row: menu.coop.rows[].name "World runs in menus" (coop_pause_menu.cpp HostRuleLines), opened as
+# - the Settings page's row: menu.coop.rows[].name "World never pauses" (coop_pause_menu.cpp HostRuleLines), opened as
 #   a player has it (test_menu_pages.open_page);
 # - the - menu's pages: MINUS opens the Map (menu.map_page, test_map_back_295), R onto co-op's Multiplayer tab
 #   (menu.minus tab "multiplayer": test_key_items.py, key-items-223.A.txt 'press MINUS; wait 150; ... press R;
@@ -135,7 +135,7 @@ from test_enemy_turn import BOOT as STALFOS_BOOT, STAGE as STALFOS_STAGE, SWITCH
 from test_enemy_turn import in_stage, keep_up, own_number, stalfos  # noqa: E402
 from test_menu_pages import close_menu, open_page  # noqa: E402
 
-ROW_NAME = "World runs in menus"   # coop_pause_menu.cpp HostRuleLines' Toggle
+ROW_NAME = "World never pauses"   # coop_pause_menu.cpp HostRuleLines' Toggle
 PAUSED, IN_MENU = 1, 8             # coop/protocol/messages.hpp namespace status
 MINUS_WAIT = 150                   # key-items-223.A.txt 'press MINUS; wait 150'
 TAB_WAIT = 120                     # key-items-223.A.txt 'press R; wait 120'

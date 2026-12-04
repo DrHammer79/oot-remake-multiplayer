@@ -407,6 +407,16 @@ def pvp_calc_file(actor):
     return build.native_copy._own_path(PVP_CALC, actor)
 
 
+PVP_GPT = "GameParameter/GameParameterTable/Player_Child.engine__actor__GameParameterTable.bgyml"
+PVP_GPT_PARENT = "GameParameter/GameParameterTable/Player.engine__actor__GameParameterTable.bgyml"
+
+
+def pvp_navi_files(actor):
+    """The `_Pvp` copy's own GameParameterTable and NaviAttentionParam (row 481 phase 2)."""
+    return [f"GameParameter/GameParameterTable/{actor}.engine__actor__GameParameterTable.bgyml",
+            f"GameParameter/NaviAttentionParam/{actor}.game__navi__NaviAttentionParam.bgyml"]
+
+
 def pvp_ref(k, actor):
     """The `_Pvp` copy's ref for PVP_REFS key `k`: the player's, but its Life (row 367) and Reaction (row 383) are
     its own."""
@@ -449,7 +459,12 @@ def with_pvp(members, variant="Child"):
     actor = byml.loads(out[ap])
     actor["Components"].update(PVP_REFS)
     actor["Components"]["ActorPositionCalculatorRef"] = "?" + PVP_CALC
+    actor["Components"]["GameParameterTableRef"] = "?" + PVP_GPT  # (the romfs: Player_<age> -> $parent Player)
     out[ap] = byml.dumps(actor)
+    out[PVP_GPT_PARENT] = byml.dumps({"Category": "GameParameterTableDefault",
+                                      "Components": {"PlayerGameParam": "?Player/PlayerGameParam/Player.bgyml"}})
+    out[PVP_GPT] = byml.dumps({"$parent": build._work_ref(PVP_GPT_PARENT), "Category": "GameParameterTableDefault",
+                               "Components": {"ImpactIntensityParam": "?GameParameter/I/Player.bgyml"}})
     out[PVP_CALC_PARENT] = byml.dumps({"AttackPosBone": "Root", "AttackPosOffset": {"X": 0.0, "Y": 1.2, "Z": 0.0},
                                        "CursorNoticeIconBasePosBone": "Head", "AttentionPosBone": ""})
     out[PVP_CALC] = byml.dumps({"$parent": build._work_ref(PVP_CALC_PARENT),
@@ -968,7 +983,7 @@ class BuildPackTest(unittest.TestCase):
         for k in PVP_REFS:
             self.assertEqual(comps[k], pvp_ref(k, actor))
             self.assertIn(pvp_ref(k, actor)[1:], names)
-        # pvp-aim-pos (row 382, hot-pvp-study F2): its own position calculator, so the lock-on cursor, Navi and the
+        # pvp-aim-pos (row 382, pvp-study F2): its own position calculator, so the lock-on cursor, Navi and the
         # lock-on camera point at the body, not the feet (the player's calculator names no Navi / next-attention /
         # lock-on camera point). Child: Navi Skl_Root + 1.125, the cursor 0.125 above; camera at the player's AttackPos.
         calc_path = pvp_calc_file(actor)
@@ -988,6 +1003,21 @@ class BuildPackTest(unittest.TestCase):
             build.pvp_position_calculator(members, {}, actor, "Child")
         with self.assertRaises(build.BuildError):
             build.pvp_position_calculator(members, {"ActorPositionCalculatorRef": "?" + PVP_CALC}, actor, "Teen")
+        # Row 481 phase 2 (design-row481 P2-A, U4 N1): Navi rests over the copy's head. The plain `_Pvp` copy had no
+        # GameParameterTable: its first, own one names only its own NaviAttentionParam (no $parent: every other
+        # GameParameter component stays the class default); the param holds exactly the centre lift and arrive distance (U5/U6).
+        gpt_path, navi_path = pvp_navi_files(actor)
+        self.assertEqual(comps["GameParameterTableRef"], "?" + gpt_path)
+        self.assertEqual(byml.loads(out[gpt_path]), {"Category": "GameParameterTableDefault",
+                                                     "Components": {"NaviAttentionParam": "?" + navi_path}})
+        navi = byml.loads(out[navi_path])
+        self.assertEqual(sorted(navi), ["AtArrivedDistance", "CenterPosOffset"])   # U5: no radius offset
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]  # noqa: E731 (byml floats are float32)
+        self.assertEqual(navi["CenterPosOffset"], [{"X": 0.0, "Y": f32(0.6), "Z": 0.0}])
+        self.assertEqual(navi["AtArrivedDistance"], f32(0.175))   # U5: the class default 0.5 was the 0.54 m ring
+        self.assertIsInstance(navi["AtArrivedDistance"], float)
+        self.assertEqual((build.PVP_NAVI_CENTER_Y, build.PVP_NAVI_ARRIVE), (0.6, 0.175))
+        self.assertNotIn(PVP_GPT, names)   # the player's own table is not in the copy (it never had one)
         # Row 367: the copy's own Life, nothing in it needs a Player part (the game's Player life helper read
         # [[actor + 0x270] + 0x358] on a puppet and crashed), the damage rates the player's, no save sync.
         life = byml.loads(out[pvp_ref("LifeRef", actor)[1:]])
@@ -1052,8 +1082,9 @@ class BuildPackTest(unittest.TestCase):
         plain = build.build_pack(members, "Child")
         self.assertEqual(plain, build.build_pack(members, "Child", pvp=None))
         comps = byml.loads(plain[1])["Components"]
-        for k in tuple(PVP_REFS) + ("AttentionSenderRef",):
+        for k in tuple(PVP_REFS) + ("AttentionSenderRef", "GameParameterTableRef"):
             self.assertNotIn(k, comps)
+        self.assertFalse([n for n in plain[2] if n.startswith("GameParameter/")])   # row 481: PvP copies only
         self.assertEqual(comps["PhysicsRef"], "?" + build.cloth_paths("CoopPuppet_Child")[0])   # the cloth (row 313)
         self.assertEqual([n for n in plain[2] if n.startswith(("Phive/", "GameBalance/", "Attention/"))
                           and "Cloth" not in n], [build.cloth_paths("CoopPuppet_Child")[1]])
@@ -1413,11 +1444,13 @@ class BuildPackTest(unittest.TestCase):
         # The same files and hash as launch_test.ps1 (Get-PuppetToolHash): both sides agree.
         d = tempfile.mkdtemp(prefix="puppet_pack_hash_")
         try:
-            for name, data in (("b_c.py", b"print(1)\n"), ("Zeta.py", b"x\r\n"), ("__init__.py", b""), ("a.pyc", b"no")):
+            # (v.json: the data files beside the modules, voice_table.json, are hashed too: row 489)
+            for name, data in (("b_c.py", b"print(1)\n"), ("Zeta.py", b"x\r\n"), ("__init__.py", b""), ("a.pyc", b"no"),
+                               ("v.json", b"{}\n"), ("n.txt", b"no")):
                 with open(os.path.join(d, name), "wb") as f:
                     f.write(data)
             os.mkdir(os.path.join(d, "tests"))
-            self.assertEqual(build.tool_hash(d), "b9d822a64cc6285dd1aa300d77f64ea0c86f775240885dad79ae4f2f7694f5e0")
+            self.assertEqual(build.tool_hash(d), "9c54e1f73bc80c39d222138a26ef6cb37eb8ec3a3a13d31b38456050d565c3bc")
         finally:
             shutil.rmtree(d, ignore_errors=True)
         self.assertEqual(len(build.tool_hash()), 64)  # the tool's own folder
@@ -3223,7 +3256,7 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if a["actor"].endswith(build.PVP_SUFFIX):
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]),
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), *pvp_navi_files(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]),
                                  a["actor"])
                 self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["pvp"].values()))
                 self.assertEqual(sorted(a["body"]), pvp_body_files(a["actor"]))  # row 383: + its own Tgt files
@@ -3388,7 +3421,7 @@ class FullBuildTest(unittest.TestCase):
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]), a["actor"])
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), *pvp_navi_files(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
 
@@ -3586,6 +3619,130 @@ class FullBuildTest(unittest.TestCase):
                     for r, _, ns in os.walk(d) for n in ns}
         self.assertEqual(tree(a), tree(b))
         self.assertGreater(len(tree(a)), 4)
+
+    def write_game_nup(self):
+        """This romfs as a .nup (base game + update, as test_build_from_nup_matches_folder)."""
+        files = self.romfs_files()
+        tid = int(dumpcheck.TITLE_ID, 16)
+        update = {k: (v, nup.CODEC_ZSTD if i % 2 else nup.CODEC_RAW) for i, (k, v) in enumerate(files.items())}
+        game = os.path.join(self.dir, "game.nup")
+        nup.write_nup(game, [(tid, 0, nup.KIND_BASE, {k: (b"stale", nup.CODEC_RAW) for k in files}),
+                             (tid | 0x800, 0x20000, nup.KIND_UPDATE, update)])
+        return game
+
+    def manifest_of(self, mod):
+        hits = [os.path.join(r, n) for r, _, ns in os.walk(mod) for n in ns if n == "coop_puppet.json"]
+        self.assertEqual(len(hits), 1, hits)
+        with open(hits[0], encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_build_from_nup_quiet_scenes_match_folder(self):
+        # review-0140-a: guard_scenes opens the scene-placed Npc_ packs; a .nup build extracted none, so a kit pack's
+        # quiet_scenes was [] (puppets kept perception where stealth guards stand: a guard saw the other puppet).
+        self.add_perception_and_guards()
+        game = self.write_game_nup()
+        a, b = os.path.join(self.dir, "q_dir"), os.path.join(self.dir, "q_nup")
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            self.assertEqual(build.main(["--romfs", self.romfs, "--mod-dir", a, "--any-version", "--look-copies", "0"]), 0)
+            self.assertEqual(build.main(["--romfs", game, "--mod-dir", b, "--any-version", "--look-copies", "0"]), 0)
+        ma, mb = self.manifest_of(a), self.manifest_of(b)
+        self.assertEqual(ma["quiet_scenes"], ["Castle"])
+        self.assertEqual(mb["quiet_scenes"], ma["quiet_scenes"])
+        self.assertEqual(mb, ma)
+        # Only the placed Npc_ packs that exist are taken (Npc_NoPack has none), never other placements (Enemy_X).
+        with nup.Nup(game) as n:
+            self.assertEqual(build.nup_scene_npc_files(n, self.romfs, zs.Dicts.from_romfs(self.romfs)),
+                             ["Pack/Actor/Npc_Guard.pack.zs", "Pack/Actor/Npc_Town.pack.zs"])
+
+    def test_nup_build_reads_every_file_a_folder_build_opens(self):
+        """carry-design-a: dumpcheck's REQUIRED/OPTIONAL is a hand-kept list (NupFilesCoverTest checks only the
+        constants it knows), and 0.13.0 found 3 files a folder build read that a .nup build left out. This compares
+        the two paths themselves, on the same build options:
+          - every RomFS file a folder build opens (audit hook 'open') is one the .nup build reads (Nup.read:
+            extracted, or read through hud.NupReader), and the two packs' manifests match;
+          - every RomFS file a folder build LOOKS FOR and does not find here (os.path.isfile/exists, or a glob
+            with no hit: the made-up romfs has no fonts, no death table, ...) is extracted from a .nup that has
+            it (extract_nup on this romfs plus a stand-in file at each such path). That is how the 3 misses and
+            the fonts (talk_marks) slipped: the test romfs had none of them, so no open was ever seen."""
+        import glob
+        import re
+        from puppet_pack import native_copy
+        self.add_perception_and_guards()
+        # Files no build reads must stay out of the .nup build (it extracts by name, not everything).
+        self.write("Pack/Actor/Npc_Unplaced.pack.zs", b"not placed in any scene")
+        game = self.write_game_nup()
+        root = os.path.normcase(os.path.abspath(self.romfs)) + os.sep
+        opened, looked, globs, tracing = set(), set(), set(), [False]
+
+        def rel(p):
+            p = os.path.abspath(os.fsdecode(p))
+            return p[len(root):].replace("\\", "/") if os.path.normcase(p).startswith(root) else None
+
+        def hook(event, args):
+            if not tracing[0] or not args or not isinstance(args[0], (str, bytes, os.PathLike)):
+                return
+            r = rel(args[0])
+            if r is None or event not in ("open", "glob.glob"):
+                return
+            tracing[0] = False   # (the checks below open/glob too)
+            try:
+                if event == "open":
+                    mode = args[1] if len(args) > 1 and isinstance(args[1], str) else "r"
+                    if not set(mode) & set("wax+") and os.path.isfile(os.path.join(self.romfs, r)):
+                        opened.add(r)
+                elif not glob.glob(os.path.join(self.romfs, r)):
+                    globs.add(r)
+            finally:
+                tracing[0] = True
+        sys.addaudithook(hook)   # (cannot be removed: inert outside `tracing`)
+
+        def probe(real):
+            def probed(p, *args, **kw):
+                hit = real(p, *args, **kw)
+                if tracing[0] and not hit and isinstance(p, (str, bytes, os.PathLike)) and rel(p) is not None:
+                    looked.add(rel(p))
+                return hit
+            return probed
+        read_from_nup, real_read = [], nup.Nup.read
+
+        def nup_read(n, rel_path):
+            read_from_nup.append(rel_path)
+            return real_read(n, rel_path)
+        mods = os.path.join(self.dir, "mods")   # (not beside romfs: find_characters lists the mod folder's neighbours)
+        a, b = os.path.join(mods, "t_dir"), os.path.join(mods, "t_nup")
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            with mock.patch("os.path.isfile", probe(os.path.isfile)), mock.patch("os.path.exists", probe(os.path.exists)):
+                tracing[0] = True
+                try:
+                    self.assertEqual(build.main(["--romfs", self.romfs, "--mod-dir", a, "--any-version"]), 0)
+                finally:
+                    tracing[0] = False
+            with mock.patch.object(nup.Nup, "read", nup_read):
+                self.assertEqual(build.main(["--romfs", game, "--mod-dir", b, "--any-version"]), 0)
+        self.assertIn("Pack/Actor/Npc_Guard.pack.zs", opened)
+        self.assertGreater(len(opened), 10)
+        self.assertEqual(sorted(opened - set(read_from_nup)), [], "a folder build opens these; a .nup build never reads them")
+        self.assertNotIn("Pack/Actor/Npc_Unplaced.pack.zs", read_from_nup)
+        self.assertEqual(self.manifest_of(b), self.manifest_of(a))
+
+        # What the folder build looked for and did not find: a stand-in at each path (a glob: one name it matches).
+        wanted = {r for r in looked if "*" not in r and "?" not in r}
+        wanted |= {re.sub(r"\[(.)\]", r"\1", r).replace("*", "999").replace("?", "t") for r in globs}
+        for known in (native_copy.PLAYER_DEATH_TABLE, "Pack/Actor/ExpandFireField.pack.zs"):
+            self.assertIn(known, wanted)   # (the 0.13.0 misses are among them: the trace sees what the romfs lacks)
+        self.assertIn("Font2/Font999.bfarc.zs", wanted)
+        files = self.romfs_files()
+        stand_in = zstandard.ZstdCompressor().compress(sarc.write({"x": b"y"}))
+        for r in wanted:
+            files.setdefault(r, stand_in)
+        full = os.path.join(self.dir, "full.nup")
+        nup.write_nup(full, [(int(dumpcheck.TITLE_ID, 16), 0, nup.KIND_BASE,
+                              {k: (v, nup.CODEC_RAW) for k, v in files.items()})])
+        with nup.Nup(full) as n:
+            got = set(build.extract_nup(n, tempfile.mkdtemp(dir=self.dir), menus=False))
+        self.assertEqual(sorted(wanted - got), [], "a folder build looks for these; a .nup build never takes them")
 
     def test_build_body_boots(self):
         """The child's boots (his leather texture, named in his model): a copy per colour, named by
@@ -4681,7 +4838,14 @@ class FullBuildTest(unittest.TestCase):
         self.assertEqual(set(m["sound_lists"]), {a["actor"] for a in m["actors"]})
         with open(mod_file, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(m["characters"]["barslist"], {"file": rel_list, "sha256": sha, "voices": True})
+        # (row 489: voices_made says whether the voice step made them; without numpy it did not, by design;
+        # row 490: no --voice-cache -> voice_cache "off")
+        self.assertEqual(m["characters"]["barslist"], {"file": rel_list, "sha256": sha, "voices": True,
+                                                       "voices_made": voices.np is not None,
+                                                       **({} if voices.np is not None else
+                                                          {"voices_why": "numpy is not installed",
+                                                           "voices_no_numpy": True}),
+                                                       "voice_cache": "off"})
         table = rstb.Rstb.loads(d.decompress(build.read(os.path.join(
             mod, "romfs", "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         self.assertGreaterEqual(table.get(rel_list[:-3]), len(byml.dumps({"BarslistTable": out})))
@@ -4839,20 +5003,49 @@ class FullBuildTest(unittest.TestCase):
             self.assertIn("they are silent", line[0])
             self.assertTrue(os.path.isfile(os.path.join(pack, "romfs", "Sound", "Resource", "Stream",
                                                         "V9zPlAdult_Wait_01.bwav")))
+            # row 489: coop_puppet.json says the voices were not made and why (the kit's pack hint reads it)
+            bars = m["characters"]["barslist"]
+            self.assertIs(bars["voices_made"], False)
+            self.assertIn(why, bars["voices_why"])
+            return m, said
 
         with mock.patch.object(voices, "np", None):
-            run("Saria", "numpy is not installed", "nonumpy")
-        run("Made_Up_New", "Made_Up_New (#7) is not in voice_table.json", "newrow")
+            m, said = run("Saria", "numpy is not installed", "nonumpy")
+        # no numpy is by design (C2-1): the old quiet line, no WARNING, and the pack hint keeps quiet about it
+        self.assertIs(m["characters"]["barslist"]["voices_no_numpy"], True)
+        self.assertFalse([x for x in said if x.startswith("WARNING:")], said)
+        m, said = run("Made_Up_New", "Made_Up_New (#7) is not in voice_table.json", "newrow")
+        self.assertIs(m["characters"]["barslist"]["voices_no_numpy"], False)
+        # row 489: every kit 0.12.0-0.13.1 shipped without voice_table.json. The pack is still made (silent archive),
+        # but the log says it with a WARNING line and the manifest names the file.
+        gone = os.path.join(self.dir, "no_such_folder", "voice_table.json")
+        # (only voices.build's read fails: the later Link lookup reads the real table, so run()'s Link checks hold)
+        with mock.patch.object(voices, "np", voices.np or object()), \
+                mock.patch.object(voices, "load_table", side_effect=[
+                    FileNotFoundError(2, "No such file or directory", gone), voices.load_table()]):
+            m, said = run("Malon", "voice_table.json", "notable")
+        warn = [x for x in said if x.startswith("WARNING:")]
+        self.assertEqual(len(warn), 1, said)
+        self.assertIn("will be silent", warn[0])
+        self.assertIn("voice_table.json", warn[0])
+        self.assertIs(m["characters"]["barslist"]["voices_no_numpy"], False)
         if voices.np is None:
             self.skipTest("numpy is not installed")
         with mock.patch.object(voices.vm, "check", side_effect=ValueError("Saria: keeps Link's voice")):
             run("Ruto", "keeps Link's voice", "rule")
 
     def test_build_character_voices_made(self):
-        # The whole pack build with voices made (voices.build stands in with made-up files): every made archive and
-        # stream file is written, each list names its own archive first. Regression: build() once imported the
-        # voices module over its own local "voices" dict, so every pack whose voices were made stopped with a
-        # TypeError while writing them.
+        self.build_character_voices_made(from_nup=False)
+
+    def test_build_character_voices_made_from_nup(self):
+        # nup-parity-0140: a kit's pack is made from the player's .nup, and a .nup build extracts no sound file;
+        # the game's BarslistPack and voice archives were read from the extracted folder, so with Character Select
+        # every kit's puppets kept the player's sound list (no character voices). They are read from the .nup now.
+        self.build_character_voices_made(from_nup=True)
+
+    def voice_mod(self, name="mods_made"):
+        """The romfs with Link's voices and a Character Select mod with Saria (#7) in mods/<name>.
+        -> (dictionaries, mods folder, BarslistPack rel)."""
         plain = zstandard.ZstdCompressor()
         rel_list = "Sound/ResourceListPack/BarslistPack.Product.111.byml.zs"
         game = {"BarslistTable": {
@@ -4864,7 +5057,7 @@ class FullBuildTest(unittest.TestCase):
             f.write(plain.compress(byml.dumps(game)))
         self.write_link_voices(plain)
         d = zs.Dicts.from_romfs(self.romfs)
-        mods = os.path.join(self.dir, "mods_made")
+        mods = os.path.join(self.dir, name)
         cs = os.path.join(mods, "OoT Character Select")
         romfs = os.path.join(cs, "romfs")
         os.makedirs(os.path.join(romfs, "Model"))
@@ -4883,15 +5076,118 @@ class FullBuildTest(unittest.TestCase):
                                                                 "Player_Adult.bars"]}
         with open(os.path.join(romfs, rel_list), "wb") as f:
             f.write(plain.compress(byml.dumps(theirs)))
+        return d, mods, rel_list
+
+    def test_build_character_voices_cached(self):
+        # Row 490 (reports/design-voice-cache.md): with --voice-cache the voices made once are kept and put back into
+        # the next pack byte for byte (voices.build not called, numpy not needed), until a game file they were made
+        # from changes. A make whose voices fail keeps nothing.
+        d, mods, rel_list = self.voice_mod("mods_cached")
+        res, stream = voices.RESOURCE, voices.STREAM
+        archive = voices.bwav.bars_build([])
+        made = {"files": {f"{res}/CoopVoice_{v}_Custom_Saria.bars": archive for v in build.VARIANTS},
+                "lists": {v: {7: f"CoopVoice_{v}_Custom_Saria.bars"} for v in build.VARIANTS}}
+        made["files"][f"{stream}/V0aPlAdult_Wait_01.bwav"] = b"made up stream"
+        kept = [f"{res}/CoopVoice_{v}_Custom_Saria.bars.zs" for v in build.VARIANTS] + [
+            f"{stream}/V0aPlAdult_Wait_01.bwav"]
+        sizes = "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"
+        cache = os.path.join(self.dir, "voice-cache")
+
+        def fake_build(files, names, log=print):
+            self.assertIsNotNone(files.bars(f"{res}/Player_Adult.bars"))   # (read: an input of the set)
+            self.assertIsNone(files.stream(f"{stream}/Not_In_The_Game.bwav"))
+            return made
+
+        def run(tag, cache_dir=cache):
+            pack, said = os.path.join(mods, tag), []
+            m = build.build(self.romfs, pack, log=said.append, look_copies=0, voice_cache_dir=cache_dir,
+                            characters=build.find_characters(pack, log=lambda *_: None))
+            return os.path.join(pack, "romfs"), said, m
+
+        def lists(out):
+            return byml.loads(d.decompress(build.read(os.path.join(out, rel_list))))["BarslistTable"]
+
+        def size_table(out):
+            return rstb.Rstb.loads(d.decompress(build.read(os.path.join(out, sizes))))
+
+        with mock.patch.object(voices, "build", side_effect=fake_build):
+            out1, said, m = run("pack")
+        self.assertIn("voices: made now: none kept yet", said)
+        self.assertTrue(any(x.startswith("voices: made in ") for x in said), said)
+        self.assertTrue(any(x.startswith("voices: kept for the next update (3 files") for x in said), said)
+        self.assertEqual(m["characters"]["barslist"]["voice_cache"], "stored")
+
+        with mock.patch.object(voices, "build", side_effect=AssertionError("made again")),                 mock.patch.object(voices, "np", None):
+            out2, said, m = run("pack2")
+        self.assertTrue(any(x.startswith("voices: kept from before, not made again (3 files; ") for x in said), said)
+        self.assertIn("put back 3 voice files", said)
+        self.assertFalse([x for x in said if "no voice for" in x], said)
+        self.assertEqual(m["characters"]["barslist"]["voice_cache"], "hit")
+        self.assertTrue(m["characters"]["barslist"]["voices"])
+        for rel in kept:
+            self.assertEqual(build.read(os.path.join(out2, rel)), build.read(os.path.join(out1, rel)), rel)
+        self.assertEqual(lists(out2), lists(out1))
+        for v in build.VARIANTS:
+            self.assertEqual(lists(out2)[f"Player_{v}_V07"]["Bars"][0], f"CoopVoice_{v}_Custom_Saria.bars")
+            r = f"{res}/CoopVoice_{v}_Custom_Saria.bars"
+            self.assertEqual(size_table(out2).get(r), size_table(out1).get(r))
+            self.assertIsNotNone(size_table(out2).get(r))
+
+        # A game file the set was made from changes (here: the same archive, packed again): made again.
+        p = os.path.join(self.romfs, *f"{res}/Player_Adult.bars.zs".split("/"))
+        raw = build.read(p)
+        with open(p, "wb") as f:
+            f.write(zstandard.ZstdCompressor(level=1, write_content_size=False).compress(d.decompress(raw)))
+        self.assertNotEqual(build.read(p), raw)
+        with mock.patch.object(voices, "build", side_effect=fake_build) as again:
+            _, said, m = run("pack3")
+        self.assertEqual(again.call_count, 1)
+        self.assertIn(f"voices: made now: the game's sound files changed ({res}/Player_Adult.bars.zs)", said)
+        self.assertEqual(m["characters"]["barslist"]["voice_cache"], "stored")
+
+        # No voice made (no numpy): nothing kept, the characters silent as before.
+        other = os.path.join(self.dir, "voice-cache-2")
+        with mock.patch.object(voices, "np", None):
+            _, said, m = run("pack4", other)
+        self.assertEqual(m["characters"]["barslist"]["voice_cache"], "failed")
+        self.assertFalse(os.path.isdir(other) and [n for n in os.listdir(other) if not n.startswith(".")])
+        self.assertTrue(any("no voice for Saria" in x for x in said), said)
+
+    def build_character_voices_made(self, from_nup):
+        # The whole pack build with voices made (voices.build stands in with made-up files): every made archive and
+        # stream file is written, each list names its own archive first. Regression: build() once imported the
+        # voices module over its own local "voices" dict, so every pack whose voices were made stopped with a
+        # TypeError while writing them.
+        d, mods, rel_list = self.voice_mod()
         res, stream = voices.RESOURCE, voices.STREAM
         archive = voices.bwav.bars_build([])
         made = {"files": {f"{res}/CoopVoice_{v}_Custom_Saria.bars": archive for v in build.VARIANTS},
                 "lists": {v: {7: f"CoopVoice_{v}_Custom_Saria.bars"} for v in build.VARIANTS}}
         made["files"][f"{stream}/V0aPlAdult_Wait_01.bwav"] = b"made up stream"
         pack, said = os.path.join(mods, "pack"), []
-        with mock.patch.object(voices, "build", return_value=made):
-            m = build.build(self.romfs, pack, log=said.append, look_copies=0,
-                            characters=build.find_characters(pack, log=lambda *_: None))
+        with mock.patch.object(voices, "build", return_value=made) as voices_build:
+            if not from_nup:
+                m = build.build(self.romfs, pack, log=said.append, look_copies=0,
+                                characters=build.find_characters(pack, log=lambda *_: None))
+            else:
+                from puppet_pack import hud
+                files = {}
+                for base, _d, names in os.walk(self.romfs):
+                    for n in names:
+                        files[os.path.relpath(os.path.join(base, n), self.romfs).replace("\\", "/")] = (
+                            build.read(os.path.join(base, n)), nup.CODEC_RAW)
+                game = os.path.join(self.dir, "voices.nup")
+                nup.write_nup(game, [(int(dumpcheck.TITLE_ID, 16), 0, nup.KIND_BASE, files)])
+                extracted = tempfile.mkdtemp(dir=self.dir)
+                with nup.Nup(game) as n:
+                    build.extract_nup(n, extracted)
+                    self.assertFalse(os.path.exists(os.path.join(extracted, rel_list)))   # (no sound file extracted)
+                    reader = hud.NupReader(n)
+                    m = build.build(extracted, pack, log=said.append, look_copies=0, game_reader=reader,
+                                    game_has=lambda p: build._reader_has(reader, p), game_read=reader.read,
+                                    characters=build.find_characters(pack, log=lambda *_: None))
+                    # voices.build reads the game's own voices from the .nup
+                    self.assertIsNotNone(voices_build.call_args[0][0].bars(f"{voices.RESOURCE}/Player_Adult.bars"))
         out = byml.loads(d.decompress(build.read(os.path.join(pack, "romfs", rel_list))))["BarslistTable"]
         self.assert_no_missing_voice(out, pack)
         for v in build.VARIANTS:

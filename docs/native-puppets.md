@@ -305,8 +305,8 @@ or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent unti
 `P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
 (Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
 
-**Row 312, lift-hot-model (Heroes of Time's carried-thing model, part A).** Two rules HoT keeps for a carried thing
-that our player lift lacked (reports/lift-hot-model.md, the point-by-point table):
+**Row 312, lift-model (a carried-thing model, part A).** Two rules for a carried thing
+that our player lift lacked (reports/lift-model.md, the point-by-point table):
 - **A held copy leaves our Link's hands only by the game's own drop.** Before, a refused or freed lift (the carried
   player struggled free, died, went into an event, grew up), LiftYield's cap, a hide that parks the copy, or the copy
   deleted (its player left, a re-make) moved the copy out of the hands while our Link's Lifter still held it.
@@ -342,7 +342,7 @@ left to the game (`GamePlace::left`, written with the game's place under one loc
 lift_player_test (a pot carried, a copy moved 0.25 m in one frame, standing and downed; two copies near). Owner
 check: carry a pot into the other player: no lift.
 
-**Row 312, round 7: the game's own word.** hot-lift-0130 found what our Link's Lifter holds, and each site was read
+**Row 312, round 7: the game's own word.** lift-0130 found what our Link's Lifter holds, and each site was read
 again in our dump (`coop_lift_player.h` namespace `held`): the Lifter is `[[player+0x270]+0x2c8]`, its state
 `+0x2b0` (0: holds nothing; SetState main+0xff10f0 then writes -1 to `+0x1a8` and clears the link), and `+0x1a8` is
 the held actor's id, which the game's link resolver (main+0x5f0920) matches with an actor's `+0x458`. Round 6's checks
@@ -637,7 +637,7 @@ U1 shows that list filters by the attacker's affiliation; else its `Tgt` sensor 
 `Atk` shapes do not hit (U1 reads which layer the player's own `Atk` and the enemies' use). Until one of them is
 shown, an enemy's hit on a `_Pvp` copy is a known false flash, written in the proof list, and never sent.
 
-The copy's Life **takes the hit and never dies** (gap 7 of the Heroes of Time study, pvp-feel): it was first made
+The copy's Life **takes the hit and never dies** (gap 7, pvp-feel): it was first made
 invincible through `OneShotLifeSetInvincible`'s reacting list (main+0xb34800, our key 0xC0DB0D02), but then no life
 fell and the attacker saw no hit reaction on the copy until the victim's pose came back a round trip later. Now
 coop_objects.cpp `PvpShieldCaller` (caller order 67) publishes each live `_Pvp` body's Life component (shown and
@@ -794,8 +794,7 @@ hit on a guarding copy, and the copy's owner's hit on our guarding Link.
   (100 ms or more) and one trip of the strike back: with both games at a 400 ms ping that is 400 + 100 + 400,
   plus 100 ms of jitter. 1 s is the rewind bound of Valve's Source engine lag compensation (`sv_maxunlag`,
   default 1.0 s). (350 ms, the first value, answered `late` to every strike between two games at 150 ms pings:
-  fable-puppet-pvp, 2026-11-25; 550 ms, row 309, did the same past 200 ms pings: gap 9, pvp-ranged. Heroes of
-  Time checks no time at all.) A `seen_us` after now is `late` too (never wrapped as u64). So the victim is hit
+  fable-puppet-pvp, 2026-11-25; 550 ms, row 309, did the same past 200 ms pings: gap 9, pvp-ranged.) A `seen_us` after now is `late` too (never wrapped as u64). So the victim is hit
   where the attacker saw it up to 1 s ago, also when it has moved on since: the known price of judging what the
   attacker saw. Each refusal logs this connection's counts (late, out of reach, kept off, of all judged).
 - **The victim's place.** The victim keeps a 1.5 s ring (`kRingUs`) of its own places (each frame). The hit's place must be

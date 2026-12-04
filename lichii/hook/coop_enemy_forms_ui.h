@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Enemy forms (row 342, docs/enemy-forms.md) phase 2: the form strip's pure part (no game memory). Hold D-pad Down:
-// a strip of the forms the player can take opens (Link always first), D-pad Left / Right or the stick moves the
-// cursor, letting go of D-pad Down takes the form under the cursor, B closes it with no change. A tap of D-pad Down
-// while in a form is back to Link. The glue (coop_enemy_forms_game.cpp OnPad / Frame) gives it the pad and turns a
+// Enemy forms (row 342, docs/enemy-forms.md) phase 2: the form strip's pure part (no game memory). Hold the left
+// stick in (design-ootrr-buttons, owner 12-04: the D-pad is the game's and OOTRR's quick gear switching's): a strip of
+// the forms the player can take opens (Link always first), D-pad Left / Right or a stick moves the cursor, letting go
+// of the stick takes the form under the cursor, B closes it with no change. In a form it opens on Link. The glue (coop_enemy_forms_game.cpp OnPad / Frame) gives it the pad and turns a
 // pick into "become entries[pick]"; the native screen shows it with the game's own item choice layout.
 //
 // The look is the game's own R item choice, read from the 1.1.1 romfs (UI/Layout2Archive/Common...blarc.zs):
@@ -16,14 +16,17 @@
 // - Its guide texts (LayoutMsg/ShortCut_01.msbt): Pa_Guide_01 "Select", Pa_Guide_01-T_Guide_00 "Back".
 //
 // Keyboard: the game's pad hook (hos_coop_pad, coop_hookshot.cpp) gets the emulator's pad, keys already mapped to
-// buttons, so the keyboard's D-pad Down / Left / Right and B keys come through the same bits as a controller's.
+// buttons, so the keyboard's left stick press (Longshot v3.2.0's default: Ctrl, host/nn_hid.c key_default LS, kit ini
+// key_ls=17), D-pad Left / Right and B keys come through the same bits as a controller's.
 //
 // Only what can really be played is listed: a kind is in the strip only when the installed pack has its form actor
 // (coop_puppet.json "forms": tools/puppet_pack keeps a kind out of it unless the kind passed its pack-time checks)
-// and the player unlocked it (forms-gate-342: killed one on this save). Forms off (LICHII_COOP_ENEMY_FORMS=0): the
-// glue never calls any of this and D-pad Down stays the game's.
+// and the player unlocked it (forms-gate-342: its number of kills on this save), or it is on the way there
+// (design-form-unlock-counts: killed at least once; listed after the unlocked kinds with "Wolfos  2/8", not takeable). Forms off (LICHII_COOP_ENEMY_FORMS=0): the
+// glue never calls any of this and the left stick press stays the game's.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -37,21 +40,46 @@
 namespace CoopEnemyFormsUi {
 
 // One slot of the strip: an enemy kind and the pack's form actor made from it; Link is the slot with no enemy.
+// design-form-unlock-counts phase 3: a kind on the way (killed, not yet its number) is `locked`, and a kind whose count
+// is known carries it (kills/needed; needed 0: not known). Not an aggregate (the constructor's defaults): the many
+// two-name inits {enemy, actor} stay whole.
 struct Entry {
     std::string_view enemy;  // "Enemy_Stalchild"; empty: Link
     std::string_view actor;  // "CoopForm_Stalchild"; empty: Link
+    bool locked = false;     // on the way: shown, never taken
+    std::int32_t kills = 0;  // the kind's kills on this save (needed > 0)
+    std::int32_t needed = 0; // its number; 0: no count known (Link, no read yet)
+    constexpr Entry() = default;
+    constexpr Entry(std::string_view enemy_, std::string_view actor_, bool locked_ = false, std::int32_t kills_ = 0,
+                    std::int32_t needed_ = 0)
+        : enemy(enemy_), actor(actor_), locked(locked_), kills(kills_), needed(needed_) {}
     bool IsLink() const { return enemy.empty(); }
+    // The count is shown on the slot: known and not yet reached (a locked kind, or any kind in the playtest kit).
+    bool ShowsCount() const { return needed > 0 && kills < needed; }
     bool operator==(const Entry&) const = default;
 };
 
 // Whether the player may take this kind (forms-gate-342's unlock, per save). None: nothing is unlocked.
 using UnlockedFn = std::function<bool(std::string_view enemy)>;
+// design-form-unlock-counts: a kind's (kills, needed) on this save; none: not read yet.
+struct Count {
+    std::int32_t kills = 0;
+    std::int32_t needed = 0;
+};
+using ProgressFn = std::function<std::optional<Count>(std::string_view enemy)>;
 
 // The strip: Link first, then each of `kinds` (the forms table, in its order; Link entries in it are skipped) whose
 // actor the installed pack has (`pack_forms`, CoopEnemyForms::PackFormsIn) and that `unlocked` allows. A kind listed
-// twice is listed once.
+// twice is listed once. design-form-unlock-counts phase 3, with `progress`: each entry carries its count, and after
+// the unlocked kinds come the kinds on the way (1 <= kills < needed, not unlocked; never-killed kinds are not listed),
+// `locked`, in the table's order.
 std::vector<Entry> StripEntries(const std::vector<Entry>& kinds, const std::set<std::string>& pack_forms,
-                                const UnlockedFn& unlocked);
+                                const UnlockedFn& unlocked, const ProgressFn& progress = nullptr);
+// How many entries can be taken (Link and the unlocked kinds: every entry not `locked`).
+std::size_t Takeable(const std::vector<Entry>& entries);
+// The strip was rebuilt while open (a kind reached its number and moved up among the forms): the slot of the kind the
+// cursor was on (`before[cursor]`) in `after`; it is gone: the same slot, kept inside `after`.
+std::size_t Follow(const std::vector<Entry>& before, std::size_t cursor, const std::vector<Entry>& after);
 
 // The game's own name of the slot's enemy: the label in ActorMsg/Enemy.msbt (every language's Mals pack), the
 // enemy's actor name + "_Name" ("Enemy_Stalchild_Name": "Stalchild" in USen, the same label in JPja and the rest;
@@ -96,56 +124,103 @@ std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
                        const std::function<std::string(std::string_view)>& word, const FormNames& names,
                        std::string_view game_code, const std::function<bool(std::string_view)>& fits = nullptr);
 
+// A slot's word as the strip shows it: a kind's GameName in `game_code` when the pack has one (the game's own text,
+// never through `word`), else its ShownName through `word` (none: English); Link: ShownName through `word`.
+// design-form-unlock-counts: an entry that ShowsCount gets two spaces and "kills/needed" ("Wolfos  2/8": digits and
+// "/" only, nothing to translate).
+std::string SlotName(const Entry& e, const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                     std::string_view game_code);
+
+// Row 342 P-MENU (reports/forms-design-342.md section 4): the native swap screen CoopFormSwap_00
+// (tools/puppet_pack/form_swap_ui.py, hookshot/src/coop_form_swap_screen.h), the game's item choice layout ShortCut_01
+// with kSwapSlots slots of the game's PaItemBtn_00 in a row (form_swap_ui.SLOTS), the middle one under the list's
+// fixed cursor. The list slides under the cursor: each move shows the next entries in the same slots. The name under
+// the cursor goes in the list's T_Text_00 (the game's item choice shows only that one name).
+inline constexpr std::size_t kSwapSlots = 7;
+inline constexpr std::size_t kSwapMiddle = kSwapSlots / 2;
+inline constexpr int kNoEntry = -1;
+// Which entry each slot shows for `count` entries and the cursor at `cursor`: slot kSwapMiddle the cursor's, the
+// others its neighbours in order; kNoEntry past either end (that slot hidden). count 0 or a cursor past it: none.
+std::array<int, kSwapSlots> SwapWindow(std::size_t count, std::size_t cursor);
+// What the open swap screen shows, from the glue (coop_enemy_forms_game.h StripView).
+struct SwapView {
+    std::size_t cursor = 0;
+    std::vector<std::string> names;    // SlotName of every entry, Link first
+    std::vector<std::string> actors;   // each entry's form actor ("" Link): the slot's picture's key (P-ICONS)
+    std::array<int, kSwapSlots> slots{};   // SwapWindow(names.size(), cursor)
+    bool operator==(const SwapView&) const = default;
+};
+SwapView MakeSwapView(const std::vector<Entry>& entries, std::size_t cursor,
+                      const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                      std::string_view game_code);
+
 // The entry the player is now (`enemy` empty or not in the strip: Link, 0).
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy);
 
 // The pad as the strip reads it: what is held this read.
 struct StripPad {
-    bool down = false;    // D-pad Down
+    bool opener = false;  // the left stick pressed in (pad::stick_l): the forms button
+    bool stick_r = false; // the right stick pressed in (pad::stick_r): R3, no open while it is held
+    bool down = false;    // D-pad Down (the game's and OOTRR's; moves nothing, kept only while the open strip has it)
     bool left = false;    // D-pad Left
     bool right = false;   // D-pad Right
     bool up = false;      // D-pad Up (forms-strip-fix: kept from the game with the rest of the D-pad)
     bool cancel = false;  // B
+    bool select = false;  // A (P-MENU: a new press while open takes the slot under the cursor, as the guide says)
     float stick_x = 0;    // the left stick, -1 left .. 1 right
+    float stick_rx = 0;   // the right stick, -1 left .. 1 right (row 467: moves the open strip too)
 };
 
 // The pad bits the strip takes from the game (the glue clears Out::eat_mask; hookshot's pad bits:
-// coop_pause_tab.h kPadB, kPadLeft, kPadUp, kPadRight, kPadDown, and the left stick's direction bits).
+// coop_pause_tab.h kPadB, kPadLeft, kPadUp, kPadRight, kPadDown, and the left stick's direction bits; the stick
+// presses are Longshot's B_LS = 4 / B_RS = 5, ls32-src/host/nn_hid.c:51, the word's bit i = button i, :1442).
 namespace pad {
+inline constexpr std::uint64_t a = 1ull << 0;   // (hookshot/src/coop_pause_tab.h kPadA)
 inline constexpr std::uint64_t b = 1ull << 1;
+inline constexpr std::uint64_t stick_l = 1ull << 4;  // the left stick pressed in: the forms button
+inline constexpr std::uint64_t stick_r = 1ull << 5;  // the right stick pressed in
 inline constexpr std::uint64_t left = 1ull << 12;
 inline constexpr std::uint64_t up = 1ull << 13;
 inline constexpr std::uint64_t right = 1ull << 14;
 inline constexpr std::uint64_t down = 1ull << 15;
 inline constexpr std::uint64_t stick_l_dirs = 0xFull << 16;
+inline constexpr std::uint64_t stick_r_dirs = 0xFull << 20;  // (coop_enemy_forms_game.h pad::stick_r_dirs)
 inline constexpr std::uint64_t kDpad = left | up | right | down;
-// While the hold is the strip's (open, or closed by B / a turn back with Down still held).
-inline constexpr std::uint64_t kEatenWhileOpen = b | kDpad | stick_l_dirs;
+// While the hold is the strip's (open, or closed by B / A with the stick still held in).
+inline constexpr std::uint64_t kEatenWhileOpen = a | b | stick_l | kDpad | stick_l_dirs | stick_r_dirs;
 // The buttons that stay kept from the game after the strip let them go, until each is let go (a D-pad Right still
-// held when D-pad Down is let go must not reach the game as a new press: forms-strip-fix, Navi's talk on rc17).
-inline constexpr std::uint64_t kKeptUntilLetGo = b | left | up | right;
+// held when the stick is let go must not reach the game as a new press: forms-strip-fix, Navi's talk on rc17).
+inline constexpr std::uint64_t kKeptUntilLetGo = a | b | kDpad;
 }  // namespace pad
 
-// Hold D-pad Down to open, move, let go to take. One Step per pad read.
+// Row 483: the game gets the stick press only while it is really held and the strip does not keep it (a press the
+// pad did not have reads as Event.module HoldLSPush = hide the text box, so every talk hung with no text).
+constexpr bool StickToGame(bool held, std::uint64_t eat_mask) { return held && (eat_mask & pad::stick_l) == 0; }
+
+// Hold the left stick in to open, move with the right stick (or the D-pad / left stick), let go to take: the game's own
+// equipment swap (row 467, owner 12-04; its R item choice shows while R is held, ls32-src/host/oot_menu.c:436).
+// The button: design-ootrr-buttons 2.5 / 4.3 (owner 12-04 "holding the left stick down"). One Step per pad read.
 //
-// - Not armed (CoopEnemyForms::DownArmed false: a menu, an event, adult Link, forms off, nothing to take): D-pad
-//   Down is the game's as it comes, an open strip closes with no pick.
-// - Plain Link with at least one form to take: D-pad Down is held back from the game while the hold may become the
-//   strip's, and so are D-pad Left / Up / Right (none of the game's d-pad actions, Navi's talk, the ocarina, fire
-//   under the strip: forms-strip-fix, rc17). A tap (let go before kOpenMs) is given to the game on the let go, held
-//   as long as the player held it and at least kTapMs (give-revive-0130: the game's own d-pad bottom slot,
-//   PlayerStatus_00 Pa_GuideCross_00 N_Down_00, gets the whole press, a new press edge after reads without it). Held
-//   kOpenMs, the strip opens on Link and the whole hold is ours. With no form to take, the hold is the game's from
-//   its first read, as it comes.
-// - After the strip's hold (or a held-back one): B and D-pad Left / Up / Right that were kept from the game stay
-//   kept until each is let go (pad::kKeptUntilLetGo), so a button still held at the let go is never a new press.
-// - In a form (in_form): the pad is the form's (the glue keeps it from Link), so D-pad Down is never the
-//   game's; a tap (let go before kOpenMs) is back to Link, a hold opens the strip on the current form.
-// - Open: D-pad Left / Right step the cursor (held: again after kRepeatFirstMs, then every kRepeatMs), the stick
-//   too past kStickOn (back under kStickOff to step again by a new push); it stops at both ends, as the game's list.
-//   A new press of B closes it with no pick and the rest of that hold is ours (a B already held when it opened
-//   must be let go first, review-a105-4). Letting go of D-pad Down takes the slot under the cursor
-//   (a pick only when it is not the current one).
+// - The D-pad is never the opener: as plain Link (and with the strip closed) no D-pad bit is touched, so the game's
+//   four D-pad actions and OOTRR's holds (D-pad Up: next mask, D-pad Down: other boots) work as with no co-op.
+// - Not armed (CoopEnemyForms::StickArmed false: a menu, an event, adult Link, forms off, nothing to take): the stick
+//   press is the game's as it comes (events: its hide-the-text-box hold), an open strip closes with no pick. A hold
+//   that began armed stays kept from the game until let go (B0: it would hide an event's text box).
+// - Armed: the stick press is kept from the game from the hold's first read until let go (no game action reads it in
+//   free play, design-ootrr-buttons B0). A tap does nothing. Held kOpenMs the strip opens on `open_on`
+//   (design-form-unlock-counts 4.3 quick swap: the glue gives Link's slot in a form, so back to Link is hold and let
+//   go; the last form's slot as Link, so the last form is hold and let go). The right stick pressed in before it opens: the hold is the game's (R3:
+//   OOTRR's Spawn enemies chord), never an open. In a form with nothing else to take, the hold is back to Link.
+// - After the strip's hold: A, B and the D-pad that the open strip kept from the game stay kept until each is let go
+//   (pad::kKeptUntilLetGo), so a button still held at the let go is never a new press.
+// - Open (only while the stick stays held in): D-pad Left / Right or a stick past kStickOn (the right one, row 467, or
+//   the left; back under kStickOff = centred) step the cursor; held, again after kRepeatFirstMs, then every kRepeatMs
+//   (the D-pad first when both); it stops at both ends, as the game's list. A, B, the D-pad and both sticks are ours
+//   while it is open. Letting go of the stick takes the slot under the cursor (a pick only when it is not the
+//   current one); so does a new press of A (P-MENU: the screen's Select guide shows the A letter); a new press of B
+//   closes it with no pick (a B / A already held when it opened must be let go first, review-a105-4); the rest of a
+//   hold that closed it is ours. A slot on the way (`locked`, design-form-unlock-counts) is never taken: a let go on it
+//   closes with no change, A on it does nothing (the strip stays open); both say `refused`.
 class Strip {
 public:
     static constexpr std::uint64_t kOpenMs = 500;  // CoopEnemyForms::HoldToggle::kHoldMs: the hold the owner has
@@ -153,46 +228,51 @@ public:
     static constexpr std::uint64_t kRepeatMs = 150;
     static constexpr float kStickOn = 0.5f;
     static constexpr float kStickOff = 0.3f;
-    static constexpr std::uint64_t kTapMs = 100;   // a held-back tap given to the game: at least this, >= 3 frames at 30 fps
 
     struct Out {
-        bool down_to_game = false;  // the game gets D-pad Down this read
-        bool eat = false;           // this hold is the strip's (open, or closed by B / a turn back with Down still
-                                    // held): the glue keeps the left stick from the game too
+        bool eat = false;           // this hold is the strip's (open, or closed by B / A with the stick still
+                                    // held in): the glue keeps both sticks' moves from the game too
         std::uint64_t eat_mask = 0; // the pad bits the glue keeps from the game this read (pad::kEatenWhileOpen
-                                    // while `eat`; the D-pad while a hold may become ours; kKeptUntilLetGo after)
+                                    // while `eat`; pad::stick_l for an armed hold; kKeptUntilLetGo after)
         bool open = false;          // the strip shows
         bool opened = false;        // it opened this read
         bool closed = false;        // it closed this read (with or without a pick)
+        const char* closed_by = ""; // why, for the log (forms-p0-452): "let go", "A", "B", "not armed"
         bool moved = false;         // the cursor moved this read (the game's cursor sound)
         std::size_t cursor = 0;     // the slot under the cursor (open only)
         std::optional<std::size_t> pick;  // take entries[*pick] now
+        bool refused = false;       // a let go / A on a slot on the way (locked): no change (for the log)
     };
 
     // `count`: the strip's slots now (StripEntries' size, Link counted); `in_form`: a form is on; `current`: its slot
     // (IndexOf; 0 when it is not listed, e.g. its unlock went away: then every slot, Link too, is a change).
+    // `open_on`: the slot it opens on (past the end: the last); `locked[i]`: slot i is on the way (none: no slot is).
     Out Step(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
-             std::size_t current);
+             std::size_t current, std::size_t open_on = 0, const std::vector<bool>& locked = {});
 
     bool Open() const { return open_; }
+    // The glue rebuilt the strip under an open cursor (Follow): put the cursor on that slot.
+    void Keep(std::size_t cursor) { cursor_ = cursor; }
 
 private:
     enum class Dir : std::int8_t { none = -1, left = 0, right = 1 };
     bool Move(int step, std::size_t count);
     void Close();
     Out Decide(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
-               std::size_t current);
+               std::size_t current, std::size_t open_on, const std::vector<bool>& locked);
 
-    std::optional<std::uint64_t> since_ms_;  // D-pad Down held since (armed)
+    std::optional<std::uint64_t> since_ms_;  // the stick held in since (armed)
     bool spent_ = false;     // this hold opened, closed or began unarmed: not counted again until let go
-    bool ours_ = false;      // this hold is the strip's (it opened, or turned a form back): not the game's
+    bool ours_ = false;      // the strip's (open, or this hold opened / closed it, or turned a form back): not the game's
     bool open_ = false;
     std::size_t cursor_ = 0;
     Dir held_dir_ = Dir::none;  // the D-pad direction held, for the repeat
     std::uint64_t next_repeat_ms_ = 0;
     bool stick_out_ = false;    // the stick is past kStickOn (until back under kStickOff)
     bool cancel_held_ = false;  // B was held at the last read while open (a close needs a new press)
-    std::uint64_t tap_until_ms_ = 0;  // a held-back tap of D-pad Down is the game's until then (its own length)
+    bool select_held_ = false;  // A was held at the last read while open (a pick needs a new press)
+    bool stick_ours_ = false;  // this hold of the stick press is kept from the game (began or went on armed), until let go
+    bool game_hold_ = false;   // this hold is the game's (began unarmed, or R3), until let go
     std::uint64_t kept_ = 0;          // pad::kKeptUntilLetGo bits kept from the game, until each is let go
 };
 

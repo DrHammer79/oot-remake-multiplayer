@@ -43,7 +43,11 @@ namespace coop::protocol {
 // new, JOIN_KNOCK's flag bit 1 is the wait for the host's seed check, and MOD_SETTINGS values go up to 400 characters
 // (256 before: an OOTRR settings string is up to 400). A protocol 18 reader cannot read such a HELLO, so mixed versions
 // are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 19;
+// 20 (0.13.2): MOD_SETTINGS and REFUSED's randomizer values go up to kMaxModSettingValueChars (30000) each, all values
+// of one message together at most kMaxModSettingValuesBytes (row 447: an OOTRR settings string with excluded
+// locations is longer than 400, up to about 34000). A protocol 19 reader refuses such a value as string_too_long and
+// drops the whole message (the guest builds another world), so mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 20;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -223,6 +227,7 @@ enum class MessageType : std::uint16_t {
   pvp_result = 541,
   pvp_native = 542,
   navi_sample = 545,  // 545 to 549: the players' fairies (docs/protocol.md, "Navi")
+  navi_state = 546,
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
   player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
@@ -289,9 +294,19 @@ inline constexpr std::size_t kMaxModIdChars = 48;
 inline constexpr std::size_t kMaxModVersionChars = 32;
 inline constexpr std::size_t kMaxModSettingEntries = 32;
 inline constexpr std::size_t kMaxModSettingKeyChars = 32;
-// 400 since protocol 19 (256 before): an OOTRR settings string is up to 400 characters (hookshot/src/coop_rando.h
-// kSettingsMax), and a longer value was left out of MOD_SETTINGS, so a guest built another world.
-inline constexpr std::size_t kMaxModSettingValueChars = 400;
+// One value (256 before protocol 19, 400 in 19, row 447: 30000 since 20). The longest value is OOTRR's settings
+// string (hookshot/src/coop_rando.h kSettingsMax is this): OOTRR 0.8.2 with every setting at its longest and its
+// "Excluded locations" list full (500 names, the longest of its 1484 locations; names that are not locations are
+// refused) encodes to 33987 characters. 30000 holds about 440 excluded locations: the string goes to `ootrr generate`
+// on its command line, which Windows ends at 32767 characters with the program, seed and file paths (coop_rando.cpp
+// CommandLine). The mods tab, the mods' settings file and the clipboard (coop_pause_files.h kMaxClipboardChars)
+// take this too (hookshot/src/coop_mod_library.h kMaxSettingValue is this).
+inline constexpr std::size_t kMaxModSettingValueChars = 30000;
+// All values of one MOD_SETTINGS (or one REFUSED's randomizer values) together, in bytes, so a message stays inside
+// one packet (a body is at most 65535 bytes: 32 entries' ids and keys take at most 32 x 86) without every entry's
+// budget growing: one long settings string and the short rest fit; a game leaves out a value that would not fit.
+inline constexpr std::size_t kMaxModSettingValuesBytes = 48 * 1024;
+static_assert(kMaxModSettingValueChars <= kMaxModSettingValuesBytes);
 using ModHash = std::array<std::uint8_t, 16>;
 
 struct ModEntry {
@@ -590,6 +605,30 @@ struct NaviSample {
   Vec3 offset{};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
   bool operator==(const NaviSample&) const = default;
+};
+
+// NAVI_STATE (0.13.2, design-navi-target): the XLink properties a player's own Navi's effects pick her look by
+// (her AttentionType and her locking-on / hidden bools, which her AI sets), so the others set the same on their
+// copy of that player's fairy and the game shows her own target colour and lock ring. Sent on the samples channel
+// (unreliable) at once on a change, then every 500 ms (with every NAVI_SAMPLE while `target` is not 0). `target`
+// is the player she is locked on (1 to 16, never the sender's own number; 0 none) and `rel` her place minus that
+// player's body's place (world axes, metres, each within kMaxNaviOffset; zero when target is 0). `type` is the
+// game's enum (kNaviAttentionNone 0 to kNaviAttentionAsEnemyGimmick 4). Same player field rules as PLAYER_STATUS.
+// Floats must be finite. Relayed like NAVI_SAMPLE, never kept; a 0.13.0 reader and server ignore the type.
+inline constexpr std::uint8_t kNaviAttentionNone = 0;
+inline constexpr std::uint8_t kNaviAttentionNpc = 1;
+inline constexpr std::uint8_t kNaviAttentionGimmick = 2;
+inline constexpr std::uint8_t kNaviAttentionEnemy = 3;
+inline constexpr std::uint8_t kNaviAttentionAsEnemyGimmick = 4;
+inline constexpr std::uint8_t kNaviLockingOn = 0x01;  // ロックオン中か
+inline constexpr std::uint8_t kNaviHidden = 0x02;     // 隠れているか
+struct NaviState {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint8_t type = kNaviAttentionNone;
+  std::uint8_t flags = 0;                     // kNaviLockingOn, kNaviHidden; other bits refused
+  std::uint8_t target = 0;                    // 0 none, 1 to 16 a player (never the sender)
+  Vec3 rel{};
+  bool operator==(const NaviState&) const = default;
 };
 
 // PLAYER_INPUT (row 11, 0.13.0; docs/native-player.md): the buttons and sticks the sender's own Link read, game
@@ -1463,6 +1502,12 @@ struct HandoverState {
 
 namespace object_spawn {
 inline constexpr std::uint8_t projectile = 1u << 0;
+// design-farore-puppet: read only for FaroreWindWarpPoint. settled = it was
+// already there (no flash; the server adds it to every spawn it sends again),
+// arrived = its maker came out of a warp at it (the arrive flash). Neither =
+// just set (the set flash).
+inline constexpr std::uint8_t settled = 1u << 1;
+inline constexpr std::uint8_t arrived = 1u << 2;
 }  // namespace object_spawn
 
 // OBJECT_SPAWN: the maker made it (kind made, maker = the sender's number).
@@ -2420,8 +2465,8 @@ struct BombAnswer {
 // LIFT_ASK: our Link lifted `lifted`'s copy (the game's own lift). To the
 // lifted player only; it answers with LIFT_ANSWER.
 //
-// `lift` (lift-hot-model, all three messages): the lift's number, as Heroes of
-// Time numbers each claim on a carried thing. The lifter's game counts its asks
+// `lift` (lift-model, all three messages): the lift's number: each claim on a carried thing is
+// numbered. The lifter's game counts its asks
 // from 1 (0 is never sent); the lifted game echoes it in every LIFT_ANSWER and
 // takes only the LIFT_PLACEs of the lift it took; the lifter takes only the
 // answers of its last ask. A late `freed` or `landed` of an older lift (they go
@@ -2605,9 +2650,14 @@ struct PlayerForm {
 // the moves of this epoch, from 1 (0: none yet); `recent` holds the newest kMaxBossChanges, oldest first, seqs
 // rising, none 0 and none above seq, every float finite. Sent at each new move and about five times a second while
 // the form is on (channel 3, unreliable: a lost message loses no move). Same player field rules.
+// design-form-actions-all P2: `variant` is the move's variation (the request's plug name: the game runs the command
+// '<verb's name>:<variant>', as BossVariant::name), empty for the plain command; ValidVariantName (printable ASCII, at
+// most kMaxBossVariantChars). Written after the action in every record (no per-record length, so an older decoder
+// cannot skip it): changed inside protocol 20, which was never released (v0.13.x are protocol 19).
 struct FormMove {
   std::uint32_t seq = 0;
   BossAction action;
+  std::string variant;
   bool operator==(const FormMove&) const = default;
 };
 struct FormMoves {
@@ -2690,7 +2740,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
-                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample,
+                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit>;
 
 MessageType type_of(const Message& message);

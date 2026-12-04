@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -157,11 +158,148 @@ public:
     // Sharing stopped (left, dropped): the 0 to each look we wrote, on an actor still alive; then none kept.
     std::size_t EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive = {});
     std::size_t Shown() const { return written_.size(); }
+    // design-enemy-sync phase 4 (row 344's proof): one line for the log when Show wrote a look (not 0) on a copy
+    // since the last line, at most one per kSayEveryUs ("stun look 0.80 put on copy 0x..."); nullopt otherwise.
+    static constexpr std::uint64_t kSayEveryUs = 1'000'000;
+    std::optional<std::string> Say(std::uint64_t now_us);
 
 private:
     std::map<std::uint64_t, T> written_;  // copies whose model holds a look we wrote (not 0)
+    std::optional<std::pair<std::uint64_t, T>> put_;  // the newest look (not 0) Show wrote since the last Say line
+    std::size_t puts_ = 0;                            // ... and how many
+    std::optional<std::uint64_t> said_at_;
 };
+// The look as the log names it ("stun look 0.80", "hurt look: flash 1.00, damage 0.50").
+std::string Describe(const Stun& look);
+std::string Describe(const Hurt& look);
 using StunLooks = ModelLooks<Stun>;
 using HurtLooks = ModelLooks<Hurt>;
+
+// design-pvp-nut-stun phase 3: the stun look on PLAYERS (a Deku Nut's stun, coop_pvp_stun.h): the game's own blue
+// stun look (Stun, the row 344 fields the setter main+0x2e1e970 writes) at ratio 1 on a stunned player's body, 0
+// when the stun ends. Key 0 is our own Link (held while our stun round is on); 1-16 are our copies of other players
+// (from their PVP_RESULT: a nut's stun taken, for its time). The bodies are looked up each frame (a copy's shown
+// body may change), and a body that had the look and has it no more (the stun over, or another body shown now) gets
+// the 0 once. Not thread-safe: one owner (CoopPvpStunGame, under its lock).
+// F1: an AS command name that is the Player's paralysis pose (the standing Paralysis_St* of Paralyze 149,
+// reports/down-crawl-b.md:76; coop_objects_sync.cpp reads 'Paralysis' as a no-life stun the same way).
+inline bool IsParalysisPose(std::string_view anim) { return anim.find("Paralysis") != std::string_view::npos; }
+
+class PlayerStuns {
+public:
+    static constexpr Stun kLook{1.0f, 1.0f};
+    // Player `key`'s look for `ms` from `now_ms` (a new stun restarts its time). `on_pose` (F1, a boomerang: the
+    // victim's game may have refused the round): shown only while the body's pose is the paralysis pose (Wants'
+    // `pose_ok`), and over once the pose left it after it was seen.
+    void Start(std::uint8_t key, std::uint64_t now_ms, std::uint64_t ms, bool on_pose = false) {
+        until_ms_[key] = now_ms + ms;
+        if (on_pose) {
+            on_pose_[key] = false;  // (not seen yet)
+        } else {
+            on_pose_.erase(key);
+        }
+    }
+    // Player `key`'s look until End (our own Link: while the round is on).
+    void Keep(std::uint8_t key) { until_ms_[key] = kForever; }
+    void End(std::uint8_t key) {
+        until_ms_.erase(key);
+        on_pose_.erase(key);
+    }
+    void EndAll() {
+        until_ms_.clear();
+        on_pose_.clear();
+    }
+    bool On(std::uint8_t key, std::uint64_t now_ms) const {
+        const auto it = until_ms_.find(key);
+        return it != until_ms_.end() && now_ms < it->second;
+    }
+    bool Any() const { return !until_ms_.empty() || !shown_.empty(); }
+    // This frame's wants for ModelLooks<Stun>::Show: the look on each stunned player's body (`body_of(key)`, 0 =
+    // none now), the 0 on each body that had it last frame and has it no more. Ended times are dropped.
+    template <class BodyOf>
+    std::vector<ModelLooks<Stun>::Want> Wants(std::uint64_t now_ms, const BodyOf& body_of) {
+        return Wants(now_ms, body_of, [](std::uint8_t) { return true; });
+    }
+    // `pose_ok(key)`: the player's body shows the paralysis pose now (read only for `on_pose` looks).
+    template <class BodyOf, class PoseOk>
+    std::vector<ModelLooks<Stun>::Want> Wants(std::uint64_t now_ms, const BodyOf& body_of, const PoseOk& pose_ok) {
+        std::vector<ModelLooks<Stun>::Want> out;
+        std::set<std::uint64_t> shown;
+        for (auto it = until_ms_.begin(); it != until_ms_.end();) {
+            if (now_ms >= it->second) {
+                on_pose_.erase(it->first);
+                it = until_ms_.erase(it);
+                continue;
+            }
+            if (const auto p = on_pose_.find(it->first); p != on_pose_.end()) {
+                if (pose_ok(it->first)) {
+                    p->second = true;
+                } else {
+                    if (p->second) {  // the pose left paralysis: free again
+                        on_pose_.erase(p);
+                        it = until_ms_.erase(it);
+                    } else {
+                        ++it;  // not frozen (yet): no look
+                    }
+                    continue;
+                }
+            }
+            const std::uint64_t body = body_of(it->first);
+            if (body != 0 && shown.insert(body).second) {
+                out.push_back({body, kLook});
+            }
+            ++it;
+        }
+        for (const std::uint64_t body : shown_) {
+            if (!shown.contains(body)) {
+                out.push_back({body, std::nullopt});  // the 0 (ModelLooks writes it only where ours was)
+            }
+        }
+        shown_ = std::move(shown);
+        return out;
+    }
+
+private:
+    static constexpr std::uint64_t kForever = ~std::uint64_t{0};
+    std::map<std::uint8_t, std::uint64_t> until_ms_;
+    std::map<std::uint8_t, bool> on_pose_;  // F1: looks shown only on the paralysis pose (true: seen it)
+    std::set<std::uint64_t> shown_;  // bodies given the look last frame
+};
+
+// design-enemy-sync phase 5, N5: where the frozen (ice arrow), burning (fire arrow, Din's Fire) and shocked looks
+// live is not known (not at model + 0x20, + 0x90 or + 0x94: those are the hurt, damage and stun looks above), so they
+// are synced nowhere yet. This probe finds them from the owner's next game log: when an enemy's AS slot 0 starts a
+// command whose name says one of those looks (Kind: "Freeze" as the design names it, and the burn / shock words),
+// it logs the actor's model words + kFrom to + kTo three times: at the start, kLaterUs in, and when slot 0 leaves
+// that command (the look gone again). The words that differ between the dumps are the look's fields; phase 5 then
+// reads and writes them like StunLooks (wire component 32). Once per actor name and command, at most kMaxDumps
+// lines a session. A log line only: nothing is written into the game.
+class LookProbe {
+public:
+    static constexpr std::uint64_t kFrom = 0x20;
+    static constexpr std::uint64_t kTo = 0x130;
+    static constexpr std::uint64_t kLaterUs = 300'000;
+    static constexpr std::size_t kMaxDumps = 48;
+    // The look a slot-0 command's name says ("freeze", "burn" or "shock"); nullopt for any other command.
+    static std::optional<std::string_view> Kind(std::string_view command);
+    // Each walk, for each shared actor seen (`name`: the game's actor name, `command`: its slot 0's now, "" none).
+    // Returns the lines to log (none mostly).
+    std::vector<std::string> Note(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name,
+                                  std::string_view command, std::uint64_t now_us);
+    std::size_t Dumps() const { return dumps_; }
+
+private:
+    struct Watch {
+        std::string name;
+        std::string command;
+        std::uint64_t since_us = 0;
+        bool later_done = false;
+    };
+    std::optional<std::string> Dump(CoopPuppet::Guest& guest, std::uint64_t actor, const Watch& w,
+                                    std::string_view when);
+    std::map<std::uint64_t, Watch> watching_;               // actors in a probed command now
+    std::map<std::string, bool, std::less<>> done_;         // "name/command" already probed this session
+    std::size_t dumps_ = 0;
+};
 
 }  // namespace CoopColors

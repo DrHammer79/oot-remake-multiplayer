@@ -99,7 +99,9 @@ std::string FolderFor(std::string_view seed, std::string_view preset);
 // page for its extra settings). The "settings" setting holds one: when set and valid it is used in place of the
 // preset (shared, so a guest builds the host's). Valid: "OOTRR" then letters, digits, '-' and '_', at most
 // kSettingsMax, spaces around it left out (SettingsString gives it trimmed; empty when not valid).
-inline constexpr std::size_t kSettingsMax = 400;
+// Row 447: 400 was too short (a string with excluded locations); this is the one shared cap, the mods tab's, the
+// settings file's and MOD_SETTINGS' (coop/protocol messages.hpp kMaxModSettingValueChars says how it was found).
+inline constexpr std::size_t kSettingsMax = CoopMods::kMaxSettingValue;
 bool IsSettingsString(std::string_view text);
 std::string SettingsString(std::string_view text);
 // The settings as the tab and the log name them: a preset, or "settings OOTRR1-EYAQCT..." (cut).
@@ -136,6 +138,10 @@ struct Want {
     std::string host_hand;
     std::string keep;
     bool hand_pending = false;
+    // Row 470: a guest whose run plays a seed (`keep` = that folder). The server let it in, so the host's run plays the
+    // same seed whatever the host's settings say (a row off, On turned off, another seed word): it stays on, the
+    // host's on / seed / preset are not used to build or switch in this run, and no restart is asked for.
+    bool run_same = false;
 };
 
 struct Plan {
@@ -424,7 +430,8 @@ std::string NoSeedLine(std::string_view seed, std::string_view why);
 // What the tab and the chat say when the randomizer is switched (by the player, or the host's switch reaching a guest).
 // A seed plays only after a restart, and only from a new save (a save from before has the items of the plain game).
 std::string SwitchLine(bool on);
-// The chat line once the seed is ready to play (built, or switched on): restart now. Said again when this game joins
+// The chat line once the seed is ready to play (built, or switched on): reset now, naming the menu rows that do it (the
+// Mods tab's Reset game, Longshot's Gameplay Restart: both go through the kit's start file, rows 472 + 473). Said again when this game joins
 // a host and every kRepeat until the restart.
 std::string ReadyLine(std::string_view seed);
 // The chat line when a seed in use was made again for the size tables of now (the co-op puppets'): restart.
@@ -581,6 +588,7 @@ private:
     std::thread hasher_;                            // hand_mutex_
     std::atomic<bool> stop_hash_{false};
     std::string hand_playing_;  // set at Start: HandPlaying
+    std::string run_seed_;      // set at Start: the seed folder this run plays (its first row), ours or hand-put
     bool plays_seed_ = false;   // set at Start (mutex_): PlaysSeed
     std::string seed_text_;     // set at Start (mutex_): the seed file of the seed this run plays, empty when unread
     std::string hand_said_;     // the host's folder the guest's chat line was said for, with its match (mutex_)

@@ -13,6 +13,15 @@ name, colour), so the others see every local Link and the local players see ever
 The cost over single player should stay small: the views together draw about as many pixels as one
 full picture.
 
+## Frame rate with one game per player (today)
+
+Until split screen in one game is in a release, local co-op is one game per player. While two to four
+Squadala games run on one PC, each holds itself to 60 FPS at most (`hookshot/src/coop_local_pace.h`,
+Hookshot patch 0071 `frame_cap`; reports/design-unfocus-436.md): the window in front can no longer take
+the PC with a higher or uncapped cap and leave the others uneven. A game alone keeps its own cap; the
+Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own cap. A PC that cannot hold
+60 in every window still gives the windows behind uneven frames: `local_fps = 30` (coop-options.ini).
+
 ## How it is built
 
 | Part | How |
@@ -177,12 +186,14 @@ written. Local co-op starts by itself at the first frame in play (`CoopLocalGame
 (and the first controller when there is one for every player), players 2 to N the next connected controllers, as
 many as there are (it waits for one). The split stays for N players however many joined.
 
-On by default in the kit (`tools/release/kit/scripts/local-coop.ps1` `Start-KitLocalSplit`, from `Start-KitLocalCoop`):
+Off by default in the kit since row 439 (it was on in 0.13.0 and 0.13.1; never seen working in a player's game: players who
+pressed 2 said nothing happened). `local_split = on` in `coop-options.ini` turns it on
+(`tools/release/kit/scripts/local-coop.ps1` `Start-KitLocalSplit`, from `Start-KitLocalCoop`):
 a local co-op start of 2 to 4 players starts ONE game with `LICHII_COOP_LOCAL_SPLIT=<players>` (every controller, no
 session hosted, Field of view 150%), after taking away an earlier `coop-local-split.txt`, and waits up to 120 s for its
 answer. `on N`: that game plays. `failed: <why>`, no answer (the module not loaded yet at the world's set-up) or the
-game closed: said once, the game is closed, and one window per player starts as before. `local_split = off` in
-`coop-options.ini` skips it. A solo start (1 player) never gets here.
+game closed: said once, the game is closed, and one window per player starts as before. Without the line it is skipped:
+one window per player. A solo start (1 player) never gets here.
 
 ### With no session
 

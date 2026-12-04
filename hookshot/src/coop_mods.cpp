@@ -44,6 +44,8 @@ std::vector<const Mod*> InOrder(const std::vector<Mod>& mods, const State& state
     return out;
 }
 
+constexpr const char* kPinnedNote = "Always on: use its own On setting.";
+
 std::string RestartKey(const Mod& m, const Setting& s) {
     return m.manifest.id + "\n" + s.key;
 }
@@ -71,7 +73,18 @@ void Loader::Start() {
         state_ = Load(root_, &problems);
         Normalize(state_, mods_);
         const Applied applied = LoadApplied(root_);
-        exe_reads_list_ = applied.valid && applied.pid == hooks_.pid;
+        // The file is this run's when this process wrote it, or when another game that runs now wrote it (row 486):
+        // local co-op and Nucleus games share ONE mods folder (junctions), so they share ONE coop-mods.applied and the
+        // host started last overwrites it. That game indexed the same folder with the same list seconds apart, so its
+        // rows are ours too. Left open on purpose: a list changed between the two hosts' starts (only the module's own
+        // Start writes it in that window: a crashed code mod switched off, a new folder added, neither a game-file
+        // winner) can make the sibling's rows differ; the full cure is a game patch (the host hands its list over in
+        // memory, or one file per process), not done for a case nobody has hit.
+        // A dead writer's pid reused by a running process only matters for an exe without patch 0011: with it, our own
+        // host rewrites the file at its start, before this module reads it.
+        const bool mine = applied.valid && applied.pid == hooks_.pid;
+        const bool sibling = applied.valid && !mine && hooks_.running && hooks_.running(applied.pid);
+        exe_reads_list_ = mine || sibling;
         exefs_list_.reset();
         if (hooks_.exefs_list) {
             exefs_list_ = hooks_.exefs_list();
@@ -123,6 +136,10 @@ void Loader::Start() {
         lines.push_back(std::to_string(mods_.size()) + " mods in " + ToUtf8(root_) +
                         (exe_reads_list_ ? "" : "; this hookshot.exe does not read the Mods tab's list (patch 0011): "
                                                 "Hookshot's own order, no switches"));
+        if (sibling) {
+            lines.push_back("coop-mods.applied is from another game on this PC that runs now (process " +
+                            std::to_string(applied.pid) + ", the same mods folder): its list is this game's too");
+        }
         for (const Mod* m : InOrder(mods_, state_)) {
             std::string line = m->name + " (" + m->manifest.id + " " + m->manifest.version + "): ";
             line += Wanted(*m, state_) ? "on" : "off";
@@ -203,6 +220,32 @@ const Mod* Loader::Find(std::string_view name) const {
     return nullptr;
 }
 
+bool Loader::Pinned(std::string_view name) const {
+    return std::any_of(pinned_.begin(), pinned_.end(), [&](const std::string& n) { return NameSame(n, name); });
+}
+
+bool Loader::PinOn(std::string_view name) {
+    std::string problem;
+    bool was_off = false;
+    {
+        const std::lock_guard lock(mutex_);
+        if (!Pinned(name)) {
+            pinned_.emplace_back(name);
+        }
+        const auto at = std::find_if(state_.off.begin(), state_.off.end(),
+                                     [&](const std::string& n) { return NameSame(n, name); });
+        if (at != state_.off.end()) {
+            state_.off.erase(at);
+            was_off = true;
+            SaveLocked(&problem);
+        }
+    }
+    if (!problem.empty()) {
+        Say(problem);
+    }
+    return was_off;
+}
+
 bool Loader::SaveLocked(std::string* problem) {
     return Save(root_, state_, mods_, problem);
 }
@@ -225,7 +268,8 @@ std::vector<Row> Loader::Rows() const {
         r.has_code = !m->code.empty();
         r.settings = m->manifest.settings.size();
         const bool reachable = m->listable && !m->folder_off;
-        r.can_switch = reachable && (exe_reads_list_ || !GameSees(*m));
+        const bool pinned = Pinned(m->name);
+        r.can_switch = reachable && !pinned && (exe_reads_list_ || !GameSees(*m));
         r.can_move = reachable && exe_reads_list_;
         const int held = Held(*m);
         if (!m->problem.empty()) {
@@ -252,6 +296,8 @@ std::vector<Row> Loader::Rows() const {
             r.note = "This hookshot.exe was built before the mod loader: build the game again to switch or move mods.";
         } else if (BuiltState(*m) == HOS_COOP_MODS_BUILT_NAMED) {
             r.note = "Its code patches are for another version of the game: they change nothing.";
+        } else if (pinned) {
+            r.note = kPinnedNote;
         }
         rows.push_back(std::move(r));
     }
@@ -275,6 +321,9 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
     }
     if (!exe_reads_list_ && GameSees(*m)) {
         return fail("This hookshot.exe was built before the mod loader: build the game again to switch mods.");
+    }
+    if (!on && Pinned(m->name)) {
+        return fail(kPinnedNote);
     }
     const auto at = std::find_if(state_.off.begin(), state_.off.end(),
                                  [&](const std::string& n) { return NameSame(n, m->name); });

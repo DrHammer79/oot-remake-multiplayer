@@ -11,10 +11,12 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_dungeon.h"
 #include "coop_gold_mode.h"
 #include "coop_objects_sync.h"
 #include "coop_pickups.h"
@@ -667,24 +669,21 @@ TEST_CASE("doors: our lock opened next to Link goes out as a kept break") {
     CHECK(out.key_refunds.empty());
 }
 
-TEST_CASE("doors: another player's lock goes here when our Link is away, and stays gone on a reload") {
+TEST_CASE("doors: another player's lock stays shut here when our Link is away, and nothing is deleted on a reload") {
     WorldSync w;
-    w.SetDeleteLocks(true);
     TempleWalk(w, 1000, LockAt(), kFar);
     TempleWalk(w, 5000, LockAt(), kFar);
     w.Receive(BreakOf(0x11, proto::world_break::kept, kTemple));
-    TempleWalk(w, 5100, LockAt(), kFar);
-    CHECK(w.Removes().empty());
-    TempleWalk(w, 5600, LockAt(), kFar);
-    CHECK(w.Removes() == std::vector<std::uint64_t>{0x100});
-    // Deleted: it leaves the walk, no key back.
-    TempleWalk(w, 5700, {}, kFar);
-    auto out = TempleWalk(w, 5800, {}, kFar);
-    CHECK(out.key_refunds.empty());
-    // Its room loads again later: the lock is back in this game, never "restored".
-    out = TempleWalk(w, 30000, LockAt(0x300), kFar);
+    for (std::uint64_t t = 5100; t < 8000; t += 100) {
+        const auto out = TempleWalk(w, t, LockAt(), kFar);
+        CHECK(w.Removes().empty());  // row 73: the delete path is gone; our player opens it with a lent key
+        CHECK(out.key_lends.empty());
+    }
+    CHECK(w.Broken(0x11));
+    // Its room loads again later: still never deleted, never "restored".
+    const auto out = TempleWalk(w, 30000, LockAt(0x300), kFar);
     CHECK(Sent<proto::WorldBreak>(out).empty());
-    CHECK(w.Removes() == std::vector<std::uint64_t>{0x300});
+    CHECK(w.Removes().empty());
 }
 
 TEST_CASE("doors: a lock at our Link's feet is not taken, a key is lent once, and opening it uses that key") {
@@ -714,23 +713,6 @@ TEST_CASE("doors: a lock at our Link's feet is not taken, a key is lent once, an
     }
     CHECK(lent.size() == 1);  // the spend was the lent key: nothing more goes back
     CHECK(taken.empty());
-}
-
-TEST_CASE("doors: with locks deleted (LICHII_COOP_LOCK_DELETE=1) no key is lent at a lock at our Link's feet") {
-    WorldSync w;
-    w.SetDeleteLocks(true);
-    TempleWalk(w, 1000, LockAt());
-    TempleWalk(w, 5000, LockAt());
-    w.Receive(BreakOf(0x11, proto::world_break::kept, kTemple));
-    for (std::uint64_t t = 5100; t < 12000; t += 100) {
-        auto out = TempleWalk(w, t, LockAt());
-        CHECK(w.Removes().empty());       // never from under our Link
-        CHECK(out.key_lends.empty());   // and no key on top of our own
-        CHECK(out.lend_returns.empty());
-        for (const auto& n : out.notes) {
-            CHECK(n.find("lent") == std::string::npos);
-        }
-    }
 }
 
 TEST_CASE("doors: opening a lock another player opened within the first second gives our own key back") {
@@ -991,13 +973,11 @@ TEST_CASE("doors: our own lock's key cannot also pay for a held lock beside it")
 
 TEST_CASE("doors: a host save load forgets the kept locks, which come back with their rooms") {
     WorldSync w;
-    w.SetDeleteLocks(true);
     TempleWalk(w, 1000, LockAt(), kFar);
     TempleWalk(w, 5000, LockAt(), kFar);
     w.Receive(BreakOf(0x11, proto::world_break::kept, kTemple));
     TempleWalk(w, 5100, LockAt(), kFar);
-    TempleWalk(w, 5600, LockAt(), kFar);
-    CHECK(w.Removes() == std::vector<std::uint64_t>{0x100});
+    CHECK(w.Broken(0x11));
     w.ForgetKept();
     CHECK_FALSE(w.Broken(0x11));
     CHECK(w.Removes().empty());
@@ -1005,20 +985,143 @@ TEST_CASE("doors: a host save load forgets the kept locks, which come back with 
     TempleWalk(w, 5800, {}, kFar);
     TempleWalk(w, 30000, LockAt(0x300), kFar);
     CHECK(w.Removes().empty());
+    CHECK_FALSE(w.Broken(0x11));
 }
 
-TEST_CASE("doors: a lock at our feet that we walk away from is deleted, no key back") {
-    WorldSync w;
-    w.SetDeleteLocks(true);
-    TempleWalk(w, 1000, LockAt());
-    TempleWalk(w, 5000, LockAt());
-    w.Receive(BreakOf(0x11, proto::world_break::kept, kTemple));
-    TempleWalk(w, 5100, LockAt());
-    TempleWalk(w, 6000, LockAt(), kFar);
-    TempleWalk(w, 6500, LockAt(), kFar);
-    CHECK(w.Removes() == std::vector<std::uint64_t>{0x100});
-    TempleWalk(w, 6600, {}, kFar);
-    CHECK(TempleWalk(w, 6700, {}, kFar).key_refunds.empty());
+// Row 73 phase 2 (reports/design-locked-door.md): a locked door's open Bool from another game makes the kept break
+// record of a lock already in our walk (DoorOpenedElsewhere), so our Link gets a key lent there with no WORLD_BREAK
+// in the session's memory (a new session, the join snapshot, a host save load).
+namespace {
+
+// The Well door 15964434394101837654's Bool and its first lock (tools/puppet_pack/lock_doors.py).
+std::uint64_t WellLock() {
+    const auto locks = CoopDungeon::LocksOfDoorFlag(0xdca8147au);
+    REQUIRE(locks.size() == 2);
+    return locks[0].lock;
+}
+
+std::vector<std::uint32_t> LendsAtLock(WorldSync& w, std::uint64_t from_ms, std::uint64_t to_ms,
+                                       const std::vector<Seen>& seen) {
+    std::vector<std::uint32_t> lent;
+    for (std::uint64_t t = from_ms; t < to_ms; t += 100) {
+        const auto out = TempleWalk(w, t, seen);
+        CHECK(w.Removes().empty());
+        lent.insert(lent.end(), out.key_lends.begin(), out.key_lends.end());
+    }
+    return lent;
+}
+
+} // namespace
+
+TEST_CASE("doors: a door Bool from another game (live, join or a host save load) lends a key at a loaded lock") {
+    const std::uint64_t lock = WellLock();
+    const std::vector<Seen> at{Thing(0x100, lock, std::nullopt, kLock)};
+    // The three kinds of FlagWatcher::Received take the one path (CoopObjects::LockDoorFlagReceived queues every kind).
+    for (const char* kind : {"live", "join", "reset"}) {
+        CAPTURE(kind);
+        WorldSync w;
+        TempleWalk(w, 1000, at);
+        TempleWalk(w, 5000, at);
+        if (std::string_view(kind) == "reset") {
+            // A host save load: the session's kept break goes (ForgetKept), then the save's Bool re-makes it.
+            w.Receive(BreakOf(lock, proto::world_break::kept, kTemple));
+            TempleWalk(w, 5050, at, kFar);
+            REQUIRE(w.Broken(lock));
+            w.ForgetKept();
+            REQUIRE_FALSE(w.Broken(lock));
+        }
+        CHECK_FALSE(w.Broken(lock));
+        w.DoorOpenedElsewhere(lock, 1, 5100 * kMs);
+        CHECK(w.Broken(lock));
+        const auto first = TempleWalk(w, 5100, at);
+        bool told = false;
+        for (const auto& n : first.notes) {
+            told = told || n.find("open Bool came from another game (player 1)") != std::string::npos;
+        }
+        CHECK(told);
+        const auto lent = LendsAtLock(w, 5200, 9000, at);
+        CHECK(lent == std::vector<std::uint32_t>{0x877bdceeu});  // once, after a second at the lock
+    }
+}
+
+TEST_CASE("doors: a door Bool for a lock with a record already, not loaded, or opened by us makes nothing") {
+    const std::uint64_t lock = WellLock();
+    const std::vector<Seen> at{Thing(0x100, lock, std::nullopt, kLock)};
+    SUBCASE("their WORLD_BREAK came first: one record, one lend") {
+        WorldSync w;
+        TempleWalk(w, 1000, at);
+        TempleWalk(w, 5000, at);
+        w.Receive(BreakOf(lock, proto::world_break::kept, kTemple));
+        TempleWalk(w, 5050, at);
+        w.DoorOpenedElsewhere(lock, 1, 5100 * kMs);
+        const auto out = TempleWalk(w, 5100, at);
+        for (const auto& n : out.notes) {
+            CHECK(n.find("open Bool") == std::string::npos);
+        }
+        CHECK(LendsAtLock(w, 5200, 9000, at).size() == 1);
+    }
+    SUBCASE("the lock is not in our walk: it reads the Bool at its room's load") {
+        WorldSync w;
+        TempleWalk(w, 1000, LockAt());  // another lock (0x11) is loaded
+        w.DoorOpenedElsewhere(lock, 1, 1100 * kMs);
+        CHECK_FALSE(w.Broken(lock));
+        CHECK_FALSE(w.Broken(0x11));
+    }
+    SUBCASE("our own open (a local break): nothing lent") {
+        WorldSync w;
+        TempleWalk(w, 1000, at);
+        TempleWalk(w, 5000, at);
+        TempleWalk(w, 5100, {});
+        TempleWalk(w, 5200, {});
+        TempleWalk(w, 6000, {});
+        REQUIRE(w.Broken(lock));  // our kept break went out
+        w.DoorOpenedElsewhere(lock, 1, 6100 * kMs);
+        std::vector<std::uint32_t> lent;
+        for (std::uint64_t t = 6100; t < 9000; t += 100) {
+            const auto out = TempleWalk(w, t, {});
+            lent.insert(lent.end(), out.key_lends.begin(), out.key_lends.end());
+        }
+        CHECK(lent.empty());
+    }
+    SUBCASE("the Bool is our own player's (from == self): nothing") {
+        WorldSync w;
+        TempleWalk(w, 1000, at);
+        TempleWalk(w, 5000, at);
+        w.DoorOpenedElsewhere(lock, 2, 5100 * kMs);  // TempleWalk's self is 2
+        CHECK_FALSE(w.Broken(lock));
+        CHECK(LendsAtLock(w, 5100, 8000, at).empty());
+    }
+}
+
+TEST_CASE("doors: a boss lock opened elsewhere is never lent a small key") {
+    // Obj_DoorChainLock_A_02 2416674380212775721, the Dream World boss door 0xddd94d9d (lock_doors.py): it opens on the
+    // boss key and spends no small key, so a lent one was only taken back again.
+    constexpr std::uint64_t kBossLock = 2416674380212775721ull;
+    const CoopDungeon::LockDoor* door = CoopDungeon::LockDoorOf(kBossLock);
+    REQUIRE(door != nullptr);
+    REQUIRE(door->boss);
+    const std::vector<Seen> at{Thing(0x100, kBossLock, std::nullopt, "Obj_DoorChainLock_A_02")};
+    for (const bool by_bool : {false, true}) {
+        CAPTURE(by_bool);
+        WorldSync w;
+        TempleWalk(w, 1000, at);
+        TempleWalk(w, 5000, at);
+        if (by_bool) {
+            w.DoorOpenedElsewhere(kBossLock, 1, 5100 * kMs);
+        } else {
+            w.Receive(BreakOf(kBossLock, proto::world_break::kept, kTemple));
+        }
+        std::vector<std::uint32_t> lent, back;
+        for (std::uint64_t t = 5100; t < 12000; t += 100) {
+            const auto out = TempleWalk(w, t, at);
+            CHECK(w.Removes().empty());
+            lent.insert(lent.end(), out.key_lends.begin(), out.key_lends.end());
+            back.insert(back.end(), out.lend_returns.begin(), out.lend_returns.end());
+        }
+        CHECK(w.Broken(kBossLock));
+        CHECK(lent.empty());  // the small key count does not flicker
+        CHECK(back.empty());
+    }
 }
 
 TEST_CASE("doors: both opened the lock at once: the higher player number gives its key back") {
@@ -3621,4 +3724,82 @@ TEST_CASE("world: a made token's key write the game refuses is tried again (revi
         CHECK(line.find("1 of its 2 keys written (1 were set)") != std::string::npos);
         CHECK(game.writes == 1);
     }
+}
+
+// ------------------------------------------------- randomizer gold twins (row 484)
+
+namespace {
+
+// OOTRR v0.9.0 pot_slice/twin.rs KINDS (13 kinds) + SUFFIX "_Gold".
+constexpr std::array<const char*, 13> kTwins{
+    "Obj_Pot_A_01_Gold",       "Obj_Pot_A_02_Gold",       "Obj_Pot_A_03_Gold",
+    "Obj_Pot_A_04_Gold",       "Obj_Pot_A_05_Gold",       "Obj_Pot_A_06_Gold",
+    "Obj_Pot_A_07_Gold",       "Obj_Pot_A_08_Gold",       "Obj_BrokenBox_A_01_Gold",
+    "Obj_BrokenBox_A_03_Gold", "Obj_Kokiri_Beehive_A_01_Gold", "Obj_LiftRock_A_01_Gold",
+    "Obj_Plant_Grass_A_01_Gold",
+};
+
+} // namespace
+
+TEST_CASE("rando twins: a gold twin is each game's own, never a shared world object") {
+    for (const char* name : kTwins) {
+        CAPTURE(name);
+        CHECK(CoopWorld::IsGoldTwin(name));
+        CHECK_FALSE(CoopWorld::IsBreakable(name));
+        CHECK_FALSE(CoopWorld::IsWorldObject(name));
+        CHECK_FALSE(CoopObjects::IsShared(name));
+        CHECK_FALSE(CoopWorld::IsMovable(name));
+        CHECK_FALSE(CoopWorld::IsFaller(name));
+        CHECK_FALSE(CoopWorld::IsRoller(name));
+        CHECK_FALSE(CoopWorld::IsGrassActor(name));
+        CHECK_FALSE(CoopWorld::IsShifter(name));
+        CHECK_FALSE(CoopWorld::IsLyingKey(name));
+    }
+    for (const char* name : {"Obj_Pot_A_01", "Obj_Plant_Grass_A_01", "Obj_Kokiri_Beehive_A_01", "Obj_Token_Gold",
+                             "Enemy_Skulltula_Gold", "Obj_Rupee_Gold", "_Gold", "Obj_Pot_A_01_Gold_Respawn"}) {
+        CAPTURE(name);
+        CHECK_FALSE(CoopWorld::IsGoldTwin(name));
+    }
+    // The base breakables stay shared as before.
+    CHECK(CoopWorld::IsBreakable("Obj_Pot_A_01"));
+    CHECK(CoopWorld::IsGrassActor("Obj_Plant_Grass_A_01"));
+    CHECK(CoopObjects::IsShared("Obj_LiftRock_A_01"));
+}
+
+TEST_CASE("rando twins: a replayed break never deletes a gold twin, a plain pot beside it still goes") {
+    WorldSync w;
+    // The server replays the scene's breaks on entry, before this game has seen the respawned twin.
+    w.Receive(BreakOf(0x484));
+    w.Receive(BreakOf(0x485));
+    const std::vector<Seen> seen{Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold"),
+                                 Thing(0x210, 0x485, 1, "Obj_Pot_A_01")};
+    bool said = false;
+    for (std::uint64_t t = 1000; t < 9000; t += 100) {
+        const auto out = Walk(w, t * kMs, seen);
+        for (const std::string& note : out.notes) {
+            CHECK(note.find("0000000000000484") == std::string::npos);  // no line at all of the twin
+            if (note.find("gold twins here") != std::string::npos) {
+                CHECK_FALSE(said);  // once a scene
+                said = true;
+            }
+        }
+        const auto removes = w.Removes();
+        CHECK(std::find(removes.begin(), removes.end(), std::uint64_t{0x200}) == removes.end());
+    }
+    CHECK(said);
+    CHECK(w.Count() == 1);  // only the plain pot is tracked
+    const auto removes = w.Removes();
+    CHECK(std::find(removes.begin(), removes.end(), std::uint64_t{0x210}) != removes.end());  // no regression
+}
+
+TEST_CASE("rando twins: our gold twin broken here sends nothing") {
+    WorldSync w;
+    Walk(w, 1000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    Walk(w, 2000 * kMs, {Thing(0x200, 0x484, 1, "Obj_Pot_A_01_Gold")});
+    for (std::uint64_t t = 2100; t < 9000; t += 100) {
+        const auto out = Walk(w, t * kMs, t < 2500 ? std::vector<Seen>{Thing(0x200, 0x484, 0, "Obj_Pot_A_01_Gold")}
+                                                   : std::vector<Seen>{});
+        CHECK(out.send.empty());
+    }
+    CHECK_FALSE(w.Broken(0x484));
 }

@@ -397,6 +397,8 @@ public:
     struct Wanted {
         bool lying = false;          // downed (or spectating): crawl, shielded, unseen
         bool event = false;          // our Link in an event: the event drives it
+        bool shielded = false;       // design-pause-run-v2 rule 1: held by an event while the world runs (+ tail):
+                                     // the same shield key as lying (one writer), nothing else of the body
         bool adult = false;          // our Link is Player_Adult (the same Crawl, laid down by kLyingPose)
         bool spectating = false;     // bled out, the camera watches a player still up (lying stays on): no Crawl view
         std::uint64_t actor = 0;     // our Link (the AS pose; 0: none)
@@ -655,7 +657,7 @@ public:
     static constexpr int kSpotRounds = 3;
     // The request's result when the slot already took one this frame.
     static constexpr std::uint64_t kSlotBusy = CoopBossNative::addr::kActionSlotBusy;
-    // Row 329 ("revived, stuck in place": a revived Link who cannot move until a reload) + hot-ideas-study item 3
+    // Row 329 ("revived, stuck in place": a revived Link who cannot move until a reload) + ideas-study item 3
     // (a revive is watched through to the end, and what the down left behind is cleared). Our Crawl (verb 234) holds
     // our Link's main action slot for the whole down (the adult has no crawl clips: it only holds the slot; a laid
     // down child's crawl node ended or never started). Getting up was left to ONE ask (Wait, or the adult's

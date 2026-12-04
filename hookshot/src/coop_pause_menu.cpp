@@ -459,19 +459,21 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                     "Applies at your next Host."
                                   : "Off: a floor switch is held only by your own Link or a block. Applies at your "
                                     "next Host.")});
-    // World runs in menus (row 299, coop_pause_world_mode.h), the same way: on by default (owner 2026-11-29); race mode does not
-    // change it (each world goes on alone either way).
+    // World never pauses (row 299 + design-pause-run-v2, coop_pause_world_mode.h; was "World runs in menus", renamed by owner
+    // question 4 of that design), the same way: on by default (owner 2026-11-29); race mode does not change it (each world
+    // goes on alone either way).
     const std::string pause_world_now =
         !live ? std::string() : std::string(session_.pause_world ? "This game: On." : "This game: Off.");
-    out.push_back({Toggle("World runs in menus", options_.pause_world), Act::kPauseWorld,
+    out.push_back({Toggle("World never pauses", options_.pause_world), Act::kPauseWorld,
                    guest ? std::string(kYourNextHost) + " " + pause_world_now
                    : live && options_.pause_world != session_.pause_world
                        ? "Applies at your next Host: stop hosting, then start again. " + pause_world_now
                        : std::string(options_.pause_world
-                                         ? "On: in a game you host, the world keeps going while a player is in the "
-                                           "pause menu (enemies can still hit them). Applies at your next Host."
-                                         : "Off: the pause menu stops your world, as in the original game. Applies "
-                                           "at your next Host.")});
+                                         ? "On: in a game you host, the world keeps going in menus, talks and "
+                                           "cutscenes (enemies can hit you in menus, not while you read). Applies at "
+                                           "your next Host."
+                                         : "Off: menus, talks and cutscenes stop your world, as in the original game. "
+                                           "Applies at your next Host.")});
     Row pvp = Toggle("PvP", live ? session_.pvp : options_.pvp);
     pvp.fixed = guest;
     out.push_back({pvp, Act::kPvp,
@@ -976,15 +978,23 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         out.push_back({Action("Start the games", "Starting...", true), Act::kLocalStart,
                        "The other games are starting. Each opens in its own window and joins this one."});
     } else if (missing) {
+        // (row 446: a game started alone keeps the picture shape it started with, bars in its half; Start restarts it
+        // with its part's shape, after a second press: its progress since the last save is not kept)
+        const bool restart = !local && local_.restart;
         out.push_back({Action(local ? "Start missing games" : "Start the games",
-                              local ? std::to_string(running) + " of " + std::to_string(local_count_) : std::string()),
+                              local ? std::to_string(running) + " of " + std::to_string(local_count_)
+                                    : restart && confirm_leave_ ? std::string("Press again") : std::string()),
                        Act::kLocalStart,
                        (local_.problem.empty() ? std::string() : local_.problem + " ") +
                        (local ? "Starts the games of this PC that are not running (one closed, or did not start), "
                                "into this session. Their players keep their saves, controller, colour and name."
-                             : "This game hosts a private game for this PC only, and the other games start beside it: "
-                               "each its own window, controller, colour and name. Each player then loads a save or "
-                               "presses Continue. About 10 GB of RAM a game.")});
+                        : restart
+                            ? "Save first: this game restarts to fill its part of the screen, then the other games "
+                              "start beside it (each its own window, controller, colour and name). Every player then "
+                              "loads a save or presses Continue. Press twice. About 10 GB of RAM a game."
+                            : "This game hosts a private game for this PC only, and the other games start beside it: "
+                              "each its own window, controller, colour and name. Each player then loads a save or "
+                              "presses Continue. About 10 GB of RAM a game.")});
     }
     if (local) {
         out.push_back({Note("Players in: " + std::to_string(std::max(local_.joined, 1)) + " of " +
@@ -1684,7 +1694,7 @@ bool Menu::Press(Input input) {
     }
     const auto lines = Lines();
     const Line* line = selected_ < lines.size() && Selectable(lines[selected_]) ? &lines[selected_] : nullptr;
-    if (!(input == Input::kDecide && line != nullptr && line->act == Act::kLeave)) {
+    if (!(input == Input::kDecide && line != nullptr && (line->act == Act::kLeave || line->act == Act::kLocalStart))) {
         confirm_leave_ = false;
     }
     if (typing_) {
@@ -1869,7 +1879,13 @@ void Menu::Decide(Act act) {
         Go(Page::kLocal);
         break;
     case Act::kLocalStart:
-        if (!local_.starting) request_ = Request{Request::Kind::kLocalStart, std::to_string(local_count_)};
+        if (local_.starting) break;
+        if (local_.restart && local_.asked == 0 && !confirm_leave_) {   // (row 446: this game restarts: a second press)
+            confirm_leave_ = true;
+            break;
+        }
+        confirm_leave_ = false;
+        request_ = Request{Request::Kind::kLocalStart, std::to_string(local_count_)};
         break;
     case Act::kOpenSettings:
         Go(Page::kSettings);

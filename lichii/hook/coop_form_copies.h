@@ -20,6 +20,8 @@
 // - Forms off (LICHII_COOP_ENEMY_FORMS=0) or no session: nothing sent, nothing made.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -38,14 +40,63 @@ namespace proto = coop::protocol;
 inline constexpr std::string_view kEnemyPrefix = "Enemy_";
 inline constexpr std::string_view kFormPrefix = "CoopForm_";
 inline constexpr std::string_view kCopyPrefix = "CoopFormCopy_";
+// design-form-attack A3m (Part C mechanism 2): the copy a VICTIM's game shows of a formed player while PvP is on for
+// them: the pack's CoopFormFoe_<X> (enemy_forms.make_foe_variant, phase A3p): the form's files with the enemy's own
+// attack authoring kept (EnemyAttack sensors, their collection narrowed to the game's Player-only HitToPlayer, the
+// enemy's SensorHitRef and affiliation) and its target sensors NoHit. Repeating the sender's moves, its swing is the
+// enemy's own swing on our real Link: hearts, guard, flinch, grab, all the game's. No amount of ours, no strike.
+inline constexpr std::string_view kFoePrefix = "CoopFormFoe_";
 
 // The copy actor of an enemy kind (Enemy_Stalchild -> CoopFormCopy_Stalchild), as the pack names it
 // (enemy_forms.copy_name of CoopForm_<X>); none for a name that is not Enemy_<X>.
 std::optional<std::string> CopyActorFor(std::string_view kind);
+// design-form-attack A3m step 1: the copy to show of `kind` now. `pvp_on`: PvP is on for that player as for their
+// _Pvp body (CoopPvpNativeGame::Wants: the session's PvP, our glue + pack, their PVP_NATIVE, up). The Foe
+// (CoopFormFoe_<X>) when PvP is on and `pack` has it; else the plain copy when `pack` has it; else none (their Link
+// copy stays). A kind with no Foe in the pack (Enemy_LikeLike: enemy_forms FOE_REFUSED) shows its plain copy.
+std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack);
+bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
-// lists each form's copy beside it): only the copies of kinds the hook knows (CoopEnemyForms::kForms), so a kind
-// reaches the others only once it is listed there and its pack has passed the pack's checks.
+// lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows
+// (CoopEnemyForms::kForms), so a kind reaches the others only once it is listed there and its pack has passed the
+// pack's checks.
 std::set<std::string> PackCopiesIn(std::string_view manifest);
+
+// design-form-attack A3m step 1b (review-0140-e change 1, fact C15): which body lists a copy's clear walks. A plain
+// copy: both (entities and sensors: it gives and takes no hit and pushes nobody). A Foe: the ENTITY list only; its
+// sensors stay as the pack made them (attack sensors live, target sensors NoHit by A3p (c)).
+inline bool ClearsSensors(bool is_foe) {
+    return !is_foe;
+}
+
+// design-form-attack A3m step 1c (review-0140-e change 3, facts C17 + C18): a Foe copy our Link RIDES (the game's own
+// grab: the Player rides the enemy, C2) is never deleted or remade under him: deleting under a Rider that is not idle
+// crashed the game (C18). Whatever asks for its delete (PvP off, kind change, back to Link, the player left or
+// changed scene, a remake), the delete is HELD while our Rider rides this copy, and after that while the Rider rides
+// nothing but is not idle yet (the release landing); the copy is asked Wait ONCE (its grab module ends by its own exit:
+// the game's own release, NC3) and takes no other ask. Then the held delete runs once. Still held after
+// kHoldLongFrames (the game's longest hold is the kind's MaxRestraintFrame, ReDead 360): said once, the copy stays
+// (no forced delete, no ride call of ours).
+struct RiderView {
+    bool rides_this = false;  // [rider+0x190] != -1 and the ridden actor ([[rider+0x188]+0x40]) is this copy
+    bool rides_any = false;   // [rider+0x190] != -1
+    bool idle = false;        // [rider+0x38] == 0
+};
+struct Hold {
+    bool held = false;
+    bool wait_asked = false;
+    std::uint32_t frames = 0;
+};
+enum class HoldStep : std::uint8_t {
+    none,      // no delete wanted (or not a Foe): nothing to do
+    run,       // the delete / remake runs now (never held, or released: Hold::frames says how long it was held)
+    hold,      // held this frame
+    hold_wait, // held, and the copy is asked Wait now (once a hold)
+    hold_long, // held for kHoldLongFrames now: said once (the copy stays)
+};
+inline constexpr std::uint32_t kHoldLongFrames = 420;
+// One frame of a copy's delete. `delete_wanted`: something asks for this copy's delete / remake now.
+HoldStep HoldDelete(Hold& h, bool delete_wanted, const RiderView& rider);
 
 // The copy's own AI asks the game keeps running (falling, landing, its hit reactions, death), as for our own form
 // (coop_enemy_forms_game.cpp WorldVerb: Land 32, Fall 33, InterruptSmallHit, InterruptDie). Every other own ask of a
@@ -68,10 +119,87 @@ struct Body {
 // The bodies to set to mask 0 now: each with a layer on and settled, each once; an unsettled one waits a frame.
 std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now);
 
+// design-form-move P1: the copy takes its player's WHOLE transform (place AND facing), every frame, on every screen.
+// The sampled rotation (coop_puppet.h Remote::rotation, a quaternion) becomes rows by CoopPuppet::QuatToMatrix, the
+// conversion the puppets already use for Pose (coop_puppet.cpp Director plan: t.rotation = QuatToMatrix(*r.rotation)).
+// The actor's transform as the game's setter main+kSetMatrix(actor, 0) applies it: place +0x31c (3 f32), rotation
+// rows +0x328 (9 f32, rows of 3) (coop_form_anchor.cpp: one +0x31c..+0x34b transform). The engine's pending transform
+// +0x358 / +0x364 (coop_puppet.h kActorPositionRequest / kActorRotationRequest).
+using Rows = std::array<float, 9>;
+using Place = std::array<float, 3>;
+inline constexpr std::uint64_t kSnapPosition = 0x31c;
+inline constexpr std::uint64_t kSnapRotation = 0x328;
+inline constexpr std::uint64_t kSnapPositionPending = 0x358;
+inline constexpr std::uint64_t kSnapRotationPending = 0x364;
+inline constexpr float kSnapPlaceM = 0.01f;  // put on its player's place when farther than this
+inline constexpr float kSnapRowEps = 0.001f;  // and when any row value differs by more than this
+// Rows usable: present and all nine finite (rows not finite: place only).
+bool RowsUsable(const std::optional<Rows>& rows);
+// What to write this frame: the place when over kSnapPlaceM off; the rows too (when usable) when the place is
+// written or any row differs from the copy's own by over kSnapRowEps (its own unread: differs). Nothing: no set.
+struct SnapPlan {
+    bool place = false;  // write +0x31c
+    bool rows = false;   // write +0x328 (+ the pending transform, N3)
+};
+std::optional<SnapPlan> SnapNow(const Place& at, const std::optional<Rows>& rows_at, const Place& target,
+                                const std::optional<Rows>& rows_want);
+// The writes of `plan` through `write` (the game guest; a fake in the tests): the place, then the rows, then (N3)
+// the pending transform. true = written: the caller makes the ONE kSetMatrix call. false = the place write failed.
+using WriteFn = std::function<bool(std::uint64_t at, const void* data, std::size_t size)>;
+bool WriteSnap(const WriteFn& write, std::uint64_t actor, const SnapPlan& plan, const Place& target,
+               const std::optional<Rows>& rows_want);
+// design-form-move N3 (unproven extra, REMOVED in this one function when the next play's "follow: off ... gap" max is
+// still over 0.3 m or no smaller): the same place and rows to the engine's pending transform.
+void WritePendingTransform(const WriteFn& write, std::uint64_t actor, const Place& target, const Rows& rows);
+// For the log: the facing yaw in degrees of rows (their forward, column z, on the ground plane).
+float YawDegrees(const Rows& rows);
+
+// design-form-move round 5 P2 (2): the lead of a repeated walk, the same 4 m as the form's own ask (P1 kLeadM: over
+// every kind's DistanceSuccess 0..2 m, fact 19, so the move never arrives while the verb is held).
+inline constexpr float kRepeatLeadM = 4.0f;
+// A kind's locomotion verbs (CoopEnemyForms::Kind walk / run) and whether its move is a hop (Tektites, fact 19).
+struct Loco {
+    std::int32_t walk = 0;
+    std::int32_t run = 0;
+    bool hop = false;
+};
+// design-form-move round 5 P2 (2), gate G6 / M2b: the copy's own step between two sets is a DESIGN QUESTION when its max
+// is over 1.5 x the kind's native speed x the frame time (1/30 s; the gate's example: a Wolfos run is 0.33 m a frame).
+// Until P1's per-kind native table is on this base the fastest kind's speed is used for every kind (review-0140-d-2
+// P2-1): the Wolfos run, 10.0 m/s (design-form-move appendix / design-form-kinds-a section 2) -> 0.5 m.
+inline constexpr float kGapFrameS = 1.0f / 30.0f;
+inline constexpr float kGapNativeMaxMps = 10.0f;
+float GapBoundM(float native_mps = kGapNativeMaxMps);
+// The received verb is a walk the copy leads each frame (RepeatNow's `lead`): the kind's walk or run, and not a hop
+// kind; never a variation of it (review-0140-j: the ReDead / Gibdo scream Walk:Paralysis is an ability).
+// design-forms-487 R1 (6): EVERY received verb is now repeated each frame (Wait and abilities too, as the forming
+// player's own carry-on asks them); this only says whether the repeat's place is the walk's lead.
+bool RepeatsEachFrame(std::int32_t verb, const Loco& kind, std::string_view variant = {});
+// `m` metres ahead of `at` along the facing of `rows` (its forward's flat yaw atan2(rows[2], rows[8]), as the form's
+// caller reads Link's facing); rows unusable or with no flat forward: `at`.
+Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m);
+
 // KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
 // `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
                                        const std::function<std::optional<std::uint32_t>(std::string_view)>& counter_of);
+
+// design-form-damage D3 step 3: a formed player's Foe copy hit our Link (`on_form` false) or our own form in our game:
+// the game's own hit, counted by our game from its copy of that enemy's AttackParam (no number of ours). The amount is
+// what the Life step took, `life_after` our Link's (or our form's) life after it, `strength` the record's strength word
+// (the reaction bytes, for the owner check against design-form-damage-appendix "Numbers").
+struct FoeHit {
+    std::uint8_t player = 0;  // the formed player whose Foe it is
+    std::int32_t amount = 0;
+    std::optional<std::int32_t> life_after;
+    std::uint32_t strength = 0;
+    bool on_form = false;
+};
+// The PVP_HURT it sends (attacker = that player; died at life 0: a form's last life downs our Link, D1): none for a
+// hit that took nothing or names no player.
+std::optional<proto::PvpHurt> HurtOf(const FoeHit& h);
+// "form foe: P2's Enemy_IronKnuckle hit our Link: 12 quarters, strength 0x..., life 4" (`kind` empty: not known).
+std::string FoeHitLine(const FoeHit& h, std::string_view kind);
 
 // The form's game: what to send.
 class Sender {
@@ -87,8 +215,10 @@ public:
         std::optional<proto::PlayerForm> form;
         std::optional<proto::FormMoves> moves;
     };
-    // A move our form's game took (the request action verb's answer kActionTaken) in `epoch`.
-    void Taken(std::uint32_t epoch, const proto::BossAction& action);
+    // A move our form's game took (the request action verb's answer kActionTaken) in `epoch`, with its variation
+    // (design-form-actions-all P2: the request's plug name; empty: the plain command).
+    void Taken(std::uint32_t epoch, const proto::BossAction& action, std::string_view variant = {});
+    std::uint32_t Seq() const { return moves_.seq; }  // the newest taken move's seq (0 none this epoch)
     // Once a frame in a session. `resend`: a player joined (they hear our form now).
     Out Tick(const Ours& ours, bool resend, std::uint64_t now_ms);
     void Reset();
@@ -115,17 +245,33 @@ public:
     struct Want {
         std::uint8_t player = 0;
         std::uint32_t epoch = 0;
-        std::string actor;  // CoopFormCopy_<X>
+        std::string actor;  // CoopFormCopy_<X>, or CoopFormFoe_<X> (A3m: PvP on for that player)
+        bool foe = false;   // actor is the Foe
         bool operator==(const Want&) const = default;
     };
     // Once a frame: the copies to have now. `scene` our scene (none: no copy), `pack` the installed pack's form and
-    // copy actors (coop_puppet.json "forms"). `gave_up` gets the players given up this call (for a log line).
+    // copy actors (coop_puppet.json "forms"), `pvp` the players PvP is on for (A3m: their copy is the Foe when the
+    // pack has it). A PvP switch changes the wanted actor: that copy is remade as a kind change is (its own make
+    // time). `gave_up` gets the players given up this call (for a log line).
     std::vector<Want> Plan(const std::optional<std::string>& scene, const std::set<std::string>& pack,
-                           std::uint64_t now_ms, std::vector<Want>* gave_up = nullptr);
+                           std::uint64_t now_ms, std::vector<Want>* gave_up = nullptr,
+                           const std::set<std::uint8_t>& pvp = {});
     // The game's side: whether `player`'s copy of `epoch` is on our actor list now.
     void Live(std::uint8_t player, std::uint32_t epoch, bool live);
+    // A3m step 1c: `player`'s new copy waits for their held Foe copy's delete (HoldDelete): its make time starts
+    // again each frame of the hold, so a hold is never taken for a copy the game failed to make.
+    void Delay(std::uint8_t player, std::uint64_t now_ms);
+    // design-form-grab phase 1 step 2: while `player`'s Foe copy holds our Link (the game's own grab: our Rider rides
+    // it, CoopFormGrab::Held), their incoming moves are kept (the newest only, as always) and not asked, and the copy
+    // is not placed (the game side reads Held(player)). After the hold its first ask is the newest move only (restart):
+    // nothing it missed while holding is replayed.
+    void HoldBack(std::uint8_t player, bool on);
+    bool Held(std::uint8_t player) const;
     // The players whose Link copy is hidden now: their form's copy is wanted and live.
     std::set<std::uint8_t> HideLinkOf() const;
+    // design-forms-native-463 P1 (c, review A1): the enemy kind (PLAYER_FORM's `kind`, "Enemy_Wolfos") `player` is in
+    // now by their latest PLAYER_FORM; nothing when they are their Link (off, or never heard).
+    std::optional<std::string> FormKindOf(std::uint8_t player) const;
 
     struct Next {
         std::vector<proto::FormMove> moves;  // to ask in this order
@@ -133,6 +279,32 @@ public:
     };
     // The moves `player`'s copy of `epoch` asks after `done` (the seq of its newest asked move, 0 none).
     Next After(std::uint8_t player, std::uint32_t epoch, std::uint32_t done) const;
+    // design-forms-control-452 P4: of After's moves (in order), the one the copy asks now. Nothing older than (or as
+    // old as) the newest move it asked (`done`), and a Walk / Run / Wait is skipped when a newer move that is not one
+    // follows: a late walk never cuts a newer attack, and the copy plays each move the form's game played whole (that
+    // game asks nothing while its move plays, then its Wait or walk comes as the next seq).
+    static std::optional<proto::FormMove> ToAsk(const std::vector<proto::FormMove>& moves, std::uint32_t done);
+    // design-forms-native-463 P1 (a): what a copy asks now. A copy has no AI (it is the form's pack, no brain), so it
+    // asks with no AI node, as the game's own node-less ask and our own form do (kCopyNode = CoopEnemyFormsGame::
+    // kNoNode, main+0xc3290 -> main+0xc08f0): no node learnt, no brain verb set first. Live and a move to ask
+    // (ToAsk): asked on that frame; `changed` is the move's own.
+    static constexpr std::uint64_t kCopyNode = 0;
+    struct Ask {
+        proto::FormMove move;
+        std::uint64_t node = kCopyNode;
+        bool changed = false;
+    };
+    static std::optional<Ask> AskNow(bool live, const std::vector<proto::FormMove>& moves, std::uint32_t done);
+    // design-form-move round 5 P2 (2): the copy repeats the verb as the game's own AI asks (fact 1-2). A received
+    // locomotion verb (the kind's walk or run; not a hop kind's, whose move is one whole hop, fact 19) is asked once by
+    // AskNow, then again EVERY frame until the next FORM_MOVES verb, with changed 0, no start-over flag and the place
+    // kRepeatLeadM ahead of the copy along its player's sampled facing (LeadPlace): only the place is updated, the
+    // copy's own module moves and animates it. design-forms-487 R1 (6): Wait and abilities are repeated too (`lead`
+    // false): the same verb, plug and places as received, no start-over, changed 0, until the next verb. Nothing while
+    // the copy's slot holds a world verb (WorldVerb), nor while it is not live.
+    static std::optional<Ask> RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
+                                        std::optional<std::int32_t> slot, const Place& at,
+                                        const std::optional<Rows>& rows, bool lead = true);
 
 private:
     struct Player {
@@ -140,9 +312,13 @@ private:
         std::uint64_t heard_ms = 0;
         std::optional<proto::FormMoves> moves;  // the newest of the newest epoch heard
         bool wanted = false;
-        std::uint64_t wanted_ms = 0;  // since when (this epoch, this scene)
+        std::string wanted_actor;     // the actor wanted (a PvP switch changes it: made again)
+        std::uint64_t wanted_ms = 0;  // since when (this epoch, this scene, this actor)
         std::uint32_t given_up = 0;   // the epoch given up (0 none)
         bool live = false;
+        bool held = false;            // HoldBack on: no ask, no place
+        std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
+        std::uint32_t held_epoch = 0;
     };
     std::map<std::uint8_t, Player> players_;
 };
