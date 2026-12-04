@@ -14,11 +14,18 @@ const std::vector<Counter> kCounters = {
 #include "coop_enemy_defeat_counters.inc"
 };
 
+const std::vector<Threshold> kThresholds = {
+#include "coop_form_thresholds.inc"
+};
+
 struct Shared {
     std::mutex mutex;
     Book book;
     Credits credits;
     std::uint64_t next_read_ms = 0;
+    // design-form-unlock-banner: the last baseline logged (kinds on, earned), so a long load logs it once.
+    std::optional<std::pair<std::size_t, std::size_t>> said_baseline;
+    bool all = false;  // the last Frame's LICHII_COOP_FORMS_ALL (the baseline line lists kinds on the way with it)
 };
 
 Shared& The() {
@@ -26,10 +33,18 @@ Shared& The() {
     return s;
 }
 
-std::string Join(const std::vector<std::string>& kinds) {
+std::string Count(const Progress& p) {
+    return std::to_string(p.kills) + "/" + std::to_string(p.needed);
+}
+
+// "Enemy_Wolfos 8/8, Enemy_Moblin 4/4" (each kind with its kills/needed once read).
+std::string Join(const std::vector<std::string>& kinds, const Book* book = nullptr) {
     std::string out;
     for (const auto& k : kinds) {
         out += (out.empty() ? "" : ", ") + k;
+        if (const auto p = book ? book->ProgressOf(k) : std::nullopt) {
+            out += " " + Count(*p);
+        }
     }
     return out.empty() ? "none" : out;
 }
@@ -38,6 +53,23 @@ std::string Join(const std::vector<std::string>& kinds) {
 
 const std::vector<Counter>& Counters() {
     return kCounters;
+}
+
+const std::vector<Threshold>& Thresholds() {
+    return kThresholds;
+}
+
+std::int32_t NeededFor(std::string_view kind) {
+    const auto c = CounterFor(kind);
+    if (!c) {
+        return kNeededDefault;
+    }
+    const auto it = std::lower_bound(kThresholds.begin(), kThresholds.end(), c->counter,
+                                     [](const Threshold& t, std::string_view n) { return t.counter < n; });
+    if (it == kThresholds.end() || it->counter != c->counter) {
+        return kNeededDefault;
+    }
+    return it->needed;
 }
 
 std::optional<Counter> CounterFor(std::string_view actor) {
@@ -63,12 +95,27 @@ bool Book::Read(const std::vector<std::string_view>& kinds, const ReadInt& read,
         if (now.count(k) != 0) {
             continue;
         }
-        bool on = all;  // (LICHII_COOP_FORMS_ALL: every kind, no counter read)
-        if (const auto c = all ? std::nullopt : CounterFor(kind)) {
+        bool on = all;  // (LICHII_COOP_FORMS_ALL: every kind, counter or not)
+        if (const auto c = CounterFor(kind)) {
             const auto n = read ? read(c->hash) : std::nullopt;
             if (n) {
-                on = *n > 0;
-            } else {
+                const bool earned = *n >= NeededFor(kind);  // (design-form-unlock-counts: the kind's number)
+                if (known_.count(k) != 0) {  // (the first read since Clear / Rebase is the baseline: nothing new)
+                    const auto last = last_.find(k);
+                    const bool rose = last != last_.end() && *n > last->second;
+                    const bool was = earned_.count(k) != 0 && earned_[k];
+                    const bool fresh = all ? rose && risen_.insert(k).second : earned && !was;
+                    if (fresh && std::find(new_.begin(), new_.end(), k) == new_.end()) {
+                        new_.push_back(k);
+                    }
+                } else {
+                    known_.insert(k);
+                    baseline_taken_ = true;
+                }
+                last_[k] = *n;
+                earned_[k] = earned;
+                on = all || earned;
+            } else if (!all) {
                 on = Unlocked(kind);  // (not read this time: as it was)
             }
         }
@@ -97,10 +144,47 @@ bool Book::Clear() {
     const bool changed = std::any_of(unlocked_.begin(), unlocked_.end(), [](const auto& e) { return e.second; });
     unlocked_.clear();
     order_.clear();
+    earned_.clear();
+    last_.clear();
+    known_.clear();
+    risen_.clear();
+    new_.clear();
+    baseline_taken_ = false;
     if (changed) {
         ++generation_;
     }
     return changed;
+}
+
+void Book::Rebase() {
+    known_.clear();
+}
+
+std::size_t Book::Earned() const {
+    return static_cast<std::size_t>(
+        std::count_if(earned_.begin(), earned_.end(), [](const auto& e) { return e.second; }));
+}
+
+std::optional<Progress> Book::ProgressOf(std::string_view kind) const {
+    const auto it = last_.find(kind);
+    if (it == last_.end()) {
+        return std::nullopt;
+    }
+    return Progress{it->second, NeededFor(kind)};
+}
+
+std::vector<std::pair<std::string, Progress>> Book::OnTheWay() const {
+    std::vector<std::pair<std::string, Progress>> out;
+    for (const auto& k : order_) {
+        if (const auto p = ProgressOf(k); p && p->kills < p->needed) {
+            out.emplace_back(k, *p);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> Book::TakeNew() {
+    return std::exchange(new_, {});
 }
 
 bool Book::Unlocked(std::string_view kind) const {
@@ -163,6 +247,7 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
         if (s.book.Clear()) {
             lines.push_back("no save in play: no kind unlocked");
         }
+        s.said_baseline.reset();
         if (s.credits.Waiting() != 0) {
             lines.push_back("no save in play: " + std::to_string(s.credits.Waiting()) +
                             " waiting kill credit(s) dropped (they were for the save that left)");
@@ -186,11 +271,12 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
         return lines;
     }
     s.next_read_ms = now_ms + kReadMs;
+    s.all = all_unlocked;
     const auto before = s.book.Kinds();
     if (s.book.Read(kinds, read, all_unlocked)) {
         lines.push_back(std::string(all_unlocked ? "unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): "
-                                                 : "unlocked kinds (killed on this save): ") + Join(s.book.Kinds()) + " (were " + Join(before) +
-                        ")");
+                                                 : "unlocked kinds (kills/needed on this save): ") +
+                        Join(s.book.Kinds(), &s.book) + " (were " + Join(before) + ")");
     }
     return lines;
 }
@@ -213,10 +299,51 @@ std::uint64_t Generation() {
     return s.book.Generation();
 }
 
+std::optional<Progress> ProgressOf(std::string_view kind) {
+    auto& s = The();
+    std::lock_guard lock(s.mutex);
+    return s.book.ProgressOf(kind);
+}
+
 bool Credit(std::uint32_t counter_hash) {
     auto& s = The();
     std::lock_guard lock(s.mutex);
     return s.credits.Add(counter_hash);
+}
+
+void Loading() {
+    auto& s = The();
+    std::lock_guard lock(s.mutex);
+    s.book.Rebase();
+}
+
+std::vector<std::string> TakeNewlyEarned() {
+    auto& s = The();
+    std::lock_guard lock(s.mutex);
+    return s.book.TakeNew();
+}
+
+std::optional<std::string> TakeBaselineLine() {
+    auto& s = The();
+    std::lock_guard lock(s.mutex);
+    if (!s.book.TakeBaseline()) {
+        return std::nullopt;
+    }
+    const std::pair<std::size_t, std::size_t> counts{s.book.Kinds().size(), s.book.Earned()};
+    if (s.said_baseline == counts) {
+        return std::nullopt;  // (a long load: the same baseline every read, said once)
+    }
+    s.said_baseline = counts;
+    std::string line = "form unlock notice: baseline (" + std::to_string(counts.first) + " kinds on, " +
+                       std::to_string(counts.second) + " earned)";
+    if (s.all) {  // (the playtest kit: every kind is on, so say where each one not yet earned stands)
+        std::string way;
+        for (const auto& [k, p] : s.book.OnTheWay()) {
+            way += (way.empty() ? "" : ", ") + k + " " + Count(p);
+        }
+        line += "; would unlock at: " + (way.empty() ? std::string("none") : way);
+    }
+    return line;
 }
 
 }  // namespace CoopEnemyFormsUnlock

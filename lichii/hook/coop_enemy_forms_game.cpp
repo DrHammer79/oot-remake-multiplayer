@@ -35,8 +35,13 @@
 #include "coop_form_camera.h"
 #include "coop_form_copies_game.h"
 #include "coop_life_gauge.h"
+#include "coop_lift_player.h"
+#include "coop_lift_player_game.h"
+#include "coop_lift_prompt.h"
+#include "coop_link_sound.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
+#include "coop_pvp_stun_game.h"  // design-pvp-nut-stun phase 2: a stunned form gets no input
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -124,14 +129,14 @@ void Say(const std::string& text) {
 // What the threads share.
 struct Shared {
     // The pad (input thread).
-    std::atomic<bool> toggle{false};    // DownButton's toggle, taken by the frame
+    std::atomic<bool> toggle{false};    // StickButton's toggle, taken by the frame
     std::atomic<bool> on{false};        // the frame's Session is on: the pad is kept from Link
-    std::atomic<bool> armed{false};     // the frame's DownArmed: D-pad Down is watched (else the game's as it comes)
+    std::atomic<bool> armed{false};     // the frame's StickArmed: the stick press is watched (else the game's as it comes)
     std::mutex pad_mutex;
-    ef::DownButton down;                // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
+    ef::StickButton stick;              // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
-    // The strip's own arming (review-a105-4 d): the frame's DownArmed without its "a form is on" pass through menus
+    // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
     // and events, so a hold in the pause menu or an event never opens the strip, in a form too.
     std::atomic<bool> strip_armed{false};
     ui::Strip strip;                    // (pad_mutex)
@@ -142,13 +147,14 @@ struct Shared {
     bool strip_open = false;            // (pad_mutex) for StripLine
     std::size_t strip_cursor = 0;       // (pad_mutex)
     ui::FormNames names;                // (pad_mutex) the game's names of the forms, read with the pack
+    std::optional<std::set<std::string>> pack_forms;  // (pad_mutex) the pack's form actors, for KindName
     bool attack = false, sink = false, second = false;  // (pad_mutex) presses not yet taken by the caller
     bool attack_held = false, sink_held = false, second_held = false;  // (pad_mutex)
     // design-form-move P1 (2): the player's left stick this pad read: its length (0..1) and its x / y (-1..1, for the
     // walk's direction), taken before Link is given stick 0; 0 while the strip has the stick. Read by the caller's
     // Move as the presses are.
-    float stick = 0;                    // (pad_mutex)
-    float stick_x = 0, stick_y = 0;     // (pad_mutex)
+    float move_stick = 0;               // (pad_mutex)
+    float move_x = 0, move_y = 0;       // (pad_mutex)
     // A pressed in a form, for the frame's Session (World::a_pressed: a do-action prompt ends the form only with A).
     std::atomic<bool> a_leave{false};
 
@@ -167,10 +173,14 @@ struct Shared {
     std::atomic<bool> link_known{false};
     std::atomic<std::int32_t> link_life{-1};  // -1: not read
     std::atomic<std::uint32_t> do_action{0};
+    // carry-form: our Link's own lift verbs say he picks up, holds or lets go of something (a pot, a rock, a cucco, a
+    // player's copy; CoopLiftPlayer::LiftOfVerbs != none); false when not read.
+    std::atomic<bool> link_lifts{false};
     std::mutex place_mutex;
     std::array<float, 3> link_at{};     // (place_mutex)
     std::atomic<bool> form_live{false};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
+    std::atomic<std::uint64_t> form_life{0};  // design-form-attack A1 4b: the live form's Life component (0 none)
     std::atomic<bool> hit{false};  // design-forms-pvp-hit P2: AskReaction, taken by the caller's Move
     // design-form-move P1 (6): the caller to the view hook (ViewActors): the live form's actor and our Link's (0 none).
     std::atomic<std::uint64_t> view_form{0};
@@ -272,6 +282,17 @@ private:
         bool move_done = false;
     };
 
+    // carry-form: the forms' writer of patch 0062's no-prompt word (CoopLiftPrompt::SetFormHides), every frame; one
+    // log line per change.
+    void FormHides(bool hide, std::uint32_t do_action) {
+        CoopLiftPrompt::SetFormHides(hide);
+        if (hide != prompt_hidden_) {
+            prompt_hidden_ = hide;
+            LOG_INFO(Core, "coop: enemy form: Link's action prompt {} (do action {})", hide ? "hidden" : "shown",
+                     do_action);
+        }
+    }
+
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms) {
         Shared& s = TheShared();
         ++frame_no_;  // (the Driver's clock: game frames, never wall ms; design-forms-control-452 P2)
@@ -280,6 +301,9 @@ private:
             link_ = 0;
             s.link_known.store(false, std::memory_order_release);
             PublishView(0);
+            s.link_lifts.store(false, std::memory_order_release);
+            FormHides(false, ef::action::kNone);
+            CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -302,6 +326,9 @@ private:
         if (link_ == 0) {
             anchor_.Begin(guest, main, 0, 0, {});
             PublishView(0);
+            s.link_lifts.store(false, std::memory_order_release);
+            FormHides(false, ef::action::kNone);
+            CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             return;
         }
         std::array<float, 3> at{};
@@ -333,8 +360,26 @@ private:
             s.link_life.store(-1, std::memory_order_release);
             link_life_at_ = 0;
         }
-        s.do_action.store(CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone),
-                          std::memory_order_release);
+        const std::uint32_t do_action = CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone);
+        s.do_action.store(do_action, std::memory_order_release);
+        // carry-form (owner 12-04: "the carry prompt should go away when you're a form"): Link's hidden picker still
+        // sets the game's action prompt from Player+0x1850 (a liftable copy beside him: Lift), but A is the form's.
+        // Patch 0062's no-prompt word hides it while a form is on, except where A sends back to Link.
+        FormHides(ef::HidesPrompt(s.on.load(std::memory_order_acquire), do_action), do_action);
+        // carry-form: Link's own lift from his own action verbs, as the director reads it (coop_puppet.cpp OwnLift):
+        // a form does not start while he holds something (solo too: this caller runs solo).
+        {
+            std::uint64_t table = 0, bsa = 0;
+            std::int32_t main_verb = 0, sub_verb = 0;
+            const bool read = guest.Read(link_ + kActorComponents, &table, sizeof table) && table != 0 &&
+                              guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) && bsa != 0 &&
+                              guest.Read(bn::addr::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), &main_verb,
+                                         sizeof main_verb) &&
+                              guest.Read(bn::addr::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), &sub_verb,
+                                         sizeof sub_verb);
+            s.link_lifts.store(read && CoopLiftPlayer::LiftOfVerbs(main_verb, sub_verb) != CoopLiftPlayer::OurLift::none,
+                               std::memory_order_release);
+        }
 
         // The form.
         const std::uint64_t key = s.key.load(std::memory_order_acquire);
@@ -397,6 +442,18 @@ private:
         }
         s.form_bsa.store(bsa, std::memory_order_release);
         s.form_live.store(form != 0, std::memory_order_release);
+        {
+            std::uint64_t table = 0, life = 0;
+            if (form == 0 || !guest.Read(form + kActorComponents, &table, sizeof table) || table == 0 ||
+                !guest.Read(table + kComponentLife, &life, sizeof life)) {
+                life = 0;
+            }
+            s.form_life.store(life, std::memory_order_release);
+        }
+        // design-form-sound: the body's own sound user for the count log, from the live actor each frame (0: none).
+        CoopLinkSound::SetFormBody(form != 0 ? CoopLinkSound::SoundUserOf(form, [&guest](std::uint64_t a, void* o,
+                                                   std::size_t n) { return guest.Read(a, o, n); }) : 0,
+                                   kind_->actor);
         // design-form-move P1 (1): the form's place (form_at_, read above) and rotation rows, for the Anchor to put
         // Link on both before this frame's ask; nothing is written to the form.
         std::optional<std::array<float, 9>> rows;
@@ -627,13 +684,16 @@ private:
             p.attack = std::exchange(s.attack, false);
             p.sink = std::exchange(s.sink, false);
             p.second = std::exchange(s.second, false);
-            p.stick = s.stick;
-            sx = s.stick_x;
-            sy = s.stick_y;
+            p.stick = s.move_stick;
+            sx = s.move_x;
+            sy = s.move_y;
             strip_open = s.strip_open;
         }
-        // M3 (design-form-move P1 (3)): the strip, a menu over play, an event / cutscene: the stick is not ours.
-        p.no_input = strip_open || g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire);
+        // M3 (design-form-move P1 (3)): the strip, a menu over play, an event / cutscene: the stick is not ours. A
+        // nut's stun holding our form (design-pvp-nut-stun phase 2, CoopPvpStunGame::FormHeld) is one more such state:
+        // one Wait, no walk/run/hop asked until it ends (fable-gate-0140c-3 S3; OnPad also zeroes the stick then).
+        p.no_input = strip_open || g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire) ||
+                     CoopPvpStunGame::FormHeld();
         const auto camera = CoopCamera::Latest();
         p.stick_yaw = ef::MoveYaw(CoopFormCamera::LatestViewYaw(),
                                   camera ? std::optional<std::array<float, 16>>(camera->clip_from_world) : std::nullopt,
@@ -758,6 +818,7 @@ private:
     std::uint64_t frames_ = 0;
     std::uint64_t link_ = 0;
     bool child_ = false;
+    bool prompt_hidden_ = false;  // carry-form: FormHides' last word (for its log line)
     CoopFormAnchor::Anchor anchor_{Say};  // our Link carried on the form (design-form-move P1 (1))
     CoopFormAnchor::FirstAnchor first_{anchor_};
     std::uint64_t key_ = 0;
@@ -896,11 +957,35 @@ std::optional<ui::SwapView> StripView(StripWordFn word, std::string_view game_co
     }
 }
 
+std::optional<std::string> KindName(std::string_view enemy, StripWordFn word, std::string_view game_code) noexcept {
+    try {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.pad_mutex);
+        if (!s.pack_forms) {
+            return std::nullopt;
+        }
+        const auto actor = ef::FormActorFor(enemy, *s.pack_forms);
+        if (!actor) {
+            return std::nullopt;
+        }
+        const std::string name = ui::SlotName(ui::Entry{enemy, *actor}, word, s.names, game_code);
+        return name.empty() ? std::nullopt : std::optional<std::string>(name);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+bool StripOpen() noexcept {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.pad_mutex);
+    return s.strip_open;
+}
+
 // forms-p0-452 / row 467: one line when the swap menu opens or closes, so the owner's log shows what closed it.
 void SayStrip(const ui::Strip::Out& o) {
     if (o.opened) {
         Say("swap menu: opened on slot " + std::to_string(o.cursor) +
-            " (while D-pad Down is held; right stick or D-pad Left/Right move it, let go takes, B closes)");
+            " (while the left stick is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
     }
     if (o.closed) {
         Say(std::string("swap menu: closed by ") + o.closed_by +
@@ -914,11 +999,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
-    const bool held = (buttons & pad::down) != 0;
+    // design-ootrr-buttons: the forms button is the left stick press; no D-pad bit is ours unless the strip is open.
+    const bool held = (buttons & pad::stick_l) != 0;
     const bool armed = s.armed.load(std::memory_order_acquire);
-    bool down = held;
+    bool to_game = held;
     ui::StripPad p;
-    p.down = held;
+    p.opener = held;
+    p.stick_r = (buttons & pad::stick_r) != 0;
+    p.down = (buttons & ui::pad::down) != 0;
     p.left = (buttons & ui::pad::left) != 0;
     p.right = (buttons & ui::pad::right) != 0;
     p.up = (buttons & ui::pad::up) != 0;
@@ -935,7 +1023,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         SayStrip(o);
         s.strip_open = o.open;
         s.strip_cursor = o.cursor;
-        down = o.down_to_game;
+        to_game = (o.eat_mask & ui::pad::stick_l) == 0;
         // (forms-strip-fix: the D-pad from the hold's first read while it may become the strip's, and what the strip
         // kept until it is let go, so Navi's talk (D-pad) / the ocarina (D-pad Left) never fire under it)
         buttons &= ~o.eat_mask;
@@ -946,13 +1034,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         }
         // P1's toggle stays idle meanwhile, unarmed with the real button: a hold under way when the banner goes is
         // never counted as a new one (review-a105-4 b).
-        s.down.Step(held, now_ms, false);
+        s.stick.Step(held, now_ms, false);
     } else {
-        const auto d = s.down.Step(held, now_ms, armed);
+        const auto d = s.stick.Step(held, now_ms, armed, p.stick_r);
         if (d.toggle) {
             s.toggle.store(true, std::memory_order_release);
         }
-        down = d.down;
+        to_game = d.to_game;
         // The strip unarmed the same way: an open strip closes with no pick, and a hold under way when the banner
         // comes back does not open it (review-a105-4 b).
         const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
@@ -960,11 +1048,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         buttons &= ~o.eat_mask;
         s.strip_open = false;
     }
-    buttons = down ? (buttons | pad::down) : (buttons & ~pad::down);
+    buttons = to_game ? (buttons | pad::stick_l) : (buttons & ~pad::stick_l);
     // design-form-move P1 (2): the player's stick, before Link is given stick 0 below (0 when the strip ate it).
-    s.stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
-    s.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
-    s.stick_y = static_cast<float>(stick[1]) / pad::kStickMax;
+    s.move_stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
+    s.move_x = static_cast<float>(stick[0]) / pad::kStickMax;
+    s.move_y = static_cast<float>(stick[1]) / pad::kStickMax;
     if (!s.on.load(std::memory_order_acquire)) {
         s.attack = s.sink = s.second = false;
         s.attack_held = (buttons & (pad::b | pad::y)) != 0;
@@ -977,6 +1065,16 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     const bool attack = (buttons & (pad::b | pad::y)) != 0;
     const bool sink = (buttons & pad::a) != 0;
     const bool second = (buttons & pad::r) != 0;
+    if (CoopPvpStunGame::FormHeld()) {
+        // design-pvp-nut-stun phase 2: a nut's stun holds our form: no move, no attack, no A (the held flags follow
+        // the buttons, so a press kept through the stun does not fire when it ends); camera, ZL and pause stay.
+        s.attack_held = attack;
+        s.sink_held = sink;
+        s.second_held = second;
+        stick[0] = stick[1] = 0;
+        s.move_stick = s.move_x = s.move_y = 0;  // (design-form-move P1: the Driver walks the form by this stick)
+        return pad::StunnedInForm(buttons);
+    }
     s.attack = s.attack || (attack && !s.attack_held);
     if (sink && !s.sink_held) {
         s.a_leave.store(true, std::memory_order_release);
@@ -995,8 +1093,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
            std::optional<bool> adult, std::uint64_t now_ms) {
     if (!SwitchOnNow()) {
         static const bool said = [] {
-            Say(ef::kBuilt ? "off (LICHII_COOP_ENEMY_FORMS=0): D-pad Down stays the game's"
-                           : "not in this build (CoopEnemyForms::kBuilt): D-pad Down stays the game's");
+            Say(ef::kBuilt ? "off (LICHII_COOP_ENEMY_FORMS=0): the left stick press stays the game's"
+                           : "not in this build (CoopEnemyForms::kBuilt): the left stick press stays the game's");
             return true;
         }();
         (void)said;
@@ -1013,10 +1111,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             ui::FormNames names = InstalledFormNames();
             std::lock_guard lock(s.pad_mutex);
             s.names = std::move(names);
+            s.pack_forms = *f.pack;  // (design-form-unlock-banner: KindName)
         }
         Say(f.pack->empty() ? std::string("the puppet pack has no form actor (made before forms, or without "
-                                          "--enemy-forms): D-pad Down stays the game's")
-                            : "on: hold D-pad Down for the " + std::string(ChosenKind()) +
+                                          "--enemy-forms): the left stick press stays the game's")
+                            : "on: hold the left stick in for the " + std::string(ChosenKind()) +
                                   " (" + std::to_string(f.pack->size()) + " form(s) in the pack)");
     }
     ef::Session::In in;
@@ -1044,7 +1143,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         }
     }
     if (in.toggle && !f.caller) {
-        // The calc caller (and the copy director) only once a player holds D-pad Down: nobody else runs any of it.
+        // The calc caller (and the copy director) only once a player holds the forms button: nobody else runs any of it.
         f.caller = true;
         UseCaller();
     }
@@ -1074,6 +1173,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (const std::int32_t life = s.link_life.load(std::memory_order_acquire); life >= 0) {
         in.start.link_life = life;
     }
+    // carry-form: no form while another player carries (or threw) our Link, or while our Link holds something.
+    in.start.carried = CoopLiftPlayerGame::OurInputOff() || CoopLiftPlayerGame::Carried();
+    in.start.lifting = s.link_lifts.load(std::memory_order_acquire);
     in.scene = scene;
     in.link_known = s.link_known.load(std::memory_order_acquire);
     {
@@ -1128,7 +1230,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             a.killed = true;
             a.adult_ok = true;
         }
-        const bool armed = ef::DownArmed(a);
+        const bool armed = ef::StickArmed(a);
         s.armed.store(armed, std::memory_order_release);
         s.strip_armed.store(armed && !event && !menu, std::memory_order_release);
     }
@@ -1141,6 +1243,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         }
         s.key.store(0, std::memory_order_release);
         s.on.store(false, std::memory_order_release);
+        CoopLiftPrompt::SetFormHides(false);  // carry-form: no form, the game's prompt (the caller logs it)
         return;
     }
     const auto out = f.session.Step(in, now_ms);
@@ -1157,6 +1260,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.drawing = false;
         s.key.store(0, std::memory_order_release);
         s.on.store(false, std::memory_order_release);
+        CoopLiftPrompt::SetFormHides(false);  // carry-form: no form, the game's prompt (the caller logs it)
         return;
     }
     CoopSpawn::Copy c;
@@ -1181,6 +1285,14 @@ bool IsForm(std::uint64_t bsa) noexcept {
 
 bool OurFormOn() noexcept {
     return TheShared().form_live.load(std::memory_order_acquire);
+}
+
+std::uint64_t OurFormLife() noexcept {
+    return TheShared().form_life.load(std::memory_order_acquire);
+}
+
+bool OurFormStarted() noexcept {
+    return TheShared().on.load(std::memory_order_acquire);
 }
 
 void AskReaction() noexcept {
