@@ -2144,7 +2144,7 @@ void NativeStep(void* ctx) {
     if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
     // design-form-unlock-banner: a form unlocked just now (coop_form_unlock_notice.h; waited for free play), only with
-    // no held line and no page up: "<the game's name> form unlocked! Hold D-pad down to swap." as an ordinary notice.
+    // no held line and no page up: "<the game's name> form unlocked! Hold the left stick down to swap." as an ordinary notice.
     if (const auto r = CoopFormUnlockNotice::Take()) {
         const auto name = CoopEnemyFormsGame::KindName(
             r->enemy, +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage());
