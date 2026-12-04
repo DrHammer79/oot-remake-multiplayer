@@ -2114,6 +2114,34 @@ TEST_CASE("form move P1: no wall-clock speed, Link-drives code or form mask 0 is
     }
 }
 
+// design-fix-493-2 phase 1 (review-0140-n C1): the forms' live lock reads Navi's LockingOn with NO session check
+// (ShareNavi reads it before its session / NAVI_SHARE early return), the forms path never reads the cursor link.
+TEST_CASE("fix-493 P1: LockingOn read before ShareNavi's session check, forms use the live lock (source)") {
+    const std::string fairy = Source("coop_fairy.cpp");
+    const auto share = fairy.find("void ShareNavi(");
+    REQUIRE(share != std::string::npos);
+    const auto read = fairy.find("ReadOwnLockingOn(guest, s, now_ms);", share);
+    const auto gate = fairy.find("if (off || session == nullptr) {", share);
+    REQUIRE(read != std::string::npos);
+    REQUIRE(gate != std::string::npos);
+    CHECK(read < gate);
+    const auto read_fn = fairy.find("void ReadOwnLockingOn(");
+    REQUIRE(read_fn != std::string::npos);
+    const std::string body = fairy.substr(read_fn, fairy.find("\n}\n", read_fn) - read_fn);
+    for (const char* gate : {"session ==", "session !=", "Session*", "with_client"}) {  // (no session test or use)
+        CAPTURE(gate);
+        CHECK(body.find(gate) == std::string::npos);
+    }
+    CHECK(body.find("NaviStateOff") == std::string::npos);
+    const std::string game = Source("coop_enemy_forms_game.cpp");
+    CHECK(game.find("CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn()") != std::string::npos);
+    const std::string anchor = Source("coop_form_anchor.cpp") + Source("coop_form_anchor.h");
+    for (const char* gone : {"kLockManagerSlot", "kLockLinkId"}) {
+        CAPTURE(gone);
+        CHECK(anchor.find(gone) == std::string::npos);
+    }
+}
+
 // design-form-actions-all phase 1: every native move on its button (coord reports/design-form-actions-all.md 4.3,
 // appendix T1 = coop_enemy_forms_kinds.h rows).
 namespace {

@@ -596,6 +596,13 @@ private:
                               : std::nullopt);
         }
         const bool keep_hidden = s.switching.load(std::memory_order_acquire);
+        if (form != 0) {
+            // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
+            // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
+            const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(),
+                                                         CoopNaviState::NaviTarget(read, main, {}).navi_id));
+        }
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
         PublishView(form);
         if (form == 0 && keep_hidden && anchor_.Hidden()) {
@@ -628,8 +635,8 @@ private:
         }
     }
 
-    // Link's lock-on target's place (design-forms-control-452 P3): the id the lock-on manager's link holds (read by
-    // the Anchor as coop_objects.cpp's lock hand-over reads it, CoopPvpNative kCursorManagerSlot..kActorId) found on
+    // Our lock-on target's place (design-forms-control-452 P3): the live lock's id (design-fix-493-2 phase 1: Navi
+    // LockingOn 1 + her manager's target id, CoopFormAnchor::LiveLock; not the cursor link) found on
     // the game's actor list (CoopFairy::WalkActors, [actor + 0x18] = the id ActorLink::Set stores). The walk runs once
     // per new target (or every kFindEveryFrames while not found), the actor is kept and checked each frame.
     std::optional<std::array<float, 3>> LockPlace(CoopPuppet::Guest& guest, std::uint64_t main, std::uint32_t id) {
@@ -645,7 +652,7 @@ private:
             });
             if (lock_noted_ < 4) {
                 ++lock_noted_;
-                Say("our lock-on as a form: target id " + Hex(id) +
+                Say("our lock-on as a form (live): target id " + Hex(id) +
                     (lock_actor_ != 0 ? " is actor " + Hex(lock_actor_) + ": moves aim at it"
                                       : std::string(" not on the actor list")));
             }

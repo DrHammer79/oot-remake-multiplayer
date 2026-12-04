@@ -106,13 +106,10 @@ inline constexpr std::uint64_t kCct = 0x10, kCctController = 0x8;
 inline constexpr std::uint64_t kControllerStates = 0x48, kStateNow = 0x58;
 inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 
-// Our Link's lock-on target (design section 3 case B, "Link locks on to his own form"): the game keeps it in ONE
-// place, the ActorLink at +0xb38 of the lock-on (cursor) manager [main+0x4e24b28]; link+0x10 = the target actor's u32
-// id ([actor+0x18], stored by ActorLink::Set main+0x2bc440), -1 none (the manager's test main+0x210018). Read from
-// main in reports/target-cam-382-2.md, the same values as coop_pvp_native.h kCursorManagerSlot..kActorId (in use by
-// coop_objects.cpp's lock hand-over). Read only: no cited call clears a lock, so a self lock is logged, not undone.
-inline constexpr std::uint64_t kLockManagerSlot = 0x4e24b28;
-inline constexpr std::uint64_t kLockLink = 0xb38, kLockLinkId = 0x10;
+// An actor's u32 id ([actor+0x18], what ActorLink::Set main+0x2bc440 stores and the Navi manager's target id holds);
+// -1 none. design-fix-493-2 phase 1: the lock-on cursor manager's link ([main+0x4e24b28]+0xb38) is NOT read here any
+// more: it is "the actor the cursor works from" (our own Link by default, the last target after a lock), never
+// "locked now" (game1 7735/9702), so every form was aimed at itself.
 inline constexpr std::uint64_t kActorId = 0x18;
 inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 }  // namespace addr
@@ -120,6 +117,15 @@ inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 // Case B check: our lock-on names our own form (the form's id read, the lock set and not none).
 inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
     return lock_id != addr::kNoLock && lock_id == form_id;
+}
+
+// design-fix-493-2 phase 1 (section 2): a lock is live this frame only when our own Navi's "locking on" XLink property
+// (CoopNaviState::kLockingOn, read with no session check: CoopFairy::OwnLockingOn) is 1 AND her manager's target id
+// (CoopNaviState::NaviTarget navi_id, Navi manager + 0xa78) is set; the target is that id. Unread LockingOn (no Navi,
+// a load) or unread / none id: no lock.
+inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking_on, std::uint32_t navi_id) {
+    if (!locking_on || *locking_on == 0 || navi_id == addr::kNoLock) return std::nullopt;
+    return navi_id;
 }
 
 // Link's entity bodies off the Character layer (mask & ~kCharacterBit) and back: f876719d1's reviewed BodyOff rules,
@@ -211,9 +217,13 @@ public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
     void Answer(std::uint64_t result);
     bool Hidden() const { return hidden_; }
-    // Our Link's lock-on target this frame (read in Begin while a form is on): the target actor's id; none when no
-    // lock, unread, or the lock names our own form (case B, logged). design-forms-control-452 P3.
+    // Our lock-on target this frame (set in Begin while a form is on, from the live lock SetLiveLock gave): the target
+    // actor's id; none when no live lock, or it names our own form or our own hidden Link (logged).
+    // design-forms-control-452 P3, design-fix-493-2 phase 1.
     std::optional<std::uint32_t> LockTarget() const { return lock_; }
+    // design-fix-493-2 phase 1: the live lock (LiveLock) for the NEXT Begin, from its caller; consumed by that Begin
+    // (not set: no lock). Begin drops it when it names our own form or our own hidden Link.
+    void SetLiveLock(std::optional<std::uint32_t> id) { live_lock_ = id; }
     // design-form-move P1 (7), N3's check: how far Link was off the body before each set (his place read in Begin,
     // the frame after a set, against the form's place), logged at each form's end ("anchor: Link off the body ...").
     struct Gap {
@@ -240,7 +250,7 @@ private:
     // An actor's ENTITY bodies (Link's, or design-forms-0433 F4 our form's), each with its mask as the node reads it.
     static std::vector<EntityOff::Body> Entities(CoopPuppet::Guest& guest, std::uint64_t actor);
     std::optional<std::int32_t> StateNow(CoopPuppet::Guest& guest) const;
-    void CheckSelfLock(CoopPuppet::Guest& guest);
+    void CheckSelfLock(CoopPuppet::Guest& guest, std::optional<std::uint32_t> live_id);
     void Hide(CoopPuppet::Guest& guest);
     void Show(CoopPuppet::Guest& guest);
     void Drop();
@@ -261,9 +271,10 @@ private:
     bool hidden_ = false;
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     bool layers_said_ = false;  // this form's sensor layers were logged (SensorLayersLine)
-    int self_locks_ = 0;  // frames our lock-on named our own form this spell (logged: the first and every 600th)
+    int self_locks_ = 0;  // frames the live lock named our own form or Link this spell (logged: the first and every 600th)
     std::uint32_t failed_ = 0;  // kFail* bits already logged this spell
     std::optional<std::uint32_t> lock_;  // LockTarget
+    std::optional<std::uint32_t> live_lock_;  // SetLiveLock, for the next Begin
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_;
