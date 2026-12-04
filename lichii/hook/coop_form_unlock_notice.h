@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-form-unlock-banner (owner 2026-12-04: "Stalfos form unlocked! Hold D-pad down to swap."): the moment a kill
-// unlocks a form, the game's own banner (SimpleInfo_00, through the module's notice feed) says so to the unlocking
-// player only, once per form, never in a cutscene or a menu, solo too.
+// design-form-unlock-banner (owner 2026-12-04: "Stalfos form unlocked! Hold D-pad down to swap."; 02:20 UTC Q3: the
+// swap button is holding the left stick down, so "Hold the left stick down to swap."): the moment a kill unlocks a
+// form, the game's own banner (SimpleInfo_00, through the module's notice feed) says so to the unlocking player only,
+// once per form, never in a cutscene or a menu, solo too.
 //
 // The kill gate's Book (coop_enemy_forms_unlock.h) reports each kind EARNED during play (TakeNewlyEarned); this file
 // holds those kinds until the player is in free play (in play, no event, no menu, no swap strip, for kSettleMs: the
@@ -31,9 +32,9 @@ inline constexpr std::uint64_t kSettleMs = 1000;
 // At most this many kinds wait; the oldest goes (logged).
 inline constexpr std::size_t kMaxWaiting = 8;
 
-// The two English texts around the game's name of the enemy (coop_i18n.cpp shape rows translate them): the D-pad hint,
-// or for a child-only kind unlocked as adult (the Stalchild) the hint that would work (owner question 1: yes).
-inline constexpr std::string_view kTail = " form unlocked! Hold D-pad down to swap.";
+// The two English texts around the game's name of the enemy (coop_i18n.cpp shape rows translate them): the swap hint
+// (the left stick held down, L3: owner 12-04 Q3), or for a child-only kind unlocked as adult (the Stalchild) the hint that would work (owner question 1: yes).
+inline constexpr std::string_view kTail = " form unlocked! Hold the left stick down to swap.";
 inline constexpr std::string_view kTailChild = " form unlocked! Child Link can swap to it.";
 
 struct Ready {

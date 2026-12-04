@@ -242,9 +242,9 @@ TEST_CASE("native ui: the form unlock notice fits at most two banner pages, the 
     // With the guesses (never narrower than the game's Latin fonts) the longest lines are wider than one page
     // ("Iron Knuckle ..." 3048 > 2600); the game's own font is narrower, so in game it may be one page. Either way
     // BannerPages splits it as every notice: at most two pages, each fits, the enemy's name on the first.
-    for (const char* line : {"Iron Knuckle form unlocked! Hold D-pad down to swap.",
+    for (const char* line : {"Iron Knuckle form unlocked! Hold the left stick down to swap.",
                              "Stalchild form unlocked! Child Link can swap to it.",
-                             "Stalfos form unlocked! Hold D-pad down to swap."}) {
+                             "Stalfos form unlocked! Hold the left stick down to swap."}) {
         CAPTURE(line);
         const auto pages = ui::BannerPages(line, ui::kBannerWidth);
         REQUIRE_FALSE(pages.empty());

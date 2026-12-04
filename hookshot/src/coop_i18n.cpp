@@ -3316,7 +3316,7 @@ constexpr Shape kShapes[] = {
     {"", " left the boss room", "{} left the boss room", false},
     // design-form-unlock-banner (lichii/hook/coop_form_unlock_notice.h): "<the game's name of the enemy> form
     // unlocked! ..." on the game's banner, the name put in by TrAround. Before " left" (a longer end first).
-    {"", " form unlocked! Hold D-pad down to swap.", "{} form unlocked! Hold D-pad down to swap.", false},
+    {"", " form unlocked! Hold the left stick down to swap.", "{} form unlocked! Hold the left stick down to swap.", false},
     {"", " form unlocked! Child Link can swap to it.", "{} form unlocked! Child Link can swap to it.", false},
     // The chat's join and leave notices (lichii/hook/coop_hook.cpp): "<name> joined" / "<name> left".
     // They had no shape, so the whole line missed the table and stayed English ("Saria left").

@@ -100,6 +100,6 @@ TEST_CASE("form unlock notice: a child-only kind unlocked as adult gets the chil
     r = c.Take();
     REQUIRE(r);
     CHECK(r->fits_age);
-    CHECK(Line("Stalfos", true) == "Stalfos form unlocked! Hold D-pad down to swap.");
+    CHECK(Line("Stalfos", true) == "Stalfos form unlocked! Hold the left stick down to swap.");
     CHECK(Line("Stalchild", false) == "Stalchild form unlocked! Child Link can swap to it.");
 }
