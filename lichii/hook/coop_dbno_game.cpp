@@ -641,6 +641,11 @@ State StateOfPlayer(std::uint8_t number) {
     return g.roster.StateOf(number);
 }
 
+State OurState() {
+    const std::uint8_t self = TheGlue().own_number.load(std::memory_order_relaxed);
+    return self != 0 ? StateOfPlayer(self) : State::up;
+}
+
 void NoteEnemiesNear(bool any) {
     TheGlue().enemies_near.store(any, std::memory_order_relaxed);
 }
