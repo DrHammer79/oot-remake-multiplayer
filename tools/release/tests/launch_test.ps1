@@ -2530,6 +2530,10 @@ try {
             if ($how -eq 'all' -or ($how -eq 'web' -and $Method -eq 'web')) { throw 'The underlying connection was closed: An unexpected error occurred on a send.' }
             if ($how -eq 'gone') { throw 'curl.exe: curl: (22) The requested URL returned error: 404 (exit 22)' }
             if ($how -eq 'bad') { Write-File $Out 'something else'; return }
+            if ($how -eq 'half') {
+                if (-not (Test-Path -LiteralPath $Out)) { [IO.File]::WriteAllText($Out, 'the pinned'); throw 'The operation has timed out.' }
+                [IO.File]::AppendAllText($Out, ' file'); return
+            }
             Copy-Item -LiteralPath $good -Destination $Out
         }
         function Reset-Dl { $script:tries = @(); $script:fail = @{}; $script:KitBadHosts = @{}; Remove-Item -LiteralPath "$dl\out.bin" -Force -ErrorAction SilentlyContinue }
@@ -2577,6 +2581,19 @@ try {
 
         Reset-Dl
         Check ((Get-KitDownload @('https://a.example/f') "$dl\out.bin" '' @() 4 0) -match 'no SHA-256' -and $script:tries.Count -eq 0) 'download: nothing is fetched without a SHA-256 to check it against'
+
+        # stall mode (mirror_longshot.ps1): a try that broke off leaves its .part, and the next try goes on from it
+        Reset-Dl; $script:fail['a.example'] = 'half'; Remove-Item -LiteralPath "$dl\out.bin.part" -Force -ErrorAction SilentlyContinue
+        $script:KitFetchStallSec = 30
+        try { $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0 } finally { $script:KitFetchStallSec = 0 }
+        Check ($r -eq '' -and (Read-File "$dl\out.bin") -eq 'the pinned file' -and ($script:tries -join ',') -eq 'a.example/web,a.example/web') "download: stall mode keeps the .part between tries [$r $($script:tries -join ',')]"
+        Reset-Dl; Write-File "$dl\out.bin.part" 'the pinned file'
+        $script:KitFetchStallSec = 30
+        try { $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0 } finally { $script:KitFetchStallSec = 0 }
+        Check ($r -eq '' -and $script:tries.Count -eq 0 -and (Read-File "$dl\out.bin") -eq 'the pinned file') "download: stall mode takes a whole, right .part without a try [$($script:tries -join ',')]"
+        Reset-Dl; Write-File "$dl\out.bin.part" 'a leftover'
+        $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0
+        Check ($r -eq '' -and (Read-File "$dl\out.bin") -eq 'the pinned file') 'download: without stall mode a leftover .part is not used'
     }
     # the real fetchers on file:// (Invoke-WebRequest and curl.exe), and a test-blocked host falling back to the mirror
     $script:KitBadHosts = @{}
@@ -2588,6 +2605,55 @@ try {
     Check ((Read-File (Join-Path $br 'web.bin')) -eq 'the pinned file' -and (Read-File (Join-Path $br 'curl.bin')) -eq 'the pinned file') 'download: a folder with [ ] in its name: both fetchers'
     $threw = ''; try { Invoke-KitFetch "$feed/missing.bin" "$dl\m.bin" 'curl' } catch { $threw = $_.Exception.Message }
     Check ($threw -match '^curl\.exe: ') "download: a failed curl.exe throws its own reason [$threw]"
+    # stall mode on a real HTTP server (localhost): /stall sends half of what is asked and then nothing for 15 s; a try
+    # fails after StallSec (2 s; curl.exe's speed is an average over about 5 s, so up to ~7 s there: still well before
+    # the server's own reset), keeps its bytes, and the next try (Range) gets only the rest. Both fetchers.
+    $big = Join-Path $dl 'big.bin'
+    $rnd = New-Object byte[] (3MB); (New-Object Random 7).NextBytes($rnd); [IO.File]::WriteAllBytes($big, $rnd)
+    $bigSha = (Get-FileHash -LiteralPath $big -Algorithm SHA256).Hash.ToLowerInvariant()
+    $tcp = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $tcp.Start(); $port = $tcp.LocalEndpoint.Port; $tcp.Stop()
+    $ranges = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
+    $lis = New-Object Net.HttpListener; $lis.Prefixes.Add("http://localhost:$port/"); $lis.Start()
+    $srv = [PowerShell]::Create().AddScript({
+        param($l, $File, $Ranges)
+        $bytes = [IO.File]::ReadAllBytes($File)
+        while ($l.IsListening) {
+            try { $c = $l.GetContext() } catch { break }
+            $q = $c.Request; $r = $c.Response; $from = 0
+            $rg = $q.Headers['Range']; [void]$Ranges.Add("$($q.Url.AbsolutePath) $rg")
+            if ($rg -match '^bytes=(\d+)-$') { $from = [int]$Matches[1] }
+            try {
+                if ($from -ge $bytes.Length) { $r.StatusCode = 416; $r.Close(); continue }
+                if ($from -gt 0) { $r.StatusCode = 206; $r.AddHeader('Content-Range', "bytes $from-$($bytes.Length - 1)/$($bytes.Length)") }
+                $len = $bytes.Length - $from; $r.ContentLength64 = $len
+                if ($q.Url.AbsolutePath -eq '/stall') {
+                    $r.OutputStream.Write($bytes, $from, [int]($len / 2)); $r.OutputStream.Flush()
+                    Start-Sleep -Seconds 15; $r.Abort(); continue
+                }
+                $r.OutputStream.Write($bytes, $from, $len); $r.Close()
+            } catch { try { $r.Abort() } catch { } }
+        }
+    }).AddArgument($lis).AddArgument($big).AddArgument($ranges)
+    $srvRun = $srv.BeginInvoke()
+    try {
+        $script:KitFetchStallSec = 2
+        foreach ($m in 'web', 'curl') {
+            $out = "$dl\stall-$m.bin.part"; $ranges.Clear()
+            $t = [Diagnostics.Stopwatch]::StartNew(); $threw = ''
+            try { Invoke-KitFetch "http://localhost:$port/stall" $out $m } catch { $threw = $_.Exception.Message }
+            $part = if (Test-Path -LiteralPath $out) { (Get-Item -LiteralPath $out).Length } else { 0 }
+            Check ($threw -and $t.Elapsed.TotalSeconds -lt $(if ($m -eq 'curl') { 12 } else { 7 }) -and $part -gt 0 -and $part -lt $rnd.Length) "download: stall mode ($m): a stuck connection fails in time and keeps its bytes [$([int]$t.Elapsed.TotalSeconds) s, $part bytes, $threw]"
+            while ($t.Elapsed.TotalSeconds -lt 16) { Start-Sleep -Milliseconds 200 }   # (the one-request-at-a-time server is done with /stall)
+            Invoke-KitFetch "http://localhost:$port/good" $out $m
+            $sha = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+            Check ($sha -eq $bigSha -and ($ranges -join '|') -match "/good bytes=$part-") "download: stall mode ($m): the next try asks only for the rest and the file is whole [$($ranges -join '|')]"
+        }
+    } finally {
+        $script:KitFetchStallSec = 0
+        $lis.Stop(); $lis.Close()
+        try { [void]$srv.EndInvoke($srvRun) } catch { }
+        $srv.Dispose()
+    }
     $env:OOT_COOP_TEST_BLOCK_HOST = 'magicbean\.dev$'
     try { $r = Get-KitDownload @('https://git.magicbean.dev/MagicBeanDev/Longshot/releases/download/x/good.bin') "$dl\blocked.bin" $goodSha @("$feed/good.bin") 2 0 }
     finally { Remove-Item env:OOT_COOP_TEST_BLOCK_HOST -ErrorAction SilentlyContinue }

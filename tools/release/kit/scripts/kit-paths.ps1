@@ -3549,8 +3549,12 @@ function Invoke-KitFetch([string]$Url, [string]$Out, [string]$Method) {
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (-not (Test-Path -LiteralPath $curl)) { throw 'this Windows has no curl.exe' }
         $ErrorActionPreference = 'Continue'   # (curl's error line on stderr is the reason, not a stop)
-        $err = & $curl -fsSLg --ssl-no-revoke --retry 2 --connect-timeout 30 -o $Out $Url 2>&1
+        # (stall mode: give up after StallSec without data and go on from what $Out has; Get-KitDownload does the retries)
+        $more = if ($script:KitFetchStallSec -gt 0) { @('--speed-limit', '1', '--speed-time', "$($script:KitFetchStallSec)", '-C', '-') } else { @('--retry', '2') }
+        $err = & $curl -fsSLg --ssl-no-revoke --connect-timeout 30 @more -o $Out $Url 2>&1
         if ($LASTEXITCODE -ne 0) { throw "curl.exe: $(("$err" -replace '\s+', ' ').Trim()) (exit $LASTEXITCODE)" }
+    } elseif ($script:KitFetchStallSec -gt 0 -and $Url -match '^https?://') {
+        Invoke-KitStreamFetch $Url $Out $script:KitFetchStallSec
     } else {
         if ($Out -notmatch '[\[\]]') { Invoke-WebRequest -Uri $Url -OutFile $Out -UseBasicParsing; return }
         $plain = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-dl-' + [Guid]::NewGuid().ToString('N') + '.part')
@@ -3559,6 +3563,48 @@ function Invoke-KitFetch([string]$Url, [string]$Out, [string]$Method) {
             Move-Item -LiteralPath $plain -Destination $Out -Force
         } finally { Remove-Item -LiteralPath $plain -Force -ErrorAction SilentlyContinue }
     }
+}
+
+# Stall mode (0 = off, the kits' default; mirror_longshot.ps1 turns it on): a try that gets no data for this many
+# seconds fails (Invoke-WebRequest and curl.exe can otherwise wait forever on a stuck connection), the .part file
+# grows as the bytes come and is kept between tries, so the next try asks only for the rest (HTTP Range; curl -C -),
+# and a big download prints how far it is every 15 s. The SHA-256 check at the end still decides.
+$script:KitFetchStallSec = 0
+
+# Invoke-KitStreamFetch URL OUT STALLSEC: stall mode's Invoke-WebRequest. Appends to OUT when the server answers a
+# Range request with 206, starts OUT again on a 200. Throws on StallSec without data or a short body.
+function Invoke-KitStreamFetch([string]$Url, [string]$Out, [int]$StallSec) {
+    $have = [long]0
+    if (Test-Path -LiteralPath $Out) { $have = (Get-Item -LiteralPath $Out).Length }
+    $req = [Net.HttpWebRequest][Net.WebRequest]::Create($Url)
+    $req.Timeout = $StallSec * 1000; $req.ReadWriteTimeout = $StallSec * 1000
+    $req.UserAgent = 'oot-coop-kit'
+    if ($have -gt 0) { $req.AddRange($have) }
+    $resp = $req.GetResponse()
+    try {
+        $append = $have -gt 0 -and [int]$resp.StatusCode -eq 206
+        if (-not $append) { $have = 0 }
+        $total = if ($resp.ContentLength -ge 0) { $have + $resp.ContentLength } else { -1 }
+        $in = $resp.GetResponseStream()
+        $fs = [IO.File]::Open($Out, $(if ($append) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }), [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        $got = $have
+        try {
+            $buf = New-Object byte[] 65536
+            $clock = [Diagnostics.Stopwatch]::StartNew(); $shown = 0.0
+            $name = (Split-Path -Leaf $Out) -replace '\.part$', ''
+            if ($append) { Write-Host "  $name`: going on from $([math]::Round($have / 1MB, 1)) MB" }
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                $fs.Write($buf, 0, $n); $got += $n
+                $s = $clock.Elapsed.TotalSeconds
+                if ($s - $shown -ge 15) {
+                    $shown = $s; $fs.Flush()
+                    $of = if ($total -ge 0) { " of $([math]::Round($total / 1MB, 1))" } else { '' }
+                    Write-Host "  $name`: $([math]::Round($got / 1MB, 1))$of MB ($([int](($got - $have) / 1KB / $s)) KB/s)"
+                }
+            }
+        } finally { $fs.Dispose(); $in.Dispose() }
+        if ($total -ge 0 -and $got -lt $total) { throw "the connection ended at $got of $total bytes" }
+    } finally { $resp.Close() }
 }
 
 function Get-KitUrlHost([string]$Url) { if ($Url -match '^[a-z]+://([^/:]*)') { if ($Matches[1]) { $Matches[1] } else { 'this PC' } } else { $Url } }
@@ -3595,7 +3641,11 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
         if (-not $bad) { $methods += 'curl' }
         $got = $false; $gone = $false; $why = ''; $delay = $Wait
         for ($i = 0; $i -lt $methods.Count -and -not $got; $i++) {
-            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            if ($script:KitFetchStallSec -gt 0) {
+                # (stall mode: the next try goes on from the .part; one that is whole already needs no try: a server
+                # answers a Range past the end with 416)
+                if ((Test-Path -LiteralPath $part) -and (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Sha256) { $got = $true; break }
+            } else { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
             try { Invoke-KitFetch $url $part $methods[$i]; $got = $true }
             catch {
                 $why = $_.Exception.Message
@@ -3610,7 +3660,7 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
         }
         if (-not $got) {
             if (-not $gone) { $script:KitBadHosts[$h] = $true }
-            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            if (-not ($script:KitFetchStallSec -gt 0)) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
             $failed += "${h}: $why"; continue
         }
         if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Sha256) {
