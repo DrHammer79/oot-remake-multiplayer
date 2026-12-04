@@ -6648,3 +6648,129 @@ TEST_CASE("forms-487 P1: CommandFinished gives the game's finished bit, unread f
         CHECK_FALSE(Director::CommandFinished(game.g, kBase, 0).finished);
     }
 }
+
+// Row 499 (reports/design-fix-499.md): the game's ONE registered player's EquipmentUser ([[main+0x4c7e0d0]]+0x470)
+// kept on our own Link, so a pause-menu equip is worn.
+namespace {
+struct EquipGame {
+    static constexpr std::uint64_t kMain = 0x10000000;
+    static constexpr std::uint64_t kCell = 0x20000000;   // [main+0x4c7e0d0] -> this cell -> M
+    static constexpr std::uint64_t kMgr = 0x20001000;
+    static constexpr std::uint64_t kLink = 0x30000000;
+    static constexpr std::uint64_t kParts = 0x30001000;
+    static constexpr std::uint64_t kEu = 0x30002000;
+    static constexpr std::uint64_t kAux = 0x30003000;
+    static constexpr std::uint64_t kCopy = 0x40000000;   // another player's real Player
+    static constexpr std::uint64_t kCopyEu = 0x40002000;
+    static constexpr std::uint64_t kOther = 0x50000000;  // a local co-op player's Link
+    static constexpr std::uint64_t kOtherEu = 0x50002000;
+    FakeGuest g;
+    EquipGame() {
+        g.Map(kMain + addr::kGameDataMgr, 8);
+        for (const std::uint64_t a : {kCell, kMgr, kLink, kParts, kEu, kAux, kCopy, kCopyEu, kOther, kOtherEu}) g.Map(a, 0x1000);
+        g.Set<std::uint64_t>(kMain + addr::kGameDataMgr, kCell);
+        g.Set<std::uint64_t>(kCell, kMgr);
+        g.Set<std::uint64_t>(kLink + addr::kActorParts, kParts);
+        g.Set<std::uint64_t>(kParts + addr::kPartsEquipmentUser, kEu);
+        g.Set<std::uint64_t>(kParts + addr::kPartsEquipAux, kAux);
+        g.Set<std::uint64_t>(kEu + addr::kEquipUserActor, kLink);
+        g.Set<std::uint64_t>(kCopyEu + addr::kEquipUserActor, kCopy);
+        g.Set<std::uint64_t>(kOtherEu + addr::kEquipUserActor, kOther);
+    }
+    void Slot(std::uint64_t eu, std::uint64_t aux) {
+        g.Set<std::uint64_t>(kMgr + addr::kMgrPlayerEquip, eu);
+        g.Set<std::uint64_t>(kMgr + addr::kMgrPlayerEquipAux, aux);
+    }
+    std::uint64_t Cur() { return g.Get<std::uint64_t>(kMgr + addr::kMgrPlayerEquip); }
+    std::uint64_t CurAux() { return g.Get<std::uint64_t>(kMgr + addr::kMgrPlayerEquipAux); }
+};
+bool DressedCopy(std::uint64_t a) { return a == EquipGame::kCopy; }
+// One frame as Director::KeepOurEquipRegistered runs it (after the C1 guard allows it).
+CoopPuppet::EquipRegistration EquipFrame(EquipGame& e, std::uint64_t link = EquipGame::kLink) {
+    const auto v = CoopPuppet::ReadEquipSlot(e.g, EquipGame::kMain, link);
+    if (!v) return CoopPuppet::EquipRegistration::none;
+    const auto need = CoopPuppet::EquipSlotNeed(*v, DressedCopy);
+    return CoopPuppet::WriteEquipSlot(e.g, *v, need) ? need : CoopPuppet::EquipRegistration::none;
+}
+}  // namespace
+
+TEST_CASE("row 499: an empty equip slot (another player's real Player deleted) gets our Link's EquipmentUser") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    e.Slot(0, 0);
+    CHECK(EquipFrame(e) == EquipRegistration::was_empty);
+    CHECK(e.Cur() == EquipGame::kEu);
+    CHECK(e.CurAux() == EquipGame::kAux);
+    e.g.writes.clear();
+    CHECK(EquipFrame(e) == EquipRegistration::none);   // ours now: nothing more written
+    CHECK(e.g.writes.empty());
+}
+
+TEST_CASE("row 499: a slot naming another player's copy (registered while empty) is taken back for our Link") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    e.Slot(EquipGame::kCopyEu, 0x1234);
+    CHECK(EquipFrame(e) == EquipRegistration::was_dressed);
+    CHECK(e.Cur() == EquipGame::kEu);
+    CHECK(e.CurAux() == EquipGame::kAux);
+}
+
+TEST_CASE("row 499: a slot naming any other actor (a local co-op player's Link) is left alone") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    e.Slot(EquipGame::kOtherEu, 0x99);
+    e.g.writes.clear();
+    CHECK(EquipFrame(e) == EquipRegistration::none);
+    CHECK(e.g.writes.empty());
+    CHECK(e.Cur() == EquipGame::kOtherEu);
+}
+
+TEST_CASE("row 499: ours with its pair empty: only the pair is written, no Link / a foreign eu: nothing") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    e.Slot(EquipGame::kEu, 0);
+    CHECK(EquipFrame(e) == EquipRegistration::aux_only);
+    CHECK(e.CurAux() == EquipGame::kAux);
+    e.Slot(0, 0);
+    e.g.writes.clear();
+    CHECK(EquipFrame(e, 0) == EquipRegistration::none);   // no Link
+    e.g.Set<std::uint64_t>(EquipGame::kEu + addr::kEquipUserActor, EquipGame::kCopy);   // its eu names another actor
+    e.g.writes.clear();
+    CHECK(EquipFrame(e) == EquipRegistration::none);
+    CHECK(e.g.writes.empty());
+    CHECK(e.Cur() == 0);
+}
+
+TEST_CASE("row 499: the slot changed by the game between the read and the write: not written") {
+    using CoopPuppet::EquipRegistration;
+    EquipGame e;
+    e.Slot(0, 0);
+    const auto v = CoopPuppet::ReadEquipSlot(e.g, EquipGame::kMain, EquipGame::kLink);
+    REQUIRE(v);
+    e.Slot(EquipGame::kOtherEu, 0x99);   // the game's own setup registered another one meanwhile
+    CHECK_FALSE(CoopPuppet::WriteEquipSlot(e.g, *v, CoopPuppet::EquipSlotNeed(*v, DressedCopy)));
+    CHECK(e.Cur() == EquipGame::kOtherEu);
+}
+
+TEST_CASE("row 499 / review C1: a dying Link is never written back (stable Link + eu + scene, no local event, N frames)") {
+    using CoopPuppet::EquipGuard;
+    const std::uint64_t link = 0x30000000, eu = 0x30002000;
+    EquipGuard guard;
+    // A new Link (or the first frame): never at once.
+    CHECK_FALSE(guard.Step(link, eu, "Field", false, true));
+    for (std::uint32_t i = 1; i < EquipGuard::kFrames; ++i) CHECK_FALSE(guard.Step(link, eu, "Field", false, true));
+    CHECK(guard.Step(link, eu, "Field", false, true));   // the same Link, eu, scene for kFrames frames in a row
+    // Our own Link torn down: its unregister zeroed the slot; the frames of its teardown carry a scene change, a local
+    // event (loading zone, door, warp) or a new Link/eu: each starts the count again, so no write in them.
+    guard.Forget();
+    CHECK_FALSE(guard.Step(link, eu, "Field", false, true));
+    CHECK_FALSE(guard.Step(link, eu, "Field", true, true));     // a local event
+    CHECK_FALSE(guard.Step(link, eu, "Field", false, true));    // counted anew
+    CHECK_FALSE(guard.Step(link, eu, "Shop", false, true));     // a scene change
+    CHECK_FALSE(guard.Step(link, eu, "", false, true));         // the scene not known (a load)
+    CHECK_FALSE(guard.Step(link + 8, eu, "", false, true));     // a new Link
+    CHECK_FALSE(guard.Step(link, eu + 8, "Shop", false, true)); // a new eu
+    CHECK_FALSE(guard.Step(link, eu + 8, "Shop", false, false)); // the slot fine: nothing needed, count 0
+    for (std::uint32_t i = 1; i < EquipGuard::kFrames; ++i) CHECK_FALSE(guard.Step(link, eu + 8, "Shop", false, true));
+    CHECK(guard.Step(link, eu + 8, "Shop", false, true));
+}
