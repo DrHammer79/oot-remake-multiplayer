@@ -1,7 +1,7 @@
 # Enemy forms: play as the enemies you beat
 
-Status: ON again for 0.14.0 (owner 2026-12-03: "throw in everything you have built for 0.14.0 including playable
-enemies"). Out of 0.13.x (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
+Status: ON again for 0.13.2 (owner 2026-12-03: "throw in everything you have built for 0.14.0 including playable
+enemies"). Out of 0.13.0 and 0.13.1 (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
 icons) is in: the CMake option `COOP_ENEMY_FORMS_BUILT` (lichii/hook/core.cmake, hookshot/CMakeLists.txt) now defaults
 to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. `LICHII_COOP_ENEMY_FORMS=0`
 turns forms off.

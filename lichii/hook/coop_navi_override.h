@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-navi-target phase 3 (0.14.0): my own Navi over a player I lock on. The game gives a `_Pvp` copy attention
+// design-navi-target phase 3 (0.13.2): my own Navi over a player I lock on. The game gives a `_Pvp` copy attention
 // type None (its AffiliationRef is Player; navi-target-p0 F0-1), so our Navi does not react to it. While our lock-on
 // names a player's body, we set the game's own attention-type override of the Navi manager to Enemy (3) and put back
 // 4 (= no override, the manager's own reset value) when the lock ends; her own AI then does the rest (her enemy

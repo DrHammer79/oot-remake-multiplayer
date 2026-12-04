@@ -5,7 +5,7 @@ the reporter also thinks pausing causes desync. The owner wants it (2026-11-27).
 build; then a **host option**, solo never changed.
 
 Status: phase 0 (probe) run in a game: PASS (2026-11-27). Phase 1 (the host option) built. **Phase 2: on by default**
-(owner 2026-11-29), with every failure falling back to 0.12.0's menu pause; see "Phase 2" below. **0.14.0: events
+(owner 2026-11-29), with every failure falling back to 0.12.0's menu pause; see "Phase 2" below. **0.13.2: events
 stop only their own cast** (owner 2026-12-03: "Nothing should" pause in multiplayer): talks, signs, shops, Navi, item
 gets and cutscenes no longer stop the world in a session; see "Events stop only their own cast" at the end. The host
 row is now called "World never pauses".
@@ -77,7 +77,7 @@ run while the menu draws; does the pad reach Link through the menu.
 - **Status**: with the option on, a menu player sends `in_menu` but not `paused`, so counters, switches and boss
   ownership keep following them (no hand-over: the desync this row is about).
 - **Timers and events**: the world's timers run (a heat or water timer, a minigame). An event (cutscene) keeps its own
-  pause: only the menu's hold is let go, never another's. (0.14.0: events run too, through another way; see "Events
+  pause: only the menu's hold is let go, never another's. (0.13.2: events run too, through another way; see "Events
   stop only their own cast".)
 - **Solo and co-op idle**: unchanged (no session, or the option off: nothing is released).
 
@@ -134,7 +134,7 @@ nothing is released and nothing changes (solo, co-op idle and today's co-op paus
 2. **The row** on the Host settings page (`coop_pause_menu.cpp` HostRuleLines, after Shared floor switches, the same
    `Toggle` + `ruled_help`; `Act::kPauseWorld`, Change as kFloorSwitches): "World runs in menus", help: "On: in a game you
    host, the world keeps going while a player is in the pause menu (enemies can still hit them). Used at your next
-   Host." The game's own panes and font (the existing Toggle row), no new pane. (0.14.0: the row is "World never
+   Host." The game's own panes and font (the existing Toggle row), no new pane. (0.13.2: the row is "World never
    pauses", help "On: in a game you host, the world keeps going in menus, talks and cutscenes (enemies can hit you in
    menus, not while you read). Applies at your next Host."; see the last section.)
 3. **The release** (`coop_pause_world_module.cpp` OnScreen, the game's thread): while the setting is in force, in a
@@ -218,7 +218,7 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   even with the world running (`coop_hook.cpp` CoopTime::Frame): harmless (the catch-up only counts reads where the
   clock stood) but wrong, now not while the world runs.
 - **What still pauses, by design (0.13.0):** an event (cutscene), Game Over, an item get or text box: their holds are not the
-  menu's and are never touched. (0.14.0: events no longer pause a session's world, see "Events stop only their own
+  menu's and are never touched. (0.13.2: events no longer pause a session's world, see "Events stop only their own
   cast"; Game Over still does.) The quick-switch menu, if it takes a hold that is not in `kMenuHolds`: read from main
   (build of `dump/main.plain`, 2026-11-29): the PauseMgr Request (there main+0xafba80, key in w0) has only four
   callers: the menu's three states (0x2d6994 0xba597383, 0x33eb548 0xb584333e, 0x33eca7c 0x90ddf88b) and one
@@ -301,7 +301,7 @@ section 2's first offsets are the starts of the records; the value is the record
   wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
   panes are not drawn.
 
-## Events stop only their own cast (design-pause-run-v2, 0.14.0)
+## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause
 the game either. Nothing should." So in a session with the host's row on, when a player talks to someone, reads a
@@ -397,7 +397,7 @@ are left to the game.
   `coop_dbno_body.cpp` (Crawl::Next) holds the same no-reaction key as a downed Link (`lying || shielded`). Solo or row
   off: the bool is false.
 - **What the others see.** `PLAYER_STATUS` still carries `in_cutscene`; the bits sent did not change. With the row in
-  force, a 0.14.0 game reads `in_cutscene` as "cannot be hit" only, not "his world stands still"
+  force, a 0.13.2 game reads `in_cutscene` as "cannot be hit" only, not "his world stands still"
   (`coop/host/sampler.hpp` `world_stopped_bits(mask, in_force)`). `paused`, `loading`, `in_menu` and `dead` keep their
   meaning. So a player in an event keeps leading and following lifts (`coop_objects.cpp` kCounterAway, the one rule
   that read `in_cutscene` as a world stop). Unchanged on purpose: he is not a PvP, lift or form-hit target, a downed

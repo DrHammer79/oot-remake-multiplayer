@@ -256,7 +256,7 @@ try {
     Check (@(Get-KitPackArgs '' '' '') -contains '--puppet-carry') 'the kit''s pack command: --puppet-carry (row 7, puppet-carry-0121: the pose on <copy>_Carry twins)'
     # Row 342 redo P0 (forms-342-next): the marker's own flag, only for a kit whose module carries hookshot\ENEMY-FORMS.txt
     # (make_kit_hookshot.ps1, from the build's CMakeCache); never from the player's PC's settings.
-    Check (@(Get-KitPackArgs '' '' '') -contains '--enemy-forms') 'the kit''s pack command: --enemy-forms (enemy forms on from 0.14.0)'
+    Check (@(Get-KitPackArgs '' '' '') -contains '--enemy-forms') 'the kit''s pack command: --enemy-forms (enemy forms on from 0.13.2)'
     # Row 490: the voice cache folder only when the caller names one (hookshot-build.ps1 does; the lanes do not).
     $vcArgs = @(Get-KitPackArgs '' '' '' 'X:\kit\hookshot\voice-cache')
     $vcAt = [array]::IndexOf($vcArgs, '--voice-cache')
