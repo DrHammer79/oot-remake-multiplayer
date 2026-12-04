@@ -1183,7 +1183,7 @@ Pad AnimPad(float stick, std::optional<std::string> command, std::optional<float
 }
 }  // namespace
 
-TEST_CASE("form move P2: an ability's frame advancing keeps it playing; held 3 calls ends it") {
+TEST_CASE("form move P2: an ability's frame advancing keeps it playing, held 3 calls ends it") {
     Driver d = Attacking();
     // Frames 11..39: the clip advances one a call.
     for (std::uint64_t f = 11; f <= 39; ++f) {
