@@ -180,6 +180,8 @@
 #include "hos_coop_event_veto.h"
 #include "hos_coop_kill_count.h"
 #include "coop_kill_gate.h"
+#include "hos_coop_navi_pos.h"
+#include "coop_navi_pos.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -3054,6 +3056,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_KILL_COUNT)
                          ? "wrapped (no kill counts in the Boss Rush hall, for a copy, or with another enemy's hit)"
                          : "not wrapped in this hookshot.exe (patch 0070): every death the game counts adds a kill");
+            LOG_INFO(Core, "coop: navi pos: Navi's fly-to point {}",
+                     WrapIn(HOS_COOP_WRAP_NAVI_POS)
+                         ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
+                         : "not wrapped in this hookshot.exe (patch 0075): she waits beside another player's face");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3848,6 +3854,28 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 CoopRuntime::Write(x[0] + kCountBits, &cleared, sizeof cleared);
                 return 1;
             }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_NAVI_POS) {
+        // design-fix-494 option C (patch 0075, hos_coop_navi_pos.h, coop_navi_pos.h): the point Navi flies to for one
+        // of her target slots (x0 the slot). For a slot holding ANOTHER player's body (the snapshot NaviOverrideFrame
+        // publishes once a frame; never our own Link) its affiliation byte reads Enemy during the call, so her own AI
+        // takes the manager's place (over the head) instead of the wait place beside the face; phase 1 puts Player
+        // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs.
+        // AI queries may run off the main thread: the held slot is per thread.
+        thread_local CoopNaviPos::Held held;
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
+        if (phase == 0) {
+            if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
+                static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
+                if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
+                    LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
+                }
+            }
+        } else if (phase == 1) {
+            CoopNaviPos::Leave(read, write, held);
         }
         return 0;
     }
