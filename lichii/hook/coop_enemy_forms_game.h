@@ -141,6 +141,10 @@ bool IsForm(std::uint64_t bsa) noexcept;
 // design-forms-pvp-hit P1 (any thread): our own enemy form is live (the caller's form_live: made, found, on Link's
 // place). A PvP strike on us then goes through HurtOurLink (CoopPvpNative::ApplyPathB).
 bool OurFormOn() noexcept;
+// design-forms-pvp-hit P2 (any thread): a PvP strike was applied to our form (CoopPvpNative::PathBApply::form_hurt):
+// the body's small-hit reaction is asked at the caller's next move (ef::Pad::hit), streamed to the others' copies
+// by FORM_MOVES once taken. Nothing while no form is live.
+void AskReaction() noexcept;
 // The action verb wrap (any game thread): true when the request is not ours (our caller's, `own`) and is answered
 // `*answer` (taken) without the game: only the pad asks the form's moves (row 342 P-AI), but for the world's verbs
 // (WorldVerb: landing, falling and its body's own reactions, every Interrupt* verb). The form's brain verb is never changed by us and never refused (no AI to hold).

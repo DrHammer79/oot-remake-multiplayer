@@ -1299,8 +1299,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // Row 312 (lift-drop-0131): never switch it off while a Lifter holds it. The game's pick-up
                         // keeps the copy through this attention sender: switched off at the lift start (0ffdccead,
                         // reverted) the pick-up fell from main 42/sub 43 to 40/0 a few frames in (owner-final3 B 72055-72071).
-                        // design-forms-pvp-hit P1 (C2): an unseen hurt body is no lock-on target yet (phase 2).
-                        if (TargetDrawn(*t)) pvp_aim[pvp_owner] = slot.actor;
+                        // design-forms-pvp-hit P2 (C2): an unseen hurt body (a formed player's _Pvp donor or plain
+                        // _Pvp puppet) IS a lock-on target: ZL takes the player in their enemy form, the marker on the
+                        // hidden body (the enemy's middle). (The twin branch above already publishes it while shown.)
+                        if (t->show != Show::hide) pvp_aim[pvp_owner] = slot.actor;
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their

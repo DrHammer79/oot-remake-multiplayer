@@ -788,6 +788,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 // door, as a hit on the form takes Link's hearts (written if the game takes no hit within 0.4 s).
                 CoopPvp::NoteHurt(now_us);
                 CoopObjects::HurtOurLink(d->take, s.at, s.from);
+                CoopEnemyFormsGame::AskReaction();  // design-forms-pvp-hit P2: the form flinches on every screen
                 const std::int32_t before = d->result.life + d->take;
                 LOG_INFO(Core, "coop: pvp: strike on our form: {} quarters, life {} -> {} (P{}'s strike {}, {})", d->take,
                          before, d->result.life, a, s.seq,
