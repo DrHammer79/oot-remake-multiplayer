@@ -255,6 +255,29 @@ TEST_CASE("lift player: a game that cannot hold our Link refuses at once (row 43
     }
 }
 
+TEST_CASE("lift player: carry-form: a player in an enemy form is not lifted (busy)") {
+    // owner 12-04: "the carry prompt should go away when you're a form"; a formed player is neither carried nor carries.
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    {
+        Victim v;
+        Local l = Here();
+        l.formed = true;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::busy);
+        CHECK(v.By() == 0);
+        CHECK_FALSE(v.Carried());
+        const auto s = v.Frame(l, kFrame);
+        CHECK_FALSE(s.input_off);
+    }
+    {
+        Victim v;  // back to Link: lifted as before
+        Local l = Here();
+        l.formed = false;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::none);
+        CHECK(v.By() == 1);
+    }
+}
+
 TEST_CASE("lift player: the lifted game decides (event, down, busy, far, lifting someone)") {
     const proto::LiftAsk ask{1, 2};
     const Vec3 close_by{10.5f, 0.0f, 10.0f};

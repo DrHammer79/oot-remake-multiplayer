@@ -29,6 +29,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_dbno_game.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_lift_player.h"
 #include "coop_native_player_game.h"
@@ -171,7 +172,7 @@ void EndOurLift(Glue& g) {
     g.input_off_us.store(0);
     g.buttons_us.store(0);
     g.carried.store(false);
-    CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
+    CoopLiftPrompt::SetCarried(false);
     g.flying = false;
     CoopPuppet::SetOurCarry(CoopPuppet::OurCarry::none);  // row 419: the carrier copy's Lifter lets go (the game's drop)
     LogHeldPreAbyssCount();                                // row 461 (also on a disconnect)
@@ -450,6 +451,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.lifting = g.lifter.Held() != 0 || g.lifter.LiftGoesOn();
     local.lifter_holds = CoopPuppet::OurLinkLifterHeld();  // carry-edge-0121: the carrier copy's Lifter holds us
     local.young = reading && reading->age == proto::Age::child;
+    local.formed = CoopEnemyFormsGame::OurFormOn();  // carry-form: a formed player is not lifted (Victim::Ask busy)
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
     // Row 438: a carrier is held here only by its real Player copy or by the seat ride (Local::can_hold).
     local.can_hold = CoopNativePlayerGame::On() || CoopPuppet::CarrySeat().has_value();
@@ -606,7 +608,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     g.carried.store(g.victim.Carried());
     // Row 312 (patch 0062, coop_lift_prompt.h): no action prompt while our Link is carried (Hookshot's guard).
-    CoopLiftPrompt::Set(CoopLiftPrompt::ModeOf(g.victim.Carried()));
+    CoopLiftPrompt::SetCarried(g.victim.Carried());
     if (step.freed) {
         LOG_INFO(Core, "coop: lift: our Link freed itself from P{}{}", step.freed->lifter,
                  step.freed->refusal == proto::LiftRefusal::not_young ? " (not a young Link now)"
