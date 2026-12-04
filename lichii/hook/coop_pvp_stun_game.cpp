@@ -11,7 +11,10 @@
 #include <utility>
 
 #include "common/logging.h"
+#include "coop/protocol/messages.hpp"
+#include "coop_colors.h"
 #include "coop_dbno_body.h"
+#include "coop_objects.h"
 #include "coop_pvp_stun.h"
 
 namespace CoopPvpStunGame {
@@ -53,6 +56,9 @@ struct State {
     CoopPvpStun::Round round;
     std::atomic<bool> on{false};          // round.On(), for the wrap's lock-free first check
     std::atomic<bool> form_held{false};   // round.FormHeld(), for the pad hook (phase 2)
+    std::atomic<bool> looks_any{false};   // stuns.Any(): a stun look is on (or its 0 is due), phase 3
+    CoopColors::PlayerStuns stuns;        // phase 3: whose body gets the stun look
+    CoopColors::StunLooks looks;          // ... written (the calc thread, Next)
     std::atomic<std::uint64_t> bsa{0};    // our Link's BSA (learnt at the wrap)
     // Our Link's own asking node, slot and flags (the scheduler's Walk / Wait on its main slot), as the crawl learns
     // them (coop_dbno_body.cpp Crawl::Skip).
@@ -101,6 +107,50 @@ void LogEnded(State& s) {
     }
 }
 
+// (the lock is held; the calc thread) Phase 3: the stun look on our Link while our Link round is on and on our
+// copies of stunned players, the 0 where it ends. A body is written only while it is our Link or one of the players'
+// live _Pvp bodies (shown or parked): a deleted copy's memory is never written.
+void ShowLooks(State& s, CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+    if (s.round.On() && s.round.mode() == CoopPvpStun::Mode::link) {
+        s.stuns.Keep(0);
+    } else {
+        s.stuns.End(0);
+    }
+    if (!s.stuns.Any()) {
+        s.looks_any.store(false, std::memory_order_release);
+        return;
+    }
+    const auto link = CoopObjects::OurLinkActor();
+    const auto& director = CoopPuppet::TheDirector();
+    const auto body_of = [&](std::uint8_t key) -> std::uint64_t {
+        return key == 0 ? link.value_or(0) : director.LivePvpActor(key);
+    };
+    const auto alive = [&](std::uint64_t actor) {
+        if (actor == 0) {
+            return false;
+        }
+        if (link && *link == actor) {
+            return true;
+        }
+        for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+            if (director.LivePvpActor(p) == actor) {
+                return true;
+            }
+            for (const std::uint64_t parked : director.LivePvpParkedActors(p)) {
+                if (parked == actor) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    s.looks.Show(guest, s.stuns.Wants(now_ms, body_of), alive);
+    if (const auto line = s.looks.Say(now_ms * 1000)) {
+        LOG_INFO(Core, "coop: pvp stun: {}", *line);
+    }
+    s.looks_any.store(s.stuns.Any(), std::memory_order_release);
+}
+
 std::optional<CoopPuppet::Call> Ask(State& s, CoopPuppet::Guest& guest, std::uint64_t main_base) {
     // (the lock is held; the block exists) As Crawl::Ask: the scheduler's own node, slot and flags.
     coop::protocol::BossAction action;
@@ -138,6 +188,20 @@ bool Start(std::uint8_t attacker, std::uint32_t seq, bool form) {
     return true;
 }
 
+void CopyLook(std::uint8_t player, bool on) {
+    if (player == 0) {
+        return;
+    }
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (on) {
+        s.stuns.Start(player, SteadyMs(), CoopPvpStun::kStunMs);
+    } else {
+        s.stuns.End(player);
+    }
+    s.looks_any.store(s.stuns.Any(), std::memory_order_release);
+}
+
 bool Refuses() {
     State& s = S();
     std::lock_guard lock(s.mutex);
@@ -166,11 +230,14 @@ bool Struck() {
 void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bool form_on, bool carried,
            std::optional<std::string_view> anim) {
     State& s = S();
-    if (!s.on.load(std::memory_order_acquire)) {
+    if (!s.on.load(std::memory_order_acquire) && !s.looks_any.load(std::memory_order_acquire)) {
         return;
     }
     std::lock_guard lock(s.mutex);
     const std::uint64_t now = SteadyMs();
+    if (!pvp_on) {
+        s.stuns.EndAll();  // phase 3: no stun look on anyone's copy with PvP off (each gets its 0 at the next Next)
+    }
     if (s.round.On()) {
         if (!s.scene) {
             s.scene = scene;  // the round's scene: the first frame after its start
@@ -243,6 +310,9 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         s.pending = Pending::none;
         const auto want = s.round.Frame(now);
         LogEnded(s);  // (time)
+        if (s.looks_any.load(std::memory_order_acquire) || s.round.On() || s.stuns.Any()) {
+            ShowLooks(s, guest, now);  // phase 3 (plain stores, as the row 344 copies' looks)
+        }
         if (!want || main_base == 0) {
             return std::nullopt;
         }

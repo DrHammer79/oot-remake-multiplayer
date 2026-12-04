@@ -1939,4 +1939,19 @@ inline ResultPlay PlayResult(const proto::PvpResult& r, std::uint8_t self) {
     return landed ? ResultPlay::replay_on_copy : ResultPlay::none;
 }
 
+// design-pvp-nut-stun phase 3: what a PVP_RESULT about ANOTHER player (the attacker's game and every third game)
+// does to the stun look on our copy of them: a nut's stun taken (taken, amount 0, the nut flash's kind words: the
+// victim's path B answers a stun so, IsStunStrike) starts it for kStunMs; a damaging strike that landed on them ends
+// it (their game ends the stun on the hit's flinch, coop_pvp_stun.h StunEnds). Our own results (we are the victim)
+// are none: our look follows our own round.
+enum class CopyStunLook : std::uint8_t { none, start, end };
+inline CopyStunLook CopyStunOf(const proto::PvpResult& r, std::uint8_t self) {
+    if (self == 0 || r.player_number == self || r.player_number == 0) return CopyStunLook::none;
+    if (r.outcome == proto::PvpOutcome::taken && r.amount == 0 && IsNutFlashWords(r.kind[0], r.kind[1])) {
+        return CopyStunLook::start;
+    }
+    const bool landed = r.outcome == proto::PvpOutcome::taken || r.outcome == proto::PvpOutcome::guard_broken;
+    return landed && r.amount > 0 ? CopyStunLook::end : CopyStunLook::none;
+}
+
 }  // namespace CoopPvpNative
