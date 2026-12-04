@@ -53,6 +53,7 @@ std::set<std::uint8_t> HideLinkOf();
 std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept;
 void NoteFoeHit(std::uint8_t player, std::int32_t sum);
 
+
 // The wraps (any game thread).
 bool IsCopy(std::uint64_t bsa) noexcept;
 bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept;  // (as CoopEnemyFormsGame::OnBrainVerb)
