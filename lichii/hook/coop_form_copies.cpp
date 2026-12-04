@@ -311,4 +311,30 @@ std::optional<Copies::Ask> Copies::AskNow(bool live, const std::vector<proto::Fo
     return Ask{*pick, kCopyNode, pick->action.changed};
 }
 
+bool RepeatsEachFrame(std::int32_t verb, const Loco& kind) {
+    return !kind.hop && verb != 0 && (verb == kind.walk || verb == kind.run);
+}
+
+Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {
+    if (!RowsUsable(rows) || ((*rows)[2] == 0.0f && (*rows)[8] == 0.0f)) {
+        return at;
+    }
+    const float yaw = std::atan2((*rows)[2], (*rows)[8]);
+    return {at[0] + m * std::sin(yaw), at[1], at[2] + m * std::cos(yaw)};
+}
+
+std::optional<Copies::Ask> Copies::RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
+                                             std::optional<std::int32_t> slot, const Place& at,
+                                             const std::optional<Rows>& rows) {
+    if (!live || !repeat || (slot && WorldVerb(*slot))) {
+        return std::nullopt;
+    }
+    Ask a{*repeat, kCopyNode, false};
+    a.move.action.flags = 0;  // (no start-over: a repeat only updates the place, fact 2)
+    a.move.action.changed = false;
+    const Place p = LeadPlace(at, rows, kRepeatLeadM);
+    a.move.action.places[0] = proto::Vec3{p[0], p[1], p[2]};
+    return a;
+}
+
 }  // namespace CoopFormCopies
