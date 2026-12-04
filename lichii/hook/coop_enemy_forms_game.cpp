@@ -248,8 +248,8 @@ public:
                 }
                 if (taken && sent_.Take(asked_.verb, asked_loco_)) {
                     // row 342 P3: the others' copies ask it too; design-form-move P1 (4): a locomotion verb only when
-                    // it changed (never a per-frame repeat).
-                    CoopFormCopiesGame::OurMoveTaken(asked_);
+                    // it changed (never a per-frame repeat); design-form-actions-all P2: with its variation.
+                    CoopFormCopiesGame::OurMoveTaken(asked_, asked_variant_);
                 }
                 if (asked_slot_ && result != bn::addr::kActionSlotBusy &&
                     (asks_noted_ < 12 || asks_noted_ % 50 == 0)) {
