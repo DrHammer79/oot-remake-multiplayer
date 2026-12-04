@@ -624,7 +624,7 @@ button layout was known):
   `{Shop_SelectItemPrice}` in `text`; two equal lines in a row are two boxes. A box's `speaker` can be the name of the
   box before when the name pane is set late: check the first box after a speaker change.
 
-### Check by hand (the world never pauses, 0.14.0)
+### Check by hand (the world never pauses, 0.13.2)
 
 Two games in a session, the host's Settings row "World never pauses" on (the default). The design and the log lines
 are in [pause-world.md](pause-world.md), "Events stop only their own cast". Game A does each step, game B watches:

@@ -43,7 +43,7 @@ namespace coop::protocol {
 // new, JOIN_KNOCK's flag bit 1 is the wait for the host's seed check, and MOD_SETTINGS values go up to 400 characters
 // (256 before: an OOTRR settings string is up to 400). A protocol 18 reader cannot read such a HELLO, so mixed versions
 // are refused at HELLO.
-// 20 (0.14.0): MOD_SETTINGS and REFUSED's randomizer values go up to kMaxModSettingValueChars (30000) each, all values
+// 20 (0.13.2): MOD_SETTINGS and REFUSED's randomizer values go up to kMaxModSettingValueChars (30000) each, all values
 // of one message together at most kMaxModSettingValuesBytes (row 447: an OOTRR settings string with excluded
 // locations is longer than 400, up to about 34000). A protocol 19 reader refuses such a value as string_too_long and
 // drops the whole message (the guest builds another world), so mixed versions are refused at HELLO.
@@ -607,7 +607,7 @@ struct NaviSample {
   bool operator==(const NaviSample&) const = default;
 };
 
-// NAVI_STATE (0.14.0, design-navi-target): the XLink properties a player's own Navi's effects pick her look by
+// NAVI_STATE (0.13.2, design-navi-target): the XLink properties a player's own Navi's effects pick her look by
 // (her AttentionType and her locking-on / hidden bools, which her AI sets), so the others set the same on their
 // copy of that player's fairy and the game shows her own target colour and lock ring. Sent on the samples channel
 // (unreliable) at once on a change, then every 500 ms (with every NAVI_SAMPLE while `target` is not 0). `target`
