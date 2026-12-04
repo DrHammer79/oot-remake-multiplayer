@@ -66,6 +66,7 @@ std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
+std::atomic<std::uint8_t> g_our_thrown_state{0};           // row 460: OurLinkThrownState (CoopLiftPlayer::ThrownState)
 std::atomic<int> g_carry_seat{-2};                         // CarrySeat: -2 not read yet, -1 off, else the seat
 struct KeptPlace {
     Vec3 drawn{};
@@ -4193,6 +4194,16 @@ std::optional<Call> Director::ThrowFlyCall(Slot& slot, Guest& guest) {
         }
     }
     const bool thrown_state = dir_at != 0 && work != 0 && state == tf::kStateThrown;
+    // Row 460 (design-fix-460-461): the game's own word that the throw is over, for the Victim's landing: our carrier's
+    // throw, the Liftable state read: 6 -> on; another after on -> over. A failed read changes nothing.
+    if (slot.throw_clear && liftable != 0 && state != 0xffffffffu) {
+        using TS = CoopLiftPlayer::ThrownState;
+        if (state == tf::kStateThrown) {
+            g_our_thrown_state.store(static_cast<std::uint8_t>(TS::on), std::memory_order_relaxed);
+        } else if (g_our_thrown_state.load(std::memory_order_relaxed) == static_cast<std::uint8_t>(TS::on)) {
+            g_our_thrown_state.store(static_cast<std::uint8_t>(TS::over), std::memory_order_relaxed);
+        }
+    }
     // (taken once a throw, before its flight: never again after its landing's stop)
     const bool before = slot.throw_fly == tf::Phase::idle || slot.throw_fly == tf::Phase::waiting;
     if (slot.throw_clear && thrown_state && before && !slot.throw_fly_moved) {
@@ -7548,7 +7559,10 @@ void SetOurCarrier(std::uint8_t number) {
 void SetOurCarry(OurCarry carry) {
     g_our_carry.store(g_watch_places.load() ? static_cast<std::uint8_t>(carry) : 0, std::memory_order_relaxed);
     if (carry == OurCarry::none) g_our_lifter_holds.store(false, std::memory_order_relaxed);
-    if (carry != OurCarry::thrown) g_our_got_off.store(false, std::memory_order_relaxed);
+    if (carry != OurCarry::thrown) {
+        g_our_got_off.store(false, std::memory_order_relaxed);
+        g_our_thrown_state.store(0, std::memory_order_relaxed);  // row 460: unseen
+    }
 }
 
 void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
@@ -7557,6 +7571,10 @@ void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
 
 bool OurLinkGotOff() {
     return g_our_got_off.load(std::memory_order_relaxed);
+}
+
+std::uint8_t OurLinkThrownState() {
+    return g_our_thrown_state.load(std::memory_order_relaxed);
 }
 
 std::optional<std::int32_t> CarrySeat() {

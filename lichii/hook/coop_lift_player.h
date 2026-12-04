@@ -156,11 +156,14 @@ inline constexpr std::uint64_t kLostUs = 500'000;
 inline constexpr std::uint64_t kThrownNoFallUs = 700'000;  // carry-fable S2: thrown, off the seat, never in Fall
 inline constexpr std::uint64_t kThrownMaxUs = 4'000'000;  // row 419: a guard only: a throw ends on the game's own landing (Victim)
 // Row 460 (owner owner-0140b: "Throwing sometimes just sends straight up"; P2 log 11504-11547 / 13574-13615): in the first
-// ~6 frames of the game's own throw our Link's main verb blips Land 32 while it still RISES (+0.11 m a frame). A landing
-// is the verb off Fall AND our Link no longer going up: kLandDropM under the flight's peak, or off Fall kLandHoldUs in a
-// row (a landing on something higher than the hands, or a reading that missed the drop).
-inline constexpr float kLandDropM = 0.05f;
+// <= 6 frames of the game's own throw our Link's main verb blips Land 32 while it still RISES (+0.11 m a frame) and its
+// Liftable is still in the game's thrown state 6. A landing (design-fix-460-461) is the verb off Fall AND the game's own
+// thrown state over (ThrownState::over), or off Fall kLandHoldUs in a row (state never seen, or still 6 after a real
+// landing: water, standing on something). kLandHoldUs = 3x the longest blip seen, < kThrownNoFallUs.
 inline constexpr std::uint64_t kLandHoldUs = 300'000;
+// Row 460: our thrown Link's Liftable state, as the director reads it each frame (CoopPuppet::OurLinkThrownState):
+// unseen (not read yet this throw), on (6, thrown), over (6 seen, then another: the game's throw is over).
+enum class ThrownState : std::uint8_t { unseen = 0, on = 1, over = 2 };
 inline constexpr float kStruggleFull = 10.0f;              // break free: this many presses/pushes ...
 inline constexpr float kStruggleDrainPerS = 2.0f;          // ... less this much a second of the hold
 inline constexpr std::uint64_t kFreeGraceUs = 2'000'000;   // struggled free: no new lift this long
@@ -1685,18 +1688,16 @@ public:
             // throw-fable-2: the game's own jump attack out of the fall is still the flight (in the air until its
             // own landing: Land, Wait, Swim, Slide by the JumpAttack scheduler).
             s.attacking = local.main_verb && *local.main_verb == verb::kJumpAttack;
-            if (local.our_link && (!has_peak_ || (*local.our_link)[1] > peak_y_)) {
-                has_peak_ = true;  // row 460: the flight's highest point so far
-                peak_y_ = (*local.our_link)[1];
-            }
             if (local.main_verb && (*local.main_verb == verb::kFall || s.attacking)) {
                 fell_ = true;
                 off_fall_us_ = 0;
-            } else if (fell_ && local.main_verb && LandedNow(local, now_us)) {
-                s.released = true;  // landed by the game's own fall
-                End();
-                return s;
-            } else if (got_off_ && now_us - thrown_us_ >= kThrownNoFallUs) {
+            } else if (fell_ && local.main_verb) {
+                if (LandedNow(now_us)) {
+                    s.released = true;  // landed by the game's own fall (row 460: its thrown state over, or held)
+                    End();
+                    return s;
+                }
+            } else if (!fell_ && got_off_ && now_us - thrown_us_ >= kThrownNoFallUs) {
                 // carry-fable S2: off the seat (the game's get-off put our Link on a safe spot) and never in Fall:
                 // it stands already; no kThrownMaxUs wait with its input off.
                 s.released = true;
@@ -1758,6 +1759,8 @@ public:
     std::optional<Vec3> ThrowVelocity() const { return Thrown() ? std::optional<Vec3>(throw_velocity_) : std::nullopt; }
     // carry-fable S2: the director's word that our Link is off the seat after a throw (CoopPuppet::OurLinkGotOff).
     void SetGotOff(bool off) { got_off_ = off && by_ != 0 && thrown_; }
+    // Row 460: the director's read of our thrown Link's Liftable state (CoopPuppet::OurLinkThrownState).
+    void SetThrownState(ThrownState state) { thrown_state_ = by_ != 0 && thrown_ ? state : ThrownState::unseen; }
     void Reset() { *this = Victim{}; }
 
 private:
@@ -1775,15 +1778,13 @@ private:
         throw_velocity_ = Vec3{};
     }
     void ResetLanding() {
-        has_peak_ = false;
-        peak_y_ = 0.0f;
+        thrown_state_ = ThrownState::unseen;
         off_fall_us_ = 0;
     }
-    // Row 460: the verb is off Fall now; whether our Link has come down (not the throw's first-frame Land blip).
-    bool LandedNow(const Local& local, std::uint64_t now_us) {
+    // Row 460: the verb is off Fall now; whether it is the landing (not the throw's first-frame Land blip).
+    bool LandedNow(std::uint64_t now_us) {
         if (off_fall_us_ == 0) off_fall_us_ = now_us == 0 ? 1 : now_us;
-        if (local.our_link && has_peak_ && (*local.our_link)[1] <= peak_y_ - kLandDropM) return true;
-        return now_us - off_fall_us_ >= kLandHoldUs;
+        return thrown_state_ == ThrownState::over || now_us - off_fall_us_ >= kLandHoldUs;
     }
 
     std::uint8_t by_ = 0;
@@ -1796,8 +1797,7 @@ private:
     std::uint64_t free_us_ = 0;    // when our Link last struggled free (0 never)
     bool thrown_ = false;          // row 419: thrown (Place flying); the game's own throw flies our Link
     bool fell_ = false;            // row 419: our Link's main verb was Fall since the throw
-    bool has_peak_ = false;        // row 460: thrown, the highest our Link has been since the throw (peak_y_)
-    float peak_y_ = 0.0f;
+    ThrownState thrown_state_ = ThrownState::unseen;  // row 460: the game's own thrown state (SetThrownState)
     std::uint64_t off_fall_us_ = 0;  // row 460: after Fall, since when the verb is off Fall (0: not)
     std::uint64_t thrown_us_ = 0;
     // carry-hold-rc13: whether the carrier copy's Lifter held our Link on the last held frame (not known: yes), and
