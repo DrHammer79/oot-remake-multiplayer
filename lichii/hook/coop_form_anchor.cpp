@@ -124,6 +124,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         form_entities_.Reset();  // design-forms-0433 F4: another form (or none): its bodies are new
         form_entities_said_ = false;
         layers_said_ = false;  // another form (or none): its sensor layers are logged afresh (design-form-attack A1 step 4)
+        switch_body_ = 0;      // design-fix-492 F1b: the new form's body is asked afresh (nothing given back: deleted)
+        switch_wait_ = 0;
     }
     if (link_ == 0) {
         return;
@@ -282,11 +284,23 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         return;
     }
     body_.Hidden(before);
-    const auto slots = NoHitSlots(guest);
-    if (slots.empty()) {
+    EntityNoHitReadBack(guest);  // (design-fix-492 F1: last frame's flags, before this frame's calls)
+    const auto entities = Entities(guest, link_);
+    if (entities.empty()) {
+        Failed(kFailEntities, "his entity bodies (no layer changed, none made no-hit)");
+    }
+    std::vector<std::uint64_t> entity_bodies;
+    for (const auto& e : entities) {
+        entity_bodies.push_back(e.body);
+    }
+    const auto slots = NoHitSlots(guest, entity_bodies);
+    if (std::none_of(slots.begin(), slots.end(), [](const Slot& s) { return !s.entity; })) {
         Failed(kFailSensors, "his sensor bodies or no-hit map (no sensor made no-hit)");
     }
     for (const Slot& slot : slots) {
+        if (slot.entity) {
+            continue;  // (EntityNoHit below)
+        }
         std::uint32_t was = 0;
         if (guest.Fetch32(slot.value_at, ef::NoHit::kOurBit, 0, &was) && no_hit_.Marked(slot.body, was)) {
             CoopPuppet::Call c;
@@ -296,10 +310,9 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             calls_.push_back(c);
         }
     }
-    const auto entities = Entities(guest, link_);
-    if (entities.empty()) {
-        Failed(kFailEntities, "his entity bodies (no layer changed)");
-    }
+    // design-fix-492 F1: his entity bodies no-hit too (their no-hit calls before the layer-mask calls below; the
+    // Character-bit step and F4 stay: they cost nothing and cover the frames before the flag lands).
+    EntityNoHit(guest, entity_bodies, slots);
     for (const auto& [body, mask] : entities_.Off(entities)) {
         CoopPuppet::Call c;
         c.function = main_ + addr::kLayerMaskSetter;
@@ -318,6 +331,9 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         c.x[1] = mask;
         calls_.push_back(c);
     }
+    if (form_presses_switches_) {
+        FormOnPlayerLayer(guest, form_bodies);
+    }
     if (!form_bodies.empty() && !std::exchange(form_entities_said_, true)) {
         std::string masks;
         for (const auto& b : form_bodies) {
@@ -331,8 +347,8 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         // (design-forms-control-452 P1: the owner's play proves the Anchor ran by this line and its "off" twin.)
         say_("anchor: on (" + std::to_string(entities_.Kept()) + " entity bodies off the Character layer, move state " +
              (state_.Ours() ? "Free" : "Free asked next") + ", " + std::to_string(no_hit_.Count()) +
-             " sensors no-hit; model-visible bits " + Hex(body_.Ours()) + " off, " + std::to_string(gear_.size()) +
-             " gear pieces hidden)");
+             " sensors and " + std::to_string(EntityNoHitCount()) + " entity bodies no-hit; model-visible bits " +
+             Hex(body_.Ours()) + " off, " + std::to_string(gear_.size()) + " gear pieces hidden)");
     }
     if (!layers_said_) {
         if (const auto note = FormSensorLayersNote(guest, form_)) {
@@ -434,9 +450,18 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
     }
     const std::size_t ours = no_hit_.Count();
     std::size_t cleared = 0;
-    for (const Slot& slot : NoHitSlots(guest)) {
+    const auto entities_now = Entities(guest, link_);
+    std::vector<std::uint64_t> entity_bodies;
+    for (const auto& e : entities_now) {
+        entity_bodies.push_back(e.body);
+    }
+    const auto slots = NoHitSlots(guest, entity_bodies);
+    // design-fix-492 F1: his entity bodies' no-hit off first (before his masks are given back below).
+    EntityHitAgain(guest, entity_bodies, slots);
+    for (const Slot& slot : slots) {
         std::uint32_t before = 0;
-        if (no_hit_.Ours(slot.body) && guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
+        if (!slot.entity && no_hit_.Ours(slot.body) &&
+            guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
             ++cleared;
             if (ef::NoHit::Unmarked(before)) {
                 CoopPuppet::Call c;
@@ -449,7 +474,7 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
     }
     no_hit_.Reset();
     const std::size_t kept = entities_.Kept();
-    const auto back = entities_.Back(Entities(guest, link_));
+    const auto back = entities_.Back(entities_now);
     form_entities_.Reset();  // (design-forms-0433 F4: nothing given back to the form, which is deleted)
     form_entities_said_ = false;
     for (const auto& [body, mask] : back) {
@@ -473,6 +498,193 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
          " gear pieces shown)");
 }
 
+// design-fix-492 F1: Link's entity bodies no-hit while hidden. A body that is a key of his no-hit map goes through the
+// map's bookkeeping, as his sensors do (our bit; the setter called only when the value leaves 0, so a body a game
+// requester already holds no-hit is left as it is); a body that is no key is set once directly and kept in
+// entity_direct_. Each body at most once a spell (a second Begin in the form asks nothing again).
+void Anchor::EntityNoHit(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& bodies,
+                         const std::vector<Slot>& slots) {
+    std::size_t asked = 0;
+    for (const Slot& slot : slots) {
+        std::uint32_t was = 0;
+        if (!slot.entity) {
+            continue;
+        }
+        // (a body we set directly that the game has made a key since: from now on through the map)
+        entity_direct_.erase(std::remove(entity_direct_.begin(), entity_direct_.end(), slot.body), entity_direct_.end());
+        if (guest.Fetch32(slot.value_at, ef::NoHit::kOurBit, 0, &was) && entity_no_hit_.Marked(slot.body, was)) {
+            CoopPuppet::Call c;
+            c.function = main_ + addr::kNoHitSetter;
+            c.x[0] = slot.body;
+            c.x[1] = 1;
+            calls_.push_back(c);
+            ++asked;
+        }
+    }
+    for (const std::uint64_t body : bodies) {
+        const bool key = std::any_of(slots.begin(), slots.end(),
+                                     [&](const Slot& s) { return s.entity && s.body == body; });
+        if (key || entity_no_hit_.Ours(body) ||
+            std::find(entity_direct_.begin(), entity_direct_.end(), body) != entity_direct_.end()) {
+            continue;
+        }
+        entity_direct_.push_back(body);
+        CoopPuppet::Call c;
+        c.function = main_ + addr::kNoHitSetter;
+        c.x[0] = body;
+        c.x[1] = 1;
+        calls_.push_back(c);
+        ++asked;
+    }
+    if (asked != 0 && read_back_ == 0) {
+        read_back_ = 1;  // (read back next frame)
+    }
+    if (!entity_said_ && EntityNoHitCount() != 0) {
+        entity_said_ = true;
+        say_("anchor: Link's " + std::to_string(EntityNoHitCount()) + " entity bodies no-hit while hidden (" +
+             std::to_string(entity_no_hit_.Count()) + " by his no-hit map, " + std::to_string(entity_direct_.size()) +
+             " set directly: no key in the map)");
+    }
+}
+
+// design-fix-492 F1 (reviewer condition 2): the frame after the first entity no-hit call, each held body's flag read
+// back (body+0x70 bit 11; still queued = [body+0x60] with +0x100 bit 19). Logged that frame; when not all landed, once
+// more when they have or after kReadBackFrames frames.
+void Anchor::EntityNoHitReadBack(CoopPuppet::Guest& guest) {
+    if (read_back_ <= 0) {
+        return;
+    }
+    std::vector<std::uint64_t> held = entity_no_hit_.Bodies();
+    held.insert(held.end(), entity_direct_.begin(), entity_direct_.end());
+    std::size_t set = 0, queued = 0;
+    for (const std::uint64_t body : held) {
+        std::uint64_t flags = 0, pending = 0, pending_flags = 0;
+        if (guest.Read(body + addr::kBodyFlags, &flags, sizeof flags) && (flags & addr::kBodyNoHitBit) != 0) {
+            ++set;
+        } else if (guest.Read(body + addr::kBodyPendingB, &pending, sizeof pending) && pending != 0 &&
+                   guest.Read(pending + addr::kBodyPendingFlags, &pending_flags, sizeof pending_flags) &&
+                   (pending_flags & addr::kBodyPendingNoHitBit) != 0) {
+            ++queued;
+        }
+    }
+    const int frames = read_back_++;
+    const bool all = set == held.size();
+    if (frames == 1 || all || frames >= addr::kReadBackFrames) {
+        say_("anchor: Link's entity bodies' no-hit read back after " + std::to_string(frames) + " frame" +
+             (frames == 1 ? "" : "s") + ": " + std::to_string(set) + " of " + std::to_string(held.size()) +
+             " set (body+0x70 bit 11), " + std::to_string(queued) + " still queued" +
+             (all ? "" : frames >= addr::kReadBackFrames ? ": the flag did NOT land on all" : ": checked again"));
+    }
+    if (all || frames >= addr::kReadBackFrames) {
+        read_back_ = -1;
+    }
+}
+
+// design-fix-492 F1, leaving: the flag off on every entity body we hold that is still his, before his masks are given
+// back (the caller pushes these calls first). A map key: our bit off, the setter only when ours was all that held it
+// (a game requester's no-hit stays). A body set directly: the setter, unless the map now holds a game requester's bit
+// for it. A body gone meanwhile is skipped.
+void Anchor::EntityHitAgain(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& bodies,
+                            const std::vector<Slot>& slots) {
+    const std::size_t held = EntityNoHitCount();
+    std::size_t off = 0, game_kept = 0;
+    for (const Slot& slot : slots) {
+        std::uint32_t before = 0;
+        if (!slot.entity || !entity_no_hit_.Ours(slot.body) ||
+            !guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
+            continue;
+        }
+        if (ef::NoHit::Unmarked(before)) {
+            CoopPuppet::Call c;
+            c.function = main_ + addr::kNoHitSetter;
+            c.x[0] = slot.body;
+            c.x[1] = 0;
+            calls_.push_back(c);
+            ++off;
+        } else {
+            ++game_kept;
+        }
+    }
+    for (const std::uint64_t body : entity_direct_) {
+        if (entity_no_hit_.Ours(body) || std::find(bodies.begin(), bodies.end(), body) == bodies.end()) {
+            continue;  // (handled by the map above, or gone)
+        }
+        const auto key = std::find_if(slots.begin(), slots.end(), [&](const Slot& s) { return s.body == body; });
+        std::uint32_t value = 0;
+        if (key != slots.end() && guest.Read(key->value_at, &value, sizeof value) &&
+            (value & ~ef::NoHit::kOurBit) != 0) {
+            ++game_kept;  // (the game asked no-hit for it meanwhile: its own)
+            continue;
+        }
+        CoopPuppet::Call c;
+        c.function = main_ + addr::kNoHitSetter;
+        c.x[0] = body;
+        c.x[1] = 0;
+        calls_.push_back(c);
+        ++off;
+    }
+    if (held != 0) {
+        say_("anchor: Link's entity bodies hit again (" + std::to_string(off) + " of " + std::to_string(held) +
+             (game_kept != 0 ? ", " + std::to_string(game_kept) + " kept no-hit by the game's own ask"
+                             : std::string()) +
+             ")");
+    }
+    entity_no_hit_.Reset();
+    entity_direct_.clear();
+    entity_said_ = false;
+    read_back_ = 0;
+}
+
+// design-fix-492 F1b (only with form_presses_switches_): our form's first entity body on entity layer Character goes
+// on entity layer Player (main+0x8d53c0), once a form; its settled layer ([[body+0x150]+8] & 0x3f) is read back each
+// frame until it reads Player (logged) or kReadBackFrames pass (logged: F1a then, no floor switch as a form).
+void Anchor::FormOnPlayerLayer(CoopPuppet::Guest& guest, const std::vector<EntityOff::Body>& form_bodies) {
+    auto settled_layer = [&guest](std::uint64_t body) -> std::optional<std::uint32_t> {
+        std::uint64_t info = 0;
+        std::uint32_t layer = 0;
+        if (!guest.Read(body + addr::kBodyLayerInfo, &info, sizeof info) || info == 0 ||
+            !guest.Read(info + addr::kBodyLayerInfoLayer, &layer, sizeof layer)) {
+            return std::nullopt;
+        }
+        return layer & addr::kBodyLayerBits;
+    };
+    if (form_ == 0 || switch_wait_ < 0) {
+        return;
+    }
+    if (switch_body_ == 0) {
+        for (const auto& b : form_bodies) {
+            const auto layer = settled_layer(b.body);
+            if (layer && *layer == addr::kLayerCharacter) {
+                switch_body_ = b.body;
+                switch_was_ = *layer;
+                switch_wait_ = 1;
+                CoopPuppet::Call c;
+                c.function = main_ + addr::kBodyLayerSetter;
+                c.x[0] = b.body;
+                c.x[1] = addr::kEntityLayerPlayer;
+                calls_.push_back(c);
+                return;
+            }
+        }
+        if (!form_bodies.empty()) {
+            switch_wait_ = -1;
+            say_("anchor: no form body on entity layer Character: the form presses no floor switch (F1a)");
+        }
+        return;
+    }
+    const auto now = settled_layer(switch_body_);
+    if (now && *now == addr::kEntityLayerPlayer) {
+        switch_wait_ = -1;
+        say_("anchor: form body " + Hex(switch_body_) + " on entity layer Player (was " + std::to_string(switch_was_) +
+             "): floor switches see the form");
+    } else if (switch_wait_++ >= addr::kReadBackFrames) {
+        switch_wait_ = -1;
+        say_("anchor: form body " + Hex(switch_body_) + " still on entity layer " +
+             (now ? std::to_string(*now) : std::string("unread")) + " after " + std::to_string(addr::kReadBackFrames) +
+             " frames: the layer change did not take, the form presses no floor switch (F1a)");
+    }
+}
+
 void Anchor::Failed(std::uint32_t bit, const char* what) {
     if ((failed_ & bit) == 0) {
         failed_ |= bit;
@@ -483,6 +695,12 @@ void Anchor::Failed(std::uint32_t bit, const char* what) {
 void Anchor::Drop() {
     failed_ = 0;
     no_hit_.Reset();
+    entity_no_hit_.Reset();
+    entity_direct_.clear();
+    entity_said_ = false;
+    read_back_ = 0;
+    switch_body_ = 0;
+    switch_wait_ = 0;
     entities_.Reset();
     form_entities_.Reset();
     form_entities_said_ = false;
@@ -491,16 +709,14 @@ void Anchor::Drop() {
 }
 
 // Link's sensor bodies as the game's Life invincibility walks them, each with its no-hit map value's address
-// (ef::NoHit). A part unread: that part is skipped (nothing done on it).
-std::vector<Anchor::Slot> Anchor::NoHitSlots(CoopPuppet::Guest& guest) const {
+// (ef::NoHit), and (design-fix-492 F1) those of `entity_bodies` that are keys of the same map. A part unread: that
+// part is skipped (nothing done on it; an entity body that is no key is set directly, Anchor::EntityNoHit).
+std::vector<Anchor::Slot> Anchor::NoHitSlots(CoopPuppet::Guest& guest,
+                                             const std::vector<std::uint64_t>& entity_bodies) const {
     std::vector<Slot> out;
-    std::uint64_t table = 0, physics = 0, lists = 0, list = 0, map = 0, keys = 0, values = 0;
-    std::int32_t n = 0, slots = 0;
+    std::uint64_t table = 0, map = 0, keys = 0, values = 0;
+    std::int32_t slots = 0;
     if (link_ == 0 || !guest.Read(link_ + kActorComponents, &table, sizeof table) || table == 0 ||
-        !guest.Read(table + addr::kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
-        !guest.Read(physics + addr::kPhysicsBodies, &lists, sizeof lists) || lists == 0 ||
-        !guest.Read(lists + addr::kSensorCount, &n, sizeof n) || n <= 0 || n > addr::kMaxBodyList ||
-        !guest.Read(lists + addr::kSensorList, &list, sizeof list) || list == 0 ||
         !guest.Read(table + bn::addr::kComponentNoHit, &map, sizeof map) || map == 0 ||
         !guest.Read(map + bn::addr::kNoHitKeys, &keys, sizeof keys) || keys == 0 ||
         !guest.Read(map + bn::addr::kNoHitValues, &values, sizeof values) || values == 0 ||
@@ -508,28 +724,14 @@ std::vector<Anchor::Slot> Anchor::NoHitSlots(CoopPuppet::Guest& guest) const {
         slots > bn::addr::kNoHitMaxSlots) {
         return out;
     }
-    std::vector<std::uint64_t> bodies;
-    for (std::int32_t i = 0; i < n; ++i) {
-        std::uint64_t entry = 0, group = 0, items = 0;
-        std::int32_t m = 0;
-        if (!guest.Read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
-            !guest.Read(entry + 8, &group, sizeof group) || group == 0 ||
-            !guest.Read(group + 0x10, &m, sizeof m) || m <= 0 || m > addr::kMaxBodyList ||
-            !guest.Read(group + 0x18, &items, sizeof items) || items == 0) {
-            continue;
-        }
-        for (std::int32_t j = 0; j < m; ++j) {
-            std::uint64_t body = 0;
-            if (guest.Read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &body, sizeof body) && body != 0) {
-                bodies.push_back(body);
-            }
-        }
-    }
+    const std::vector<std::uint64_t> bodies = SensorBodiesOf(guest, link_);
     for (std::int32_t i = 0; i < slots; ++i) {
         std::uint64_t key = 0;
         if (guest.Read(keys + 8 * static_cast<std::uint64_t>(i), &key, sizeof key) && key != 0 &&
             std::find(bodies.begin(), bodies.end(), key) != bodies.end()) {
-            out.push_back({key, values + 4 * static_cast<std::uint64_t>(i)});
+            out.push_back({key, values + 4 * static_cast<std::uint64_t>(i), false});
+        } else if (key != 0 && std::find(entity_bodies.begin(), entity_bodies.end(), key) != entity_bodies.end()) {
+            out.push_back({key, values + 4 * static_cast<std::uint64_t>(i), true});  // (design-fix-492 F1)
         }
     }
     return out;
