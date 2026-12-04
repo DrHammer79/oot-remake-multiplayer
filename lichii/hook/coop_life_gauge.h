@@ -16,7 +16,8 @@
 // So after such a write this asks the game's own refresh once, a moment later (after the setter's queue and Link's
 // component write-back have landed), on the game's thread through the callers (CoopCallerOrders::kLifeGauge), in play
 // only. It logs the gauge's own max before and after (the proof's check). The Runner writes nothing in the gauges
-// itself; only FormGauge below does, while an enemy form is on (design-form-damage D1).
+// itself; only FormGauge below does, while an enemy form is on (design-form-damage D1). (design-fix-496: the heart
+// gauge's own per-frame update main+0x17de20 takes Life / MaxLife in too; see FormGauge.)
 //
 // design-magic-flash (owner 12-04: "player 2 magic bar flashes rapidly after host spent magic"): the game's action is
 // two halves. The start half (main+0x28625d0) runs the two refreshes above; the magic one (main+0x33be680) takes
@@ -28,9 +29,11 @@
 // No emulator or Hookshot code here: standard C++ only (tests/lichii/life_gauge_test.cpp).
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 namespace CoopLifeGauge {
 
@@ -214,14 +217,21 @@ private:
     Event event_ = Event::kNone;
 };
 
-// design-form-damage D1 step 4 (D15): while an enemy form is on, the heart gauge shows the FORM's life and max. The
-// gauge keeps its own words and draws from them; the game's refresh (main+0x33bc100, dump c_296.cpp f_71033bc100) is
-// the only thing that takes Link's PlayerStatus Life / MaxLife in. Its at-once path (L_71033bc204) writes: flags +1920
-// = (flags & ~0x30) | 0x21, life +1876, shown life +1872 = (float)life, max +1884, shown max +1880 = (float)max. FormGauge
-// writes exactly those words with the form's pair, whenever the gauge's life or max differs from it (a form just
-// started, a hit, or the game's own refresh ran: a heart pickup, our row-238 refresher), on the game thread inside the
-// life gauge caller (coop_hook.cpp AddLifeGaugeCaller), after the frame's HUD lookup, never through a kept pointer.
-// PlayerStatus and Link's Life are never written. When the form ends the game's refresh is asked once (Link's back).
+// design-form-damage D1 step 4, made whole by design-fix-496 G1-G3 (row 496): while an enemy form is on, the heart gauge
+// shows the FORM's life and max. The gauge keeps its own words and draws from them; it takes PlayerStatus Life /
+// MaxLife in at its own per-frame update (main+0x17de20, dump c_008.cpp f_710017de20: whenever the pair differs from its
+// words it writes them in and drains or refills the shown life) and at the refresh (main+0x33bc100, c_296.cpp
+// f_71033bc100). (design-form-damage D15, "the refresh is the only intake", was wrong: superseded by design-fix-496.)
+// Patch 0074 (hos_coop_gauge_intake.h, event 17) hands that pair to the module where the gauge has just read it;
+// FormGauge::Intake answers with the form's pair while one is on, so the game's own gauge code draws, drains and
+// flashes the form's hearts: a hit needs no write of ours. The life gauge caller (coop_hook.cpp AddLifeGaugeCaller)
+// writes the words only AT ONCE (G3): at a form start, a max change and a form end (then Link's pair), as the refresh's
+// at-once path L_71033bc204 writes them: flags +1920 = (flags & ~0x30) | 0x21, life +1876, shown life +1872 =
+// (float)life, max +1884, shown max +1880 = (float)max; so no drain, refill or container animation plays for a swap.
+// Any other write (FormGaugeSteps::kSelfHeal) means another intake took Link's pair in (STILL FOUGHT, the proof line for
+// sites 3-4 of the design). Without patch 0074 (the Lichii emulator, an older Hookshot) Intake is never called,
+// Hooked() stays false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
+// PlayerStatus and Link's Life are never written.
 struct FormPair {
     std::int32_t life = 0;
     std::int32_t max = 0;
@@ -235,24 +245,42 @@ struct GaugeWords {
     std::uint16_t flags = 0;     // +1920
 };
 inline constexpr std::uint16_t kRefreshClears = 0x30, kRefreshSets = 0x21;  // f_71033bc100's flag writes
-// The words to write over `now` for the form's pair; none when the gauge already shows it.
-inline std::optional<GaugeWords> FormWords(const GaugeWords& now, FormPair form) {
-    if (now.life == form.life && now.max == form.max) return std::nullopt;
+// The words of `pair` shown at once over `now` (the refresh's at-once path), whatever `now` holds.
+inline GaugeWords AtOnce(const GaugeWords& now, FormPair pair) {
     GaugeWords w;
-    w.life = form.life;
-    w.shown_life = static_cast<float>(form.life);
-    w.max = form.max;
-    w.shown_max = static_cast<float>(form.max);
+    w.life = pair.life;
+    w.shown_life = static_cast<float>(pair.life);
+    w.max = pair.max;
+    w.shown_max = static_cast<float>(pair.max);
     w.flags = static_cast<std::uint16_t>((now.flags & ~kRefreshClears) | kRefreshSets);
     return w;
 }
-// The forms caller sets the pair each frame (none: no form); the life gauge caller takes it. Any thread.
+// The words to write over `now` for the form's pair; none when the gauge already holds it (life and max).
+inline std::optional<GaugeWords> FormWords(const GaugeWords& now, FormPair form) {
+    if (now.life == form.life && now.max == form.max) return std::nullopt;
+    return AtOnce(now, form);
+}
+// The at-once words for a start, a max change or an end: none only when life, max AND the shown floats already match
+// (the game's update may have taken the new pair in first and begun a drain or refill from the old shown life).
+inline std::optional<GaugeWords> AtOnceWords(const GaugeWords& now, FormPair pair) {
+    if (now.life == pair.life && now.max == pair.max && now.shown_life == static_cast<float>(pair.life) &&
+        now.shown_max == static_cast<float>(pair.max)) {
+        return std::nullopt;
+    }
+    return AtOnce(now, pair);
+}
+
+// The forms caller sets the pair each frame (none: no form); the intake hook and the life gauge caller take it. Any
+// thread (the hook runs on the game thread that runs the HUD).
 class FormGauge {
 public:
-    // True when the form just ended: the caller asks the game's refresh once (TheRefresher().Want).
+    // True when the form just ended (the life gauge caller then puts Link's pair on the gauge at once: TakeEnd).
     bool Set(std::optional<FormPair> pair) {
         std::lock_guard lock(mutex_);
         const bool ended = pair_.has_value() && !pair.has_value();
+        if (ended) end_pending_ = true;
+        if (pair) end_pending_ = false;
+        if (!pair_ || !pair) intakes_said_ = false;
         pair_ = pair;
         return ended;
     }
@@ -260,10 +288,76 @@ public:
         std::lock_guard lock(mutex_);
         return pair_;
     }
+    // Patch 0074's answer (HOS_COOP_WORLD_GAUGE_INTAKE): the gauge just read Link's pair into *life / *max; with a form
+    // on they become the form's. Returns true for the first substituted call of a form (one log line).
+    bool Intake(std::int32_t* life, std::int32_t* max) {
+        hooked_.store(true, std::memory_order_relaxed);
+        std::lock_guard lock(mutex_);
+        if (!pair_ || life == nullptr || max == nullptr) return false;
+        *life = pair_->life;
+        *max = pair_->max;
+        return !std::exchange(intakes_said_, true);
+    }
+    // The run-time switch: true once patch 0074's hook has called Intake (this Hookshot has it). Until then no form
+    // pair is published and the gauge keeps Link's hearts.
+    bool Hooked() const { return hooked_.load(std::memory_order_relaxed); }
+    // The life gauge caller: a form ended and its at-once write of Link's pair is still owed.
+    bool EndPending() {
+        std::lock_guard lock(mutex_);
+        return end_pending_;
+    }
+    bool TakeEnd() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(end_pending_, false);
+    }
 
 private:
     std::mutex mutex_;
     std::optional<FormPair> pair_;
+    bool end_pending_ = false;
+    bool intakes_said_ = false;
+    std::atomic<bool> hooked_{false};
+};
+
+// The life gauge caller's choice each frame with a form on (the gauge's words just read): kAtOnce at the form's start
+// and at a max change (G3); kSelfHeal when the pair has stood still for kSettleFrames frames and the gauge still holds
+// another (with patch 0074 in the game's update takes a hit in within a frame, so this means another intake took Link's
+// pair in); kNone otherwise: a hit is drawn by the game's own update and drain, never written by us.
+class FormGaugeSteps {
+public:
+    enum class Write { kNone, kAtOnce, kSelfHeal };
+    static constexpr int kSettleFrames = 3;
+    static constexpr int kFoughtWrites = 8;  // more self-heals than this in one form: STILL FOUGHT (logged once)
+
+    Write Decide(const GaugeWords& now, FormPair pair) {
+        if (!shown_ || shown_->max != pair.max) {
+            shown_ = last_ = pair;
+            still_ = 0;
+            return AtOnceWords(now, pair) ? Write::kAtOnce : Write::kNone;
+        }
+        still_ = pair == last_ ? still_ + 1 : 0;
+        last_ = pair;
+        if (still_ < kSettleFrames || !FormWords(now, pair)) return Write::kNone;
+        ++heals_;
+        return Write::kSelfHeal;
+    }
+    // A form ended (no pair): the next pair is a new form's start.
+    void Reset() {
+        shown_.reset();
+        still_ = 0;
+        heals_ = 0;
+        fought_said_ = false;
+    }
+    int Heals() const { return heals_; }
+    // True once per form, when its self-heals passed kFoughtWrites.
+    bool TakeFought() { return heals_ > kFoughtWrites && !std::exchange(fought_said_, true); }
+
+private:
+    std::optional<FormPair> shown_;  // the pair of the last at-once write (start / max change)
+    FormPair last_;                  // the pair of the last frame
+    int still_ = 0;                  // frames the pair stood still
+    int heals_ = 0;
+    bool fought_said_ = false;
 };
 
 inline FormGauge& TheFormGauge() {

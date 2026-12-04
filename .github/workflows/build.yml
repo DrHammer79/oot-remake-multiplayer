@@ -250,6 +250,8 @@ jobs:
         run: python tools/hookshot/tests/test_lift_prompt.py -v
       - name: Native copies leave the control guide to our Link (Longshot patch 0063, row 312) tests
         run: python tools/hookshot/tests/test_copy_guide.py -v
+      - name: The heart gauge takes a form's hearts in (Longshot patch 0074, row 496) tests
+        run: python tools/hookshot/tests/test_gauge_intake.py -v
       - name: The kit's size table, actor rows and menu archives merge tests
         run: python tools/puppet_pack/tests/test_merge_tables.py -v
       - name: The game's actor tag table (PvP enemy lock-on cursor) tests

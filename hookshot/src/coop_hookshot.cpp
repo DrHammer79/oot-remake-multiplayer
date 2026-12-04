@@ -84,6 +84,7 @@
 #include "coop_pvp_native.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_life_gauge.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
 #include "coop_form_camera.h"
@@ -163,6 +164,7 @@
 #include "hos_coop_api.h"
 #include "hos_coop_actors.h"
 #include "hos_coop_nodes.h"
+#include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_shooter.h"
@@ -3101,6 +3103,17 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         static std::atomic<bool> said{false};
         if (!said.exchange(true)) {
             LOG_INFO(Core, "coop: world hooks: first AI node start from hookshot.exe (node {:#x}, actor {:#x})", a, b);
+        }
+        return 1;
+    }
+    case HOS_COOP_WORLD_GAUGE_INTAKE: {  // (patch 0074, hos_coop_gauge_intake.h; design-fix-496 G1: a, b = our C's int32
+                                         // life and max, in hookshot.exe's memory, just read by the heart gauge)
+        auto* life = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(a));
+        auto* max = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(b));
+        const std::int32_t link_life = life ? *life : -1, link_max = max ? *max : -1;
+        if (CoopLifeGauge::TheFormGauge().Intake(life, max)) {
+            LOG_INFO(Core, "coop: enemy form: form gauge: the heart gauge takes the form's {} of {} in (Link's {} of {}; "
+                           "patch 0074)", *life, *max, link_life, link_max);
         }
         return 1;
     }
