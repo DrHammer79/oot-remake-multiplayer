@@ -220,3 +220,104 @@ TEST_CASE("pvp stun: Paralyze refused kMaxRefusals times in a row ends the round
     CHECK(e->why == End::refused);
     CHECK_FALSE(run.Step(16));  // no Wait: he was never held
 }
+
+// --- Phase 2: a formed victim (Mode::form) ---
+
+TEST_CASE("pvp stun phase 2: a form round asks nothing, shuts the form's door for kStunMs, ends with no Wait") {
+    for (const std::uint64_t step : {std::uint64_t{33}, std::uint64_t{16}}) {  // 30 and 60 steps a second
+        Run run;
+        REQUIRE(run.r.Start(run.now, 2, 13, Mode::form));
+        CHECK(run.r.On());
+        CHECK(run.r.FormHeld());
+        CHECK(run.r.mode() == Mode::form);
+        // our hidden Link's own requests are the game's (nothing skipped or passed by us)
+        CHECK(run.r.OnGame(kWalk, true, true, run.now) == Gate::leave);
+        CHECK(run.r.OnGame(kSmallHit, true, false, run.now) == Gate::leave);
+        std::uint64_t t = 0;
+        while (run.r.On()) {
+            CHECK_FALSE(run.Step(step).has_value());
+            t += step;
+            REQUIRE(t <= kStunMs + step);
+        }
+        CHECK(t >= kStunMs);
+        CHECK_FALSE(run.r.FormHeld());
+        CHECK(run.asks == 0);
+        CHECK(run.waits == 0);
+        const auto e = run.r.TakeEnded();
+        REQUIRE(e);
+        CHECK(e->why == End::time);
+        CHECK(e->mode == Mode::form);
+        CHECK_FALSE(run.Step(step).has_value());  // no Wait after it either
+    }
+}
+
+TEST_CASE("pvp stun phase 2: a strike on the held form ends it (its flinch), the mercy then refuses a new stun") {
+    Run run;
+    REQUIRE(run.r.Start(run.now, 2, 13, Mode::form));
+    run.Step(500);
+    CHECK(run.r.Struck(run.now));
+    CHECK_FALSE(run.r.On());
+    CHECK_FALSE(run.r.FormHeld());
+    const auto e = run.r.TakeEnded();
+    REQUIRE(e);
+    CHECK(e->why == End::struck);
+    CHECK_FALSE(run.r.Struck(run.now));  // none on
+    CHECK_FALSE(run.r.Start(run.now + 100, 2, 14, Mode::form));
+    CHECK(run.r.Start(run.now + kStunMs, 2, 15, Mode::form));
+    // a Link round is never ended by Struck (a reaction verb ends it at the wrap)
+    Round link;
+    REQUIRE(link.Start(0, 2, 1));
+    CHECK_FALSE(link.Struck(10));
+    CHECK(link.On());
+}
+
+TEST_CASE("pvp stun phase 2: the form going off turns it into a Link round for the time left (no way out by a swap)") {
+    Run run;
+    const std::uint64_t start = run.now + 16;
+    REQUIRE(run.r.Start(start, 2, 13, Mode::form));
+    run.now = start;
+    CHECK_FALSE(run.Step(16).has_value());
+    run.Step(700 - 16);
+    run.r.FormGone();
+    CHECK(run.r.On());
+    CHECK_FALSE(run.r.FormHeld());
+    CHECK(run.r.mode() == Mode::link);
+    CHECK(run.r.counts().form_gone == 1);
+    const auto v = run.Step(16);
+    REQUIRE(v);
+    CHECK(*v == kParalyze);  // held as Link now
+    while (run.r.On()) {
+        run.Step(16);
+    }
+    const auto e = run.r.TakeEnded();
+    REQUIRE(e);
+    CHECK(e->why == End::time);
+    CHECK(e->after_ms >= kStunMs);
+    CHECK(e->after_ms < kStunMs + 32);  // the round's own time, not restarted
+    CHECK(run.waits == 1);
+    run.r.FormGone();  // nothing on: nothing changes
+    CHECK_FALSE(run.r.On());
+}
+
+TEST_CASE("pvp stun phase 2: PvP off, down, scene and a lift end a form round with no Wait") {
+    for (const End why : {End::pvp_off, End::down, End::scene, End::lifted}) {
+        Run run;
+        REQUIRE(run.r.Start(run.now, 2, 13, Mode::form));
+        run.Step(100);
+        run.r.Stop(why, run.now);
+        CHECK_FALSE(run.r.On());
+        CHECK_FALSE(run.r.FormHeld());
+        CHECK_FALSE(run.Step(16).has_value());
+        CHECK(run.waits == 0);
+    }
+}
+
+TEST_CASE("pvp stun phase 2: the stunned form's pad keeps only the camera stick, ZL and the pause buttons") {
+    namespace pad = CoopEnemyFormsGame::pad;
+    const std::uint64_t all = pad::b | pad::y | pad::a | pad::r | pad::zl | pad::plus | pad::minus | pad::down |
+                              pad::stick_l_dirs | pad::stick_r_dirs;
+    CHECK(pad::StunnedInForm(all) == (pad::zl | pad::plus | pad::minus | pad::stick_r_dirs));
+    CHECK(pad::StunnedInForm(pad::b | pad::y | pad::a | pad::r | pad::stick_l_dirs) == 0);
+    // the unstunned form keeps Link's left stick (LinkInForm unchanged)
+    CHECK((pad::LinkInForm(all) & pad::stick_l_dirs) == pad::stick_l_dirs);
+}

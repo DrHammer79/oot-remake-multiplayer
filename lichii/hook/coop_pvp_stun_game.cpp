@@ -52,6 +52,7 @@ struct State {
     std::mutex mutex;
     CoopPvpStun::Round round;
     std::atomic<bool> on{false};          // round.On(), for the wrap's lock-free first check
+    std::atomic<bool> form_held{false};   // round.FormHeld(), for the pad hook (phase 2)
     std::atomic<std::uint64_t> bsa{0};    // our Link's BSA (learnt at the wrap)
     // Our Link's own asking node, slot and flags (the scheduler's Walk / Wait on its main slot), as the crawl learns
     // them (coop_dbno_body.cpp Crawl::Skip).
@@ -74,10 +75,16 @@ State& S() {
     return s;
 }
 
+// (the lock is held) The lock-free copies of the round's state.
+void Sync(State& s) {
+    s.on.store(s.round.On(), std::memory_order_release);
+    s.form_held.store(s.round.FormHeld(), std::memory_order_release);
+}
+
 // (the lock is held)
 void LogEnded(State& s) {
+    Sync(s);
     if (const auto e = s.round.TakeEnded()) {
-        s.on.store(false, std::memory_order_release);
         const auto& c = s.round.counts();
         if (e->why == CoopPvpStun::End::verb) {
             LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({} {} passed; P{}'s strike {}; asked {}, taken {}, busy "
@@ -85,10 +92,11 @@ void LogEnded(State& s) {
                      e->after_ms, Name(e->verb), e->verb, e->attacker, e->seq, c.asked, c.taken, c.busy, c.refused,
                      c.reasks, c.skipped, c.passed);
         } else {
-            LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({}; P{}'s strike {}; asked {}, taken {}, busy {}, "
-                           "refused {}, again {}, skipped {}, passed {})",
-                     e->after_ms, CoopPvpStun::EndName(e->why), e->attacker, e->seq, c.asked, c.taken, c.busy,
-                     c.refused, c.reasks, c.skipped, c.passed);
+            LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({}; {} round; P{}'s strike {}; asked {}, taken {}, "
+                           "busy {}, refused {}, again {}, skipped {}, passed {}, form gone {})",
+                     e->after_ms, CoopPvpStun::EndName(e->why),
+                     e->mode == CoopPvpStun::Mode::form ? "form" : "Link", e->attacker, e->seq, c.asked, c.taken,
+                     c.busy, c.refused, c.reasks, c.skipped, c.passed, c.form_gone);
         }
     }
 }
@@ -116,14 +124,14 @@ std::optional<CoopPuppet::Call> Ask(State& s, CoopPuppet::Guest& guest, std::uin
 
 }  // namespace
 
-bool Start(std::uint8_t attacker, std::uint32_t seq) {
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     const std::uint64_t now = SteadyMs();
-    if (!s.round.Start(now, attacker, seq)) {
+    if (!s.round.Start(now, attacker, seq, form ? CoopPvpStun::Mode::form : CoopPvpStun::Mode::link)) {
         return false;
     }
-    s.on.store(true, std::memory_order_release);
+    Sync(s);
     s.answer_lines = 0;
     s.anim_noted = false;
     s.scene.reset();
@@ -138,6 +146,21 @@ bool Refuses() {
 
 bool On() {
     return S().on.load(std::memory_order_acquire);
+}
+
+bool FormHeld() {
+    return S().form_held.load(std::memory_order_acquire);
+}
+
+bool Struck() {
+    State& s = S();
+    if (!s.form_held.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard lock(s.mutex);
+    const bool ended = s.round.Struck(SteadyMs());
+    LogEnded(s);
+    return ended;
 }
 
 void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bool form_on, bool carried,
@@ -158,13 +181,20 @@ void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bo
             s.round.Stop(CoopPvpStun::End::down, now);
         } else if (carried) {
             s.round.Stop(CoopPvpStun::End::lifted, now);  // gate S1: the carry holds him (its own pose and input off)
-        } else if (form_on) {
-            s.round.Stop(CoopPvpStun::End::form, now);  // phase 2 holds a form; until then a form is not stunned
+        } else if (s.round.mode() == CoopPvpStun::Mode::form && !form_on) {
+            // phase 2: the form went off (a swap back to Link) while time is left: our Link is held for the rest
+            s.round.FormGone();
+            LOG_INFO(Core, "coop: pvp stun: our form went off {} ms in: our Link is held for the time left",
+                     now - s.round.StartMs());
+            Sync(s);
+        } else if (s.round.mode() == CoopPvpStun::Mode::link && form_on) {
+            s.round.Stop(CoopPvpStun::End::form, now);  // (a Link round: D-pad Down is not armed while stunned, S2)
         } else if (scene != s.scene) {
             s.round.Stop(CoopPvpStun::End::scene, now);
         }
     }
-    if (s.round.On() && !s.anim_noted && now >= s.round.StartMs() + 500) {
+    if (s.round.On() && s.round.mode() == CoopPvpStun::Mode::link && !s.anim_noted &&
+        now >= s.round.StartMs() + 500) {
         s.anim_noted = true;
         LOG_INFO(Core, "coop: pvp stun: our Link plays '{}' 0.5 s in (Paralyze {})",
                  anim ? std::string(*anim) : std::string("not read"), s.round.Held() ? "held" : "not taken yet");

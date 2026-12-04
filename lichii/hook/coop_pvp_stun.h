@@ -19,8 +19,14 @@
 // - It ends early, with no Wait asked, on an `Interrupt*` verb other than Paralyze passing (a struck player flinches
 //   and is free again, as a struck stunned enemy wakes: StunEnds), on our Link going down (the crawl takes the slot),
 //   on our Link lifted by another player (gate S1: the carry owns him),
-//   on a scene change (a new Link), on our enemy form coming on (phase 2 holds a form); PvP turned off ends it with
+//   on a scene change (a new Link), on our enemy form coming on during a Link round; PvP turned off ends it with
 //   the Wait (he gets up at once).
+// - Phase 2, a formed victim (Mode::form): our Link is hidden and the form follows his stick, so nothing is asked of
+//   the game: the form's input door (CoopEnemyFormsGame::OnPad) gives no input while the round is on, and the form
+//   flinches once at the start (CoopEnemyFormsGame::AskReaction, the glue). It ends by time with no Wait (Link is
+//   hidden), and a damaging strike on the form ends it (Struck: the form's flinch, as a reaction verb ends a Link
+//   round). The form going off while time is left (a swap back to Link) turns it into a Link round for the time left
+//   (Paralyze asked), so a swap is no way out of the stun.
 // - A verb of the Interrupt list that a player's own BUTTON asks (Guard 142: the shield) is skipped, not passed: a
 //   stunned player's shield press does not end the stun (review-design-pvp-nut-stun builder point).
 // - StunMercy (our rule against a stun lock, not a game value): no new stun while one runs and for kStunMs after it
@@ -89,7 +95,9 @@ private:
     std::optional<std::uint64_t> ended_ms_;
 };
 
-enum class End : std::uint8_t { none, time, verb, down, scene, pvp_off, form, refused, lifted };
+enum class End : std::uint8_t { none, time, verb, down, scene, pvp_off, form, refused, lifted, struck };
+// Who is held: our Link (Paralyze asked, phase 1) or our enemy form (its input door shut, phase 2).
+enum class Mode : std::uint8_t { link, form };
 inline const char* EndName(End e) {
     switch (e) {
     case End::none: return "not ended";
@@ -101,6 +109,7 @@ inline const char* EndName(End e) {
     case End::form: return "our form on";
     case End::refused: return "the game refused Paralyze";
     case End::lifted: return "lifted by another player";
+    case End::struck: return "our form was struck";
     }
     return "?";
 }
@@ -121,6 +130,7 @@ public:
         std::uint64_t after_ms = 0;
         std::uint8_t attacker = 0;
         std::uint32_t seq = 0;
+        Mode mode = Mode::link;  // at the end
     };
     struct Counts {
         std::uint64_t asked = 0;    // our Paralyze asks
@@ -132,14 +142,16 @@ public:
         std::uint64_t reasks = 0;   // Paralyze asked again after the game's Walk / Wait (N1)
         std::uint64_t input_skipped = 0;  // a button's verb (Guard) skipped
         std::uint64_t waits = 0;    // the Wait asks at the end
+        std::uint64_t form_gone = 0;  // a form round turned into a Link round (phase 2)
     };
 
-    // A nut's stun for our Link from now. False: refused (one runs, or StunMercy).
-    bool Start(std::uint64_t now_ms, std::uint8_t attacker, std::uint32_t seq) {
+    // A nut's stun for our Link (or, `mode` form, our enemy form) from now. False: refused (one runs, or StunMercy).
+    bool Start(std::uint64_t now_ms, std::uint8_t attacker, std::uint32_t seq, Mode mode = Mode::link) {
         if (Refuses(now_ms)) {
             return false;
         }
         on_ = true;
+        mode_ = mode;
         start_ms_ = now_ms;
         attacker_ = attacker;
         seq_ = seq;
@@ -153,6 +165,29 @@ public:
         return true;
     }
     bool On() const { return on_; }
+    // The form's input door is shut (a form round on).
+    bool FormHeld() const { return on_ && mode_ == Mode::form; }
+    Mode mode() const { return mode_; }
+    // Phase 2: our form went off while a form round is on (a swap back to Link): the round goes on as a Link round for
+    // the time left (Paralyze asked at the next Frame).
+    void FormGone() {
+        if (on_ && mode_ == Mode::form) {
+            mode_ = Mode::link;
+            held_ = false;
+            airborne_ = false;
+            reask_due_ = false;
+            ++counts_.form_gone;
+        }
+    }
+    // Phase 2: a damaging strike on our form during a form round (its flinch, CoopEnemyFormsGame::AskReaction): the
+    // round ends, as a reaction verb ends a Link round. False: no form round on.
+    bool Struck(std::uint64_t now_ms) {
+        if (!on_ || mode_ != Mode::form) {
+            return false;
+        }
+        Finish(End::struck, now_ms, false);
+        return true;
+    }
     bool Refuses(std::uint64_t now_ms) const { return on_ || mercy_.Refuses(now_ms); }
     std::uint64_t StartMs() const { return start_ms_; }
     bool Held() const { return held_; }
@@ -160,7 +195,7 @@ public:
     // One of the game's own requests on our Link: `our_slot` = on the slot our Paralyze takes (the scheduler's main
     // slot, learnt from its Walk / Wait); `ground` = Walk (1) or Wait (40).
     Gate OnGame(std::int32_t verb, bool our_slot, bool ground, std::uint64_t now_ms) {
-        if (!on_ || !our_slot) {
+        if (!on_ || !our_slot || mode_ == Mode::form) {  // (a form round asks nothing of our hidden Link)
             return Gate::leave;
         }
         if (verb == kParalyze) {
@@ -211,9 +246,16 @@ public:
             return std::nullopt;
         }
         if (now_ms >= start_ms_ + kStunMs) {
+            const bool link = mode_ == Mode::link;
             Finish(End::time, now_ms, false);
+            if (!link) {
+                return std::nullopt;  // (a form round: Link is hidden, nothing to get up from)
+            }
             ++counts_.waits;
             return kWait;
+        }
+        if (mode_ == Mode::form) {
+            return std::nullopt;  // (the form's input door holds it; nothing is asked)
         }
         if (airborne_ || held_back) {
             return std::nullopt;  // in the air, or the game's own request took the slot this frame
@@ -231,7 +273,7 @@ public:
 
     // The game's answer to our ask of `verb`.
     void Answer(std::int32_t verb, std::uint64_t result, std::uint64_t now_ms) {
-        if (verb != kParalyze || !on_) {
+        if (verb != kParalyze || !on_ || mode_ != Mode::link) {
             return;
         }
         if (result == kAnswerTaken) {
@@ -252,7 +294,7 @@ public:
     // Ended from outside: down, scene change, PvP off (asks Wait: he gets up), our form on.
     void Stop(End why, std::uint64_t now_ms) {
         if (on_) {
-            Finish(why, now_ms, why == End::pvp_off);
+            Finish(why, now_ms, why == End::pvp_off && mode_ == Mode::link);
         }
     }
 
@@ -279,10 +321,11 @@ private:
         airborne_ = false;
         wait_due_ = wait;
         mercy_.Ended(now_ms);
-        ended_ = Ended{why, verb, now_ms >= start_ms_ ? now_ms - start_ms_ : 0, attacker_, seq_};
+        ended_ = Ended{why, verb, now_ms >= start_ms_ ? now_ms - start_ms_ : 0, attacker_, seq_, mode_};
     }
 
     bool on_ = false;
+    Mode mode_ = Mode::link;
     std::uint64_t start_ms_ = 0;
     std::uint8_t attacker_ = 0;
     std::uint32_t seq_ = 0;
