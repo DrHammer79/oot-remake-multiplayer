@@ -1056,6 +1056,10 @@ bool IsForm(std::uint64_t bsa) noexcept {
     return bsa != 0 && bsa == TheShared().form_bsa.load(std::memory_order_acquire);
 }
 
+bool OurFormOn() noexcept {
+    return TheShared().form_live.load(std::memory_order_acquire);
+}
+
 
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
     if (!IsForm(bsa) || own) {

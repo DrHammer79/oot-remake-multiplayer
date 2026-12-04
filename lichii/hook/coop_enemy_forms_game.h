@@ -138,6 +138,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
            std::optional<bool> adult, std::uint64_t now_ms);
 
 bool IsForm(std::uint64_t bsa) noexcept;
+// design-forms-pvp-hit P1 (any thread): our own enemy form is live (the caller's form_live: made, found, on Link's
+// place). A PvP strike on us then goes through HurtOurLink (CoopPvpNative::ApplyPathB).
+bool OurFormOn() noexcept;
 // The action verb wrap (any game thread): true when the request is not ours (our caller's, `own`) and is answered
 // `*answer` (taken) without the game: only the pad asks the form's moves (row 342 P-AI), but for the world's verbs
 // (WorldVerb: landing, falling and its body's own reactions, every Interrupt* verb). The form's brain verb is never changed by us and never refused (no AI to hold).
