@@ -928,7 +928,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         // never counted as a new one (review-a105-4 b).
         s.stick.Step(held, now_ms, false);
     } else {
-        const auto d = s.stick.Step(held, now_ms, armed);
+        const auto d = s.stick.Step(held, now_ms, armed, p.stick_r);
         if (d.toggle) {
             s.toggle.store(true, std::memory_order_release);
         }

@@ -65,7 +65,7 @@ bool StickArmed(const ArmWorld& w) {
     return (w.adult_ok || !w.reading_adult.value_or(false)) && w.reading_life.value_or(1) > 0;
 }
 
-StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed) {
+StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, bool stick_r) {
     Out out;
     if (!held) {
         hold_.Reset();
@@ -82,8 +82,15 @@ StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed) 
         out.to_game = !ours_;
         return out;
     }
+    if (!game_ && !fired_ && stick_r) {
+        // R3: both sticks in is OOTRR's Spawn enemies chord; the hold is the game's (as the strip's, ui::Strip).
+        hold_.Reset();
+        fired_ = true;
+        ours_ = false;
+        game_ = true;
+    }
     if (game_) {
-        out.to_game = true;  // (a hold that began unarmed stays the game's until let go)
+        out.to_game = true;  // (a hold that began unarmed, or R3, stays the game's until let go)
         return out;
     }
     ours_ = true;
