@@ -475,9 +475,12 @@ struct StartWorld {
     // copy) / another player carries or threw our Link (CoopLiftPlayerGame::OurInputOff or Carried).
     bool lifting = false;
     bool carried = false;
+    // design-pvp-nut-stun gate S2: our Link is held by a PvP stun (a Deku Nut, the boomerang, the hookshot:
+    // CoopPvpStunGame::On()): the forms button (holding the left stick in) starts no form, so a swap is no way out.
+    bool stunned = false;
 };
 enum class NoStart : std::uint8_t {
-    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried
+    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, stunned
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);

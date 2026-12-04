@@ -1176,6 +1176,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     // carry-form: no form while another player carries (or threw) our Link, or while our Link holds something.
     in.start.carried = CoopLiftPlayerGame::OurInputOff() || CoopLiftPlayerGame::Carried();
     in.start.lifting = s.link_lifts.load(std::memory_order_acquire);
+    // design-pvp-nut-stun gate S2: no form while a PvP stun holds our Link (left-stick hold refused, logged).
+    in.start.stunned = CoopPvpStunGame::On();
     in.scene = scene;
     in.link_known = s.link_known.load(std::memory_order_acquire);
     {
