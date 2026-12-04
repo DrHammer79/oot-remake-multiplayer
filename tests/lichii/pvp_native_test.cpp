@@ -1946,7 +1946,7 @@ TEST_CASE("pvp nut stun phase 4: the victim stuns on a hook's shot / 0 only when
     CHECK(d->take == 0);
 }
 
-TEST_CASE("pvp nut stun phase 4: a boomerang keeps its damage and also stuns; the mercy refuses only the stun (s1)") {
+TEST_CASE("pvp nut stun phase 4: a boomerang keeps its damage and also stuns, the mercy refuses only the stun (s1)") {
     const Tables t = KokiriTables();
     Scene sc;
     SeqGate seq;
