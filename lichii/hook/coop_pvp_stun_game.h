@@ -16,15 +16,20 @@
 
 namespace CoopPvpStunGame {
 
-// Path B (the PvP glue, any thread): a nut's stun of our Link from P`attacker`'s strike `seq`. False: refused (one
-// runs, or the stun mercy): the strike is answered `invincible`.
-bool Start(std::uint8_t attacker, std::uint32_t seq);
+// Path B (the PvP glue, any thread): a nut's stun of our Link from P`attacker`'s strike `seq`; `form`: our enemy form
+// is on (phase 2: the form's input door is shut instead, nothing asked of the hidden Link). False: refused (one runs,
+// or the stun mercy): the strike is answered `invincible`.
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false);
 // Whether a new stun would be refused now (one runs, or the stun mercy).
 bool Refuses();
 bool On();
+// Phase 2 (any thread, lock-free: the pad hook): a form round is on, the form gets no input.
+bool FormHeld();
+// Phase 2 (the PvP glue): a damaging strike hit our form (its flinch): a form round ends. False: none was on.
+bool Struck();
 
-// The PvP glue, once a frame: ends the round on PvP off, a scene change, our Link down, our form on, our Link lifted
-// by another player (`carried`, gate S1: the carry owns him, no Wait); `anim` (our
+// The PvP glue, once a frame: ends the round on PvP off, a scene change, our Link down, our form on (a Link round;
+// a form round whose form went off goes on as a Link round), our Link lifted by another player (`carried`, gate S1: the carry owns him, no Wait); `anim` (our
 // Link's main AS, when read) for the "0.5 s in" log line (N1). Logs the round's end.
 void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bool form_on, bool carried,
            std::optional<std::string_view> anim);
