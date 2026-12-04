@@ -490,33 +490,52 @@ inline EquipRegistration EquipSlotNeed(const EquipSlotView& v, const std::functi
     if (v.cur == 0) return EquipRegistration::was_empty;
     return v.cur_actor != 0 && dressed(v.cur_actor) ? EquipRegistration::was_dressed : EquipRegistration::none;
 }
-// Review C1 (review-0140-n): never write back an EquipmentUser that is being torn down. Our own Link's teardown
-// zeroes the slot too; the write is allowed only when the same Link and eu were seen in the frames before, in the
-// same known scene, with no local event of ours (loading zone, door, warp), and the slot has needed us for
-// kFrames calc frames in a row. Any change (a new Link or eu, a scene change, a local event, the slot fine) starts
-// the count again. A dying Link leaves state 4 / the scene within those frames: FindPlayer then gives 0 or the new one.
+// Review C1 (review-0140-n, design-fix-499 section 3a G1/G2): never write back an EquipmentUser that is being torn
+// down. Our own Link's teardown zeroes the slot too; the write is allowed only when the same Link and eu (state 4,
+// [parts+0x200] == eu, [eu+0x18] == link: ReadEquipSlot) and the same need were read for kFrames calc frames in a
+// row, in the same known scene, with no local event of ours (loading zone, door, warp). Any change (a new Link or eu,
+// a scene change or unknown scene, a local event, another need or none) sets the count to 0.
 struct EquipGuard {
     static constexpr std::uint32_t kFrames = 3;
     std::uint64_t link = 0;
     std::uint64_t eu = 0;
     std::string scene;
+    EquipRegistration need = EquipRegistration::none;
     std::uint32_t frames = 0;
     bool Step(std::uint64_t link_now, std::uint64_t eu_now, const std::string& scene_now, bool local_event,
-              bool needs_us) {
-        const bool same = link_now != 0 && eu_now != 0 && link_now == link && eu_now == eu && !scene_now.empty() &&
-                          scene_now == scene;
+              EquipRegistration need_now) {
+        const bool same = link_now == link && eu_now == eu && scene_now == scene && need_now == need;
         link = link_now;
         eu = eu_now;
         scene = scene_now;
-        if (!same || local_event || !needs_us) {
+        need = need_now;
+        if (link_now == 0 || eu_now == 0 || scene_now.empty() || local_event || need_now == EquipRegistration::none) {
             frames = 0;
             return false;
         }
-        if (frames < kFrames) ++frames;
-        return frames >= kFrames;
+        frames = same && frames > 0 ? frames + 1 : 1;   // this frame and the ones before it in a row
+        if (frames < kFrames) return false;
+        frames = 0;   // the write frame: a later need counts anew
+        return true;
     }
     void Forget() { *this = EquipGuard{}; }
 };
+// Design 3a G3: a value WE wrote for a Link that is gone is taken out at once (the slot re-read first; +0x478 only
+// while it still holds what we wrote). True when +0x470 was cleared. Only ever removes our own write.
+inline bool ClearOurOldEquip(Guest& guest, std::uint64_t main_base, std::uint64_t written_eu, std::uint64_t written_aux) {
+    std::uint64_t cell = 0, mgr = 0, cur = 0, cur_aux = 0;
+    const std::uint64_t zero = 0;
+    if (main_base == 0 || written_eu == 0 || !guest.Read(main_base + addr::kGameDataMgr, &cell, sizeof cell) ||
+        cell == 0 || !guest.Read(cell, &mgr, sizeof mgr) || mgr == 0 ||
+        !guest.Read(mgr + addr::kMgrPlayerEquip, &cur, sizeof cur) || cur != written_eu) {
+        return false;
+    }
+    if (!guest.Write(mgr + addr::kMgrPlayerEquip, &zero, sizeof zero)) return false;
+    if (written_aux != 0 && guest.Read(mgr + addr::kMgrPlayerEquipAux, &cur_aux, sizeof cur_aux) && cur_aux == written_aux) {
+        guest.Write(mgr + addr::kMgrPlayerEquipAux, &zero, sizeof zero);
+    }
+    return true;
+}
 // Writes what EquipSlotNeed asked (the slot re-read first: written only while it still holds what `v` read).
 inline bool WriteEquipSlot(Guest& guest, const EquipSlotView& v, EquipRegistration need) {
     std::uint64_t now = 0;
@@ -1663,6 +1682,10 @@ private:
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::uint64_t equip_coop_link_ = 0;   // row 499: our Link while another player's actor was dressed in its life
     EquipGuard equip_guard_;              // row 499 / review C1: no write back of a Link being torn down
+    std::uint64_t equip_written_link_ = 0;   // design 3a G3: the Link, eu and pair of our last write (0: none)
+    std::uint64_t equip_written_eu_ = 0;
+    std::uint64_t equip_written_aux_ = 0;
+    std::uint64_t equip_left_said_ = 0;      // N1: the last "not ours, not dressed: left" actor said
     std::uint64_t equip_said_ms_ = 0;     // row 499: the last "registered again" line (rate limit)
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
     std::uint64_t equip_slot_seen_ = ~0ull;      // row 499: the last M+0x470 logged ('equip slot:' line per change)

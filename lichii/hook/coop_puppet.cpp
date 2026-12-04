@@ -849,6 +849,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         for (auto& a : dressed_actor_) a.store(0, std::memory_order_relaxed);
         equip_guard_.Forget();   // row 499: no game: nothing remembered
         equip_coop_link_ = 0;
+        equip_written_link_ = equip_written_eu_ = equip_written_aux_ = 0;
         equip_slot_ours_.store(-1, std::memory_order_relaxed);
         return;
     }
@@ -2942,13 +2943,20 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
 }
 
 void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
-    // Row 499 (reports/design-fix-499.md section 3, review-0140-n C1). Runs on the calc thread (NewFrame); the game's
-    // setup / unregister run on the game's threads: each side is one plain 8-byte store to M+0x470, and
-    // WriteEquipSlot re-reads the slot right before its store (written only while it still holds what was read).
+    // Row 499 (reports/design-fix-499.md section 3 + 3a, review-0140-n C1). Runs on the calc thread (NewFrame, the
+    // game's sead::MainThread); each side is one plain 8-byte store to M+0x470, and every write of ours re-reads the
+    // slot right before its store.
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     const auto dressed = [this](std::uint64_t actor) { return DressedByUs(actor); };
     const std::optional<EquipSlotView> view =
         link != 0 && !DressedByUs(link) ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
+    // G3: a value we wrote for a Link that is gone (no Link, another one, or its eu changed) is taken out at once.
+    if (equip_written_eu_ != 0 && (!view || link != equip_written_link_ || view->eu != equip_written_eu_)) {
+        if (ClearOurOldEquip(guest, input_.main_base, equip_written_eu_, equip_written_aux_)) {
+            Say("our old Link's EquipmentUser " + Hex(equip_written_eu_) + " taken out of the game's equip slot (row 499)");
+        }
+        equip_written_link_ = equip_written_eu_ = equip_written_aux_ = 0;
+    }
     if (!view) {
         equip_guard_.Forget();
         equip_slot_ours_.store(-1, std::memory_order_relaxed);
@@ -2972,15 +2980,22 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
         equip_coop_link_ = link;
     }
     const EquipRegistration need = EquipSlotNeed(*view, dressed);
-    if (!equip_guard_.Step(link, view->eu, input_.scene, input_.local_event, need != EquipRegistration::none) ||
+    if (need == EquipRegistration::none && view->cur != 0 && view->cur != view->eu &&
+        view->cur_actor != equip_left_said_) {
+        equip_left_said_ = view->cur_actor;   // N1: a slot naming an actor neither ours nor dressed: left, said once
+        Say("the game's equip slot names actor " + Hex(view->cur_actor) + " (not ours, not dressed): left (row 499)");
+    }
+    if (!equip_guard_.Step(link, view->eu, input_.scene, input_.local_event, need) ||
         !WriteEquipSlot(guest, *view, need)) {
         return;
     }
-    equip_guard_.frames = 0;   // written: the next need counts anew
     if (need != EquipRegistration::aux_only) {
         equip_slot_ours_.store(1, std::memory_order_relaxed);
         equip_slot_seen_ = view->eu;
     }
+    equip_written_link_ = link;
+    equip_written_eu_ = view->eu;
+    equip_written_aux_ = view->aux;
     ++equip_fixes_;
     if (now_ms >= equip_said_ms_ + 10000 || equip_said_ms_ == 0) {
         std::string was = need == EquipRegistration::was_empty ? "empty" : need == EquipRegistration::aux_only
