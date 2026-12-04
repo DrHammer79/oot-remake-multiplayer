@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -811,10 +812,33 @@ public:
     // main+0x158d40(body, 0) now.
     static bool Unmarked(std::uint32_t before) { return (before & kOurBit) != 0 && (before & ~kOurBit) == 0; }
     std::size_t Count() const { return ours_.size(); }
+    const std::vector<std::uint64_t>& Bodies() const { return ours_; }  // (design-fix-492 F1's read-back)
     void Reset() { ours_.clear(); }
 
 private:
     std::vector<std::uint64_t> ours_;
+};
+
+// design-fix-492 step 4 (read only): the stray asks OnRequest answers "taken" on our form (asks that are not ours and
+// not a world verb: an AI the pack kept, or the game's node-less ask of a slot), counted by verb from any thread, so the
+// log says whether anything asks moves on the form at rest. Line: every kEveryFrames frames when the count rose,
+// "form stray asks: N (verb V x n, ...)" (the most-asked kListed verbs first).
+class StrayAsks {
+public:
+    static constexpr std::size_t kVerbs = 320;  // (a verb at or above it is counted as "other")
+    static constexpr std::uint64_t kEveryFrames = 600;
+    static constexpr std::size_t kListed = 6;
+    void Count(std::int64_t verb);
+    std::uint64_t Total() const { return total_.load(std::memory_order_relaxed); }
+    // The caller's frame: the line when `frame` is a multiple of kEveryFrames and the total rose since the last line.
+    std::optional<std::string> Line(std::uint64_t frame);
+    // A new form: the counts start again.
+    void Reset();
+
+private:
+    std::array<std::atomic<std::uint32_t>, kVerbs + 1> by_verb_{};
+    std::atomic<std::uint64_t> total_{0};
+    std::uint64_t said_ = 0;
 };
 
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's

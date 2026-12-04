@@ -974,4 +974,45 @@ bool NoHit::Ours(std::uint64_t body) const {
     return std::find(ours_.begin(), ours_.end(), body) != ours_.end();
 }
 
+void StrayAsks::Count(std::int64_t verb) {
+    const std::size_t at = verb >= 0 && verb < static_cast<std::int64_t>(kVerbs) ? static_cast<std::size_t>(verb) : kVerbs;
+    by_verb_[at].fetch_add(1, std::memory_order_relaxed);
+    total_.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::optional<std::string> StrayAsks::Line(std::uint64_t frame) {
+    const std::uint64_t total = Total();
+    if (frame % kEveryFrames != 0 || total == said_) {
+        return std::nullopt;
+    }
+    said_ = total;
+    std::vector<std::pair<std::uint32_t, std::size_t>> counts;  // (count, verb)
+    for (std::size_t v = 0; v <= kVerbs; ++v) {
+        if (const std::uint32_t n = by_verb_[v].load(std::memory_order_relaxed); n != 0) {
+            counts.emplace_back(n, v);
+        }
+    }
+    std::sort(counts.begin(), counts.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    std::string line = "form stray asks: " + std::to_string(total) + " (";
+    for (std::size_t i = 0; i < counts.size() && i < kListed; ++i) {
+        line += (i == 0 ? "" : ", ") +
+                (counts[i].second == kVerbs ? std::string("verb other") : "verb " + std::to_string(counts[i].second)) +
+                " x " + std::to_string(counts[i].first);
+    }
+    if (counts.size() > kListed) {
+        line += ", ...";
+    }
+    return line + ")";
+}
+
+void StrayAsks::Reset() {
+    for (auto& n : by_verb_) {
+        n.store(0, std::memory_order_relaxed);
+    }
+    total_.store(0, std::memory_order_relaxed);
+    said_ = 0;
+}
+
 }  // namespace CoopEnemyForms
