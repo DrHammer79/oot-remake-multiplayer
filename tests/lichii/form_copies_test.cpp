@@ -537,7 +537,7 @@ struct Copy {
         std::vector<Copies::Ask> asks;
         auto ask = Copies::AskNow(true, moves, done);
         if (ask) {
-            repeat = RepeatsEachFrame(ask->move.action.verb, loco) ? ask->move : std::optional<proto::FormMove>{};
+            repeat = RepeatsEachFrame(ask->move.action.verb, loco, ask->move.variant) ? ask->move : std::optional<proto::FormMove>{};
             done = ask->move.seq;
         } else {
             ask = Copies::RepeatNow(true, repeat, slot, at, rows);
@@ -876,4 +876,33 @@ TEST_CASE("form copies actions P2: a Foe copy given Walk:Paralysis is asked it w
     CHECK(plug == block + CoopEnemyFormsGame::kVariantPoolAt +
                       *CoopEnemyForms::VariantIndex("Paralysis") * CoopBossNative::addr::kVariantSlotSize);
     CHECK(wants[0].foe);
+}
+
+// review-0140-j: a received Walk:Paralysis (the ReDead / Gibdo scream) is one ability: asked once, never repeated
+// every frame as their plain Walk is; the plain Walk after it repeats again.
+TEST_CASE("form actions P2: a copy never repeats Walk:Paralysis, the plain walk after it repeats") {
+    CHECK_FALSE(RepeatsEachFrame(1, Loco{1, 0, false}, "Paralysis"));
+    CHECK(RepeatsEachFrame(1, Loco{1, 0, false}));
+    Copy c;
+    c.loco = Loco{1, 0, false};  // (ReDead: walk 1, no run)
+    std::vector<proto::FormMove> moves{proto::FormMove{1, Act(1, 9.0f), "Paralysis"}};
+    const Place at{10, 2, 20};
+    auto asks = c.Frame(moves, 40, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.variant == "Paralysis");
+    CHECK_FALSE(c.repeat);
+    for (int f = 2; f <= 60; ++f) {
+        CAPTURE(f);
+        CHECK(c.Frame(moves, 1, at, Facing(90)).empty());
+    }
+    moves.push_back(proto::FormMove{2, Act(1, 9.0f), ""});
+    asks = c.Frame(moves, 1, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.variant.empty());
+    REQUIRE(c.repeat);
+    asks = c.Frame(moves, 1, at, Facing(90));
+    REQUIRE(asks.size() == 1);
+    CHECK(asks[0].move.action.verb == 1);
+    CHECK(asks[0].move.variant.empty());
+    CHECK_FALSE(asks[0].changed);
 }
