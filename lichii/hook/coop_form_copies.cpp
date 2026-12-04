@@ -311,6 +311,10 @@ std::optional<Copies::Ask> Copies::AskNow(bool live, const std::vector<proto::Fo
     return Ask{*pick, kCopyNode, pick->action.changed};
 }
 
+float GapBoundM(float native_mps) {
+    return 1.5f * native_mps * kGapFrameS;
+}
+
 bool RepeatsEachFrame(std::int32_t verb, const Loco& kind) {
     return !kind.hop && verb != 0 && (verb == kind.walk || verb == kind.run);
 }

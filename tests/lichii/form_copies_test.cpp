@@ -650,3 +650,10 @@ TEST_CASE("form move r5 P2: the lead place: along the facing, the copy's place w
     CHECK(LeadPlace(at, bad, kRepeatLeadM) == at);
     CHECK(kRepeatLeadM == 4.0f);
 }
+
+TEST_CASE("form move r5 P2: the gap bound is 1.5 x native x frame time: a normal Wolfos run is not flagged") {
+    CHECK(GapBoundM() == doctest::Approx(0.5f));             // the fastest kind (Wolfos run 10 m/s) at 30 a second
+    CHECK(GapBoundM(6.6f) == doctest::Approx(0.33f));        // the gate's example
+    CHECK_FALSE(0.4f > GapBoundM());                         // a 0.4 m Wolfos run step: no DESIGN QUESTION
+    CHECK(0.6f > GapBoundM());
+}
