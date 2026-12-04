@@ -1675,8 +1675,9 @@ TEST_CASE("row 419: a thrown flight ends on the game's own landing (Fall, then a
         CHECK(s.flying);
         CHECK_FALSE(s.released);
     }
-    // Landed by the game's own fall: released, input back, the lift over.
+    // Landed by the game's own fall (row 460: down from the flight's peak): released, input back, the lift over.
     l.main_verb = verb::kFall + 1;
+    l.our_link = Vec3{1, 1, 3};
     const auto s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.input_off);
@@ -1712,8 +1713,9 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
         CHECK(s.input_off);
         CHECK_FALSE(s.released);
     }
-    // Its own landing (any other verb) ends the flight: everything back.
+    // Its own landing (any other verb, down from the peak: row 460) ends the flight: everything back.
     l.main_verb = verb::kFall - 1;  // Land
+    l.our_link = Vec3{1, 1, 3};
     s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.buttons);
@@ -1722,9 +1724,66 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
     // A jump attack with no Fall read before it (started the frame of the release) is in the air as well.
     Victim w = ThrownVictim(now);
     l.main_verb = verb::kJumpAttack;
+    l.our_link = Vec3{1, 2, 3};
     CHECK(w.Frame(l, now += kFrame).attacking);
     l.main_verb = verb::kFall - 1;
+    l.our_link = Vec3{1, 1, 3};
     CHECK(w.Frame(l, now += kFrame).released);
+}
+
+TEST_CASE("row 460: the throw's first-frame Land blip while still rising is not the landing") {
+    // P2 log owner-0140b 11504-11547: f0-f4 Fall 33 rising, f5 Land 32 still rising +0.110 m: the throw ended there and
+    // the Link went straight up (its forward speed stopped). Now the flight goes on until it comes down.
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now);
+    Local l = At(Vec3{-0.79f, 101.32f, 34.09f});
+    float y = 101.32f;
+    l.main_verb = verb::kFall;
+    for (int i = 0; i < 5; ++i) {
+        y += 0.13f;
+        l.our_link = Vec3{-0.8f, y, 34.0f};
+        CHECK_FALSE(v.Frame(l, now += kFrame).released);
+    }
+    l.main_verb = verb::kFall - 1;  // Land 32, the blip, two frames, still rising
+    for (int i = 0; i < 2; ++i) {
+        y += 0.11f;
+        l.our_link = Vec3{-0.8f, y, 34.0f};
+        const auto s = v.Frame(l, now += kFrame);
+        CHECK(s.flying);
+        CHECK_FALSE(s.released);
+        CHECK(v.Thrown());
+    }
+    // Fall again over the apex and down: still flying.
+    l.main_verb = verb::kFall;
+    for (int i = 0; i < 30; ++i) {
+        y += 0.10f - 0.012f * static_cast<float>(i);
+        l.our_link = Vec3{-0.8f, y, 34.0f};
+        CHECK(v.Frame(l, now += kFrame).flying);
+    }
+    // The real landing, well under the peak: released that frame.
+    l.main_verb = verb::kFall - 1;
+    l.our_link = Vec3{-0.8f, 100.09f, 30.0f};
+    CHECK(v.Frame(l, now += kFrame).released);
+    CHECK(v.By() == 0);
+}
+
+TEST_CASE("row 460: a landing on something higher than the hands (never under the peak) still ends after kLandHoldUs") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now);
+    Local l = At(Vec3{1, 2, 3});
+    l.main_verb = verb::kFall;
+    for (int i = 0; i < 10; ++i) {
+        l.our_link = Vec3{1, 2.0f + 0.1f * static_cast<float>(i), 3};
+        CHECK(v.Frame(l, now += kFrame).flying);
+    }
+    l.main_verb = verb::kFall + 7;  // Wait on the ledge, at its peak
+    const std::uint64_t off = now + kFrame;
+    bool released = false;
+    while (!released && now < off + kLandHoldUs + 2 * kFrame) {
+        released = v.Frame(l, now += kFrame).released;
+    }
+    CHECK(released);
+    CHECK(now >= off + kLandHoldUs);
 }
 
 TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player controller is called") {
@@ -3494,6 +3553,7 @@ TEST_CASE("carry-walk-fable: thrown, out of the hands and never in Fall: its own
         l.main_verb = verb::kFall;
         for (int i = 0; i < 120; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);  // 2 s in the air
         l.main_verb = 1;
+        l.our_link = Vec3{(*l.our_link)[0], (*l.our_link)[1] - 1.0f, (*l.our_link)[2]};  // row 460: down from the peak
         CHECK(v.Frame(l, now += kFrame).released);
     }
     SUBCASE("the hold not known, or the verb not read: the guard as before") {
