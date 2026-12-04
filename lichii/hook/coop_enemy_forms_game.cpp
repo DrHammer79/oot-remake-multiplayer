@@ -223,6 +223,8 @@ struct Shared {
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
+    // design-fix-492 step 4: OnRequest's stray asks on our form (any thread), logged by the caller.
+    ef::StrayAsks strays;
 
 };
 
@@ -535,6 +537,7 @@ private:
         if (form != form_) {
             if (form != 0) {
                 Say(std::string(kind_->actor) + " is live (actor " + Hex(form) + ", BSA " + Hex(bsa) + ")");
+                s.strays.Reset();  // (design-fix-492 step 4: a new form's stray asks counted afresh)
                 if (kept_hidden_frames_ != 0) {
                     // (design-form-unlock-counts phase 4 step 1: the frames between two forms; Link not drawn in them)
                     Say("form to form: Link kept hidden " + std::to_string(kept_hidden_frames_) +
@@ -1229,6 +1232,10 @@ private:
     // native N, cmd C, result R" the first 8 frames a form the stick is held, then every 300th; N9's STALLED line.
     void NoteLoco(CoopPuppet::Guest& guest, const ef::Pad& p, const std::optional<ef::Move>& move) {
         const ef::Kind& k = *kind_;
+        // design-fix-492 step 4: "form stray asks: N (verb V x n, ...)" every 600 frames when the count rose.
+        if (auto stray = TheShared().strays.Line(++stray_frames_)) {
+            Say(*stray);
+        }
         const bool held = p.stick > ef::Driver::kStickDeadZone && !p.no_input;
         const bool ours = slot_ && (slot_->verb == k.walk || (k.run != 0 && slot_->verb == k.run));
         if (stall_.Step(held && ours && !driver_.Playing(), body_speed_)) {
@@ -1287,6 +1294,7 @@ private:
     Frame frame_;
     std::uint64_t block_ = 0;
     std::uint64_t frames_ = 0;
+    std::uint64_t stray_frames_ = 0;  // design-fix-492 step 4: NoteLoco's frames (the stray-ask line's clock)
     std::uint64_t link_ = 0;
     bool child_ = false;
     bool prompt_hidden_ = false;  // carry-form: FormHides' last word (for its log line)
@@ -2048,6 +2056,7 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     // one (an AI the pack missed, or the game's own node-less ask of a slot, main+0xc3290); it is answered as taken
     // and never runs, from the form's first frame to its delete, so the form never moves or attacks by itself.
     *answer = bn::addr::kActionTaken;
+    TheShared().strays.Count(static_cast<std::int64_t>(a->verb));  // (design-fix-492 step 4: logged, read only)
     return true;
 }
 
