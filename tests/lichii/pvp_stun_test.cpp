@@ -348,7 +348,7 @@ TEST_CASE("pvp stun phase 4: after a hit, the hit's flinch passes once within 40
     CHECK_FALSE(run.Step(16).has_value());
 }
 
-TEST_CASE("pvp stun phase 4: a reaction after 400 ms ends an after-hit round; a nut round is unchanged") {
+TEST_CASE("pvp stun phase 4: a reaction after 400 ms ends an after-hit round, a nut round is unchanged") {
     Run run;
     REQUIRE(run.r.Start(run.now, 2, 13, Mode::link, true));
     run.Step(16);
