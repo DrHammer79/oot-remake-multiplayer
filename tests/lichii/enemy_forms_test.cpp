@@ -367,6 +367,29 @@ TEST_CASE("enemy forms: the stick press is the game's as it comes while unarmed 
     CHECK(d.Step(true, 1100, false).to_game);  // (a new unarmed press: the game's)
 }
 
+TEST_CASE("enemy forms: R3 on the fallback: the right stick in before the toggle makes the hold the game's") {
+    StickButton b;
+    CHECK_FALSE(b.Step(true, 0, true).to_game);
+    int toggles = 0;
+    auto o = b.Step(true, 200, true, true);  // (both sticks in: OOTRR's Spawn enemies chord)
+    CHECK(o.to_game);
+    for (std::uint64_t t = 216; t <= 1500; t += 16) {
+        o = b.Step(true, t, true, t < 400);  // (the right stick let go, the left one still in)
+        CHECK(o.to_game);
+        toggles += o.toggle;
+    }
+    CHECK(toggles == 0);
+    CHECK_FALSE(b.Step(false, 1516, true).to_game);
+    // The next hold toggles; the right stick pressed after the toggle changes nothing.
+    for (std::uint64_t t = 2000; t <= 2600; t += 16) {
+        toggles += b.Step(true, t, true).toggle;
+    }
+    CHECK(toggles == 1);
+    o = b.Step(true, 2616, true, true);
+    CHECK_FALSE(o.to_game);
+    CHECK_FALSE(o.toggle);
+}
+
 TEST_CASE("enemy forms: the forms button is watched only while a form could start or is on") {
     ArmWorld w;
     w.form_in_pack = true;

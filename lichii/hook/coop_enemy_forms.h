@@ -134,20 +134,22 @@ private:
 // hold is counted, and the toggle fires once it has lasted HoldToggle::kHoldMs; an armed hold is kept from the game
 // from its first read until let go, also when arming ends under it (no game action reads the press in free play; an
 // event reads a held press as "hide the text box", design-ootrr-buttons B0). Not armed (a menu, an event, adult Link,
-// a pack without the form, forms off): as it comes, held too, never a toggle. One Step per pad read.
+// a pack without the form, forms off): as it comes, held too, never a toggle. R3 (design-ootrr-buttons 4.3): the right
+// stick pressed in (`stick_r`) before the toggle makes the whole hold the game's (OOTRR's Spawn enemies chord), never
+// a toggle. One Step per pad read.
 class StickButton {
 public:
     struct Out {
         bool toggle = false;   // the hold reached HoldToggle::kHoldMs this read
         bool to_game = false;  // the game gets the stick press this read
     };
-    Out Step(bool held, std::uint64_t now_ms, bool armed = true);
+    Out Step(bool held, std::uint64_t now_ms, bool armed = true, bool stick_r = false);
 
 private:
     HoldToggle hold_;
     bool fired_ = false;  // this hold toggled (or began unarmed): not counted again until let go
     bool ours_ = false;   // this hold is kept from the game (began or went on armed), until let go
-    bool game_ = false;   // this hold began unarmed: the game's until let go
+    bool game_ = false;   // this hold began unarmed (or R3): the game's until let go
 };
 
 // Whether the forms button is ours to watch now (StickButton's `armed`), the module frame's view: a form is on, or one could
