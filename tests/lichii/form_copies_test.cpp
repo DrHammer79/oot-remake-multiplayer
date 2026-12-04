@@ -1,6 +1,9 @@
 // Tests for enemy forms in co-op, the pure part (lichii/hook/coop_form_copies.cpp, row 342 P3).
 #include <doctest/doctest.h>
 
+#include <cstring>
+#include <limits>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -404,4 +407,115 @@ TEST_CASE("form copies native P1: the kind a player's form is now") {
     CHECK_FALSE(c.FormKindOf(3));
     c.Form(Off(2, 1), 2000);
     CHECK_FALSE(c.FormKindOf(2));  // their Link again
+}
+
+namespace {
+
+// design-form-move P1: a fake guest that records every write (address -> bytes).
+struct FakeGuest {
+    std::map<std::uint64_t, std::vector<std::uint8_t>> writes;
+    bool fail = false;
+    WriteFn Fn() {
+        return [this](std::uint64_t at, const void* data, std::size_t size) {
+            if (fail) {
+                return false;
+            }
+            const auto* b = static_cast<const std::uint8_t*>(data);
+            writes[at].assign(b, b + size);
+            return true;
+        };
+    }
+    template <typename T>
+    std::optional<T> Got(std::uint64_t at) const {
+        const auto it = writes.find(at);
+        if (it == writes.end() || it->second.size() != sizeof(T)) {
+            return std::nullopt;
+        }
+        T v{};
+        std::memcpy(&v, it->second.data(), sizeof v);
+        return v;
+    }
+};
+
+constexpr std::uint64_t kCopyActor = 0x1000;
+constexpr Rows kFacingZ{1, 0, 0, 0, 1, 0, 0, 0, 1};
+constexpr Rows kFacingX{0, 0, 1, 0, 1, 0, -1, 0, 0};  // turned 90 degrees about y
+
+}  // namespace
+
+TEST_CASE("form move P1: the copy takes its player's whole transform") {
+    const Place here{1.0f, 2.0f, 3.0f};
+    const Place there{4.0f, 2.0f, 3.0f};
+
+    SUBCASE("a target with rotation: place, rows and the pending transform written, one setter call") {
+        const auto plan = SnapNow(here, kFacingZ, there, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->place);
+        CHECK(plan->rows);
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, there, kFacingX));  // true = the ONE kSetMatrix call
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == there);
+        CHECK(g.Got<Rows>(kCopyActor + 0x328) == kFacingX);
+        CHECK(g.Got<Place>(kCopyActor + 0x358) == there);
+        CHECK(g.Got<Rows>(kCopyActor + 0x364) == kFacingX);
+        CHECK(g.writes.size() == 4);
+    }
+    SUBCASE("the player turns on the spot: same place, new rows -> a set") {
+        const auto plan = SnapNow(here, kFacingZ, here, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->rows);
+        CHECK(plan->place);  // (the setter applies the whole transform: the place is written with the rows)
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, here, kFacingX));
+        CHECK(g.Got<Rows>(kCopyActor + 0x328) == kFacingX);
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == here);
+    }
+    SUBCASE("its own rows unread: they are written") {
+        const auto plan = SnapNow(here, std::nullopt, here, kFacingX);
+        REQUIRE(plan);
+        CHECK(plan->rows);
+    }
+    SUBCASE("no rotation in the sample: place only, no row or pending write") {
+        const auto plan = SnapNow(here, kFacingZ, there, std::nullopt);
+        REQUIRE(plan);
+        CHECK(plan->place);
+        CHECK_FALSE(plan->rows);
+        FakeGuest g;
+        CHECK(WriteSnap(g.Fn(), kCopyActor, *plan, there, std::nullopt));
+        CHECK(g.Got<Place>(kCopyActor + 0x31c) == there);
+        CHECK(g.writes.size() == 1);
+        // ... and standing still with no rotation: nothing.
+        CHECK_FALSE(SnapNow(there, kFacingZ, there, std::nullopt));
+    }
+    SUBCASE("rows not finite: place only") {
+        Rows bad = kFacingX;
+        bad[4] = std::numeric_limits<float>::quiet_NaN();
+        CHECK_FALSE(RowsUsable(bad));
+        const auto plan = SnapNow(here, kFacingZ, there, bad);
+        REQUIRE(plan);
+        CHECK_FALSE(plan->rows);
+        CHECK_FALSE(SnapNow(here, kFacingZ, here, bad));
+    }
+    SUBCASE("place and rows already match (within 0.01 m / 0.001): nothing written") {
+        Rows near = kFacingX;
+        near[0] += 0.0005f;
+        CHECK_FALSE(SnapNow(here, kFacingX, Place{1.005f, 2.0f, 3.0f}, near));
+    }
+    SUBCASE("a row off by more than 0.001 is a set") {
+        Rows off = kFacingX;
+        off[0] += 0.01f;
+        CHECK(SnapNow(here, kFacingX, here, off));
+    }
+    SUBCASE("the place write fails: no setter call, nothing else written") {
+        const auto plan = SnapNow(here, kFacingZ, there, kFacingX);
+        REQUIRE(plan);
+        FakeGuest g;
+        g.fail = true;
+        CHECK_FALSE(WriteSnap(g.Fn(), kCopyActor, *plan, there, kFacingX));
+        CHECK(g.writes.empty());
+    }
+    SUBCASE("the log's facing yaw") {
+        CHECK(YawDegrees(kFacingZ) == doctest::Approx(0.0f));
+        CHECK(YawDegrees(kFacingX) == doctest::Approx(90.0f));
+    }
 }

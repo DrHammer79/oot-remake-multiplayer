@@ -49,7 +49,12 @@ constexpr std::uint64_t kBodyMask = 0x120, kBodyPendingA = 0x68, kBodyPendingB =
 constexpr std::uint64_t kPendingBit = 1ull << 14;
 constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
 static_assert(fc::Copies::kCopyNode == CoopEnemyFormsGame::kNoNode, "a copy asks as the game's own node-less ask");
-constexpr float kPlaceM = 0.01f;           // put on its player's place when farther than this (every frame, moving)
+// design-form-move P1: the copy's whole transform (fc::SnapNow / WriteSnap name the offsets; they are the puppets').
+static_assert(fc::kSnapPosition == CoopPuppet::addr::kActorPosition);
+static_assert(fc::kSnapRotation == CoopPuppet::addr::kActorRotation);
+static_assert(fc::kSnapPositionPending == CoopPuppet::addr::kActorPositionRequest);
+static_assert(fc::kSnapRotationPending == CoopPuppet::addr::kActorRotationRequest);
+constexpr int kTransformSetsSaid = 3;  // "whole transform set" logged for the first sets of a copy
 
 // The copy's bodies as the game's OneshotChangeForceNoHitMode walks them (fc::Body). A part unread: skipped.
 std::vector<fc::Body> ReadBodies(CoopPuppet::Guest& guest, std::uint64_t actor) {
@@ -169,6 +174,7 @@ struct Shared {
         std::uint8_t player = 0;
         std::uint32_t epoch = 0;
         std::array<float, 3> at{};
+        std::optional<fc::Rows> rows;  // design-form-move P1: the sampled rotation as rows (none: place only)
     };
     std::uint64_t main_base = 0;
     std::vector<Target> targets;
@@ -227,11 +233,24 @@ public:
             }
             if (!st.snap_done && st.target_known) {
                 st.snap_done = true;
-                const float dx = st.at[0] - st.target[0], dy = st.at[1] - st.target[1], dz = st.at[2] - st.target[2];
-                if (std::sqrt(dx * dx + dy * dy + dz * dz) > kPlaceM &&
-                    guest.Write(st.actor + kActorPosition, st.target.data(), sizeof st.target)) {
-                    // On the player's place through the game's own physics-aware setter (as our form's Link).
+                // design-form-move P1: the player's whole transform (place AND facing), then ONE call of the game's
+                // own physics-aware setter (as our form's Link, coop_form_anchor.cpp).
+                const auto plan = fc::SnapNow(st.at, st.rows_at, st.target, st.rows_want);
+                const fc::WriteFn write = [&guest](std::uint64_t at, const void* data, std::size_t size) {
+                    return guest.Write(at, data, size);
+                };
+                if (plan && fc::WriteSnap(write, st.actor, *plan, st.target, st.rows_want)) {
                     st.at = st.target;
+                    if (plan->rows) {
+                        st.rows_at = st.rows_want;
+                        if (st.sets_said < kTransformSetsSaid) {
+                            ++st.sets_said;
+                            char yaw[16];
+                            std::snprintf(yaw, sizeof yaw, "%.1f", fc::YawDegrees(*st.rows_want));
+                            Say("form copy: player " + std::to_string(st.player) +
+                                " whole transform set (facing yaw " + yaw + ")");
+                        }
+                    }
                     CoopPuppet::Call c;
                     c.function = main_ + CoopPuppet::addr::kSetMatrix;
                     c.x[0] = st.actor;
@@ -260,6 +279,8 @@ private:
         std::uint64_t bsa = 0;
         std::array<float, 3> at{};      // the copy's place (this frame's read)
         std::array<float, 3> target{};  // its player's sampled place
+        std::optional<fc::Rows> rows_at;    // the copy's own rotation rows (this frame's read; none: unread)
+        std::optional<fc::Rows> rows_want;  // its player's sampled rotation as rows (none: place only)
         bool target_known = false;
         std::uint32_t done = 0;  // the seq of the newest move asked (fc::Copies::After)
         std::vector<std::uint64_t> clear;  // bodies still to set to layer mask 0 this frame
@@ -269,6 +290,8 @@ private:
         // Said once:
         bool said_live = false;
         bool said_drive = false;
+        int sets_said = 0;              // design-form-move P1 (3): "whole transform set" lines of this copy
+        bool said_no_rotation = false;  // "has no rotation in the sample" (once a copy)
         int refusals = 0;
         std::uint32_t asks_noted = 0;
     };
@@ -331,6 +354,7 @@ private:
             st.player = t.player;
             st.epoch = t.epoch;
             st.target = t.at;
+            st.rows_want = fc::RowsUsable(t.rows) ? t.rows : std::nullopt;
             st.target_known = true;
             st.snap_done = st.move_done = false;
             std::uint64_t actor = 0;
@@ -345,10 +369,16 @@ private:
                 actor = 0;
                 bsa = 0;
             }
+            st.rows_at.reset();
+            if (fc::Rows rows{}; actor != 0 && guest.Read(actor + fc::kSnapRotation, rows.data(), sizeof rows)) {
+                st.rows_at = rows;
+            }
             if (actor != st.actor) {
                 // Made (or made again): its driving starts afresh, from the newest move.
                 st.done = 0;
                 st.said_drive = false;
+                st.sets_said = 0;
+                st.said_no_rotation = false;
                 if (actor != 0) {
                     Say("player " + std::to_string(t.player) + "'s copy is live (actor " + Hex(actor) + ", BSA " +
                         Hex(bsa) + ")");
@@ -356,6 +386,10 @@ private:
             }
             st.actor = actor;
             st.bsa = bsa;
+            if (actor != 0 && !st.rows_want && !st.said_no_rotation) {
+                st.said_no_rotation = true;
+                Say("form copy: player " + std::to_string(t.player) + " has no rotation in the sample: place only");
+            }
             st.clear = actor != 0 ? fc::BodiesToClear(ReadBodies(guest, actor)) : std::vector<std::uint64_t>{};
             if (actor != 0) {
                 live_keys.insert(t.key);
@@ -596,9 +630,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     std::vector<CoopSpawn::Copy> copies;
     if (!wants.empty()) {
         UseCaller();
-        std::map<std::uint8_t, CoopPuppet::Vec3> places;
+        // design-form-move P1 (1): the whole sample, place AND rotation (as rows, the puppets' QuatToMatrix).
+        std::map<std::uint8_t, std::pair<CoopPuppet::Vec3, std::optional<fc::Rows>>> places;
         for (const CoopPuppet::Remote& r : CoopPuppet::Collect(session, server_now_us)) {
-            places[r.number] = r.position;
+            std::optional<fc::Rows> rows;
+            if (r.rotation) {
+                rows = CoopPuppet::QuatToMatrix(*r.rotation);
+            }
+            places[r.number] = {r.position, rows};
         }
         for (const auto& w : wants) {
             const auto it = places.find(w.player);
@@ -609,11 +648,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
             CoopSpawn::Copy c;
             c.key = key;
             c.actor = w.actor;
-            c.position = it->second;
+            c.position = it->second.first;
             c.place = false;  // (the caller moves it)
             c.real = true;    // the pack's own actor by its name, never a stand-in
             copies.push_back(std::move(c));
-            targets.push_back({key, w.player, w.epoch, it->second});
+            targets.push_back({key, w.player, w.epoch, it->second.first, it->second.second});
             if (f.asked.insert(key).second) {
                 Say("player " + std::to_string(w.player) + " is a " + w.actor + ": asked at their place");
             }
