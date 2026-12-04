@@ -2527,7 +2527,7 @@ private:
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
-            int form_writes = 0;           // FormGauge writes logged this form (the first ones, then every 200th)
+            CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2/G3: at-once writes, self-heal count
         };
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
@@ -2552,33 +2552,58 @@ private:
                 float v = -1.0f;
                 return magic != 0 && guest.Read(magic + lg::kMagicTimer, &v, sizeof v) ? v : -1.0f;
             };
-            // design-form-damage D1 (CoopLifeGauge::FormGauge): with a form on, the heart gauge found by this frame's
-            // HUD lookup shows the form's pair, written as the game's refresh writes it, only when it differs.
+            // design-form-damage D1 + design-fix-496 G2/G3 (CoopLifeGauge::FormGauge): with a form on, the heart gauge
+            // found by this frame's HUD lookup gets the form's pair AT ONCE at its start and at a max change; a hit is
+            // the game's own update's (patch 0074 hands it the form's pair). When the form ends, Link's pair at once
+            // (no refill jingle from the form's lower number); Link's pair not known: the game's refresh once.
             const auto form_words = [&](std::uint64_t hearts) {
+                CoopLifeGauge::GaugeWords now;
+                const bool read = hearts != 0 &&
+                                  guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) &&
+                                  guest.Read(hearts + lg::kGaugeShownLife, &now.shown_life, sizeof now.shown_life) &&
+                                  guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) &&
+                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max) &&
+                                  guest.Read(hearts + lg::kGaugeFlags, &now.flags, sizeof now.flags);
+                const auto write = [&](const CoopLifeGauge::GaugeWords& w) {
+                    guest.Write(hearts + lg::kGaugeFlags, &w.flags, sizeof w.flags);
+                    guest.Write(hearts + lg::kGaugeLife, &w.life, sizeof w.life);
+                    guest.Write(hearts + lg::kGaugeShownLife, &w.shown_life, sizeof w.shown_life);
+                    guest.Write(hearts + lg::kGaugeMax, &w.max, sizeof w.max);
+                    guest.Write(hearts + lg::kGaugeShownMax, &w.shown_max, sizeof w.shown_max);
+                };
                 const auto pair = CoopLifeGauge::TheFormGauge().Pair();
                 if (!pair) {
-                    s.form_writes = 0;
+                    s.form_steps.Reset();
+                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) return;
+                    const auto link = CoopObjects::OurLife();
+                    if (!read || !link || link->max <= 0) {
+                        CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                        LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's refresh asked (Link's "
+                                       "hearts back)");
+                        return;
+                    }
+                    if (const auto w = CoopLifeGauge::AtOnceWords(now, {link->life, link->max})) write(*w);
+                    LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: Link's {} of {} back at once (was {} of "
+                                   "{}, shown {:.0f})", link->life, link->max, now.life, now.max, now.shown_life);
                     return;
                 }
-                CoopLifeGauge::GaugeWords now;
-                if (hearts == 0 || !guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) ||
-                    !guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) ||
-                    !guest.Read(hearts + lg::kGaugeFlags, &now.flags, sizeof now.flags)) {
-                    return;
+                if (!read) return;
+                using W = CoopLifeGauge::FormGaugeSteps::Write;
+                const W choice = s.form_steps.Decide(now, *pair);
+                if (choice == W::kNone) return;
+                write(choice == W::kAtOnce ? CoopLifeGauge::AtOnce(now, *pair) : *CoopLifeGauge::FormWords(now, *pair));
+                if (choice == W::kAtOnce) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: at once life {} max {} (was {} of {}, shown {:.0f}), "
+                                   "flags 0x{:04x} (design-fix-496 G3)", pair->life, pair->max, now.life, now.max,
+                             now.shown_life, now.flags);
+                } else if (s.form_steps.Heals() <= 2) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: self-heal: life {} max {} (gauge held {} of {})",
+                             pair->life, pair->max, now.life, now.max);
                 }
-                const auto w = CoopLifeGauge::FormWords(now, *pair);
-                if (!w) return;
-                guest.Write(hearts + lg::kGaugeFlags, &w->flags, sizeof w->flags);
-                guest.Write(hearts + lg::kGaugeLife, &w->life, sizeof w->life);
-                guest.Write(hearts + lg::kGaugeShownLife, &w->shown_life, sizeof w->shown_life);
-                guest.Write(hearts + lg::kGaugeMax, &w->max, sizeof w->max);
-                guest.Write(hearts + lg::kGaugeShownMax, &w->shown_max, sizeof w->shown_max);
-                if (s.form_writes < 8 || s.form_writes % 200 == 0) {
-                    LOG_INFO(Core, "coop: enemy form: form gauge: wrote life {} max {} (was {} of {}), flags 0x{:04x} -> "
-                                   "0x{:04x} (design-form-damage N7)", w->life, w->max, now.life, now.max, now.flags,
-                             w->flags);
+                if (s.form_steps.TakeFought()) {
+                    LOG_WARNING(Core, "coop: enemy form: form gauge: STILL FOUGHT: {} writes (another intake takes "
+                                      "Link's hearts in)", s.form_steps.Heals());
                 }
-                ++s.form_writes;
             };
             Call next = Call::kNone;
             bool form_find_back = false;
@@ -2589,7 +2614,7 @@ private:
                 if (idle) s.max_before = -1;
                 s.form_find = false;
                 if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
-                    CoopLifeGauge::TheFormGauge().Pair()) {
+                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending())) {
                     s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
                     next = Call::kFind;
                 }

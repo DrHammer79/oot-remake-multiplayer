@@ -750,23 +750,24 @@ private:
         return std::string(text, strnlen(text, sizeof text - 1));
     }
 
-    // design-form-damage D1 step 4: the heart gauge shows the form's pair while a form is on (CoopLifeGauge::FormGauge,
-    // written by the life gauge caller on this same game thread); the game's refresh is asked once when it ends.
-    // design-forms-0433 F2 (row 475): OFF tonight. The game's own refresh writes Link's hearts back about every second
-    // frame, so a form with fewer hearts than Link restarted the heart refill (its jingle) without end. Off: no pair,
-    // the HUD shows Link's own hearts while formed; the form's life, its hits and its death are unchanged (none uses
-    // the gauge). Back on once the per-frame caller of the refresh takes the form's pair (design-form-damage).
-    static constexpr bool kFormGaugeWrites = false;
-    void PublishGauge(std::uint64_t now_ms) {
+    // design-form-damage D1 step 4 + design-fix-496 G2 (row 496): the heart gauge shows the form's pair while a form is
+    // on (CoopLifeGauge::FormGauge: patch 0074's intake hook hands it to the game's own gauge code; the life gauge
+    // caller writes it at once at the start and puts Link's pair back at once at the end). Run-time switch: only once
+    // this Hookshot's gauge intake hook has called the module (FormGauge::Hooked); without it (the Lichii emulator, an
+    // older Hookshot) no pair, the HUD keeps Link's hearts as row 475's stop-gap did (no refill loop).
+    void PublishGauge(std::uint64_t) {
         std::optional<CoopLifeGauge::FormPair> pair;
-        if (kFormGaugeWrites && key_ != 0 && form_ != 0 && life_.Life() && life_.Max() > 0) {
+        auto& gauge = CoopLifeGauge::TheFormGauge();
+        if (gauge.Hooked() && key_ != 0 && form_ != 0 && life_.Life() && life_.Max() > 0) {
             pair = CoopLifeGauge::FormPair{*life_.Life(), life_.Max()};
         }
-        if (CoopLifeGauge::TheFormGauge().Set(pair)) {
-            CoopLifeGauge::TheRefresher().Want(now_ms);  // Link's hearts back on the gauge
-            Say("form gauge: the form ended: the game's refresh asked (Link's hearts back)");
+        if (!gauge_said_ && gauge.Hooked()) {
+            gauge_said_ = true;
+            Say("form gauge: the game's heart gauge takes a form's hearts in (patch 0074): the row shows the form's");
         }
+        if (gauge.Set(pair)) Say("form gauge: the form ended: Link's hearts back on the row");
     }
+    bool gauge_said_ = false;
 
     // design-form-damage D1 step 3: the dead form's Link, shown again with his no-hit bit off, takes ONE lethal loss of
     // his whole life: in a session the object walk's HurtOurLink gives it as the game's own hit (down but not out's

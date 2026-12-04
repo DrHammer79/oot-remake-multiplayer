@@ -37,6 +37,7 @@
 #include "hos_coop_world.h"
 #include "hos_coop_actors.h"
 #include "hos_coop_nodes.h"
+#include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_shooter.h"
@@ -2760,4 +2761,54 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     }
     CHECK(input_reads == 2);
     CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0074-coop-gauge-intake.patch");
+    CHECK(NewFile(patch, "host/hos_coop_gauge_intake.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_gauge_intake.h"));
+    const std::string lift = NewFile(patch, "nx2/coop_gauge_lift.py");
+    REQUIRE(!lift.empty());
+    CHECK(HOS_COOP_WORLD_GAUGE_INTAKE == 17);  // 16 is the node start (0029)
+    CHECK(HOS_COOP_WORLD_GAUGE_INTAKE != HOS_COOP_WORLD_NODE_START);
+    CHECK(HOS_COOP_WORLD_GAUGE_INTAKE >= HOS_COOP_WORLD_NEXT_FIRST);
+    CHECK(HOS_COOP_WORLD_GAUGE_INTAKE <= HOS_COOP_WORLD_NEXT_LAST);
+    CHECK(HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE == 18);
+    CHECK(HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE <= HOS_COOP_WORLD_NEXT_LAST);
+    CHECK(lift.find("CALL = \"hos_coop_world_event(%du, (uint64_t)(uintptr_t)&coop_life, (uint64_t)(uintptr_t)&coop_max); \"") !=
+          std::string::npos);
+    char use[32];
+    std::snprintf(use, sizeof use, "EVENT + CALL %% %u +", HOS_COOP_WORLD_GAUGE_INTAKE);  // site 1, the update
+    CHECK(lift.find(use) != std::string::npos);
+    std::snprintf(use, sizeof use, "EVENT + CALL %% %u +", HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE);  // the refresh sites
+    CHECK(lift.find(use) != std::string::npos);
+    // The sites and their words, from dump/main.plain (text at file offset 0x100). The update: w8 = Life, w9 = MaxLife
+    // at the merge point; the refresh: [x29+28] / [x29+24] after both reads returned 1.
+    CHECK(lift.find("UPDATE, REFRESH, REFILL = 0x17dfdc, 0x33bc168, 0x33bc1a0") != std::string::npos);
+    CHECK(lift.find("(0x17dfdc, 0x794f026a),") != std::string::npos);    // ldrh w10, [x19, #0x780]
+    CHECK(lift.find("(0x17dfe8, 0x6b08017f),") != std::string::npos);    // cmp w11, w8
+    CHECK(lift.find("(0x17e380, 0xb9075e69),") != std::string::npos);    // str w9, [x19, #0x75c]
+    CHECK(lift.find("(0x33bc160, 0x36000320),") != std::string::npos);   // tbz w0, #0: the 2nd read failed
+    CHECK(lift.find("(0x33bc168, 0x9138a2b5),") != std::string::npos);   // add x21, x21, #0xe28
+    CHECK(lift.find("(0x33bc1a0, 0x52876929),") != std::string::npos);   // mov w9, #0x3b49
+    CHECK(lift.find("c->x[8] = (uint32_t)coop_life; c->x[9] = (uint32_t)coop_max;") != std::string::npos);
+    CHECK(lift.find("wr32(c->x[29] + 28ULL, (uint32_t)coop_life); wr32(c->x[29] + 24ULL, (uint32_t)coop_max);") !=
+          std::string::npos);
+    CHECK(patch.find("     coop_copy_guide.install(lifter, img, build_id)\n+    import coop_gauge_lift") != std::string::npos);
+    CHECK(patch.find("+    coop_gauge_lift.install(lifter, img, build_id)") != std::string::npos);
+    // The module: the event answered from FormGauge::Intake (which also turns the run-time switch on); PublishGauge
+    // publishes a form pair only once the hook called (no constant stop-gap left).
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto at = module.find("case HOS_COOP_WORLD_GAUGE_INTAKE:   ");
+    REQUIRE(at != std::string::npos);
+    const std::string body = module.substr(at, module.find("return 1;", at) - at);
+    CHECK(body.find("CoopLifeGauge::TheFormGauge().Intake(life, max)") != std::string::npos);
+    // Only site 1 (the per-frame update, 17) turns the switch on (design-fix-496's answer to G2).
+    CHECK(module.find("case HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE: {", at) != std::string::npos);
+    CHECK(body.find("event == HOS_COOP_WORLD_GAUGE_INTAKE && CoopLifeGauge::TheFormGauge().SeeUpdate()") !=
+          std::string::npos);
+    CHECK(body.find("intake hook seen (site 1)") != std::string::npos);
+    const std::string forms = ReadFile(kRepo / "lichii" / "hook" / "coop_enemy_forms_game.cpp");
+    CHECK(forms.find("kFormGaugeWrites") == std::string::npos);
+    CHECK(forms.find("gauge.Hooked() && key_ != 0 && form_ != 0") != std::string::npos);
 }
