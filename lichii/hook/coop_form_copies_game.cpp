@@ -548,8 +548,11 @@ private:
         std::snprintf(text, sizeof text, "mean %.3f m, max %.3f m over %llu sets",
                       static_cast<double>(st.gap_sum_m / static_cast<float>(st.gap_sets)),
                       static_cast<double>(st.gap_max_m), static_cast<unsigned long long>(st.gap_sets));
-        Say("form copy: player " + std::to_string(st.player) + " gap to the sample before each set " + text +
-            (st.gap_max_m > 0.3f ? " (over 0.3 m: DESIGN QUESTION, design-form-move G6)" : ""));
+        const float bound = fc::GapBoundM();
+        char over[96];
+        std::snprintf(over, sizeof over, " (bound %.2f m%s)", static_cast<double>(bound),
+                      st.gap_max_m > bound ? ": over it, DESIGN QUESTION, design-form-move G6" : "");
+        Say("form copy: player " + std::to_string(st.player) + " gap to the sample before each set " + text + over);
         st.gap_sets = 0;
         st.gap_sum_m = st.gap_max_m = 0;
     }

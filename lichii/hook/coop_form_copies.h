@@ -114,6 +114,13 @@ struct Loco {
     std::int32_t run = 0;
     bool hop = false;
 };
+// design-form-move round 5 P2 (2), gate G6 / M2b: the copy's own step between two sets is a DESIGN QUESTION when its max
+// is over 1.5 x the kind's native speed x the frame time (1/30 s; the gate's example: a Wolfos run is 0.33 m a frame).
+// Until P1's per-kind native table is on this base the fastest kind's speed is used for every kind (review-0140-d-2
+// P2-1): the Wolfos run, 10.0 m/s (design-form-move appendix / design-form-kinds-a section 2) -> 0.5 m.
+inline constexpr float kGapFrameS = 1.0f / 30.0f;
+inline constexpr float kGapNativeMaxMps = 10.0f;
+float GapBoundM(float native_mps = kGapNativeMaxMps);
 // The received verb is repeated every frame: the kind's walk or run, and not a hop kind.
 bool RepeatsEachFrame(std::int32_t verb, const Loco& kind);
 // `m` metres ahead of `at` along the facing of `rows` (its forward's flat yaw atan2(rows[2], rows[8]), as the form's
