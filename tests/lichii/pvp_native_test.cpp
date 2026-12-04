@@ -758,7 +758,7 @@ TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {
     CHECK_FALSE(Guarding(false, false, ahead, self, Vec3{0, 0, 2}));
 }
 
-// Gap 5 (reports/hot-pvp-study.md, reports/pvp-guard.md): blocking failed while strafing. The game's guard is
+// Gap 5 (reports/pvp-study.md, reports/pvp-guard.md): blocking failed while strafing. The game's guard is
 // EquipmentUser +0x13a0 bit 5, set from ANY AS slot (main+0x20f430..0x20f5e8), and its angle is
 // GuardableAngleMaxDeg 120 from the facing, cut to BackwardAtkAngleMinDegForToggle 90 while Z-targeting.
 TEST_CASE("pvp native: guarding is the game's guard bit at the game's angle (gap 5)") {
