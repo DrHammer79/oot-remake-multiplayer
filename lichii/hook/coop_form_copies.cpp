@@ -2,6 +2,7 @@
 #include "coop_form_copies.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "coop_enemy_forms.h"
@@ -39,6 +40,51 @@ std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now) {
         }
     }
     return out;
+}
+
+bool RowsUsable(const std::optional<Rows>& rows) {
+    return rows && std::all_of(rows->begin(), rows->end(), [](float v) { return std::isfinite(v); });
+}
+
+std::optional<SnapPlan> SnapNow(const Place& at, const std::optional<Rows>& rows_at, const Place& target,
+                                const std::optional<Rows>& rows_want) {
+    const float dx = at[0] - target[0], dy = at[1] - target[1], dz = at[2] - target[2];
+    SnapPlan plan;
+    plan.place = std::sqrt(dx * dx + dy * dy + dz * dz) > kSnapPlaceM;
+    if (RowsUsable(rows_want)) {
+        bool differ = !rows_at;
+        for (std::size_t i = 0; !differ && i < rows_want->size(); ++i) {
+            // (a NaN read of its own rows differs too: !(d <= eps))
+            differ = !(std::fabs((*rows_at)[i] - (*rows_want)[i]) <= kSnapRowEps);
+        }
+        plan.rows = differ || plan.place;
+        // The setter applies the whole +0x31c..+0x34b transform: a turn on the spot writes the place as well.
+        plan.place = plan.place || plan.rows;
+    }
+    if (!plan.place && !plan.rows) {
+        return std::nullopt;
+    }
+    return plan;
+}
+
+void WritePendingTransform(const WriteFn& write, std::uint64_t actor, const Place& target, const Rows& rows) {
+    write(actor + kSnapPositionPending, target.data(), sizeof target);
+    write(actor + kSnapRotationPending, rows.data(), sizeof rows);
+}
+
+bool WriteSnap(const WriteFn& write, std::uint64_t actor, const SnapPlan& plan, const Place& target,
+               const std::optional<Rows>& rows_want) {
+    if (!write || actor == 0 || !plan.place || !write(actor + kSnapPosition, target.data(), sizeof target)) {
+        return false;
+    }
+    if (plan.rows && RowsUsable(rows_want) && write(actor + kSnapRotation, rows_want->data(), sizeof *rows_want)) {
+        WritePendingTransform(write, actor, target, *rows_want);
+    }
+    return true;
+}
+
+float YawDegrees(const Rows& rows) {
+    return static_cast<float>(std::atan2(rows[2], rows[8]) * 180.0 / 3.14159265358979323846);
 }
 
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,

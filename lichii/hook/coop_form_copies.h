@@ -20,6 +20,8 @@
 // - Forms off (LICHII_COOP_ENEMY_FORMS=0) or no session: nothing sent, nothing made.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -67,6 +69,41 @@ struct Body {
 };
 // The bodies to set to mask 0 now: each with a layer on and settled, each once; an unsettled one waits a frame.
 std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now);
+
+// design-form-move P1: the copy takes its player's WHOLE transform (place AND facing), every frame, on every screen.
+// The sampled rotation (coop_puppet.h Remote::rotation, a quaternion) becomes rows by CoopPuppet::QuatToMatrix, the
+// conversion the puppets already use for Pose (coop_puppet.cpp Director plan: t.rotation = QuatToMatrix(*r.rotation)).
+// The actor's transform as the game's setter main+kSetMatrix(actor, 0) applies it: place +0x31c (3 f32), rotation
+// rows +0x328 (9 f32, rows of 3) (coop_form_anchor.cpp: one +0x31c..+0x34b transform). The engine's pending transform
+// +0x358 / +0x364 (coop_puppet.h kActorPositionRequest / kActorRotationRequest).
+using Rows = std::array<float, 9>;
+using Place = std::array<float, 3>;
+inline constexpr std::uint64_t kSnapPosition = 0x31c;
+inline constexpr std::uint64_t kSnapRotation = 0x328;
+inline constexpr std::uint64_t kSnapPositionPending = 0x358;
+inline constexpr std::uint64_t kSnapRotationPending = 0x364;
+inline constexpr float kSnapPlaceM = 0.01f;  // put on its player's place when farther than this
+inline constexpr float kSnapRowEps = 0.001f;  // and when any row value differs by more than this
+// Rows usable: present and all nine finite (rows not finite: place only).
+bool RowsUsable(const std::optional<Rows>& rows);
+// What to write this frame: the place when over kSnapPlaceM off; the rows too (when usable) when the place is
+// written or any row differs from the copy's own by over kSnapRowEps (its own unread: differs). Nothing: no set.
+struct SnapPlan {
+    bool place = false;  // write +0x31c
+    bool rows = false;   // write +0x328 (+ the pending transform, N3)
+};
+std::optional<SnapPlan> SnapNow(const Place& at, const std::optional<Rows>& rows_at, const Place& target,
+                                const std::optional<Rows>& rows_want);
+// The writes of `plan` through `write` (the game guest; a fake in the tests): the place, then the rows, then (N3)
+// the pending transform. true = written: the caller makes the ONE kSetMatrix call. false = the place write failed.
+using WriteFn = std::function<bool(std::uint64_t at, const void* data, std::size_t size)>;
+bool WriteSnap(const WriteFn& write, std::uint64_t actor, const SnapPlan& plan, const Place& target,
+               const std::optional<Rows>& rows_want);
+// design-form-move N3 (unproven extra, REMOVED in this one function when the next play's "follow: off ... gap" max is
+// still over 0.3 m or no smaller): the same place and rows to the engine's pending transform.
+void WritePendingTransform(const WriteFn& write, std::uint64_t actor, const Place& target, const Rows& rows);
+// For the log: the facing yaw in degrees of rows (their forward, column z, on the ground plane).
+float YawDegrees(const Rows& rows);
 
 // KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
 // `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).
