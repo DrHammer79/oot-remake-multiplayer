@@ -51,6 +51,7 @@
 #include "hos_coop_event_pause.h"
 #include "hos_coop_event_veto.h"
 #include "hos_coop_kill_count.h"
+#include "hos_coop_navi_pos.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1575,6 +1576,34 @@ TEST_CASE("hookshot: the game's kill count add (patch 0070, form-unlock-counts 2
     CHECK(branch.find("CoopKillGate::Line(") != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_KILL_COUNT", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_KILL_COUNT)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one row after 0070's, another player's body reads Enemy there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0075-coop-navi-pos.patch");
+    CHECK(NewFile(patch, "host/hos_coop_navi_pos.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_navi_pos.h"));
+    // main+0x467340's first words, from dump/main.plain (text at file offset 0x100): pacibsp; sub sp, sp, #0xc0;
+    // stp d15, d14, [sp, #0x40]; stp d13, d12, [sp, #0x50]; stp d11, d10, [sp, #0x60]; stp d9, d8, [sp, #0x70].
+    CHECK(patch.find("+    (47, 0x467340, (0xd503237f, 0xd10303ff, 0x6d043bef, 0x6d0533ed, 0x6d062beb, 0x6d0723e9)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (46, 0x94ba80,") != std::string::npos);  // after 0070's row 46
+    CHECK(HOS_COOP_WRAP_NAVI_POS == 47);  // 46 (0070) taken; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_NAVI_POS) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // The game's function always runs (0 at both phases); the byte goes Enemy at phase 0 and back at phase 1, the
+    // held slot per thread (AI queries may run off the main thread), the bodies from the once-a-frame snapshot.
+    CHECK(branch.find("return 1;") == std::string::npos);
+    CHECK(branch.find("thread_local CoopNaviPos::Held held;") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::Leave(read, write, held)") != std::string::npos);
+    CHECK(branch.find("Enter(") < branch.find("Leave("));
+    CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {

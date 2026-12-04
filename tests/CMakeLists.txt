@@ -65,6 +65,7 @@ add_executable(coop_tests
   lichii/fairy_test.cpp
   lichii/navi_state_test.cpp
   lichii/navi_override_test.cpp
+  lichii/navi_pos_test.cpp
   lichii/navi_probe_test.cpp
   lichii/map_refresh_test.cpp
   lichii/life_gauge_test.cpp
