@@ -7,7 +7,6 @@
 #include <array>
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,17 +53,11 @@ constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0
 static_assert(CoopEnemyForms::BodyHide::kShownBit == CoopCharColours::kShownBit);
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
 constexpr std::uint64_t kFindEveryFrames = 30;  // our Link found again on the actor list this often (or when he went)
-// design-forms-native-463 fact 10 / N1: the candidate "this action slot's action ended" byte, one per action slot at
-// BSA+0x3000+3304.. (= BSA+0x3ce8+slot), read by the BSA's per-update function f_71000cb9c0 (dump c_004.cpp 24646+:
-// `x[11] = x[24]+12288`, rd8(x[11]+3304..3308), tested == 3 and (v-1) <= 1). MEANING NOT PROVEN: P2 only logs its
-// changes on slot 0 ("form status: ...") for phase 3.
-constexpr std::uint64_t kBsaSlotStatus = 0x3ce8;
-constexpr int kStatusNotes = 40;  // status changes logged a form
-// Link's ground speed (design-forms-native-463 P2 (3)): over his last kSpeedFrames frames, |position change| x frames
-// per second (both measured here: the place each frame, the frame's steady ms). One frame's step over kStepJumpM is a
-// placement (a door, a void respawn, a warp), never a run: the trail starts again from there. (CHOICES.)
-constexpr std::size_t kSpeedFrames = 6;
-constexpr float kStepJumpM = 1.0f;
+// design-form-move P2 (1), N4: the Driver's stick dead zone is the module's existing one.
+static_assert(ef::Driver::kStickDeadZone == CoopDbno::Body::Crawl::kCrawlTurnDeadZone);
+// design-form-move N1's "form drift" line: one frame's step of Link over this is a placement (a door, a void
+// respawn, a warp), not counted as "Link moved" (a CHOICE, the log line only).
+constexpr float kDriftJumpM = 1.0f;
 
 
 std::set<std::string> InstalledForms() {
@@ -150,6 +143,13 @@ struct Shared {
     ui::FormNames names;                // (pad_mutex) the game's names of the forms, read with the pack
     bool attack = false, sink = false, second = false;  // (pad_mutex) presses not yet taken by the caller
     bool attack_held = false, sink_held = false, second_held = false;  // (pad_mutex)
+    // design-form-move P2 (1): the player's left stick length this pad read (0..1), before an ability's zero or the
+    // walk-only cap; 0 while the strip has the stick. Read by the caller's Move as the presses are.
+    float stick = 0;                    // (pad_mutex)
+    // design-form-move P2 (5), the caller to the pad: an ability plays (Link is given no stick); the form's kind is
+    // walk-only (Link's stick capped at Driver::kWalkOnlyStick). Both off the frame the form ends.
+    std::atomic<bool> stick_zero{false};
+    std::atomic<bool> walk_only{false};
     // A pressed in a form, for the frame's Session (World::a_pressed: a do-action prompt ends the form only with A).
     std::atomic<bool> a_leave{false};
 
@@ -207,6 +207,7 @@ public:
                 const bool taken = result == bn::addr::kActionTaken;
                 if (taken || result == bn::addr::kActionSlotBusy) {
                     driver_.Answer(taken, frame_no_);  // (busy: asked again next frame)
+                    Publish(form_ != 0);  // (a taken ability takes the stick from Link this frame)
                 } else {
                     driver_.Refused();  // (any other answer: dropped, the pad goes on; review-0140-d)
                 }
@@ -271,9 +272,9 @@ private:
         if (main == 0) {
             follow_.Begin(guest, 0, 0, 0);  // (no game: nothing of ours kept, never a call)
             link_ = 0;
-            top_.reset();
-            link_trail_.clear();
+            prev_link_at_.reset();
             s.link_known.store(false, std::memory_order_release);
+            Publish(false);
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -295,18 +296,19 @@ private:
         s.link_known.store(link_ != 0, std::memory_order_release);
         if (link_ == 0) {
             follow_.Begin(guest, main, 0, 0);
-            link_trail_.clear();
+            prev_link_at_.reset();
+            Publish(false);
             return;
         }
         std::array<float, 3> at{};
         link_facing_.reset();
-        if (guest.Read(link_ + kActorPosition, at.data(), sizeof at)) {
+        const bool at_read = guest.Read(link_ + kActorPosition, at.data(), sizeof at);
+        if (at_read) {
             {
                 std::lock_guard lock(s.place_mutex);
                 s.link_at = at;
             }
             link_at_ = at;
-            LinkTrail(at, now_ms);
             std::array<float, 9> rows{};
             if (guest.Read(link_ + CoopPuppet::addr::kActorRotation, rows.data(), sizeof rows) &&
                 std::isfinite(rows[2]) && std::isfinite(rows[8]) && (rows[2] != 0.0f || rows[8] != 0.0f)) {
@@ -315,7 +317,7 @@ private:
                 link_facing_ = std::atan2(rows[2], rows[8]);
             }
         } else {
-            link_trail_.clear();
+            prev_link_at_.reset();
         }
         std::uint64_t parts = 0, life = 0, value = 0;
         std::int32_t hearts = -1;
@@ -342,15 +344,14 @@ private:
             }
         }
         if (key != key_) {
-            // A new form (or none): start its driving afresh. The one "form speed" line of the form that ends.
+            // A new form (or none): start its driving afresh. The one "form drift" line of the form that ends.
             if (key_ != 0) {
-                Say("form speed: top " + Fixed(form_top_) + " m/s (Link's measured top this form; T used " +
-                    Fixed(ef::Driver::TopFor(top_)) + " m/s, top seen so far " +
-                    (top_ ? Fixed(*top_) : std::string("none")) + ")");
+                SayDrift();
             }
-            form_top_ = 0;
-            status_.reset();
-            status_notes_ = 0;
+            drift_ = {};
+            prev_link_at_.reset();
+            loco_noted_ = 0;
+            anim_noted_ = 0;
             key_ = key;
             kind_ = &ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)];
             driver_ = ef::Driver(*kind_);
@@ -358,7 +359,6 @@ private:
             refusals_ = 0;
             taken_noted_ = 0;
             brain_noted_ = false;
-            moves_noted_ = 0;
             lock_noted_ = 0;
             walk_left_noted_ = 0;
             started_ = false;
@@ -393,16 +393,15 @@ private:
             if (guest.Read(bn::addr::ActionVerbAt(bsa, 0), &v, sizeof v)) {
                 slot_ = ef::Slot{v, WorldVerb(v)};
             }
-            NoteStatus(guest, bsa);
         }
         s.form_bsa.store(bsa, std::memory_order_release);
         s.form_live.store(form != 0, std::memory_order_release);
+        Publish(form != 0);
         follow_.Begin(guest, main, link_, form);
         lock_at_.reset();
         if (form != 0) {
-            form_top_ = std::max(form_top_, link_speed_);
-            top_ = ef::Driver::TopAfter(top_, link_speed_, link_full_, true);  // (only in a form: review A1)
-            TakeHits(guest, form);
+            Drift(at_read ? std::optional<std::array<float, 3>>(link_at_) : std::nullopt);
+            TakeHits(guest, form, now_ms);
             NoteBrain(guest);
             if (const auto id = follow_.LockTarget()) {
                 lock_at_ = LockPlace(guest, main, *id);
@@ -462,7 +461,7 @@ private:
     // A hit on the form takes Link's hearts (ef::Hearts). In a session the object walk's HurtOurLink gives it to Link
     // as the game's own hit (down but not out's guard and PvP see it as any hit); solo the life word is written, as
     // that path's own fallback does, and the HUD's hearts are refreshed (coop_life_gauge.h).
-    void TakeHits(CoopPuppet::Guest& guest, std::uint64_t form) {
+    void TakeHits(CoopPuppet::Guest& guest, std::uint64_t form, std::uint64_t now_ms) {
         std::uint64_t table = 0, life = 0, value = 0;
         std::int32_t now = 0;
         std::optional<std::int32_t> read;
@@ -480,9 +479,6 @@ private:
         if (out.hurt_link <= 0) {
             return;
         }
-        const std::uint64_t now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                                    std::chrono::steady_clock::now().time_since_epoch())
-                                                                    .count());
         if (CoopObjects::OurLinkActor()) {
             CoopObjects::HurtOurLink(out.hurt_link, form_at_, form_at_);
         } else if (link_life_at_ != 0) {
@@ -499,53 +495,56 @@ private:
         }
     }
 
-    // Link's ground speed (design-forms-native-463 P2 (3)): his places of the last kSpeedFrames frames with their
-    // steady ms; a step over kStepJumpM starts the trail again (a placement, never a run). The top seen so far (top_,
-    // kept across forms of one game) is measured over a full trail and only while a form is live (Driver::TopAfter).
-    void LinkTrail(const std::array<float, 3>& at, std::uint64_t now_ms) {
-        if (!link_trail_.empty()) {
-            const auto& last = link_trail_.back().first;
-            const float dx = at[0] - last[0], dz = at[2] - last[2];
-            if (!(std::sqrt(dx * dx + dz * dz) <= kStepJumpM)) {
-                link_trail_.clear();
-            }
-        }
-        link_trail_.push_back({at, now_ms});
-        if (link_trail_.size() > kSpeedFrames + 1) {
-            link_trail_.erase(link_trail_.begin());
-        }
-        link_speed_ = 0.0f;
-        link_full_ = false;
-        if (link_trail_.size() < 2) {
-            return;
-        }
-        const auto& [a, a_ms] = link_trail_.front();
-        const auto& [b, b_ms] = link_trail_.back();
-        if (b_ms <= a_ms) {
-            return;
-        }
-        const float dx = b[0] - a[0], dz = b[2] - a[2];
-        const float speed = std::sqrt(dx * dx + dz * dz) * 1000.0f / static_cast<float>(b_ms - a_ms);
-        if (!std::isfinite(speed)) {
-            return;
-        }
-        link_speed_ = speed;
-        link_full_ = link_trail_.size() == kSpeedFrames + 1;
+    // design-form-move P2 (5): the pad's stick rules from this frame's Driver (none while no form is live).
+    void Publish(bool live) {
+        Shared& s = TheShared();
+        s.stick_zero.store(live && driver_.StickZero(), std::memory_order_release);
+        s.walk_only.store(live && ef::Driver::WalkOnly(*kind_), std::memory_order_release);
     }
 
-    // N1's check (design-forms-native-463 P2 (5)): every change of slot 0's status byte (kBsaSlotStatus), the first
-    // kStatusNotes a form, with the verb last asked.
-    void NoteStatus(CoopPuppet::Guest& guest, std::uint64_t bsa) {
-        std::uint8_t v = 0;
-        if (!guest.Read(bsa + kBsaSlotStatus, &v, sizeof v)) {
+    // design-form-move N1: while the player's stick is at rest (Driver::kStickDeadZone or under), how far Link moved
+    // and how far the form was off him before this frame's set (form_at_, read before the Follow's set).
+    void Drift(const std::optional<std::array<float, 3>>& at) {
+        if (!at || !(stick_ <= ef::Driver::kStickDeadZone)) {
+            prev_link_at_ = at;
             return;
         }
-        if (status_ && *status_ != v && status_notes_ < kStatusNotes) {
-            ++status_notes_;
-            Say("form status: slot0 " + std::to_string(*status_) + "->" + std::to_string(v) + " at frame " +
-                std::to_string(frame_no_) + " after verb " + std::to_string(asked_verb_));
+        ++drift_.frames;
+        if (prev_link_at_) {
+            const float dx = (*at)[0] - (*prev_link_at_)[0], dz = (*at)[2] - (*prev_link_at_)[2];
+            const float step = std::sqrt(dx * dx + dz * dz);
+            if (std::isfinite(step) && step <= kDriftJumpM) {
+                drift_.link_moved_m += step;
+            }
         }
-        status_ = v;
+        const float ox = form_at_[0] - (*at)[0], oz = form_at_[2] - (*at)[2];
+        const float off = std::sqrt(ox * ox + oz * oz);
+        if (std::isfinite(off) && off <= kDriftJumpM) {
+            drift_.off_max_m = std::max(drift_.off_max_m, off);
+        }
+        prev_link_at_ = at;
+    }
+    void SayDrift() {
+        Say("form drift: stick at rest " + std::to_string(drift_.frames) + " frames, Link moved " +
+            Fixed(drift_.link_moved_m) + " m, body off Link max " + Fixed(drift_.off_max_m) + " m");
+    }
+
+    static const char* EndName(ef::Driver::EndBy by) {
+        switch (by) {
+        case ef::Driver::EndBy::command:
+            return "command";
+        case ef::Driver::EndBy::frame_held:
+            return "frame held";
+        case ef::Driver::EndBy::frame_back:
+            return "frame held (went back)";
+        case ef::Driver::EndBy::count:
+            return "count";
+        case ef::Driver::EndBy::cap:
+            return "cap";
+        case ef::Driver::EndBy::hit:
+            return "hit";
+        }
+        return "?";
     }
 
     static std::string Fixed(float v) {
@@ -557,10 +556,8 @@ private:
     std::optional<CoopPuppet::Call> Move(CoopPuppet::Guest& guest, std::uint64_t main) {
         Shared& s = TheShared();
         ef::Pad p;
-        // design-forms-native-463 P2: what Link does (his speed, place, facing) picks the body's verb; the buttons
-        // ask its abilities. The stick is Link's own (OnPad), never read here.
-        p.speed = link_speed_;
-        p.top = top_;
+        // design-form-move P2: the player's stick picks the body's verb (OnPad's read, before an ability's zero or
+        // the walk-only cap); the buttons ask its abilities; Link's place and facing aim them.
         p.link_at = link_at_;
         p.facing_yaw = link_facing_;
         p.lock_at = lock_at_;
@@ -570,6 +567,13 @@ private:
             p.attack = std::exchange(s.attack, false);
             p.sink = std::exchange(s.sink, false);
             p.second = std::exchange(s.second, false);
+            p.stick = s.stick;
+        }
+        stick_ = p.stick;
+        if (driver_.Playing()) {
+            // design-form-move P2 (4): the form's own animation (its AS controller's slot-0 command and frame).
+            p.anim_command = CoopPuppet::Director::PlayingCommand(guest, form_);
+            p.anim_frame = CoopPuppet::Director::PlayingFrame(guest, form_);
         }
         p.hit = s.hit.exchange(false, std::memory_order_acq_rel);  // design-forms-pvp-hit P2
         if (p.hit && driver_.HitRefused() && hit_refused_noted_++ == 0) {
@@ -591,13 +595,14 @@ private:
                 " frames (slot verb now " + std::to_string(left->now) + ")");
         }
         if (const auto ended = driver_.TakeEnded()) {
-            // An ability's end (design-forms-native-463 P2 (4): its kind's frame count, a CHOICE until phase 3).
-            if (moves_noted_ < 12 || moves_noted_ % 50 == 0) {
-                Say("form move: verb " + std::to_string(ended->verb) + " played " + std::to_string(ended->frames) +
-                    " frames (its kind's count)" + (ended->seen ? "" : ", never seen in the slot") + "; next " +
-                    (move ? std::to_string(move->verb) : std::string("none")));
+            // An ability's end (design-form-move P2 (4), N2's check: its animation, else the kind's count).
+            if (anim_noted_ < 24) {
+                ++anim_noted_;
+                Say("form anim: verb " + std::to_string(ended->verb) + " command " +
+                    ended->command.value_or(std::string("unread")) + ", " + std::to_string(ended->frames) +
+                    " frames, ended by " + EndName(ended->by) + (ended->seen ? "" : ", never seen in the slot") +
+                    "; next " + (move ? std::to_string(move->verb) : std::string("none")));
             }
-            ++moves_noted_;
             if (!move && slot_ && slot_->verb == ef::verb::kWait) {
                 // P4: the game fell to Wait by itself, so nothing is asked here; the others' copies still get that
                 // Wait, so a copy leaves its last pose as this form did (CoopFormCopies::Sender seq order).
@@ -609,8 +614,13 @@ private:
                 CoopFormCopiesGame::OurMoveTaken(w);
             }
         }
+        Publish(true);  // (an ability that ended gives Link the stick back the same frame)
         if (!move) {
             return std::nullopt;
+        }
+        if (driver_.AskedLocomotion() && loco_noted_ < 8) {
+            ++loco_noted_;  // design-form-move N4's check
+            Say("form loco: stick " + Fixed(p.stick) + " -> verb " + std::to_string(move->verb));
         }
         // Row 342 P-AI: the form has no AI (enemy_forms.py), so no AI node asks with us: the pad's move is asked with
         // no node (kNoNode), on the action slot and with the flags the game's own node-less ask uses (kFormSlot, 0).
@@ -671,19 +681,21 @@ private:
     bool brain_noted_ = false;
     std::uint64_t frame_no_ = 0;          // raised once a frame (NewFrame)
     std::optional<ef::Slot> slot_;        // the form's main action slot this frame (none: unread)
-    std::vector<std::pair<std::array<float, 3>, std::uint64_t>> link_trail_;  // Link's places, last frames
-    float link_speed_ = 0;                // Link's ground speed this frame (m/s)
-    bool link_full_ = false;              // ... measured over a full kSpeedFrames window
-    std::optional<float> top_;            // Link's top ground speed seen in forms this game (Driver::TopFor)
-    float form_top_ = 0;                  // ... during the current form (its "form speed" line)
     std::array<float, 3> link_at_{};      // Link's place this frame
     std::optional<float> link_facing_;    // Link's facing yaw this frame (none: unread)
-    std::optional<std::uint8_t> status_;  // slot 0's status byte last read (N1)
-    int status_notes_ = 0;
+    float stick_ = 0;                     // the player's stick length the last Move read (design-form-move P2 (1))
+    std::optional<std::array<float, 3>> prev_link_at_;  // Link's place last frame (the drift line)
+    struct DriftNote {
+        std::uint64_t frames = 0;
+        float link_moved_m = 0;
+        float off_max_m = 0;
+    };
+    DriftNote drift_;  // design-form-move N1, this form
+    int loco_noted_ = 0;  // "form loco" lines this form
+    int anim_noted_ = 0;  // "form anim" lines this form
     int walk_left_noted_ = 0;
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
     int hit_refused_noted_ = 0;
-    std::uint64_t moves_noted_ = 0;
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
     std::uint64_t lock_actor_ = 0;
     std::uint32_t lock_id_ = 0;
@@ -857,6 +869,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.strip_open = false;
     }
     buttons = down ? (buttons | pad::down) : (buttons & ~pad::down);
+    // design-form-move P2 (1): the player's stick length, before the zero / cap below (0 when the strip ate it).
+    s.stick = ef::StickLength(stick[0], stick[1], pad::kStickMax);
     if (!s.on.load(std::memory_order_acquire)) {
         s.attack = s.sink = s.second = false;
         s.attack_held = (buttons & (pad::b | pad::y)) != 0;
@@ -878,6 +892,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.attack_held = attack;
     s.sink_held = sink;
     s.second_held = second;
+    // design-form-move P2 (5): no stick for Link while an ability plays (as row 467's strip line); a walk-only kind
+    // caps it at Driver::kWalkOnlyStick, direction kept, so Link walks under the body's Walk.
+    const auto given = ef::StickForLink(stick[0], stick[1], pad::kStickMax,
+                                        s.stick_zero.load(std::memory_order_acquire),
+                                        s.walk_only.load(std::memory_order_acquire));
+    stick[0] = given[0];
+    stick[1] = given[1];
     return pad::LinkInForm(buttons);
 }
 

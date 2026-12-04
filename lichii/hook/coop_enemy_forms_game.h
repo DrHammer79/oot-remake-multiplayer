@@ -4,15 +4,16 @@
 // them the game, solo as in a session (nothing here needs Host or Join):
 // - the pad hook (the game's input thread) watches D-pad Down (DownButton) and, while a form is on, keeps B/Y, A, R
 //   and the item buttons from Link (he keeps both sticks, ZL and the pause buttons: he moves by his own controller,
-//   design-forms-native-463 P2) and gives B/Y, A and R to the driver;
+//   design-forms-native-463 P2) and gives B/Y, A and R to the driver, with the player's stick length (design-form-move
+//   P2: it picks the body's walk / run / stand; Link gets no stick while an ability plays, a walk-only kind's capped);
 // - the module frame (present thread) runs the Session: the form copy is asked from the copy director
 //   (CoopSpawn::Director::SetForms, the game's own create of the chosen kind's CoopForm_<Enemy> at Link's place) and
 //   dropped (the director's delete) when the player is back to Link;
-// - the caller (calc thread, CoopCallerOrders::kEnemyForms) finds our Link, reads his life, do action, speed and
+// - the caller (calc thread, CoopCallerOrders::kEnemyForms) finds our Link, reads his life, do action, place and
 //   facing, hides him (CoopFormAnchor::Follow: the actor's shown bit, his gear pieces, his sensors no-hit), clears the
 //   form's entity bodies and puts the FORM on Link's transform each frame with the game's physics-aware setter
-//   (CoopPuppet::addr::kSetMatrix; Link himself is never moved), and asks the driver's moves (picked from Link's speed
-//   and the buttons) through the game's request action verb (CoopBossNative::addr::kRequestActionVerb), node 0;
+//   (CoopPuppet::addr::kSetMatrix; Link himself is never moved), and asks the driver's moves (picked from the player's
+//   stick and the buttons; an ability ends with the form's own animation) through the game's request action verb (CoopBossNative::addr::kRequestActionVerb), node 0;
 // - the action verb wrap (hookshot, any game thread) learns the form's own AI node and, once the form is driven,
 //   answers its own AI's other asks as taken (the world's falls, landings, hit reactions and death still run).
 // Any part missing (no form actor in the pack, the create refused, no node, no camera, the cave off) leaves plain Link.

@@ -178,10 +178,14 @@ struct Pad {
     bool attack = false;  // B or Y, this frame's press
     bool sink = false;    // A, this frame's press
     bool second = false;  // R, this frame's press
-    // Link's ground speed (m/s): |his position's change| x frames per second, measured by the caller.
-    float speed = 0;
-    // Link's top ground speed the caller measured so far (none yet: Driver::kTopStartMps). Driver::TopFor.
-    std::optional<float> top;
+    // design-form-move P2 (1): the PLAYER's left stick length this pad read, 0..1 (hypot of stick[0..1] / kStickMax,
+    // taken in OnPad BEFORE an ability's zero or the walk-only cap; 0 while the swap strip has the stick). It picks
+    // the body's walk / run / stand (Driver::WantFor); no speed, no clock.
+    float stick = 0;
+    // design-form-move P2 (4): the form's own animation this frame (CoopPuppet::Director::PlayingCommand / PlayingFrame:
+    // its AS controller's slot-0 command and frame); none: unread (the ability then ends by the kind's count).
+    std::optional<std::string> anim_command;
+    std::optional<float> anim_frame;
     // Link's place (actor +0x31c) and facing: the world yaw atan2(x, z) of his rotation rows' forward
     // (atan2(rows[2], rows[8]), as coop_objects.cpp's pivot reads a yaw and coop_boss_game.cpp's test face writes
     // one). None: unread (locomotion and abilities are asked with no place ahead).
@@ -211,43 +215,46 @@ struct Slot {
 
 // The body's moves from Link (design-forms-native-463 P2 (3)-(4)). Pure, counted in game frames (never wall-clock).
 // Called once a frame the form is live; gives the move to ask, or none (the slot left as it is).
-// - Locomotion: Wait under kStandOfTop x T, the kind's Run at or over kRunOfTop x T (kinds with Run), else its Walk
-//   (kinds without Walk have their Run as `walk`), T = Link's top speed (TopFor). A want must hold kHoldFrames before
-//   it is asked; it is asked ONLY when the want changed, or when the slot's verb differs from it and kReaskFrames
-//   passed since the last ask (N2). Its place: kAheadM ahead along Link's facing (the body is carried by us, never
-//   arriving). Never start_over.
+// - Locomotion (design-form-move P2 (1)-(2)): from the player's stick length (Pad::stick): Wait at or under
+//   kStickDeadZone, the kind's Run at or over kRunStick (kinds with Run), else its `walk` (kinds without Walk have
+//   their Run as `walk`). Worked out every frame, during an ability too. A want must hold kHoldFrames before it is
+//   asked; it is asked ONLY when the want changed, or when the slot's verb differs from it and kReaskFrames passed
+//   since the last ask. Its place: Link's own place (the body's move has nowhere to go between our sets). Never
+//   start_over.
 // - Abilities: a press asks the kind's verb (start_over when it repeats), at the lock-on target or kAbilityAheadM
-//   ahead of Link's facing; it plays for the kind's *_frames (coop_enemy_forms_kinds.h: CHOICES until phase 3), no
-//   locomotion asked meanwhile, then the locomotion want is asked. One press made while a move plays is kept for its
-//   end when at most kPressKeepFrames old.
+//   ahead of Link's facing; no locomotion asked meanwhile. It ends when the form's own animation ends (P2 (4):
+//   AnimEnd), never before kAnimMinFrames, at most kAnimCapTimes x the kind's *_frames; when the animation is
+//   unread the kind's *_frames end it. Then the locomotion want is asked. One press made while a move plays is kept
+//   for its end when at most kPressKeepFrames old. While one plays Link is given no stick (StickZero).
 class Driver {
 public:
     // The kind's verb map (coop_enemy_forms_kinds.h); the default is row 0, P1's Stalchild.
     explicit Driver(const Kind& kind = kKinds[0]) : kind_(&kind) {}
     const Kind& kind() const { return *kind_; }
-    // The speed thresholds' constants, all in this one place (design-forms-native-463 P2 (3)). kTopStartMps and
-    // kTopMinMps are CHOICES (no game value is cited): T is the top speed the caller measured once it reached
-    // kTopMinMps, kTopStartMps before; the owner's log line "form speed: top T m/s" gives the real value.
-    static constexpr float kTopStartMps = 6.0f;
-    static constexpr float kTopMinMps = 2.0f;
-    static constexpr float kStandOfTop = 0.05f;
-    static constexpr float kRunOfTop = 0.6f;
-    static float TopFor(std::optional<float> measured) {
-        return measured && *measured >= kTopMinMps ? *measured : kTopStartMps;
-    }
-    // The measured top after this frame's speed (review-forms-native-p2 A1): counted ONLY while a form is live and
-    // over a full speed window, so an Epona ride, a carry or a conveyor as plain Link never sets T (a running form
-    // would then only walk for the rest of the game).
-    static std::optional<float> TopAfter(std::optional<float> top, float speed, bool full_window, bool form_live) {
-        if (!form_live || !full_window || !(speed >= 0.0f) || (top && speed <= *top)) {
-            return top;
-        }
-        return speed;
-    }
+    // design-form-move P2 (1): the stick lengths, all in this one place. kRunStick: the game picks Link's own run
+    // from a stick length of 0.75 (docs/puppet.md row 380: AS/Player_Child.root.asb command 295 `Move`, walk to 0.75,
+    // run from 0.75; coop_as_vars.h LeftStickLength). kStickDeadZone (N4): the module's existing stick-length dead
+    // zone, CoopDbno::Body::kCrawlTurnDeadZone (coop_dbno_body.h; checked equal in coop_enemy_forms_game.cpp); the log
+    // line "form loco: stick L -> verb V" shows the values. kWalkOnlyStick (P2 (5)): just under kRunStick, inside
+    // Link's walk band, the length a walk-only kind (WalkOnly) lets Link have.
+    static constexpr float kRunStick = 0.75f;
+    static constexpr float kStickDeadZone = 0.25f;
+    static constexpr float kWalkOnlyStick = 0.70f;
+    static_assert(kStickDeadZone < kWalkOnlyStick && kWalkOnlyStick < kRunStick);
+    // A kind whose fastest move is Walk (design-form-move fact 14: `run` 0 AND `walk` the Walk verb; Stalfos and
+    // Freezard have `walk` = Run and are not walk-only).
+    static bool WalkOnly(const Kind& k) { return k.run == 0 && k.walk == verb::kWalk; }
     static constexpr std::uint64_t kHoldFrames = 4;
     static constexpr std::uint64_t kReaskFrames = 30;
-    static constexpr float kAheadM = 50.0f;
     static constexpr float kAbilityAheadM = 2.0f;
+    // design-form-move P2 (4): an ability's end from the form's own animation. Its command is noted kAnimNoteFrames
+    // after it was taken; it is over when the command differs from that one, or its frame did not advance for
+    // kAnimHeldCalls hook calls in a row, or went back (the clip ended or looped); never before kAnimMinFrames; at
+    // most kAnimCapTimes x the kind's count.
+    static constexpr std::uint64_t kAnimNoteFrames = 3;
+    static constexpr std::uint64_t kAnimHeldCalls = 3;
+    static constexpr std::uint64_t kAnimMinFrames = 12;
+    static constexpr std::uint64_t kAnimCapTimes = 2;
     // A press made while a move plays is asked when it ends, if it is at most this old.
     static constexpr std::uint64_t kPressKeepFrames = 20;
     // The made form's Appear plays this many frames (a CHOICE: 1200 ms, the a_ms the Appear kinds had, at 60 a second).
@@ -255,8 +262,8 @@ public:
     // design-forms-pvp-hit P2: a PvP hit's reaction (kInterruptSmallHit) plays this many frames, every kind (a CHOICE
     // like kAppearFrames: the kinds table has no hit column; 500 ms at 60 a second), no locomotion asked meanwhile.
     static constexpr std::uint64_t kHitFrames = 30;
-    // The locomotion verb Link's speed wants (no hold applied).
-    std::int32_t WantFor(float speed, float top) const;
+    // The locomotion verb the player's stick length wants (no hold applied).
+    std::int32_t WantFor(float stick) const;
     // `frame`: the caller's count, raised once a frame. `slot`: the main slot now (none: unread; no re-ask then).
     std::optional<Move> Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot = std::nullopt);
     // The game's answer to the last asked move (taken, or busy: asked again next frame), in the frame it was asked.
@@ -267,6 +274,11 @@ public:
     void Refused();
     bool Sunk() const { return sunk_; }
     bool Playing() const { return playing_.has_value(); }
+    // design-form-move P2 (5): an ability (or the Appear, or a hide kind's sink / rise) plays: Link is given no stick
+    // (as Link cannot walk during his own swing). Not during a hit reaction, not in a sunk kind's sunk time.
+    bool StickZero() const { return playing_ && !playing_->hit; }
+    // The move the last Step gave was a locomotion verb (the caller's "form loco" line).
+    bool AskedLocomotion() const { return asked_ && asked_frames_ == 0; }
     // The form was just made (design-forms-control-452 P4): the next Step asks the kind's Appear first (Kind::appear),
     // which then plays kAppearFrames like any ability.
     void Start() { appear_due_ = kind_->appear != 0; }
@@ -275,10 +287,15 @@ public:
     // asked again for this form (each form has its own Driver).
     bool HitRefused() const { return hit_refused_; }
     // An ability that ended (for the caller's "form move" log line), taken once.
+    // What ended it (design-form-move P2 (4)): its command changed, its frame held or went back, the kind's count
+    // (animation unread; a hit reaction's kHitFrames), the cap, or a hit cut it.
+    enum class EndBy : std::uint8_t { command, frame_held, frame_back, count, cap, hit };
     struct Ended {
         std::int32_t verb = 0;
         std::uint64_t frames = 0;
         bool seen = false;  // its verb was seen in the slot while it played
+        EndBy by = EndBy::count;
+        std::optional<std::string> command;  // the command noted kAnimNoteFrames after it was taken (none: unread)
     };
     std::optional<Ended> TakeEnded() { return std::exchange(ended_, std::nullopt); }
     // N2's check: the taken locomotion verb was seen in the slot and then left it while still wanted (the caller's
@@ -311,9 +328,18 @@ private:
     struct Play {
         std::int32_t verb = 0;
         std::uint64_t from = 0;    // the frame it was taken
-        std::uint64_t frames = 0;  // it plays this long
+        std::uint64_t frames = 0;  // the kind's count (the end when the animation is unread; the cap's base)
         bool seen = false;
+        bool hit = false;          // a hit reaction: kHitFrames, the stick stays Link's
+        // design-form-move P2 (4): the form's animation while it plays.
+        std::optional<std::string> command;  // noted kAnimNoteFrames after it was taken
+        std::optional<float> last_frame;     // the frame read last call
+        std::uint64_t held = 0;              // calls in a row its frame did not advance
+        bool read = false;                   // the animation was read at least once (else the count ends it)
+        std::optional<EndBy> seen_end;       // a command change / a frame back seen (counts from kAnimMinFrames)
     };
+    // The end of the ability that plays, this frame (none: it plays on). Pure in `now` and the pad's animation read.
+    static std::optional<EndBy> AnimEnd(Play& now, const Pad& pad, std::uint64_t frames);
     std::optional<Play> playing_;
     std::optional<Ended> ended_;
     std::optional<Left> left_;
@@ -327,6 +353,15 @@ private:
     bool hit_refused_ = false;  // design-forms-pvp-hit P2: HitRefused
     std::uint64_t step_frame_ = 0;  // the last Step's frame (a refusal comes in that frame)
 };
+
+// design-form-move P2 (1): the player's stick length, 0..1, from the pad's raw stick (`full`: its full deflection,
+// CoopEnemyFormsGame pad::kStickMax). Not a number or no full: 0.
+float StickLength(std::int32_t x, std::int32_t y, float full);
+// design-form-move P2 (5): the left stick Link is given while a form is on (OnPad): none while an ability plays
+// (`zero`, Driver::StickZero); for a walk-only kind (`walk_only`, Driver::WalkOnly) a stick longer than
+// Driver::kWalkOnlyStick scaled down to that length, its direction kept, so Link walks under the body's Walk; else
+// as it comes. Pure.
+std::array<std::int32_t, 2> StickForLink(std::int32_t x, std::int32_t y, float full, bool zero, bool walk_only);
 
 // The stick on the ground as the game's camera sees it: the world yaw (atan2(x, z)) the stick
 // points to and its length (0..1). `clip_from_world` is the drawn frame's matrix (CoopCamera::Frame, row-major):

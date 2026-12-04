@@ -152,9 +152,16 @@ TEST_CASE("form follow: a spell in a form, frame by frame: the FORM is set on Li
     for (int k = 0; k < 9; ++k) {
         CHECK(g.Get<float>(kForm + CoopPuppet::addr::kActorRotation + 4 * k) == kTurned[k]);
     }
+    // design-form-move P2 (3), N3 (extra, removable): the same place and rows on the FORM's pending transform.
+    for (int k = 0; k < 3; ++k) {
+        CHECK(g.Get<float>(kForm + CoopPuppet::addr::kActorPositionRequest + 4 * k) == static_cast<float>(k + 1));
+    }
+    for (int k = 0; k < 9; ++k) {
+        CHECK(g.Get<float>(kForm + CoopPuppet::addr::kActorRotationRequest + 4 * k) == kTurned[k]);
+    }
     // Link: only his flag word (atomic hide) and his no-hit value are touched; his place and rotation never.
     for (const std::uint64_t a : g.written) {
-        CHECK_FALSE((a >= kLink + CoopPuppet::addr::kActorPosition && a < kLink + 0x34c));
+        CHECK_FALSE((a >= kLink + CoopPuppet::addr::kActorPosition && a < kLink + 0x388));
     }
     CHECK((g.Get<std::uint32_t>(kLink + 0x4ac) & CoopEnemyForms::BodyHide::kBits) == 0u);
     CHECK(f.Hidden());
@@ -263,8 +270,8 @@ TEST_CASE("form follow: the gap between the form and Link before each set is mea
     CHECK(f.GapNow().max_m == doctest::Approx(0.1f));
     Frame(g, f, 0);
     CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
-              return s.find("the form's gap to Link before each set: mean 0.100 m, max 0.100 m over 1 frames") !=
-                     s.npos;
+              return s.find("the form's gap to Link before each set: mean 0.100 m, max 0.100 m over 1 frames; "
+                            "pending written: yes") != s.npos;
           }) == 1);
     CHECK(f.GapNow().frames == 0);
 }

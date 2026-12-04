@@ -94,15 +94,77 @@ DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
 static_assert(kKinds[0].attack == verb::kBasicAttack && kKinds[0].a_verb == verb::kDisappear &&
               kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk && kKinds[0].run == verb::kRun);
 
-std::int32_t Driver::WantFor(float speed, float top) const {
+std::int32_t Driver::WantFor(float stick) const {
     const Kind& k = *kind_;
-    if (!(speed >= kStandOfTop * top)) {
-        return verb::kWait;  // (also a speed that is not a number)
+    if (!(stick > kStickDeadZone)) {
+        return verb::kWait;  // (also a length that is not a number)
     }
-    if (k.run != 0 && speed >= kRunOfTop * top) {
+    if (k.run != 0 && stick >= kRunStick) {
         return k.run;
     }
     return k.walk;
+}
+
+float StickLength(std::int32_t x, std::int32_t y, float full) {
+    if (!(full > 0.0f)) {
+        return 0.0f;
+    }
+    const double l = std::hypot(static_cast<double>(x), static_cast<double>(y)) / static_cast<double>(full);
+    return std::isfinite(l) ? static_cast<float>(std::min(l, 1.0)) : 0.0f;
+}
+
+std::array<std::int32_t, 2> StickForLink(std::int32_t x, std::int32_t y, float full, bool zero, bool walk_only) {
+    if (zero) {
+        return {0, 0};
+    }
+    if (walk_only && full > 0.0f) {
+        const double l = std::hypot(static_cast<double>(x), static_cast<double>(y)) / static_cast<double>(full);
+        if (std::isfinite(l) && l > Driver::kWalkOnlyStick) {
+            const double scale = Driver::kWalkOnlyStick / l;
+            return {static_cast<std::int32_t>(std::lround(x * scale)), static_cast<std::int32_t>(std::lround(y * scale))};
+        }
+    }
+    return {x, y};
+}
+
+std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uint64_t frames) {
+    if (now.hit) {
+        return frames >= now.frames ? std::optional<EndBy>(EndBy::count) : std::nullopt;
+    }
+    if (pad.anim_command || pad.anim_frame) {
+        now.read = true;
+    }
+    if (frames >= kAnimNoteFrames && !now.command && pad.anim_command) {
+        now.command = pad.anim_command;  // (the clip the ask started, once it settled)
+    } else if (now.command && pad.anim_command && *pad.anim_command != *now.command && !now.seen_end) {
+        now.seen_end = EndBy::command;
+    }
+    if (pad.anim_frame) {
+        const float f = *pad.anim_frame;
+        if (now.last_frame && f < *now.last_frame && frames > kAnimNoteFrames && !now.seen_end) {
+            now.seen_end = EndBy::frame_back;  // (the clip ended and looped, or another began)
+        }
+        now.held = now.last_frame && f == *now.last_frame ? now.held + 1 : 0;
+        now.last_frame = f;
+    } else {
+        now.held = 0;
+    }
+    if (!now.read) {
+        return frames >= now.frames ? std::optional<EndBy>(EndBy::count) : std::nullopt;
+    }
+    if (frames >= kAnimCapTimes * now.frames) {
+        return EndBy::cap;
+    }
+    if (frames < kAnimMinFrames) {
+        return std::nullopt;
+    }
+    if (now.seen_end) {
+        return now.seen_end;
+    }
+    if (now.held >= kAnimHeldCalls) {
+        return EndBy::frame_held;
+    }
+    return std::nullopt;
 }
 
 std::array<float, 3> Driver::Ahead(const Pad& pad, float m) const {
@@ -162,7 +224,9 @@ std::optional<Move> Driver::Locomotion(std::int32_t want, const Pad& pad) {
     Move m;
     m.verb = want;
     if (want != verb::kWait) {
-        m.place = Ahead(pad, kAheadM);  // (far ahead: the carried body never arrives and stops)
+        // design-form-move P2 (2): Link's own place: the enemy's move has nowhere to go between our sets (no 50 m
+        // ahead to run to on its own).
+        m.place = pad.link_at;
     }
     asked_ = m;
     asked_frames_ = 0;
@@ -177,8 +241,9 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         return asked_;
     }
     const Kind& k = *kind_;
-    // Link's locomotion want, held kHoldFrames before it counts.
-    const std::int32_t raw = WantFor(pad.speed, TopFor(pad.top));
+    // The player's locomotion want (his stick, design-form-move P2 (1)), held kHoldFrames before it counts; worked
+    // out during an ability too, so the frame it ends the real want is asked.
+    const std::int32_t raw = WantFor(pad.stick);
     if (raw != raw_) {
         raw_ = raw;
         raw_from_ = frame;
@@ -207,7 +272,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     // with no place, for kHitFrames; not under the ground (sunk) and never again once the game refused it.
     if (pad.hit && !sunk_ && !hit_refused_) {
         if (playing_) {
-            ended_ = Ended{playing_->verb, frame - playing_->from, playing_->seen};
+            ended_ = Ended{playing_->verb, frame - playing_->from, playing_->seen, EndBy::hit, playing_->command};
             playing_.reset();
         }
         kept_.reset();
@@ -230,20 +295,22 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     } else if (pad.second && k.r_verb != 0 && !sunk_) {
         press = Button::second;
     }
-    // An ability plays its frames: nothing asked meanwhile (no locomotion cutting it); a press is kept for its end.
+    // An ability plays to its animation's end (design-form-move P2 (4)): nothing asked meanwhile (no locomotion
+    // cutting it); a press is kept for its end.
     if (playing_) {
         Play& now = *playing_;
         if (slot && slot->verb == now.verb) {
             now.seen = true;
         }
         const std::uint64_t frames = frame - now.from;
-        if (frames < now.frames) {
+        const auto by = AnimEnd(now, pad, frames);
+        if (!by) {
             if (press) {
                 kept_ = Kept{*press, frame};
             }
             return std::nullopt;
         }
-        ended_ = Ended{now.verb, frames, now.seen};
+        ended_ = Ended{now.verb, frames, now.seen, *by, now.command};
         playing_.reset();
         loco_ = 0;  // (the locomotion want is asked again now, whatever was asked before the ability)
     }
@@ -295,7 +362,12 @@ void Driver::Answer(bool taken, std::uint64_t frame) {
         if (k.a_press == APress::hide && k.a_verb != 0 && (v == k.a_verb || v == k.a_back)) {
             sunk_ = v == k.a_verb;
         }
-        playing_ = Play{v, frame, asked_frames_, false};
+        Play play;
+        play.verb = v;
+        play.from = frame;
+        play.frames = asked_frames_;
+        play.hit = v == verb::kInterruptSmallHit;  // (kHitFrames by its count; the stick stays Link's)
+        playing_ = play;
     }
     asked_.reset();
 }

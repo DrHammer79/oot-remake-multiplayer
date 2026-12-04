@@ -137,6 +137,7 @@ std::optional<CoopPuppet::Call> Follow::Next(CoopPuppet::Guest& guest) {
         // Link (no maths of ours), then ONE kSetMatrix call on the FORM. Nothing is ever written to Link.
         if (guest.Write(form_ + kActorPosition, link_at_->data(), sizeof *link_at_) &&
             guest.Write(form_ + kActorRotation, link_rows_.data(), sizeof link_rows_)) {
+            WritePending(guest);
             CoopPuppet::Call c;
             c.function = main_ + CoopPuppet::addr::kSetMatrix;
             c.x[0] = form_;
@@ -147,6 +148,18 @@ std::optional<CoopPuppet::Call> Follow::Next(CoopPuppet::Guest& guest) {
         placed_ = false;
     }
     return std::nullopt;
+}
+
+// design-form-move P2 (3), N3: EXTRA, UNPROVEN, removable in one edit (this function and its one call in Next).
+// The same place and rows also to the form's pending transform (CoopPuppet::addr::kActorPositionRequest +0x358,
+// kActorRotationRequest +0x364), which the engine's setter leaves on an actor with no physics body; whether it does
+// anything on the form (it has bodies) is not known. Rule: the next play's "follow: off ... gap" max still over
+// 0.3 m, or no smaller than with the Link-place walk alone: this is removed, not tuned.
+void Follow::WritePending(CoopPuppet::Guest& guest) {
+    pending_written_ = guest.Write(form_ + CoopPuppet::addr::kActorPositionRequest, link_at_->data(),
+                                   sizeof *link_at_) &&
+                       guest.Write(form_ + CoopPuppet::addr::kActorRotationRequest, link_rows_.data(),
+                                   sizeof link_rows_);
 }
 
 void Follow::Answer(std::uint64_t) {
@@ -248,7 +261,9 @@ void Follow::Show(CoopPuppet::Guest& guest) {
     const float mean = gap_.frames != 0 ? gap_.sum_m / static_cast<float>(gap_.frames) : 0.0f;
     say_("follow: off (our no-hit bit off " + std::to_string(cleared) + " of " + std::to_string(ours) + " sensors, " +
          std::to_string(shown) + " gear pieces shown; the form's gap to Link before each set: mean " + Metres(mean) +
-         " m, max " + Metres(gap_.max_m) + " m over " + std::to_string(gap_.frames) + " frames)");
+         " m, max " + Metres(gap_.max_m) + " m over " + std::to_string(gap_.frames) + " frames; pending written: " +
+         (pending_written_ ? "yes" : "no") + ")");
+    pending_written_ = false;
     gap_ = {};
 }
 

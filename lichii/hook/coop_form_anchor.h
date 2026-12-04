@@ -125,6 +125,7 @@ private:
     void Show(CoopPuppet::Guest& guest);
     void ClearForm(CoopPuppet::Guest& guest);
     void NoteGap(CoopPuppet::Guest& guest);
+    void WritePending(CoopPuppet::Guest& guest);  // design-form-move N3 (extra, removable)
     void Drop();
     // A read the follow needs failed: logged once a spell by name (design-forms-control-452 P1, N2's check).
     void Failed(std::uint32_t bit, const char* what);
@@ -138,6 +139,7 @@ private:
     bool pending_ = false;
     bool placed_ = false;       // this frame's setter call was given
     bool placed_last_ = false;  // ... and last frame's (the gap counts only after a set)
+    bool pending_written_ = false;  // design-form-move N3: the pending transform was written this form (gap line)
     bool hidden_ = false;
     bool bodies_said_ = false;  // this form's body counts were logged
     int self_locks_ = 0;  // frames our lock-on named our own form this spell (logged: the first and every 600th)
