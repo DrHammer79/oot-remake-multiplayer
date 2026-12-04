@@ -178,6 +178,14 @@ public:
     // Our Link's lock-on target this frame (read in Begin while a form is on): the target actor's id; none when no
     // lock, unread, or the lock names our own form (case B, logged). design-forms-control-452 P3.
     std::optional<std::uint32_t> LockTarget() const { return lock_; }
+    // design-form-move P1 (7), N3's check: how far Link was off the body before each set (his place read in Begin,
+    // the frame after a set, against the form's place), logged at each form's end ("anchor: Link off the body ...").
+    struct Gap {
+        std::uint64_t frames = 0;
+        float sum_m = 0;
+        float max_m = 0;
+    };
+    const Gap& GapNow() const { return gap_; }
 
 private:
     enum class Pending : std::uint8_t { none, malloc, call };
@@ -205,6 +213,7 @@ private:
     std::uint64_t block_ = 0;  // the fake node's game block (kept: freed with the game; dropped when main_ changes)
     Pending pending_ = Pending::none;
     bool malloc_tried_ = false, placed_ = false, state_done_ = false;
+    Gap gap_;
     bool hidden_ = false;
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     int self_locks_ = 0;  // frames our lock-on named our own form this spell (logged: the first and every 600th)

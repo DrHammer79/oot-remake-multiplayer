@@ -866,7 +866,7 @@ TEST_CASE("form move P1: the stick picks the verb: the game's 0.75 run, left und
     CHECK(Driver(Row("CoopForm_Stalfos")).WantFor(0.5f) == verb::kRun);  // no Walk: its `walk` is Run
 }
 
-TEST_CASE("form move P1: at rest one Wait; held, Walk EVERY frame with changed 0 and a place 4 m along the stick") {
+TEST_CASE("form move P1: at rest one Wait, held: Walk EVERY frame with changed 0 and a place 4 m along the stick") {
     Driver d(Row("CoopForm_Wolfos"));
     auto asks = Run(d, LinkPad(0.0f), 1, 300, 0, verb::kWalk);  // (the slot on our walk: M3's Wait, then nothing)
     REQUIRE(asks.size() == 1);
@@ -912,7 +912,7 @@ TEST_CASE("form move P1: full stick asks each kind's own fastest move (R5 rows)"
     CHECK(Row("CoopForm_TorchSlug").run == 0);
 }
 
-TEST_CASE("form move P1: Walk <-> Run switches after kHoldFrames; from rest at once") {
+TEST_CASE("form move P1: Walk <-> Run switches after kHoldFrames, from rest at once") {
     Driver d(Row("CoopForm_Wolfos"));
     auto asks = Run(d, LinkPad(0.5f), 1, 10);
     REQUIRE(asks.size() == 10);
@@ -928,7 +928,7 @@ TEST_CASE("form move P1: Walk <-> Run switches after kHoldFrames; from rest at o
     CHECK(asks[3].verb == verb::kWalk);
 }
 
-TEST_CASE("form move P1: the camera's yaw turns the place; no yaw or no body place: no walk asked") {
+TEST_CASE("form move P1: the camera's yaw turns the place, no yaw or no body place: no walk asked") {
     Driver d(Row("CoopForm_Wolfos"));
     auto asks = Run(d, LinkPad(0.5f, 1.5707964f), 1, 1);
     REQUIRE(asks.size() == 1);
@@ -1398,7 +1398,7 @@ TEST_CASE("form move P1: a command change ends an ability, a frame going back to
     }
 }
 
-TEST_CASE("form move P1: a read animation is never cut by a count; an unread one ends by it") {
+TEST_CASE("form move P1: a read animation is never cut by a count, an unread one ends by it") {
     {
         Driver d = Attacking();
         for (std::uint64_t f = 11; f <= 400; ++f) {

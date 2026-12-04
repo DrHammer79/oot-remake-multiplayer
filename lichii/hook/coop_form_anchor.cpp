@@ -94,7 +94,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     pending_ = Pending::none;
     calls_.clear();
     lock_.reset();
-    malloc_tried_ = placed_ = state_done_ = false;
+    const bool placed_last = std::exchange(placed_, false);
+    malloc_tried_ = state_done_ = false;
     if (main != main_) {
         // A new game (or none): the node block was the old game's heap, never written or called again
         // (as coop_form_copies_game.cpp NewFrame on a main change).
@@ -122,6 +123,16 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     if (form_ != 0) {
         Hide(guest);
         CheckSelfLock(guest);
+        std::array<float, 3> link_at{};
+        if (placed_last && guest.Read(link_ + kActorPosition, link_at.data(), sizeof link_at)) {
+            const float dx = link_at[0] - form_at_[0], dz = link_at[2] - form_at_[2];
+            const float off = std::sqrt(dx * dx + dz * dz);
+            if (std::isfinite(off)) {
+                ++gap_.frames;
+                gap_.sum_m += off;
+                gap_.max_m = std::max(gap_.max_m, off);
+            }
+        }
     } else {
         self_locks_ = 0;
         Show(guest);
@@ -326,6 +337,12 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
     }
     const std::size_t shown = CoopCharColours::ShowOurGear(GameOf(guest), link_, gear_);
     failed_ = 0;  // (a new spell names its failed reads again)
+    char gap[128];
+    std::snprintf(gap, sizeof gap, "anchor: Link off the body before the set: mean %.2f m, max %.2f m over %llu frames",
+                  gap_.frames != 0 ? static_cast<double>(gap_.sum_m) / static_cast<double>(gap_.frames) : 0.0,
+                  static_cast<double>(gap_.max_m), static_cast<unsigned long long>(gap_.frames));
+    say_(gap);
+    gap_ = {};
     say_("anchor: off (" + std::to_string(back.size()) + " of " + std::to_string(kept) + " masks given back, move state " +
          (state_.Ours() ? "back to the ground next" : "not ours, left") + ", our no-hit bit off " +
          std::to_string(cleared) + " of " + std::to_string(ours) + " sensors, " + std::to_string(shown) +
