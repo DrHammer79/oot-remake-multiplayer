@@ -321,3 +321,50 @@ TEST_CASE("pvp stun phase 2: the stunned form's pad keeps only the camera stick,
     // the unstunned form keeps Link's left stick (LinkInForm unchanged)
     CHECK((pad::LinkInForm(all) & pad::stick_l_dirs) == pad::stick_l_dirs);
 }
+
+// --- Phase 4: the boomerang's stun after its hit (after_hit) ---
+
+TEST_CASE("pvp stun phase 4: after a hit, the hit's flinch passes once within 400 ms, Paralyze again on the ground") {
+    Run run;
+    REQUIRE(run.r.Start(run.now, 2, 13, Mode::link, true));
+    REQUIRE(run.Step(16) == kParalyze);
+    // the hit's own flinch at 100 ms: passes, the round goes on
+    run.now += 84;
+    CHECK(run.r.OnGame(kSmallHit, true, false, run.now) == Gate::pass);
+    CHECK(run.r.On());
+    CHECK(run.r.counts().free_reactions == 1);
+    CHECK_FALSE(run.r.Frame(run.now).has_value());  // the slot is the flinch's this frame
+    CHECK_FALSE(run.Step(16, kAnswerTaken, false).has_value());  // in the flinch: nothing asked
+    const auto again = run.Step(16);  // the game's Walk / Wait: back on the ground
+    REQUIRE(again);  // (the ground ask is skipped, then Paralyze is asked)
+    CHECK(*again == kParalyze);
+    // a second reaction (still inside 400 ms) ends it, with no Wait
+    run.now += 16;
+    CHECK(run.r.OnGame(kSmallHit, true, false, run.now) == Gate::pass);
+    CHECK_FALSE(run.r.On());
+    const auto e = run.r.TakeEnded();
+    REQUIRE(e);
+    CHECK(e->why == End::verb);
+    CHECK_FALSE(run.Step(16).has_value());
+}
+
+TEST_CASE("pvp stun phase 4: a reaction after 400 ms ends an after-hit round, a nut round is unchanged") {
+    Run run;
+    REQUIRE(run.r.Start(run.now, 2, 13, Mode::link, true));
+    run.Step(16);
+    run.Step(400);
+    CHECK(run.r.OnGame(kSmallHit, true, false, run.now) == Gate::pass);
+    CHECK_FALSE(run.r.On());
+    CHECK(run.r.counts().free_reactions == 0);
+    Run nut;
+    REQUIRE(nut.r.Start(nut.now, 2, 14));
+    nut.Step(16);
+    nut.now += 50;
+    CHECK(nut.r.OnGame(kSmallHit, true, false, nut.now) == Gate::pass);
+    CHECK_FALSE(nut.r.On());  // a nut's round ends on the first reaction, as in phase 1
+    // s2: a boomerang on an already stunned player: Start refused (its flinch then ends the running round)
+    Round r;
+    REQUIRE(r.Start(0, 2, 1));
+    CHECK_FALSE(r.Start(100, 3, 2, Mode::link, true));
+    CHECK(kPvpHitWaitMs == 400);
+}
