@@ -14,6 +14,7 @@ namespace {
 constexpr std::int32_t kWalk = 1;
 constexpr std::int32_t kFall = 33;
 constexpr std::int32_t kLand = 32;
+constexpr std::int32_t kSmallHit = 134;
 constexpr std::int32_t kPreEvent = 159;
 
 // One frame: the game's own ground ask on our slot (the scheduler's Walk / Wait), then our caller (Frame + Answer).
