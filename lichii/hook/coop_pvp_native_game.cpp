@@ -795,10 +795,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             const auto apply = CoopPvpNative::ApplyPathB(*d, CoopEnemyFormsGame::OurFormOn());
             if (apply == CoopPvpNative::PathBApply::stun) {
                 // design-pvp-nut-stun: no life, no record replayed, no NoteHurt: our Link's own Paralyze for
-                // kStunMs. With our form on nothing yet (phase 2 holds a form): no heart lost either way.
+                // kStunMs. Phase 2: with our form on, the form's input door is shut for kStunMs and it flinches once
+                // (AskReaction, streamed to the others' copies by FORM_MOVES); no heart lost either way.
                 if (CoopEnemyFormsGame::OurFormOn()) {
-                    LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: our form is on, not held (phase "
-                                   "2)", a, s.seq);
+                    if (CoopPvpStunGame::Start(a, s.seq, true)) {
+                        CoopEnemyFormsGame::AskReaction();
+                        LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: our form flinches and is "
+                                       "held {} ms", a, s.seq, CoopPvpStun::kStunMs);
+                    } else {
+                        LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: one runs or just ended, "
+                                       "our form not held again", a, s.seq);
+                    }
                 } else if (CoopPvpStunGame::Start(a, s.seq)) {
                     LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: our Link is held {} ms", a, s.seq,
                              CoopPvpStun::kStunMs);
@@ -812,6 +819,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 CoopPvp::NoteHurt(now_us);
                 CoopObjects::HurtOurLink(d->take, s.at, s.from);
                 CoopEnemyFormsGame::AskReaction();  // design-forms-pvp-hit P2: the form flinches on every screen
+                if (CoopPvpStunGame::Struck()) {
+                    // design-pvp-nut-stun phase 2: a struck stunned form flinches and is free (as a Link round ends on
+                    // a reaction verb)
+                    LOG_INFO(Core, "coop: pvp stun: P{}'s strike {} hit our held form: the stun ends", a, s.seq);
+                }
                 const std::int32_t before = d->result.life + d->take;
                 LOG_INFO(Core, "coop: pvp: strike on our form: {} quarters, life {} -> {} (P{}'s strike {}, {})", d->take,
                          before, d->result.life, a, s.seq,
