@@ -305,6 +305,22 @@ layers cover it, and both stay:
 So 0023 is the exact fix for the loads we know (and what a console, which has no such page, needs); the page is the net
 for the ones we have not met. Tests: `tools/hookshot/null_guards_test.py` (the linux-longshot job, on the patched source).
 
+## Pool heap guard
+
+Patch 0076 (`nx2/coop_heap_null_guard.py`, rows 448 and 500). The game makes some pool heaps on demand: main+0x9c0a80
+asks its config for the kind's name and size and calls the heap create main+0x9c00b0 at main+0x9c0b40. The create returns
+0 when the parent heap cannot give the size, and main+0x9c0b44 writes through the result without a check (guest 0xa8). The
+host crashed there twice walking from Hyrule Field into the Market (kind 0x3b, 1.5 MB, an AI node's enter step on a
+BaseProc job thread). The guard (a `Lifter.unless` row, patch 0023's) sends a 0 to main+0x9c0cd4, the function's own null
+return for kind -1: same stack, the normal epilogue, nothing put in the pool table, so the next ask makes the pool once the
+parent has room. A made heap runs as shipped. Build e0f3ccfa only, every word checked.
+
+The game's log says `coop: heap: pool kind <kind> not made (parent <heap>, caller lr <a>, <b>): the game's null return
+taken` each time (at most 8 a run): which pool, and from where, for the follow-up on why the host is short. The callers on
+the crash's path ignore or test the null; one other caller (main+0x2893c10, a fixed hash) reads through it, so a null there
+would fault at guest 0 instead of 0xa8 (no worse than before; a crash with lr main+0x2893c14 is that case).
+Tests: `tools/hookshot/tests/test_heap_null_guard.py`.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.
