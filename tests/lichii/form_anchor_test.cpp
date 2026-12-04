@@ -488,3 +488,56 @@ TEST_CASE("form move P1: the Anchor logs how far Link was off the body before ea
     CHECK(line);
     CHECK(a.GapNow().frames == 0);
 }
+
+TEST_CASE("form anchor: the form's sensor layers are logged once per form, as the game's layer setter reads them") {
+    // design-form-attack A1 step 4 (f_71008d53c0: pending bit 12 -> [[body+0x60]+0x90], else [[body+0x150]+8] & 0x3f),
+    // logged from Anchor::Hide (read only: the form's bodies are never called on, design-form-move P1).
+    Mem g;
+    Lay(g);
+    constexpr std::uint64_t kTgt = 0x1c000, kAtk = 0x1d000, kAtkPending = 0x1e000;
+    // The form's sensor list as SensorBodiesOf walks it: one group of three sensor bodies.
+    g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0x40000);
+    g.Put<std::uint64_t>(0x40000 + addr::kComponentPhysics, 0x41000);
+    g.Put<std::uint64_t>(0x41000 + addr::kPhysicsBodies, 0x42000);
+    g.Put<std::int32_t>(0x42000 + addr::kSensorCount, 1);
+    g.Put<std::uint64_t>(0x42000 + addr::kSensorList, 0x43000);
+    g.Put<std::uint64_t>(0x43000, 0x43100);
+    g.Put<std::uint64_t>(0x43108, 0x43200);
+    g.Put<std::int32_t>(0x43210, 3);
+    g.Put<std::uint64_t>(0x43218, 0x43300);
+    g.Put<std::uint64_t>(0x43308, kTgt);
+    g.Put<std::uint64_t>(0x43320, kAtk);
+    g.Put<std::uint64_t>(0x43338, kAtkPending);
+    g.Put<std::uint64_t>(kTgt + addr::kBodyLayerInfo, 0x30000);
+    g.Put<std::uint32_t>(0x30000 + addr::kBodyLayerInfoLayer, 0x1c2);  // Player (2), high bits not the layer
+    g.Put<std::uint64_t>(kAtk + addr::kBodyLayerInfo, 0x30100);
+    g.Put<std::uint32_t>(0x30100 + addr::kBodyLayerInfoLayer, addr::kLayerPlayerAttack);
+    g.Put<std::uint64_t>(kAtkPending + addr::kBodyLayerInfo, 0x30200);
+    g.Put<std::uint32_t>(0x30200 + addr::kBodyLayerInfoLayer, addr::kLayerEnemyAttack);  // (the old layer)
+    g.Put<std::uint64_t>(kAtkPending + addr::kBodyPendingB, 0x31000);
+    g.Put<std::uint64_t>(0x31000 + addr::kBodyPendingFlags, addr::kBodyPendingLayerBit);
+    g.Put<std::uint32_t>(0x31000 + addr::kBodyPendingLayer, addr::kLayerPlayerAttack);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    for (const auto& c : Frame(g, a, kForm, {1.0f, 2.0f, 3.0f})) {
+        CHECK(c.x[0] != kTgt);
+        CHECK(c.x[0] != kAtk);
+        CHECK(c.x[0] != kAtkPending);
+    }
+    Frame(g, a, kForm, {1.0f, 2.0f, 3.0f});
+    const std::string want =
+        "follow: the form's sensor layers: 2 7 7 (2 attack sensors on PlayerAttack, 1 target sensors on Player)";
+    CHECK(std::count(said.begin(), said.end(), want) == 1);
+    // another form (none, then this one again): logged again for it
+    Frame(g, a, 0, {});
+    Frame(g, a, kForm, {1.0f, 2.0f, 3.0f});
+    CHECK(std::count(said.begin(), said.end(), want) == 2);
+}
+
+TEST_CASE("form follow: a sensor left on EnemyAttack or Enemy is named in the layers line") {
+    CHECK(SensorLayersLine({3, 8, 7, 2}) ==
+          "follow: the form's sensor layers: 3 8 7 2 (1 attack sensors on PlayerAttack, 1 target sensors on Player; "
+          "still on EnemyAttack 1, on Enemy 1: the pack's edit did not reach them)");
+    CHECK(SensorLayersLine({}) ==
+          "follow: the form's sensor layers: (0 attack sensors on PlayerAttack, 0 target sensors on Player)");
+}

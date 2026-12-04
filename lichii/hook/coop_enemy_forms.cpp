@@ -52,7 +52,7 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
     return false;
 }
 
-bool DownArmed(const ArmWorld& w) {
+bool StickArmed(const ArmWorld& w) {
     if (w.form_on) {
         return true;
     }
@@ -65,28 +65,38 @@ bool DownArmed(const ArmWorld& w) {
     return (w.adult_ok || !w.reading_adult.value_or(false)) && w.reading_life.value_or(1) > 0;
 }
 
-DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
+StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, bool stick_r) {
     Out out;
-    if (!armed) {
-        // The game's as it comes; a hold under way is dropped, so arming again starts afresh.
-        hold_.Reset();
-        fired_ = held;  // (still held when armed again: that hold is the game's, not a toggle)
-        out.down = held;
-        return out;
-    }
-    if (fired_ && held && !hold_.Started()) {
-        out.down = true;  // (a hold that began unarmed stays the game's until let go)
-        return out;
-    }
-    out.toggle = hold_.Step(held, now_ms);
-    if (out.toggle) {
-        fired_ = true;
-    }
-    // Every press is the game's at once (a short tap the same read it comes); only the rest of a hold that toggled
-    // (the form change itself) is not, so leaving the form never hands Link a held D-pad Down.
-    out.down = held && !fired_;
     if (!held) {
-        fired_ = false;
+        hold_.Reset();
+        fired_ = ours_ = game_ = false;
+        return out;
+    }
+    if (!armed) {
+        // A hold under way is dropped, so arming again starts afresh; an armed one stays kept until let go.
+        hold_.Reset();
+        fired_ = true;  // (still held when armed again: never a toggle)
+        if (!ours_) {
+            game_ = true;
+        }
+        out.to_game = !ours_;
+        return out;
+    }
+    if (!game_ && !fired_ && stick_r) {
+        // R3: both sticks in is OOTRR's Spawn enemies chord; the hold is the game's (as the strip's, ui::Strip).
+        hold_.Reset();
+        fired_ = true;
+        ours_ = false;
+        game_ = true;
+    }
+    if (game_) {
+        out.to_game = true;  // (a hold that began unarmed, or R3, stays the game's until let go)
+        return out;
+    }
+    ours_ = true;
+    if (!fired_) {
+        out.toggle = hold_.Step(true, now_ms);
+        fired_ = out.toggle;
     }
     return out;
 }
@@ -506,6 +516,12 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.link_life || *w.link_life <= 0) {
         return NoStart::dead;
     }
+    if (w.carried) {
+        return NoStart::carried;
+    }
+    if (w.lifting) {
+        return NoStart::carrying;
+    }
     if (w.event) {
         return NoStart::event;
     }
@@ -526,12 +542,14 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::none: return "none";
     case NoStart::switch_off: return "forms are off";
     case NoStart::not_in_pack: return "the puppet pack has no form actor (made before forms, or with them off)";
-    case NoStart::not_killed: return "no enemy of this kind killed on this save yet";
+    case NoStart::not_killed: return "not enough kills of this kind on this save yet";
     case NoStart::event: return "an event";
     case NoStart::menu: return "a menu";
     case NoStart::in_air: return "not on the ground";
     case NoStart::adult: return "adult Link (this form is the child's: the Stalchild)";
     case NoStart::dead: return "no life";
+    case NoStart::carrying: return "holding something";
+    case NoStart::carried: return "being carried";
     }
     return "?";
 }
