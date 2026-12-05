@@ -125,12 +125,23 @@ function Enter-KitStartLock([string]$Kit) {
     return $null
 }
 
+# Is $Dir a kit folder that is there now (its VERSION.txt)? $false, never a throw, for a folder on a drive that is gone.
+function Test-KitListedKit([string]$Dir) {
+    try {
+        if (-not $Dir -or ($Dir -match '^([A-Za-z]):' -and -not (Get-PSDrive -Name $Matches[1] -PSProvider FileSystem -ErrorAction SilentlyContinue))) { return $false }
+        return [bool](Test-Path -LiteralPath ([System.IO.Path]::Combine($Dir, 'VERSION.txt')) -PathType Leaf)
+    } catch { return $false }
+}
+
 # The kit folders started on this PC (one per line in ListFile), this one added. Returns the others still there.
 function Register-KitFolder([string]$ListFile, [string]$Kit) {
     $full = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')
     $all = @()
     if (Test-Path -LiteralPath $ListFile) { $all = @(Get-Content -LiteralPath $ListFile | Where-Object { $_ }) }
-    $others = @($all | Where-Object { $_ -ine $full } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'VERSION.txt') } | Sort-Object -Unique)
+    # (row 505: a line on a drive that is gone now, e.g. an unplugged USB drive E:, or one that is no path at all, is
+    # dropped, never stops the start: Join-Path throws on a missing drive, so the list was never rewritten and every start
+    # and build after it read that line again)
+    $others = @($all | Where-Object { $_ -ine $full } | Where-Object { Test-KitListedKit $_ } | Sort-Object -Unique)
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ListFile) | Out-Null
         [System.IO.File]::WriteAllLines($ListFile, [string[]](@($others) + $full))
@@ -140,8 +151,8 @@ function Register-KitFolder([string]$ListFile, [string]$Kit) {
 
 # The kit's name line in VERSION.txt ("kit: Squadala-<version> ...", oot-coop-<version> up to v0.11.2), or ''.
 function Get-KitName([string]$Kit) {
-    $v = Join-Path $Kit 'VERSION.txt'
-    if (-not (Test-Path -LiteralPath $v)) { return '' }
+    if (-not (Test-KitListedKit $Kit)) { return '' }   # (row 505: another kit's folder whose drive is gone: no throw)
+    $v = [System.IO.Path]::Combine($Kit, 'VERSION.txt')
     $line = "$(Get-Content -LiteralPath $v -TotalCount 1)"
     if ($line -match '^kit:\s*(\S+)') { return $Matches[1] }
     return ''
@@ -153,7 +164,8 @@ function Copy-KitGameFilesFrom([string]$Kit, [string[]]$Others) {
     $mine = Join-Path $Kit 'hookshot\game-files.txt'
     if (Test-Path -LiteralPath $mine) { return '' }
     foreach ($o in $Others) {
-        $theirs = Join-Path $o 'hookshot\game-files.txt'
+        if (-not (Test-KitListedKit $o)) { continue }   # (row 505: a kit whose drive is gone is skipped)
+        $theirs = [System.IO.Path]::Combine($o, 'hookshot\game-files.txt')
         if (-not (Test-Path -LiteralPath $theirs)) { continue }
         $g = "$(Get-Content -LiteralPath $theirs -TotalCount 1)".Trim()
         if ($g -and (Test-Path -LiteralPath $g)) {
