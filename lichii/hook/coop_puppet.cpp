@@ -1436,6 +1436,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
+    KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
     Status(guest, now_ms);
 }
 
@@ -3022,6 +3023,72 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
         equip_said_ms_ = now_ms == 0 ? 1 : now_ms;
         equip_fixes_ = 0;
     }
+}
+
+void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
+    // Row 504 (reports/design-fix-504.md section 3, review-504 conditions 1-4). Calc thread (NewFrame, the game's
+    // sead::MainThread, as row 499's write); one 4-byte store to M+0x468, re-read right before it.
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    if (link == 0 || DressedByUs(link)) {
+        heal_guard_.Forget();
+        return;
+    }
+    // Ours to take back: every actor this Director shows for another player (copies, donors, parked PvP Players,
+    // any phase) and every local co-op player's Link. Never our own Link.
+    std::vector<std::uint64_t> copies;
+    std::vector<std::string> whose;
+    const auto add = [&](std::uint64_t actor, std::string who) {
+        if (actor != 0 && actor != link) {
+            copies.push_back(actor);
+            whose.push_back(std::move(who));
+        }
+    };
+    for (const auto& slot : slots_) add(slot.actor, "P" + std::to_string(PlayerOf(slot.number)) + "'s copy");
+    for (const auto& parked : live_pvp_parked_all_) {
+        for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player");
+    }
+    for (const auto& seat : CoopLocalGame::Seats()) add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link");
+    if (heal_link_ != link) {
+        heal_link_ = link;
+        heal_gone_ids_.clear();
+    }
+    for (const std::uint64_t actor : copies) {
+        std::uint32_t id = 0;
+        if (heal_gone_ids_.size() < 64 && guest.Read(actor + addr::kActorLinkId, &id, sizeof id) && id != 0xffffffffu) {
+            heal_gone_ids_.insert(id);
+        }
+    }
+    const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies, heal_gone_ids_);
+    if (!view) {
+        heal_guard_.Forget();
+        return;
+    }
+    const auto say = [&](const std::string& text) {
+        if (heal_said_ms_ != 0 && now_ms < heal_said_ms_ + 2000) {
+            ++heal_unsaid_;   // review-504 condition 3: the game may take the id back every frame
+            return;
+        }
+        Say(text + (heal_unsaid_ != 0 ? " (" + std::to_string(heal_unsaid_) + " more since the last line)" : ""));
+        heal_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        heal_unsaid_ = 0;
+    };
+    std::string who = view->kind == HealTargetKind::ours    ? "ours"
+                      : view->kind == HealTargetKind::none  ? "none"
+                      : view->kind == HealTargetKind::other ? "another actor's: left"
+                                                            : "a gone copy's";
+    for (std::size_t i = 0; i < copies.size(); ++i) {
+        if (view->kind == HealTargetKind::copy && copies[i] == view->copy_actor) who = whose[i] + " " + Hex(copies[i]);
+    }
+    if (!heal_seen_valid_ || view->cur != heal_seen_) {
+        heal_seen_ = view->cur;
+        heal_seen_valid_ = true;
+        say("heal target: GameData+0x468 = " + Hex(view->cur) + " (" + who + "; our Link " + Hex(view->ours) + " at " +
+            Hex(link) + ", +0x470 " + Hex(view->equip) + ")");
+    }
+    if (!heal_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    heal_seen_ = view->ours;
+    say("heal target was " + who + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
+        " written back, heals and magic reach our Link again (row 504)");
 }
 
 bool Director::GameReplaced(Slot& slot, std::size_t i, const std::string& made) {

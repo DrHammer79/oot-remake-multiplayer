@@ -6844,3 +6844,89 @@ TEST_CASE("row 499 C1 (3): our write for Link A is taken out at once when Link B
     CHECK_FALSE(CoopPuppet::ClearOurOldEquip(e.g, EquipGame::kMain, written_eu, written_aux));
     CHECK(e.Cur() == kEuB);
 }
+
+// Row 504 (reports/design-fix-504.md, review-504 conditions 1-4): the game's heal/magic target id (u32
+// [[main+0x4c7e0d0]]+0x468) taken back for our Link ONLY while it names one of our copies.
+namespace {
+struct HealGame {
+    static constexpr std::uint32_t kOurs = 0x101, kCopyId = 0x202, kOtherId = 0x303, kGoneId = 0x404;
+    EquipGame e;   // M, our Link, a copy and another actor, as row 499
+    HealGame() {
+        e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kActorLinkId, kOurs);
+        e.g.Set<std::uint32_t>(EquipGame::kCopy + addr::kActorLinkId, kCopyId);
+        e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, kOtherId);
+    }
+    void Target(std::uint32_t id) { e.g.Set<std::uint32_t>(EquipGame::kMgr + addr::kMgrHealTarget, id); }
+    std::uint32_t Cur() { return e.g.Get<std::uint32_t>(EquipGame::kMgr + addr::kMgrHealTarget); }
+};
+// One calc frame as Director::KeepOurHealTarget runs it: read, guard, write. True when written.
+bool HealFrame(HealGame& h, CoopPuppet::HealGuard& guard, std::uint64_t link = EquipGame::kLink,
+               const std::set<std::uint32_t>& gone = {}, const std::string& scene = "Field", bool local_event = false) {
+    const std::vector<std::uint64_t> copies{EquipGame::kCopy};
+    const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, link, copies, gone);
+    if (!v) {
+        guard.Forget();
+        return false;
+    }
+    return guard.Step(link, *v, scene, local_event) && CoopPuppet::WriteHealTarget(h.e.g, *v);
+}
+}  // namespace
+
+TEST_CASE("row 504: a copy's id in the heal target is taken back for our Link after 3 steady frames, then left") {
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    h.Target(HealGame::kCopyId);
+    h.e.g.writes.clear();
+    CHECK_FALSE(HealFrame(h, guard));
+    CHECK_FALSE(HealFrame(h, guard));
+    CHECK(h.e.g.writes.empty());
+    CHECK(HealFrame(h, guard));
+    CHECK(h.Cur() == HealGame::kOurs);
+    CHECK(h.e.g.Get<std::uint64_t>(EquipGame::kMgr + addr::kMgrPlayerEquip) == 0);   // +0x470 never written
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard));   // ours now
+    CHECK(h.e.g.writes.empty());
+}
+
+TEST_CASE("row 504: ours, none (~0) and any other actor's id are never written (solo, cutscenes)") {
+    for (const std::uint32_t id : {HealGame::kOurs, 0xffffffffu, HealGame::kOtherId, HealGame::kGoneId}) {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        h.Target(id);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 8; ++i) CHECK_FALSE(HealFrame(h, guard));
+        CHECK(h.e.g.writes.empty());
+        CHECK(h.Cur() == id);
+    }
+}
+
+TEST_CASE("row 504: a gone copy's id (seen in this Link's life) is taken back, no Link, a load or a scene change: nothing") {
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    h.Target(HealGame::kGoneId);
+    const std::set<std::uint32_t> gone{HealGame::kGoneId};
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, gone));
+    CHECK(HealFrame(h, guard, EquipGame::kLink, gone));
+    CHECK(h.Cur() == HealGame::kOurs);
+    h.Target(HealGame::kCopyId);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, 0));   // no Link
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, {}, "Field", true));   // loading zone
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, {}, i % 2 ? "Field" : "Town"));
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, {}, ""));   // unknown scene
+    CHECK(h.e.g.writes.empty());
+    CHECK(h.Cur() == HealGame::kCopyId);
+}
+
+TEST_CASE("row 504: the target changed between read and write is not written") {
+    HealGame h;
+    h.Target(HealGame::kCopyId);
+    const std::vector<std::uint64_t> copies{EquipGame::kCopy};
+    const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies);
+    REQUIRE(v);
+    CHECK(v->kind == CoopPuppet::HealTargetKind::copy);
+    CHECK(v->copy_actor == EquipGame::kCopy);
+    h.Target(HealGame::kOtherId);   // the game took it in between
+    CHECK_FALSE(CoopPuppet::WriteHealTarget(h.e.g, *v));
+    CHECK(h.Cur() == HealGame::kOtherId);
+}
