@@ -321,6 +321,14 @@ the crash's path ignore or test the null; one other caller (main+0x2893c10, a fi
 would fault at guest 0 instead of 0xa8 (no worse than before; a crash with lr main+0x2893c14 is that case).
 Tests: `tools/hookshot/tests/test_heap_null_guard.py`.
 
+Why that parent is short (row 500 Part B) is not known yet. The module logs it (`hookshot/src/coop_ui_heap.h`; module only,
+no game patch): once a minute and as each scene load starts, `coop: memory: ui screens' heap <heap> class main+<vtable>
+name "<name>" size <n> KB, free <n> KB, largest block <n> KB, screens <made> made of <kinds>` (the parent every screen
+heap comes out of; free and largest only for the heap classes whose numbers are plain fields or a bounded block list), and
+`coop: memory: screen heap "<screen>" <n> KB` / `... gone` for each screen heap that came, changed size or went since
+the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
+build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.
