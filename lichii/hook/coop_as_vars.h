@@ -303,13 +303,24 @@ inline constexpr bool IsMove(std::size_t i) { return i >= kMoveFloatsAt; }
 // carry-walk-fable-4: LiftableType and UsingItem, the two variables written on a real Player that holds a thing for
 // its player (Writer::Next carry_only), always as SAMPLED on its player's own game, never a value of ours: every
 // 'Wait' path to a carry pose passes a UsingItem switch and a LiftableType switch (coord reports/asb-walk/lt.out.txt).
-// WeaponType is sent to be logged only: never written there.
+// Row 501 (design-fix-501 F4): WeaponType and EquipShield are the other two switches of the 'CommonUpper' tree on
+// the way to Pose_<Type> (WeaponType at its default case, EquipShield FALSE): left as the real Player's own, a sword or
+// shield of its own that counts as out sends the left arm to the weapon branch ("the bomb in the right hand"). Both
+// are carry variables now, as sampled. EquipShield only ever inside a carry (IsCarryOnlyVar: review-0140-o R1).
 inline constexpr std::size_t kLiftableTypeVar = kIntsAt + 1;
 inline constexpr std::size_t kUsingItemVar = kIntsAt + 2;
+inline constexpr std::size_t kWeaponTypeVar = kIntsAt + 3;
+inline constexpr std::size_t kEquipShieldVar = kMoveBoolsAt + 7;
 // LiftableType's 'nothing held' value (the AS file's own case 8: coord reports/carry-walk-fable-4.md; owner d73f8dbf1
 // B 31600: what its player's game samples once a carry is over).
 inline constexpr std::int32_t kLiftableNothing = 8;
-inline constexpr bool IsCarryVar(std::size_t i) { return i == kLiftableTypeVar || i == kUsingItemVar; }
+inline constexpr bool IsCarryVar(std::size_t i) {
+    return i == kLiftableTypeVar || i == kUsingItemVar || i == kWeaponTypeVar || i == kEquipShieldVar;
+}
+// Row 501 (review-0140-o R1): written only while a real Player holds a thing for its player, never by the general
+// writer (a character's puppet) nor after the carry: the wire bit has no 'unsent' (an older sender's 0 = false), and
+// false outside a carry would put away every copy's shield.
+inline constexpr bool IsCarryOnlyVar(std::size_t i) { return i == kEquipShieldVar; }
 inline constexpr bool IsBool(std::size_t i) {
     return (i >= kFloatVars && i < kIntsAt) || (i >= kMoveBoolsAt && i < kVars);
 }
@@ -321,6 +332,8 @@ inline constexpr std::string_view NameOf(std::size_t i) {
                                 : coop::protocol::kAsVarFloatNames[i];
 }
 static_assert(NameOf(kLiftableTypeVar) == "LiftableType" && NameOf(kUsingItemVar) == "UsingItem");
+static_assert(NameOf(kWeaponTypeVar) == "WeaponType" && NameOf(kEquipShieldVar) == "EquipShield" &&
+              kEquipShieldVar + 1 == kVars && IsBool(kEquipShieldVar));
 inline constexpr std::uint64_t HandleSlot(std::size_t i) {
     return IsInt(i) ? kVtS32Handle : IsBool(i) ? kVtBoolHandle : kVtF32Handle;
 }
@@ -370,7 +383,7 @@ public:
     // `frame`: the game frame's number (or time); at most kPerFrame calls are given in one.
     std::optional<Ask> Next(const Read& read, const Write& write, std::uint64_t actor, std::uint64_t block_at,
                             const std::optional<coop::protocol::AsVars>& wanted, std::uint64_t frame,
-                            bool carry_only = false) {
+                            bool carry_only = false, bool in_carry = false) {
         asking_ = -1;
         setting_ = -1;
         if (frame != frame_) {
@@ -388,6 +401,7 @@ public:
         }
         for (std::size_t i = 0; i < kVars; ++i) {
             if (handle_[i] != kUnknown || (carry_only && !IsCarryVar(i))) continue;
+            if (!carry_only && IsCarryOnlyVar(i)) continue;  // row 501 R1: never a character puppet's
             std::uint64_t fn = 0;
             if (!read(vt + HandleSlot(i), &fn, sizeof fn) || fn == 0) return std::nullopt;
             std::array<char, block::kNameTextCapacity> text{};
@@ -407,6 +421,7 @@ public:
             const std::size_t i = (next_ + k) % kVars;
             if (handle_[i] < 0 || !Has(*wanted, i)) continue;  // row 324: an older sender sends no s32 ones
             if (carry_only && !IsCarryVar(i)) continue;
+            if (IsCarryOnlyVar(i) && !(carry_only && in_carry)) continue;  // row 501 R1
             const float v = Value(*wanted, i);
             if (written_[i] && value_[i] == v) continue;
             std::uint64_t fn = 0;
@@ -452,9 +467,10 @@ public:
         }
     }
     // carry-leftovers-0131: every carry variable this AS has is written with `wanted`'s value (nothing left for Next).
+    // (Row 501: after the carry, so not EquipShield: it is never written then.)
     bool CarryWritten(const coop::protocol::AsVars& wanted) const {
         for (std::size_t i = 0; i < kVars; ++i) {
-            if (!IsCarryVar(i) || !Has(wanted, i)) continue;
+            if (!IsCarryVar(i) || IsCarryOnlyVar(i) || !Has(wanted, i)) continue;
             if (handle_[i] == kUnknown) return false;
             if (handle_[i] >= 0 && (!written_[i] || value_[i] != Value(wanted, i))) return false;
         }

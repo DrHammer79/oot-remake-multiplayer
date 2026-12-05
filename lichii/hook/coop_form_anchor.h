@@ -90,6 +90,28 @@ inline constexpr std::uint32_t kLayerPlayerAttack = 7, kLayerEnemyAttack = 8, kL
 
 // The game's no-hit setter main+0x158d40(body, flag) (ef::NoHit has the citations).
 inline constexpr std::uint64_t kNoHitSetter = 0x158d40;
+// design-fix-492 F1 (rows 492/495/488): Link's ENTITY bodies no-hit too while he is hidden in a form. The game's
+// OneshotChangeForceNoHitMode main+0x295f0d0 does the same with IsChangeEntity: it walks the ENTITY list first
+// (lists+0x18 n / +0x20 list, dump/generated/main/c_237.cpp f_710295f0d0 :42949-42957, setter call :43008 at
+// 0x710295f268), then the sensor list (+0x38 / +0x40, :43048-43056, setter call :43107), each body through the map at
+// [[actor+0x270]+0x240] (ef::NoHit).
+// The setter only queues the flag (c_007.cpp f_7100158d40 :35496: under the body lock +0x38 it puts the value in the
+// pending change [body+0x60]: u32 +0xf8 bit 0, then +0x100 |= bit 19); the physics step moves it to body+0x70 bit 11.
+// What the flag does (read R1, fix-492): the physics pair/query filter drops a body with bit 11 for every query whose
+// config byte +0x4c has bit 3 (c_008.cpp f_7100166850 :4708-4710, f_710016dba0 :17747-17749 / :17981-17983, beside the
+// active bit 6 and the +0x120 mask test; bodies on layer 14 / 18 exempt). Read back the frame after (reviewer cond. 2).
+inline constexpr std::uint64_t kBodyFlags = 0x70;
+inline constexpr std::uint64_t kBodyNoHitBit = 1ull << 11;
+inline constexpr std::uint64_t kBodyPendingNoHit = 0xf8;           // u32 in [body+0x60], bit 0 = the queued flag
+inline constexpr std::uint64_t kBodyPendingNoHitBit = 1ull << 19;  // [[body+0x60]+0x100]: a no-hit change queued
+// design-fix-492 F1b: our FORM's main body (its first entity body on entity layer Character) put on entity layer Player
+// by the game's per-body layer setter main+0x8d53c0(body, layer) (c_051.cpp f_71008d53c0; read rule kBodyLayerInfo
+// above), so floor switches (SwitchStep_CheckPlayerOn: EnableLayerHitMask HitOnlyPlayer) see the form as they saw Link.
+// OFF in this build (Coordinator #263 / review-0140-n: it adds a new push source on the form; on next round). Off: a
+// formed player presses no floor switch.
+inline constexpr std::uint64_t kBodyLayerSetter = 0x8d53c0;
+inline constexpr bool kFormPressesSwitches = false;
+inline constexpr int kReadBackFrames = 30;  // frames F1's read-back / F1b's layer check wait before they log anyway
 
 // The node ExecutePhysicsSetCharacterMoveStateFree: name main+0x3ccb64f, GetName main+0x2791340 (vtable slot at
 // main+0x49bb608; file 0x49b9958), enter (GetName slot +0x50) main+0x2791100, leave (+0x60) main+0x27912a0, which
@@ -106,13 +128,10 @@ inline constexpr std::uint64_t kCct = 0x10, kCctController = 0x8;
 inline constexpr std::uint64_t kControllerStates = 0x48, kStateNow = 0x58;
 inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 
-// Our Link's lock-on target (design section 3 case B, "Link locks on to his own form"): the game keeps it in ONE
-// place, the ActorLink at +0xb38 of the lock-on (cursor) manager [main+0x4e24b28]; link+0x10 = the target actor's u32
-// id ([actor+0x18], stored by ActorLink::Set main+0x2bc440), -1 none (the manager's test main+0x210018). Read from
-// main in reports/target-cam-382-2.md, the same values as coop_pvp_native.h kCursorManagerSlot..kActorId (in use by
-// coop_objects.cpp's lock hand-over). Read only: no cited call clears a lock, so a self lock is logged, not undone.
-inline constexpr std::uint64_t kLockManagerSlot = 0x4e24b28;
-inline constexpr std::uint64_t kLockLink = 0xb38, kLockLinkId = 0x10;
+// An actor's u32 id ([actor+0x18], what ActorLink::Set main+0x2bc440 stores and the Navi manager's target id holds);
+// -1 none. design-fix-493-2 phase 1: the lock-on cursor manager's link ([main+0x4e24b28]+0xb38) is NOT read here any
+// more: it is "the actor the cursor works from" (our own Link by default, the last target after a lock), never
+// "locked now" (game1 7735/9702), so every form was aimed at itself.
 inline constexpr std::uint64_t kActorId = 0x18;
 inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 }  // namespace addr
@@ -121,6 +140,36 @@ inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
     return lock_id != addr::kNoLock && lock_id == form_id;
 }
+
+// design-fix-493-2 phase 1 (section 2): a lock is live this frame only when our own Navi's "locking on" XLink property
+// (CoopNaviState::kLockingOn, read with no session check: CoopFairy::OwnLockingOn) is 1 AND her manager's target id
+// (CoopNaviState::NaviTarget navi_id, Navi manager + 0xa78) is set; the target is that id. Unread LockingOn (no Navi,
+// a load) or unread / none id: no lock.
+inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking_on, std::uint32_t navi_id) {
+    if (!locking_on || *locking_on == 0 || navi_id == addr::kNoLock) return std::nullopt;
+    return navi_id;
+}
+
+// design-fix-493-2 10.4 + 11.4 (row 493 phase 2 GATE LOG, read only, nothing changes in play): our Link's attention
+// receiver recv = [[link+0x270]+0x158] as one line, to name which gate empties his lock-on list while formed:
+// `anchor attn: f <n> req464 <actor+0x464> flags1bc <recv+0x1bc> t180 <recv+0x180> all <+0x28> cat1 <+0x3c>
+//  starts <11 s32 +0x38..+0x60> lock <+0x78> valid <k> rec0 <record+0x20> st <record+0x40> cmd <+0xc8> res <+0xcc>
+//  state <m+0x58> nohit <n> placed <0|1>`; `recv none` when the receiver is unread. `state` nullopt prints `-`.
+// rec0/st: the first lock node's record when lock >= 1, else the first category-1 entry's, else `-`.
+std::string AttnLine(CoopPuppet::Guest& guest, std::uint64_t link, int frame, std::optional<std::int32_t> state,
+                     std::size_t nohit, bool placed);
+// G1 (actor+0x464 & 0xC4): the actor's request tree (+0x468; key:mask, at most 12, coop_puppet.cpp's walker) as text.
+std::string RequestList(CoopPuppet::Guest& guest, std::uint64_t actor);
+// The line's throttle: frames -1 (the last frame as Link, stashed) to 5 of a spell, then every 60th frame (at most
+// 10 of those a spell), first kSpells spells of a session (an Anchor's life; a new game does not reset it).
+struct AttnLog {
+    static constexpr int kSpells = 3, kEarly = 5, kEvery = 60, kLate = 10;
+    int spells = 0;
+    int frame = -1;  // this spell's frame (-1: not in a logged spell)
+    int late = 0;    // every-60 lines this spell
+    bool reqs_said = false;
+    std::string before;  // the last frame as Link, for f -1
+};
 
 // Link's entity bodies off the Character layer (mask & ~kCharacterBit) and back: f876719d1's reviewed BodyOff rules,
 // on the entity list only. design-forms-0433 F4: the bit is a constructor value (kCharacterBit for Link; kPlayerBit
@@ -211,9 +260,13 @@ public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
     void Answer(std::uint64_t result);
     bool Hidden() const { return hidden_; }
-    // Our Link's lock-on target this frame (read in Begin while a form is on): the target actor's id; none when no
-    // lock, unread, or the lock names our own form (case B, logged). design-forms-control-452 P3.
+    // Our lock-on target this frame (set in Begin while a form is on, from the live lock SetLiveLock gave): the target
+    // actor's id; none when no live lock, or it names our own form or our own hidden Link (logged).
+    // design-forms-control-452 P3, design-fix-493-2 phase 1.
     std::optional<std::uint32_t> LockTarget() const { return lock_; }
+    // design-fix-493-2 phase 1: the live lock (LiveLock) for the NEXT Begin, from its caller; consumed by that Begin
+    // (not set: no lock). Begin drops it when it names our own form or our own hidden Link.
+    void SetLiveLock(std::optional<std::uint32_t> id) { live_lock_ = id; }
     // design-form-move P1 (7), N3's check: how far Link was off the body before each set (his place read in Begin,
     // the frame after a set, against the form's place), logged at each form's end ("anchor: Link off the body ...").
     struct Gap {
@@ -229,18 +282,32 @@ public:
         return Entities(guest, actor);
     }
     std::optional<std::int32_t> LinkState(CoopPuppet::Guest& guest) const { return StateNow(guest); }
+    // design-fix-492 F1b: whether our form's main body goes on entity layer Player (addr::kFormPressesSwitches; the
+    // unit test turns it on).
+    void SetFormPressesSwitches(bool on) { form_presses_switches_ = on; }
+    // design-fix-492 F1: how many of Link's entity bodies hold our no-hit now (map bit or set directly).
+    std::size_t EntityNoHitCount() const { return entity_no_hit_.Count() + entity_direct_.size(); }
 
 private:
     enum class Pending : std::uint8_t { none, malloc, call };
     struct Slot {
         std::uint64_t body = 0;
         std::uint64_t value_at = 0;
+        bool entity = false;  // design-fix-492 F1: one of Link's entity bodies (else a sensor body)
     };
-    std::vector<Slot> NoHitSlots(CoopPuppet::Guest& guest) const;
+    // Link's sensor bodies and `entity_bodies` that are keys in his no-hit map, each with its value's address.
+    std::vector<Slot> NoHitSlots(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& entity_bodies) const;
+    // design-fix-492 F1: Link's entity bodies no-hit while hidden (the calls), their read-back, and their leave.
+    void EntityNoHit(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& bodies, const std::vector<Slot>& slots);
+    void EntityNoHitReadBack(CoopPuppet::Guest& guest);
+    void EntityHitAgain(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& bodies,
+                        const std::vector<Slot>& slots);
+    // design-fix-492 F1b (behind form_presses_switches_): our form's main body on entity layer Player.
+    void FormOnPlayerLayer(CoopPuppet::Guest& guest, const std::vector<EntityOff::Body>& form_bodies);
     // An actor's ENTITY bodies (Link's, or design-forms-0433 F4 our form's), each with its mask as the node reads it.
     static std::vector<EntityOff::Body> Entities(CoopPuppet::Guest& guest, std::uint64_t actor);
     std::optional<std::int32_t> StateNow(CoopPuppet::Guest& guest) const;
-    void CheckSelfLock(CoopPuppet::Guest& guest);
+    void CheckSelfLock(CoopPuppet::Guest& guest, std::optional<std::uint32_t> live_id);
     void Hide(CoopPuppet::Guest& guest);
     void Show(CoopPuppet::Guest& guest);
     void Drop();
@@ -261,9 +328,11 @@ private:
     bool hidden_ = false;
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     bool layers_said_ = false;  // this form's sensor layers were logged (SensorLayersLine)
-    int self_locks_ = 0;  // frames our lock-on named our own form this spell (logged: the first and every 600th)
+    int self_locks_ = 0;  // frames the live lock named our own form or Link this spell (logged: the first and every 600th)
     std::uint32_t failed_ = 0;  // kFail* bits already logged this spell
     std::optional<std::uint32_t> lock_;  // LockTarget
+    std::optional<std::uint32_t> live_lock_;  // SetLiveLock, for the next Begin
+    AttnLog attn_;  // design-fix-493-2 11.4 gate log (AttnLine)
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_;
@@ -271,6 +340,18 @@ private:
     // given back (the form actor is deleted at its end); reset at each form change.
     EntityOff form_entities_{addr::kPlayerBit};
     bool form_entities_said_ = false;  // this form's "off the Player layer" line was logged
+    // design-fix-492 F1: Link's entity bodies under our no-hit this spell: keys of his no-hit map (our bit, the map's
+    // bookkeeping: a game requester's bit is never cleared by us, a game clear never drops ours), and bodies that are no
+    // key, set directly (kept here, given back on leave unless the map then holds a game requester's bit for them).
+    CoopEnemyForms::NoHit entity_no_hit_;
+    std::vector<std::uint64_t> entity_direct_;
+    bool entity_said_ = false;  // this spell's "entity bodies no-hit while hidden" line
+    int read_back_ = 0;         // frames since the first entity no-hit call of this spell (0: none; -1: read-back logged)
+    // design-fix-492 F1b
+    bool form_presses_switches_ = addr::kFormPressesSwitches;
+    std::uint64_t switch_body_ = 0;  // the form body asked onto layer Player (0 none this form)
+    std::uint32_t switch_was_ = 0;   // its layer before
+    int switch_wait_ = 0;            // frames since the ask (-1: the result was logged)
     MoveState state_;
     std::vector<CoopCharColours::GearPiece> gear_;
     std::vector<CoopPuppet::Call> calls_;  // the setter calls still to make this frame

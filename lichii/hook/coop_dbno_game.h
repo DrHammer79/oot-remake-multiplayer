@@ -94,6 +94,9 @@ std::optional<View> Shown();
 // Any thread: `number`'s DBNO state now (ours from the last frame, the others' from their DBNO_STATE); up when not
 // known or DBNO is off. Row 160: a downed, spectating or out owner cannot play a room event (CoopEventResult).
 State StateOfPlayer(std::uint8_t number);
+// Any thread: our own DBNO state from the last frame (StateOfPlayer of our number); up with no session (solo), before
+// the first frame, or with DBNO off. design-fix-496 F1 (row 497): the forms read "downed" here (no session there).
+State OurState();
 
 // --- Spectating ---
 

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -174,6 +175,9 @@ struct ArmWorld {
     bool child = false;
     bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
+    // design-fix-496 F1 (row 497): our Link is downed (CoopDbno::OurState() not up: down but not out holds his life at
+    // 1, so the life alone reads him alive). No form is on: not armed, the stick press is the game's.
+    bool downed = false;
     // Before the caller knows Link (link_known false): the player reading's age and life, when the module has them.
     std::optional<bool> reading_adult;
     std::optional<std::int32_t> reading_life;
@@ -638,6 +642,9 @@ struct World {
     // change or an event mid-death end it as form_dead too: the death cannot finish there).
     bool form_died = false;
     bool form_die_done = false;
+    // design-fix-496 F4 (row 497): our Link was downed while the form is on (his own death reached him: the DBNO
+    // guard holds his life at 1, so `link_life` never reads 0). Ends it as link_dead, but not during form_died.
+    bool link_downed = false;
 };
 Leave LeaveFor(const World& w);
 
@@ -667,12 +674,28 @@ struct StartWorld {
     // design-pvp-nut-stun gate S2: our Link is held by a PvP stun (a Deku Nut, the boomerang, the hookshot:
     // CoopPvpStunGame::On()): the forms button (holding the left stick in) starts no form, so a swap is no way out.
     bool stunned = false;
+    // design-fix-496 F1 (row 497): our Link is downed (CoopDbno::OurState() not up; up solo and with DBNO off).
+    bool downed = false;
+    // design-fix-496 F3 (row 497): Link's lethal loss is owed (a form left with form_dead and LethalLoss has not given
+    // it yet): a form now would hide Link and the loss would land whenever that form ends. Refused as `dead`.
+    bool dying = false;
 };
 enum class NoStart : std::uint8_t {
-    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned
+    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned,
+    downed
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
+
+// design-fix-496 F3 (row 497): the swap strip's pick is dropped (no toggle, no restart, no switch) while the form that
+// is on is dying (its life 0, the Die playing: World::form_died) or while Link's lethal loss is owed (StartWorld::dying).
+inline bool PickDropped(bool form_on, bool form_died, bool loss_owed) {
+    return (form_on && form_died) || loss_owed;
+}
+// A death (the form's or Link's) ends a pending form-to-form restart and the switch: nothing picked before it starts.
+inline bool DeathEndsRestart(Leave l) {
+    return l == Leave::form_dead || l == Leave::link_dead;
+}
 
 // design-form-damage D1 (owner 12-03 06:09 "Their hp uses their native hp"; 12-04 02:18 "when you die as a form you
 // become link and get in the down but not out state"): the form's life is the enemy's own. Its Life component keeps the
@@ -789,10 +812,33 @@ public:
     // main+0x158d40(body, 0) now.
     static bool Unmarked(std::uint32_t before) { return (before & kOurBit) != 0 && (before & ~kOurBit) == 0; }
     std::size_t Count() const { return ours_.size(); }
+    const std::vector<std::uint64_t>& Bodies() const { return ours_; }  // (design-fix-492 F1's read-back)
     void Reset() { ours_.clear(); }
 
 private:
     std::vector<std::uint64_t> ours_;
+};
+
+// design-fix-492 step 4 (read only): the stray asks OnRequest answers "taken" on our form (asks that are not ours and
+// not a world verb: an AI the pack kept, or the game's node-less ask of a slot), counted by verb from any thread, so the
+// log says whether anything asks moves on the form at rest. Line: every kEveryFrames frames when the count rose,
+// "form stray asks: N (verb V x n, ...)" (the most-asked kListed verbs first).
+class StrayAsks {
+public:
+    static constexpr std::size_t kVerbs = 320;  // (a verb at or above it is counted as "other")
+    static constexpr std::uint64_t kEveryFrames = 600;
+    static constexpr std::size_t kListed = 6;
+    void Count(std::int64_t verb);
+    std::uint64_t Total() const { return total_.load(std::memory_order_relaxed); }
+    // The caller's frame: the line when `frame` is a multiple of kEveryFrames and the total rose since the last line.
+    std::optional<std::string> Line(std::uint64_t frame);
+    // A new form: the counts start again.
+    void Reset();
+
+private:
+    std::array<std::atomic<std::uint32_t>, kVerbs + 1> by_verb_{};
+    std::atomic<std::uint64_t> total_{0};
+    std::uint64_t said_ = 0;
 };
 
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's

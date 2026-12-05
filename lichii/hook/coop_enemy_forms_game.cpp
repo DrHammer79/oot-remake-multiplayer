@@ -29,6 +29,7 @@
 #include "coop_char_colours.h"
 #include "coop_brain_state.h"  // design-form-actions-all P3: the Target slot layout (row 361)
 #include "coop_dbno_body.h"
+#include "coop_dbno_game.h"  // design-fix-496 F1: our DBNO state (OurState)
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
@@ -223,6 +224,12 @@ struct Shared {
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
+    // design-fix-496 F3 (the caller to the frame): Link's lethal loss is owed (LethalLoss::Wanted). Set before
+    // dead_loss is cleared and the frame reads dead_loss first (both seq_cst), so no frame sees neither.
+    std::atomic<bool> loss_owed{false};
+
+    // design-fix-492 step 4: OnRequest's stray asks on our form (any thread), logged by the caller.
+    ef::StrayAsks strays;
 
 };
 
@@ -535,6 +542,7 @@ private:
         if (form != form_) {
             if (form != 0) {
                 Say(std::string(kind_->actor) + " is live (actor " + Hex(form) + ", BSA " + Hex(bsa) + ")");
+                s.strays.Reset();  // (design-fix-492 step 4: a new form's stray asks counted afresh)
                 if (kept_hidden_frames_ != 0) {
                     // (design-form-unlock-counts phase 4 step 1: the frames between two forms; Link not drawn in them)
                     Say("form to form: Link kept hidden " + std::to_string(kept_hidden_frames_) +
@@ -592,6 +600,13 @@ private:
                               : std::nullopt);
         }
         const bool keep_hidden = s.switching.load(std::memory_order_acquire);
+        if (form != 0) {
+            // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
+            // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
+            const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(),
+                                                         CoopNaviState::NaviTarget(read, main, {}).navi_id));
+        }
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
         PublishView(form);
         if (form == 0 && keep_hidden && anchor_.Hidden()) {
@@ -607,12 +622,15 @@ private:
             ReadLife(guest, form, now_ms);
         }
         PublishGauge(now_ms);
-        if (s.dead_loss.exchange(false, std::memory_order_acq_rel)) {
+        if (s.dead_loss.load()) {
             lethal_.Dead();
+            s.loss_owed.store(true);   // (design-fix-496 F3: before dead_loss is cleared)
+            s.dead_loss.store(false);
         }
         if (lethal_.Due(link_ != 0 && key_ == 0 && !anchor_.Hidden())) {
             GiveLethalLoss(guest, now_ms);
         }
+        s.loss_owed.store(lethal_.Wanted());
         if (form != 0) {
             NoteBrain(guest);
             if (const auto id = anchor_.LockTarget()) {
@@ -621,8 +639,8 @@ private:
         }
     }
 
-    // Link's lock-on target's place (design-forms-control-452 P3): the id the lock-on manager's link holds (read by
-    // the Anchor as coop_objects.cpp's lock hand-over reads it, CoopPvpNative kCursorManagerSlot..kActorId) found on
+    // Our lock-on target's place (design-forms-control-452 P3): the live lock's id (design-fix-493-2 phase 1: Navi
+    // LockingOn 1 + her manager's target id, CoopFormAnchor::LiveLock; not the cursor link) found on
     // the game's actor list (CoopFairy::WalkActors, [actor + 0x18] = the id ActorLink::Set stores). The walk runs once
     // per new target (or every kFindEveryFrames while not found), the actor is kept and checked each frame.
     std::optional<std::array<float, 3>> LockPlace(CoopPuppet::Guest& guest, std::uint64_t main, std::uint32_t id) {
@@ -638,7 +656,7 @@ private:
             });
             if (lock_noted_ < 4) {
                 ++lock_noted_;
-                Say("our lock-on as a form: target id " + Hex(id) +
+                Say("our lock-on as a form (live): target id " + Hex(id) +
                     (lock_actor_ != 0 ? " is actor " + Hex(lock_actor_) + ": moves aim at it"
                                       : std::string(" not on the actor list")));
             }
@@ -732,23 +750,24 @@ private:
         return std::string(text, strnlen(text, sizeof text - 1));
     }
 
-    // design-form-damage D1 step 4: the heart gauge shows the form's pair while a form is on (CoopLifeGauge::FormGauge,
-    // written by the life gauge caller on this same game thread); the game's refresh is asked once when it ends.
-    // design-forms-0433 F2 (row 475): OFF tonight. The game's own refresh writes Link's hearts back about every second
-    // frame, so a form with fewer hearts than Link restarted the heart refill (its jingle) without end. Off: no pair,
-    // the HUD shows Link's own hearts while formed; the form's life, its hits and its death are unchanged (none uses
-    // the gauge). Back on once the per-frame caller of the refresh takes the form's pair (design-form-damage).
-    static constexpr bool kFormGaugeWrites = false;
-    void PublishGauge(std::uint64_t now_ms) {
+    // design-form-damage D1 step 4 + design-fix-496 G2 (row 496): the heart gauge shows the form's pair while a form is
+    // on (CoopLifeGauge::FormGauge: patch 0074's intake hook hands it to the game's own gauge code; the life gauge
+    // caller writes it at once at the start and puts Link's pair back at once at the end). Run-time switch: only once
+    // this Hookshot's gauge intake hook has called the module (FormGauge::Hooked); without it (the Lichii emulator, an
+    // older Hookshot) no pair, the HUD keeps Link's hearts as row 475's stop-gap did (no refill loop).
+    void PublishGauge(std::uint64_t) {
         std::optional<CoopLifeGauge::FormPair> pair;
-        if (kFormGaugeWrites && key_ != 0 && form_ != 0 && life_.Life() && life_.Max() > 0) {
+        auto& gauge = CoopLifeGauge::TheFormGauge();
+        if (gauge.Hooked() && key_ != 0 && form_ != 0 && life_.Life() && life_.Max() > 0) {
             pair = CoopLifeGauge::FormPair{*life_.Life(), life_.Max()};
         }
-        if (CoopLifeGauge::TheFormGauge().Set(pair)) {
-            CoopLifeGauge::TheRefresher().Want(now_ms);  // Link's hearts back on the gauge
-            Say("form gauge: the form ended: the game's refresh asked (Link's hearts back)");
+        if (!gauge_said_ && gauge.Hooked()) {
+            gauge_said_ = true;
+            Say("form gauge: the game's heart gauge takes a form's hearts in (patch 0074): the row shows the form's");
         }
+        if (gauge.Set(pair)) Say("form gauge: the form ended: Link's hearts back on the row");
     }
+    bool gauge_said_ = false;
 
     // design-form-damage D1 step 3: the dead form's Link, shown again with his no-hit bit off, takes ONE lethal loss of
     // his whole life: in a session the object walk's HurtOurLink gives it as the game's own hit (down but not out's
@@ -1229,6 +1248,10 @@ private:
     // native N, cmd C, result R" the first 8 frames a form the stick is held, then every 300th; N9's STALLED line.
     void NoteLoco(CoopPuppet::Guest& guest, const ef::Pad& p, const std::optional<ef::Move>& move) {
         const ef::Kind& k = *kind_;
+        // design-fix-492 step 4: "form stray asks: N (verb V x n, ...)" every 600 frames when the count rose.
+        if (auto stray = TheShared().strays.Line(++stray_frames_)) {
+            Say(*stray);
+        }
         const bool held = p.stick > ef::Driver::kStickDeadZone && !p.no_input;
         const bool ours = slot_ && (slot_->verb == k.walk || (k.run != 0 && slot_->verb == k.run));
         if (stall_.Step(held && ours && !driver_.Playing(), body_speed_)) {
@@ -1287,6 +1310,7 @@ private:
     Frame frame_;
     std::uint64_t block_ = 0;
     std::uint64_t frames_ = 0;
+    std::uint64_t stray_frames_ = 0;  // design-fix-492 step 4: NoteLoco's frames (the stray-ask line's clock)
     std::uint64_t link_ = 0;
     bool child_ = false;
     bool prompt_hidden_ = false;  // carry-form: FormHides' last word (for its log line)
@@ -1605,9 +1629,13 @@ void SayStrip(const ui::Strip::Out& o) {
             " (while the left stick is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
     }
     if (o.closed) {
+        // (design-fix-496 F2: a close by a form change names the slot the cursor was on, review-0140-n note 1)
+        const std::string_view by = o.closed_by;
+        const bool form_change = by == "the form ended" || by == "a form started";
         Say(std::string("swap menu: closed by ") + o.closed_by +
             (o.pick ? ", takes slot " + std::to_string(*o.pick)
-                    : std::string(o.refused ? ", no change (that form is not unlocked yet)" : ", no change")));
+                    : std::string(o.refused ? ", no change (that form is not unlocked yet)" : ", no change") +
+                          (form_change ? " (cursor on slot " + std::to_string(o.cursor) + ")" : std::string())));
     } else if (o.refused) {
         Say("swap menu: A on slot " + std::to_string(o.cursor) + ": not unlocked yet, nothing taken");
     }
@@ -1772,7 +1800,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             std::lock_guard lock(s.pad_mutex);
             pick.swap(s.pick);
         }
-        if (pick) {
+        // design-fix-496 F3 (row 497): no pick while the form is dying (life 0, its death playing) or while Link's
+        // lethal loss is owed (dead_loss read before loss_owed: Shared::loss_owed).
+        const bool loss_owed = s.dead_loss.load() || s.loss_owed.load();
+        if (pick && ef::PickDropped(f.session.On(), s.form_died.load(std::memory_order_acquire), loss_owed)) {
+            f.restart = false;
+            f.switching = false;
+            Say("strip: pick dropped: the form is dying (" + ui::ShownName(*pick) + ")");
+        } else if (pick) {
             f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
             f.switching = false;
             if (pick->IsLink()) {
@@ -1831,6 +1866,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     in.start.held_riding = s.link_held_riding.load(std::memory_order_acquire);
     // design-pvp-nut-stun gate S2: no form while a PvP stun holds our Link (left-stick hold refused, logged).
     in.start.stunned = CoopPvpStunGame::On();
+    // design-fix-496 F1 / F4 (row 497): our Link downed (any DBNO state but up; up solo and with DBNO off): no form
+    // starts, the stick is not armed, and a form that is on ends (World::link_downed).
+    in.start.downed = CoopDbno::OurState() != CoopDbno::State::up;
+    // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
+    in.start.dying = s.dead_loss.load() || s.loss_owed.load();
     in.scene = scene;
     in.link_known = s.link_known.load(std::memory_order_acquire);
     {
@@ -1914,6 +1954,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.child = in.start.child;
         a.adult_ok = in.start.adult_ok;
         a.link_life = in.start.link_life;
+        a.downed = in.start.downed;  // design-fix-496 F1
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
         if (s.can_show.load(std::memory_order_acquire)) {
@@ -1961,7 +2002,13 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
     }
     if (out.left == ef::Leave::form_dead) {
-        s.dead_loss.store(true, std::memory_order_release);  // design-form-damage D1: the caller's lethal loss
+        s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
+    }
+    if (ef::DeathEndsRestart(out.left)) {
+        // design-fix-496 F3 (row 497): a death ends any switch or restart (a pick made before it starts nothing after).
+        f.restart = false;
+        f.switching = false;
+        s.switching.store(false, std::memory_order_release);
     }
     // Row 342 P3: our form for the others (coop_form_copies_game.h), on only once the form is live and driven.
     if (f.switching) {
@@ -2048,6 +2095,7 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     // one (an AI the pack missed, or the game's own node-less ask of a slot, main+0xc3290); it is answered as taken
     // and never runs, from the form's first frame to its delete, so the form never moves or attacks by itself.
     *answer = bn::addr::kActionTaken;
+    TheShared().strays.Count(static_cast<std::int64_t>(a->verb));  // (design-fix-492 step 4: logged, read only)
     return true;
 }
 

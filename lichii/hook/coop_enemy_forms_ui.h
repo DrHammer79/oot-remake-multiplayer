@@ -237,7 +237,8 @@ public:
         bool open = false;          // the strip shows
         bool opened = false;        // it opened this read
         bool closed = false;        // it closed this read (with or without a pick)
-        const char* closed_by = ""; // why, for the log (forms-p0-452): "let go", "A", "B", "not armed"
+        const char* closed_by = ""; // why, for the log (forms-p0-452): "let go", "A", "B", "not armed",
+                                    // "the form ended" / "a form started" (design-fix-496 F2)
         bool moved = false;         // the cursor moved this read (the game's cursor sound)
         std::size_t cursor = 0;     // the slot under the cursor (open only)
         std::optional<std::size_t> pick;  // take entries[*pick] now
@@ -273,6 +274,7 @@ private:
     bool select_held_ = false;  // A was held at the last read while open (a pick needs a new press)
     bool stick_ours_ = false;  // this hold of the stick press is kept from the game (began or went on armed), until let go
     bool game_hold_ = false;   // this hold is the game's (began unarmed, or R3), until let go
+    bool open_in_form_ = false;  // design-fix-496 F2: `in_form` when it opened (a change closes it with no pick)
     std::uint64_t kept_ = 0;          // pad::kKeptUntilLetGo bits kept from the game, until each is let go
 };
 

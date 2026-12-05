@@ -23,9 +23,33 @@ inline constexpr std::size_t kSlots = 16;  // = HOS_COOP_NATIVE_GUARD_SLOTS
 // Lists player `number`'s copy table. False (nothing listed, the slot cleared) for a number outside 1-16, a table
 // of 0, or our own Link's table `local_table`. Any thread.
 bool Set(std::uint8_t number, std::uint64_t table, std::uint64_t local_table);
-// Player `number` has no listed copy. Any thread.
+// Player `number` has no listed copy (a seat number: no listed seat Link). Any thread.
 void Clear(std::uint8_t number);
 void ClearAll();
+// Row 509 (patch 0078, hos_coop_seat_links.h): the local co-op seats' Links, players kSeatFirst.. (the Director's
+// numbers for them, CoopLocalGame::LocalNumber(1..3)). A seat's Link is the game's own Player_<Age>: like a copy it
+// writes the game's one PlayerStatus.CurrentPos each frame, which the game's boss-room check reads, so Hookshot's
+// patch 0078 skips that write for a listed seat (copies it knows by their Coop... name and the list above). NOT a copy
+// for everything else (its switches, prompts and events are real: it plays at this PC), so a seat is never in
+// Words(), IsCopy or CopyOf. Clear(number) and the Director's gone/delete steps clear a seat as they clear a copy;
+// ClearAll leaves the seats (local co-op runs with the native switch off too): ClearSeats when there is no game.
+inline constexpr std::size_t kSeatSlots = 4;  // = HOS_COOP_SEAT_SLOTS
+inline constexpr std::uint8_t kSeatFirst = static_cast<std::uint8_t>(kSlots + 1);
+// Whether a Director number is a seat Link's (kSeatFirst .. kSeatFirst + kSeatSlots - 1).
+inline constexpr bool IsSeatNumber(std::uint8_t number) {
+    return number >= kSeatFirst && static_cast<std::size_t>(number - kSeatFirst) < kSeatSlots;
+}
+// Lists seat Link `number`'s table. False (nothing listed, the slot cleared) for a number outside the seats, a table
+// of 0, or our own Link's table `local_table`. Any thread.
+bool SetSeat(std::uint8_t number, std::uint64_t table, std::uint64_t local_table);
+void ClearSeats();
+// Whether `table` is a listed seat Link's (0 never is). Any thread.
+bool IsSeat(std::uint64_t table);
+// The kSeatSlots words for Hookshot (hos_coop_seat_links). Valid for the module's life.
+const std::uint64_t* SeatWords();
+// Word i (0-based) of Words() / SeatWords(), 0 past the end (a relaxed atomic load). Any thread.
+std::uint64_t CopyTable(std::size_t i);
+std::uint64_t SeatTable(std::size_t i);
 // Whether `table` is a listed copy's (0 never is). Any thread.
 bool IsCopy(std::uint64_t table);
 // The kSlots words for Hookshot (hos_coop_native_copies). Valid for the module's life.

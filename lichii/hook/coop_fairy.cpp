@@ -865,6 +865,12 @@ struct NaviShare {
     CoopNaviState::OwnLog own_log;    // design-row481 P2-1: the 'navi own:' line
     // OwnNaviAttention: 0x100 | type while in a session and read, 0 otherwise (written by the present thread).
     std::atomic<std::uint32_t> own_type{0};
+    // design-fix-493-2 phase 1 (review-0140-n C1): our Navi's LockingOn read with NO session check, for the forms.
+    // OwnLockingOn: 0x100 | (value != 0) when read this frame, 0 otherwise (written by the present thread).
+    std::uint64_t lock_navi = 0;  // the Npc_Navi `lock_index` was found on
+    std::uint64_t lock_search_ms = 0;
+    std::optional<std::int32_t> lock_index;
+    std::atomic<std::uint32_t> own_locking_on{0};
 };
 
 // The calc thread (the fairy caller): the cave calls that set each fairy's Navi state (CoopNaviState::Applier),
@@ -1203,22 +1209,61 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
     }
 }
 
+// design-fix-493-2 phase 1 (review-0140-n C1): our own Navi's LockingOn property (the same index lookup and value
+// read as ShareNaviState: [[xlink+0x70]+0x98][index]), solo, with Navi sharing off and with NAVI_STATE off too, so a
+// form sees a live lock in every game (CoopFormAnchor::LiveLock). Read only; published for OwnLockingOn.
+void ReadOwnLockingOn(CoopPuppet::Guest& guest, NaviShare& s, std::uint64_t now_ms) {
+    namespace na = CoopNaviState::addr;
+    if (s.navi != s.lock_navi) {
+        s.lock_navi = s.navi;
+        s.lock_index.reset();
+        s.lock_search_ms = 0;
+    }
+    const std::uint64_t xlink = XLinkOf(guest, s.navi);
+    if (xlink != 0 && !s.lock_index &&
+        (s.lock_search_ms == 0 || now_ms - std::min(now_ms, s.lock_search_ms) >= Wings::kSearchMs)) {
+        s.lock_search_ms = std::max<std::uint64_t>(now_ms, 1);
+        const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+        s.lock_index = CoopNaviState::FindIndex(read, xlink, CoopNaviState::kPropNames[CoopNaviState::kLockingOn]);
+        if (s.lock_index) {
+            LOG_INFO(Core, "coop: navi lock read (forms, any session): our Npc_Navi {:#x}'s LockingOn index {}", s.navi,
+                     *s.lock_index);
+        }
+    }
+    std::uint64_t user = 0, array = 0;
+    std::int32_t v = 0;
+    if (xlink != 0 && s.lock_index && guest.Read(xlink + na::kELinkUser, &user, sizeof user) && user != 0 &&
+        guest.Read(user + na::kUserValues, &array, sizeof array) && array != 0 &&
+        guest.Read(array + 4u * static_cast<std::uint64_t>(*s.lock_index), &v, sizeof v)) {
+        s.own_locking_on.store(0x100u | (v != 0 ? 1u : 0u), std::memory_order_relaxed);
+        return;
+    }
+    s.own_locking_on.store(0, std::memory_order_relaxed);
+}
+
 }  // namespace
 
 void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
                const std::optional<Vec3>& link_position, const std::optional<CoopPuppet::Quat>& link_rotation) {
     static const bool off = Env("LICHII_COOP_NAVI_SHARE") == "0";
     NaviShare& s = TheShare();
+    if (main_base == 0) {
+        s.navi = 0;
+        s.own_locking_on.store(0, std::memory_order_relaxed);
+    }
     if (off || session == nullptr || main_base == 0) {
         s.sender.Reset();
         s.state_sender.Reset();
         s.logged_state.reset();
         s.own_type.store(0, std::memory_order_relaxed);
-        s.navi = 0;
+    }
+    if (main_base == 0) {
         return;
     }
     MemoryGuest guest(system.ApplicationMemory());
     const std::uint64_t now_ms = SteadyMs();
+    // Our Npc_Navi found in every game (design-fix-493-2: the forms' LockingOn read needs her solo too); the sending
+    // below still needs a session.
     if (s.navi != 0 && !ActorNamed(guest, s.navi, "Npc_Navi")) {
         s.navi = 0;  // a load made a new one (or none)
     }
@@ -1226,6 +1271,10 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
         s.searched = true;
         s.search_ms = now_ms;
         s.navi = FindActor(guest, main_base, "Npc_Navi");
+    }
+    ReadOwnLockingOn(guest, s, now_ms);
+    if (off || session == nullptr) {
+        return;
     }
     NaviSeen seen;
     if (s.navi != 0) {
@@ -1280,6 +1329,12 @@ std::optional<std::uint8_t> OwnNaviAttention() {
     const std::uint32_t v = TheShare().own_type.load(std::memory_order_relaxed);
     if ((v & 0x100u) == 0) return std::nullopt;
     return static_cast<std::uint8_t>(v & 0xffu);
+}
+
+std::optional<std::int32_t> OwnLockingOn() {
+    const std::uint32_t v = TheShare().own_locking_on.load(std::memory_order_relaxed);
+    if ((v & 0x100u) == 0) return std::nullopt;
+    return static_cast<std::int32_t>(v & 1u);
 }
 
 std::uint64_t FairyActor(std::uint8_t number) {

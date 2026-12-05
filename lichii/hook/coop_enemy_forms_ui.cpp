@@ -317,6 +317,24 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
         }
         return o;
     }
+    if (open_ && in_form != open_in_form_) {
+        // design-fix-496 F2 (row 497): the form ended (or one started) under the open strip, not by its own pick: what
+        // the player is changed, so a slot that was "no change" (the form's own) would read as a pick. Closed with no
+        // pick; the hold is spent (as the unarmed close) and stays the strip's until let go.
+        Close();
+        o.closed = true;
+        o.closed_by = in_form ? "a form started" : "the form ended";
+        o.cursor = cursor_;
+        if (p.opener) {
+            spent_ = true;
+        } else {
+            since_ms_.reset();
+            spent_ = false;
+            ours_ = false;
+        }
+        o.eat = ours_;
+        return o;
+    }
     // A stick past kStickOn left / right (until back under kStickOff) is a direction, as the D-pad's: the right stick
     // (row 467: the thumb that is free while the left one holds the stick in) or the left one, whichever is further out.
     const float stick_x = std::fabs(p.stick_rx) > std::fabs(p.stick_x) ? p.stick_rx : p.stick_x;
@@ -364,6 +382,7 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
         spent_ = true;
         if (count >= 2) {
             open_ = true;
+            open_in_form_ = in_form;
             ours_ = true;
             o.opened = true;
             // (design-form-unlock-counts 4.3: the glue's slot; in a form Link's, so "back to Link" is hold then let go,

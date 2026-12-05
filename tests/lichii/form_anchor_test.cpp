@@ -197,24 +197,31 @@ TEST_CASE("form anchor: a spell in a form, frame by frame") {
     Anchor a([&](const std::string& s) { said.push_back(s); });
     const std::array<float, 3> at{1.0f, 2.0f, 3.0f};
 
-    // Frame 1: no-hit on the sensor, the settled entity body's layers off (the sensor body never), the node block,
-    // Free, then Link on the form's place.
+    // Frame 1: no-hit on the sensor, then (design-fix-492 F1) on both entity bodies (no keys of the map here: set
+    // directly), the settled entity body's layers off (the sensor body never), the node block, Free, then Link on the
+    // form's place.
     auto calls = Frame(g, a, kForm, at);
-    REQUIRE(calls.size() == 5);
+    REQUIRE(calls.size() == 7);
     CHECK(calls[0].function == kMain + addr::kNoHitSetter);
     CHECK(calls[0].x[0] == kSensor);
     CHECK(calls[0].x[1] == 1);
-    CHECK(calls[1].function == kMain + addr::kLayerMaskSetter);
+    CHECK(calls[1].function == kMain + addr::kNoHitSetter);
     CHECK(calls[1].x[0] == kEntity);
-    CHECK(calls[1].x[1] == (kDefaultMask & ~addr::kCharacterBit));
-    CHECK(calls[2].function == kMain + CoopBossNative::addr::kMalloc);
-    CHECK(calls[2].x[0] == FakeNode::kSize);
-    CHECK(calls[3].function == kMain + addr::kFreeEnter);
-    CHECK(calls[3].x[0] == kBlock);
+    CHECK(calls[1].x[1] == 1);
+    CHECK(calls[2].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[2].x[0] == kEntityPending);
+    CHECK(calls[2].x[1] == 1);
+    CHECK(calls[3].function == kMain + addr::kLayerMaskSetter);
+    CHECK(calls[3].x[0] == kEntity);
+    CHECK(calls[3].x[1] == (kDefaultMask & ~addr::kCharacterBit));
+    CHECK(calls[4].function == kMain + CoopBossNative::addr::kMalloc);
+    CHECK(calls[4].x[0] == FakeNode::kSize);
+    CHECK(calls[5].function == kMain + addr::kFreeEnter);
+    CHECK(calls[5].x[0] == kBlock);
     CHECK(g.Get<std::uint64_t>(g.Get<std::uint64_t>(g.Get<std::uint64_t>(kBlock + 8) + 8) + addr::kNodeActor) ==
           kLink);
-    CHECK(calls[4].function == kMain + CoopPuppet::addr::kSetMatrix);
-    CHECK(calls[4].x[0] == kLink);
+    CHECK(calls[6].function == kMain + CoopPuppet::addr::kSetMatrix);
+    CHECK(calls[6].x[0] == kLink);
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 4) == 2.0f);  // the form's height, nothing added
     CHECK((g.Get<std::uint32_t>(kLink + 0x4ac) & CoopEnemyForms::BodyHide::kBits) == 0u);
     CHECK(a.Hidden());
@@ -227,16 +234,23 @@ TEST_CASE("form anchor: a spell in a form, frame by frame") {
     CHECK(calls[0].function == kMain + CoopPuppet::addr::kSetMatrix);
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == 4.0f);
 
-    // The form went: everything of ours given back, Link not moved.
+    // The form went: everything of ours given back (the entity bodies' no-hit first), Link not moved.
     calls = Frame(g, a, 0, {});
-    REQUIRE(calls.size() == 3);
+    REQUIRE(calls.size() == 5);
     CHECK(calls[0].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[0].x[0] == kEntity);
     CHECK(calls[0].x[1] == 0);
-    CHECK(calls[1].function == kMain + addr::kLayerMaskSetter);
-    CHECK(calls[1].x[0] == kEntity);
-    CHECK(calls[1].x[1] == kDefaultMask);
-    CHECK(calls[2].function == kMain + addr::kFreeLeave);
-    CHECK(calls[2].x[0] == kBlock);
+    CHECK(calls[1].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[1].x[0] == kEntityPending);
+    CHECK(calls[1].x[1] == 0);
+    CHECK(calls[2].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[2].x[0] == kSensor);
+    CHECK(calls[2].x[1] == 0);
+    CHECK(calls[3].function == kMain + addr::kLayerMaskSetter);
+    CHECK(calls[3].x[0] == kEntity);
+    CHECK(calls[3].x[1] == kDefaultMask);
+    CHECK(calls[4].function == kMain + addr::kFreeLeave);
+    CHECK(calls[4].x[0] == kBlock);
     CHECK((g.Get<std::uint32_t>(kLink + 0x4ac) & CoopEnemyForms::BodyHide::kBits) == CoopEnemyForms::BodyHide::kBits);
     CHECK_FALSE(a.Hidden());
     CHECK(g.Get<std::uint32_t>(kValue) == 0u);
@@ -265,8 +279,8 @@ TEST_CASE("form anchor: a new game drops the old game's node block (never writte
     Lay(g);
     Anchor a([](const std::string&) {});
     auto calls = Frame(g, a, kForm, {});
-    REQUIRE(calls.size() == 5);
-    CHECK(calls[3].x[0] == kBlock);  // the block from the first game's malloc
+    REQUIRE(calls.size() == 7);
+    CHECK(calls[5].x[0] == kBlock);  // the block from the first game's malloc
     // No game, then a game again (the same Link address; the new game's Link fresh: his no-hit value 0, his layers
     // all on, his controller on the ground).
     a.Begin(g, 0, kLink, kForm, {});
@@ -274,9 +288,9 @@ TEST_CASE("form anchor: a new game drops the old game's node block (never writte
     g.Put<std::uint32_t>(kValue, 0);
     g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask);
     calls = Frame(g, a, kForm, {});
-    REQUIRE(calls.size() == 5);
-    CHECK(calls[2].function == kMain + CoopBossNative::addr::kMalloc);  // a new block asked first
-    CHECK(calls[3].function == kMain + addr::kFreeEnter);
+    REQUIRE(calls.size() == 7);
+    CHECK(calls[4].function == kMain + CoopBossNative::addr::kMalloc);  // a new block asked first
+    CHECK(calls[5].function == kMain + addr::kFreeEnter);
     // A game at another main: the same, before any Free call.
     a.Begin(g, kMain + 0x100000, kLink, kForm, {});
     bool malloc_first = false;
@@ -294,7 +308,7 @@ TEST_CASE("form anchor: a new game drops the old game's node block (never writte
     CHECK(malloc_first);
 }
 
-TEST_CASE("form anchor: our lock-on on our own form is seen and logged (case B), never written") {
+TEST_CASE("form anchor: a live lock on our own form or our own hidden Link is dropped and logged, never written") {
     CHECK(SelfLock(0x42, 0x42));
     CHECK_FALSE(SelfLock(0x42, 0x43));
     CHECK_FALSE(SelfLock(addr::kNoLock, addr::kNoLock));  // no lock and an unread form id: never a self lock
@@ -302,27 +316,31 @@ TEST_CASE("form anchor: our lock-on on our own form is seen and logged (case B),
     Lay(g);
     std::vector<std::string> said;
     Anchor a([&](const std::string& s) { said.push_back(s); });
-    constexpr std::uint64_t kManager = 0xd000;
-    g.Put<std::uint64_t>(kMain + addr::kLockManagerSlot, kManager);
     g.Put<std::uint32_t>(kForm + addr::kActorId, 0x42);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);  // a lock on someone else
-    const auto calls = Frame(g, a, kForm, {});
-    auto locked = [&] {
+    g.Put<std::uint32_t>(kLink + addr::kActorId, 0xbe);
+    auto own = [&](const char* what) {
         return std::count_if(said.begin(), said.end(),
-                             [](const std::string& s) { return s.find("lock-on is on our own form") != s.npos; });
+                             [&](const std::string& s) { return s.find(std::string("lock-on is on our own ") + what) != s.npos; });
     };
-    CHECK(locked() == 0);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x42);
+    a.SetLiveLock(0x77u);  // a lock on someone else
+    const auto calls = Frame(g, a, kForm, {});
+    CHECK(own("form") == 0);
+    CHECK(a.LockTarget() == 0x77u);
+    a.SetLiveLock(0x42u);
     const auto with_lock = Frame(g, a, kForm, {});
-    CHECK(locked() == 1);
+    CHECK(own("form") == 1);
+    CHECK_FALSE(a.LockTarget());
+    a.SetLiveLock(0x42u);
     Frame(g, a, kForm, {});
-    CHECK(locked() == 1);  // logged once, not every frame
-    // Read only: the same calls as without a lock, and the lock left as the game set it.
+    CHECK(own("form") == 1);  // logged once, not every frame
+    CHECK_FALSE(a.LockTarget());
+    a.SetLiveLock(0xbeu);  // our own hidden Link (game1 7735/9702: what the cursor link named every spell)
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());
+    // Read only: the same calls as without a lock, nothing set on any link.
     for (const auto& c : with_lock) {
         CHECK(c.function != kMain + 0x2bc440);
     }
-    CHECK(g.Get<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId) == 0x42u);
-    (void)calls;
 }
 
 // design-forms-control-452 P1: the forms caller drives the Anchor through FirstAnchor, as Caller::Next does: every
@@ -362,14 +380,16 @@ TEST_CASE("form anchor: the forms caller's order (the Anchor's calls first, then
     FirstAnchor first(a);
 
     auto calls = CallerFrame(g, a, first, kForm);
-    REQUIRE(calls.size() == 6);
+    REQUIRE(calls.size() == 8);
     CHECK(calls[0].function == kMain + addr::kNoHitSetter);
-    CHECK(calls[1].function == kMain + addr::kLayerMaskSetter);
-    CHECK(calls[2].function == kMain + CoopBossNative::addr::kMalloc);
-    CHECK(calls[3].function == kMain + addr::kFreeEnter);
-    CHECK(calls[3].x[0] == kBlock);  // (the malloc's answer went to the Anchor)
-    CHECK(calls[4].function == kMain + CoopPuppet::addr::kSetMatrix);
-    CHECK(calls[5].function == kOwnCall);  // the move last
+    CHECK(calls[1].function == kMain + addr::kNoHitSetter);  // (design-fix-492 F1: the two entity bodies)
+    CHECK(calls[2].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[3].function == kMain + addr::kLayerMaskSetter);
+    CHECK(calls[4].function == kMain + CoopBossNative::addr::kMalloc);
+    CHECK(calls[5].function == kMain + addr::kFreeEnter);
+    CHECK(calls[5].x[0] == kBlock);  // (the malloc's answer went to the Anchor)
+    CHECK(calls[6].function == kMain + CoopPuppet::addr::kSetMatrix);
+    CHECK(calls[7].function == kOwnCall);  // the move last
     // Exactly one placement a frame, and it is the Anchor's.
     CHECK(std::count_if(calls.begin(), calls.end(), [](const CoopPuppet::Call& c) {
               return c.function == kMain + CoopPuppet::addr::kSetMatrix;
@@ -381,10 +401,12 @@ TEST_CASE("form anchor: the forms caller's order (the Anchor's calls first, then
     g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~addr::kCharacterBit);
     g.Put<std::int32_t>(kMachine + addr::kStateNow, addr::kStateFree);
     calls = CallerFrame(g, a, first, 0);
-    REQUIRE(calls.size() == 3);
+    REQUIRE(calls.size() == 5);
     CHECK(calls[0].function == kMain + addr::kNoHitSetter);
-    CHECK(calls[1].function == kMain + addr::kLayerMaskSetter);
-    CHECK(calls[2].function == kMain + addr::kFreeLeave);
+    CHECK(calls[1].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[2].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[3].function == kMain + addr::kLayerMaskSetter);
+    CHECK(calls[4].function == kMain + addr::kFreeLeave);
     CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
               return s.rfind("anchor: off (1 of 1 masks given back, move state back to the ground next", 0) == 0;
           }) == 1);
@@ -406,25 +428,142 @@ TEST_CASE("form anchor: a failed read is named once a spell") {
     CHECK(named("move state") == 1);
 }
 
-TEST_CASE("form anchor: the lock-on target for the form's aim, never our own form") {
+// design-fix-493-2 phase 1: the live lock = Navi LockingOn 1 AND her manager's target id; the cursor link is never
+// read (it names our own Link by default: every form was aimed at itself).
+TEST_CASE("form anchor: LiveLock needs LockingOn 1 and a Navi target id, nothing else") {
+    CHECK_FALSE(LiveLock(std::nullopt, addr::kNoLock));  // LockingOn unread (no Navi, a load)
+    CHECK_FALSE(LiveLock(std::nullopt, 0x77));           // ... even with a target id
+    CHECK_FALSE(LiveLock(0, addr::kNoLock));
+    CHECK_FALSE(LiveLock(0, 0x77));  // Navi still names an old target, but no lock-on now (stale lock)
+    CHECK_FALSE(LiveLock(1, addr::kNoLock));
+    CHECK(LiveLock(1, 0x77) == 0x77u);
+    CHECK(LiveLock(5, 0x77) == 0x77u);  // (a bool property: any non-zero is on)
+}
+
+TEST_CASE("form anchor: the lock-on target for the form's aim is the live lock only, never a cursor link id") {
     Mem g;
     Lay(g);
     Anchor a([](const std::string&) {});
-    constexpr std::uint64_t kManager = 0xd000;
-    g.Put<std::uint64_t>(kMain + addr::kLockManagerSlot, kManager);
     g.Put<std::uint32_t>(kForm + addr::kActorId, 0x42);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, addr::kNoLock);
+    g.Put<std::uint32_t>(kLink + addr::kActorId, 0xbe);
+    // The old cursor link place, holding someone: never read any more.
+    constexpr std::uint64_t kCursorManager = 0xd000;
+    g.Put<std::uint64_t>(kMain + 0x4e24b28, kCursorManager);
+    g.Put<std::uint32_t>(kCursorManager + 0xb38 + 0x10, 0x99);
     Frame(g, a, kForm, {});
-    CHECK_FALSE(a.LockTarget());  // no lock
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);
+    CHECK_FALSE(a.LockTarget());  // no live lock given: no lock (moves go ahead)
+    a.SetLiveLock(LiveLock(0, 0x77));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // Navi target but LockingOn 0: no lock
+    a.SetLiveLock(LiveLock(1, 0x77));
     Frame(g, a, kForm, {});
     CHECK(a.LockTarget() == 0x77u);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x42);
     Frame(g, a, kForm, {});
-    CHECK_FALSE(a.LockTarget());  // our own form: ignored
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);
+    CHECK_FALSE(a.LockTarget());  // a live lock is one Begin's only: never kept as an old target
+    a.SetLiveLock(LiveLock(1, 0x42));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // our own form
+    a.SetLiveLock(LiveLock(1, 0xbe));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // our own hidden Link
+    a.SetLiveLock(LiveLock(1, 0x77));
     Frame(g, a, 0, {});
-    CHECK_FALSE(a.LockTarget());  // no form: not read
+    CHECK_FALSE(a.LockTarget());  // no form: none
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // (and the one given before a no-form frame is not carried over)
+}
+
+// design-fix-493-2 10.4 + 11.4: the row 493 phase 2 gate log (read only).
+namespace {
+constexpr std::uint64_t kRecv = 0x20000, kAll = 0x21000, kLocks = 0x22000;
+// Our Link's receiver ([[link+0x270]+0x158]): category 1 at [1, 2) of 3 targets, two lock nodes (one valid record).
+void LayRecv(Mem& g) {
+    g.Put<std::uint64_t>(0x2000 + 0x158, kRecv);
+    g.Put<std::uint16_t>(kRecv + 0x1bc, 0x1);
+    g.Put<float>(kRecv + 0x180, 0.0f);
+    g.Put<std::int32_t>(kRecv + 0x28, 3);
+    g.Put<std::uint64_t>(kRecv + 0x30, kAll);
+    const std::int32_t starts[11] = {0, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1};
+    for (int i = 0; i < 11; ++i) g.Put<std::int32_t>(kRecv + 0x38 + 4 * i, starts[i]);
+    g.Put<std::uint32_t>(kRecv + 0x78, 2);
+    g.Put<std::uint64_t>(kRecv + 0x80, kLocks);
+    g.Put<std::uint32_t>(kRecv + 0xc8, 3);
+    g.Put<std::uint32_t>(kRecv + 0xcc, 1);
+    g.Put<std::uint64_t>(kLocks, 0x23000);  // node 0 -> record 0x24000 (valid, state 2)
+    g.Put<std::uint64_t>(0x23000, 0x24000);
+    g.Put<std::uint16_t>(0x24000 + 0x20, 0x1);
+    g.Put<std::uint32_t>(0x24000 + 0x40, 2);
+    g.Put<std::uint64_t>(kLocks + 8, 0x23100);  // node 1 -> record 0x24100 (not valid)
+    g.Put<std::uint64_t>(0x23100, 0x24100);
+    g.Put<std::uint64_t>(kAll + 8, 0x25000);  // all-list entry 1 (category 1) -> record 0x26000 (valid, leaving)
+    g.Put<std::uint64_t>(0x25000, 0x26000);
+    g.Put<std::uint16_t>(0x26000 + 0x20, 0x1);
+    g.Put<std::uint32_t>(0x26000 + 0x40, 4);
+}
+int Count(const std::vector<std::string>& said, const std::string& what) {
+    return static_cast<int>(
+        std::count_if(said.begin(), said.end(), [&](const std::string& s) { return s.find(what) != s.npos; }));
+}
+}  // namespace
+
+TEST_CASE("form anchor: the gate log line reads the receiver's gates, lists and first record") {
+    Mem g;
+    Lay(g);
+    LayRecv(g);
+    g.Put<std::uint32_t>(kLink + 0x464, 0x40);
+    const std::string l = AttnLine(g, kLink, 3, 2, 4, true);
+    CAPTURE(l);
+    CHECK(l.rfind("anchor attn: f 3 req464 0x40 flags1bc 0x1 t180 0 all 3 cat1 1 starts 0 1 2 -1 -1 -1 -1 -1 -1 -1 -1 "
+                  "lock 2 valid 1 rec0 0x1 st 2 cmd 3 res 1 state 2 nohit 4 placed 1",
+                  0) == 0);
+    // No lock: rec0 is the first category-1 entry of the all list.
+    g.Put<std::uint32_t>(kRecv + 0x78, 0);
+    const std::string l2 = AttnLine(g, kLink, -1, std::nullopt, 0, false);
+    CAPTURE(l2);
+    CHECK(l2.find("lock 0 valid 0 rec0 0x1 st 4 ") != std::string::npos);
+    CHECK(l2.find("state - nohit 0 placed 0") != std::string::npos);
+    // Category 1 empty (its end = its start): no record.
+    g.Put<std::int32_t>(kRecv + 0x38 + 8, 1);
+    CHECK(AttnLine(g, kLink, 0, 0, 0, false).find("rec0 - st -") != std::string::npos);
+    // No receiver.
+    g.Put<std::uint64_t>(0x2000 + 0x158, 0);
+    CHECK(AttnLine(g, kLink, 0, 0, 0, false).find(" recv none state 0") != std::string::npos);
+}
+
+TEST_CASE("form anchor: the gate log runs f -1..5 then every 60th frame, first 3 spells, request list once on G1") {
+    Mem g;
+    Lay(g);
+    LayRecv(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto spell = [&](int frames) {
+        Frame(g, a, 0, {});
+        Frame(g, a, 0, {});
+        for (int i = 0; i < frames; ++i) Frame(g, a, kForm, {});
+    };
+    spell(130);
+    CHECK(Count(said, "anchor attn: f -1 ") == 1);
+    for (const int f : {0, 1, 2, 3, 4, 5, 60, 120}) {
+        CAPTURE(f);
+        CHECK(Count(said, "anchor attn: f " + std::to_string(f) + " ") == 1);
+    }
+    CHECK(Count(said, "anchor attn: f ") == 9);
+    CHECK(Count(said, "Link's requests") == 0);  // req464 0: no G1
+    // At most 10 every-60 lines a spell; a G1 request mask lists his requests once.
+    g.Put<std::uint32_t>(kLink + 0x464, 0x80);
+    g.Put<std::uint64_t>(kLink + 0x468, 0x27000);
+    g.Put<std::uint32_t>(0x27000 + 0x18, 0x1234);
+    g.Put<std::uint32_t>(0x27000 + 0x1c, 0x80);
+    said.clear();
+    spell(60 * 12 + 1);
+    CHECK(Count(said, "anchor attn: f ") == 1 + 6 + 10);
+    CHECK(Count(said, "Link's requests 00001234:00000080") == 1);
+    said.clear();
+    spell(10);
+    CHECK(Count(said, "anchor attn: f ") == 7);
+    said.clear();
+    spell(10);  // a fourth spell: nothing
+    CHECK(Count(said, "anchor attn") == 0);
 }
 
 TEST_CASE("form anchor: Link takes the form's rotation rows with its place (P3 facing), never non-finite ones") {
@@ -598,4 +737,200 @@ TEST_CASE("form anchor: form to form (keep_hidden) keeps Link hidden with no for
     a.Begin(g, kMain, kLink, 0, at, std::nullopt, false);
     CHECK_FALSE(a.Hidden());
     CHECK(shown());
+}
+
+// design-fix-492 F1 (rows 492/495/488): Link's entity bodies no-hit while hidden, through his no-hit map's bookkeeping
+// for a body that is a key (our bit; a game requester's no-hit never cleared by us), directly for one that is not.
+namespace {
+constexpr std::uint64_t kEntityValue = 0x7204;  // the map value of kEntity (slot 1) when it is a key
+
+void KeyEntity(Mem& g) {
+    g.Put<std::int32_t>(0x7000 + CoopBossNative::addr::kNoHitSlots, 2);
+    g.Put<std::uint64_t>(0x7108, kEntity);
+}
+
+std::vector<CoopPuppet::Call> NoHits(const std::vector<CoopPuppet::Call>& calls, std::uint64_t flag) {
+    std::vector<CoopPuppet::Call> out;
+    for (const auto& c : calls) {
+        if (c.function == kMain + addr::kNoHitSetter && c.x[0] != kSensor && c.x[1] == flag) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::size_t Said(const std::vector<std::string>& said, const char* start) {
+    return static_cast<std::size_t>(
+        std::count_if(said.begin(), said.end(), [&](const std::string& s) { return s.rfind(start, 0) == 0; }));
+}
+}  // namespace
+
+TEST_CASE("fix-492 F1: Begin sets the flag on every entity body once, leave clears it on every body still there") {
+    static_assert(addr::kBodyFlags == 0x70 && addr::kBodyNoHitBit == 0x800);
+    Mem g;
+    Lay(g);
+    KeyEntity(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    auto calls = Frame(g, a, kForm, {});
+    auto on = NoHits(calls, 1);
+    REQUIRE(on.size() == 2);
+    CHECK(on[0].x[0] == kEntity);         // the key: through the map
+    CHECK(on[1].x[0] == kEntityPending);  // no key: directly
+    CHECK(g.Get<std::uint32_t>(kEntityValue) == CoopEnemyForms::NoHit::kOurBit);
+    CHECK(a.EntityNoHitCount() == 2);
+    CHECK(Said(said, "anchor: Link's 2 entity bodies no-hit while hidden (1 by his no-hit map, 1 set directly") == 1);
+    // Each no-hit call comes before every layer-mask call of the frame.
+    std::size_t first_mask = calls.size(), last_no_hit = 0;
+    for (std::size_t i = 0; i < calls.size(); ++i) {
+        if (calls[i].function == kMain + addr::kLayerMaskSetter) {
+            first_mask = std::min(first_mask, i);
+        }
+        if (calls[i].function == kMain + addr::kNoHitSetter) {
+            last_no_hit = i;
+        }
+    }
+    CHECK(last_no_hit < first_mask);
+
+    // A second frame (a second Begin with no leave): nothing set twice. The read-back logs the flags the game landed.
+    g.Put<std::uint64_t>(kEntity + addr::kBodyFlags, addr::kBodyNoHitBit);
+    g.Put<std::uint64_t>(kEntityPending + addr::kBodyFlags, addr::kBodyNoHitBit | 0x40);
+    calls = Frame(g, a, kForm, {});
+    CHECK(NoHits(calls, 1).empty());
+    CHECK(Said(said, "anchor: Link's entity bodies' no-hit read back after 1 frame: 2 of 2 set") == 1);
+    Frame(g, a, kForm, {});
+    CHECK(Said(said, "anchor: Link's entity bodies' no-hit read back") == 1);  // (once)
+
+    // Leave: our bit off the key (the setter: ours was all), the direct body's flag off; both before the masks.
+    calls = Frame(g, a, 0, {});
+    const auto off = NoHits(calls, 0);
+    REQUIRE(off.size() == 2);
+    CHECK(off[0].x[0] == kEntity);
+    CHECK(off[1].x[0] == kEntityPending);
+    CHECK(calls[0].function == kMain + addr::kNoHitSetter);
+    CHECK(calls[1].function == kMain + addr::kNoHitSetter);
+    CHECK(g.Get<std::uint32_t>(kEntityValue) == 0u);
+    CHECK(Said(said, "anchor: Link's entity bodies hit again (2 of 2)") == 1);
+    CHECK(a.EntityNoHitCount() == 0);
+}
+
+TEST_CASE("fix-492 F1: leaving never clears a no-hit the game asked for") {
+    Mem g;
+    Lay(g);
+    KeyEntity(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    g.Put<std::uint32_t>(kEntityValue, 1);  // an event's OneshotChangeForceNoHitMode (bit 0) before our form
+    auto calls = Frame(g, a, kForm, {});
+    auto on = NoHits(calls, 1);
+    REQUIRE(on.size() == 1);  // only the direct body: the key was already no-hit (the value was not 0)
+    CHECK(on[0].x[0] == kEntityPending);
+    CHECK(g.Get<std::uint32_t>(kEntityValue) == (CoopEnemyForms::NoHit::kOurBit | 1u));
+    // Meanwhile the game makes the direct body a key with its own bit (slot 2).
+    g.Put<std::int32_t>(0x7000 + CoopBossNative::addr::kNoHitSlots, 3);
+    g.Put<std::uint64_t>(0x7110, kEntityPending);
+    g.Put<std::uint32_t>(kValue + 8, 1);
+    calls = Frame(g, a, 0, {});
+    CHECK(NoHits(calls, 0).empty());                      // both kept: the game's own asks
+    CHECK(g.Get<std::uint32_t>(kEntityValue) == 1u);      // our bit off, the game's left
+    CHECK(Said(said, "anchor: Link's entity bodies hit again (0 of 2, 2 kept no-hit by the game's own ask)") == 1);
+}
+
+TEST_CASE("fix-492 F1: the read-back names flags that did not land, after the wait") {
+    Mem g;
+    Lay(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    Frame(g, a, kForm, {});
+    // kEntityPending's change still queued ([body+0x60] with bit 19), kEntity never set.
+    g.Put<std::uint64_t>(kEntityPending + addr::kBodyPendingB, 0xe000);
+    g.Put<std::uint64_t>(0xe000 + addr::kBodyPendingFlags, addr::kBodyPendingNoHitBit);
+    Frame(g, a, kForm, {});
+    CHECK(Said(said, "anchor: Link's entity bodies' no-hit read back after 1 frame: 0 of 2 set (body+0x70 bit 11), "
+                     "1 still queued: checked again") == 1);
+    for (int i = 0; i < addr::kReadBackFrames + 2; ++i) {
+        Frame(g, a, kForm, {});
+    }
+    CHECK(Said(said, "anchor: Link's entity bodies' no-hit read back after 30 frames: 0 of 2 set") == 1);
+    CHECK(Said(said, "anchor: Link's entity bodies' no-hit read back") == 2);
+}
+
+TEST_CASE("fix-492 F1: Link gone: his entity bodies are forgotten, never a call on them") {
+    Mem g;
+    Lay(g);
+    Anchor a([](const std::string&) {});
+    Frame(g, a, kForm, {});
+    REQUIRE(a.EntityNoHitCount() == 2);
+    a.Begin(g, kMain, 0, kForm, {});
+    CHECK_FALSE(a.Next(g));
+    CHECK(a.EntityNoHitCount() == 0);
+}
+
+TEST_CASE("fix-492 F1b: off by default, and when on the form's Character body goes on entity layer Player once") {
+    static_assert(!addr::kFormPressesSwitches);  // (Coordinator #263: off in this build)
+    constexpr std::uint64_t kFormBody = 0xf800, kFormInfo = 0xf900;
+    auto lay_form = [&](Mem& g) {
+        g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0xf100);
+        g.Put<std::uint64_t>(0xf100 + addr::kComponentPhysics, 0xf200);
+        g.Put<std::uint64_t>(0xf200 + addr::kPhysicsBodies, 0xf300);
+        g.Put<std::int32_t>(0xf300 + addr::kEntityCount, 1);
+        g.Put<std::uint64_t>(0xf300 + addr::kEntityList, 0xf400);
+        g.Put<std::uint64_t>(0xf400, 0xf500);
+        g.Put<std::uint64_t>(0xf508, 0xf600);
+        g.Put<std::int32_t>(0xf610, 1);
+        g.Put<std::uint64_t>(0xf618, 0xf700);
+        g.Put<std::uint64_t>(0xf708, kFormBody);
+        g.Put<std::uint64_t>(kFormBody + addr::kBodyMask, kHitOnlyPlayer & ~addr::kPlayerBit);
+        g.Put<std::uint64_t>(kFormBody + addr::kBodyLayerInfo, kFormInfo);
+        g.Put<std::uint32_t>(kFormInfo + addr::kBodyLayerInfoLayer, 0x40 | addr::kLayerCharacter);
+    };
+    auto layer_calls = [](const std::vector<CoopPuppet::Call>& calls) {
+        return std::count_if(calls.begin(), calls.end(),
+                             [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; });
+    };
+    {
+        Mem g;
+        Lay(g);
+        lay_form(g);
+        Anchor a([](const std::string&) {});
+        CHECK(layer_calls(Frame(g, a, kForm, {})) == 0);
+    }
+    Mem g;
+    Lay(g);
+    lay_form(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    a.SetFormPressesSwitches(true);
+    auto calls = Frame(g, a, kForm, {});
+    REQUIRE(layer_calls(calls) == 1);
+    const auto c = *std::find_if(calls.begin(), calls.end(),
+                                 [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; });
+    CHECK(c.x[0] == kFormBody);
+    CHECK(c.x[1] == addr::kEntityLayerPlayer);
+    CHECK(layer_calls(Frame(g, a, kForm, {})) == 0);  // (asked once)
+    g.Put<std::uint32_t>(kFormInfo + addr::kBodyLayerInfoLayer, addr::kEntityLayerPlayer);
+    Frame(g, a, kForm, {});
+    CHECK(Said(said, "anchor: form body 0xf800 on entity layer Player (was 4)") == 1);
+    // Leaving gives nothing back to the form (it is deleted).
+    CHECK(layer_calls(Frame(g, a, 0, {})) == 0);
+}
+
+TEST_CASE("fix-492 step 4: stray asks counted by verb, one line every 600 frames when the count rose") {
+    CoopEnemyForms::StrayAsks s;
+    CHECK_FALSE(s.Line(600));
+    s.Count(112);
+    s.Count(112);
+    s.Count(40);
+    s.Count(-1);
+    s.Count(100000);
+    CHECK_FALSE(s.Line(599));
+    const auto line = s.Line(600);
+    REQUIRE(line);
+    CHECK(*line == "form stray asks: 5 (verb 112 x 2, verb other x 2, verb 40 x 1)");
+    CHECK_FALSE(s.Line(1200));  // (no rise)
+    s.Count(7);
+    CHECK(s.Line(1200));
+    s.Reset();
+    CHECK(s.Total() == 0);
+    CHECK_FALSE(s.Line(1800));
 }
