@@ -813,6 +813,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         scene_ = input_.scene;
         scene_since_ms_ = now_ms;
         not_live_since_ms_ = {};  // row 469: a new place: each player's 'not live' wait starts again
+        // Row 509: the load made our Link anew (its table may be a deleted seat Link's): no seat stays listed from the
+        // old place; each seat is listed again once its new Link is present (below).
+        CoopNativeGuard::ClearSeats();
         // A load deletes every actor itself: what was a stray is gone or freed
         // memory now, never to be called on.
         for (auto& slot : slots_) {
@@ -841,6 +844,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
+        CoopNativeGuard::ClearSeats();  // row 509: no game, no seat Link (a new game's tables may reuse the words)
         NoCopyFrame(0, now_ms);  // row 469: no game, no target: every streak and timer ends
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
@@ -1133,6 +1137,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 (starter == CoopNativeGuard::Starter::ours ? "equals our Link's"
                                                                            : "equals another copy's") +
                                 ": not listed (its events are not refused)");
+                        }
+                    } else if (slot.native && CoopNativeGuard::IsSeatNumber(slot.number)) {
+                        // Row 509 (patch 0078): a local co-op seat's Link (the game's own Player_<Age>) never
+                        // writes the game's PlayerStatus.CurrentPos (the boss room's "Cannot exit right now." check).
+                        // Not a copy (0053's list): its own switches and events are real. Never our Link's table;
+                        // not listed while that cannot be read. Cleared with the slot (Clear: gone, deleted, freed).
+                        std::uint64_t table = 0;
+                        std::uint64_t local_table = 0;
+                        if (local_link != 0 && ReadValue(guest, local_link + addr::kActorParts, local_table) &&
+                            local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
+                            CoopNativeGuard::SetSeat(slot.number, table, local_table);
+                        } else {
+                            CoopNativeGuard::Clear(slot.number);
                         }
                     } else {
                         CoopNativeGuard::Clear(slot.number);
