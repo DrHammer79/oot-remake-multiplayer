@@ -743,9 +743,35 @@ function Get-KitHookshotGame([string]$Kit) {
     if (Test-Path -LiteralPath $where) {
         $g = "$(Get-Content -LiteralPath $where -TotalCount 1)".Trim()
         if ($g -and -not [System.IO.Path]::IsPathRooted($g)) { return (Join-Path $Kit $g) }
-        if ($g -and -not (Test-KitOtherKitGame $Kit $g)) { return $g }
+        # (row 505: a -Out game on a drive that is not there now, e.g. an unplugged USB drive E:, is not followed: every
+        # Join-Path on it would stop the start. Get-KitHookshotNeed says 'moved' and names it: Get-KitHookshotGameOffDrive)
+        if ($g -and -not (Test-KitOtherKitGame $Kit $g) -and (Test-KitPathDrive $g)) { return $g }
     }
     return $own
+}
+
+# Row 505 (a player's build stopped: "Cannot find drive. A drive with the name 'E' does not exist."): a path the kit
+# remembered (kits.txt, game-folder.txt, game-files.txt, another kit's folder) can be on a drive that is gone now (an
+# unplugged USB drive, a removed card reader, a disconnected network drive). Join-Path asks PowerShell for the drive and
+# throws then; Test-Path -LiteralPath, Split-Path and [System.IO.Path] do not. Every remembered path goes through these.
+# Is $Path's drive one PowerShell has now? ($true for a relative or \\server\share path: Join-Path takes those.)
+function Test-KitPathDrive([string]$Path) {
+    if (-not $Path) { return $false }
+    if ($Path -notmatch '^([A-Za-z]):') { return $true }
+    return [bool](Get-PSDrive -Name $Matches[1] -PSProvider FileSystem -ErrorAction SilentlyContinue)
+}
+# $Base\$Child as Join-Path makes it, without asking for the drive (never throws).
+function Join-KitPath([string]$Base, [string]$Child) {
+    try { return [System.IO.Path]::Combine($Base, $Child) } catch { return ($Base.TrimEnd('\') + '\' + $Child.TrimStart('\')) }
+}
+# The full -Out game folder hookshot\game-folder.txt names when its drive is not there now (Get-KitHookshotGame then
+# uses the kit's own folder), else ''.
+function Get-KitHookshotGameOffDrive([string]$Kit) {
+    $where = Join-Path $Kit 'hookshot\game-folder.txt'
+    if (-not (Test-Path -LiteralPath $where)) { return '' }
+    $g = "$(Get-Content -LiteralPath $where -TotalCount 1)".Trim()
+    if ($g -and [System.IO.Path]::IsPathRooted($g) -and -not (Test-KitPathDrive $g) -and -not (Test-KitOtherKitGame $Kit $g)) { return $g }
+    return ''
 }
 
 # A folder removed or moved while something may still hold a file in it for a moment: antivirus scanning a fresh
@@ -895,15 +921,19 @@ function Find-KitHookshotGameToCopy([string]$Kit, [string]$Stamp, [string[]]$Oth
     foreach ($o in @($Others | Where-Object { $_ } | Sort-Object -Unique)) {
         try { $of = [System.IO.Path]::GetFullPath($o).TrimEnd('\') } catch { continue }
         if ($of -ieq $mine) { continue }
-        $g = Join-Path $of 'hookshot\game'
-        if (-not (Get-KitHookshotExe $g)) { continue }
-        $s = Join-Path $g 'coop-built-from.txt'
-        if ((Test-KitHookshotDlss $g) -ne $Dlss) { continue }
-        if ((Test-KitHookshotFsr4 $g) -ne $Fsr4) { continue }
-        if ((Test-Path -LiteralPath $s) -and [System.IO.File]::ReadAllText($s) -eq $Stamp) {
-            if (@(Get-KitGameBuildMismatch $g).Count) { continue }   # (kit-harden: never copy a game whose files are of two builds)
-            return $g
-        }
+        # (row 505: a kit on a drive that is gone, or one that cannot be read now, is skipped, never stops the build)
+        if (-not (Test-KitPathDrive $of)) { continue }
+        try {
+            $g = Join-KitPath $of 'hookshot\game'
+            if (-not (Get-KitHookshotExe $g)) { continue }
+            $s = Join-KitPath $g 'coop-built-from.txt'
+            if ((Test-KitHookshotDlss $g) -ne $Dlss) { continue }
+            if ((Test-KitHookshotFsr4 $g) -ne $Fsr4) { continue }
+            if ((Test-Path -LiteralPath $s) -and [System.IO.File]::ReadAllText($s) -eq $Stamp) {
+                if (@(Get-KitGameBuildMismatch $g).Count) { continue }   # (kit-harden: never copy a game whose files are of two builds)
+                return $g
+            }
+        } catch { continue }
     }
     return ''
 }
@@ -938,13 +968,13 @@ function Find-KitHookshotCachedGame([string]$Stamp, [string]$Root = '', [bool]$D
 # A game folder built with NVIDIA DLSS (#234): make_game.py's place_ngx_runtime puts DLSS's runtime in its ngx folder
 # when the build had NVIDIA's SDK, and removes it when a build had none.
 function Test-KitHookshotDlss([string]$Game) {
-    return [bool]($Game -and (Test-Path -LiteralPath (Join-Path $Game 'ngx\nvngx_dlss.dll')))
+    return [bool]($Game -and (Test-Path -LiteralPath (Join-KitPath $Game 'ngx\nvngx_dlss.dll')))
 }
 
 # A game folder built with AMD FSR 4 (#326): make_game.py --fsr leaves its mark .longshot_fsr in the game folder (FSR_MARK)
 # and a build without --fsr removes it. AMD's runtime (amd_fidelityfx_*_vk.dll, --fetch-fsr-runtime) goes beside it.
 function Test-KitHookshotFsr4([string]$Game) {
-    return [bool]($Game -and (Test-Path -LiteralPath (Join-Path $Game '.longshot_fsr') -PathType Leaf))
+    return [bool]($Game -and (Test-Path -LiteralPath (Join-KitPath $Game '.longshot_fsr') -PathType Leaf))
 }
 
 # A vendor's pinned commit in the pinned Longshot's tools: scripts\fetch.py's <Name>_COMMIT (DLSS_COMMIT, FSR_COMMIT; v3.2.0
@@ -1026,7 +1056,8 @@ function Sync-KitHookshotXess([string]$ExeDir, [bool]$Want, [string]$Python, [st
 
 # longshot.exe of a game folder (a builder's game folder has it in bin\), or $null.
 function Get-KitHookshotExe([string]$Game) {
-    foreach ($p in (Join-Path $Game 'bin\longshot.exe'), (Join-Path $Game 'longshot.exe')) {
+    if (-not $Game) { return $null }
+    foreach ($p in (Join-KitPath $Game 'bin\longshot.exe'), (Join-KitPath $Game 'longshot.exe')) {   # (Join-KitPath: row 505)
         if (Test-Path -LiteralPath $p) { return $p }
     }
     return $null
@@ -1572,6 +1603,7 @@ function Get-KitHookshotNeed([string]$Kit) {
         -not (Test-Path -LiteralPath (Join-Path $Kit 'hookshot\hookshot_coop.dll'))) { return 'quarantine' }
     if (-not $exe) {
         if ($game -ine (Join-Path $Kit 'hookshot\game')) { return 'moved' }
+        if (Get-KitHookshotGameOffDrive $Kit) { return 'moved' }   # (row 505: its -Out game's drive is not there now)
         return 'game'
     }
     $stampFile = Join-Path $game 'coop-built-from.txt'
@@ -3268,6 +3300,13 @@ function Get-KitHookshotNeedText([string]$Need, [string]$Game = '', [bool]$HsOnl
         return ('The game isn''t set up yet. The kit builds the co-op game on this PC from your own game file, once (about 20 to 40 minutes; the PC stays usable).' + "`n" +
             'It is Longshot with co-op built into its source, so a Longshot you built yourself is never used as it is, and moving one into this folder does nothing (the setup can copy your saves from it).' + "`n" +
             'Disk: about 60 GB free while it builds; about 37 GB stay (the game 35 GB, 24 GB of it your game''s unpacked files; 2 GB of build files that keep updates quick).')
+    }
+    # (row 505: an -Out game on a drive that is not there now is named, not the kit's own folder used in its place)
+    $offDrive = $(if ($Need -eq 'moved' -and $Kit) { Get-KitHookshotGameOffDrive $Kit } else { '' })
+    if ($offDrive) {
+        $Game = $offDrive
+        if ($HsOnly) { return "The co-op game this kit built is in $Game, and that drive is not there now (unplugged?). Answer n, plug it in, then start again. Otherwise it is built again in this kit (about 20 to 40 minutes)." }
+        return "The co-op Hookshot game this kit built is in $Game, and that drive is not there now (unplugged?). Answer n, plug it in, then start again. Otherwise it is built again in this kit (about 20 to 40 minutes)."
     }
     if ($HsOnly -and $Need -eq 'moved') { return "The co-op game this kit built is not in $Game any more (moved or deleted). Moved it? Answer n, move it back there, then start again. Otherwise it is built again (about 20 to 40 minutes)." }
     switch ($Need) {
