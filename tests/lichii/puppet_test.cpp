@@ -6861,9 +6861,10 @@ struct HealGame {
 };
 // One calc frame as Director::KeepOurHealTarget runs it: read, guard, write. True when written.
 bool HealFrame(HealGame& h, CoopPuppet::HealGuard& guard, std::uint64_t link = EquipGame::kLink,
-               const std::set<std::uint32_t>& gone = {}, const std::string& scene = "Field", bool local_event = false) {
+               const std::set<std::uint32_t>& gone = {}, const std::string& scene = "Field", bool local_event = false,
+               bool take_none = false) {
     const std::vector<std::uint64_t> copies{EquipGame::kCopy};
-    const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, link, copies, gone);
+    const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, link, copies, gone, take_none);
     if (!v) {
         guard.Forget();
         return false;
@@ -6929,4 +6930,81 @@ TEST_CASE("row 504: the target changed between read and write is not written") {
     h.Target(HealGame::kOtherId);   // the game took it in between
     CHECK_FALSE(CoopPuppet::WriteHealTarget(h.e.g, *v));
     CHECK(h.Cur() == HealGame::kOtherId);
+}
+
+// Row 504 round 2 (review-504 s6 row504-far: "when we aren't close to each other it won't heal either of us"): a far /
+// other-scene player's copy is deleted; M+0x468 is then ~0 or that copy's stale id, also after our Link changed scene.
+TEST_CASE("row 504 far (a): ~0 is taken back once a copy was made in this co-op session, solo never") {
+    CoopPuppet::HealSession session;
+    session.Frame(true, true, {HealGame::kCopyId});   // a copy was here
+    session.Frame(true, false, {});                   // the far player's copy deleted, still connected
+    REQUIRE(session.copy_seen);
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    h.Target(0xffffffffu);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, session.copy_seen));
+    CHECK(h.e.g.writes.empty());
+    CHECK(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, session.copy_seen));
+    CHECK(h.Cur() == HealGame::kOurs);
+    // ~0 again during a loading zone / unknown scene: nothing (same HealGuard)
+    h.Target(0xffffffffu);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", true, session.copy_seen));
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "", false, session.copy_seen));
+    CHECK(h.e.g.writes.empty());
+
+    // Solo / co-op idle: no copy ever, so ~0 stays (the game's own "none").
+    CoopPuppet::HealSession solo;
+    solo.Frame(false, false, {});
+    CHECK_FALSE(solo.copy_seen);
+    HealGame s;
+    CoopPuppet::HealGuard sguard;
+    s.Target(0xffffffffu);
+    s.e.g.writes.clear();
+    for (int i = 0; i < 8; ++i) CHECK_FALSE(HealFrame(s, sguard, EquipGame::kLink, solo.gone_ids, "Field", false, solo.copy_seen));
+    CHECK(s.e.g.writes.empty());
+    CHECK(s.Cur() == 0xffffffffu);
+    // Connected but no copy yet (nobody here so far): ~0 stays too.
+    CoopPuppet::HealSession lonely;
+    lonely.Frame(true, false, {});
+    CHECK_FALSE(lonely.copy_seen);
+}
+
+TEST_CASE("row 504 far (b): a copy's id deleted before our current Link is still taken back, the session's end forgets it") {
+    CoopPuppet::HealSession session;
+    session.Frame(true, true, {HealGame::kGoneId});   // their copy, in the scene we left
+    for (int i = 0; i < 30; ++i) session.Frame(true, false, {});   // we changed scene: a new Link, no copy here
+    REQUIRE(session.gone_ids.count(HealGame::kGoneId) == 1);
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    h.Target(HealGame::kGoneId);
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, session.copy_seen));
+    CHECK(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, session.copy_seen));
+    CHECK(h.Cur() == HealGame::kOurs);
+    // An unknown live id is never ours (a cutscene owner), session or not.
+    h.Target(HealGame::kOtherId);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 8; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, session.copy_seen));
+    CHECK(h.e.g.writes.empty());
+    // The session ends (disconnected, no local seats, no copy): nothing kept, ~0 and the old id are left again.
+    session.Frame(false, false, {});
+    CHECK(session.gone_ids.empty());
+    CHECK_FALSE(session.copy_seen);
+    // Disconnected but a copy still stands (being torn down): kept.
+    CoopPuppet::HealSession tearing;
+    tearing.Frame(true, true, {HealGame::kCopyId});
+    tearing.Frame(false, true, {HealGame::kCopyId});
+    CHECK(tearing.copy_seen);
+    CHECK(tearing.gone_ids.count(HealGame::kCopyId) == 1);
+}
+
+TEST_CASE("row 504 far: the session's gone ids are bounded at 64, the oldest first, ~0 is never kept") {
+    CoopPuppet::HealSession session;
+    for (std::uint32_t id = 1; id <= 70; ++id) session.Frame(true, true, {id, id, 0xffffffffu});
+    CHECK(session.gone_ids.size() == CoopPuppet::HealSession::kMax);
+    CHECK(session.order.size() == CoopPuppet::HealSession::kMax);
+    for (std::uint32_t id = 1; id <= 6; ++id) CHECK(session.gone_ids.count(id) == 0);
+    for (std::uint32_t id = 7; id <= 70; ++id) CHECK(session.gone_ids.count(id) == 1);
+    CHECK(session.gone_ids.count(0xffffffffu) == 0);
 }
