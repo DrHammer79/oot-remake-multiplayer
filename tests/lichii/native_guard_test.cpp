@@ -5,6 +5,7 @@
 
 #include "coop_native_guard.h"
 #include "hos_coop_native_guard.h"
+#include "hos_coop_seat_links.h"
 
 #include <cstring>
 #include <map>
@@ -244,4 +245,45 @@ TEST_CASE("native guard: a dropped veto vote is logged at a player's first, then
     lines = CoopNativeGuard::TakeRefusedLines();
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("1 time)") != std::string::npos);
+}
+
+TEST_CASE("native guard: row 509 seat Links (patch 0078): listed apart from the copies, never our Link, cleared with the slot") {
+    static_assert(CoopNativeGuard::kSeatSlots == HOS_COOP_SEAT_SLOTS);
+    static_assert(CoopNativeGuard::kSeatFirst == 17);  // = CoopLocalGame::LocalNumber(1) (coop_hookshot.cpp asserts it)
+    constexpr std::uint64_t kOurTable = 0x10503fbbd8;
+    constexpr std::uint64_t kSeatTable = 0x10577aa000;
+    CoopNativeGuard::ClearAll();
+    CoopNativeGuard::ClearSeats();
+    CHECK(CoopNativeGuard::IsSeatNumber(17));
+    CHECK(CoopNativeGuard::IsSeatNumber(20));
+    CHECK_FALSE(CoopNativeGuard::IsSeatNumber(16));
+    CHECK_FALSE(CoopNativeGuard::IsSeatNumber(21));
+    // A seat's Link: a seat, not a copy (its switches and events stay real).
+    REQUIRE(CoopNativeGuard::SetSeat(18, kSeatTable, kOurTable));
+    CHECK(CoopNativeGuard::IsSeat(kSeatTable));
+    CHECK_FALSE(CoopNativeGuard::IsCopy(kSeatTable));
+    CHECK(CoopNativeGuard::SeatWords()[1] == kSeatTable);
+    CHECK(CoopNativeGuard::SeatTable(1) == kSeatTable);
+    CHECK(CoopNativeGuard::SeatTable(9) == 0);
+    for (std::size_t i = 0; i < CoopNativeGuard::kSlots; ++i) CHECK(CoopNativeGuard::Words()[i] == 0);
+    // Our Link, an unknown table, 0: never.
+    CHECK_FALSE(CoopNativeGuard::IsSeat(kOurTable));
+    CHECK_FALSE(CoopNativeGuard::IsSeat(0x10599990000));
+    CHECK_FALSE(CoopNativeGuard::IsSeat(0));
+    CHECK_FALSE(CoopNativeGuard::SetSeat(19, kOurTable, kOurTable));
+    CHECK_FALSE(CoopNativeGuard::SetSeat(19, 0, kOurTable));
+    CHECK_FALSE(CoopNativeGuard::SetSeat(5, kSeatTable, kOurTable));  // a player's number is no seat's
+    CHECK_FALSE(CoopNativeGuard::IsCopy(kSeatTable));
+    // Our Link's table now equal to the seat's (reused): listing it again lists nothing.
+    CHECK_FALSE(CoopNativeGuard::SetSeat(18, kSeatTable, kSeatTable));
+    CHECK_FALSE(CoopNativeGuard::IsSeat(kSeatTable));
+    // ClearAll (the native switch off) keeps the seats; Clear(number) and ClearSeats end them.
+    REQUIRE(CoopNativeGuard::SetSeat(18, kSeatTable, kOurTable));
+    CoopNativeGuard::ClearAll();
+    CHECK(CoopNativeGuard::IsSeat(kSeatTable));
+    CoopNativeGuard::Clear(18);
+    CHECK_FALSE(CoopNativeGuard::IsSeat(kSeatTable));
+    REQUIRE(CoopNativeGuard::SetSeat(17, kSeatTable, kOurTable));
+    CoopNativeGuard::ClearSeats();
+    CHECK_FALSE(CoopNativeGuard::IsSeat(kSeatTable));
 }

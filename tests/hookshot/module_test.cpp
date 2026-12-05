@@ -2701,6 +2701,16 @@ TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the li
     CHECK(ui.find("if (unshown > lines.size()) dropped_") == std::string::npos);   // (H's replay adds no count)
 }
 
+TEST_CASE("hookshot: patch 0078 (row 509): the seat Links' header is the module's, the export is there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0078-coop-player-pos.patch");
+    CHECK(NewFile(patch, "host/hos_coop_seat_links.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_seat_links.h"));
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_links(void) {") != std::string::npos);
+    CHECK(module.find("if (std::string_view(name) == \"OutOfNoEscapeArea\") SayNoEscapeAsk(x[0] != 0);") !=
+          std::string::npos);
+}
+
 TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Player-component contact loads with the module's copy list") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0053-coop-native-guard.patch");
     CHECK(NewFile(patch, "host/hos_coop_native_guard.h") ==
