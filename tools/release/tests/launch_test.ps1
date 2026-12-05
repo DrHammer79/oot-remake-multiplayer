@@ -2527,6 +2527,12 @@ try {
     Write-File "$lsHome\downloads\$('ab' * 32).zip" 'ZIP'
     Check ((Get-KitLongshotImageDir $ls) -eq "$ls\bin") 'longshot: a builder''s game folder: its image is in bin\'
     Check ((Get-KitLongshotImageDir $wk) -eq '') 'longshot: no image.bin: no Longshot game'
+    $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($noDrive) {
+        $threw = ''; $r = 'x'; $i = 'x'
+        try { $r = Get-KitLongshotImageDir "$($noDrive):\Longshot"; $i = Get-KitLongshotGameInfo "$($noDrive):\Longshot" } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $r -eq '' -and $null -eq $i) "row 505: a remembered Longshot folder (longshot-folder.txt) on a gone drive: no game, no throw [$threw]"
+    }
     $info = Get-KitLongshotGameInfo $ls
     Check ($info.version -eq 'v3.0.0-rc.3' -and $info.home -eq $lsHome) "longshot: version and builder home from longshot_version.txt [$($info.version) $($info.home)]"
     $homes = @(Get-KitLongshotHomes $info.home "$wk\no-appdata")
