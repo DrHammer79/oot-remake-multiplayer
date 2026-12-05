@@ -2979,6 +2979,19 @@ class OtherActorsTest(unittest.TestCase):
         self.assertEqual(len(pack_in), 1)
         self.assertIn(pack_in[0], read(self.path("randomizer-1", mt.KEEP_DIR, mt.STAMP)).split(b"\n"))
 
+    def test_a_broken_pack_is_left_out_and_the_start_goes_on(self):
+        # (review-504 s9: a SARC cut short inside a valid zstd frame raised struct.error out of the start)
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM")
+        d = self.path("zz_OOTRR-CUSTOM", "romfs", "Pack", "Actor")
+        whole = sarc.write({self.RANDO_AP: self.ap(11)})
+        with open(os.path.join(d, "Obj_Broken.pack.zs"), "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(whole[:30]))
+        self.assertEqual(self.run_merge(), 0)
+        self.assertTrue(any("Obj_Broken.pack.zs could not be read" in l for l in self.lines), self.lines)
+        self.assertEqual(self.table("zz_OOTRR-CUSTOM").get(self.RANDO_AP), self.need())   # (the good pack still checked)
+
     def test_without_other_actor_packs_nothing_new_is_written(self):
         # Our pack and our seed only (every 0.13.3 player without such a seed): stamps byte-identical to a merge
         # without the guard, no cache file, no new line.
