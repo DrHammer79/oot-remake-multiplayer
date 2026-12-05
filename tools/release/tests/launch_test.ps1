@@ -1754,6 +1754,29 @@ exit 0
         Check (-not (Find-KitHookshotGameToCopy $cp "$want-x" @($hk))) 'kit-copy: another kit''s game of another stamp -> not copied'
         Check (-not (Find-KitHookshotGameToCopy $hk (Get-KitHookshotStamp $hk) @($hk))) 'kit-copy: a kit never copies from itself'
         Check (-not (Find-KitHookshotGameToCopy $cp $want @($cp, (Join-Path $hk 'nothing')))) 'kit-copy: no other built kit -> not copied'
+        # Row 505: a remembered kit on a drive that is gone now (kits.txt "E:\..."; Join-Path threw "Cannot find drive" and
+        # stopped the build) is skipped, and the other kits are still looked at.
+        $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+        if ($noDrive) {
+            $gone = "$($noDrive):\Squadala-old"
+            $r = $null; $threw = ''
+            try { $r = Find-KitHookshotGameToCopy $cp $want @($gone, $hk) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and $r -eq (Join-Path ([System.IO.Path]::GetFullPath($hk)) 'hookshot\game')) "row 505: a kit on a gone drive ($gone) is skipped, the next kit still copied [$threw]"
+            $threw = ''
+            try { $r = Find-KitHookshotGameToCopy $cp $want @($gone) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and -not $r) "row 505: only a kit on a gone drive -> not copied, no throw [$threw]"
+            Check (-not (Get-KitHookshotExe "$gone\hookshot\game") -and -not (Test-KitHookshotDlss "$gone\hookshot\game") -and -not (Test-KitHookshotFsr4 "$gone\hookshot\game")) 'row 505: a game folder on a gone drive has no exe, DLSS or FSR 4 (no throw)'
+            # an -Out game on a gone drive: the kit's own folder is used, the start says 'moved' and names the drive's folder
+            $keepNamed = Read-File (Join-Path $cp 'hookshot\game-folder.txt')
+            Write-File (Join-Path $cp 'hookshot\game-folder.txt') "$gone\my game`n"
+            $threw = ''
+            try { $gg = Get-KitHookshotGame $cp; $nn = Get-KitHookshotNeed $cp; $tt = Get-KitHookshotNeedText $nn $gg $true $cp } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and $gg -eq $cg -and $nn -eq 'moved' -and $tt -like "*$gone\my game*not there now*") "row 505: an -Out game on a gone drive -> own folder, 'moved', its folder named [$threw|$gg|$nn]"
+            $threw = ''
+            try { $ex = @(Get-KitLogGameExes $cp @()) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw) "row 505: collect-logs' game list with an -Out game on a gone drive: no throw [$threw]"
+            Write-File (Join-Path $cp 'hookshot\game-folder.txt') $keepNamed
+        }
         # NVIDIA DLSS (#234): another kit's game is copied only with DLSS as this kit chose (NVIDIA's files only after its own yes)
         Check (-not (Find-KitHookshotGameToCopy $cp $want @($hk) -Dlss $true)) 'dlss: a kit with DLSS on does not copy a game without it'
         $hkNgx = Join-Path $hk 'hookshot\game\ngx'
@@ -2050,6 +2073,19 @@ try {
     Check ((Get-KitName $old) -eq 'oot-coop-v1') 'kits: the name from VERSION.txt'
     Check ((Copy-KitGameFilesFrom $new $others) -eq $nup -and (Get-Content "$new\hookshot\game-files.txt") -eq $nup) 'kits: the new kit takes the old one''s game file (no question)'
     Check ((Copy-KitGameFilesFrom $new $others) -eq '') 'kits: a kit with its own game file keeps it'
+    # Row 505: a kits.txt line on a drive that is gone now (an unplugged USB drive) is dropped from the list, never a throw.
+    $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($noDrive) {
+        $gone = "$($noDrive):\Squadala-old"
+        [System.IO.File]::WriteAllLines($list, [string[]]@($gone, $old, $new))
+        $threw = ''; $others = @()
+        try { $others = @(Register-KitFolder $list $new) } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $others.Count -eq 1 -and $others[0] -eq $old) "row 505: kits.txt line on a gone drive -> skipped, the other kit still seen [$threw]"
+        Check (-not (@(Get-Content -LiteralPath $list) -contains $gone)) 'row 505: the gone drive''s line is dropped from kits.txt'
+        $threw = ''
+        try { $n = Get-KitName $gone; $c = Copy-KitGameFilesFrom (Join-Path $sk 'third kit') @($gone) } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $n -eq '' -and $c -eq '') "row 505: a kit on a gone drive has no name and no game file to take (no throw) [$threw]"
+    }
 
     # Whole starts of a Hookshot-only kit, with a stub play.ps1.
     function New-StartKit([string]$Dir) {
@@ -2491,6 +2527,12 @@ try {
     Write-File "$lsHome\downloads\$('ab' * 32).zip" 'ZIP'
     Check ((Get-KitLongshotImageDir $ls) -eq "$ls\bin") 'longshot: a builder''s game folder: its image is in bin\'
     Check ((Get-KitLongshotImageDir $wk) -eq '') 'longshot: no image.bin: no Longshot game'
+    $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($noDrive) {
+        $threw = ''; $r = 'x'; $i = 'x'
+        try { $r = Get-KitLongshotImageDir "$($noDrive):\Longshot"; $i = Get-KitLongshotGameInfo "$($noDrive):\Longshot" } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $r -eq '' -and $null -eq $i) "row 505: a remembered Longshot folder (longshot-folder.txt) on a gone drive: no game, no throw [$threw]"
+    }
     $info = Get-KitLongshotGameInfo $ls
     Check ($info.version -eq 'v3.0.0-rc.3' -and $info.home -eq $lsHome) "longshot: version and builder home from longshot_version.txt [$($info.version) $($info.home)]"
     $homes = @(Get-KitLongshotHomes $info.home "$wk\no-appdata")
