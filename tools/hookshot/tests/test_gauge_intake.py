@@ -123,9 +123,13 @@ HARNESS = r"""
 #include <stdint.h>
 #include <stdio.h>
 typedef struct { uint64_t x[32]; } Ctx;
-static uint8_t mem[0x1000];
-static uint32_t rd32(uint64_t a) { return *(uint32_t *)(mem + (uint32_t)a); }
-static void wr32(uint64_t a, uint32_t v) { *(uint32_t *)(mem + (uint32_t)a) = v; }
+static uint8_t mem[0x1000], marked[0x1000];
+/* only what the lifted C's a64.h gives a hook (nx2/rtgen.py: A64_PTR, A64_MARK); a64.h has no rd32/wr32 (patch 0074's
+   first text called them: the game's link failed, 2 undefined symbols) */
+#define A64_PTR(a) (mem + (uint32_t)(a))
+#define A64_MARK(a, n) (marked[(uint32_t)(a)] = (uint8_t)(n))
+static uint32_t get32(uint64_t a) { return *(uint32_t *)(mem + (uint32_t)a); }
+static void put32(uint64_t a, uint32_t v) { *(uint32_t *)(mem + (uint32_t)a) = v; }
 static int form = 0, calls = 0, last = 0;
 void hos_coop_world_event(uint32_t event, uint64_t a, uint64_t b) {
     calls++;
@@ -145,10 +149,11 @@ int main(void) {
     update(&c);
     if (c.x[8] != 9 || c.x[9] != 9 || c.x[10] != 0x1234 || last != 17) { printf("form not in regs\n"); return 1; }
     c.x[29] = 0x100; c.x[0] = 1;
-    wr32(0x100 + 28, 12); wr32(0x100 + 24, 16); wr32(0x100 + 20, 77); wr32(0x100 + 32, 88);
+    put32(0x100 + 28, 12); put32(0x100 + 24, 16); put32(0x100 + 20, 77); put32(0x100 + 32, 88);
     refresh(&c);
-    if (rd32(0x100 + 28) != 9 || rd32(0x100 + 24) != 9 || last != 18) { printf("form not on stack\n"); return 1; }
-    if (rd32(0x100 + 20) != 77 || rd32(0x100 + 32) != 88 || c.x[0] != 1) { printf("neighbours changed\n"); return 1; }
+    if (get32(0x100 + 28) != 9 || get32(0x100 + 24) != 9 || last != 18) { printf("form not on stack\n"); return 1; }
+    if (marked[0x100 + 28] != 4 || marked[0x100 + 24] != 4) { printf("stores not marked\n"); return 1; }
+    if (get32(0x100 + 20) != 77 || get32(0x100 + 32) != 88 || c.x[0] != 1) { printf("neighbours changed\n"); return 1; }
     printf("ok %%d\n", calls);
     return 0;
 }
