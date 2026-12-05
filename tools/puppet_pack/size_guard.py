@@ -22,6 +22,14 @@ And for every member of a game actor pack the mod replaces (a Pack/Actor pack th
 the game's own member of that path (`grown`): entry >= the game's entry + twice what it grew by (its bytes and a
 parsed copy of the longer names), as build.grown_room gives it. That was rc12 (crash-20261202T1410*): Player_Child's
 ActorParam grew by a LiftableRef on the game's 8,376 entry, ran out of heap at the save load and crashed both games.
+
+`other_shorts` holds OTHER mods' actor packs (a randomizer seed, e.g. one made on ootrando.com) to the same rules at
+every start (merge_tables.merge_mods), against the entry the game will read (the largest of the game's and every enabled
+mod's table, as Longshot 3.2 merges them: host/mods.c, restbl_merge): row 506 (chubblex, 0.13.2), a seed's
+Obj_Rando_BrokenRock_A_01 (the game's rock with 11 Components for 9, sized near the game's 6,728) ran out of parse heap
+entering Goron City, the rc12 crash frame for frame. A new file with a `$parent` (an ActorParam copied from a game
+actor) also gets the `copied` rule: at least the largest entry the game gives a file of its kind with that `$parent`,
+plus twice what it is longer than that file and the margin.
 """
 import argparse
 import glob
@@ -34,7 +42,7 @@ if __package__ in (None, ""):  # run as a script: python tools/puppet_pack/size_
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"
 
-from . import rstb, sarc, zs  # noqa: E402
+from . import byml, rstb, sarc, zs  # noqa: E402
 
 TABLE_GLOB = ("System", "Resource", "ResourceSizeTable.Product.*.rsizetable.zs")
 
@@ -127,6 +135,89 @@ def grown_entries(game_packs, game_table, packs, table):
             if entry < need:
                 out.append(Short(actor, path, entry, need, f"grown by {len(data) - len(old)} bytes over the game's "
                                  f"{len(old)} on its entry {game_entry}"))
+    return out
+
+
+MARGIN = 0x1000   # (build.PACK_SIZE_MARGIN: build imports this module)
+
+
+def parent_of(path, data):
+    """The pack member a byml file's `$parent` names (build.ref_to_member), else None."""
+    if not path.endswith((".bgyml", ".byml")):
+        return None
+    try:
+        doc = byml.loads(data)
+    except Exception:   # (not a byml we can read: no parent rule for it)
+        return None
+    ref = doc.get("$parent") if isinstance(doc, dict) else None
+    if not isinstance(ref, str) or not ref:
+        return None
+    p = ref[1:] if ref.startswith("?") else ref
+    if p.startswith("Work/"):
+        p = p[5:]
+        if p.endswith(".gyml"):
+            p = p[:-5] + ".bgyml"
+    return p
+
+
+def other_shorts(game_packs, game_table, mod_packs, entry_of):
+    """[Short] for the members of other mods' actor packs whose entry the game will read is short (row 506).
+
+    `mod_packs`: [(mod name, {actor: {member path: bytes}})]; `entry_of(path)`: the entry the game will read for a
+    path (0/None: none, the game sizes it itself: left out); `game_packs`: an iterable of (actor, {path: bytes}), the
+    game's own actor packs (read once, and only when some member has an entry); `game_table`: the game's size table.
+    - a member whose path the game has (a game pack replaced, or a game file copied in): when it is longer than the
+      game's file, entry >= the game's entry + twice what it grew by + MARGIN (`grown`, build.grown_room);
+    - a member the game has not: `kind floor` and `game file` (GameSizes.need), and `copied` (its `$parent` above);
+    Short.actor is `<mod>: <actor>`."""
+    cands = []
+    for mod, packs in mod_packs:
+        for actor in sorted(packs):
+            for path, data in sorted(packs[actor].items()):
+                entry = entry_of(path)
+                if entry:
+                    cands.append((mod, actor, path, data, entry))
+    if not cands:
+        return []
+    paths = {c[2] for c in cands}
+    kinds = {kind(c[2]) for c in cands}
+    parents = {}
+    for _, _, path, data, _ in cands:
+        if path not in parents:
+            parents[path] = parent_of(path, data)
+    parent_kinds = {kind(p) for p, par in parents.items() if par}
+    lengths, game, best = {}, GameSizes(), {}
+    for _, members in game_packs:
+        for path, data in members.items():
+            if path in paths:
+                lengths[path] = min(lengths.get(path, len(data)), len(data))
+            k = kind(path)
+            if k in kinds:
+                game.add(path, data, game_table.get(path))
+            if k in parent_kinds:
+                entry = game_table.get(path)
+                par = parent_of(path, data) if entry else None
+                if par and ((k, par) not in best or entry > best[(k, par)][0]):
+                    best[(k, par)] = (entry, len(data), path)
+    out = []
+    for mod, actor, path, data, entry in cands:
+        if path in lengths:
+            game_entry = game_table.get(path)
+            if not game_entry or len(data) <= lengths[path]:
+                continue
+            grown = len(data) - lengths[path]
+            need = game_entry + 2 * grown + MARGIN
+            rule = f"grown by {grown} bytes over the game's {lengths[path]} on its entry {game_entry}"
+        else:
+            need, rule = game.need(path, data)
+            par = parents.get(path)
+            copied = best.get((kind(path), par)) if par else None
+            if copied:
+                n = copied[0] + 2 * max(0, len(data) - copied[1]) + MARGIN
+                if n > need:
+                    need, rule = n, f"copied: the game's largest entry with $parent {par} ({copied[2]}, {copied[0]})"
+        if entry < need:
+            out.append(Short(f"{mod}: {actor}", path, entry, need, rule))
     return out
 
 
