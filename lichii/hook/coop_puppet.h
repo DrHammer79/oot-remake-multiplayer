@@ -186,6 +186,12 @@ inline constexpr std::uint64_t kMgrPlayerEquip = 0x470;
 inline constexpr std::uint64_t kMgrPlayerEquipAux = 0x478;
 inline constexpr std::uint64_t kPartsEquipAux = 0x130;   // [parts + 0x130]: what the setup pairs into M+0x478
 inline constexpr std::uint64_t kEquipUserActor = 0x18;   // [eu + 0x18]: the EquipmentUser's actor (as wrap 39 reads)
+// Row 504 (reports/design-fix-504.md): u32 M+0x468, the id of the actor the game's heal and magic methods send to
+// (main+0x33a84f0 reads [x0+1128], ~0 = none: c_296.cpp:19102; 0x33a8630, 0x33a8760 the same). M is the same
+// [[main+0x4c7e0d0]] as row 499: the item-give caller loads it at main+0x110d470..0x110d4b8 (c_098.cpp:45533-45550)
+// and the give (main+0x110d570) passes it on as x0. The id is an actor's u32 at actor + 0x18 (coop_native_guard.h).
+inline constexpr std::uint64_t kMgrHealTarget = 0x468;
+inline constexpr std::uint64_t kActorLinkId = 0x18;
 // In hand or put away: 0xe34c40(eu, slot, state) is the game's own change of
 // an equipment slot's state (the shield node 0x2797850 calls it with slot 4,
 // state 1). State 1 is in hand (0x6b6820), 2 put away on the back
@@ -549,6 +555,86 @@ inline bool WriteEquipSlot(Guest& guest, const EquipSlotView& v, EquipRegistrati
     if (!guest.Write(v.mgr + addr::kMgrPlayerEquip, &v.eu, sizeof v.eu)) return false;
     if (v.aux != 0 && v.cur_aux != v.aux) guest.Write(v.mgr + addr::kMgrPlayerEquipAux, &v.aux, sizeof v.aux);
     return true;
+}
+
+// Row 504 (reports/design-fix-504.md + review-504 conditions 1-4): heals (recovery hearts, fairies, potions) and
+// magic go to the actor whose id is in M+0x468. A copy of another player (a real Player of the game, made after our
+// Link) or a local co-op player's Link may take that id: our Link then got no heal. The id is written back to our
+// Link's ONLY while it names one of those (never on ~0 or any other id: solo, cutscenes and games with no copies are
+// untouched); M+0x470 (row 499's EquipmentUser) is never written here.
+enum class HealTargetKind { none, ours, copy, other };
+struct HealTargetView {
+    std::uint64_t mgr = 0;          // M = [[main+0x4c7e0d0]]
+    std::uint32_t cur = 0;          // [M+0x468]
+    std::uint32_t ours = 0;         // [link+0x18], our Link's id
+    std::uint64_t equip = 0;        // [M+0x470], logged only (review-504 condition 2)
+    HealTargetKind kind = HealTargetKind::none;
+    std::uint64_t copy_actor = 0;   // the copy whose id `cur` is (kind copy; 0: a copy seen before, gone now)
+};
+// Reads M+0x468 and our Link's id and says whose it is; nothing when the manager or our Link's id is not readable.
+// `copies`: the actors whose id may be taken back (never our Link); `gone_ids`: ids of copies seen during this Link's
+// life that may be gone now (a deleted copy's id left in M+0x468 sends every heal to no actor).
+inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t main_base, std::uint64_t link,
+                                                    const std::vector<std::uint64_t>& copies,
+                                                    const std::set<std::uint32_t>& gone_ids = {}) {
+    HealTargetView v;
+    std::uint64_t cell = 0;
+    if (main_base == 0 || link == 0 || !guest.Read(link + addr::kActorLinkId, &v.ours, sizeof v.ours) ||
+        v.ours == 0xffffffffu || !guest.Read(main_base + addr::kGameDataMgr, &cell, sizeof cell) || cell == 0 ||
+        !guest.Read(cell, &v.mgr, sizeof v.mgr) || v.mgr == 0 ||
+        !guest.Read(v.mgr + addr::kMgrHealTarget, &v.cur, sizeof v.cur)) {
+        return std::nullopt;
+    }
+    if (!guest.Read(v.mgr + addr::kMgrPlayerEquip, &v.equip, sizeof v.equip)) v.equip = 0;
+    if (v.cur == 0xffffffffu) {
+        v.kind = HealTargetKind::none;
+    } else if (v.cur == v.ours) {
+        v.kind = HealTargetKind::ours;
+    } else {
+        v.kind = HealTargetKind::other;
+        for (const std::uint64_t actor : copies) {
+            std::uint32_t id = 0;
+            if (actor != 0 && actor != link && guest.Read(actor + addr::kActorLinkId, &id, sizeof id) && id == v.cur) {
+                v.kind = HealTargetKind::copy;
+                v.copy_actor = actor;
+                break;
+            }
+        }
+        if (v.kind == HealTargetKind::other && gone_ids.count(v.cur) != 0) v.kind = HealTargetKind::copy;
+    }
+    return v;
+}
+// As EquipGuard (row 499 C1): a write only on the kFrames-th calc frame in a row with the same Link, the same copy's
+// id in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
+struct HealGuard {
+    static constexpr std::uint32_t kFrames = 3;
+    std::uint64_t link = 0;
+    std::uint32_t cur = 0;
+    std::string scene;
+    std::uint32_t frames = 0;
+    bool Step(std::uint64_t link_now, const HealTargetView& v, const std::string& scene_now, bool local_event) {
+        const bool same = link_now == link && v.cur == cur && scene_now == scene;
+        link = link_now;
+        cur = v.cur;
+        scene = scene_now;
+        if (link_now == 0 || scene_now.empty() || local_event || v.kind != HealTargetKind::copy) {
+            frames = 0;
+            return false;
+        }
+        frames = same && frames > 0 ? frames + 1 : 1;
+        if (frames < kFrames) return false;
+        frames = 0;
+        return true;
+    }
+    void Forget() { *this = HealGuard{}; }
+};
+// Writes our Link's id to M+0x468 (re-read first: only while it still holds the copy's id `v` read). 4 bytes.
+inline bool WriteHealTarget(Guest& guest, const HealTargetView& v) {
+    std::uint32_t now = 0;
+    if (v.kind != HealTargetKind::copy || !guest.Read(v.mgr + addr::kMgrHealTarget, &now, sizeof now) || now != v.cur) {
+        return false;
+    }
+    return guest.Write(v.mgr + addr::kMgrHealTarget, &v.ours, sizeof v.ours);
 }
 
 // One game function for the cave to call.
@@ -1507,6 +1593,10 @@ private:
     // registered player's EquipmentUser kept on our own Link (KeepEquipRegistered), so a pause-menu equip is worn.
     // Only once another player's actor was dressed during this Link's life (solo / co-op idle: never written).
     void KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms);
+    // Row 504 (design-fix-504 section 3, review-504 conditions): once per calc frame, after KeepOurEquipRegistered:
+    // the game's heal/magic target id (M+0x468) taken back for our Link while it names one of our copies (another
+    // player's copy, donor, parked PvP Player, or a local co-op player's Link). Solo / no copies: never written.
+    void KeepOurHealTarget(Guest& guest, std::uint64_t now_ms);
     // Row 320: a worn twin the game did not make for kRefusedForMs: every puppet wears its 0.12.0 copy instead.
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
@@ -1694,6 +1784,13 @@ private:
     std::uint64_t equip_left_said_ = 0;      // N1: the last "not ours, not dressed: left" actor said
     std::uint64_t equip_said_ms_ = 0;     // row 499: the last "registered again" line (rate limit)
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
+    HealGuard heal_guard_;                // row 504: no write while loading or on a moving value
+    std::uint64_t heal_link_ = 0;         // row 504: our Link of heal_gone_ids_
+    std::set<std::uint32_t> heal_gone_ids_;   // row 504: ids of copies seen in heal_link_'s life (bounded)
+    std::uint32_t heal_seen_ = 0;         // row 504: the M+0x468 value last said
+    bool heal_seen_valid_ = false;
+    std::uint64_t heal_said_ms_ = 0;      // row 504: the last line (rate limit)
+    std::uint32_t heal_unsaid_ = 0;       // row 504: changes / write-backs not yet said
     std::uint64_t equip_slot_seen_ = ~0ull;      // row 499: the last M+0x470 logged ('equip slot:' line per change)
     std::atomic<int> equip_slot_ours_{-1};       // EquipSlotOurs()
     std::atomic<bool> perceived_{false};  // SetPerceived
