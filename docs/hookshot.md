@@ -321,6 +321,28 @@ the crash's path ignore or test the null; one other caller (main+0x2893c10, a fi
 would fault at guest 0 instead of 0xa8 (no worse than before; a crash with lr main+0x2893c14 is that case).
 Tests: `tools/hookshot/tests/test_heap_null_guard.py`.
 
+## Draw slot guard
+
+Patch 0077 (`nx2/coop_cmdbuf_slot_guard.py`, row 502). main+0x5b520 draws one pass into its own command buffer on a
+render worker. At its start it takes a slot of the renderer's slot table (an index past the table becomes slot 0),
+stores its own command buffer object (sp+0x70) in slot+0x38 and keeps the slot at [sp+0x1e0]. At its end it works the
+slot out again from the frame set and its number, and ends the recording of whatever [slot+0x38] holds; on the way out
+it clears its start slot's +0x38. Two overflow jobs on slot 0 at once (the frame took more slots than the table has),
+or a frame set flip while a job draws, leave that end with another job's object or with 0: a player crashed putting on
+the Goron Tunic (null read 0x168 at main+0x5bc14, then the end recording with a null buffer, lr main+0x5bc58). Three
+`Lifter.unless` rows (patch 0023's), each doing the instruction it stands in for: at main+0x5bbec the end's slot is the
+start slot when [sp+0x1e0] is set and differs; at main+0x5bc14 and main+0x5bc40 (after each `ldr x8, [x22, #0x38]`) x8
+is the job's own sp+0x70 when it is anything else, so every job ends its own recording exactly once. A run without the
+race is unchanged (main+0x5b91c is the only non-zero store to slot+0x38, and it stores sp+0x70). Two overflow jobs still
+share slot 0's result fields, so one pass can be lost or drawn twice for that one frame, as the game already does when
+two overflow jobs do not overlap. Build e0f3ccfa only, every word checked, all three rows or none. The draw job kinds 0,
+1 and 2 (main+0x4cd60, 0x5d2e0, 0x63600) use the same table and are not guarded (not read to the end).
+
+The game's log says `coop: draw slots: guard A|B (<case>): taken <n> of <per frame set> a frame set, total <slots>,
+most <most>, frame set <i> of <sets>, slot index <i>, start slot index <i>, fired <count>`, at most once every 10 s a
+guard. `most` above `of` means the table overflowed; guard A means a frame set flipped during a draw.
+Tests: `tools/hookshot/tests/test_cmdbuf_slot_guard.py`.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.
