@@ -3477,9 +3477,10 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
 # The folder the game's image.bin is in (its saves are in user\ beside it): <game>\bin (a builder's game folder, its
 # launcher longshot.exe on top) or <game>. '' when $Folder is no Longshot game.
 function Get-KitLongshotImageDir([string]$Folder) {
-    if (-not $Folder) { return '' }
-    foreach ($d in (Join-Path $Folder 'bin'), $Folder) {
-        if (Test-Path -LiteralPath (Join-Path $d 'image.bin')) { return $d }
+    # (row 505: hookshot\longshot-folder.txt remembers it; on a drive that is gone now it is no game, never a throw)
+    if (-not $Folder -or -not (Test-KitPathDrive $Folder)) { return '' }
+    foreach ($d in (Join-KitPath $Folder 'bin'), $Folder) {
+        if (Test-Path -LiteralPath (Join-KitPath $d 'image.bin')) { return $d }
     }
     return ''
 }
@@ -3487,7 +3488,8 @@ function Get-KitLongshotImageDir([string]$Folder) {
 # What longshot_version.txt in a game folder says: @{ version = 'v3.0.0-rc.3' (or a nightly's name); home = the builder's
 # home ('' when not named) }. $null when there is none.
 function Get-KitLongshotGameInfo([string]$Folder) {
-    foreach ($f in (Join-Path $Folder 'longshot_version.txt'), (Join-Path $Folder 'bin\longshot_version.txt')) {
+    if (-not $Folder -or -not (Test-KitPathDrive $Folder)) { return $null }   # (row 505)
+    foreach ($f in (Join-KitPath $Folder 'longshot_version.txt'), (Join-KitPath $Folder 'bin\longshot_version.txt')) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
         $info = @{ version = ''; home = '' }
         foreach ($line in Get-Content -LiteralPath $f) {
