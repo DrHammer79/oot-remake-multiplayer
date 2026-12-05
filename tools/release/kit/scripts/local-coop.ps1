@@ -1050,29 +1050,38 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    # (row 508: a game that died at its start is not 'started': re-checked $Settle s after the last start)
-    if ($games.Count) {
-        $gone = @(Get-KitLocalClosed $games $last.Since $Settle $started)
-        foreach ($p in $gone) {
-            if ($closedSaid -notcontains $p) {
-                $i = [array]::IndexOf($started, $p)
-                $cl = @(Get-KitLocalClosedLine $p $games[$i] (Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)) $began)
-                foreach ($l in $cl) { Write-Host $l }
-                Write-KitLocalLog $Kit $cl
-                if (-not $problem) { $problem = $cl -join ' ' }
-            }
-        }
-        $gone = @($gone + $closedSaid | Sort-Object -Unique)
-        if ($gone) {
-            $keep = @(); $keepG = @()
-            for ($i = 0; $i -lt $started.Count; $i++) { if ($gone -notcontains $started[$i]) { $keep += $started[$i]; $keepG += $games[$i] } }
-            $failed = @($failed + $gone | Sort-Object -Unique); $started = $keep; $games = $keepG
-        }
+    # (row 508: games that closed during the next one's wait are not 'started')
+    if ($closedSaid) {
+        $keep = @(); $keepG = @()
+        for ($i = 0; $i -lt $started.Count; $i++) { if ($closedSaid -notcontains $started[$i]) { $keep += $started[$i]; $keepG += $games[$i] } }
+        $failed = @($failed + $closedSaid | Sort-Object -Unique); $started = $keep; $games = $keepG
     }
     if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first, then a game that did not start, then the RAM)
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()   # (one line of the result file)
-    $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
-    if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
+    $runningNow = @($running | Where-Object { $_ -le $Players }) -join ','
+    # (written right after the starts, as before row 508: the page waits for it, kAnswerMs; the settle below must not delay it)
+    if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=$($started -join ',')`r`nrunning=$runningNow`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n") } catch { } }
+    # (row 508: a game that died at its start is not 'started': re-checked $Settle s after the last start; one that closed
+    # now is moved to failed in a rewritten result, and said on the screen and in logs\local-coop.log: the page may have
+    # read the first answer already)
+    if ($games.Count) {
+        $gone = @(Get-KitLocalClosed $games $last.Since $Settle $started)
+        if ($gone) {
+            $said = @()
+            foreach ($p in $gone) {
+                $i = [array]::IndexOf($started, $p)
+                $cl = @(Get-KitLocalClosedLine $p $games[$i] (Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)) $began)
+                foreach ($l in $cl) { Write-Host $l }
+                $said += $cl
+            }
+            $keep = @(); $keepG = @()
+            for ($i = 0; $i -lt $started.Count; $i++) { if ($gone -notcontains $started[$i]) { $keep += $started[$i]; $keepG += $games[$i] } }
+            $failed = @($failed + $gone | Sort-Object -Unique); $started = $keep; $games = $keepG
+            $problem = (($said -join ' ') -replace '[\r\n]+', ' ').Trim()
+            if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=$($started -join ',')`r`nrunning=$runningNow`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n") } catch { } }
+            Show-KitLocalProblem $Kit $problem
+        }
+    }
     # The windows: every game of the session in its part of the screen (game 1 too when it is in a window). Game 1 started
     # alone keeps the picture's shape it started with (the game sets it at its start) unless it was restarted (-Restart,
     # row 446): kept, its picture fits its part with bars at two sides when the shapes differ.
