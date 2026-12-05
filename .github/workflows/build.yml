@@ -242,6 +242,8 @@ jobs:
         run: python tools/hookshot/tests/test_puppet_bow_guard.py -v
       - name: Pool heap guard (Longshot patch 0076, rows 448 and 500) tests
         run: python tools/hookshot/tests/test_heap_null_guard.py -v
+      - name: Draw slot guard (Longshot patch 0077, row 502) tests
+        run: python tools/hookshot/tests/test_cmdbuf_slot_guard.py -v
       - name: This PC's pad numbers (Longshot patch 0050) tests
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
