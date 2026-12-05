@@ -154,6 +154,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
 #include "coop_title.h"
@@ -2826,6 +2827,42 @@ void TestState() {
     }
 }
 
+// Row 500 Part B (design-fix-500b s5.2 + rca-ui-heap-0132 s5.2, coop_ui_heap.h): `coop: memory: ui screens' heap ...`
+// (the parent heap every screen heap comes out of: class, name, size, free, largest block) and `coop: memory: screen heap
+// "<name>" <N> KB` / `... gone` for each child heap (one per made screen) that came, changed or went since the last time.
+// Called off the frame only: from the once-a-minute memory thread and from ui_heap_read, started at each scene load's
+// start. Plain guest reads (no lock of the game's, no game call, no write); build e0f3ccfa only; a failed read = no line;
+// child lines at most kUiHeapChildLinesMax a run (then one line saying so). Solo too.
+static constexpr int kUiHeapChildLinesMax = 3000;
+static void UiHeapLog(bool at_load) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    static std::mutex mutex;
+    static std::vector<CoopUiHeap::Child> last;
+    static int child_lines = 0;
+    std::lock_guard lock(mutex);
+    const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    const CoopUiHeap::Reading heap = CoopUiHeap::Read(read, CoopRuntime::MainBase());
+    const std::string line = CoopUiHeap::Line(heap);
+    if (line.empty()) {
+        return;
+    }
+    LOG_INFO(Core, "coop: memory: {}{}", at_load ? "at a scene load's start: " : "", line);
+    std::vector<CoopUiHeap::Child> now;
+    if (child_lines > kUiHeapChildLinesMax || !CoopUiHeap::Children(read, heap, now)) {
+        return;
+    }
+    for (const std::string& child : CoopUiHeap::ChildLines(last, now)) {
+        if (++child_lines > kUiHeapChildLinesMax) {
+            LOG_INFO(Core, "coop: memory: screen heap lines stop here ({} this run)", kUiHeapChildLinesMax);
+            break;
+        }
+        LOG_INFO(Core, "coop: memory: {}", child);
+    }
+    last = std::move(now);
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -2857,6 +2894,7 @@ void Frame(void* ctx, int site) {
                     text += "; " + CoopHostMenu::ProcessHeapsText();
                 }
                 LOG_INFO(Core, "coop: memory: {}", text);
+                UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
             });
         }
     }
@@ -2913,6 +2951,10 @@ void Frame(void* ctx, int site) {
                 LOG_INFO(Core, "coop: native ui: scene load {} (Sequence_IsLoadingBanc): {}", loading ? "began" : "ended",
                          loading ? "no screen's layout is called into until it ends"
                                  : "screens handed out once the game's HUD screen has run");
+                if (loading) {   // row 500 Part B: the UI screens' heap as the load starts, read off the frame
+                    static CoopOffFrame::Slot ui_heap_read;
+                    ui_heap_read.Start([] { UiHeapLog(true); });
+                }
             }
             CoopNativeUi::SetSceneLoading(loading);
             CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
