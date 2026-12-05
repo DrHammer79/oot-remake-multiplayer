@@ -3048,17 +3048,16 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player");
     }
     for (const auto& seat : CoopLocalGame::Seats()) add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link");
-    if (heal_link_ != link) {
-        heal_link_ = link;
-        heal_gone_ids_.clear();
-    }
+    // review-504 s6 row504-far: kept for the whole co-op session (a far player's copy is deleted, often before our
+    // Link changes scene), cleared when it ends; ~0 is ours to take back only once a copy was made in it.
+    std::vector<std::uint32_t> ids;
     for (const std::uint64_t actor : copies) {
         std::uint32_t id = 0;
-        if (heal_gone_ids_.size() < 64 && guest.Read(actor + addr::kActorLinkId, &id, sizeof id) && id != 0xffffffffu) {
-            heal_gone_ids_.insert(id);
-        }
+        if (guest.Read(actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
     }
-    const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies, heal_gone_ids_);
+    heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !copies.empty(), ids);
+    const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies,
+                                                              heal_session_.gone_ids, heal_session_.copy_seen);
     if (!view) {
         heal_guard_.Forget();
         return;
@@ -8396,6 +8395,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     }
     input.made_ms = now_ms;
     StampDrawing(input, now_ms);
+    g_director->SetCoopSession(session != nullptr);   // row 504 round 2: its end clears the heal keeper's session
     g_director->SetInput(std::move(input));
 }
 
