@@ -1708,8 +1708,14 @@ def other_actor_fit(root, romfs, order, codec, say=print):
 
     def read_packs(folder, names):
         for f in names:
-            with open(os.path.join(folder, f), "rb") as h:
-                yield f[:-len(".pack.zs")], sarc.read(codec.unpack(h.read()))
+            try:
+                with open(os.path.join(folder, f), "rb") as h:
+                    members = sarc.read(codec.unpack(h.read()))
+            except Exception as e:   # (a broken pack: struct.error, zstd, a cut file; left out, the start goes on)
+                say(f"Size tables: {os.path.relpath(os.path.join(folder, f), root if folder.startswith(root) else romfs)}"
+                    f" could not be read ({type(e).__name__}): left out of the actor check.")
+                continue
+            yield f[:-len(".pack.zs")], members
 
     game_dir = os.path.join(romfs, "Pack", "Actor")
     game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs")))
@@ -1739,8 +1745,8 @@ def merge_mods(root, romfs, say=print, fit=None):
     codec = Codec(romfs)
     try:
         actor_fit = other_actor_fit(root, romfs, load_order(root), codec, say)
-    except (OSError, ValueError, MergeError) as e:
-        say(f"Size tables: other mods' actors could not be checked ({e}).")
+    except Exception as e:   # (never stops a start: the tables are merged as before)
+        say(f"Size tables: other mods' actors could not be checked ({type(e).__name__}: {e}).")
         actor_fit = {}
     order = [(n, p, tables_of(p)) for n, p in load_order(root)]
     failed = 0
