@@ -20,6 +20,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <deque>
 #include <set>
 #include <string>
 #include <string_view>
@@ -570,13 +571,18 @@ struct HealTargetView {
     std::uint64_t equip = 0;        // [M+0x470], logged only (review-504 condition 2)
     HealTargetKind kind = HealTargetKind::none;
     std::uint64_t copy_actor = 0;   // the copy whose id `cur` is (kind copy; 0: a copy seen before, gone now)
+    // Ours to take back: kind copy, or (review-504 s6 row504-far) kind none while a copy was made in this co-op
+    // session (the game leaves ~0 when the copy holding the id is deleted: far / other-scene players).
+    bool take = false;
 };
 // Reads M+0x468 and our Link's id and says whose it is; nothing when the manager or our Link's id is not readable.
-// `copies`: the actors whose id may be taken back (never our Link); `gone_ids`: ids of copies seen during this Link's
-// life that may be gone now (a deleted copy's id left in M+0x468 sends every heal to no actor).
+// `copies`: the actors whose id may be taken back (never our Link); `gone_ids`: ids of copies seen during this co-op
+// session that may be gone now (a deleted copy's id left in M+0x468 sends every heal to no actor); `take_none`: ~0
+// is taken back too (only while a copy was made in this co-op session: HealSession::copy_seen; never solo).
 inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                     const std::vector<std::uint64_t>& copies,
-                                                    const std::set<std::uint32_t>& gone_ids = {}) {
+                                                    const std::set<std::uint32_t>& gone_ids = {},
+                                                    bool take_none = false) {
     HealTargetView v;
     std::uint64_t cell = 0;
     if (main_base == 0 || link == 0 || !guest.Read(link + addr::kActorLinkId, &v.ours, sizeof v.ours) ||
@@ -602,10 +608,38 @@ inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t 
         }
         if (v.kind == HealTargetKind::other && gone_ids.count(v.cur) != 0) v.kind = HealTargetKind::copy;
     }
+    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none);
     return v;
 }
+// Row 504 round 2 (review-504 s6 row504-far): what the heal keeper remembers for the whole co-op session (not one
+// Link's life: a far player's copy is deleted, often before our Link changes scene). Cleared when the co-op session
+// ends (not connected and no local seats) with no copy left; solo / co-op idle never set copy_seen.
+struct HealSession {
+    static constexpr std::size_t kMax = 64;   // the oldest id goes first
+    std::set<std::uint32_t> gone_ids;
+    std::deque<std::uint32_t> order;
+    bool copy_seen = false;   // a copy (slot, parked PvP Player or local seat actor) was seen in this session
+    // One calc frame: `coop`, a co-op session is connected or local seats are asked for; `any_copy`, a copy actor
+    // exists now; `ids`, the readable ids of this frame's copies.
+    void Frame(bool coop, bool any_copy, const std::vector<std::uint32_t>& ids) {
+        if (!coop && !any_copy) {
+            End();
+            return;
+        }
+        copy_seen = copy_seen || any_copy;
+        for (const std::uint32_t id : ids) {
+            if (id == 0xffffffffu || !gone_ids.insert(id).second) continue;
+            order.push_back(id);
+            if (order.size() > kMax) {
+                gone_ids.erase(order.front());
+                order.pop_front();
+            }
+        }
+    }
+    void End() { *this = HealSession{}; }
+};
 // As EquipGuard (row 499 C1): a write only on the kFrames-th calc frame in a row with the same Link, the same copy's
-// id in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
+// id (or ~0, HealTargetView::take) in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
 struct HealGuard {
     static constexpr std::uint32_t kFrames = 3;
     std::uint64_t link = 0;
@@ -617,7 +651,7 @@ struct HealGuard {
         link = link_now;
         cur = v.cur;
         scene = scene_now;
-        if (link_now == 0 || scene_now.empty() || local_event || v.kind != HealTargetKind::copy) {
+        if (link_now == 0 || scene_now.empty() || local_event || !v.take) {
             frames = 0;
             return false;
         }
@@ -628,10 +662,10 @@ struct HealGuard {
     }
     void Forget() { *this = HealGuard{}; }
 };
-// Writes our Link's id to M+0x468 (re-read first: only while it still holds the copy's id `v` read). 4 bytes.
+// Writes our Link's id to M+0x468 (re-read first: only while it still holds the value `v` read). 4 bytes.
 inline bool WriteHealTarget(Guest& guest, const HealTargetView& v) {
     std::uint32_t now = 0;
-    if (v.kind != HealTargetKind::copy || !guest.Read(v.mgr + addr::kMgrHealTarget, &now, sizeof now) || now != v.cur) {
+    if (!v.take || !guest.Read(v.mgr + addr::kMgrHealTarget, &now, sizeof now) || now != v.cur) {
         return false;
     }
     return guest.Write(v.mgr + addr::kMgrHealTarget, &v.ours, sizeof v.ours);
@@ -1597,6 +1631,10 @@ private:
     // the game's heal/magic target id (M+0x468) taken back for our Link while it names one of our copies (another
     // player's copy, donor, parked PvP Player, or a local co-op player's Link). Solo / no copies: never written.
     void KeepOurHealTarget(Guest& guest, std::uint64_t now_ms);
+public:
+    // Row 504 round 2: whether a co-op session is connected (Publish, every frame); its end clears HealSession.
+    void SetCoopSession(bool on) { heal_coop_.store(on, std::memory_order_relaxed); }
+private:
     // Row 320: a worn twin the game did not make for kRefusedForMs: every puppet wears its 0.12.0 copy instead.
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
@@ -1785,8 +1823,8 @@ private:
     std::uint64_t equip_said_ms_ = 0;     // row 499: the last "registered again" line (rate limit)
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
     HealGuard heal_guard_;                // row 504: no write while loading or on a moving value
-    std::uint64_t heal_link_ = 0;         // row 504: our Link of heal_gone_ids_
-    std::set<std::uint32_t> heal_gone_ids_;   // row 504: ids of copies seen in heal_link_'s life (bounded)
+    HealSession heal_session_;            // row 504 round 2: gone copy ids + copy seen, for the whole co-op session
+    std::atomic<bool> heal_coop_{false};  // row 504 round 2: connected to a co-op session (SetCoopSession)
     std::uint32_t heal_seen_ = 0;         // row 504: the M+0x468 value last said
     bool heal_seen_valid_ = false;
     std::uint64_t heal_said_ms_ = 0;      // row 504: the last line (rate limit)
