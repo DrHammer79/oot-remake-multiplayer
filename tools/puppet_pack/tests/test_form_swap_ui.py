@@ -118,6 +118,20 @@ class TablesTest(unittest.TestCase):
         self.assertEqual([r["Name"] for r in out], sorted(r["Name"] for r in out))
         self.assertEqual(len(fs.add_row(out)), len(out))   # (once)
 
+    def test_loading_fade_kept(self):
+        # Rows 516-518: the loading screen is made once and kept (NoUnload), not made again at every load.
+        fade = {"Name": fs.LOADING_FADE, "Class": "UILoadingFadeScreen", "HeapInitialSize": 1572864, "IsHeapReverse": True}
+        out = fs.add_row(rows() + [dict(fade)])
+        got = next(r for r in out if r["Name"] == fs.LOADING_FADE)
+        self.assertEqual(got["LifetimeGroup"], "NoUnload")
+        self.assertEqual(got["HeapInitialSize"], 1572864)
+        self.assertEqual([r["Name"] for r in out], sorted(r["Name"] for r in out))
+        self.assertEqual(fs.add_row(out), out)   # (once)
+        own = dict(fade, LifetimeGroup="Resident")   # (another mod's choice stays)
+        self.assertEqual(fs.keep_loading_fade(own)["LifetimeGroup"], "Resident")
+        other = {"Name": "GameOver_00"}
+        self.assertIs(fs.keep_loading_fade(other), other)
+
     def test_row_refused(self):
         for gone in (fs.SOURCE_ROW, fs.BANNER, fs.BACKDROP_ROW):
             with self.assertRaises(fs.FormSwapError):

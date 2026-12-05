@@ -73,6 +73,14 @@ COPIES = coop_menu.COPIES
 # the swap screen sets no picture (coop_form_swap_screen.cpp Fill hides each slot's), as SimpleInfo_00 and
 # CoopTalk_00 (the same class, Resident, no such key) set none.
 ROW_KEYS_FROM_SOURCE = ("DrawUnitId",)
+# Rows 516-518 (0.13.3 black screen at loading zones, fix-518): the game makes LoadingFade_00 (no LifetimeGroup,
+# IsHeapReverse, HeapInitialSize 1.5 MB) on demand at every scene change and unloads it after, so each load needs one
+# fresh 1.5 MB block from StaticScreenHeap (29244 KB, coop: memory: ui screens' heap); later in a run that block is
+# not there (pool kind 0x3b not made, 0076) and the scene-change event never ends. NoUnload (the game's own group:
+# SaveLoadIcon_00 and 5 more) makes it the first time it is needed (the first load, the heap still whole) and keeps
+# it, so no later load asks the heap again. Merged into a mod's table as the pack's other changed rows (Title_00).
+LOADING_FADE = "LoadingFade_00"
+LOADING_FADE_GROUP = "NoUnload"
 
 
 class FormSwapError(ValueError):
@@ -208,8 +216,19 @@ def add_row(rows):
         if k in src:
             row[k] = copy.deepcopy(src[k])
     rows = [r for r in rows if r.get("Name") != SCREEN] + [row]
+    rows = [keep_loading_fade(r) for r in rows]
     rows.sort(key=lambda r: str(r.get("Name", "")).encode())
     return rows
+
+
+def keep_loading_fade(row):
+    """Rows 516-518: LoadingFade_00's row with LifetimeGroup NoUnload (LOADING_FADE_GROUP); any other row as it is.
+    A row that has a LifetimeGroup already (another mod's choice) stays as it is."""
+    if row.get("Name") != LOADING_FADE or "LifetimeGroup" in row:
+        return row
+    out = dict(row)
+    out["LifetimeGroup"] = LOADING_FADE_GROUP
+    return out
 
 
 def make_messages(data):
