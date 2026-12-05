@@ -192,6 +192,7 @@
 #include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
+#include "hos_coop_seat_links.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -3558,6 +3559,45 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
+// Row 509 (design-fix-509 F3, patch 0078): the game's GameSafetyMgr asked for OutOfNoEscapeArea ("Cannot exit right
+// now."): one line with our Link's place and each listed copy's and seat Link's (their Player component's actor,
+// [[table+0x358]+0x18], its place +0x31c), so a player log shows whether another player's Player was where the box
+// check looked. The first 8 a run, then every 100th. Reads only; any game thread.
+void SayNoEscapeAsk(bool taken) {
+    static std::atomic<std::uint64_t> asks{0};
+    const std::uint64_t n = asks.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n > 8 && n % 100 != 0) return;
+    const auto rd = [](std::uint64_t a, void* out, std::size_t size) { return CoopRuntime::Read(a, out, size); };
+    const auto place = [&rd](std::uint64_t actor) {
+        float p[3] = {};
+        if (actor == 0 || !rd(actor + 0x31c, p, sizeof p)) return std::string("?");
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "(%.1f, %.1f, %.1f)", p[0], p[1], p[2]);
+        return std::string(buf);
+    };
+    const auto actor_of = [&rd](std::uint64_t table) {
+        std::uint64_t comp = 0, actor = 0;
+        if (table == 0 || !rd(table + 0x358, &comp, sizeof comp) || comp == 0 ||
+            !rd(comp + CoopNativeGuard::kCompActor, &actor, sizeof actor)) {
+            return std::uint64_t{0};
+        }
+        return actor;
+    };
+    const auto link = CoopObjects::OurLinkActor();
+    std::string others;
+    for (std::size_t i = 0; i < CoopNativeGuard::kSlots; ++i) {
+        const std::uint64_t t = CoopNativeGuard::CopyTable(i);
+        if (t != 0) others += " P" + std::to_string(i + 1) + " copy " + place(actor_of(t));
+    }
+    for (std::size_t i = 0; i < CoopNativeGuard::kSeatSlots; ++i) {
+        const std::uint64_t t = CoopNativeGuard::SeatTable(i);
+        if (t != 0) others += " seat " + std::to_string(i + 1) + " " + place(actor_of(t));
+    }
+    LOG_INFO(Core, "coop: no-escape box: the game asked for OutOfNoEscapeArea ({}; ask {}): our Link {}{}",
+             taken ? "taken" : "not taken", n, link ? place(*link) : std::string("?"),
+             others.empty() ? std::string(", no other player's Player listed") : ", listed:" + others);
+}
+
 // carry-chest-0130 (log only): after a lift, the lifted player's game starts no event until a load; the event
 // manager's request main+0xd7a820 refuses a starter with actor +0x30 bit 16 or +0x4ac & 3 (carry-rca-rc13). When it
 // refuses a request whose starter link (arg + 0x1950 or + 0x1968: unit +0x8, id +0x10, CoopNativeGuard) is our
@@ -3815,6 +3855,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             request_arg = 0;
             if (named) {
                 named = false;
+                if (std::string_view(name) == "OutOfNoEscapeArea") SayNoEscapeAsk(x[0] != 0);  // row 509 (F3)
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
                 CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
             }
@@ -5056,6 +5097,13 @@ COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {
     return CoopNativeGuard::Words();
 }
 static_assert(CoopNativeGuard::kSlots == HOS_COOP_NATIVE_GUARD_SLOTS);
+// Row 509 (patch 0078, hos_coop_seat_links.h): the local co-op seats' Links' component tables, for Hookshot's guard of
+// the game's PlayerStatus.CurrentPos write (only our Link writes it).
+COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_links(void) {
+    return CoopNativeGuard::SeatWords();
+}
+static_assert(CoopNativeGuard::kSeatSlots == HOS_COOP_SEAT_SLOTS);
+static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
 // Row 312 (patch 0062, hos_coop_lift_prompt.h): the lift's mode word for Hookshot's action-prompt guard (no prompt
 // on a carried Link).
 COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_lift_prompt_word(void) {

@@ -15,6 +15,11 @@ alignas(64) std::uint64_t g_words[kSlots] = {};
 
 std::atomic_ref<std::uint64_t> Word(std::size_t i) { return std::atomic_ref<std::uint64_t>(g_words[i]); }
 
+// Row 509: the seat Links' tables (hos_coop_seat_links), the same kind of plain words.
+alignas(64) std::uint64_t g_seats[kSeatSlots] = {};
+
+std::atomic_ref<std::uint64_t> Seat(std::size_t i) { return std::atomic_ref<std::uint64_t>(g_seats[i]); }
+
 // Row 353: each listed copy's starter key (a 0 unit = none).
 std::atomic<std::uint64_t> g_units[kSlots] = {};
 std::atomic<std::uint32_t> g_ids[kSlots] = {};
@@ -43,6 +48,10 @@ bool Set(std::uint8_t number, std::uint64_t table, std::uint64_t local_table) {
 }
 
 void Clear(std::uint8_t number) {
+    if (IsSeatNumber(number)) {
+        Seat(static_cast<std::size_t>(number - kSeatFirst)).store(0, std::memory_order_relaxed);
+        return;
+    }
     if (number < 1 || number > kSlots) return;
     Word(number - 1u).store(0, std::memory_order_relaxed);
     ClearStarter(number - 1u);
@@ -55,6 +64,37 @@ void ClearAll() {
     }
     std::lock_guard lock(g_refused_mutex);
     for (std::uint64_t& n : g_veto_dropped) n = 0;
+}
+
+bool SetSeat(std::uint8_t number, std::uint64_t table, std::uint64_t local_table) {
+    if (!IsSeatNumber(number)) return false;
+    const bool listed = table != 0 && table != local_table;
+    Seat(static_cast<std::size_t>(number - kSeatFirst)).store(listed ? table : 0, std::memory_order_relaxed);
+    return listed;
+}
+
+void ClearSeats() {
+    for (std::size_t i = 0; i < kSeatSlots; ++i) Seat(i).store(0, std::memory_order_relaxed);
+}
+
+bool IsSeat(std::uint64_t table) {
+    if (table == 0) return false;
+    for (std::size_t i = 0; i < kSeatSlots; ++i) {
+        if (Seat(i).load(std::memory_order_relaxed) == table) return true;
+    }
+    return false;
+}
+
+const std::uint64_t* SeatWords() {
+    return g_seats;
+}
+
+std::uint64_t CopyTable(std::size_t i) {
+    return i < kSlots ? Word(i).load(std::memory_order_relaxed) : 0;
+}
+
+std::uint64_t SeatTable(std::size_t i) {
+    return i < kSeatSlots ? Seat(i).load(std::memory_order_relaxed) : 0;
 }
 
 bool IsCopy(std::uint64_t table) {
