@@ -2821,8 +2821,12 @@ TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is t
     CHECK(lift.find("(0x33bc168, 0x9138a2b5),") != std::string::npos);   // add x21, x21, #0xe28
     CHECK(lift.find("(0x33bc1a0, 0x52876929),") != std::string::npos);   // mov w9, #0x3b49
     CHECK(lift.find("c->x[8] = (uint32_t)coop_life; c->x[9] = (uint32_t)coop_max;") != std::string::npos);
-    CHECK(lift.find("wr32(c->x[29] + 28ULL, (uint32_t)coop_life); wr32(c->x[29] + 24ULL, (uint32_t)coop_max);") !=
+    // the stack pair through the lifted C's own A64_PTR / A64_MARK (a64.h has no rd32/wr32: the first text's link failed)
+    CHECK(lift.find("\"*(int32_t *)A64_PTR(coop_l) = coop_life; \"") != std::string::npos);
+    CHECK(lift.find("\"A64_MARK(coop_l, 4); *(int32_t *)A64_PTR(coop_m) = coop_max; A64_MARK(coop_m, 4); }\"") !=
           std::string::npos);
+    CHECK(lift.find("rd32(") == std::string::npos);
+    CHECK(lift.find("wr32(") == std::string::npos);
     CHECK(patch.find("     coop_copy_guide.install(lifter, img, build_id)\n+    import coop_gauge_lift") != std::string::npos);
     CHECK(patch.find("+    coop_gauge_lift.install(lifter, img, build_id)") != std::string::npos);
     // The module: the event answered from FormGauge::Intake (which also turns the run-time switch on); PublishGauge

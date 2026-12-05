@@ -108,9 +108,9 @@ index 0000000..0000000
 +NOTE = "   /* (nx2/coop_gauge_lift.py: co-op's heart gauge intake, 17 = GAUGE_INTAKE, 18 = GAUGE_REFRESH_INTAKE) */"
 +IN_REGS = ("{ int32_t coop_life = (int32_t)(uint32_t)c->x[8], coop_max = (int32_t)(uint32_t)c->x[9]; " + EVENT + CALL % 17 +
 +           "c->x[8] = (uint32_t)coop_life; c->x[9] = (uint32_t)coop_max; }" + NOTE)
-+ON_STACK = ("{ int32_t coop_life = (int32_t)rd32(c->x[29] + 28ULL), coop_max = (int32_t)rd32(c->x[29] + 24ULL); " +
-+            EVENT + CALL % 18 + "wr32(c->x[29] + 28ULL, (uint32_t)coop_life); wr32(c->x[29] + 24ULL, (uint32_t)coop_max); }" +
-+            NOTE)
++ON_STACK = ("{ uint64_t coop_l = c->x[29] + 28ULL, coop_m = c->x[29] + 24ULL; int32_t coop_life = *(int32_t *)A64_PTR(coop_l), "
++            "coop_max = *(int32_t *)A64_PTR(coop_m); " + EVENT + CALL % 18 + "*(int32_t *)A64_PTR(coop_l) = coop_life; "
++            "A64_MARK(coop_l, 4); *(int32_t *)A64_PTR(coop_m) = coop_max; A64_MARK(coop_m, 4); }" + NOTE)
 +UPDATE, REFRESH, REFILL = 0x17dfdc, 0x33bc168, 0x33bc1a0
 +HOOKS = ((UPDATE, IN_REGS), (REFRESH, ON_STACK), (REFILL, ON_STACK))
 +WORDS = (
