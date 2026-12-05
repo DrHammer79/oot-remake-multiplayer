@@ -1,4 +1,4 @@
-// design-pause-run-v2 phase 1 (0.14.0): an event stops only its own cast. In a session with the host's "World runs in
+// design-pause-run-v2 phase 1 (0.13.2): an event stops only its own cast. In a session with the host's "World runs in
 // menus" in force (CoopPauseWorldMode::InForce), the game's non-member pause is not applied: when the event system asks
 // to pause an actor that is not in the event, the module answers "not paused" and the actor keeps running. Everything
 // else of the event (its members, the camera, the text, the hiding, the skip button) is the game's.
