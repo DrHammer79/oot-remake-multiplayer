@@ -168,6 +168,60 @@ class RuleTest(unittest.TestCase):
             self.assertEqual([s.path for s in shorts], [path])
 
 
+class OtherShortsTest(unittest.TestCase):
+    """Row 506: other mods' actor packs (a seed made on ootrando.com: Obj_Rando_BrokenRock_A_01, the game's rock with
+    11 Components for 9, sized near the game's entry) against the entry the game will read."""
+
+    PARENT = "Work/Actor/WallCrack.engine__actor__ActorParam.gyml"
+    GAME_AP = "Actor/Obj_BrokenRock_A_01.engine__actor__ActorParam.bgyml"
+    RANDO_AP = "Actor/Obj_Rando_BrokenRock_A_01.engine__actor__ActorParam.bgyml"
+    WALL_AP = "Actor/WallCrack.engine__actor__ActorParam.bgyml"
+    ELINK = "Component/ELink/Obj_BrokenRock_A_01.engine__component__ELinkParam.bgyml"
+
+    def ap(self, n):
+        return byml.dumps({"$parent": self.PARENT, "Components": {f"C{i}": f"Work/Component/X{i}.gyml" for i in range(n)}})
+
+    def setUp(self):
+        self.game_packs = {"Obj_BrokenRock_A_01": {self.GAME_AP: self.ap(9), self.WALL_AP: doc(300), self.ELINK: doc(20)}}
+        self.game_table = Table({self.GAME_AP: 6728, self.WALL_AP: 9592, self.ELINK: 5160})
+
+    def shorts(self, mod_members, mod_rows):
+        rows = dict(self.game_table.rows)
+        rows.update(mod_rows)
+        return size_guard.other_shorts(self.game_packs.items(), self.game_table,
+                                       [("zz_OOTRR-CUSTOM", {"Obj_Rando_BrokenRock_A_01": mod_members})], rows.get)
+
+    def test_a_copied_actor_param_sized_near_the_game_entry_is_short(self):
+        data = self.ap(11)
+        grown = len(data) - len(self.ap(9))
+        got = self.shorts({self.RANDO_AP: data}, {self.RANDO_AP: 6728})
+        self.assertEqual([(s.actor, s.path, s.entry) for s in got],
+                         [("zz_OOTRR-CUSTOM: Obj_Rando_BrokenRock_A_01", self.RANDO_AP, 6728)])
+        self.assertEqual(got[0].need, 6728 + 2 * grown + size_guard.MARGIN)
+        self.assertIn("copied", got[0].rule)
+
+    def test_an_entry_with_the_room_is_left_alone(self):
+        data = self.ap(11)
+        self.assertEqual(self.shorts({self.RANDO_AP: data}, {self.RANDO_AP: 6728 + 2 * len(data) + 8192}), [])
+
+    def test_a_member_with_no_entry_is_left_to_the_game(self):
+        self.assertEqual(self.shorts({self.RANDO_AP: self.ap(11)}, {}), [])
+
+    def test_a_game_file_made_longer_is_grown(self):
+        got = self.shorts({self.ELINK: doc(60)}, {})
+        self.assertEqual([s.path for s in got], [self.ELINK])
+        self.assertEqual(got[0].need, 5160 + 2 * (len(doc(60)) - len(doc(20))) + size_guard.MARGIN)
+        # (the same bytes, or fewer, as the game's: its own entry holds)
+        self.assertEqual(self.shorts({self.ELINK: doc(20), self.WALL_AP: doc(100)}, {}), [])
+
+    def test_no_member_with_an_entry_reads_no_game_pack(self):
+        def never():
+            raise AssertionError("game packs read")
+            yield
+        self.assertEqual(size_guard.other_shorts(never(), self.game_table, [("m", {"A": {"x/y.bgyml": b"1"}})],
+                                                 lambda p: 0), [])
+
+
 class _Plain:
     @staticmethod
     def decompress(data):
