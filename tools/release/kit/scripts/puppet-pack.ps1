@@ -95,7 +95,7 @@ if ($longest.Length -gt 259) {
 }
 
 Write-Host "Building the puppet packs into $loadDir ..."
-# --enemy-forms: enemy forms are on from 0.14.0 (kit-paths.ps1 Get-KitPackArgs has it too).
+# --enemy-forms: enemy forms are on from 0.13.2 (kit-paths.ps1 Get-KitPackArgs has it too).
 # --voice-cache (row 490): the Character Select voices made once are kept in hookshot\voice-cache (no MANIFEST names it,
 # so an update keeps it) and put back instead of made again.
 & $exe @pre -I $tool --romfs $Romfs --user-dir $user --enemy-forms --voice-cache (Join-Path $kit 'hookshot\voice-cache')

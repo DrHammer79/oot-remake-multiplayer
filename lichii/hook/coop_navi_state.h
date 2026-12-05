@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-navi-target phase 1 (0.14.0): Navi's target colour on every screen. Her look (the Wait halo, the trail,
+// design-navi-target phase 1 (0.13.2): Navi's target colour on every screen. Her look (the Wait halo, the trail,
 // LockOn_St/Ed) is picked by her ELink user from XLink properties her AI sets (navi-target-p0 F0-3): her attention
 // type (None 0, NPC 1, Gimmick 2, Enemy 3, AsEnemyGimick 4) and two bools, locking on and hidden. Each game reads
 // its own Npc_Navi's values and sends them as NAVI_STATE (Sender); the others keep each player's last one (States,
