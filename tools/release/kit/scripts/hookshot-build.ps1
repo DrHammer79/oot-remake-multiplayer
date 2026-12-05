@@ -407,7 +407,7 @@ if (-not $Longshot -and $lsFresh -and -not $env:OOT_COOP_NO_LONGSHOT_ASK) {
         Write-Host 'Longshot can lend it your saves and its downloads. Your Longshot game folder (the one with longshot.exe): paste'
         Write-Host 'its path with Ctrl+V or right-click, or drag the folder here, then press Enter; just Enter (or 60 s) for no.'
         Write-Host '(Asked once: hookshot\longshot-folder.txt keeps the answer; delete that file to be asked again before a build.)'
-        $Longshot = Read-KitPath 60 { param($p) Test-Path -LiteralPath (Join-Path $p 'longshot.exe') }
+        $Longshot = Read-KitPath 60 { param($p) Test-Path -LiteralPath (Join-KitPath $p 'longshot.exe') }
         try { [System.IO.File]::WriteAllText($lsNote, "$(if ($Longshot) { $Longshot } else { 'none' })`n") } catch { }
     }
 }

@@ -305,6 +305,52 @@ layers cover it, and both stay:
 So 0023 is the exact fix for the loads we know (and what a console, which has no such page, needs); the page is the net
 for the ones we have not met. Tests: `tools/hookshot/null_guards_test.py` (the linux-longshot job, on the patched source).
 
+## Draw slot guard
+
+Patch 0077 (`nx2/coop_cmdbuf_slot_guard.py`, row 502). main+0x5b520 draws one pass into its own command buffer on a
+render worker. At its start it takes a slot of the renderer's slot table (an index past the table becomes slot 0),
+stores its own command buffer object (sp+0x70) in slot+0x38 and keeps the slot at [sp+0x1e0]. At its end it works the
+slot out again from the frame set and its number, and ends the recording of whatever [slot+0x38] holds; on the way out
+it clears its start slot's +0x38. Two overflow jobs on slot 0 at once (the frame took more slots than the table has),
+or a frame set flip while a job draws, leave that end with another job's object or with 0: a player crashed putting on
+the Goron Tunic (null read 0x168 at main+0x5bc14, then the end recording with a null buffer, lr main+0x5bc58). Three
+`Lifter.unless` rows (patch 0023's), each doing the instruction it stands in for: at main+0x5bbec the end's slot is the
+start slot when [sp+0x1e0] is set and differs; at main+0x5bc14 and main+0x5bc40 (after each `ldr x8, [x22, #0x38]`) x8
+is the job's own sp+0x70 when it is anything else, so every job ends its own recording exactly once. A run without the
+race is unchanged (main+0x5b91c is the only non-zero store to slot+0x38, and it stores sp+0x70). Two overflow jobs still
+share slot 0's result fields, so one pass can be lost or drawn twice for that one frame, as the game already does when
+two overflow jobs do not overlap. Build e0f3ccfa only, every word checked, all three rows or none. The draw job kinds 0,
+1 and 2 (main+0x4cd60, 0x5d2e0, 0x63600) use the same table and are not guarded (not read to the end).
+
+The game's log says `coop: draw slots: guard A|B (<case>): taken <n> of <per frame set> a frame set, total <slots>,
+most <most>, frame set <i> of <sets>, slot index <i>, start slot index <i>, fired <count>`, at most once every 10 s a
+guard. `most` above `of` means the table overflowed; guard A means a frame set flipped during a draw.
+Tests: `tools/hookshot/tests/test_cmdbuf_slot_guard.py`.
+
+## Pool heap guard
+
+Patch 0076 (`nx2/coop_heap_null_guard.py`, rows 448 and 500). The game makes some pool heaps on demand: main+0x9c0a80
+asks its config for the kind's name and size and calls the heap create main+0x9c00b0 at main+0x9c0b40. The create returns
+0 when the parent heap cannot give the size, and main+0x9c0b44 writes through the result without a check (guest 0xa8). The
+host crashed there twice walking from Hyrule Field into the Market (kind 0x3b, 1.5 MB, an AI node's enter step on a
+BaseProc job thread). The guard (a `Lifter.unless` row, patch 0023's) sends a 0 to main+0x9c0cd4, the function's own null
+return for kind -1: same stack, the normal epilogue, nothing put in the pool table, so the next ask makes the pool once the
+parent has room. A made heap runs as shipped. Build e0f3ccfa only, every word checked.
+
+The game's log says `coop: heap: pool kind <kind> not made (parent <heap>, caller lr <a>, <b>): the game's null return
+taken` each time (at most 8 a run): which pool, and from where, for the follow-up on why the host is short. The callers on
+the crash's path ignore or test the null; one other caller (main+0x2893c10, a fixed hash) reads through it, so a null there
+would fault at guest 0 instead of 0xa8 (no worse than before; a crash with lr main+0x2893c14 is that case).
+Tests: `tools/hookshot/tests/test_heap_null_guard.py`.
+
+Why that parent is short (row 500 Part B) is not known yet. The module logs it (`hookshot/src/coop_ui_heap.h`; module only,
+no game patch): once a minute and as each scene load starts, `coop: memory: ui screens' heap <heap> class main+<vtable>
+name "<name>" size <n> KB, free <n> KB, largest block <n> KB, screens <made> made of <kinds>` (the parent every screen
+heap comes out of; free and largest only for the heap classes whose numbers are plain fields or a bounded block list), and
+`coop: memory: screen heap "<screen>" <n> KB` / `... gone` for each screen heap that came, changed size or went since
+the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
+build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.

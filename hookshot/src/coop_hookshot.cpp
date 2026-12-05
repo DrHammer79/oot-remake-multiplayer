@@ -84,6 +84,7 @@
 #include "coop_pvp_native.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_life_gauge.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_form_unlock_notice.h"
 #include "coop_form_camera.h"
@@ -153,6 +154,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
 #include "coop_title.h"
@@ -163,6 +165,7 @@
 #include "hos_coop_api.h"
 #include "hos_coop_actors.h"
 #include "hos_coop_nodes.h"
+#include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_shooter.h"
@@ -180,6 +183,8 @@
 #include "hos_coop_event_veto.h"
 #include "hos_coop_kill_count.h"
 #include "coop_kill_gate.h"
+#include "hos_coop_navi_pos.h"
+#include "coop_navi_pos.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -187,6 +192,7 @@
 #include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
+#include "hos_coop_seat_links.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -2822,6 +2828,42 @@ void TestState() {
     }
 }
 
+// Row 500 Part B (design-fix-500b s5.2 + rca-ui-heap-0132 s5.2, coop_ui_heap.h): `coop: memory: ui screens' heap ...`
+// (the parent heap every screen heap comes out of: class, name, size, free, largest block) and `coop: memory: screen heap
+// "<name>" <N> KB` / `... gone` for each child heap (one per made screen) that came, changed or went since the last time.
+// Called off the frame only: from the once-a-minute memory thread and from ui_heap_read, started at each scene load's
+// start. Plain guest reads (no lock of the game's, no game call, no write); build e0f3ccfa only; a failed read = no line;
+// child lines at most kUiHeapChildLinesMax a run (then one line saying so). Solo too.
+static constexpr int kUiHeapChildLinesMax = 3000;
+static void UiHeapLog(bool at_load) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    static std::mutex mutex;
+    static std::vector<CoopUiHeap::Child> last;
+    static int child_lines = 0;
+    std::lock_guard lock(mutex);
+    const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    const CoopUiHeap::Reading heap = CoopUiHeap::Read(read, CoopRuntime::MainBase());
+    const std::string line = CoopUiHeap::Line(heap);
+    if (line.empty()) {
+        return;
+    }
+    LOG_INFO(Core, "coop: memory: {}{}", at_load ? "at a scene load's start: " : "", line);
+    std::vector<CoopUiHeap::Child> now;
+    if (child_lines > kUiHeapChildLinesMax || !CoopUiHeap::Children(read, heap, now)) {
+        return;
+    }
+    for (const std::string& child : CoopUiHeap::ChildLines(last, now)) {
+        if (++child_lines > kUiHeapChildLinesMax) {
+            LOG_INFO(Core, "coop: memory: screen heap lines stop here ({} this run)", kUiHeapChildLinesMax);
+            break;
+        }
+        LOG_INFO(Core, "coop: memory: {}", child);
+    }
+    last = std::move(now);
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -2853,6 +2895,7 @@ void Frame(void* ctx, int site) {
                     text += "; " + CoopHostMenu::ProcessHeapsText();
                 }
                 LOG_INFO(Core, "coop: memory: {}", text);
+                UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
             });
         }
     }
@@ -2909,6 +2952,10 @@ void Frame(void* ctx, int site) {
                 LOG_INFO(Core, "coop: native ui: scene load {} (Sequence_IsLoadingBanc): {}", loading ? "began" : "ended",
                          loading ? "no screen's layout is called into until it ends"
                                  : "screens handed out once the game's HUD screen has run");
+                if (loading) {   // row 500 Part B: the UI screens' heap as the load starts, read off the frame
+                    static CoopOffFrame::Slot ui_heap_read;
+                    ui_heap_read.Start([] { UiHeapLog(true); });
+                }
             }
             CoopNativeUi::SetSceneLoading(loading);
             CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
@@ -3054,6 +3101,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_KILL_COUNT)
                          ? "wrapped (no kill counts in the Boss Rush hall, for a copy, or with another enemy's hit)"
                          : "not wrapped in this hookshot.exe (patch 0070): every death the game counts adds a kill");
+            LOG_INFO(Core, "coop: navi pos: Navi's fly-to point {}",
+                     WrapIn(HOS_COOP_WRAP_NAVI_POS)
+                         ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
+                         : "not wrapped in this hookshot.exe (patch 0075): she waits beside another player's face");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3101,6 +3152,21 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         static std::atomic<bool> said{false};
         if (!said.exchange(true)) {
             LOG_INFO(Core, "coop: world hooks: first AI node start from hookshot.exe (node {:#x}, actor {:#x})", a, b);
+        }
+        return 1;
+    }
+    case HOS_COOP_WORLD_GAUGE_INTAKE:            // (patch 0074, hos_coop_gauge_intake.h; design-fix-496 G1: a, b = our
+    case HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE: {  // C's int32 life and max, in hookshot.exe's memory, just read by the
+                                                 // heart gauge: 17 its per-frame update, 18 its refresh)
+        if (event == HOS_COOP_WORLD_GAUGE_INTAKE && CoopLifeGauge::TheFormGauge().SeeUpdate()) {
+            LOG_INFO(Core, "coop: enemy form: form gauge: intake hook seen (site 1)");
+        }
+        auto* life = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(a));
+        auto* max = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(b));
+        const std::int32_t link_life = life ? *life : -1, link_max = max ? *max : -1;
+        if (CoopLifeGauge::TheFormGauge().Intake(life, max)) {
+            LOG_INFO(Core, "coop: enemy form: form gauge: the heart gauge takes the form's {} of {} in (Link's {} of {}; "
+                           "patch 0074)", *life, *max, link_life, link_max);
         }
         return 1;
     }
@@ -3493,6 +3559,45 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
+// Row 509 (design-fix-509 F3, patch 0078): the game's GameSafetyMgr asked for OutOfNoEscapeArea ("Cannot exit right
+// now."): one line with our Link's place and each listed copy's and seat Link's (their Player component's actor,
+// [[table+0x358]+0x18], its place +0x31c), so a player log shows whether another player's Player was where the box
+// check looked. The first 8 a run, then every 100th. Reads only; any game thread.
+void SayNoEscapeAsk(bool taken) {
+    static std::atomic<std::uint64_t> asks{0};
+    const std::uint64_t n = asks.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n > 8 && n % 100 != 0) return;
+    const auto rd = [](std::uint64_t a, void* out, std::size_t size) { return CoopRuntime::Read(a, out, size); };
+    const auto place = [&rd](std::uint64_t actor) {
+        float p[3] = {};
+        if (actor == 0 || !rd(actor + 0x31c, p, sizeof p)) return std::string("?");
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "(%.1f, %.1f, %.1f)", p[0], p[1], p[2]);
+        return std::string(buf);
+    };
+    const auto actor_of = [&rd](std::uint64_t table) {
+        std::uint64_t comp = 0, actor = 0;
+        if (table == 0 || !rd(table + 0x358, &comp, sizeof comp) || comp == 0 ||
+            !rd(comp + CoopNativeGuard::kCompActor, &actor, sizeof actor)) {
+            return std::uint64_t{0};
+        }
+        return actor;
+    };
+    const auto link = CoopObjects::OurLinkActor();
+    std::string others;
+    for (std::size_t i = 0; i < CoopNativeGuard::kSlots; ++i) {
+        const std::uint64_t t = CoopNativeGuard::CopyTable(i);
+        if (t != 0) others += " P" + std::to_string(i + 1) + " copy " + place(actor_of(t));
+    }
+    for (std::size_t i = 0; i < CoopNativeGuard::kSeatSlots; ++i) {
+        const std::uint64_t t = CoopNativeGuard::SeatTable(i);
+        if (t != 0) others += " seat " + std::to_string(i + 1) + " " + place(actor_of(t));
+    }
+    LOG_INFO(Core, "coop: no-escape box: the game asked for OutOfNoEscapeArea ({}; ask {}): our Link {}{}",
+             taken ? "taken" : "not taken", n, link ? place(*link) : std::string("?"),
+             others.empty() ? std::string(", no other player's Player listed") : ", listed:" + others);
+}
+
 // carry-chest-0130 (log only): after a lift, the lifted player's game starts no event until a load; the event
 // manager's request main+0xd7a820 refuses a starter with actor +0x30 bit 16 or +0x4ac & 3 (carry-rca-rc13). When it
 // refuses a request whose starter link (arg + 0x1950 or + 0x1968: unit +0x8, id +0x10, CoopNativeGuard) is our
@@ -3750,6 +3855,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             request_arg = 0;
             if (named) {
                 named = false;
+                if (std::string_view(name) == "OutOfNoEscapeArea") SayNoEscapeAsk(x[0] != 0);  // row 509 (F3)
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
                 CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
             }
@@ -3848,6 +3954,28 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 CoopRuntime::Write(x[0] + kCountBits, &cleared, sizeof cleared);
                 return 1;
             }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_NAVI_POS) {
+        // design-fix-494 option C (patch 0075, hos_coop_navi_pos.h, coop_navi_pos.h): the point Navi flies to for one
+        // of her target slots (x0 the slot). For a slot holding ANOTHER player's body (the snapshot NaviOverrideFrame
+        // publishes once a frame; never our own Link) its affiliation byte reads Enemy during the call, so her own AI
+        // takes the manager's place (over the head) instead of the wait place beside the face; phase 1 puts Player
+        // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs.
+        // AI queries may run off the main thread: the held slot is per thread.
+        thread_local CoopNaviPos::Held held;
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
+        if (phase == 0) {
+            if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
+                static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
+                if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
+                    LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
+                }
+            }
+        } else if (phase == 1) {
+            CoopNaviPos::Leave(read, write, held);
         }
         return 0;
     }
@@ -4969,6 +5097,13 @@ COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {
     return CoopNativeGuard::Words();
 }
 static_assert(CoopNativeGuard::kSlots == HOS_COOP_NATIVE_GUARD_SLOTS);
+// Row 509 (patch 0078, hos_coop_seat_links.h): the local co-op seats' Links' component tables, for Hookshot's guard of
+// the game's PlayerStatus.CurrentPos write (only our Link writes it).
+COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_links(void) {
+    return CoopNativeGuard::SeatWords();
+}
+static_assert(CoopNativeGuard::kSeatSlots == HOS_COOP_SEAT_SLOTS);
+static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
 // Row 312 (patch 0062, hos_coop_lift_prompt.h): the lift's mode word for Hookshot's action-prompt guard (no prompt
 // on a carried Link).
 COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_lift_prompt_word(void) {

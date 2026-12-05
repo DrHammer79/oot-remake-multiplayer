@@ -2886,6 +2886,151 @@ class MergeMembersUnderContentsTest(MergeMembersTest):
 
 
 @unittest.skipIf(zstandard is None, "needs zstandard")
+class OtherActorsTest(unittest.TestCase):
+    """Row 506 (chubblex, 0.13.2: crash entering Goron City): a seed made on ootrando.com (zz_OOTRR-CUSTOM) adds
+    Obj_Rando_BrokenRock_A_01, the game's rock with 11 Components for 9, sized near the game's 6,728: the table the game
+    reads gets the room (other_actor_fit), in the winner's managed copy or, when our seed wins, in the pack's own table."""
+
+    setUp, tearDown, say, path, put_table, table, mark_ours, run_merge = (
+        MergeTablesTest.setUp, MergeTablesTest.tearDown, MergeTablesTest.say, MergeTablesTest.path,
+        MergeTablesTest.put_table, MergeTablesTest.table, MergeTablesTest.mark_ours, MergeTablesTest.run_merge)
+
+    PARENT = "Work/Actor/WallCrack.engine__actor__ActorParam.gyml"
+    GAME_AP = "Actor/Obj_BrokenRock_A_01.engine__actor__ActorParam.bgyml"
+    RANDO_AP = "Actor/Obj_Rando_BrokenRock_A_01.engine__actor__ActorParam.bgyml"
+    PUPPET = "Puppet/new.bfres"
+
+    def ap(self, n):
+        return byml.dumps({"$parent": self.PARENT, "Components": {f"C{i}": f"Work/Component/X{i}.gyml" for i in range(n)}})
+
+    def put_pack(self, folder, actor, members):
+        d = os.path.join(folder, "Pack", "Actor")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, actor + ".pack.zs"), "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(sarc.write(members)))
+
+    def put_game(self):
+        self.put_pack(self.romfs, "Obj_BrokenRock_A_01", {self.GAME_AP: self.ap(9)})
+        t = rstb.Rstb(by_crc={rstb.Rstb.crc(self.GAME_AP): 6728})
+        p = os.path.join(self.romfs, "System", "Resource", NAME)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(t.dumps()))
+
+    def put_seed(self, name, entry=6728):
+        self.put_table(name, {rstb.Rstb.crc(self.RANDO_AP): entry})
+        self.put_pack(self.path(name, "romfs"), "Obj_Rando_BrokenRock_A_01", {self.RANDO_AP: self.ap(11)})
+
+    def need(self):
+        return 6728 + 2 * (len(self.ap(11)) - len(self.ap(9))) + 0x1000
+
+    def files(self):
+        out = {}
+        for d, _, fs in os.walk(self.mods):
+            for f in fs:
+                out[os.path.relpath(os.path.join(d, f), self.mods)] = read(os.path.join(d, f))
+        return out
+
+    def test_a_site_seed_that_wins_gets_the_room_in_its_merged_table(self):
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM")
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table("zz_OOTRR-CUSTOM").get(self.RANDO_AP), self.need())
+        self.assertIn(f"Size tables: zz_OOTRR-CUSTOM: 1 files of its actors given more room ({self.RANDO_AP} 6728 -> "
+                      f"{self.need()}).", self.lines)
+        # The next start: the cache, no pack read, the merge already done.
+        before = self.files()
+        real = mt.size_guard.other_shorts
+        mt.size_guard.other_shorts = lambda *a: self.fail("scanned again")
+        try:
+            self.assertEqual(self.run_merge(), 0)
+        finally:
+            mt.size_guard.other_shorts = real
+        self.assertTrue(any("already" in l for l in self.lines), self.lines)
+        self.assertEqual(self.files(), before)
+        # A seed made again with the room: nothing raised, the cache read again.
+        self.put_seed("zz_OOTRR-CUSTOM", entry=self.need() + 10)
+        self.run_merge()
+        self.assertEqual(self.table("zz_OOTRR-CUSTOM").get(self.RANDO_AP), self.need() + 10)
+        self.assertFalse(any("given more room" in l for l in self.lines), self.lines)
+
+    def test_our_seed_wins_the_room_goes_into_the_pack_table_only(self):
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("aaa-site")            # (a hand-put seed under the pack: not the winner)
+        self.put_table("randomizer-1", {1: 100})
+        self.mark_ours("randomizer-1")
+        site = read(self.path("aaa-site", "romfs", "System", "Resource", NAME))
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table(PACK).get(self.RANDO_AP), self.need())
+        self.assertEqual(self.table(PACK).get(self.PUPPET), 77)
+        self.assertEqual(read(self.path("aaa-site", "romfs", "System", "Resource", NAME)), site)  # (never written)
+        self.assertFalse(os.path.exists(self.path("aaa-site", mt.KEEP_DIR)))
+        seed_stamp = read(self.path("randomizer-1", mt.KEEP_DIR, mt.STAMP))
+        # The site seed taken out: the pack's own table back, our seed's stamp as it was (not made again).
+        shutil.rmtree(self.path("aaa-site"))
+        self.run_merge()
+        self.assertIsNone(self.table(PACK).get(self.RANDO_AP))
+        self.assertFalse(os.path.exists(self.path(PACK, mt.KEEP_DIR, NAME)))
+        self.assertFalse(os.path.exists(os.path.join(self.mods, mt.OTHER_ACTORS_FILE)))
+        # (the pack named in our seed's stamp as it shipped, before and after: the raise never makes the seed again)
+        pack_in = [l for l in seed_stamp.split(b"\n") if l.startswith(b"in contents/")]
+        self.assertEqual(len(pack_in), 1)
+        self.assertIn(pack_in[0], read(self.path("randomizer-1", mt.KEEP_DIR, mt.STAMP)).split(b"\n"))
+
+    def test_a_broken_pack_is_left_out_and_the_start_goes_on(self):
+        # (review-504 s9: a SARC cut short inside a valid zstd frame raised struct.error out of the start)
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM")
+        d = self.path("zz_OOTRR-CUSTOM", "romfs", "Pack", "Actor")
+        whole = sarc.write({self.RANDO_AP: self.ap(11)})
+        with open(os.path.join(d, "Obj_Broken.pack.zs"), "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(whole[:30]))
+        self.assertEqual(self.run_merge(), 0)
+        self.assertTrue(any("Obj_Broken.pack.zs could not be read" in l for l in self.lines), self.lines)
+        self.assertEqual(self.table("zz_OOTRR-CUSTOM").get(self.RANDO_AP), self.need())   # (the good pack still checked)
+
+    def test_without_other_actor_packs_nothing_new_is_written(self):
+        # Our pack and our seed only (every 0.13.3 player without such a seed): stamps byte-identical to a merge
+        # without the guard, no cache file, no new line.
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_pack(self.path(PACK, "romfs"), "CoopPuppet", {self.PUPPET: b"x" * 50})
+        self.put_table("randomizer-1", {1: 90})
+        self.mark_ours("randomizer-1")
+        self.put_pack(self.path("randomizer-1", "romfs"), "Obj_Rando_BrokenRock_A_01", {self.RANDO_AP: self.ap(11)})
+        real = mt.other_actor_fit
+        mt.other_actor_fit = lambda *a, **k: {}
+        try:
+            self.run_merge()
+        finally:
+            mt.other_actor_fit = real
+        before = self.files()
+        self.run_merge()
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.lines, ["Size tables: randomizer-1 has the other mods' entries already (merged at an "
+                                      "earlier start)."])
+        self.assertFalse(os.path.exists(os.path.join(self.mods, mt.OTHER_ACTORS_FILE)))
+
+    def test_an_other_mod_with_room_changes_no_stamp(self):
+        self.put_game()
+        self.put_table(PACK, {1: 100}, {self.PUPPET: 77})
+        self.put_seed("zz_OOTRR-CUSTOM", entry=self.need())
+        real = mt.other_actor_fit
+        mt.other_actor_fit = lambda *a, **k: {}
+        try:
+            self.run_merge()
+        finally:
+            mt.other_actor_fit = real
+        stamp = read(self.path("zz_OOTRR-CUSTOM", mt.KEEP_DIR, mt.STAMP))
+        self.run_merge()
+        self.assertEqual(read(self.path("zz_OOTRR-CUSTOM", mt.KEEP_DIR, mt.STAMP)), stamp)
+        self.assertTrue(any("already" in l for l in self.lines), self.lines)
+
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
 class RandoSeedOverlayTest(unittest.TestCase):
     """Player report 393 (0.12.0, a seed made on the Mods tab, then the Insert menu's Restart now): the seed's romfs won
     the actor table (no CoopPuppet_* rows: the others invisible) and the menus' layout and message archives (the

@@ -29,7 +29,7 @@ module then finds no CoopFormSwap_00 and D-pad Down keeps P1's hold toggle, coop
   UI/LayoutArchiveCategory: CoopFormSwap_00 listed under Common (in name order).
   RSDB/UIScreen: its row, Class UISimpleInfoScreen (the banner's class: it reads no pad and fills nothing; co-op opens
       and closes it by vtable slots 5 and 6, as the chat window CoopTalk_00), no IsEnableControl, the item choice's
-      DrawUnitId and IsAllocTextureDataOnInitialize (its slots' pictures, P-ICONS), SortKey between the item choice's
+      DrawUnitId (not its IsAllocTextureDataOnInitialize: no picture is set, row 500), SortKey between the item choice's
       backdrop and the item choice itself (only one of the two is ever open: the swap opens on D-pad Down).
   Mals/*: LayoutMsg/CoopFormSwap_00.msbt, a copy of ShortCut_01.msbt in each language (the guides' words are the
       game's own; no new text), the Select guide's letter the A button's (U+E040, docs/game-ui.md: A picks, as letting
@@ -68,7 +68,11 @@ SCREENS = "RSDB/UIScreen.Product.111.rstbl.byml.zs"
 MALS_GLOB = pause_menu.MALS_GLOB
 MSG = "LayoutMsg/%s.msbt"
 COPIES = coop_menu.COPIES
-ROW_KEYS_FROM_SOURCE = ("DrawUnitId", "IsAllocTextureDataOnInitialize")
+# Not IsAllocTextureDataOnInitialize (row 500/448, fix-500c): it keeps the item choice's texture data in the UI
+# parent heap all game long (the row is Resident), the room the 1.5 MB LoadingFade_00 screen needs at every load;
+# the swap screen sets no picture (coop_form_swap_screen.cpp Fill hides each slot's), as SimpleInfo_00 and
+# CoopTalk_00 (the same class, Resident, no such key) set none.
+ROW_KEYS_FROM_SOURCE = ("DrawUnitId",)
 
 
 class FormSwapError(ValueError):

@@ -112,7 +112,9 @@ class TablesTest(unittest.TestCase):
         self.assertEqual(ours["BodyLayoutFile"], fs.SCREEN)
         self.assertNotIn("IsEnableControl", ours)   # (never reads the pad)
         self.assertEqual(ours["SortKey"], 6699)     # (over the backdrop, under the item choice)
-        self.assertEqual((ours["DrawUnitId"], ours["IsAllocTextureDataOnInitialize"]), (1, True))
+        self.assertEqual(ours["DrawUnitId"], 1)
+        self.assertEqual(ours["LifetimeGroup"], "Resident")   # (the module finds the screen, it never makes one)
+        self.assertNotIn("IsAllocTextureDataOnInitialize", ours)   # (row 500: no texture data held all game)
         self.assertEqual([r["Name"] for r in out], sorted(r["Name"] for r in out))
         self.assertEqual(len(fs.add_row(out)), len(out))   # (once)
 

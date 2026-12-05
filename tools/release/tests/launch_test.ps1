@@ -1754,6 +1754,29 @@ exit 0
         Check (-not (Find-KitHookshotGameToCopy $cp "$want-x" @($hk))) 'kit-copy: another kit''s game of another stamp -> not copied'
         Check (-not (Find-KitHookshotGameToCopy $hk (Get-KitHookshotStamp $hk) @($hk))) 'kit-copy: a kit never copies from itself'
         Check (-not (Find-KitHookshotGameToCopy $cp $want @($cp, (Join-Path $hk 'nothing')))) 'kit-copy: no other built kit -> not copied'
+        # Row 505: a remembered kit on a drive that is gone now (kits.txt "E:\..."; Join-Path threw "Cannot find drive" and
+        # stopped the build) is skipped, and the other kits are still looked at.
+        $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+        if ($noDrive) {
+            $gone = "$($noDrive):\Squadala-old"
+            $r = $null; $threw = ''
+            try { $r = Find-KitHookshotGameToCopy $cp $want @($gone, $hk) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and $r -eq (Join-Path ([System.IO.Path]::GetFullPath($hk)) 'hookshot\game')) "row 505: a kit on a gone drive ($gone) is skipped, the next kit still copied [$threw]"
+            $threw = ''
+            try { $r = Find-KitHookshotGameToCopy $cp $want @($gone) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and -not $r) "row 505: only a kit on a gone drive -> not copied, no throw [$threw]"
+            Check (-not (Get-KitHookshotExe "$gone\hookshot\game") -and -not (Test-KitHookshotDlss "$gone\hookshot\game") -and -not (Test-KitHookshotFsr4 "$gone\hookshot\game")) 'row 505: a game folder on a gone drive has no exe, DLSS or FSR 4 (no throw)'
+            # an -Out game on a gone drive: the kit's own folder is used, the start says 'moved' and names the drive's folder
+            $keepNamed = Read-File (Join-Path $cp 'hookshot\game-folder.txt')
+            Write-File (Join-Path $cp 'hookshot\game-folder.txt') "$gone\my game`n"
+            $threw = ''
+            try { $gg = Get-KitHookshotGame $cp; $nn = Get-KitHookshotNeed $cp; $tt = Get-KitHookshotNeedText $nn $gg $true $cp } catch { $threw = $_.Exception.Message }
+            Check (-not $threw -and $gg -eq $cg -and $nn -eq 'moved' -and $tt -like "*$gone\my game*not there now*") "row 505: an -Out game on a gone drive -> own folder, 'moved', its folder named [$threw|$gg|$nn]"
+            $threw = ''
+            try { $ex = @(Get-KitLogGameExes $cp @()) } catch { $threw = $_.Exception.Message }
+            Check (-not $threw) "row 505: collect-logs' game list with an -Out game on a gone drive: no throw [$threw]"
+            Write-File (Join-Path $cp 'hookshot\game-folder.txt') $keepNamed
+        }
         # NVIDIA DLSS (#234): another kit's game is copied only with DLSS as this kit chose (NVIDIA's files only after its own yes)
         Check (-not (Find-KitHookshotGameToCopy $cp $want @($hk) -Dlss $true)) 'dlss: a kit with DLSS on does not copy a game without it'
         $hkNgx = Join-Path $hk 'hookshot\game\ngx'
@@ -2050,6 +2073,19 @@ try {
     Check ((Get-KitName $old) -eq 'oot-coop-v1') 'kits: the name from VERSION.txt'
     Check ((Copy-KitGameFilesFrom $new $others) -eq $nup -and (Get-Content "$new\hookshot\game-files.txt") -eq $nup) 'kits: the new kit takes the old one''s game file (no question)'
     Check ((Copy-KitGameFilesFrom $new $others) -eq '') 'kits: a kit with its own game file keeps it'
+    # Row 505: a kits.txt line on a drive that is gone now (an unplugged USB drive) is dropped from the list, never a throw.
+    $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($noDrive) {
+        $gone = "$($noDrive):\Squadala-old"
+        [System.IO.File]::WriteAllLines($list, [string[]]@($gone, $old, $new))
+        $threw = ''; $others = @()
+        try { $others = @(Register-KitFolder $list $new) } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $others.Count -eq 1 -and $others[0] -eq $old) "row 505: kits.txt line on a gone drive -> skipped, the other kit still seen [$threw]"
+        Check (-not (@(Get-Content -LiteralPath $list) -contains $gone)) 'row 505: the gone drive''s line is dropped from kits.txt'
+        $threw = ''
+        try { $n = Get-KitName $gone; $c = Copy-KitGameFilesFrom (Join-Path $sk 'third kit') @($gone) } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $n -eq '' -and $c -eq '') "row 505: a kit on a gone drive has no name and no game file to take (no throw) [$threw]"
+    }
 
     # Whole starts of a Hookshot-only kit, with a stub play.ps1.
     function New-StartKit([string]$Dir) {
@@ -2491,6 +2527,12 @@ try {
     Write-File "$lsHome\downloads\$('ab' * 32).zip" 'ZIP'
     Check ((Get-KitLongshotImageDir $ls) -eq "$ls\bin") 'longshot: a builder''s game folder: its image is in bin\'
     Check ((Get-KitLongshotImageDir $wk) -eq '') 'longshot: no image.bin: no Longshot game'
+    $noDrive = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($noDrive) {
+        $threw = ''; $r = 'x'; $i = 'x'
+        try { $r = Get-KitLongshotImageDir "$($noDrive):\Longshot"; $i = Get-KitLongshotGameInfo "$($noDrive):\Longshot" } catch { $threw = $_.Exception.Message }
+        Check (-not $threw -and $r -eq '' -and $null -eq $i) "row 505: a remembered Longshot folder (longshot-folder.txt) on a gone drive: no game, no throw [$threw]"
+    }
     $info = Get-KitLongshotGameInfo $ls
     Check ($info.version -eq 'v3.0.0-rc.3' -and $info.home -eq $lsHome) "longshot: version and builder home from longshot_version.txt [$($info.version) $($info.home)]"
     $homes = @(Get-KitLongshotHomes $info.home "$wk\no-appdata")
@@ -2530,6 +2572,10 @@ try {
             if ($how -eq 'all' -or ($how -eq 'web' -and $Method -eq 'web')) { throw 'The underlying connection was closed: An unexpected error occurred on a send.' }
             if ($how -eq 'gone') { throw 'curl.exe: curl: (22) The requested URL returned error: 404 (exit 22)' }
             if ($how -eq 'bad') { Write-File $Out 'something else'; return }
+            if ($how -eq 'half') {
+                if (-not (Test-Path -LiteralPath $Out)) { [IO.File]::WriteAllText($Out, 'the pinned'); throw 'The operation has timed out.' }
+                [IO.File]::AppendAllText($Out, ' file'); return
+            }
             Copy-Item -LiteralPath $good -Destination $Out
         }
         function Reset-Dl { $script:tries = @(); $script:fail = @{}; $script:KitBadHosts = @{}; Remove-Item -LiteralPath "$dl\out.bin" -Force -ErrorAction SilentlyContinue }
@@ -2577,6 +2623,19 @@ try {
 
         Reset-Dl
         Check ((Get-KitDownload @('https://a.example/f') "$dl\out.bin" '' @() 4 0) -match 'no SHA-256' -and $script:tries.Count -eq 0) 'download: nothing is fetched without a SHA-256 to check it against'
+
+        # stall mode (mirror_longshot.ps1): a try that broke off leaves its .part, and the next try goes on from it
+        Reset-Dl; $script:fail['a.example'] = 'half'; Remove-Item -LiteralPath "$dl\out.bin.part" -Force -ErrorAction SilentlyContinue
+        $script:KitFetchStallSec = 30
+        try { $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0 } finally { $script:KitFetchStallSec = 0 }
+        Check ($r -eq '' -and (Read-File "$dl\out.bin") -eq 'the pinned file' -and ($script:tries -join ',') -eq 'a.example/web,a.example/web') "download: stall mode keeps the .part between tries [$r $($script:tries -join ',')]"
+        Reset-Dl; Write-File "$dl\out.bin.part" 'the pinned file'
+        $script:KitFetchStallSec = 30
+        try { $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0 } finally { $script:KitFetchStallSec = 0 }
+        Check ($r -eq '' -and $script:tries.Count -eq 0 -and (Read-File "$dl\out.bin") -eq 'the pinned file') "download: stall mode takes a whole, right .part without a try [$($script:tries -join ',')]"
+        Reset-Dl; Write-File "$dl\out.bin.part" 'a leftover'
+        $r = Get-KitDownload @('https://a.example/f') "$dl\out.bin" $goodSha @() 4 0
+        Check ($r -eq '' -and (Read-File "$dl\out.bin") -eq 'the pinned file') 'download: without stall mode a leftover .part is not used'
     }
     # the real fetchers on file:// (Invoke-WebRequest and curl.exe), and a test-blocked host falling back to the mirror
     $script:KitBadHosts = @{}
@@ -2588,6 +2647,73 @@ try {
     Check ((Read-File (Join-Path $br 'web.bin')) -eq 'the pinned file' -and (Read-File (Join-Path $br 'curl.bin')) -eq 'the pinned file') 'download: a folder with [ ] in its name: both fetchers'
     $threw = ''; try { Invoke-KitFetch "$feed/missing.bin" "$dl\m.bin" 'curl' } catch { $threw = $_.Exception.Message }
     Check ($threw -match '^curl\.exe: ') "download: a failed curl.exe throws its own reason [$threw]"
+    # stall mode on a real HTTP server (localhost): /stall sends half of what is asked and then nothing for 15 s; a try
+    # fails after StallSec (2 s; curl.exe's speed is an average over about 5 s, so up to ~7 s there: still well before
+    # the server's own reset), keeps its bytes, and the next try (Range) gets only the rest. Both fetchers.
+    $big = Join-Path $dl 'big.bin'
+    $rnd = New-Object byte[] (3MB); (New-Object Random 7).NextBytes($rnd); [IO.File]::WriteAllBytes($big, $rnd)
+    $bigSha = (Get-FileHash -LiteralPath $big -Algorithm SHA256).Hash.ToLowerInvariant()
+    $tcp = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $tcp.Start(); $port = $tcp.LocalEndpoint.Port; $tcp.Stop()
+    $ranges = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
+    $lis = New-Object Net.HttpListener; $lis.Prefixes.Add("http://localhost:$port/"); $lis.Start()
+    $srv = [PowerShell]::Create().AddScript({
+        param($l, $File, $Ranges)
+        $bytes = [IO.File]::ReadAllBytes($File)
+        while ($l.IsListening) {
+            try { $c = $l.GetContext() } catch { break }
+            $q = $c.Request; $r = $c.Response; $from = 0
+            $rg = $q.Headers['Range']; [void]$Ranges.Add("$($q.Url.AbsolutePath) $rg")
+            if ($rg -match '^bytes=(\d+)-$') { $from = [int]$Matches[1] }
+            try {
+                if ($from -ge $bytes.Length) { $r.StatusCode = 416; $r.Close(); continue }
+                if ($from -gt 0) { $r.StatusCode = 206; $r.AddHeader('Content-Range', "bytes $from-$($bytes.Length - 1)/$($bytes.Length)") }
+                $len = $bytes.Length - $from; $r.ContentLength64 = $len
+                if ($q.Url.AbsolutePath -eq '/stall') {
+                    $r.OutputStream.Write($bytes, $from, [int]($len / 2)); $r.OutputStream.Flush()
+                    Start-Sleep -Seconds 15; $r.Abort(); continue
+                }
+                $r.OutputStream.Write($bytes, $from, $len); $r.Close()
+            } catch { try { $r.Abort() } catch { } }
+        }
+    }).AddArgument($lis).AddArgument($big).AddArgument($ranges)
+    $srvRun = $srv.BeginInvoke()
+    try {
+        $script:KitFetchStallSec = 2
+        foreach ($m in 'web', 'curl') {
+            $out = "$dl\stall-$m.bin.part"; $ranges.Clear()
+            $t = [Diagnostics.Stopwatch]::StartNew(); $threw = ''
+            try { Invoke-KitFetch "http://localhost:$port/stall" $out $m } catch { $threw = $_.Exception.Message }
+            $part = if (Test-Path -LiteralPath $out) { (Get-Item -LiteralPath $out).Length } else { 0 }
+            Check ($threw -and $t.Elapsed.TotalSeconds -lt $(if ($m -eq 'curl') { 12 } else { 7 }) -and $part -gt 0 -and $part -lt $rnd.Length) "download: stall mode ($m): a stuck connection fails in time and keeps its bytes [$([int]$t.Elapsed.TotalSeconds) s, $part bytes, $threw]"
+            while ($t.Elapsed.TotalSeconds -lt 16) { Start-Sleep -Milliseconds 200 }   # (the one-request-at-a-time server is done with /stall)
+            Invoke-KitFetch "http://localhost:$port/good" $out $m
+            $sha = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+            Check ($sha -eq $bigSha -and ($ranges -join '|') -match "/good bytes=$part-") "download: stall mode ($m): the next try asks only for the rest and the file is whole [$($ranges -join '|')]"
+        }
+        # (review-0140-o) a .part as long as the file but wrong: the server answers 416. The web fetch throws the .part
+        # away itself; curl.exe -C - takes the 416 for "whole already" (exit 0), so Get-KitDownload sees the SHA-256
+        # differ after a resumed try and starts again from 0. Both through Get-KitDownload (curl.exe forced in a scope).
+        $wrong = New-Object byte[] ($rnd.Length)
+        $out = "$dl\wrong-web.bin.part"; [IO.File]::WriteAllBytes($out, $wrong); $threw = ''
+        try { Invoke-KitFetch "http://localhost:$port/good" $out 'web' } catch { $threw = $_.Exception.Message }
+        Check ((-not (Test-Path -LiteralPath $out)) -and $threw -match '416') "download: stall mode (web): a whole but wrong .part (416) is thrown away [$threw]"
+        $realFetch = ${function:Invoke-KitFetch}
+        foreach ($m in 'web', 'curl') {
+            $script:KitBadHosts = @{}
+            [IO.File]::WriteAllBytes("$dl\wrong-$m.bin.part", $wrong)
+            $r = & {
+                if ($m -eq 'curl') { function Invoke-KitFetch([string]$Url, [string]$Out, [string]$Method) { & $realFetch $Url $Out 'curl' } }
+                Get-KitDownload @("http://localhost:$port/good") "$dl\wrong-$m.bin" $bigSha @() 4 0
+            }
+            $ok = (Test-Path -LiteralPath "$dl\wrong-$m.bin") -and (Get-FileHash -LiteralPath "$dl\wrong-$m.bin" -Algorithm SHA256).Hash.ToLowerInvariant() -eq $bigSha
+            Check ($r -eq '' -and $ok) "download: stall mode ($m): Get-KitDownload gets past a whole but wrong .part [$r]"
+        }
+    } finally {
+        $script:KitFetchStallSec = 0
+        $lis.Stop(); $lis.Close()
+        try { [void]$srv.EndInvoke($srvRun) } catch { }
+        $srv.Dispose()
+    }
     $env:OOT_COOP_TEST_BLOCK_HOST = 'magicbean\.dev$'
     try { $r = Get-KitDownload @('https://git.magicbean.dev/MagicBeanDev/Longshot/releases/download/x/good.bin') "$dl\blocked.bin" $goodSha @("$feed/good.bin") 2 0 }
     finally { Remove-Item env:OOT_COOP_TEST_BLOCK_HOST -ErrorAction SilentlyContinue }

@@ -2114,6 +2114,34 @@ TEST_CASE("form move P1: no wall-clock speed, Link-drives code or form mask 0 is
     }
 }
 
+// design-fix-493-2 phase 1 (review-0140-n C1): the forms' live lock reads Navi's LockingOn with NO session check
+// (ShareNavi reads it before its session / NAVI_SHARE early return), the forms path never reads the cursor link.
+TEST_CASE("fix-493 P1: LockingOn read before ShareNavi's session check, forms use the live lock (source)") {
+    const std::string fairy = Source("coop_fairy.cpp");
+    const auto share = fairy.find("void ShareNavi(");
+    REQUIRE(share != std::string::npos);
+    const auto read = fairy.find("ReadOwnLockingOn(guest, s, now_ms);", share);
+    const auto gate = fairy.find("if (off || session == nullptr) {", share);
+    REQUIRE(read != std::string::npos);
+    REQUIRE(gate != std::string::npos);
+    CHECK(read < gate);
+    const auto read_fn = fairy.find("void ReadOwnLockingOn(");
+    REQUIRE(read_fn != std::string::npos);
+    const std::string body = fairy.substr(read_fn, fairy.find("\n}\n", read_fn) - read_fn);
+    for (const char* gate : {"session ==", "session !=", "Session*", "with_client"}) {  // (no session test or use)
+        CAPTURE(gate);
+        CHECK(body.find(gate) == std::string::npos);
+    }
+    CHECK(body.find("NaviStateOff") == std::string::npos);
+    const std::string game = Source("coop_enemy_forms_game.cpp");
+    CHECK(game.find("CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn()") != std::string::npos);
+    const std::string anchor = Source("coop_form_anchor.cpp") + Source("coop_form_anchor.h");
+    for (const char* gone : {"kLockManagerSlot", "kLockLinkId"}) {
+        CAPTURE(gone);
+        CHECK(anchor.find(gone) == std::string::npos);
+    }
+}
+
 // design-form-actions-all phase 1: every native move on its button (coord reports/design-form-actions-all.md 4.3,
 // appendix T1 = coop_enemy_forms_kinds.h rows).
 namespace {
@@ -2465,4 +2493,95 @@ TEST_CASE("form actions P2: a ReDead scream then its walk, the walk is told to t
     CHECK_FALSE(sent.Take(verb::kWalk, true));
     CHECK(sent.Take(verb::kWalk, false, "Paralysis"));   // a second scream: a new move
     CHECK(sent.Take(verb::kWalk, false, "Paralysis"));
+}
+
+// design-fix-496 P1 (row 497): a downed Link (down but not out holds his life at 1) starts no form, the forms button
+// is not armed, a form on a Link who goes down ends, and no pick / start lands around a death.
+TEST_CASE("fix-497 F1: a downed Link starts no form and the forms button is not armed") {
+    StartWorld s;
+    s.form_in_pack = true;
+    s.link_life = 1;  // (the DBNO guard's life while downed)
+    REQUIRE(CanStart(s) == NoStart::none);
+    s.downed = true;
+    CHECK(CanStart(s) == NoStart::downed);
+    CHECK(NoStartName(NoStart::downed) != "?");
+    s.link_life = 0;
+    CHECK(CanStart(s) == NoStart::dead);  // (no life still wins)
+
+    ArmWorld w;
+    w.form_in_pack = true;
+    w.in_play = true;
+    w.link_known = true;
+    w.child = true;
+    w.link_life = 1;
+    REQUIRE(StickArmed(w));
+    w.downed = true;
+    CHECK_FALSE(StickArmed(w));
+    w.link_known = false;  // (before the caller reads Link: still not armed)
+    CHECK_FALSE(StickArmed(w));
+    w.form_on = true;  // (a form on is still watched; F4 ends it the same frame)
+    CHECK(StickArmed(w));
+}
+
+TEST_CASE("fix-497 F3: no start while Link's lethal loss is owed, allowed after it was given") {
+    Session s;
+    Session::In i;
+    i.start.form_in_pack = true;
+    i.start.link_life = 10;  // (the loss not given yet: his life still reads full)
+    i.link_known = true;
+    i.toggle = true;
+    i.start.dying = true;
+    auto out = s.Step(i, 0);
+    CHECK(out.refused == NoStart::dead);
+    CHECK_FALSE(out.want);
+    CHECK_FALSE(s.On());
+    i.start.dying = false;  // the loss given (solo: life 0 refuses it as dead; DBNO: downed refuses it)
+    i.start.downed = true;
+    i.start.link_life = 1;
+    out = s.Step(i, 10);
+    CHECK(out.refused == NoStart::downed);
+    i.start.downed = false;  // revived
+    i.start.link_life = 6;
+    out = s.Step(i, 20);
+    CHECK(out.refused == NoStart::none);
+    CHECK(out.want);
+}
+
+TEST_CASE("fix-497 F3: a pick is dropped while the form dies or the loss is owed, a death ends the restart") {
+    CHECK_FALSE(PickDropped(false, false, false));
+    CHECK_FALSE(PickDropped(true, false, false));
+    CHECK(PickDropped(true, true, false));    // the form's life 0, its Die playing
+    CHECK_FALSE(PickDropped(false, true, false));  // (form_died left over from the last form, plain Link: a pick works)
+    CHECK(PickDropped(false, false, true));   // after form_dead, before the lethal loss
+    CHECK(DeathEndsRestart(Leave::form_dead));
+    CHECK(DeathEndsRestart(Leave::link_dead));
+    CHECK_FALSE(DeathEndsRestart(Leave::button));
+    CHECK_FALSE(DeathEndsRestart(Leave::none));
+}
+
+TEST_CASE("fix-497 F4: Link downed while formed ends the form as link_dead, never during the form's own death") {
+    World w;
+    w.link_life = 1;
+    w.link_downed = true;
+    CHECK(LeaveFor(w) == Leave::link_dead);
+    w.form_died = true;  // the form dying: its death runs to its end first
+    CHECK(LeaveFor(w) == Leave::none);
+    w.form_die_done = true;
+    CHECK(LeaveFor(w) == Leave::form_dead);
+
+    Session s;
+    Session::In i;
+    i.start.form_in_pack = true;
+    i.start.link_life = 12;
+    i.link_known = true;
+    i.toggle = true;
+    REQUIRE(s.Step(i, 0).want);
+    i.toggle = false;
+    i.form_live = i.node = true;
+    REQUIRE(s.Step(i, 10).want);
+    i.start.downed = true;  // a hazard reached our hidden Link: the guard holds his life at 1
+    i.start.link_life = 1;
+    const auto out = s.Step(i, 20);
+    CHECK(out.left == Leave::link_dead);
+    CHECK_FALSE(out.want);
 }

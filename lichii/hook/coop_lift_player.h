@@ -751,6 +751,41 @@ inline bool BombCandidate(bool held, bool live, bool stand_in) { return held && 
 // next director frame once it is no longer the candidate); at most kLetGoWaitMs, then deleted anyway.
 inline constexpr std::uint64_t kLetGoWaitMs = 200;
 inline bool DeleteWaits(bool natively_held, std::uint64_t waited_ms) { return natively_held && waited_ms < kLetGoWaitMs; }
+
+// Row 501 (owner 12-04: "when I held a bomb it would appear in my right hand instead of in both hands";
+// reports/design-fix-501.md). The game pins a held thing to the hand bone the frame its Lifter takes it, while the
+// arms come later, from 'CommonUpper' once the carry variables read back as the carry: every frame in between (and
+// every frame the game put its own LiftableType 8 back) the thing sat on one hand with the arm down.
+// F1, arms first: a wanted, not yet held candidate is ARMING: the carry variables are written and 'CommonUpper' asked
+// (CarrierPoseCall) before the Lifter's bind/lift steps, which wait (ThirdHold busy: no try spent) until the walk
+// layer shows and every carry variable reads back as its player's, or kArmsFirstFrames passed (then it lifts anyway,
+// said once a carry). Until the lift the copy follows its owner's places on today's pre-take path (coop_spawn: the
+// followed place + setter of a copy no Lifter holds; review-0140-o R2). Not for a player carry (ThirdHoldCall).
+inline constexpr int kArmsFirstFrames = 20;
+inline bool ArmsReady(bool shows, bool vars_kept, int frames_arming) {
+    return (shows && vars_kept) || frames_arming >= kArmsFirstFrames;
+}
+// F3b, one hold per carry: a holder's candidate stays the bomb copy it has while that copy is still a live held bomb
+// of the holder this frame (`current_still_held`); a second held bomb of the same holder does not replace it (owner
+// 0140b G2 97657-97881: two held at once, the last slot won each frame, 4 takes and drops in 3.8 s). `offered`: this
+// frame's first held bomb of the holder (0 none).
+inline std::uint64_t KeepCandidate(std::uint64_t current, bool current_still_held, std::uint64_t offered) {
+    return current != 0 && current_still_held ? current : offered;
+}
+// F3a: a holder with a held bomb copy in its hands (`in_hands`: the game's bomb or its stand-in, with bomb_holders'
+// gates: review-0140-o R3) is their real Player for the whole hold, also standing still, when its donor takes no
+// bones: a Character Select character, or a player whose poses do not come. A Link player whose poses come keeps its
+// donor (Way A: its bones show the hold).
+inline bool BombHolderReal(bool in_hands, bool character, bool poses_come) {
+    return in_hands && (character || !poses_come);
+}
+// F3a (design-fix-501 F3 a2): the stand-in or game-bomb choice is made at create (HeldBombIsGameBomb) and was never
+// made again when the holder turned ready, so a bomb pulled standing still kept the stand-in (no Lifter can hold it)
+// for the whole hold. A held copy live as the stand-in whose holder is ready now (and that is not being removed,
+// exploding or taken) is made again once as the game's Item_Bomb. Never back the other way.
+inline bool RemakeAsGameBomb(bool held, bool stand_in_live, bool holder_ready, bool removed_or_taking) {
+    return held && stand_in_live && holder_ready && !removed_or_taking;
+}
 }  // namespace object_hold
 
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one

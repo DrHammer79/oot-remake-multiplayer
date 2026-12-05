@@ -53,6 +53,8 @@ Prints what it did, one line each. Exit 0 also when there is nothing to do; 1 wh
 (said why; the game starts anyway and the module says the puppets are off).
 """
 import argparse
+import glob
+import hashlib
 import os
 import shutil
 import struct
@@ -60,9 +62,9 @@ import sys
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import autogen_flags, byml, charsel_names, msbt, pause_menu, rstb, sarc, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import autogen_flags, byml, charsel_names, msbt, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import autogen_flags, byml, charsel_names, msbt, pause_menu, rstb, sarc, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import autogen_flags, byml, charsel_names, msbt, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -1587,7 +1589,7 @@ def drop_keep(root, win_path, fname):
         pass   # (another table's copy or stamp is in there)
 
 
-def fit_in_place(root, codec, win_name, win_path, fname, fit, say):
+def fit_in_place(root, codec, win_name, win_path, fname, fit, say, what=None):
     """The size table the game reads, left as it is otherwise (one of our seeds, or the pack's alone), with the merged
     RSDB tables' entries raised. Raised from the table as the mod shipped it (original_table), which the first start
     that raises anything keeps in `_coop-size-table` with a stamp as merge_one does (undo puts it back): a second
@@ -1623,24 +1625,151 @@ def fit_in_place(root, codec, win_name, win_path, fname, fit, say):
                             prev_line(root, path, ours)).encode("utf-8"))
     write_atomic(path, data)
     shown = "the puppet pack" if fold(win_name) == PACK else win_name
-    say(f"Size tables: the game reads {shown}'s; raised the entries of the merged actor tables "
-        f"({', '.join(sorted(fit))}). Its own table is kept in {win_name}/{KEEP_DIR}.")
+    names = sorted(fit)
+    listed = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    head = what or f"the game reads {shown}'s; raised the entries of the merged actor tables"
+    say(f"Size tables: {head} ({listed}). Its own table is kept in {win_name}/{KEEP_DIR}.")
 
 
 def has_keep(win_path, fname):
     return os.path.isfile(os.path.join(win_path, KEEP_DIR, fname))
 
 
+# Row 506 (chubblex, 0.13.2: "crash every time entering Goron City"): a randomizer seed made elsewhere (ootrando.com's
+# custom seeds: zz_OOTRR-CUSTOM) adds actor packs of its own (Obj_Rando_BrokenRock_A_01: the game's rock with 11
+# Components for 9) with entries near the game's, short for the parse heap: the rc12 crash frame for frame. At each
+# start every enabled mod's actor packs but ours (the puppet pack, our own seeds: sized beside their tables) are held to
+# size_guard.other_shorts against the entry the game will read (the game's table and every enabled mod's as shipped,
+# the largest: Longshot 3.2 merges them all, host/mods.c restbl_merge), and each short entry goes into `fit` of the
+# table the game reads (merge_mods). The scan (zstd, SARC, byml) is kept in OTHER_ACTORS_FILE beside the mods, keyed by
+# each scanned pack's and each table's length and time: a start with the same mods reads only that file. With no
+# other mod's actor pack nothing is read or written (no new stamp line: nothing is merged again).
+OTHER_ACTORS_FILE = "coop-other-actors.txt"
+OTHER_ACTORS_HEAD = "coop-other-actors 1"
+OTHER_ACTORS_SAY = 200   # (packs to read at a start above which a line says it is reading them)
+
+
+def _stat_line(root, path):
+    st = os.stat(path)
+    return f"{os.path.relpath(path, root).replace(os.sep, '/')} {st.st_size} {st.st_mtime_ns}"
+
+
+def _actor_packs(path):
+    d = os.path.join(path, "romfs", "Pack", "Actor")
+    try:
+        return sorted(f for f in os.listdir(d) if f.endswith(".pack.zs") and os.path.isfile(os.path.join(d, f)))
+    except OSError:
+        return []
+
+
+def other_actor_fit(root, romfs, order, codec, say=print):
+    """{table name: {path: entry}}: the entries other mods' actor packs need in the table the game reads (row 506);
+    {} when no other enabled mod has an actor pack (nothing read, nothing written) or the game's romfs is not given."""
+    cache = os.path.join(root, OTHER_ACTORS_FILE)
+    scanned = [(n, p, _actor_packs(p)) for n, p in order if fold(n) != PACK and not is_ours(n, p)]
+    scanned = [(n, p, fs_) for n, p, fs_ in scanned if fs_]
+    game_tables = glob.glob(os.path.join(romfs, *size_guard.TABLE_GLOB)) if romfs else []
+    if not scanned or len(game_tables) != 1:
+        if os.path.isfile(cache):
+            os.remove(cache)
+        return {}
+    fname = os.path.basename(game_tables[0])
+    tables = []   # (each enabled table as it shipped, named by its place and its bytes: a merge's rewrite is the same)
+    for _, p in order:
+        if fname in tables_of(p):
+            t = os.path.join(p, *RESOURCE, fname)
+            with open(original_table(root, p, fname), "rb") as f:
+                tables.append((t, f.read()))
+    key = [OTHER_ACTORS_HEAD, "game " + _stat_line(romfs, game_tables[0])]
+    key += [f"table {os.path.relpath(t, root).replace(os.sep, '/')} {hashlib.sha1(raw).hexdigest()}" for t, raw in tables]
+    key += ["pack " + _stat_line(root, os.path.join(p, "romfs", "Pack", "Actor", f)) for _, p, fs_ in scanned for f in fs_]
+    key_line = "key " + hashlib.sha1("\n".join(key).encode("utf-8")).hexdigest()
+    old = (read_text(cache) or "").split("\n")
+    if old[:2] == [OTHER_ACTORS_HEAD, key_line]:
+        fit, mods = {}, []
+        for line in old[2:]:
+            w = line.split(" ")
+            if w[0] == "fit" and len(w) == 3:
+                fit[w[1]] = int(w[2])
+            elif w[0] == "mod" and len(w) >= 6:
+                mods.append(" ".join(w[1:-4]))
+        for m in mods:
+            say(f"Size tables: {m}: its actors have the room they need (given at an earlier start).")
+        return {fname: fit} if fit else {}
+    count = sum(len(fs_) for _, _, fs_ in scanned)
+    if count > OTHER_ACTORS_SAY:
+        say(f"Size tables: reading {count} actor packs of other mods (once, until they change)...")
+    loaded = [codec.load(raw) for _, raw in tables]
+    with open(game_tables[0], "rb") as f:
+        game_table = codec.load(f.read())
+
+    def entry_of(path):
+        return max([game_table.get(path) or 0] + [t.get(path) or 0 for t in loaded])
+
+    def read_packs(folder, names):
+        for f in names:
+            try:
+                with open(os.path.join(folder, f), "rb") as h:
+                    members = sarc.read(codec.unpack(h.read()))
+            except Exception as e:   # (a broken pack: struct.error, zstd, a cut file; left out, the start goes on)
+                say(f"Size tables: {os.path.relpath(os.path.join(folder, f), root if folder.startswith(root) else romfs)}"
+                    f" could not be read ({type(e).__name__}): left out of the actor check.")
+                continue
+            yield f[:-len(".pack.zs")], members
+
+    game_dir = os.path.join(romfs, "Pack", "Actor")
+    game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs")))
+    mod_packs = [(n, dict(read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_))) for n, p, fs_ in scanned]
+    shorts = size_guard.other_shorts(game_packs, game_table, mod_packs, entry_of)
+    fit, per_mod = {}, {}
+    for s in shorts:
+        fit[s.path] = max(fit.get(s.path, 0), s.need)
+        per_mod.setdefault(s.actor.split(": ", 1)[0], []).append(s)
+    lines = [OTHER_ACTORS_HEAD, key_line]
+    for m, ss in sorted(per_mod.items()):
+        first = ss[0]
+        n = len({x.path for x in ss})
+        say(f"Size tables: {m}: {n} files of its actors given more room ({first.path} {first.entry} -> {first.need}).")
+        lines.append(f"mod {m} {n} {first.path} {first.entry} {first.need}")
+    lines += [f"fit {k} {v}" for k, v in sorted(fit.items())]
+    write_atomic(cache, ("\n".join(lines) + "\n").encode("utf-8"))
+    return {fname: fit} if fit else {}
+
+
 def merge_mods(root, romfs, say=print, fit=None):
     """Merges the winning table of each table name. Returns the number of tables it could not merge.
-    `fit` (merge_rows): RSDB entries the table the game reads must hold at least."""
-    fit = fit or {}
-    order = [(n, p, tables_of(p)) for n, p in load_order(root)]
+    `fit` (merge_rows): RSDB entries the table the game reads must hold at least. Other mods' actor packs add theirs
+    (other_actor_fit, row 506); when one of our seeds wins, those go into the puppet pack's own table instead (kit-owned:
+    Longshot merges every enabled table, the largest entry wins), never into a seed or another mod's folder."""
+    base_fit = fit or {}
     codec = Codec(romfs)
+    try:
+        actor_fit = other_actor_fit(root, romfs, load_order(root), codec, say)
+    except Exception as e:   # (never stops a start: the tables are merged as before)
+        say(f"Size tables: other mods' actors could not be checked ({type(e).__name__}: {e}).")
+        actor_fit = {}
+    order = [(n, p, tables_of(p)) for n, p in load_order(root)]
     failed = 0
+    pack_path = dict((fold(n), p) for n, p, _ in order).get(PACK)
     for fname in sorted({f for _, _, fs_ in order for f in fs_}):
         having = [(n, p) for n, p, fs_ in order if fname in fs_]
         win_name, win_path = having[-1]
+        extra = actor_fit.get(fname, {})
+        if (is_ours(win_name, win_path) and pack_path and fold(win_name) != PACK
+                and any(fold(n) == PACK for n, _ in having)):
+            # (our seed wins: the actors' entries in the pack's own table, which the seed's stamp names as it shipped
+            # (original_table), so the seed is not made again; none now: an earlier raise goes, the pack's table back)
+            if extra or has_keep(pack_path, fname):
+                try:
+                    fit_in_place(root, codec, PACK_DIR, pack_path, fname, extra, say,
+                                 "raised other mods' actor entries in the puppet pack's table (the game merges it in)")
+                except (OSError, ValueError, MergeError) as e:
+                    say(f"Size tables: the puppet pack's could not take other mods' actor sizes ({e}).")
+                    failed += 1
+            extra = {}
+        fit = dict(base_fit)
+        for k, n in extra.items():
+            fit[k] = max(fit.get(k, 0), n)
         if fold(win_name) == PACK:
             # The puppet pack wins (another mod sorts under it by name, e.g. "bestbuddy" < "contents/", and the Mods
             # list does not name it): that mod's entries go into the pack's table, else a file it made larger has no
@@ -2550,6 +2679,8 @@ def undo(root, say=print):
     n = 0
     if os.path.isfile(os.path.join(root, ONE_TIME_FILE)):   # (one_time_keys: written again at the next start)
         os.remove(os.path.join(root, ONE_TIME_FILE))
+    if os.path.isfile(os.path.join(root, OTHER_ACTORS_FILE)):   # (other_actor_fit: read again at the next start)
+        os.remove(os.path.join(root, OTHER_ACTORS_FILE))
     for name, path in find_mods(root).items():
         put_back_models(root, name, path, say)   # (merge_self_models: each Link model back where it was written)
         gamedata_keep = os.path.join(path, GAMEDATA_KEEP)
