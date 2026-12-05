@@ -44,8 +44,9 @@ This is an early test release. Everything under "Works" was seen in our two-game
 
 ## New in 0.13.3
 
-In 0.13.3 (protocol 20: it plays with 0.13.2; no new game patches, so the update from 0.13.2 keeps the game and the puppet pack and only puts the new co-op module in). Everything below is on in a new kit with nothing touched.
+In 0.13.3 (protocol 20: it plays with 0.13.2; one new game patch, 0076, so the update builds the game again). Everything below is on in a new kit with nothing touched.
 
+- **The crash at loading zones is caught** (game patch 0076, rows 448 and 500): going from Kokiri Forest or the Market into Hyrule Field, at the end of the Kakariko owl flight and at other loading zones in a long session (also alone), the game no longer crashes when a memory pool for its screens runs short: that trip skips the one screen it could not make. The cause is still open: see Known issues.
 - **Enemy forms stay where you leave them** (rows 492, 495, 488): a form you let go of stays on the spot, also next to NPCs: no creeping, shaking or walking off; walking and running are smooth. Link's own hidden body no longer takes hits or bumps things while you are in a form (so a floor switch needs Link: change back to press it).
 - **A form's attacks go where it faces** (row 493): a swing goes straight ahead, never toward a player or NPC that Link locked on to before.
 - **Knocked out in a form** (row 497): you are Link again, downed, and the swap menu closes; while downed no form starts, and after a revive forms work again. Alone, the form's death is Link's death (a fairy still saves you).
@@ -195,6 +196,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 
 ## Known issues
 
+- **A crash at some loading zones is caught, its cause is still open** (rows 448 and 500): the game could crash going from Kokiri Forest or the Market into Hyrule Field, at the end of the Kakariko owl flight and at other loading zones later in a long session, also alone. A memory pool for the game's own screens runs short (what fills it is not known yet). 0.13.3 (game patch 0076) catches it: that trip skips the one screen it could not make, instead of crashing, and the next loading zone tries again. One rare case is not caught (the very first loading message of a session made when the pool is already short): it crashes as before. If the game still crashes for you, send `/bugreport` or run `collect-logs`: the log names the pool.
 - **Enemy forms, still rough**: Z-targeting does not work while you are in a form (row 493); hits on a form do not take hearts on the heart row, though you can still be knocked out (row 496); in a form a floor switch does not go down (change back to Link). Fixes are planned for 0.14.0.
 - **Navi does not go over another player** when you target them (row 494).
 - **A ceiling Gold Skulltula does not turn for the other player**: when a ceiling Gold Skulltula turns to face a player, it stays still on the other player's screen. Killing it and its token are shared as before.
