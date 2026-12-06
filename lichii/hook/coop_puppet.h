@@ -579,14 +579,19 @@ struct HealTargetView {
 // `copies`: the actors whose id may be taken back (never our Link); `gone_ids`: ids of copies seen during this co-op
 // session that may be gone now (a deleted copy's id left in M+0x468 sends every heal to no actor); `take_none`: ~0
 // is taken back too (only while a copy was made in this co-op session: HealSession::copy_seen; never solo).
+// `own` (row 526): our Link's id as the GAME itself wrote it into M+0x468 (HealOwnId). M+0x468 is the game's message
+// address of the player's life receiver, not the actor's +0x18 link id (every co-op log: 0x74 there while our Link's
+// +0x18 is 0xb9, before any copy existed). Given and ~0 (not learned yet): read and said, never taken.
 inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                     const std::vector<std::uint64_t>& copies,
                                                     const std::set<std::uint32_t>& gone_ids = {},
-                                                    bool take_none = false) {
+                                                    bool take_none = false,
+                                                    std::optional<std::uint32_t> own = std::nullopt) {
     HealTargetView v;
     std::uint64_t cell = 0;
-    if (main_base == 0 || link == 0 || !guest.Read(link + addr::kActorLinkId, &v.ours, sizeof v.ours) ||
-        v.ours == 0xffffffffu || !guest.Read(main_base + addr::kGameDataMgr, &cell, sizeof cell) || cell == 0 ||
+    if (own) v.ours = *own;
+    if (main_base == 0 || link == 0 || (!own && !guest.Read(link + addr::kActorLinkId, &v.ours, sizeof v.ours)) ||
+        (!own && v.ours == 0xffffffffu) || !guest.Read(main_base + addr::kGameDataMgr, &cell, sizeof cell) || cell == 0 ||
         !guest.Read(cell, &v.mgr, sizeof v.mgr) || v.mgr == 0 ||
         !guest.Read(v.mgr + addr::kMgrHealTarget, &v.cur, sizeof v.cur)) {
         return std::nullopt;
@@ -608,9 +613,34 @@ inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t 
         }
         if (v.kind == HealTargetKind::other && gone_ids.count(v.cur) != 0) v.kind = HealTargetKind::copy;
     }
-    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none);
+    v.take = v.ours != 0xffffffffu &&
+             (v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none));
     return v;
 }
+// Row 526: our Link's own value of M+0x468, learned from the game. The game writes it when our Link registers (the
+// same registration as row 499's M+0x470) and it stays the same for that Link's whole life (player logs: 0x73/0x74
+// from the first scene to the last; ~0 only after another player's real Player was deleted, 25132-25133 of report
+// 522's log). Learned only while M+0x470 holds our Link's EquipmentUser and WE never wrote that slot for it (else
+// M+0x468 may still be a copy's: our plain store of M+0x470 does not set M+0x468). Forgotten on a new Link or eu.
+struct HealOwnId {
+    std::uint64_t link = 0;
+    std::uint64_t eu = 0;
+    std::uint32_t id = 0xffffffffu;   // ~0: not learned (nothing is written then)
+    bool learnable = true;
+    // One calc frame: our Link and its eu, [M+0x470], the eu row 499 last wrote (0: none), [M+0x468].
+    void Frame(std::uint64_t link_now, std::uint64_t eu_now, std::uint64_t slot, std::uint64_t written_eu,
+               std::uint32_t cur) {
+        if (link_now != link || eu_now != eu) {
+            link = link_now;
+            eu = eu_now;
+            id = 0xffffffffu;
+            learnable = true;
+        }
+        if (link_now == 0 || eu_now == 0) return;
+        if (written_eu == eu_now) learnable = false;
+        if (id == 0xffffffffu && learnable && slot == eu_now && cur != 0xffffffffu) id = cur;
+    }
+};
 // Row 504 round 2 (review-504 s6 row504-far): what the heal keeper remembers for the whole co-op session (not one
 // Link's life: a far player's copy is deleted, often before our Link changes scene). Cleared when the co-op session
 // ends (not connected and no local seats) with no copy left; solo / co-op idle never set copy_seen.
@@ -1823,6 +1853,7 @@ private:
     std::uint64_t equip_said_ms_ = 0;     // row 499: the last "registered again" line (rate limit)
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
     HealGuard heal_guard_;                // row 504: no write while loading or on a moving value
+    HealOwnId heal_own_;                  // row 526: our Link's own M+0x468, as the game wrote it
     HealSession heal_session_;            // row 504 round 2: gone copy ids + copy seen, for the whole co-op session
     std::atomic<bool> heal_coop_{false};  // row 504 round 2: connected to a co-op session (SetCoopSession)
     std::uint32_t heal_seen_ = 0;         // row 504: the M+0x468 value last said
