@@ -3276,6 +3276,26 @@ function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2) {
     return $dir
 }
 
+# Row 526: a pack make that was stopped (the window closed during the ~20 min first voice make, a kill) never reached
+# its own put-back, so the game was left with no pack. hookshot-build.ps1 names the pack it moved aside in
+# $Hs\pack-making.txt until the make ends; when that note is there and $Mod has no whole pack (no coop_puppet.json),
+# the pack from before goes back in. Returns the line to show, or ''. Never throws.
+function Restore-KitPuppetPackAfterStop([string]$Hs, [string]$Mod) {
+    $note = Join-Path $Hs 'pack-making.txt'
+    try {
+        if (-not (Test-Path -LiteralPath $note)) { return '' }
+        $kept = "$(Get-Content -LiteralPath $note -TotalCount 1)".Trim()
+        Remove-Item -LiteralPath $note -Force -ErrorAction SilentlyContinue
+        if (-not $kept -or (Test-Path -LiteralPath (Join-Path $Mod 'coop_puppet.json'))) { return '' }
+        $from = Join-Path $kept 'coop-puppet'
+        if (-not (Test-Path -LiteralPath (Join-Path $from 'coop_puppet.json'))) { return '' }
+        if (Test-Path -LiteralPath $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction Stop }
+        if (-not (Move-KitFolder $from $Mod)) { return '' }
+        Remove-Item -LiteralPath $kept -Recurse -Force -ErrorAction SilentlyContinue
+        return '  The puppet pack''s make was stopped last time: the pack from before is back in (the voices made so far are kept and carry on).'
+    } catch { return '' }
+}
+
 # The pack kept for what $Mod's pack would be made for now (this pack tool, Character Select's characters as
 # Get-KitCharacterSelectSeen finds them), moved back into $Mod. A pack there (made for something else) is kept first.
 # The line to show, or '' when none was kept (the pack is made then). Its size tables get this time as their date:
@@ -3343,7 +3363,7 @@ function Get-KitHookshotNeedText([string]$Need, [string]$Game = '', [bool]$HsOnl
         'mods' { 'A mod''s code patches changed (a mod with an exefs folder put in, changed or taken out, or switched on the Mods tab): the co-op game is built again with them, about 5 to 25 minutes (the PC stays usable). This build is kept, and so is the one before it: switching that mod back later takes seconds.' }
         'unfinished' { 'The last build of the co-op game was stopped before it finished (its window was closed), so the game would start with half of its files and could show only a black screen. It is finished now (about 5 to 45 minutes; the PC stays usable).' }
         'variant' { 'The co-op game was built before with the mods'' code patches as they are now (a mod with an exefs folder switched back on the Mods tab): that build is put back (seconds, no build).' }
-        'module' { 'Putting the updated co-op and the puppet pack into the co-op game (seconds to a minute).' }
+        'module' { 'Putting the updated co-op and the puppet pack into the co-op game (seconds to a minute; when the puppet pack must be made, a few minutes, and about 20 minutes the first time with the Character Select mod).' }
         'quarantine' { Get-KitHookshotQuarantineText }
         'mixed' { if ($HsOnly) { Get-KitGameMixedText @(Get-KitGameBuildMismatch $Game) 'Start Squadala.bat asks whether to build the game again, and does it on yes' } else { Get-KitGameMixedText @(Get-KitGameBuildMismatch $Game) } }
         'held' { Get-KitHoldGameText $Kit $Game }
@@ -3814,7 +3834,7 @@ function Get-KitFormsPackArgs([string]$HookshotDir) {
 # $VoiceCache (row 490): the kit's voice cache folder (hookshot\voice-cache, outside every MANIFEST so an update keeps it);
 # the Character Select voices made once are put back from it instead of made again (~20 min). Empty: no cache (lanes).
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '') {
-    $a = @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
+    $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
     return $a
 }

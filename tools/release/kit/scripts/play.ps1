@@ -713,7 +713,7 @@ if ($speed) { Write-Host $speed }
 # that cannot be made is said, and the game starts anyway (the others show as markers).
 $packJson = Join-Path (Get-KitLoadDir $user) '0400486024DEC000\coop-puppet\coop_puppet.json'
 if (Test-KitPuppetPackStale $packJson (Join-Path $kit 'tools\puppet_pack')) {
-    Write-Host 'The puppet pack (how you see the other players) is missing or old: making it now (1 to 4 minutes; longer with the Character Select mod: the voices of its characters are made from your game) ...'
+    Write-Host 'The puppet pack (how you see the other players) is missing or old: making it now (1 to 4 minutes; with the Character Select mod about 20 minutes the first time: the voices of its characters are made from your game, then kept) ... The lines below count up: it is working.'
     $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'puppet-pack.ps1')
     if ($LASTEXITCODE -ne 0) {
