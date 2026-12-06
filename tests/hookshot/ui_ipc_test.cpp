@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Squadala window's link to the module (hookshot/src/coop_ui_ipc_codec.h, coop_ui_ipc.h; design-longshot4-ui
+// section 1): frames, the session's messages against a fake menu, the window answered while the game's thread is
+// stalled, and the real endpoint (pipe / unix socket) in process.
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <future>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "coop_menu_handoff.h"
+#include "coop_mod_json.h"
+#include "coop_ui_ipc.h"
+#include "coop_ui_ipc_codec.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+
+using namespace CoopUiIpc;
+
+namespace {
+
+// Every frame waiting in the outbox, parsed.
+std::vector<CoopModJson::Value> Drain(Outbox& out) {
+    std::vector<CoopModJson::Value> got;
+    while (!out.Empty()) {
+        FrameReader r;
+        const std::string f = out.Pop();
+        REQUIRE(r.Feed(f.data(), f.size()));
+        const auto text = r.Next();
+        REQUIRE(text.has_value());
+        auto v = CoopModJson::Parse(*text);
+        REQUIRE(v.has_value());
+        got.push_back(std::move(*v));
+    }
+    return got;
+}
+
+std::string T(const CoopModJson::Value& v) {
+    return v.Text("t").value_or("");
+}
+
+// A menu of two tabs whose pages the test sets; every call recorded.
+struct FakeMenu {
+    std::vector<std::string> names{"Multiplayer", "Mods"};
+    std::vector<HosCoopMenuRow> rows;
+    std::string row_name = "Your name";
+    std::string help = "A paragraph.";
+    int selected = 0;
+    int typing = 0;
+    int back_taken = 1;
+    std::vector<std::vector<int>> inputs;   // {tab, event, arg, arg2}
+    std::vector<int> wants;
+    std::vector<std::uint32_t> text;
+    int text_row = -1;
+
+    Menu Bind() {
+        Menu m;
+        m.tabs = [this] { return static_cast<int>(names.size()); };
+        m.tab_name = [this](int tab) { return names[static_cast<std::size_t>(tab)].c_str(); };
+        m.page = [this](int, HosCoopMenuPage* out) {
+            rows.assign(2, HosCoopMenuRow{});
+            rows[0].name = row_name.c_str();
+            rows[0].value = "dauro";
+            rows[0].kind = HOS_COOP_MENU_ACTION;
+            rows[1].name = "Players";
+            rows[1].value = "4";
+            rows[1].kind = HOS_COOP_MENU_CHOICE;
+            rows[1].left = 1;
+            out->rows_n = 2;
+            out->rows = rows.data();
+            out->selected = selected;
+            out->typing = typing;
+            out->help_title = "Multiplayer";
+            out->help = help.c_str();
+            out->hint = nullptr;
+            return 1;
+        };
+        m.input = [this](int tab, int event, int arg, int arg2) {
+            inputs.push_back({tab, event, arg, arg2});
+            return event == HOS_COOP_MENU_BACK ? back_taken : 1;
+        };
+        m.wanted = [this] {
+            if (wants.empty()) return HOS_COOP_MENU_WANT_NOTHING;
+            const int w = wants.front();
+            wants.erase(wants.begin());
+            return w;
+        };
+        m.set_text = [this](int, int row, const std::vector<std::uint32_t>& t) {
+            text = t;
+            text_row = row;
+            return true;
+        };
+        return m;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("squadala ui: frames gather from pieces of any size, and several in one piece") {
+    const std::string a = Frame("{\"t\":\"ping\",\"n\":1}");
+    const std::string b = Frame("{\"t\":\"ping\",\"n\":2}");
+    REQUIRE(a.size() == 4 + 18);
+    CHECK(static_cast<unsigned char>(a[0]) == 18);
+    FrameReader r;
+    const std::string both = a + b;
+    for (const char c : both) {   // one byte at a time
+        REQUIRE(r.Feed(&c, 1));
+    }
+    CHECK(r.Next() == std::string("{\"t\":\"ping\",\"n\":1}"));
+    CHECK(r.Next() == std::string("{\"t\":\"ping\",\"n\":2}"));
+    CHECK_FALSE(r.Next().has_value());
+    FrameReader merged;
+    REQUIRE(merged.Feed(both.data(), both.size()));
+    CHECK(merged.Next().has_value());
+    CHECK(merged.Next().has_value());
+}
+
+TEST_CASE("squadala ui: a frame over 60000 bytes breaks the stream, and none is made") {
+    CHECK(Frame(std::string(kMaxFrame + 1, 'x')).empty());
+    CHECK(Frame(std::string(kMaxFrame, 'x')).size() == kMaxFrame + 4);
+    FrameReader r;
+    const char big[4] = {static_cast<char>(0x61), static_cast<char>(0xEA), 0, 0};   // 60001
+    CHECK_FALSE(r.Feed(big, 4));
+    CHECK(r.failed());
+    CHECK_FALSE(r.Next().has_value());
+    // (the length known only after a good frame: still refused)
+    FrameReader r2;
+    const std::string good = Frame("{}") + std::string(big, 4);
+    r2.Feed(good.data(), good.size());
+    CHECK(r2.Next() == std::string("{}"));
+    CHECK(r2.failed());
+}
+
+TEST_CASE("squadala ui: bad JSON or a non-object closes, an unknown type is ignored") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test");
+    CHECK_FALSE(s.Receive("{not json"));
+    CHECK_FALSE(s.Receive("[1,2]"));
+    CHECK(s.Receive("{\"t\":\"from-the-future\",\"x\":1}"));
+    CHECK(s.out().Empty());
+}
+
+TEST_CASE("squadala ui: UTF-8 decoded for the text field, JSON strings escaped") {
+    CHECK(DecodeUtf8("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80") == std::vector<std::uint32_t>{'a', 0xE9, 0x20AC, 0x1F600});
+    CHECK(DecodeUtf8("a\xFF" "b\xC0\x80" "c\xED\xA0\x80" "d") == std::vector<std::uint32_t>{'a', 'b', 'c', 'd'});
+    CHECK(DecodeUtf8("x\xE2\x82") == std::vector<std::uint32_t>{'x'});
+    CHECK(JsonString("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
+    const auto v = CoopModJson::Parse("{\"s\":" + JsonString("caf\xC3\xA9 \"x\"\t") + "}");
+    REQUIRE(v.has_value());
+    CHECK(v->Text("s") == std::string("caf\xC3\xA9 \"x\"\t"));
+}
+
+TEST_CASE("squadala ui: one endpoint per game process, its pid in two 16-bit parts") {
+    CHECK(EndpointName(1234) == "squadala-ui-0-1234");
+    CHECK(EndpointName(70000) == "squadala-ui-1-4464");
+    CHECK(EndpointName(0xFFFFFFFFu) == "squadala-ui-65535-65535");
+    CHECK(SocketDirs("/run/user/1000/", "/var/tmp") == std::vector<std::string>{"/run/user/1000", "/var/tmp", "/tmp"});
+    CHECK(SocketDirs(nullptr, "relative") == std::vector<std::string>{"/tmp"});
+}
+
+TEST_CASE("squadala ui: the outbox drops the oldest page when full, never an answer") {
+    Outbox o;
+    o.Push(Outbox::Kind::kAnswer, "answer-0");
+    for (int i = 0; i < 300; ++i) o.Push(Outbox::Kind::kPage, "page-" + std::to_string(i));
+    CHECK(o.Size() == kMaxOutbox);
+    CHECK(o.dropped() == 300 + 1 - kMaxOutbox);
+    CHECK(o.Pop() == "answer-0");
+    CHECK(o.Pop() == "page-" + std::to_string(300 - (kMaxOutbox - 1)));
+    Outbox full;
+    for (std::size_t i = 0; i < kMaxOutbox + 10; ++i) full.Push(Outbox::Kind::kAnswer, "a");
+    CHECK(full.Size() == kMaxOutbox + 10);   // (answers are few and small: kept)
+    full.Push(Outbox::Kind::kPage, "p");
+    CHECK(full.Size() == kMaxOutbox + 10);
+}
+
+TEST_CASE("squadala ui: hello, show, a page only on change, input answered, Back with nowhere to go hides") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test 1");
+    s.Tick();
+    CHECK(s.out().Empty());                      // (nothing before hello)
+    CHECK(s.Receive("{\"t\":\"show\",\"tab\":0}"));
+    CHECK(fake.inputs.empty());
+
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1,\"mod\":\"0.1.0\",\"lang\":\"en\",\"pid\":7}"));
+    auto got = Drain(s.out());
+    REQUIRE(got.size() == 1);
+    CHECK(T(got[0]) == "hello_r");
+    CHECK(got[0].Number("v") == 1.0);
+    CHECK(got[0].Text("title") == std::string("Squadala"));
+    REQUIRE(got[0].Get("tabs") != nullptr);
+    REQUIRE(got[0].Get("tabs")->array.size() == 2);
+    CHECK(got[0].Get("tabs")->array[1].string == "Mods");
+
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":0}"));
+    REQUIRE(fake.inputs.size() == 1);
+    CHECK(fake.inputs[0] == std::vector<int>{0, HOS_COOP_MENU_SHOW, 0, 0});
+    got = Drain(s.out());
+    REQUIRE(got.size() == 1);
+    CHECK(T(got[0]) == "page");
+    CHECK(got[0].Number("tab") == 0.0);
+    const auto* rows = got[0].Get("rows");
+    REQUIRE(rows != nullptr);
+    REQUIRE(rows->array.size() == 2);
+    CHECK(rows->array[0].Text("name") == std::string("Your name"));
+    CHECK(rows->array[1].Number("kind") == static_cast<double>(HOS_COOP_MENU_CHOICE));
+    CHECK(rows->array[1].Number("left") == 1.0);
+    CHECK(rows->array[1].Number("right") == 0.0);
+    CHECK(got[0].Text("hint") == std::string(""));   // (NULL: empty)
+    const double rev = got[0].Number("rev").value_or(0);
+
+    s.Tick();
+    s.Tick();
+    CHECK(s.out().Empty());   // unchanged: nothing sent
+    fake.help = "Another paragraph.";
+    s.Tick();
+    got = Drain(s.out());
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].Text("help") == std::string("Another paragraph."));
+    CHECK(got[0].Number("rev").value_or(0) > rev);
+
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":5,\"tab\":0,\"ev\":\"right\",\"arg\":0,\"arg2\":0}"));
+    CHECK(fake.inputs.back() == std::vector<int>{0, HOS_COOP_MENU_RIGHT, 0, 0});
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":6,\"tab\":0,\"ev\":\"click\",\"arg\":1,\"arg2\":-1}"));
+    CHECK(fake.inputs.back() == std::vector<int>{0, HOS_COOP_MENU_CLICK, 1, -1});
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":7,\"tab\":0,\"ev\":\"sideways\"}"));
+    got = Drain(s.out());
+    REQUIRE(got.size() == 3);
+    CHECK(T(got[0]) == "input_r");
+    CHECK(got[0].Number("seq") == 5.0);
+    CHECK(got[0].Number("taken") == 1.0);
+    CHECK(got[2].Number("seq") == 7.0);
+    CHECK(got[2].Number("taken") == 0.0);   // an unknown word: not taken, not passed on
+    CHECK(fake.inputs.size() == 3);
+
+    fake.back_taken = 0;
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":8,\"tab\":0,\"ev\":\"back\"}"));
+    got = Drain(s.out());
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].Number("taken") == 0.0);
+    CHECK(fake.inputs.back() == std::vector<int>{0, HOS_COOP_MENU_HIDE, 0, 0});
+    CHECK(s.shown() == -1);
+    s.Tick();
+    CHECK(s.out().Empty());   // hidden: no page asked
+}
+
+TEST_CASE("squadala ui: the window's text field sets the typed row, tabs change, wants, the connection going hides") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test");
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1}"));
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":1}"));
+    Drain(s.out());
+    REQUIRE(s.Receive("{\"t\":\"text\",\"seq\":1,\"tab\":1,\"row\":0,\"value\":\"Zelda \xE2\x98\x85\"}"));
+    CHECK(fake.text_row == 0);
+    CHECK(fake.text == std::vector<std::uint32_t>{'Z', 'e', 'l', 'd', 'a', ' ', 0x2605});
+
+    fake.names.push_back("Third");
+    s.Tick();
+    auto got = Drain(s.out());
+    REQUIRE_FALSE(got.empty());
+    CHECK(T(got[0]) == "tabs");
+    CHECK(got[0].Get("tabs")->array.size() == 3);
+
+    fake.wants = {2, HOS_COOP_MENU_WANT_CLOSE, -3, -4};
+    for (int i = 0; i < 5; ++i) s.Tick();
+    got = Drain(s.out());
+    std::vector<std::string> what;
+    for (const auto& v : got) {
+        if (T(v) == "want") what.push_back(v.Text("what").value_or("") + (v.Get("tab") ? std::to_string(static_cast<int>(*v.Number("tab"))) : ""));
+    }
+    CHECK(what == std::vector<std::string>{"open2", "close", "longshot", "restart"});
+
+    fake.names.pop_back();
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":0}"));   // another tab: the first is hidden first
+    CHECK(fake.inputs[fake.inputs.size() - 2] == std::vector<int>{1, HOS_COOP_MENU_HIDE, 0, 0});
+    s.Close();
+    CHECK(fake.inputs.back() == std::vector<int>{0, HOS_COOP_MENU_HIDE, 0, 0});
+    CHECK_FALSE(s.greeted());
+    CHECK(s.out().Empty());
+}
+
+TEST_CASE("squadala ui: the window is answered while the game's thread is stalled") {
+    // The real hand-off between the menu's callers and the game's thread (coop_menu_handoff.h): the game's thread
+    // published one page and then stalls holding a lock of its own; nothing in the session waits on it.
+    CoopMenuHandoff::Handoff handoff;
+    CoopMenuHandoff::Page page;
+    CoopPauseMenu::Row r;
+    r.name = "Host a game";
+    r.kind = CoopPauseMenu::RowKind::kAction;
+    page.view.rows.push_back(r);
+    page.view.selected = 0;
+    page.back_taken = true;
+    handoff.Publish(page);
+    CoopMenuHandoff::Held held;
+    std::mutex game;
+    std::promise<void> release;
+    std::thread stalled([&] {
+        std::lock_guard lock(game);
+        release.get_future().wait();   // (the game's thread, stopped in a long load)
+    });
+    Menu m;
+    m.tabs = [] { return 1; };
+    m.tab_name = [](int) { return "Multiplayer"; };
+    m.page = [&](int, HosCoopMenuPage* out) { return CoopMenuHandoff::Fill(handoff, held, out) ? 1 : 0; };
+    m.input = [&](int, int event, int arg, int arg2) { return handoff.Press(event, arg, arg2) ? 1 : 0; };
+    m.wanted = [] { return HOS_COOP_MENU_WANT_NOTHING; };
+    auto answered = std::async(std::launch::async, [&] {
+        Session s(m, "test");
+        s.Receive("{\"t\":\"hello\",\"v\":1}");
+        s.Receive("{\"t\":\"show\",\"tab\":0}");
+        s.Receive("{\"t\":\"input\",\"seq\":1,\"tab\":0,\"ev\":\"down\"}");
+        s.Receive("{\"t\":\"input\",\"seq\":2,\"tab\":0,\"ev\":\"back\"}");
+        s.Tick();
+        return Drain(s.out());
+    });
+    REQUIRE(answered.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const auto got = answered.get();
+    release.set_value();
+    stalled.join();
+    std::vector<std::string> types;
+    for (const auto& v : got) types.push_back(T(v));
+    CHECK(types == std::vector<std::string>{"hello_r", "page", "input_r", "input_r"});
+    CHECK(got[1].Get("rows")->array[0].Text("name") == std::string("Host a game"));
+    CHECK(got[3].Number("taken") == 1.0);   // Back answered from the page last published (somewhere to go)
+    CHECK(handoff.Take().size() == 3);       // SHOW, DOWN, BACK wait for the game's thread
+}
+
+namespace {
+
+#ifdef _WIN32
+struct Client {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    explicit Client(const std::string& path) {
+        for (int i = 0; i < 100 && h == INVALID_HANDLE_VALUE; ++i) {
+            h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    ~Client() {
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    bool ok() const { return h != INVALID_HANDLE_VALUE; }
+    bool Send(const std::string& b) {
+        DWORD n = 0;
+        return WriteFile(h, b.data(), static_cast<DWORD>(b.size()), &n, nullptr) && n == b.size();
+    }
+    int Read(char* buf, int cap) {
+        DWORD n = 0;
+        return ReadFile(h, buf, static_cast<DWORD>(cap), &n, nullptr) ? static_cast<int>(n) : -1;
+    }
+};
+#else
+struct Client {
+    int fd = -1;
+    explicit Client(const std::string& path) {
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        std::memcpy(a.sun_path, path.c_str(), path.size() + 1);
+        fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd >= 0 && connect(fd, reinterpret_cast<const sockaddr*>(&a), sizeof a) != 0) {
+            close(fd);
+            fd = -1;
+        }
+    }
+    ~Client() {
+        if (fd >= 0) close(fd);
+    }
+    bool ok() const { return fd >= 0; }
+    bool Send(const std::string& b) { return send(fd, b.data(), b.size(), 0) == static_cast<ssize_t>(b.size()); }
+    int Read(char* buf, int cap) { return static_cast<int>(recv(fd, buf, static_cast<std::size_t>(cap), 0)); }
+};
+#endif
+
+}  // namespace
+
+TEST_CASE("squadala ui: the real endpoint serves a client, then stops promptly") {
+    FakeMenu fake;
+    const std::string name = "squadala-ui-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000);
+    REQUIRE(StartServerAt(fake.Bind(), name));
+    const std::string path = ServingAt();
+    REQUIRE_FALSE(path.empty());
+    CHECK(path.find(name) != std::string::npos);
+    {
+        Client c(path);
+        REQUIRE(c.ok());
+        REQUIRE(c.Send(Frame("{\"t\":\"hello\",\"v\":1}") + Frame("{\"t\":\"ping\",\"n\":42}")));
+        FrameReader r;
+        std::vector<std::string> types;
+        char buf[4096];
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (types.size() < 2 && std::chrono::steady_clock::now() < until) {
+            const int n = c.Read(buf, sizeof buf);
+            if (n <= 0) break;
+            r.Feed(buf, static_cast<std::size_t>(n));
+            while (auto f = r.Next()) types.push_back(T(*CoopModJson::Parse(*f)));
+        }
+        CHECK(types == std::vector<std::string>{"hello_r", "pong"});
+    }
+    const auto began = std::chrono::steady_clock::now();
+    StopServer();
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
+    CHECK(ServingAt().empty());
+    StopServer();   // (twice: nothing)
+}

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "coop_menu_state.h"
 #include "coop_pause_menu.h"
@@ -72,6 +73,9 @@ bool TabShown();
 bool Key(std::uint32_t vk, bool repeat);
 bool Char(std::uint32_t cp);
 bool KeysTaken();
+// The Squadala window's text field (design-longshot4-ui row 0022, coop_ui_ipc_codec.h `text`): the field typed into on
+// `tab`'s row `row` set to this text whole. false: that row is not the one being typed into now. Any thread.
+bool SetText(int tab, int row, const std::vector<std::uint32_t>& text);
 
 // The menu opened on the tab at this page (the title's rows, Minus at the
 // title): Host hosts at once, Join pastes a code already copied.

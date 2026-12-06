@@ -2434,6 +2434,22 @@ void Menu::Click(std::size_t row, int side) {
     }
 }
 
+bool Menu::SetTyped(const std::vector<std::uint32_t>& text) {
+    std::string* t = Typed();
+    if (t == nullptr) {
+        return false;
+    }
+    paste_on_open_ = false;
+    drop_open_paste_ = true;   // (the window's text is the field's now: a clipboard asked on open is not used)
+    t->clear();
+    typing_fresh_ = false;
+    replace_typed_ = false;
+    for (const std::uint32_t cp : text) {
+        Char(cp);
+    }
+    return true;
+}
+
 bool Menu::Char(std::uint32_t cp) {
     if (std::exchange(paste_on_open_, false)) {
         drop_open_paste_ = true;   // (a key typed first: the clipboard asked on open is not used when it comes)

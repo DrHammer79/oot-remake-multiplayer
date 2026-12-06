@@ -2352,6 +2352,29 @@ bool Char(std::uint32_t cp) {
     return true;
 }
 
+bool SetText(int tab, int row, const std::vector<std::uint32_t>& text) {
+    if (tab < 0 || tab >= kTabsMax) {
+        return false;
+    }
+    // (the row the window typed into must be the one the page last published as selected and typing: a page that moved
+    // on since drops the text, as a key typed after the field closed went nowhere)
+    const std::shared_ptr<const CoopMenuHandoff::Page> page = g_handoff[tab].Read();
+    if (page == nullptr || !page->view.typing || page->view.selected != row) {
+        return false;
+    }
+    if (tab == kModsTab) {
+        return CoopModsTab::SetTyped(text);
+    }
+    if (tab != kMultiplayerTab) {
+        return false;   // (the lobby tab has no field)
+    }
+    MenuLock lock(__func__);
+    if ((!g_shown && !g_native) || !g_menu.typing()) {
+        return false;
+    }
+    return g_menu.SetTyped(text);
+}
+
 bool KeysTaken() {
     if (CoopModsTab::KeysTaken()) {
         return true;

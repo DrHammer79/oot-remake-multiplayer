@@ -45,6 +45,23 @@ the rest shader preparation); stock v4 cold 471 s.
 
 Hookshot's own repository is never forked or committed to from here. Our repository gets only our patches, our code, docs and scripts. Built game files and Hookshot's generated C (both contain the game) are never published.
 
+**The Squadala window (v4, P3 group G1).** v4's Insert menu has no tabs of ours, and its local `ipc` is for system mods
+only, so co-op's Multiplayer and Mods tabs are drawn by a script system mod of our build, `mods/squadala-ui/`
+(`system/squadala`, "Squadala" under Built-in in the Mods tab), copied into the patched tree as `game/mods/squadala`
+by `tools/squadala_ui_mod.py <tree>` before the tree is committed and archived (`--check` compares a tree's copy;
+no Longshot file is edited). It is a renderer only: the module serves protocol "squadala-ui" v1
+(`hookshot/src/coop_ui_ipc_codec.h`: u32 LE length + UTF-8 JSON, at most 60000 bytes) on one endpoint per game
+process, the named pipe `squadala-ui-<hi>-<lo>` (the pid's high and low 16 bits; this user only, no remote clients) or a 0600 unix socket of
+that name in `$XDG_RUNTIME_DIR`, `$TMPDIR` or `/tmp`, from its own thread (`coop_ui_ipc_os.cpp`, started with co-op
+and joined at `hos_coop_stop`), which calls the `hos_coop_menu_*` exports as Hookshot's menu tick did on v3 and never
+waits on the game's thread. Messages: `hello`/`hello_r` (tabs), `show`/`hide`, `input`/`input_r` (the menu events),
+`page` (sent only when it changed), `text` (the window's text field sets the typed row whole: `CoopPause::SetText`),
+`want` (open, close; Longshot's menu and restart are G2), `ping`/`pong`. The window docks at the screen's start, opens
+when the module wants it (title Host, Join, Co-op Settings) or on its key (**Open Squadala**, F2 by default), and B or
+Esc is the module's Back (the window stays when Back went somewhere, closes when not). Logs: `coop: Squadala window:
+listening at ...`, `connected`, `disconnected`. Tests: `tests/hookshot/ui_ipc_test.cpp`, the mod's
+`test/window.test.ts` (`Longshot.exe mod test` in `game/mods/squadala` of a v4 tree, over a fake module).
+
 ## Short answer
 
 - Co-op fits Hookshot better than the emulator. The emulator cannot call a game function, so `lichii/hook` writes caves into main and talks to them through a custom SVC. Hookshot calls a game function from host C directly (`a64_lookup(address)(ctx)`), and adds C after any ordinary instruction at build time (`Lifter.after`; not after a call). The SVC cave, the hold cave and their assembly go away.
