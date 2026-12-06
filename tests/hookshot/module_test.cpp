@@ -173,7 +173,16 @@ TEST_CASE("hookshot: the API header in our patches is hookshot/src's") {
                                              "host/hos_coop_api.h"),
                                      frame_cap, "host/hos_coop_api.h");
     CHECK_FALSE(made.empty());  // every hunk applied
-    CHECK(made == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_api.h"));
+    // Longshot v4: patches-v4 0002 makes the same header, and 0022 adds host_sym (design-longshot4-p4 R1) as the last
+    // member, which the module reads only when the table's size covers it (a v3 bridge's table ends at frame_cap).
+    const std::string v4 = NewFile(ReadFile(kRepo / "hookshot" / "patches-v4" / "0002-coop-v4-frame-sites.patch"),
+                                   "host/hos_coop_api.h");
+    CHECK(v4 == made);
+    const std::string host_sym = ReadFile(kRepo / "hookshot" / "patches-v4" / "0022-coop-v4-host-save.patch");
+    const std::string v4_made = Applied(v4, host_sym, "host/hos_coop_api.h");
+    CHECK_FALSE(v4_made.empty());
+    CHECK(v4_made == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_api.h"));
+    CHECK(Applied(made, host_sym, "host/hos_coop_api.h") == v4_made);
 }
 
 TEST_CASE("hookshot: patch 0032 hands the module the Insert menu's settings, the control bridge's own two") {
