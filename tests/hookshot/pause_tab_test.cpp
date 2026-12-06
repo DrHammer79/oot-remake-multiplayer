@@ -4270,9 +4270,9 @@ TEST_CASE("pause tab: an empty list's note is the one line the game's message bo
     lines = ListLines(v);
     CHECK_FALSE(lines[1].note);
     CHECK(NoteLine(lines) == -1);
-    SessionView pv;               // (the chat page's lines are chat-box-340's (B #184 03:01): never the box)
+    SessionView pv;               // (design-menu-ux 3.3 / review C4: the empty chat is a NOTE in the game's message box)
     pv.s.in_one = true;
-    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == -1);
+    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == 1);
     // (a note beside another shown line, or one A acts on: a line, never the box)
     std::vector<ListLine> two(kListRows);
     two[1].name = "Looking for games...", two[1].note = true;
@@ -4385,7 +4385,7 @@ TEST_CASE("pause tab (row 339b, 2b): a heart beside each Players row that names 
 TEST_CASE("pause tab (row 355 b): a Map pane MapType keys is not shown again once the Map is the HUD's minimap") {
     // rc8 hand shot 12: the - menu closed from co-op's tab with B; the Map had become the minimap (MapType hid its
     // N_LocalMap_00 and BG_00) before our give-back showed the parchment again over play, until MINUS.
-    CHECK(MapPaneGiveBack(true, false));    // (not MapType's: back as it was)
+    CHECK(MapPaneGiveBack(true, false, false));    // (not MapType's: back as it was)
     CHECK(MapPaneGiveBack(true, true, true));      // (MapType's, the Map still the pause page: back)
     CHECK_FALSE(MapPaneGiveBack(true, true, false));   // (MapType's, the minimap now: left to the game)
     CHECK_FALSE(MapPaneGiveBack(false, false, true));  // (hidden before ours: stays hidden)
