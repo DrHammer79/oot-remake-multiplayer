@@ -2283,6 +2283,10 @@ void SetCarrySeat(std::optional<std::int32_t> seat);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
+// Row 511 G1 (design-fix-511 E4 (b)): what this game has of player `player` to hold our Link with: a live real Player
+// whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
+// the director's frame of that slot; none once it is deleted or the director stops. Any thread.
+CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player);
 // Row 461 (design-fix-460-461): our Link is in another player's hands now: OurCarry::held and the carrier copy's
 // Lifter holds it. False when thrown, freed, set down, not connected. Any thread.
 bool OurLinkHeldInHands();
