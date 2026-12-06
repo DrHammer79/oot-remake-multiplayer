@@ -111,12 +111,32 @@ std::vector<std::uint32_t> DecodeUtf8(std::string_view text) {
     return out;
 }
 
+// The length of the valid UTF-8 sequence at text[i] (1-4), 0 when it is not one (DecodeUtf8's rules).
+static int ValidAt(std::string_view text, std::size_t i) {
+    const auto b = static_cast<unsigned char>(text[i]);
+    const int len = b < 0x80 ? 1 : (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 0;
+    if (len <= 1) return len;
+    return i + static_cast<std::size_t>(len) <= text.size() && DecodeUtf8(text.substr(i, static_cast<std::size_t>(len))).size() == 1
+               ? len : 0;
+}
+
 std::string JsonString(std::string_view text) {
     std::string s;
     s.reserve(text.size() + 2);
     s.push_back('"');
-    for (const char ch : text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
         const auto c = static_cast<unsigned char>(ch);
+        if (c >= 0x80) {   // (only valid UTF-8 goes out, whatever the source: a broken sequence is U+FFFD)
+            const int len = ValidAt(text, i);
+            if (len == 0) {
+                s += "\xEF\xBF\xBD";   // U+FFFD
+            } else {
+                s.append(text.substr(i, static_cast<std::size_t>(len)));
+                i += static_cast<std::size_t>(len) - 1;
+            }
+            continue;
+        }
         switch (c) {
         case '"': s += "\\\""; break;
         case '\\': s += "\\\\"; break;

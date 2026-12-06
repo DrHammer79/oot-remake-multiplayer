@@ -143,6 +143,15 @@ export default {
     assert.equal(r.missed.length, 0, JSON.stringify(r.missed));
   },
 
+  "invalid UTF-8 in a frame is U+FFFD, never a broken link": async (_game, assert) => {
+    const body = [0x7b, 0x22, 0x74, 0x22, 0x3a, 0x22, 0xf7, 0xbf, 0xbf, 0xbf, 0xed, 0xa0, 0x80, 0x80, 0x22, 0x7d];
+    const f = new Frames();
+    const got = f.push(Uint8Array.from([body.length, 0, 0, 0, ...body])) as Msg[];
+    assert.equal(f.broken, false);
+    assert.equal(got.length, 1);
+    assert.ok(/^�+$/.test(got[0].t));
+  },
+
   "want close closes it with no Back": async (game, assert) => {
     const fake = await connected(game);
     await opened(game, fake);
