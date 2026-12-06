@@ -158,6 +158,11 @@ TEST_CASE("squadala ui: UTF-8 decoded for the text field, JSON strings escaped")
     CHECK(DecodeUtf8("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80") == std::vector<std::uint32_t>{'a', 0xE9, 0x20AC, 0x1F600});
     CHECK(DecodeUtf8("a\xFF" "b\xC0\x80" "c\xED\xA0\x80" "d") == std::vector<std::uint32_t>{'a', 'b', 'c', 'd'});
     CHECK(DecodeUtf8("x\xE2\x82") == std::vector<std::uint32_t>{'x'});
+    // (only valid UTF-8 goes out: a lead past U+10FFFF, a surrogate, a lone continuation -> U+FFFD a byte)
+    const std::string r = "\xEF\xBF\xBD";
+    CHECK(JsonString("\xF7\xBF\xBF\xBF") == "\"" + r + r + r + r + "\"");
+    CHECK(JsonString("a\xED\xA0\x80" "b") == "\"a" + r + r + r + "b\"");
+    CHECK(JsonString("\x80" "\xC3\xA9") == "\"" + r + "\xC3\xA9\"");
     CHECK(JsonString("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
     const auto v = CoopModJson::Parse("{\"s\":" + JsonString("caf\xC3\xA9 \"x\"\t") + "}");
     REQUIRE(v.has_value());

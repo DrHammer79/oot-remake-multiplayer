@@ -68,7 +68,8 @@ export function text(b: Uint8Array): string {
       if ((b[i + k] & 0xc0) !== 0x80) ok = false;
       c = (c << 6) | (b[i + k] & 63);
     }
-    if (!ok) {
+    const min = n === 2 ? 0x80 : n === 3 ? 0x800 : n === 4 ? 0x10000 : 0;
+    if (!ok || c < min || c > 0x10ffff || (c >= 0xd800 && c < 0xe000)) {   // (overlong, surrogate, past U+10FFFF)
       s += "�";
       i++;
       continue;
