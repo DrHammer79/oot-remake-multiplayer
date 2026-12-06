@@ -1,13 +1,12 @@
 coop: v4 P0 host bridge loads hookshot_coop beside the game and logs one line
 
 Base: Longshot v4.0.0 (b518d140c82c7ca301d8ca6dc570f18b49241d8d). Apply with: git apply hookshot/patches-v4/0001-coop-v4-bridge.patch
-
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
 new file mode 100644
-index 000000000..42725caa9
+index 000000000..88924ad53
 --- /dev/null
 +++ b/host/coop_bridge.c
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,79 @@
 +/* Co-op (oot-remake-multiplayer, GPL-3.0; its docs/hookshot.md): the bridge between the game and the co-op module, v4 P0.
 +
 +   At start (host/hos_main.c, once the log is open) this loads hookshot_coop.dll (hookshot_coop.so) from beside the game,
@@ -18,9 +17,12 @@ index 000000000..42725caa9
 +#include <stdlib.h>
 +#include <string.h>
 +#include <wchar.h>
++#ifdef _WIN32
 +#define WIN32_LEAN_AND_MEAN
 +#include <windows.h>
-+#ifndef _WIN32
++#else
++#include <dlfcn.h>
++#include <limits.h>
 +#include <unistd.h>
 +#endif
 +
@@ -31,7 +33,17 @@ index 000000000..42725caa9
 +#define COOP_DLL "hookshot_coop.so"
 +#endif
 +
-+static HMODULE coop_module;
++#ifdef _WIN32
++typedef HMODULE coop_lib;
++#define COOP_PATH_MAX (MAX_PATH * 3)
++#define coop_sym(m, n) ((void *)GetProcAddress((m), (n)))
++#else
++typedef void *coop_lib;   /* (Linux: plain dlopen/dlsym, not the win32 shim of host/posix) */
++#define COOP_PATH_MAX PATH_MAX
++#define coop_sym(m, n) dlsym((m), (n))
++#endif
++
++static coop_lib coop_module;
 +
 +void hos_coop_boot(void) {
 +    const char *e = getenv("HOS_COOP");
@@ -39,7 +51,7 @@ index 000000000..42725caa9
 +        hos_log("coop: off (HOS_COOP=%s)", e);
 +        return;
 +    }
-+    char path[MAX_PATH * 3];
++    char path[COOP_PATH_MAX];
 +#ifdef _WIN32
 +    wchar_t wpath[MAX_PATH];
 +    const DWORD wn = GetModuleFileNameW(NULL, wpath, MAX_PATH);
@@ -48,22 +60,29 @@ index 000000000..42725caa9
 +    memcpy(wslash, L"\\" COOP_DLL_W, sizeof(L"\\" COOP_DLL_W));
 +    if (!WideCharToMultiByte(CP_UTF8, 0, wpath, -1, path, sizeof path, NULL, NULL)) return;
 +    if (GetFileAttributesW(wpath) == INVALID_FILE_ATTRIBUTES) return;   /* (not a co-op game folder: nothing to say) */
-+    HMODULE m = LoadLibraryW(wpath);
++    coop_lib m = LoadLibraryW(wpath);
 +#else
-+    const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
-+    char *slash = n && n < MAX_PATH ? strrchr(path, '/') : NULL;
-+    if (!slash || (size_t)(slash + 1 - path) + sizeof COOP_DLL > MAX_PATH) return;
++    const ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
++    if (n <= 0) return;
++    path[n] = 0;
++    char *slash = strrchr(path, '/');
++    if (!slash || (size_t)(slash + 1 - path) + sizeof COOP_DLL > sizeof path) return;
 +    memcpy(slash, "/" COOP_DLL, sizeof "/" COOP_DLL);
 +    if (access(path, F_OK) != 0) return;   /* (not a co-op game folder: nothing to say) */
-+    HMODULE m = LoadLibraryA(path);
++    coop_lib m = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 +#endif
 +    if (!m) {
++#ifdef _WIN32
 +        hos_log("coop: %s did not load (%lu): co-op off", path, (unsigned long)GetLastError());
++#else
++        const char *why = dlerror();
++        hos_log("coop: %s did not load (%s): co-op off", path, why ? why : "?");
++#endif
 +        return;
 +    }
 +    coop_module = m;
-+    const int start = GetProcAddress(m, "hos_coop_start") != NULL, frame = GetProcAddress(m, "hos_coop_frame") != NULL,
-+              hold = GetProcAddress(m, "hos_coop_hold") != NULL, stop = GetProcAddress(m, "hos_coop_stop") != NULL;
++    const int start = coop_sym(m, "hos_coop_start") != NULL, frame = coop_sym(m, "hos_coop_frame") != NULL,
++              hold = coop_sym(m, "hos_coop_hold") != NULL, stop = coop_sym(m, "hos_coop_stop") != NULL;
 +    hos_log("coop: module loaded (%s): v4 P0 bridge, exports start=%d frame=%d hold=%d stop=%d; start not called (P1)", path,
 +            start, frame, hold, stop);
 +}
