@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 
 #include <cstdio>
 #include <filesystem>
@@ -56,6 +57,7 @@
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
 #include "hos_coop_navi_glow.h"
+#include "hos_coop_home.h"
 #include "coop_boss_orders.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
@@ -2854,4 +2856,40 @@ TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is t
     const std::string forms = ReadFile(kRepo / "lichii" / "hook" / "coop_enemy_forms_game.cpp");
     CHECK(forms.find("kFormGaugeWrites") == std::string::npos);
     CHECK(forms.find("gauge.Hooked() && key_ != 0 && form_ != 0") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patch-v4 0020 (design-longshot4-install I1): the module's one home is <version>/squadala, whichever builds/<name>/ plays") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0020-coop-v4-module-home.patch");
+    CHECK(NewFile(patch, "host/hos_coop_home.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_home.h"));
+    char out[64];
+    auto home = [&](const char* exe, std::size_t cap = sizeof out) {
+        const std::size_t n = hos_coop_home(exe, out, cap);
+        CHECK(n == std::strlen(out));
+        return std::string(out);
+    };
+    // The builder's game folders (build.md "Play"): builds/default, and builds/<stamp> for a profile's code mods.
+    CHECK(home(R"(C:\Users\a\AppData\Local\Squadala\longshot-4.0.0\builds\default\longshot-game.exe)") ==
+          R"(C:\Users\a\AppData\Local\Squadala\longshot-4.0.0\squadala)");
+    CHECK(home(R"(C:\S\longshot-4.0.0\builds\3f9a01\longshot-game.exe)") == R"(C:\S\longshot-4.0.0\squadala)");
+    CHECK(home("/home/a/.local/share/squadala/longshot-4.0.0/builds/default/longshot-game") ==
+          "/home/a/.local/share/squadala/longshot-4.0.0/squadala");
+    // Not a builds/<name>/ game (a developer's game folder, beside the program, a near name): no home, no co-op.
+    CHECK(home(R"(C:\dev\game\out\longshot-game.exe)").empty());
+    CHECK(home(R"(C:\S\longshot-4.0.0\Builds2\default\longshot-game.exe)").empty());
+    CHECK(home(R"(C:\S\longshot-4.0.0\xbuilds\default\longshot-game.exe)").empty());
+    CHECK(home(R"(builds\default\longshot-game.exe)").empty());
+    CHECK(home(R"(\builds\default\longshot-game.exe)").empty());
+    CHECK(home(R"(C:\S\builds\\longshot-game.exe)").empty());
+    CHECK(home("longshot-game.exe").empty());
+    CHECK(home("").empty());
+    CHECK(hos_coop_home(nullptr, out, sizeof out) == 0);
+    // Too small: nothing written but "" (the exact fit is taken).
+    const char* exe = R"(C:\S\v\builds\default\g.exe)";   // home C:\S\v\squadala: 15 bytes + NUL
+    CHECK(home(exe, 15).empty());
+    CHECK(home(exe, 16) == R"(C:\S\v\squadala)");
+    // The bridge: loads from the home (with its own folder for the module's DLLs), the home is api.game_dir.
+    CHECK(patch.find("+    const size_t home = hos_coop_home(exe, game_dir, sizeof game_dir);") != std::string::npos);
+    CHECK(patch.find("+    coop_lib m = LoadLibraryExW(wpath, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);") != std::string::npos);
+    CHECK(patch.find("-    coop_lib m = LoadLibraryW(wpath);") != std::string::npos);
+    CHECK(patch.find("-    snprintf(game_dir, sizeof game_dir, \"%s\", path);") != std::string::npos);
 }
