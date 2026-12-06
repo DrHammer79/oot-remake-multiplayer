@@ -62,7 +62,7 @@ index f94e9bdb8..3d5b2d276 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index cf2220350..aa67cc817 100644
+index cf2220350..0442c0147 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
 @@ -3947,3 +3947,73 @@ offset = 0x104
@@ -82,7 +82,7 @@ index cf2220350..aa67cc817 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x8:ptr:table"]
-+signature = "b4000748 f941ad08"
++signature = "b4000748 f941ad08 b4000708"   # (unique in main e0f3ccfa)
 +signature_offset = 0x130
 +offset = 0x134
 +at = "replace"
@@ -95,8 +95,8 @@ index cf2220350..aa67cc817 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x8:ptr:table"]
-+signature = "b4000088 f941ad08"
-+signature_offset = 0x144
++signature = "f9413908 b4000088 f941ad08 f9000be8 b5000788"   # (unique in main e0f3ccfa)
++signature_offset = 0x140
 +offset = 0x148
 +at = "replace"
 +builds.e0f3ccfa = { fn = "f_82a2bcf0" }
@@ -108,8 +108,8 @@ index cf2220350..aa67cc817 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x8:ptr:table"]
-+signature = "b4000088 f941ad08"
-+signature_offset = 0x130
++signature = "f9413908 b4000088 f941ad08 f9000be8 b5000828"   # (unique in main e0f3ccfa)
++signature_offset = 0x12c
 +offset = 0x134
 +at = "replace"
 +builds.e0f3ccfa = { fn = "f_82a4bf20" }
@@ -121,8 +121,8 @@ index cf2220350..aa67cc817 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x8:ptr:table"]
-+signature = "f9413908 f941ad08"
-+signature_offset = 0x218
++signature = "17ffff95 f9413908 f941ad08 b4000188"   # (unique in main e0f3ccfa)
++signature_offset = 0x214
 +offset = 0x21c
 +at = "replace"
 +builds.e0f3ccfa = { fn = "f_82ae9460" }
@@ -134,7 +134,7 @@ index cf2220350..aa67cc817 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x8:ptr:table"]
-+signature = "f9413908 f941ad09"
++signature = "f9413908 f941ad09 b5fff989"   # (unique in main e0f3ccfa)
 +signature_offset = 0x208
 +offset = 0x20c
 +at = "replace"
@@ -262,10 +262,10 @@ index 000000000..6a11f0f1b
 +}
 diff --git a/host/coop_world.c b/host/coop_world.c
 new file mode 100644
-index 000000000..b5dc1ec46
+index 000000000..4cba0d94e
 --- /dev/null
 +++ b/host/coop_world.c
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,68 @@
 +/* Co-op (oot-remake-multiplayer, GPL-3.0; its docs/hookshot.md "World hooks", patch 0005): the game's world events
 +   straight to the co-op module, through the game's own functions.
 +
@@ -291,7 +291,9 @@ index 000000000..b5dc1ec46
 +#include <dlfcn.h>
 +#endif
 +
-+extern const uint64_t hos_coop_wrap_mask;   /* (gen/a64_hooks.c, a64_lift.py: bit id for each wrap this build has) */
++/* (v4: the bit of each world wrap this build has. v3 had it from the lift (gen/a64_hooks.c); on v4 the wraps become sites in
++   phase P2 (design-longshot4), which set their bits here. 0 = none yet: the module runs without world wraps) */
++const uint64_t hos_coop_wrap_mask = 0;
 +
 +static hos_coop_world_fn world;   /* (atomic) the module's exports, once it said it is on */
 +static hos_coop_wrap_fn wrap;
