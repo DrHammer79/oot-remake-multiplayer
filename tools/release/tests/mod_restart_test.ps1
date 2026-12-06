@@ -230,6 +230,24 @@ try {
     Check (@(Get-KitStaleRandoSeeds $exe).Count -eq 0) 'seeds: two other tables, both as built -> not stale'
     Remove-Item -LiteralPath (Join-Path $mods 'Other Mod') -Recurse -Force
     Check (@(Get-KitStaleRandoSeeds $exe) -contains 'randomizer-abc') 'seeds: a mod with a table taken out -> stale'
+    # Row 522: merge_tables.py raises other mods' actor entries in the pack's own table (row 506) and keeps the shipped
+    # one in _coop-size-table (with its merged.txt stamp); a later start puts it back. Neither makes the seed stale.
+    Write-File (Join-Path $seed 'coop-seed-tables.txt') (Get-KitSeedTablesText $mods)
+    $packMod = Join-Path $mods 'contents\0400486024DEC000\coop-puppet'
+    $shipped = Read-File $other
+    Write-File (Join-Path $packMod '_coop-size-table\ResourceSizeTable.Product.rsizetable.zs') $shipped
+    Write-File (Join-Path $packMod '_coop-size-table\merged.txt') "coop-merged 1`nout x`n"
+    Write-File $other 'PACK TABLE 2 RAISED'
+    Check (@(Get-KitStaleRandoSeeds $exe).Count -eq 0) 'seeds: the pack table raised in place, shipped one kept -> not stale (row 522)'
+    Write-File $other $shipped
+    Remove-Item -LiteralPath (Join-Path $packMod '_coop-size-table') -Recurse -Force
+    Check (@(Get-KitStaleRandoSeeds $exe).Count -eq 0) 'seeds: the raise gone, the shipped table back -> not stale (row 522: no loop)'
+    Write-File (Join-Path $packMod '_coop-size-table\ResourceSizeTable.Product.rsizetable.zs') $shipped
+    Write-File $other 'PACK TABLE 2 RAISED'
+    Check (@(Get-KitStaleRandoSeeds $exe) -contains 'randomizer-abc') 'seeds: a kept copy without its merged.txt stamp -> the file as it is (changed: stale)'
+    Remove-Item -LiteralPath (Join-Path $packMod '_coop-size-table') -Recurse -Force
+    Write-File $other 'PACK TABLE 3'
+    Check (@(Get-KitStaleRandoSeeds $exe) -contains 'randomizer-abc') 'seeds: a new shipped pack table -> stale (as before)'
     $kp = [System.IO.File]::ReadAllText((Join-Path $scripts 'kit-paths.ps1'))
     Check ($kp -match "WriteAllText\(\(Join-Path \`$built 'coop-seed-tables.txt'\), \(Get-KitSeedTablesText \`$mods\)\)") 'seeds: a seed built again by the kit gets its content stamp'
 
