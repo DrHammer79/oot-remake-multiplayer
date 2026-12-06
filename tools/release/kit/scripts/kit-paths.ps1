@@ -3034,11 +3034,25 @@ function Get-KitStaleRandoSeeds([string]$ExeDir) {
 }
 
 # The size tables a seed is built beside (Get-KitOtherSizeTables), one "<path under mods, '/'> <sha256>" line each, in
-# ordinal order.
+# ordinal order. Row 522 (0.13.3/0.13.4: Start Squadala.bat built the seeds again at every pass, without end): each
+# hash is of the table AS ITS MOD SHIPPED IT. merge_tables.py raises other mods' actor entries in the puppet pack's own
+# table (row 506, fit_in_place) and keeps the shipped one in <mod>\_coop-size-table\; hashing the raised file made the
+# seeds stale, the seeds built again held the room, the raise went, the table changed back, the seeds were stale again.
+# The kept copy (merge_tables original_table) is what counts for staleness.
+function Get-KitSeedTableHashFile([System.IO.FileInfo]$Table) {
+    $modDir = $Table.Directory.Parent.Parent.Parent   # (<mod>\romfs\System\Resource\<table>)
+    if ($modDir) {
+        $keep = Join-Path $modDir.FullName '_coop-size-table'
+        $kept = Join-Path $keep $Table.Name
+        if ((Test-Path -LiteralPath $kept -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $keep 'merged.txt') -PathType Leaf)) { return $kept }
+    }
+    return $Table.FullName
+}
+
 function Get-KitSeedTablesText([string]$ModsDir) {
     $root = ([System.IO.Path]::GetFullPath($ModsDir)).TrimEnd('\') + '\'
     $rows = [string[]]@(Get-KitOtherSizeTables $ModsDir | ForEach-Object {
-        "$($_.FullName.Substring($root.Length) -replace '\\', '/') $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+        "$($_.FullName.Substring($root.Length) -replace '\\', '/') $((Get-FileHash -LiteralPath (Get-KitSeedTableHashFile $_) -Algorithm SHA256).Hash.ToLowerInvariant())"
     })
     [Array]::Sort($rows, [StringComparer]::Ordinal)
     return (($rows -join "`n") + "`n")
