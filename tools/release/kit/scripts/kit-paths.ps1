@@ -760,9 +760,20 @@ function Test-KitPathDrive([string]$Path) {
     if ($Path -notmatch '^([A-Za-z]):') { return $true }
     return [bool](Get-PSDrive -Name $Matches[1] -PSProvider FileSystem -ErrorAction SilentlyContinue)
 }
-# $Base\$Child as Join-Path makes it, without asking for the drive (never throws).
+# $Base\$Child exactly as Join-Path makes it, without asking for the drive: a gone drive never throws. A rooted $Child
+# is joined under $Base as Join-Path does ([IO.Path]::Combine would drop $Base); / becomes \. An empty $Base throws as
+# Join-Path does (callers inside try rely on that); '\' is not empty (Join-Path '\' 'x' = \x).
 function Join-KitPath([string]$Base, [string]$Child) {
-    try { return [System.IO.Path]::Combine($Base, $Child) } catch { return ($Base.TrimEnd('\') + '\' + $Child.TrimStart('\')) }
+    if (-not $Base) { throw "Join-KitPath: the folder to join to is empty" }
+    return ($Base.TrimEnd('\', '/') + '\' + "$Child".TrimStart('\', '/')) -replace '/', '\'
+}
+# Row 505 (whole class): in every script that dot-sources this file, Join-Path is this function (a function shadows the
+# cmdlet of the same name), so no kit join asks for the drive of a remembered, given or found folder on an unplugged
+# drive. Kit calls are the two-argument positional form only (launch_test.ps1 scans for -Resolve, -ChildPath,
+# pipelines and arrays); -Path still takes several folders as the cmdlet does (one join each).
+function Join-Path([string[]]$Path, [string]$ChildPath) {
+    if ($null -eq $Path -or $Path.Count -eq 0) { throw "Join-Path: the folder to join to is empty" }
+    foreach ($p in $Path) { Join-KitPath $p $ChildPath }
 }
 # The full -Out game folder hookshot\game-folder.txt names when its drive is not there now (Get-KitHookshotGame then
 # uses the kit's own folder), else ''.
@@ -3523,6 +3534,7 @@ function Get-KitLongshotHomes([string]$Named = '', [string]$LocalAppData = $env:
     $homes = @()
     foreach ($h in @($Named, $env:LONGSHOT_SETUP_BASE, $(if ($LocalAppData) { Join-Path $LocalAppData 'LongshotBuilder' }))) {
         if (-not $h) { continue }
+        if (-not (Test-KitPathDrive $h)) { continue }   # row 505: a home on a drive that is gone now is not there
         $full = [System.IO.Path]::GetFullPath($h).TrimEnd('\')
         if ($seen -contains $full.ToLowerInvariant()) { continue }
         $seen += $full.ToLowerInvariant()
