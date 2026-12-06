@@ -4,3 +4,11 @@ commit=b518d140c82c7ca301d8ca6dc570f18b49241d8d
 tag=v4.0.0
 patches=hookshot/patches-v4
 builder=longshot-builder-v4.0.0-windows-x64.exe sha256 24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d991777f23ac
+# The Longshot releases a Squadala builder is made from (design-longshot4-install I2; read by tools/release/squadala_builder.py,
+# the one source of squadala-builders.json): <platform>/<tag>/<SHA-256 of that release's full file as released>, space-separated.
+# A player's program whose released SHA-256 is listed gets a zstd delta; any other gets the full file. The first of a
+# platform is also the base the CI build reuses unchanged pack members from (its tag must be tag= above).
+bases=windows-x64/v4.0.0/24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d991777f23ac linux-x64/v4.0.0/71a5acf3ea699ad13ba95f805b5793211a6d16a3bcd61275ac0992786b867861
+# The zstd the Windows kit applies the delta with (scripts\zstd.exe; BSD, THIRD_PARTY_NOTICES.md) and CI checks the
+# delta with: <url> sha256 <zip SHA-256> <the program's path in the zip>.
+zstd-windows-x64=https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip sha256 acb4e8111511749dc7a3ebedca9b04190e37a17afeb73f55d4425dbf0b90fad9 zstd-v1.5.7-win64/zstd.exe
