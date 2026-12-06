@@ -8,7 +8,8 @@
 #   - on Windows: the kit's own zstd.exe (PIN-v4's zstd-windows-x64) and scripts/longshot-delta.ps1 turn the real stock
 #     program, made windowed as Longshot's fetch installs it, into ours (tools/release/tests/longshot_delta_test.ps1);
 #   - on a v* tag: the files uploaded to that tag's GitHub release (made by the coordinator; never published here).
-# It runs by hand (workflow_dispatch: the branch tier for a patches-v4/PIN-v4/kit change) and on v* tags. Linux is phase
+# It runs by hand (workflow_dispatch: the branch tier for a patches-v4/PIN-v4/kit change), on a push to a
+# squadala-builder/* branch, and on v* tags. Linux is phase
 # I3 (the matrix gains linux-x64 then).
 name: Squadala builder
 
@@ -21,6 +22,9 @@ on:
         default: ""
   push:
     tags: ["v*"]
+    # a test run of a branch before the workflow is on main (workflow_dispatch needs it there): push the sha to
+    # squadala-builder/<name>; nothing is published from a branch
+    branches: ["squadala-builder/**"]
 
 permissions:
   contents: read
