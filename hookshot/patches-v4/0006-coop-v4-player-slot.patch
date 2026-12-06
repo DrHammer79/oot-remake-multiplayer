@@ -62,7 +62,7 @@ index 3d5b2d276..3a010e759 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index aa67cc817..71bde1847 100644
+index 0442c0147..2c0e5cfbd 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
 @@ -4017,3 +4017,47 @@ signature_offset = 0x208
