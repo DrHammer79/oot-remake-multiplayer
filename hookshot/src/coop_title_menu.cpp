@@ -1130,13 +1130,19 @@ TitleArrangement ArrangementFor(bool any_save) {
     return a;
 }
 
-TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start) {
+TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start, bool live) {
     TitleMenuLook l;
     if (multiplayer) {
         l.btn_num_frame = 4;
-        // (Join first: most players join a friend's game; docs/hookshot.md "The title menu")
-        l.rows = {{{"0101", TitleDo::kJoin}, {"0100", TitleDo::kHost}, {"0102", TitleDo::kSettings},
-                   {"0106", TitleDo::kBack}}};
+        if (live) {   // (docs/hookshot.md "The title menu"; B goes back, no row for it)
+            l.rows = {{{"0100", TitleDo::kHost, -1, "Host"},
+                       {"0101", TitleDo::kJoin, -1, "Join"},
+                       {nullptr, TitleDo::kLocal, -1, "Local co-op"},
+                       {"0102", TitleDo::kSettings, -1, "Settings"}}};
+        } else {      // (the pack's labels: it has none for Local co-op)
+            l.rows = {{{"0101", TitleDo::kJoin}, {"0100", TitleDo::kHost}, {"0102", TitleDo::kSettings},
+                       {"0106", TitleDo::kBack}}};
+        }
         l.count = 4;
         l.focus = 0;
         return l;
@@ -1169,18 +1175,9 @@ const char* MenuHint(TitleDo action) {
     switch (action) {
     case TitleDo::kJoin: return "Play in a friend's game or a public game. You play on their save.";
     case TitleDo::kHost: return "Start a game on this PC; your friends join it. They play on your save.";
+    case TitleDo::kLocal: return "2-4 players on this PC: a window and a controller each.";
     case TitleDo::kSettings: return "Your name, voice, chat key, controller, map.";
     case TitleDo::kBack: return "Back to the title.";
-    default: break;
-    }
-    return nullptr;
-}
-
-const char* MenuHintMore(TitleDo action) {
-    switch (action) {
-    case TitleDo::kJoin:
-    case TitleDo::kHost:
-    case TitleDo::kBack: return kLocalWayHint;
     default: break;
     }
     return nullptr;
