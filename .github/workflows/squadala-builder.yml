@@ -36,7 +36,7 @@ concurrency:
 jobs:
   build:
     name: build (${{ matrix.platform }})
-    runs-on: ubuntu-24.04   # its zstd is 1.5.5, the one Longshot v4.0.0's pack was made with (check-zstd proves it)
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -64,10 +64,17 @@ jobs:
           mkdir -p "$W/out" "$W/bin"
           echo "Squadala $v; builder version $lstag-squadala-$v; files for $tag"
 
-      - name: zstd, as Longshot's release job has it
+      - name: zstd 1.5.5 from source (PIN-v4 zstd-pack; the runner's own is another version, whose keys reuse nothing)
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q zstd
-          zstd -V
+          set -eu
+          read -r url _ sha < <(sed -n 's/^zstd-pack=//p' hookshot/PIN-v4)
+          curl -sSLf -o "$W/zstd.tar.gz" "$url"
+          echo "$sha  $W/zstd.tar.gz" | sha256sum -c -
+          tar -xzf "$W/zstd.tar.gz" -C "$W"
+          make -s -C "$W"/zstd-*/programs -j"$(nproc)" zstd
+          cp "$W"/zstd-*/programs/zstd "$W/bin/zstd"
+          echo "$W/bin" >> "$GITHUB_PATH"
+          "$W/bin/zstd" -V
 
       - name: The stock release (PIN-v4's bases) and its pack
         run: |
