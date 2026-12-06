@@ -38,6 +38,8 @@
 #include "common/logging.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
+#include "coop_menu_tint.h"
+#include "coop_puppet.h"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/messages.hpp"
 #include "coop_lan.h"
@@ -93,7 +95,13 @@ std::atomic<bool> g_confirm_by_mouse{false};   // (the waiting A came from a cli
 bool g_act_clicked = false;                    // (Act's row came from a click; Act's thread only)
 // The Players view's page, and the player whose view shows (their number; the views kPlayer, kPlayerHost).
 std::atomic<int> g_players_page{0}, g_player{0};
-std::atomic<int> g_chat_page{CoopChatHistory::kNewest};   // the Players view's chat list: its page (row 282)
+// The Players / Chat view's chat list (row 282, design-menu-ux 3.3): the place read (CoopChatHistory::Place: rows back
+// from the newest, and the rows there were then), the rows it shows (7, 6 on a pack with 7 list panes: LookMinusPage),
+// and its "New" row's mark while it is shown.
+std::atomic<int> g_chat_back{0}, g_chat_total{0};
+std::atomic<int> g_chat_rows{7};
+std::mutex g_chat_new_mutex;
+CoopChatHistory::NewMark g_chat_new;   // g_chat_new_mutex
 std::atomic<int> g_lan_page{0};   // the games on this network: the view's page
 // The game picked on that list, for its own view (View::kLanGame): where it is, and its row's words. g_mutex.
 struct LanPick {
@@ -952,6 +960,37 @@ std::string BrowseSearch() {
 
 // What the rows say now (co-op's host status and the Lobby's room, its players). No lock of ours held: they take
 // their own.
+// The session's chat and notices as the chat list's messages (design-menu-ux 3.3): "Saria: hi" split into the speaker
+// (in their colour: their number, as the banner's SpeakerColours) and the words, our own "you: hi" as "You", the time it
+// came (chat-box-340's clock) and when (steady ms: the seen mark's clock, CoopChatHistory::Saw).
+std::vector<CoopChatHistory::Msg> ChatMsgs(const CoopLobby::Seen& seen) {
+    std::vector<CoopChatHistory::Msg> out;
+    const std::uint64_t now = NowMs();
+    const auto number_of = [&](std::string_view who) -> int {
+        for (const CoopLobby::PlayerSeen& p : seen.players) {
+            if (p.name == who || (who == "you" && p.self) || who == "P" + std::to_string(p.number)) return p.number;
+        }
+        return 0;
+    };
+    for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {
+        CoopChatHistory::Msg m;
+        m.time = CoopChatHistory::Stamp(l.age_ms);
+        m.came_ms = now >= l.age_ms ? now - l.age_ms : 0;
+        m.notice = l.notice;
+        if (l.notice) {
+            m.text = CoopI18n::Tr(l.text);
+        } else {
+            const CoopNativeUi::Said said = CoopNativeUi::SplitSpeaker(l.text);
+            m.self = said.speaker == "you";
+            m.speaker = m.self ? CoopI18n::Tr("You") : said.speaker;
+            m.text = said.text;
+            m.tint = CoopMenuTint::Player(number_of(said.speaker));
+        }
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
 SessionView ViewNow(View view) {
     HosCoopStatus st{};
     st.size = sizeof st;
@@ -1008,9 +1047,13 @@ SessionView ViewNow(View view) {
     v.s.page = g_players_page.load();
     if ((view == View::kPlayers || view == View::kChat) && v.s.in_one) {   // (the session's chat to look back at, row 282;
                                                                           // the Chat view's too, row 340)
-        v.s.chat_page = g_chat_page.load();
-        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {   // ("12:03 Saria: hi", chat-box-340)
-            v.chat.push_back(CoopChatHistory::Stamped(l.age_ms, l.notice ? CoopI18n::Tr(l.text) : l.text));
+        v.s.chat_place = {g_chat_back.load(), g_chat_total.load()};
+        v.s.chat_rows = g_chat_rows.load();
+        v.chat = ChatMsgs(seen);
+        {
+            const std::uint64_t now = NowMs();
+            std::lock_guard lock(g_chat_new_mutex);
+            v.s.chat_seen_ms = g_chat_new.Drawn(now, v.chat.empty() ? 0 : v.chat.back().came_ms);
         }
     }
     if (seen.connected) {
@@ -2673,8 +2716,56 @@ struct MinusList {
     CoopShowStep::Fade vis;   // row 379: FadeVisible
     int box_vis = -1, arrows_vis = -1;
     float alpha = -1.0f;
+    // design-menu-ux 3.4.1 (G1): its name's and value's text panes (T_Option_00, T_Text_00) and the tint each has now
+    // (CoopMenuTint; -1 not set since the page was looked up: the next set writes it, the game's colours included)
+    std::array<std::uint64_t, 2> text{};
+    std::array<int, 2> tint_now{-1, -1};
 };
 std::array<MinusList, kLinePanes> g_minus_lists{};
+// The game's own two colours of a list line's name and value text (PaOptionBtnLevel_00's T_Option_00 / T_Text_00 text
+// boxes, CoopNativeUi::addr::kBoxColour0: two rgba at +0x1d4), read once before our first tint (the same for every line:
+// one template), so tint 0 gives them back and kDim fades them. g_mutex
+std::array<std::array<float, 8>, 2> g_list_text_game{};
+std::array<bool, 2> g_list_text_saved{};
+
+// A list line's text (`which` 0 name, 1 value) in `tint` (CoopMenuTint): a player's colour (CoopPuppet::NameColor, as the
+// banner's SpeakerColours), the help's gold, the game's colours faded (kDim) or the game's own. The text box's own two
+// colour setters (f_8152c740 / f_8152c810, as the banner's TextTint and the name tags'). Not a text box we know (its
+// colours not colours: N1 of design-menu-ux): nothing set, the line keeps the game's colour. g_mutex.
+void TintListText(void* ctx, MinusList& l, std::size_t which, std::uint8_t tint, std::uint8_t self) {
+    if (l.tint_now[which] == tint || l.text[which] == 0 || !CanCall()) return;
+    const std::uint64_t pane = l.text[which];
+    if (((Read<std::uint32_t>(pane + 0xa8) >> 22) & 0xf) != 2) return;   // (a text pane, kind 2, docs/game-ui.md)
+    const std::uint64_t inner = Read<std::uint64_t>(pane + 8);
+    const std::uint64_t box = inner != 0 ? Read<std::uint64_t>(inner + 8) : 0;
+    if (box == 0) return;
+    if (!g_list_text_saved[which]) {
+        std::array<float, 8> now{};
+        if (!CoopRuntime::Read(box + CoopNativeUi::addr::kBoxColour0, now.data(), sizeof now)) return;
+        for (const float c : now) {
+            if (!std::isfinite(c) || c < 0.0f || c > 1.0f) {
+                static bool said = false;
+                if (!std::exchange(said, true)) LOG_WARNING(Core, "coop: pause tab: list text colours not readable: the chat's names keep the game's colour");
+                return;
+            }
+        }
+        g_list_text_game[which] = now, g_list_text_saved[which] = true;
+    }
+    std::array<float, 8> rgba = g_list_text_game[which];
+    if (CoopMenuTint::IsPlayer(tint) || tint == CoopMenuTint::kGold) {
+        const std::uint32_t rgb = tint == CoopMenuTint::kGold ? CoopMenuTint::kGoldRgb : (CoopPuppet::NameColor(tint, self) & 0xFFFFFF);
+        for (std::size_t k = 0; k < 2; ++k) {
+            rgba[4 * k] = static_cast<float>((rgb >> 16) & 0xFF) / 255.0f;
+            rgba[4 * k + 1] = static_cast<float>((rgb >> 8) & 0xFF) / 255.0f;
+            rgba[4 * k + 2] = static_cast<float>(rgb & 0xFF) / 255.0f;
+        }
+    } else if (tint == CoopMenuTint::kDim) {
+        rgba[3] *= CoopMenuTint::kDimAlpha, rgba[7] *= CoopMenuTint::kDimAlpha;
+    }
+    const std::uint64_t at = g_api->scratch(ctx, rgba.data(), sizeof rgba);
+    if (at == 0 || !Call(ctx, CoopNativeUi::addr::kSetColour0, box, at) || !Call(ctx, CoopNativeUi::addr::kSetColour1, box, at + 16)) return;
+    l.tint_now[which] = tint;
+}
 std::array<std::array<int, 2>, kLinePanes> g_minus_box_seen = CoopPauseTab::NoneSeen<kLinePanes>();   // (row 355 (c), as g_list_box_seen)
 // The list's ZL and ZR (row 264): the game's own button icons beside the heading of a list with pages. The game shows a
 // button as a letter of its button-icon font (External_00) in an icon pane of its own, never inside words
@@ -2777,6 +2868,10 @@ bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as 
 // Row 370: the list's ZL / ZR keys as MinusWords last said: the list pages (its heading's `paged`, read before
 // BottomHeading, which shows no heading of words: "Chat  Page 3/3" is not drawn, its keys are). g_mutex
 bool g_minus_keys_want = false;
+// design-menu-ux G1: which of the two keys show (bit 0 ZL, bit 1 ZR), and whether the foot has no words (the chat's:
+// the keys then take the list's own alpha, line 1's, as the foot line is not shown). g_mutex
+std::uint8_t g_minus_keys_which = 3;
+bool g_minus_keys_bare = false;
 // Row 365: how far line 0's pane went down, from the top place to the bottom one (LookMinusPage, ListPlaces); the
 // ZL / ZR keys go down as far, so they stay level with it. g_mutex
 float g_minus_head_drop = 0.0f;
@@ -2946,16 +3041,16 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
 
 // The keys shown while `paged` (the list's heading has pages, the page shown), at the heading's alpha; their icons set
 // each time they show (a new opening's panes). The card shown while `card` (ListCardShown), at full alpha. g_mutex.
-void ApplyMinusKeys(void* ctx, bool paged, bool card, float alpha) {
+void ApplyMinusKeys(void* ctx, bool paged, bool card, float alpha, std::uint8_t which = 3) {
     MinusKeys& k = g_minus_keys;
     if (k.picture == 0) return;
     card = card && k.card[0] != 0;
-    const int vis = (paged ? 1 : 0) | (card ? 2 : 0);
+    const int vis = (paged ? 1 : 0) | (card ? 2 : 0) | (paged ? (which & 3) << 2 : 0);
     if (k.vis != vis) {
         if (paged || card) {
             for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);   // (the part's own animations may show them)
         }
-        for (const std::uint64_t q : k.keys) SetVisible(ctx, q, paged);
+        for (std::size_t i = 0; i < k.keys.size(); ++i) SetVisible(ctx, k.keys[i], paged && ((which >> i) & 1u) != 0);
         for (const std::uint64_t q : k.card) {
             if (q != 0) SetVisible(ctx, q, card);
         }
@@ -3030,6 +3125,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         const std::uint64_t row = PartLayout(part, name);
         if (const std::uint64_t mark = PaneIn(ctx, row, "P_CheckMark_00"); mark != 0) SetVisible(ctx, mark, false);
         l.arrows = PaneIn(ctx, row, "N_Content_00");
+        l.text = {PaneIn(ctx, row, "T_Option_00"), PaneIn(ctx, row, "T_Text_00")};   // (design-menu-ux G1: their tint)
         l.box = {PaneIn(ctx, row, "W_Base_01"), PaneIn(ctx, row, "W_Base_03")};
         for (std::size_t j = 0; j < 2; ++j) {   // (row 355 (c): the layout's own bit, LayoutOwnShown)
             const bool now = l.box[j] != 0 && (Read<std::uint32_t>(l.box[j] + 0xa8) & 1u) != 0;
@@ -3038,6 +3134,11 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         char anim[48];
         std::snprintf(anim, sizeof anim, "Pa_CoopMinus_00/Pa_List_%02d/Select", i);
         g_minus_line_frames[static_cast<std::size_t>(i)] = LookFrame(ctx, part, name, layout, anim);
+    }
+    {   // (design-menu-ux G1: the chat list's rows, the panes under the foot's: 7, 6 on a pack with 7 list panes)
+        int chat_rows = 0;
+        while (chat_rows + 1 < kLinePanes && g_minus_lists[static_cast<std::size_t>(chat_rows + 1)].pane != 0) ++chat_rows;
+        g_chat_rows = std::max(1, chat_rows);
     }
     // Row 365: the lines moved up one place, line 0's pane to the bottom place (CoopPauseTab::BottomHeading). The
     // places are the panes' own y as the pack laid them, whichever pane holds which now (a layout opened again keeps
@@ -3285,7 +3386,8 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     WatchHeartsClose();
     // (the heading's ZL and ZR icons beside it while its list has pages)
     // (and the list's card behind it while any line shows, ListCardShown)
-    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want, g_minus_line_alpha[0]);
+    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want,
+                   g_minus_line_alpha[g_minus_keys_bare ? 1 : 0], g_minus_keys_which);
     // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
@@ -3414,7 +3516,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     // (row 365: no heading above the list: line 0 is the list's foot; row 370: shown only as a row, a name and its
     // value box (the browser's Refresh, co-op's state, a field's words), and picked only for that Refresh (last in the
     // pad's order: Page's FootOrder). The ZL / ZR keys follow the list's pages, not what the foot keeps)
-    const bool keys_paged = lines[0].paged && !lines[0].name.empty();
+    // (design-menu-ux G1: the chat's line 0 has no words, only its keys, each while there is more that way)
+    const bool keys_paged = lines[0].paged && (!lines[0].name.empty() || lines[0].keys != 0);
+    const std::uint8_t keys_shown = lines[0].keys != 0 ? lines[0].keys : keys_paged ? 3 : 0;
     lines[0] = CoopPauseTab::BottomHeading(lines[0], !mods && !v.typing_lines.empty());
     if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
@@ -3487,6 +3591,8 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             ListLine& line = lines[static_cast<std::size_t>(k)];
             if (fit_put(kMinusNoteSlot, kMinusNotePath, line.name)) note = line.name, line.name.clear();
         }
+        bool self_known = false;
+        std::uint8_t self_number = 0;
         for (int i = 0; i < kLinePanes; ++i) {
             ListLine& line = lines[static_cast<std::size_t>(i)];
             if (line.name.empty() || g_minus_lists[static_cast<std::size_t>(i)].pane == 0) {
@@ -3500,6 +3606,17 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Text_00", i);
             const bool valued = fit_put(kRows + 2 * i + 1, path, line.value.empty() ? std::string(" ") : line.value);
             if (!named || !valued) line.name.clear(), pickable &= ~(1u << i);   // (a line without its words: not shown)
+            if (!line.name.empty()) {   // (design-menu-ux G1: a chat name in its player's colour, the time dim, "New" gold)
+                if ((CoopMenuTint::IsPlayer(line.tint) || CoopMenuTint::IsPlayer(line.value_tint)) && !self_known) {
+                    self_known = true;
+                    for (const CoopLobby::PlayerSeen& p : CoopLobby::Now().players) {
+                        if (p.self) self_number = p.number;
+                    }
+                }
+                MinusList& l = g_minus_lists[static_cast<std::size_t>(i)];
+                TintListText(ctx, l, 0, line.tint, self_number);
+                TintListText(ctx, l, 1, line.value_tint, self_number);
+            }
         }
         if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title)) title.clear();   // (not set: hidden)
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
@@ -3512,8 +3629,10 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_note_text = note;
     g_minus_title_text = title;
     g_minus_keys_want = keys_paged;
+    g_minus_keys_which = keys_shown;
     g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
-    g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
+    g_minus_card_want = CoopPauseTab::ListCardShown(lines, !note.empty());   // (the chat's too: design-menu-ux 3.3)
+    g_minus_keys_bare = keys_paged && lines[0].name.empty();
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
@@ -4099,7 +4218,7 @@ void SetView(View v) {
         // (and the Chat view on the newest page, where a quick message just said shows; back from it, the newest too)
         if ((v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) ||
             v == View::kChat) {
-            g_chat_page = CoopChatHistory::kNewest;
+            g_chat_back = 0, g_chat_total = 0;
         }
         g_view_ms = NowMs();
         g_confirm_until = 0;      // (a new view: no A waited)
@@ -4255,9 +4374,15 @@ void ShowRunPage(int page) {
 
 // A row's action, or (line >= 0) a line of the details list's (DetailLines' act: their Auto-rejoin) (after the lock:
 // co-op's menu, the Lobby and the chat take their own).
-// The Players view's chat list: how many pages its rows take (coop_chat_history.h).
-static int ChatPages(const SessionView& v) {
-    return CoopChatHistory::Pages(static_cast<int>(CoopChatHistory::Rows(v.chat, kListLineChars).size()));
+// The Players / Chat view's chat list: how many rows it has (coop_chat_history.h, as ChatHistoryLines builds them).
+static int ChatTotal(const SessionView& v) {
+    return static_cast<int>(CoopChatHistory::Build(v.chat, kListLineChars, CoopChatHistory::FirstNew(v.chat, v.s.chat_seen_ms)).size());
+}
+// ZL (dir < 0: older) or ZR (newer): a whole view that way, stopping at both ends (design-menu-ux 3.3).
+static void ChatPage(const SessionView& v, int dir) {
+    const CoopChatHistory::Place p = CoopChatHistory::Page(v.s.chat_place, ChatTotal(v), v.s.chat_rows, dir);
+    g_chat_back = p.back, g_chat_total = p.total;
+    g_live_poke = true;
 }
 
 void Act(int row, int line = -1, bool clicked = false, RowAction forced = RowAction::kNone) {
@@ -4300,14 +4425,11 @@ void Act(int row, int line = -1, bool clicked = false, RowAction forced = RowAct
         if (const char* said = QuickChat(row)) {   // (said in the player's language, as typed with T: one path)
             const bool sent = CoopHook::SendChat(CoopI18n::Tr(said));
             LOG_INFO(Core, "coop: multiplayer tab: quick chat {}{}", said, sent ? "" : " (not sent)");
-            g_chat_page = CoopChatHistory::kNewest;   // (the list shows it)
+            g_chat_back = 0, g_chat_total = 0;   // (the list shows it)
             g_live_poke = true;
         }
         break;
-    case RowAction::kChatPage:   // (the chat list's heading: older lines, round)
-        g_chat_page = CoopChatHistory::Step(v.s.chat_page, ChatPages(v), -1);
-        g_live_poke = true;
-        break;
+    case RowAction::kChatPage: ChatPage(v, -1); break;   // (older lines; no list line has it since design-menu-ux G1)
     case RowAction::kHostControls: SetView(View::kPlayerHost); break;
     case RowAction::kViewLetIn: SetView(View::kLetIn); break;
     case RowAction::kViewJoin: SetView(View::kJoin); break;
@@ -5827,11 +5949,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 }
             }
             if (minus_page_step != 0 && (view == View::kPlayers || view == View::kChat)) {   // (ZL / ZR: the chat list's
-                const SessionView players = ViewNow(view);                                     // older / newer page)
-                if (const int pages = ChatPages(players); pages > 1) {
-                    g_chat_page = CoopChatHistory::Step(players.s.chat_page, pages, minus_page_step);
-                    g_live_poke = true;
-                }
+                ChatPage(ViewNow(view), minus_page_step);                                     // older / newer view)
             }
             if (minus_page_step != 0 && (view == View::kMain || view == View::kSession) && ViewNow(view).tally_ok) {
                 g_detail_page = CoopListPages::Step(g_detail_page.load(), 2, minus_page_step);   // (ZL / ZR, round)
