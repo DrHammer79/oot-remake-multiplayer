@@ -12,3 +12,6 @@ bases=windows-x64/v4.0.0/24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d99
 # The zstd the Windows kit applies the delta with (scripts\zstd.exe; BSD, THIRD_PARTY_NOTICES.md) and CI checks the
 # delta with: <url> sha256 <zip SHA-256> <the program's path in the zip>.
 zstd-windows-x64=https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip sha256 acb4e8111511749dc7a3ebedca9b04190e37a17afeb73f55d4425dbf0b90fad9 zstd-v1.5.7-win64/zstd.exe
+# The zstd CI packs with (its -V is in every pack member's reuse key; Longshot v4.0.0's members were made with 1.5.5):
+# built from this source by the squadala-builder workflow. <url> sha256 <hex>.
+zstd-pack=https://github.com/facebook/zstd/releases/download/v1.5.5/zstd-1.5.5.tar.gz sha256 9c4396cc829cfae319a6e2615202e82aad41372073482fce286fac78646d3ee4
