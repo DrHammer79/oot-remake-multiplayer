@@ -22,6 +22,18 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 - Before, on v3.0.0-rc.3: 0001-0004 and 0008 applied unchanged in content (refreshed for hunk offsets only; rc.3's 12 commits remove the GUI/Python builders, which the kit does not use, and its tools.lock is the same file as rc.2's). On rc.2, 0001 and 0004 were refreshed for moved context lines only (a comment and an icon name in `host/posix/display_sdl.c` and `nx2/lift.py`, and line numbers in `host/nn_hid.c`). The bridge API (`host/hos_coop_api.h`) and the module are unchanged.
 - Moving the pin: the newest Longshot release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`, never a `nightly-N`): `hookshot/PIN` (commit, tag), `TOOLS.txt` (release, lock_sha256, source_commit, source_sha256), then `hookshot/fetch.ps1` and refresh the patches that need it.
 
+### Longshot v4 (0.13.7 work, phase P0)
+
+Longshot v4.0.0 (`b518d140c`, `hookshot/PIN-v4`) has no Python lifter: players build with `longshot-builder`, which lifts
+and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
+v4 is a fork builder made that way from v4.0.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
+`hookshot/patches/` stay as they are for 0.13.6). P0 has one patch, `0001-coop-v4-bridge.patch`: `host/coop_bridge.c`
+loads `hookshot_coop.dll` (`.so`) from beside the game at start (`HOS_COOP=0` turns it off) and logs
+`coop: module loaded (...)`; it does not start the module yet (the full bridge is P1). Measured on the test PC
+(Windows, 2026-12-06): fork builder from source 661 s the first time (about 230 s of it downloads); a game build
+with it 664 s cold, 7 s again on a warm cache, 147 s on a cache a stock v4 build warmed (4 of 890 units compiled,
+the rest shader preparation); stock v4 cold 471 s.
+
 Hookshot's own repository is never forked or committed to from here. Our repository gets only our patches, our code, docs and scripts. Built game files and Hookshot's generated C (both contain the game) are never published.
 
 ## Short answer

@@ -1,0 +1,6 @@
+runtime=Longshot
+repo=https://git.magicbean.dev/MagicBeanDev/Longshot
+commit=b518d140c82c7ca301d8ca6dc570f18b49241d8d
+tag=v4.0.0
+patches=hookshot/patches-v4
+builder=longshot-builder-v4.0.0-windows-x64.exe sha256 24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d991777f23ac
