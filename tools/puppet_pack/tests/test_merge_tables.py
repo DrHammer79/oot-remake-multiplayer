@@ -2082,6 +2082,7 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mod, "romfs", *self.ACTOR.split("/"))), self.mod_pack)
 
     def test_an_actor_pack_file_both_changed_stays_the_winners_and_is_named(self):
+        self.ACTOR = "Pack/Actor/Enemy_MiddleBoss_DarkLink.pack.zs"   # (not a player pack: PLAYER_PACKS has its own)
         game = self.actor_packs()
         self.put(os.path.join(self.seed, "romfs", *self.ACTOR.split("/")), self.archive(
             dict(game, **{"Phive/Cloth.bgyml": b"seed cloth", "AI/Player.action.walk.module.ainb": b"seed walk"})))
@@ -2092,6 +2093,125 @@ class MergeMembersTest(unittest.TestCase):
         line = next(l for l in self.lines if self.ACTOR in l)
         self.assertIn("Both changed Phive/Cloth.bgyml", line)
         self.assertIn("other mod's change of it is missing", line)
+
+    # Row 519 (design-fix-519 3.6): Link's player packs, a .bgyml both changed merged field by field, and what is
+    # left is Character Select's (the mod whose own layout archive ships his Customize layout), whoever wins.
+    PARAM = "Player/PlayerGameParam.bgyml"
+    GAME_PARAM = {"LowHealthColor": 1, "Walk": {"Speed": 1.0, "Anim": "Walk"}, "Model": "Link"}
+
+    def player_packs(self, seed_first, seed_param, his_param, seed_cloth=None):
+        """actor_packs with PARAM as BYML (the seed's and his own changes given) and the mod made Character Select."""
+        game = self.actor_packs()
+        if seed_first:
+            seed_name = os.path.relpath(self.seed, self.mods).replace(os.sep, "/")
+            mod_name = os.path.relpath(self.mod, self.mods).replace(os.sep, "/")
+            with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+                f.write(f"coop-mods 1\non {seed_name}\non {mod_name}\n")
+        game = dict(game, **{self.PARAM: byml.dumps(self.GAME_PARAM)})
+        self.put(os.path.join(self.romfs, *self.ACTOR.split("/")), self.archive(game))
+        seed = dict(game, **{"AI/Player.action.walk.module.ainb": b"seed walk", self.PARAM: byml.dumps(seed_param)})
+        if seed_cloth:
+            seed["Phive/Cloth.bgyml"] = seed_cloth
+        self.seed_pack = self.archive(seed)
+        self.put(os.path.join(self.seed, "romfs", *self.ACTOR.split("/")), self.seed_pack)
+        self.mod_pack = self.archive(dict(game, **{"Phive/Cloth.bgyml": b"his cloth", "Phive/His.bgyml": b"his own",
+                                                   self.PARAM: byml.dumps(his_param)}))
+        self.put(os.path.join(self.mod, "romfs", *self.ACTOR.split("/")), self.mod_pack)
+        self.put(os.path.join(self.mod, "romfs", *mt.pause_menu.COMMON_ARCHIVE.split("/")),
+                 self.archive({mt.SNAIL_LAYOUT: b"his customize screen"}))
+        return game
+
+    def served_from(self, seed_first):
+        return self.served_pack(self.seed if seed_first else None)
+
+    def test_a_player_pack_param_both_changed_in_different_fields_keeps_the_fields_of_each(self):
+        for seed_first in (False, True):
+            with self.subTest(seed_first=seed_first):
+                self.setUp()
+                seed = dict(self.GAME_PARAM, LowHealthColor=7)                       # the seed's low health colour
+                his = dict(self.GAME_PARAM, Walk={"Speed": 1.0, "Anim": "HisWalk"}, Model="Saria")
+                self.player_packs(seed_first, seed, his)
+                failed, _ = self.merge()
+                self.assertEqual(failed, 0)
+                got = self.served_from(seed_first)
+                self.assertEqual(byml.loads(got[self.PARAM]),
+                                 {"LowHealthColor": 7, "Walk": {"Speed": 1.0, "Anim": "HisWalk"}, "Model": "Saria"})
+                self.assertEqual(got["AI/Player.action.walk.module.ainb"], b"seed walk")
+                self.assertEqual(got["Phive/Cloth.bgyml"], b"his cloth")
+                line = next(l for l in self.lines if self.ACTOR in l)
+                self.assertIn(f"Both changed {self.PARAM}: the fields of each kept.", line)
+                self.assertNotIn("is missing", line)
+                self.tearDown()
+
+    def test_a_player_pack_field_or_file_both_changed_is_character_selects_whoever_wins(self):
+        for seed_first in (False, True):
+            with self.subTest(seed_first=seed_first):
+                self.setUp()
+                seed = dict(self.GAME_PARAM, LowHealthColor=7, Walk={"Speed": 2.0, "Anim": "Walk"})   # Bunny Hood
+                his = dict(self.GAME_PARAM, Walk={"Speed": 1.5, "Anim": "HisWalk"})
+                self.player_packs(seed_first, seed, his, seed_cloth=b"seed cloth")
+                self.merge()
+                got = self.served_from(seed_first)
+                # The field both changed is his; the seed's other fields stay. A non-BYML file both changed: his.
+                self.assertEqual(byml.loads(got[self.PARAM]),
+                                 {"LowHealthColor": 7, "Walk": {"Speed": 1.5, "Anim": "HisWalk"}, "Model": "Link"})
+                self.assertEqual(got["Phive/Cloth.bgyml"], b"his cloth")
+                self.assertEqual(got["AI/Player.action.walk.module.ainb"], b"seed walk")
+                line = next(l for l in self.lines if self.ACTOR in l)
+                seed_name = os.path.relpath(self.seed, self.mods).replace(os.sep, "/")
+                for n in ("Phive/Cloth.bgyml", self.PARAM):
+                    self.assertIn(f"Both changed {n}: Character Select's kept so its characters can be shown "
+                                  f"({seed_name}'s change of it is missing).", line)
+                self.assertNotIn("other mod's change of it is missing", line)
+                self.tearDown()
+
+    def test_a_player_pack_without_character_select_keeps_the_winners_where_both_changed(self):
+        seed = dict(self.GAME_PARAM, Walk={"Speed": 2.0, "Anim": "Walk"})
+        his = dict(self.GAME_PARAM, Walk={"Speed": 1.5, "Anim": "Walk"}, Model="Saria")
+        self.player_packs(False, seed, his, seed_cloth=b"seed cloth")
+        os.remove(os.path.join(self.mod, "romfs", *mt.pause_menu.COMMON_ARCHIVE.split("/")))   # (not Character Select)
+        self.merge()
+        got = self.served_pack()
+        self.assertEqual(byml.loads(got[self.PARAM]), his)
+        self.assertEqual(got["Phive/Cloth.bgyml"], b"his cloth")
+        line = next(l for l in self.lines if self.ACTOR in l)
+        self.assertIn("other mod's change of it is missing", line)
+        self.assertNotIn("Character Select's kept so its characters", line)
+
+    def test_a_player_pack_merged_under_the_old_stamp_is_merged_again_once(self):
+        seed = dict(self.GAME_PARAM, LowHealthColor=7)
+        his = dict(self.GAME_PARAM, Model="Saria")
+        self.player_packs(False, seed, his)
+        self.merge()
+        stamp = os.path.join(self.mod, mt.MEMBERS_KEEP, *self.ACTOR.split("/")) + ".txt"
+        text = read(stamp).decode("utf-8")
+        self.assertTrue(text.startswith("coop-members 4\n"))
+        with open(stamp, "wb") as f:
+            f.write(text.replace("coop-members 4\n", "coop-members 3\n", 1).encode("utf-8"))
+        self.merge()
+        line = next(l for l in self.lines if self.ACTOR in l)
+        self.assertNotIn("already", line)
+        self.assertIn("the fields of each kept", line)
+        self.merge()
+        self.assertIn("already", next(l for l in self.lines if self.ACTOR in l))
+        self.assertEqual(byml.loads(self.served_pack()[self.PARAM]), dict(self.GAME_PARAM, LowHealthColor=7,
+                                                                           Model="Saria"))
+
+    def test_merge_params_field_by_field(self):
+        g = byml.dumps({"A": 1, "B": [1, 2], "C": {"D": "x"}})
+        w = byml.dumps({"A": 2, "B": [1, 2], "C": {"D": "x"}, "New": 1})
+        o = byml.dumps({"A": 1, "B": [1, 3], "C": {"D": "y"}})
+        out, clash = mt.merge_params(g, w, o)
+        self.assertEqual(byml.loads(out), {"A": 2, "B": [1, 3], "C": {"D": "y"}, "New": 1})
+        self.assertEqual(clash, [])
+        out, clash = mt.merge_params(g, w, byml.dumps({"A": 3, "B": [1, 2, 4], "C": {"D": "x"}}))
+        self.assertEqual(clash, ["/A"])
+        self.assertEqual(byml.loads(out)["A"], 2)
+        self.assertEqual(byml.loads(out)["B"], [1, 2, 4])   # (only the other changed the list: its whole list)
+        out, clash = mt.merge_params(g, w, g)
+        self.assertIs(out, w)                                # nothing of the other's: the winner's bytes
+        with self.assertRaises(ValueError):
+            mt.merge_params(g, w, b"not byml")
 
     def test_the_other_mod_off_gives_the_winner_its_own_actor_pack_back(self):
         self.actor_packs()
@@ -2312,7 +2432,7 @@ class MergeMembersTest(unittest.TestCase):
         # A kit merged before this fix (stamp 'coop-members 2', his strip alone served) merges again once.
         stamp = os.path.join(self.mods, self.HAND, mt.MEMBERS_KEEP, *common.split("/")) + ".txt"
         text = read(stamp).decode("utf-8")
-        self.assertTrue(text.startswith("coop-members 3\n"))
+        self.assertTrue(text.startswith(mt.MEMBERS_HEAD + "\n"))
         old = sarc.write([(n, d) for n, d in sorted(dict(got, **{"MenuOverlay_00.buil": b"his strip"}).items())],
                          data_align=16)
         old_raw = zstandard.ZstdCompressor().compress(old)
