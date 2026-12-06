@@ -881,6 +881,13 @@ void Tab::Paste(const std::optional<std::string>& clip, bool into_typing) {
     }
 }
 
+bool Tab::SetTyped(const std::vector<std::uint32_t>& text) {
+    if (!typing_) return false;
+    typed_.clear();
+    for (const std::uint32_t cp : text) Char(cp);
+    return true;
+}
+
 bool Tab::Char(std::uint32_t cp) {
     if (!typing_) return false;
     if (cp < 0x20 || cp == 0x7F || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return true;

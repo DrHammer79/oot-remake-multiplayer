@@ -55,6 +55,7 @@ public:
     void Select(std::size_t row);
     void Click(std::size_t row, int side);  // side -1 / 1: the value's halves, 0: the name
     bool Char(std::uint32_t cp);            // into the text being typed
+    bool SetTyped(const std::vector<std::uint32_t>& text);   // the text being typed, whole (emptied, then each Char)
     // Paste. A text row not being typed into asks for the clipboard on Left / Right / a click on its sides
     // (TakePasteRequest: the module reads the clipboard, which may come a moment later, and hands it to Paste
     // with into_typing false: the row takes it whole as its value). While typing, Ctrl+V / Shift+Insert (the
@@ -138,6 +139,7 @@ bool View(CoopPauseMenu::View* out, bool* on_mod_page);
 bool MenuInput(int event, int arg, int arg2);
 bool Key(std::uint32_t vk, bool repeat);  // while typing: the tab's
 bool Char(std::uint32_t cp);
+bool SetTyped(const std::vector<std::uint32_t>& text);   // the Squadala window's text field (Tab::SetTyped)
 bool KeysTaken();
 // The clipboard text for the Mods tab (coop_pause.cpp reads it): into the field being typed (Ctrl+V /
 // Shift+Insert) or onto the selected text row (the pad's Paste). TakePasteRequest: a text row asked (once).

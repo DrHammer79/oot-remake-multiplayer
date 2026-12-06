@@ -257,6 +257,10 @@ public:
     // A typed character (Unicode) into the field being typed into; false when
     // there is none.
     bool Char(std::uint32_t cp);
+    // The field being typed into set to this text whole (the Squadala window's text field, design-longshot4-ui row
+    // 0022): emptied, then each code point typed as Char types it (so a port keeps its digits, a room name its
+    // letters, every field its length). false when there is none.
+    bool SetTyped(const std::vector<std::uint32_t>& text);
     // The clipboard's text: the Join page's code (the whole field), or added
     // to a name being typed. Line ends and tabs become spaces. False when no
     // field takes it.

@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Squadala window's protocol, the part with no OS in it (coop_ui_ipc_codec.h).
+#include "coop_ui_ipc_codec.h"
+
+#include <cmath>
+#include <cstdio>
+#include <utility>
+
+#include "coop_mod_json.h"
+
+namespace CoopUiIpc {
+
+namespace {
+
+constexpr int kWantLongshot = -3;   // coop_pause.h kWantLongshotMenu (patch 0037)
+constexpr int kWantRestart = -4;    // coop_pause.h kWantRestart (patch 0072)
+
+void PutU32(std::string& s, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+}
+
+std::uint32_t GetU32(const std::string& s, std::size_t at) {
+    std::uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[at + i])) << (8 * i);
+    return v;
+}
+
+std::string Str(const char* s) {
+    return JsonString(s != nullptr ? std::string_view(s) : std::string_view());
+}
+
+std::optional<int> Int(const CoopModJson::Value& v, std::string_view key) {
+    const auto n = v.Number(key);
+    if (!n || !std::isfinite(*n) || *n < -2147483648.0 || *n > 2147483647.0) return std::nullopt;
+    return static_cast<int>(*n);
+}
+
+}  // namespace
+
+std::string Frame(std::string_view json) {
+    if (json.size() > kMaxFrame) return {};
+    std::string f;
+    f.reserve(4 + json.size());
+    PutU32(f, static_cast<std::uint32_t>(json.size()));
+    f.append(json);
+    return f;
+}
+
+bool FrameReader::Feed(const char* data, std::size_t n) {
+    if (failed_) return false;
+    if (at_ > 0 && at_ >= buf_.size() / 2) {   // (drop what was read, now and then: no unbounded growth)
+        buf_.erase(0, at_);
+        at_ = 0;
+    }
+    buf_.append(data, n);
+    if (buf_.size() - at_ >= 4 && GetU32(buf_, at_) > kMaxFrame) failed_ = true;
+    return !failed_;
+}
+
+std::optional<std::string> FrameReader::Next() {
+    if (failed_ || buf_.size() - at_ < 4) return std::nullopt;
+    const std::uint32_t n = GetU32(buf_, at_);
+    if (n > kMaxFrame) {
+        failed_ = true;
+        return std::nullopt;
+    }
+    if (buf_.size() - at_ - 4 < n) return std::nullopt;
+    std::string text = buf_.substr(at_ + 4, n);
+    at_ += 4 + n;
+    if (buf_.size() - at_ >= 4 && GetU32(buf_, at_) > kMaxFrame) failed_ = true;   // (the next one's length is known)
+    return text;
+}
+
+std::vector<std::uint32_t> DecodeUtf8(std::string_view text) {
+    std::vector<std::uint32_t> out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto b = static_cast<unsigned char>(text[i]);
+        int len = 0;
+        std::uint32_t cp = 0;
+        if (b < 0x80) {
+            len = 1, cp = b;
+        } else if ((b & 0xE0) == 0xC0) {
+            len = 2, cp = b & 0x1F;
+        } else if ((b & 0xF0) == 0xE0) {
+            len = 3, cp = b & 0x0F;
+        } else if ((b & 0xF8) == 0xF0) {
+            len = 4, cp = b & 0x07;
+        } else {
+            ++i;   // (a continuation or invalid lead byte alone)
+            continue;
+        }
+        if (i + static_cast<std::size_t>(len) > text.size()) break;
+        bool ok = true;
+        for (int k = 1; k < len; ++k) {
+            const auto c = static_cast<unsigned char>(text[i + k]);
+            if ((c & 0xC0) != 0x80) {
+                ok = false;
+                break;
+            }
+            cp = (cp << 6) | (c & 0x3F);
+        }
+        static constexpr std::uint32_t kMin[] = {0, 0, 0x80, 0x800, 0x10000};
+        if (!ok || cp < kMin[len] || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) {
+            ++i;
+            continue;
+        }
+        out.push_back(cp);
+        i += static_cast<std::size_t>(len);
+    }
+    return out;
+}
+
+std::string JsonString(std::string_view text) {
+    std::string s;
+    s.reserve(text.size() + 2);
+    s.push_back('"');
+    for (const char ch : text) {
+        const auto c = static_cast<unsigned char>(ch);
+        switch (c) {
+        case '"': s += "\\\""; break;
+        case '\\': s += "\\\\"; break;
+        case '\n': s += "\\n"; break;
+        case '\r': s += "\\r"; break;
+        case '\t': s += "\\t"; break;
+        default:
+            if (c < 0x20 || c == 0x7F) {
+                char u[8];
+                std::snprintf(u, sizeof u, "\\u%04x", c);
+                s += u;
+            } else {
+                s.push_back(ch);
+            }
+        }
+    }
+    s.push_back('"');
+    return s;
+}
+
+std::string EndpointName(std::uint32_t pid) {
+    return "squadala-ui-" + std::to_string(pid >> 16) + "-" + std::to_string(pid & 0xFFFFu);
+}
+
+std::vector<std::string> SocketDirs(const char* xdg_runtime_dir, const char* tmpdir) {
+    std::vector<std::string> dirs;
+    for (const char* d : {xdg_runtime_dir, tmpdir}) {
+        if (d != nullptr && d[0] == '/') {
+            std::string s(d);
+            while (s.size() > 1 && s.back() == '/') s.pop_back();
+            dirs.push_back(s);
+        }
+    }
+    dirs.emplace_back("/tmp");
+    return dirs;
+}
+
+std::optional<int> InputEvent(std::string_view ev) {
+    static constexpr std::pair<std::string_view, int> kWords[] = {
+        {"up", HOS_COOP_MENU_UP},           {"down", HOS_COOP_MENU_DOWN},     {"left", HOS_COOP_MENU_LEFT},
+        {"right", HOS_COOP_MENU_RIGHT},     {"confirm", HOS_COOP_MENU_CONFIRM}, {"back", HOS_COOP_MENU_BACK},
+        {"select", HOS_COOP_MENU_SELECT},   {"click", HOS_COOP_MENU_CLICK},
+    };
+    for (const auto& [word, event] : kWords) {
+        if (word == ev) return event;
+    }
+    return std::nullopt;
+}
+
+static std::string PageBody(int tab, const HosCoopMenuPage& p) {
+    std::string s = "\"tab\":" + std::to_string(tab) + ",\"rows\":[";
+    const int n = p.rows != nullptr && p.rows_n > 0 ? p.rows_n : 0;
+    for (int i = 0; i < n; ++i) {
+        const HosCoopMenuRow& r = p.rows[i];
+        if (i > 0) s.push_back(',');
+        s += "{\"name\":" + Str(r.name) + ",\"value\":" + Str(r.value) + ",\"kind\":" + std::to_string(r.kind) +
+             ",\"on\":" + std::to_string(r.on) + ",\"left\":" + std::to_string(r.left) +
+             ",\"right\":" + std::to_string(r.right) + ",\"fixed\":" + std::to_string(r.fixed) + "}";
+    }
+    s += "],\"selected\":" + std::to_string(p.selected) + ",\"typing\":" + std::to_string(p.typing ? 1 : 0) +
+         ",\"help_title\":" + Str(p.help_title) + ",\"help\":" + Str(p.help) + ",\"hint\":" + Str(p.hint) +
+         ",\"gold\":" + Str(p.gold) + ",\"change\":" + Str(p.change) + ",\"confirm\":" + Str(p.confirm) +
+         ",\"back\":" + Str(p.back);
+    return s;
+}
+
+std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page) {
+    return "{\"t\":\"page\",\"rev\":" + std::to_string(rev) + "," + PageBody(tab, page) + "}";
+}
+
+void Outbox::Push(Kind kind, std::string frame) {
+    if (frame.empty()) return;
+    if (frames_.size() >= kMaxOutbox) {
+        for (auto it = frames_.begin(); it != frames_.end(); ++it) {
+            if (it->kind == Kind::kPage) {
+                frames_.erase(it);
+                ++dropped_;
+                break;
+            }
+        }
+        if (frames_.size() >= kMaxOutbox) {   // (all answers: the mod reads nothing; the newest page goes instead)
+            if (kind == Kind::kPage) {
+                ++dropped_;
+                return;
+            }
+        }
+    }
+    frames_.push_back(Item{kind, std::move(frame)});
+}
+
+std::string Outbox::Pop() {
+    if (frames_.empty()) return {};
+    std::string f = std::move(frames_.front().frame);
+    frames_.pop_front();
+    return f;
+}
+
+bool Session::Receive(std::string_view json) {
+    const auto v = CoopModJson::Parse(json);
+    if (!v || v->kind != CoopModJson::Value::Kind::Object) return false;
+    const std::string t = v->Text("t").value_or("");
+    if (t == "hello") {
+        const int theirs = Int(*v, "v").value_or(1);
+        version_ = theirs < kVersion ? theirs : kVersion;
+        greeted_ = true;
+        SendTabs(true, "hello_r");
+        if (shown_ >= 0) SendPage(shown_, true);   // (a reconnect: the window still open)
+        return true;
+    }
+    if (!greeted_) return true;   // (nothing before hello)
+    const int tab = Int(*v, "tab").value_or(-1);
+    if (t == "show") {
+        if (tab >= 0 && tab < menu_.tabs()) Show(tab);
+    } else if (t == "hide") {
+        if (tab >= 0 && tab == shown_) Hide(tab);
+    } else if (t == "input") {
+        const int seq = Int(*v, "seq").value_or(0);
+        const auto ev = InputEvent(v->Text("ev").value_or(""));
+        int taken = 0;
+        if (ev && tab >= 0 && tab < menu_.tabs()) {
+            if (tab != shown_) Show(tab);   // (a press on a tab is on the tab the window shows)
+            taken = menu_.input(tab, *ev, Int(*v, "arg").value_or(0), Int(*v, "arg2").value_or(0)) != 0 ? 1 : 0;
+        }
+        out_.Push(Outbox::Kind::kAnswer, Frame("{\"t\":\"input_r\",\"seq\":" + std::to_string(seq) +
+                                                ",\"taken\":" + std::to_string(taken) + "}"));
+        if (ev && *ev == HOS_COOP_MENU_BACK && taken == 0 && shown_ == tab) {
+            Hide(tab);   // (Back with nowhere to go: the window closes, as Hookshot closed its menu)
+        }
+    } else if (t == "text") {
+        const int row = Int(*v, "row").value_or(-1);
+        if (tab >= 0 && tab < menu_.tabs() && row >= 0 && menu_.set_text) {
+            menu_.set_text(tab, row, DecodeUtf8(v->Text("value").value_or("")));
+        }
+    } else if (t == "ping") {
+        out_.Push(Outbox::Kind::kAnswer,
+                  Frame("{\"t\":\"pong\",\"n\":" + std::to_string(Int(*v, "n").value_or(0)) + "}"));
+    }
+    // (rect, restart and unknown types: G2's, or a newer mod's: ignored)
+    return true;
+}
+
+void Session::Tick() {
+    if (!greeted_) return;
+    SendTabs(false, "tabs");
+    if (shown_ >= 0) {
+        if (shown_ >= static_cast<int>(tabs_.size())) {
+            Hide(shown_);   // (the tab went: the Mods tab with no mods)
+        } else {
+            SendPage(shown_, false);
+        }
+    }
+    const int want = menu_.wanted ? menu_.wanted() : HOS_COOP_MENU_WANT_NOTHING;
+    if (want == HOS_COOP_MENU_WANT_NOTHING) return;
+    std::string w;
+    if (want >= 0) {
+        w = "{\"t\":\"want\",\"what\":\"open\",\"tab\":" + std::to_string(want) + "}";
+    } else if (want == HOS_COOP_MENU_WANT_CLOSE) {
+        w = "{\"t\":\"want\",\"what\":\"close\"}";
+    } else if (want == kWantLongshot) {
+        w = "{\"t\":\"want\",\"what\":\"longshot\"}";
+    } else if (want == kWantRestart) {
+        w = "{\"t\":\"want\",\"what\":\"restart\"}";
+    }
+    if (!w.empty()) out_.Push(Outbox::Kind::kAnswer, Frame(w));
+}
+
+void Session::Close() {
+    if (shown_ >= 0) Hide(shown_);
+    greeted_ = false;
+    out_.Clear();
+}
+
+void Session::SendTabs(bool force, const char* type) {
+    std::vector<std::string> now;
+    const int n = menu_.tabs ? menu_.tabs() : 0;
+    for (int i = 0; i < n; ++i) {
+        const char* name = menu_.tab_name(i);
+        now.emplace_back(name != nullptr ? name : "");
+    }
+    if (!force && now == tabs_) return;
+    tabs_ = std::move(now);
+    std::string s = std::string("{\"t\":\"") + type + "\"";
+    if (force) {
+        s += ",\"v\":" + std::to_string(version_) + ",\"module\":" + JsonString(module_) + ",\"title\":\"Squadala\"";
+    }
+    s += ",\"tabs\":[";
+    for (std::size_t i = 0; i < tabs_.size(); ++i) {
+        if (i > 0) s.push_back(',');
+        s += JsonString(tabs_[i]);
+    }
+    s += "]}";
+    out_.Push(Outbox::Kind::kAnswer, Frame(s));
+}
+
+void Session::SendPage(int tab, bool force) {
+    HosCoopMenuPage p{};
+    p.size = sizeof(HosCoopMenuPage);
+    p.selected = -1;
+    if (menu_.page(tab, &p) == 0) return;
+    std::string body = PageBody(tab, p);   // (copied at once: the strings hold until the next call)
+    if (!force && body == last_page_) return;
+    last_page_ = std::move(body);
+    std::string json = "{\"t\":\"page\",\"rev\":" + std::to_string(++rev_) + "," + last_page_ + "}";
+    std::string frame = Frame(json);
+    if (frame.empty()) {   // (over 60000 bytes: the rows' help cut; never seen with the module's pages)
+        frame = Frame("{\"t\":\"page\",\"rev\":" + std::to_string(rev_) + ",\"tab\":" + std::to_string(tab) +
+                      ",\"rows\":[],\"selected\":-1,\"typing\":0,\"help\":\"(page too large)\"}");
+    }
+    out_.Push(Outbox::Kind::kPage, std::move(frame));
+}
+
+void Session::Show(int tab) {
+    if (shown_ == tab) {
+        SendPage(tab, true);
+        return;
+    }
+    if (shown_ >= 0) Hide(shown_);
+    shown_ = tab;
+    last_page_.clear();
+    menu_.input(tab, HOS_COOP_MENU_SHOW, 0, 0);
+    SendPage(tab, true);
+}
+
+void Session::Hide(int tab) {
+    menu_.input(tab, HOS_COOP_MENU_HIDE, 0, 0);
+    if (shown_ == tab) {
+        shown_ = -1;
+        last_page_.clear();
+    }
+}
+
+}  // namespace CoopUiIpc

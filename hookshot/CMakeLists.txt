@@ -55,6 +55,7 @@ add_library(hookshot_coop MODULE src/coop_hookshot.cpp src/coop_draw.cpp src/coo
   src/coop_pause_world.cpp src/coop_pause_world_module.cpp src/coop_ui_heap.cpp src/coop_event_run.cpp src/coop_event_run_module.cpp
   src/coop_auto_rejoin.cpp src/coop_lan.cpp src/coop_lan_net.cpp src/coop_room_list.cpp src/coop_room_list_text.cpp src/coop_browse.cpp src/coop_longshot_settings.cpp
   src/coop_look.cpp src/coop_look_live.cpp src/coop_look_tunic.cpp src/coop_look_paint.cpp src/coop_look_parts.cpp src/coop_look_menu.cpp src/coop_snail_custom.cpp src/coop_menu_state.cpp src/coop_map_drawn.cpp src/coop_look_view.cpp
+  src/coop_ui_ipc_codec.cpp src/coop_ui_ipc_os.cpp
   ${_coop_sources})
 # compat/ first: its core/ and common/ headers stand in for the emulator's.
 target_include_directories(hookshot_coop PRIVATE compat src "${_coop_hook}" ../server)
@@ -82,6 +83,8 @@ target_link_libraries(hookshot_coop PRIVATE coop_voice)
 if(WIN32)
   # GetAdaptersAddresses: the Host dialog's Same network and VPN rows name each network card.
   target_link_libraries(hookshot_coop PRIVATE iphlpapi ws2_32)
+  # The Squadala window's pipe (coop_ui_ipc_os.cpp): its DACL from this user's SID.
+  target_link_libraries(hookshot_coop PRIVATE advapi32)
 else()
   # Linux: the clipboard through the desktop's tools (wl-copy, xclip, xsel); Windows has its own.
   target_sources(hookshot_coop PRIVATE src/coop_clipboard_posix.cpp)

@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Squadala window's link to the module (protocol "squadala-ui", version 1; design-longshot4-ui section 1).
+//
+// On Longshot v4 the co-op tabs that lived in Hookshot's Insert menu (hos_coop_menu.h) are drawn by a script system mod
+// of our build (mods/squadala-ui, embedded as system/squadala). The mod talks to the module over one local endpoint
+// (a named pipe on Windows, a unix socket elsewhere) with length-framed JSON, and is a renderer only: every rule stays
+// in the module. The messages are the hos_coop_menu exports, message for message: `page` is hos_coop_menu_page,
+// `input` is hos_coop_menu_input, `want` is hos_coop_menu_wanted, `text` is the window's text field.
+//
+// This file is the part with no OS in it: the frame codec, the JSON the messages are made of, the bounded outbox and
+// the session (what each message from the mod does, what the module sends while a tab shows). The server thread that
+// owns the endpoint is coop_ui_ipc_os.cpp; the menu functions it calls are given to the session as a Menu, so the
+// tests run it against a fake.
+//
+// Framing: u32 little-endian length N, then N bytes of UTF-8 JSON (one object), N <= kMaxFrame. Bytes arrive in pieces
+// of any size: FrameReader gathers them. A frame over kMaxFrame, or a frame that is not a JSON object, closes the
+// connection (the mod reconnects). Unknown `t` and unknown fields are ignored (forward compatible).
+#ifndef COOP_UI_IPC_CODEC_H
+#define COOP_UI_IPC_CODEC_H
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hos_coop_menu.h"
+
+namespace CoopUiIpc {
+
+inline constexpr int kVersion = 1;
+inline constexpr std::size_t kMaxFrame = 60000;   // (ipc sends at most 65,536 bytes a send: ipc.md limits)
+inline constexpr std::size_t kMaxOutbox = 256;    // frames waiting to be written
+inline constexpr int kTickMs = 33;                // the server's wait: page checks at most 30 a second
+
+// ---- framing ----
+
+// The frame for one JSON text: its length (u32 LE) then the text. Empty when the text is over kMaxFrame.
+std::string Frame(std::string_view json);
+
+// Gathers the bytes as they come and gives whole frames. Once failed (a frame over kMaxFrame), it stays failed.
+class FrameReader {
+public:
+    // false: the stream is broken (an oversize frame); the connection is closed.
+    bool Feed(const char* data, std::size_t n);
+    // The next whole frame's text, if one is there.
+    std::optional<std::string> Next();
+    bool failed() const { return failed_; }
+    void Reset() {
+        buf_.clear();
+        at_ = 0;
+        failed_ = false;
+    }
+
+private:
+    std::string buf_;
+    std::size_t at_ = 0;   // where the next frame starts in buf_
+    bool failed_ = false;
+};
+
+// ---- text ----
+
+// The code points of a UTF-8 text; a byte that starts no valid sequence (or an overlong, a surrogate, past U+10FFFF)
+// is skipped, so a broken text types what it can.
+std::vector<std::uint32_t> DecodeUtf8(std::string_view text);
+// A JSON string literal (quotes included) for a UTF-8 text; control characters escaped; nullptr-safe callers pass "".
+std::string JsonString(std::string_view text);
+
+// ---- endpoint ----
+
+// The endpoint's name for a game process: "squadala-ui-<pid >> 16>-<pid & 65535>" (a manifest range is 0-65535 and a
+// Windows pid can be larger). Windows: \\.\pipe\<name>; elsewhere <dir>/<name>.
+std::string EndpointName(std::uint32_t pid);
+// The unix socket's folders in the order the mod tries them: $XDG_RUNTIME_DIR, $TMPDIR, /tmp (set and absolute only).
+std::vector<std::string> SocketDirs(const char* xdg_runtime_dir, const char* tmpdir);
+
+// ---- messages ----
+
+// hos_coop_menu_input's event for an `input` message's `ev`; nullopt for an unknown word (the frame is ignored).
+std::optional<int> InputEvent(std::string_view ev);
+
+// The `page` message for a tab's page (strings copied at once, as hos_coop_menu.h asks).
+std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page);
+
+// The frames waiting to be written, oldest first. Full: the oldest `page` (or `picture`) is dropped, never an answer.
+class Outbox {
+public:
+    enum class Kind { kAnswer, kPage };
+    void Push(Kind kind, std::string frame);
+    bool Empty() const { return frames_.empty(); }
+    std::size_t Size() const { return frames_.size(); }
+    std::string Pop();
+    void Clear() { frames_.clear(); }
+    std::size_t dropped() const { return dropped_; }
+
+private:
+    struct Item {
+        Kind kind;
+        std::string frame;
+    };
+    std::deque<Item> frames_;
+    std::size_t dropped_ = 0;
+};
+
+// The module's side as the session calls it: the hos_coop_menu exports, and the window's text field.
+struct Menu {
+    std::function<int()> tabs;
+    std::function<const char*(int tab)> tab_name;
+    std::function<int(int tab, HosCoopMenuPage* out)> page;
+    std::function<int(int tab, int event, int arg, int arg2)> input;
+    std::function<int()> wanted;   // once: each call says the next thing (hos_coop_menu_wanted)
+    // The window's text field: the typed row's whole text (code points). false: that row is not being typed into.
+    std::function<bool(int tab, int row, const std::vector<std::uint32_t>& text)> set_text;
+};
+
+// One connection's state: built when the mod connects, dropped (Close) when it goes.
+class Session {
+public:
+    Session(Menu menu, std::string module_version) : menu_(std::move(menu)), module_(std::move(module_version)) {}
+
+    // A frame from the mod. false: it is not a JSON object (the connection is closed).
+    bool Receive(std::string_view json);
+    // The server's tick (every kTickMs while connected): the shown tab's page when it changed, tab names when they
+    // changed, and what the module wants of the window. Nothing before `hello`.
+    void Tick();
+    // The connection went: the shown tab is hidden as the menu closing did (HOS_COOP_MENU_HIDE).
+    void Close();
+
+    Outbox& out() { return out_; }
+    int shown() const { return shown_; }
+    bool greeted() const { return greeted_; }
+    int version() const { return version_; }
+
+private:
+    void SendTabs(bool force, const char* type);
+    void SendPage(int tab, bool force);
+    void Show(int tab);
+    void Hide(int tab);
+
+    Menu menu_;
+    std::string module_;
+    Outbox out_;
+    bool greeted_ = false;
+    int version_ = 0;
+    int shown_ = -1;
+    std::vector<std::string> tabs_;
+    std::string last_page_;   // the last page sent for shown_ (its JSON without rev)
+    std::uint64_t rev_ = 0;
+};
+
+}  // namespace CoopUiIpc
+
+#endif

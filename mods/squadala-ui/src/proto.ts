@@ -1,0 +1,138 @@
+// The Squadala window's protocol, the mod's side ("squadala-ui" version 1; the module's side is
+// hookshot/src/coop_ui_ipc_codec.h). One frame = u32 little-endian length N + N bytes of UTF-8 JSON, N <= 60000.
+// The game has no TextEncoder or TextDecoder: UTF-8 is made and read here.
+
+export const VERSION = 1;
+export const MAX_FRAME = 60000;
+
+/** A row as the module says it (hos_coop_menu.h HosCoopMenuRow) */
+export interface Row {
+  name: string; value: string; kind: number; on: number; left: number; right: number; fixed: number;
+}
+/** hos_coop_menu.h's row kinds */
+export const ACTION = 0, CHOICE = 1, TOGGLE = 2, HEADING = 3, NOTE = 4;
+
+/** A tab's page (hos_coop_menu.h HosCoopMenuPage) */
+export interface Page {
+  tab: number; rev: number; rows: Row[]; selected: number; typing: number;
+  help_title: string; help: string; hint: string; gold: string; change: string; confirm: string; back: string;
+}
+
+/** What the module sends */
+export type FromModule =
+  | { t: "hello_r"; v: number; module: string; tabs: string[]; title: string }
+  | { t: "tabs"; tabs: string[] }
+  | ({ t: "page" } & Page)
+  | { t: "want"; what: "open" | "close" | "longshot" | "restart"; tab?: number; text?: string }
+  | { t: "input_r"; seq: number; taken: number }
+  | { t: "pong"; n: number };
+
+/** hos_coop_menu_input's events, as words */
+export type InputEv = "up" | "down" | "left" | "right" | "confirm" | "back" | "select" | "click";
+
+/** A text as UTF-8 bytes (lone surrogates as U+FFFD) */
+export function utf8(s: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d < 0xe000) {
+        c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+        i++;
+      }
+    }
+    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return Uint8Array.from(out);
+}
+
+/** UTF-8 bytes as a text (a broken sequence as U+FFFD) */
+export function text(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length;) {
+    const x = b[i];
+    const n = x < 0x80 ? 1 : (x & 0xe0) === 0xc0 ? 2 : (x & 0xf0) === 0xe0 ? 3 : (x & 0xf8) === 0xf0 ? 4 : 0;
+    if (n === 0 || i + n > b.length) {
+      s += "�";
+      i++;
+      continue;
+    }
+    let c = n === 1 ? x : x & (0xff >> (n + 1));
+    let ok = true;
+    for (let k = 1; k < n; k++) {
+      if ((b[i + k] & 0xc0) !== 0x80) ok = false;
+      c = (c << 6) | (b[i + k] & 63);
+    }
+    if (!ok) {
+      s += "�";
+      i++;
+      continue;
+    }
+    s += String.fromCodePoint(c);
+    i += n;
+  }
+  return s;
+}
+
+/** One message as its frame; null when it is over MAX_FRAME */
+export function frame(msg: object): Uint8Array | null {
+  const body = utf8(JSON.stringify(msg));
+  if (body.length > MAX_FRAME) return null;
+  const f = new Uint8Array(4 + body.length);
+  const n = body.length;
+  f[0] = n & 0xff;
+  f[1] = (n >> 8) & 0xff;
+  f[2] = (n >> 16) & 0xff;
+  f[3] = (n >>> 24) & 0xff;
+  f.set(body, 4);
+  return f;
+}
+
+/** Gathers the bytes as they come; gives whole messages. `broken` once a frame is over MAX_FRAME or not JSON. */
+export class Frames {
+  private buf = new Uint8Array(0);
+  broken = false;
+  push(bytes: Uint8Array): object[] {
+    const all = new Uint8Array(this.buf.length + bytes.length);
+    all.set(this.buf);
+    all.set(bytes, this.buf.length);
+    const out: object[] = [];
+    let at = 0;
+    while (!this.broken && all.length - at >= 4) {
+      const n = (all[at] | (all[at + 1] << 8) | (all[at + 2] << 16)) + all[at + 3] * 0x1000000;
+      if (n > MAX_FRAME) {
+        this.broken = true;
+        break;
+      }
+      if (all.length - at - 4 < n) break;
+      try {
+        const v = JSON.parse(text(all.subarray(at + 4, at + 4 + n)));
+        if (v !== null && typeof v === "object" && !Array.isArray(v)) out.push(v);
+        else this.broken = true;
+      } catch {
+        this.broken = true;
+      }
+      at += 4 + n;
+    }
+    this.buf = all.slice(at);
+    return out;
+  }
+}
+
+/** The endpoints for a game process, in the order they are tried (pipe on Windows; the unix folders elsewhere) */
+export function endpoints(pid: number): string[] {
+  const name = `squadala-ui-${Math.floor(pid / 65536) % 65536}-${pid % 65536}`;
+  return [`pipe:${name}`, `unix:$XDG_RUNTIME_DIR/${name}`, `unix:$TMPDIR/${name}`, `unix:/tmp/${name}`];
+}
+
+/** A CHOICE row as a ChoiceBase of three options, the value in the middle (design-longshot4-ui open point 1 (a)):
+ *  Left and Right step it to 0 or 2 (round at the ends), which is the module's Left or Right; the value snaps back to
+ *  the middle when the page comes back. */
+export function choiceStep(index: number): "left" | "right" | null {
+  return index < 1 ? "left" : index > 1 ? "right" : null;
+}

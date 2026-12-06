@@ -151,6 +151,7 @@
 #include "coop_settings.h"
 #include "coop_svc.h"
 #include "coop_time.h"
+#include "coop_ui_ipc.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -5041,6 +5042,7 @@ void UseSlotOpens() {
     CoopSave::SetSlotOpens(&SlotOpenedNative);   // (also read at each load-window mark, on the game's thread)
 }
 
+static void StartUiWindow();   // (below the menu exports it serves)
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
     static CoopBoundary::Site site{"hos_coop_start"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
@@ -5049,6 +5051,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
         UseSlotOpens();
         CoopSave::SetSaveRequests(true);   // (RequestHostAutoSave, on the calc thread's call site)
         CoopHookshot::UseLocalPads();
+        StartUiWindow();
         return 1;
     });
 }
@@ -5114,6 +5117,7 @@ static_assert(static_cast<uint32_t>(CoopLiftPrompt::Mode::none) == HOS_COOP_LIFT
 COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
+        CoopUiIpc::StopServer();   // (joined first: its thread calls the menu exports)
         CoopHookshot::Stop();
     });
 }
@@ -5383,6 +5387,23 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_picture(int tab, HosCoopMenuPicture* out)
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return g_on && CoopPause::Picture(tab, out) ? 1 : 0;
     });
+}
+// The Squadala window (Longshot v4, design-longshot4-ui): the script system mod system/squadala draws co-op's tabs in a
+// window of its own and talks to the module over a local endpoint (coop_ui_ipc.h). Its server thread calls the menu
+// exports above, as Hookshot's menu tick did on v3, and the window's text field sets the typed row (CoopPause::SetText).
+static void StartUiWindow() {
+    CoopUiIpc::SetLog([](const char* line) { LOG_INFO(Core, "{}", line); });
+    CoopUiIpc::Menu menu;
+    menu.tabs = [] { return hos_coop_menu_tabs(); };
+    menu.tab_name = [](int tab) { return hos_coop_menu_tab_name(tab); };
+    menu.page = [](int tab, HosCoopMenuPage* out) { return hos_coop_menu_page(tab, out); };
+    menu.input = [](int tab, int event, int arg, int arg2) { return hos_coop_menu_input(tab, event, arg, arg2); };
+    menu.wanted = [] { return hos_coop_menu_wanted(); };
+    menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
+        static CoopBoundary::Site site{"coop_menu_set_text"};
+        return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
+    };
+    CoopUiIpc::StartServer(std::move(menu));
 }
 // The player camera's angles (hos_coop_turn.h, patch 0040): turned with the Customize page's orbit, so the game's
 // own collision places the eye.
