@@ -62,6 +62,18 @@ Esc is the module's Back (the window stays when Back went somewhere, closes when
 listening at ...`, `connected`, `disconnected`. Tests: `tests/hookshot/ui_ipc_test.cpp`, the mod's
 `test/window.test.ts` (`Longshot.exe mod test` in `game/mods/squadala` of a v4 tree, over a fake module).
 
+**Settings, Field of view, Skip title, minimap (v4, P3 group G4).** `0019` (v3 0032): the pause menu's Longshot Settings
+page gets the game's settings from the control bridge's own list (`rx_control_game_setting` and `_set`: every mod's rows
+with a value, the Insert menu's and the microphones' choice too; a set is the player's own, kept in the settings file);
+a key longer than 31 bytes, handed out cut, still finds its row. `0020` (v3 0068): the minimap's groups take one move up
+and down on a picture narrower than 16:9 (`game/mods/widescreen/src/panes.rs`), so local co-op's 8:9 windows do not
+blink the minimap. Local co-op's Field of view 150% (row 325): the games the kit starts get
+`LONGSHOT_SET=system/fov:field_of_view=150` unless their profile's `settings/settings.toml` has another Field of view; a
+game already running keeps its own (v4 has no value for one run once started; its log says so). A start that begins a
+session (local co-op, Host, Join) sets `HOS_SYSTEM_MODS_OFF=skip-title`, so the title waits for co-op; with Skip title
+screen on, the Settings page says Host and Join are in the pause menu's Multiplayer tab. v4's own Restart buttons go
+through Longshot's builder, not the kit's start file (owner OK, 2026-12-06).
+
 ## Short answer
 
 - Co-op fits Hookshot better than the emulator. The emulator cannot call a game function, so `lichii/hook` writes caves into main and talks to them through a custom SVC. Hookshot calls a game function from host C directly (`a64_lookup(address)(ctx)`), and adds C after any ordinary instruction at build time (`Lifter.after`; not after a call). The SVC cave, the hold cave and their assembly go away.
