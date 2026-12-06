@@ -3073,8 +3073,25 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         if (guest.Read(actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
     }
     heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !copies.empty(), ids);
+    // Row 526: the value written back is our Link's own M+0x468 as the game wrote it, never its +0x18 id (another
+    // id space: writing it sent every heal and heart container to no one or to another actor, 0.13.3-0.13.5).
+    {
+        const std::optional<EquipSlotView> slot = ReadEquipSlot(guest, input_.main_base, link);
+        std::uint64_t cell = 0, mgr = 0;
+        std::uint32_t cur = 0xffffffffu;
+        if (slot && guest.Read(input_.main_base + addr::kGameDataMgr, &cell, sizeof cell) && cell != 0 &&
+            guest.Read(cell, &mgr, sizeof mgr) && mgr != 0) {
+            guest.Read(mgr + addr::kMgrHealTarget, &cur, sizeof cur);
+        }
+        const std::uint32_t before = heal_own_.id;
+        heal_own_.Frame(link, slot ? slot->eu : 0, slot ? slot->cur : 0, equip_written_eu_, cur);
+        if (heal_own_.id != before && heal_own_.id != 0xffffffffu) {
+            Say("heal target: our Link's own GameData+0x468 is " + Hex(heal_own_.id) + " (the game's, learned; row 526)");
+        }
+    }
     const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies,
-                                                              heal_session_.gone_ids, heal_session_.copy_seen);
+                                                              heal_session_.gone_ids, heal_session_.copy_seen,
+                                                              heal_own_.id);
     if (!view) {
         heal_guard_.Forget();
         return;
