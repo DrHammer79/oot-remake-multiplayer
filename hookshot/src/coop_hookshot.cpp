@@ -5393,7 +5393,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_picture(int tab, HosCoopMenuPicture* out)
 // exports above, as Hookshot's menu tick did on v3, and the window's text field sets the typed row (CoopPause::SetText).
 static void StartUiWindow() {
     CoopUiIpc::SetLog([](const char* line) { LOG_INFO(Core, "{}", line); });
-    CoopUiIpc::Menu menu;
+    CoopUiIpc::MenuCalls menu;
     menu.tabs = [] { return hos_coop_menu_tabs(); };
     menu.tab_name = [](int tab) { return hos_coop_menu_tab_name(tab); };
     menu.page = [](int tab, HosCoopMenuPage* out) { return hos_coop_menu_page(tab, out); };

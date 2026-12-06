@@ -106,7 +106,7 @@ private:
 };
 
 // The module's side as the session calls it: the hos_coop_menu exports, and the window's text field.
-struct Menu {
+struct MenuCalls {
     std::function<int()> tabs;
     std::function<const char*(int tab)> tab_name;
     std::function<int(int tab, HosCoopMenuPage* out)> page;
@@ -119,7 +119,7 @@ struct Menu {
 // One connection's state: built when the mod connects, dropped (Close) when it goes.
 class Session {
 public:
-    Session(Menu menu, std::string module_version) : menu_(std::move(menu)), module_(std::move(module_version)) {}
+    Session(MenuCalls menu, std::string module_version) : menu_(std::move(menu)), module_(std::move(module_version)) {}
 
     // A frame from the mod. false: it is not a JSON object (the connection is closed).
     bool Receive(std::string_view json);
@@ -140,7 +140,7 @@ private:
     void Show(int tab);
     void Hide(int tab);
 
-    Menu menu_;
+    MenuCalls menu_;
     std::string module_;
     Outbox out_;
     bool greeted_ = false;
