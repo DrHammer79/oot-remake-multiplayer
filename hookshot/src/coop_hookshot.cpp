@@ -77,6 +77,7 @@
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
 #include "coop_shooter_probe.h"
+#include "coop_discord_rpc.h"
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_carried_pose.h"
@@ -5043,6 +5044,12 @@ void UseSlotOpens() {
 }
 
 static void StartUiWindow();   // (below the menu exports it serves)
+// The Discord status's second line for the module's own sender (coop_discord_rpc.h, Longshot 4), on its thread:
+// "Co-op: N players" in a session, "Solo" with co-op idle (the same line v3's host asks hos_coop_discord_state for).
+static std::string DiscordLine() {
+    const CoopLobby::Seen seen = CoopLobby::Now();
+    return CoopLobbyTab::DiscordState(seen.connected, seen.players.size());
+}
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
     static CoopBoundary::Site site{"hos_coop_start"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
@@ -5052,6 +5059,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
         CoopSave::SetSaveRequests(true);   // (RequestHostAutoSave, on the calc thread's call site)
         CoopHookshot::UseLocalPads();
         StartUiWindow();
+        CoopDiscordRpc::Start(&DiscordLine);   // (Longshot 4: Squadala!'s Discord status, design-longshot4-install I5)
         return 1;
     });
 }
@@ -5118,6 +5126,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
         CoopUiIpc::StopServer();   // (joined first: its thread calls the menu exports)
+        CoopDiscordRpc::Stop();    // (joined: its thread asks the lobby for the line)
         CoopHookshot::Stop();
     });
 }
