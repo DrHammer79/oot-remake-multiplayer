@@ -6849,12 +6849,17 @@ TEST_CASE("row 499 C1 (3): our write for Link A is taken out at once when Link B
 // [[main+0x4c7e0d0]]+0x468) taken back for our Link ONLY while it names one of our copies.
 namespace {
 struct HealGame {
+    // Row 527: the heal target holds life receivers ([player+0x3e8]); the actor ids (+0x18) are another id space.
     static constexpr std::uint32_t kOurs = 0x101, kCopyId = 0x202, kOtherId = 0x303, kGoneId = 0x404;
+    static constexpr std::uint32_t kOurActorId = 0xb9, kCopyActorId = 0xc1, kOtherActorId = 0xd1;
     EquipGame e;   // M, our Link, a copy and another actor, as row 499
     HealGame() {
-        e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kActorLinkId, kOurs);
-        e.g.Set<std::uint32_t>(EquipGame::kCopy + addr::kActorLinkId, kCopyId);
-        e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, kOtherId);
+        e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kPlayerLifeReceiver, kOurs);
+        e.g.Set<std::uint32_t>(EquipGame::kCopy + addr::kPlayerLifeReceiver, kCopyId);
+        e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kPlayerLifeReceiver, kOtherId);
+        e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kActorLinkId, kOurActorId);
+        e.g.Set<std::uint32_t>(EquipGame::kCopy + addr::kActorLinkId, kCopyActorId);
+        e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, kOtherActorId);
     }
     void Target(std::uint32_t id) { e.g.Set<std::uint32_t>(EquipGame::kMgr + addr::kMgrHealTarget, id); }
     std::uint32_t Cur() { return e.g.Get<std::uint32_t>(EquipGame::kMgr + addr::kMgrHealTarget); }
@@ -7009,48 +7014,207 @@ TEST_CASE("row 504 far: the session's gone ids are bounded at 64, the oldest fir
     CHECK(session.gone_ids.count(0xffffffffu) == 0);
 }
 
-// Row 526 (report 522 logs: GameData+0x468 is 0x74 while our Link's +0x18 is 0xb9, before any copy): the value written
-// back is our Link's own M+0x468 as the game wrote it, learned while M+0x470 holds our eu registered by the game.
-TEST_CASE("row 526: our Link's own heal id is learned from the game's registration, never from ours, forgotten on a new Link") {
-    constexpr std::uint64_t kLink = 0x1000, kEu = 0x2000, kCopyEu = 0x3000;
-    constexpr std::uint32_t kGameId = 0x74, kNone = 0xffffffffu;
-    CoopPuppet::HealOwnId own;
-    own.Frame(kLink, kEu, 0, 0, kNone);              // slot empty, nothing to learn
-    CHECK(own.id == kNone);
-    own.Frame(kLink, kEu, kEu, 0, kGameId);           // the game registered our Link: learned
-    CHECK(own.id == kGameId);
-    own.Frame(kLink, kEu, 0, 0, kNone);              // a copy's delete cleared both: kept
-    own.Frame(kLink, kEu, kEu, kEu, kNone);          // row 499 wrote the slot back: kept, no longer learnable
-    CHECK(own.id == kGameId);
-    own.Frame(kLink, kEu + 8, kCopyEu, 0, 0x99);     // a new eu (Link remade): forgotten; a copy's slot: not learned
-    CHECK(own.id == kNone);
-    own.Frame(kLink, kEu + 8, kEu + 8, kEu + 8, 0x99);   // the slot ours only by our write: M+0x468 may be the copy's
-    CHECK(own.id == kNone);
-    own.Frame(kLink, kEu + 8, kEu + 8, 0, 0x99);     // still not learnable for this eu
-    CHECK(own.id == kNone);
-    own.Frame(0, 0, 0, 0, kNone);
-    CHECK(own.id == kNone);
+// Row 527 (reports/design-fix-527.md 3a, fix-526 F1-F3): our Link's own value is its life receiver [link+0x3e8], read
+// every frame (the game's setup main+0x2e6e860 writes that), never learned; a copy's or a seat Link's +0x3e8 is taken
+// back. HealFrame passes {kCopy} as the real Players.
+TEST_CASE("row 527: a copy's receiver (+0x3e8) in the heal target is taken back, ~0 after a copy delete too") {
+    {   // (1) the slot holds the copy's receiver
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        h.Target(HealGame::kCopyId);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard));
+        CHECK(HealFrame(h, guard));
+        CHECK(h.Cur() == HealGame::kOurs);
+    }
+    {   // (2) ~0 after the copy's delete (a copy was made in this session)
+        CoopPuppet::HealSession session;
+        session.Frame(true, true, {HealGame::kCopyId});
+        session.Frame(true, false, {});
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        h.Target(0xffffffffu);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, true));
+        CHECK(HealFrame(h, guard, EquipGame::kLink, session.gone_ids, "Field", false, true));
+        CHECK(h.Cur() == HealGame::kOurs);
+    }
 }
 
-TEST_CASE("row 526: ~0 is taken back with the learned id, not the actor's +0x18, unknown id: never written") {
+TEST_CASE("row 527: after a reload with a copy's value in the slot, and after row 499 wrote M+0x470, it is still taken back (F2, F3)") {
     HealGame h;
-    const std::vector<std::uint64_t> copies{EquipGame::kCopy};
-    h.Target(0xffffffffu);
-    auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0x74u);
-    REQUIRE(v);
-    CHECK(v->take);
-    CHECK(v->ours == 0x74u);
-    REQUIRE(CoopPuppet::WriteHealTarget(h.e.g, *v));
+    CoopPuppet::HealGuard guard;
+    h.Target(HealGame::kCopyId);   // (3) our new Link's setup did not write the slot (not ~0): the copy's value stays
+    h.e.Slot(EquipGame::kEu, EquipGame::kAux);   // (4) row 499's keeper already wrote our eu: nothing to learn from
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard));
+    CHECK(HealFrame(h, guard));
+    CHECK(h.Cur() == HealGame::kOurs);
+    // A remade Link with another receiver: read fresh, no stale learned value
+    h.e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kPlayerLifeReceiver, 0x74u);
+    h.Target(HealGame::kCopyId);
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(HealFrame(h, guard));
+    CHECK(HealFrame(h, guard));
     CHECK(h.Cur() == 0x74u);
-    v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0x74u);
-    REQUIRE(v);
-    CHECK(v->kind == CoopPuppet::HealTargetKind::ours);
-    CHECK_FALSE(v->take);
-    h.Target(0xffffffffu);
+}
+
+TEST_CASE("row 527: a copy's actor id (+0x18) is not a receiver: no false 'copy', no write, solo never writes") {
+    {   // (5) the slot holds the copy's +0x18 (another id space): left
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        h.Target(HealGame::kCopyActorId);
+        h.e.g.writes.clear();
+        const std::vector<std::uint64_t> copies{EquipGame::kCopy};
+        const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies);
+        REQUIRE(v);
+        CHECK(v->kind == CoopPuppet::HealTargetKind::other);
+        CHECK(v->ours == HealGame::kOurs);   // [link+0x3e8], not +0x18
+        for (int i = 0; i < 8; ++i) CHECK_FALSE(HealFrame(h, guard));
+        CHECK(h.e.g.writes.empty());
+    }
+    {   // (6) solo: no copy ever, ~0 and any value stay
+        for (const std::uint32_t id : {0xffffffffu, HealGame::kOtherId}) {
+            HealGame h;
+            CoopPuppet::HealGuard guard;
+            h.Target(id);
+            h.e.g.writes.clear();
+            for (int i = 0; i < 8; ++i) {
+                const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, {}, {}, false);
+                REQUIRE(v);
+                CHECK_FALSE(guard.Step(EquipGame::kLink, *v, "Field", false));
+            }
+            CHECK(h.e.g.writes.empty());
+        }
+    }
+    {   // our Link's receiver unreadable or ~0: nothing read, nothing written
+        HealGame h;
+        h.e.g.Set<std::uint32_t>(EquipGame::kLink + addr::kPlayerLifeReceiver, 0xffffffffu);
+        CHECK_FALSE(CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, {EquipGame::kCopy}));
+    }
+}
+
+TEST_CASE("row 527: a local co-op seat Link's receiver (P2 set up last) is taken back for P1 (row 504's local case)") {
+    HealGame h;   // (7) kOther stands for the seat's Link: a real Player, another player's
+    CoopPuppet::HealGuard guard;
+    h.Target(HealGame::kOtherId);
+    const std::vector<std::uint64_t> players{EquipGame::kCopy, EquipGame::kOther};
+    bool written = false;
+    for (int i = 0; i < 3; ++i) {
+        const auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, players);
+        REQUIRE(v);
+        CHECK(v->kind == CoopPuppet::HealTargetKind::copy);
+        CHECK(v->copy_actor == EquipGame::kOther);
+        written = guard.Step(EquipGame::kLink, *v, "Field", false) && CoopPuppet::WriteHealTarget(h.e.g, *v);
+    }
+    CHECK(written);
+    CHECK(h.Cur() == HealGame::kOurs);
+}
+
+// Row 522 (reports/design-fix-522.md C1, 4b): the game's player id M+0x480 ([link+0x18] of THE player), overwritten by
+// every Player's setup (main+0x2e6e86c), taken back for our Link from another player's actor.
+namespace {
+void PlayerId(HealGame& h, std::uint32_t id) { h.e.g.Set<std::uint32_t>(EquipGame::kMgr + addr::kMgrPlayerId, id); }
+std::uint32_t PlayerIdNow(HealGame& h) { return h.e.g.Get<std::uint32_t>(EquipGame::kMgr + addr::kMgrPlayerId); }
+bool IdFrame(HealGame& h, CoopPuppet::HealGuard& guard, const std::vector<std::uint64_t>& theirs,
+             std::uint64_t link = EquipGame::kLink, const std::string& scene = "Field", bool local_event = false,
+             const std::set<std::uint32_t>& gone = {}, bool take_none = false) {
+    const auto v = CoopPuppet::ReadPlayerIdSlot(h.e.g, EquipGame::kMain, link, theirs, gone, take_none);
+    if (!v) {
+        guard.Forget();
+        return false;
+    }
+    return guard.Step(link, *v, scene, local_event) && CoopPuppet::WriteHealTarget(h.e.g, *v);
+}
+}  // namespace
+
+TEST_CASE("row 522: a copy's id in M+0x480, steady 3 frames, is replaced by our Link's id, M+0x468 untouched") {
+    HealGame h;   // (1)
+    CoopPuppet::HealGuard guard;
+    PlayerId(h, HealGame::kCopyActorId);
+    h.Target(HealGame::kOurs);
+    const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
     h.e.g.writes.clear();
-    v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0xffffffffu);
-    REQUIRE(v);   // read and said
-    CHECK_FALSE(v->take);
-    CHECK_FALSE(CoopPuppet::WriteHealTarget(h.e.g, *v));
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, theirs));
     CHECK(h.e.g.writes.empty());
+    CHECK(IdFrame(h, guard, theirs));
+    CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    CHECK(h.Cur() == HealGame::kOurs);
+    h.e.g.writes.clear();   // (4) ours now: nothing more
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs));
+    CHECK(h.e.g.writes.empty());
+}
+
+TEST_CASE("row 522: no write inside a load, a scene change or when our Link changes within the 3 frames") {
+    HealGame h;   // (2)
+    CoopPuppet::HealGuard guard;
+    PlayerId(h, HealGame::kCopyActorId);
+    const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "Field", true));
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, ""));
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, i % 2 ? "Field" : "Town"));
+    guard.Forget();   // (a fresh count for the next part)
+    // our Link changes inside the 3 frames (our own remake): the count starts anew
+    h.e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, 0xe1u);
+    CHECK_FALSE(IdFrame(h, guard, theirs));
+    CHECK_FALSE(IdFrame(h, guard, theirs));
+    CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kOther));
+    CHECK_FALSE(IdFrame(h, guard, theirs));
+    CHECK(h.e.g.writes.empty());
+    CHECK(PlayerIdNow(h) == HealGame::kCopyActorId);
+}
+
+TEST_CASE("row 522: a local co-op seat Link's id is taken back (seat Links are another player's), a gone actor's too") {
+    {   // (3)
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, HealGame::kOtherActorId);   // kOther = the seat's Link, set up last
+        const std::vector<std::uint64_t> theirs{EquipGame::kOther};
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, theirs));
+        CHECK(IdFrame(h, guard, theirs));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {   // the copy was deleted: its id names no actor; kept in the session's gone ids
+        CoopPuppet::HealSession session;
+        session.Frame(true, true, {0x777u});
+        session.Frame(true, false, {});
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0x777u);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, session.gone_ids));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, session.gone_ids));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+}
+
+TEST_CASE("row 522: solo / no co-op actor ever: M+0x480 is never written, an unknown id is left") {
+    for (const std::uint32_t id : {HealGame::kOurActorId, 0xffffffffu, 0x12345u}) {   // (5)
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, id);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 8; ++i) CHECK_FALSE(IdFrame(h, guard, {}));
+        CHECK(h.e.g.writes.empty());
+        CHECK(PlayerIdNow(h) == id);
+    }
+}
+
+// Row 522 C2 (reports/design-fix-522.md 4c): row 499's G3 keeps our written EquipmentUser for one unreadable frame of
+// the same Link whose last readable eu was ours; everything else clears at once.
+TEST_CASE("row 522 C2: G3 keeps the slot only for one unreadable frame of the same Link and eu") {
+    constexpr std::uint64_t kL = 0x1000, kL2 = 0x5000, kEu = 0x2000, kEu2 = 0x3000;
+    // (1) one unreadable frame, same Link, last readable view had our written eu: kept
+    CHECK_FALSE(CoopPuppet::EquipWrittenGone(kL, false, std::nullopt, kL, kEu, kL, kEu));
+    // (2) Link gone (FindPlayer 0): at once
+    CHECK(CoopPuppet::EquipWrittenGone(0, false, std::nullopt, kL, kEu, kL, kEu));
+    // (3) Link changed: at once (readable or not)
+    CHECK(CoopPuppet::EquipWrittenGone(kL2, false, std::nullopt, kL, kEu, kL, kEu));
+    CHECK(CoopPuppet::EquipWrittenGone(kL2, false, kEu, kL, kEu, kL, kEu));
+    // (4) same Link, readable view with another eu: at once
+    CHECK(CoopPuppet::EquipWrittenGone(kL, false, kEu2, kL, kEu, kL, kEu));
+    // dressed by us (a copy look on the Link): at once
+    CHECK(CoopPuppet::EquipWrittenGone(kL, true, std::nullopt, kL, kEu, kL, kEu));
+    // unreadable and the last readable eu was another one (or none seen): at once
+    CHECK(CoopPuppet::EquipWrittenGone(kL, false, std::nullopt, kL, kEu, kL, kEu2));
+    CHECK(CoopPuppet::EquipWrittenGone(kL, false, std::nullopt, kL, kEu, 0, 0));
+    // readable, same eu: nothing to clear; nothing written: nothing to clear
+    CHECK_FALSE(CoopPuppet::EquipWrittenGone(kL, false, kEu, kL, kEu, kL, kEu));
+    CHECK_FALSE(CoopPuppet::EquipWrittenGone(0, false, std::nullopt, 0, 0, 0, 0));
 }

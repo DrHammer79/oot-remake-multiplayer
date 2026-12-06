@@ -32,6 +32,7 @@
 
 #include "coop/host/as_vars.hpp"
 #include "coop/host/game_flags.hpp"
+#include "coop/host/player_reader.hpp"
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -1454,6 +1455,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
+    KeepOurPlayerId(guest, now_ms);          // row 522: the game's "the player" id names our Link, not a copy
     Status(guest, now_ms);
 }
 
@@ -2430,17 +2432,23 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
 namespace {
 // Looks G3: where the live byte of our save's Bool that the game's boots equip sets when it is false is
 // (addr::kBootsWriteFlag). nullopt when it cannot be found (no manager yet): then no co-op boots.
-std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base) {
-    struct GuestMemory final : coop::host::GameMemory {
-        Guest& g;
-        std::uint64_t base;
-        GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
-        std::uint64_t main_base() const override { return base; }
-        bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
-            return g.Read(address, out.data(), out.size());
-        }
-    } memory(guest, main_base);
-    return coop::host::GameFlags(memory).bool_live_address(addr::kBootsWriteFlag);
+// The guest as the host library's read-only GameMemory (GameFlags, PlayerReader).
+struct GuestMemory final : coop::host::GameMemory {
+    Guest& g;
+    std::uint64_t base;
+    GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+    std::uint64_t main_base() const override { return base; }
+    bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+        return g.Read(address, out.data(), out.size());
+    }
+};
+// `why` (row 529, design-fix-522 4d): when not found, the reason for the log line (manager, Bool table, probe).
+std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base, std::string* why = nullptr) {
+    GuestMemory memory(guest, main_base);
+    coop::host::GameFlags flags(memory);
+    const std::optional<std::uint64_t> at = flags.bool_live_address(addr::kBootsWriteFlag);
+    if (!at && why != nullptr) *why = flags.bool_live_why(addr::kBootsWriteFlag);
+    return at;
 }
 
 // The state the equip call is given (issue 91, puppet-looks): 2 (worn put
@@ -2777,13 +2785,16 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         // boots, said once.
         std::uint64_t boots_live = 0;
         if (GearKind(i, *want) == addr::kBootsKind) {
-            const auto at = BootsLiveByte(guest, input_.main_base);
+            std::string why;
+            const auto at = BootsLiveByte(guest, input_.main_base, &why);
             std::uint8_t live = 0;
             if (!at || !ReadValue(guest, *at, live)) {
                 if (!slot.boots_held_said) {
                     slot.boots_held_said = true;
+                    if (why.empty()) why = "its live byte " + Hex(*at) + " unreadable";
                     Say("P" + std::to_string(slot.number) + " boots '" + *want + "' not worn yet: our save's Bool " +
-                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found");
+                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found (" + why +
+                        "; row 529)");
                 }
                 continue;
             }
@@ -2974,20 +2985,27 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
     // slot right before its store.
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     const auto dressed = [this](std::uint64_t actor) { return DressedByUs(actor); };
+    const bool dressed_link = link != 0 && DressedByUs(link);
     const std::optional<EquipSlotView> view =
-        link != 0 && !DressedByUs(link) ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
-    // G3: a value we wrote for a Link that is gone (no Link, another one, or its eu changed) is taken out at once.
-    if (equip_written_eu_ != 0 && (!view || link != equip_written_link_ || view->eu != equip_written_eu_)) {
+        link != 0 && !dressed_link ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
+    // G3: a value we wrote for a Link that is gone (no Link, another one, dressed, or its eu changed) is taken out at
+    // once. Row 522 C2: one unreadable frame of the same Link whose last readable eu is ours keeps it (no 3+ frame
+    // window with the slot empty, where the menu's wear-all 0xf201b0 returns at once).
+    if (EquipWrittenGone(link, dressed_link, view ? std::optional<std::uint64_t>(view->eu) : std::nullopt,
+                         equip_written_link_, equip_written_eu_, equip_view_link_, equip_view_eu_)) {
         if (ClearOurOldEquip(guest, input_.main_base, equip_written_eu_, equip_written_aux_)) {
             Say("our old Link's EquipmentUser " + Hex(equip_written_eu_) + " taken out of the game's equip slot (row 499)");
         }
         equip_written_link_ = equip_written_eu_ = equip_written_aux_ = 0;
     }
     if (!view) {
+        if (link == 0 || dressed_link || link != equip_view_link_) equip_view_link_ = equip_view_eu_ = 0;
         equip_guard_.Forget();
         equip_slot_ours_.store(-1, std::memory_order_relaxed);
         return;
     }
+    equip_view_link_ = link;
+    equip_view_eu_ = view->eu;
     equip_slot_ours_.store(view->cur == view->eu ? 1 : 0, std::memory_order_relaxed);
     if (view->cur != equip_slot_seen_) {
         equip_slot_seen_ = view->cur;
@@ -3042,59 +3060,62 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
     }
 }
 
+std::vector<Director::TheirActor> Director::OtherPlayersActors(std::uint64_t link) const {
+    // Every actor this Director shows for another player (copies, donors, parked PvP Players, any phase) and every
+    // local co-op player's Link (a seat's Link is another player's for every game-wide one-player slot, as 0078/0080
+    // and patches-v4 0006/0016). Never our own Link.
+    std::vector<TheirActor> out;
+    const auto add = [&](std::uint64_t actor, std::string who, bool player) {
+        if (actor != 0 && actor != link) out.push_back(TheirActor{actor, std::move(who), player});
+    };
+    for (const auto& slot : slots_) add(slot.actor, "P" + std::to_string(PlayerOf(slot.number)) + "'s copy", slot.native);
+    for (const auto& parked : live_pvp_parked_all_) {
+        for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player", true);
+    }
+    for (const auto& seat : CoopLocalGame::Seats()) {
+        add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link", true);
+    }
+    return out;
+}
+
 void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
-    // Row 504 (reports/design-fix-504.md section 3, review-504 conditions 1-4). Calc thread (NewFrame, the game's
-    // sead::MainThread, as row 499's write); one 4-byte store to M+0x468, re-read right before it.
+    // Row 504 (reports/design-fix-504.md section 3, review-504 conditions 1-4) + row 527 (design-fix-527 3a). Calc
+    // thread (NewFrame, the game's sead::MainThread, as row 499's write); one 4-byte store to M+0x468, re-read right
+    // before it.
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         heal_guard_.Forget();
         return;
     }
-    // Ours to take back: every actor this Director shows for another player (copies, donors, parked PvP Players,
-    // any phase) and every local co-op player's Link. Never our own Link.
+    // Row 527: the values compared and written are life receivers, [player+0x3e8] (main+0x2e6e860), read only from
+    // real Players (a copy's real Player, a parked PvP Player, a seat Link); never the +0x18 actor id (fix-526 F1).
     std::vector<std::uint64_t> copies;
     std::vector<std::string> whose;
-    const auto add = [&](std::uint64_t actor, std::string who) {
-        if (actor != 0 && actor != link) {
-            copies.push_back(actor);
-            whose.push_back(std::move(who));
-        }
-    };
-    for (const auto& slot : slots_) add(slot.actor, "P" + std::to_string(PlayerOf(slot.number)) + "'s copy");
-    for (const auto& parked : live_pvp_parked_all_) {
-        for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player");
+    bool any_actor = false;
+    for (auto& t : OtherPlayersActors(link)) {
+        any_actor = true;
+        if (!t.player) continue;
+        copies.push_back(t.actor);
+        whose.push_back(std::move(t.who));
     }
-    for (const auto& seat : CoopLocalGame::Seats()) add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link");
     // review-504 s6 row504-far: kept for the whole co-op session (a far player's copy is deleted, often before our
     // Link changes scene), cleared when it ends; ~0 is ours to take back only once a copy was made in it.
     std::vector<std::uint32_t> ids;
     for (const std::uint64_t actor : copies) {
         std::uint32_t id = 0;
-        if (guest.Read(actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
+        if (guest.Read(actor + addr::kPlayerLifeReceiver, &id, sizeof id)) ids.push_back(id);
     }
-    heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !copies.empty(), ids);
-    // Row 526: the value written back is our Link's own M+0x468 as the game wrote it, never its +0x18 id (another
-    // id space: writing it sent every heal and heart container to no one or to another actor, 0.13.3-0.13.5).
-    {
-        const std::optional<EquipSlotView> slot = ReadEquipSlot(guest, input_.main_base, link);
-        std::uint64_t cell = 0, mgr = 0;
-        std::uint32_t cur = 0xffffffffu;
-        if (slot && guest.Read(input_.main_base + addr::kGameDataMgr, &cell, sizeof cell) && cell != 0 &&
-            guest.Read(cell, &mgr, sizeof mgr) && mgr != 0) {
-            guest.Read(mgr + addr::kMgrHealTarget, &cur, sizeof cur);
-        }
-        const std::uint32_t before = heal_own_.id;
-        heal_own_.Frame(link, slot ? slot->eu : 0, slot ? slot->cur : 0, equip_written_eu_, cur);
-        if (heal_own_.id != before && heal_own_.id != 0xffffffffu) {
-            Say("heal target: our Link's own GameData+0x468 is " + Hex(heal_own_.id) + " (the game's, learned; row 526)");
-        }
-    }
+    heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), any_actor, ids);
     const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies,
-                                                              heal_session_.gone_ids, heal_session_.copy_seen,
-                                                              heal_own_.id);
+                                                              heal_session_.gone_ids, heal_session_.copy_seen);
     if (!view) {
         heal_guard_.Forget();
         return;
+    }
+    if (heal_link_said_ != link) {   // row 527 proof: our receiver is what the game writes solo (0x73/0x74-like)
+        heal_link_said_ = link;
+        Say("heal target: our Link's receiver " + Hex(view->ours) + " ([link+0x3e8], " + Hex(link) + "), slot " +
+            Hex(view->cur) + " (row 527)");
     }
     const auto say = [&](const std::string& text) {
         if (heal_said_ms_ != 0 && now_ms < heal_said_ms_ + 2000) {
@@ -3115,13 +3136,92 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
     if (!heal_seen_valid_ || view->cur != heal_seen_) {
         heal_seen_ = view->cur;
         heal_seen_valid_ = true;
-        say("heal target: GameData+0x468 = " + Hex(view->cur) + " (" + who + "; our Link " + Hex(view->ours) + " at " +
-            Hex(link) + ", +0x470 " + Hex(view->equip) + ")");
+        say("heal target: GameData+0x468 = " + Hex(view->cur) + " (" + who + "; own [link+0x3e8] " + Hex(view->ours) +
+            " at " + Hex(link) + ", +0x470 " + Hex(view->equip) + ")");
     }
     if (!heal_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
     heal_seen_ = view->ours;
-    say("heal target was " + who + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
-        " written back, heals and magic reach our Link again (row 504)");
+    say("heal target was " + who + " " + Hex(view->cur) + ": our Link's receiver, own [link+0x3e8] " +
+        Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
+}
+
+void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
+    // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
+    // re-read right before it; the same guards (3 steady frames, same known scene, no local event, our Link only).
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    if (link == 0 || DressedByUs(link)) {
+        id_guard_.Forget();
+        return;
+    }
+    const std::vector<TheirActor> theirs = OtherPlayersActors(link);
+    std::vector<std::uint64_t> actors;
+    std::vector<std::uint32_t> ids;
+    for (const auto& t : theirs) {
+        actors.push_back(t.actor);
+        std::uint32_t id = 0;
+        if (guest.Read(t.actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
+    }
+    id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
+    const std::optional<HealTargetView> view =
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+    if (!view) {
+        id_guard_.Forget();
+        return;
+    }
+    std::string whose = view->kind == HealTargetKind::ours   ? "none"
+                        : view->kind == HealTargetKind::none ? "none"
+                        : view->kind == HealTargetKind::copy ? "a gone actor's"
+                                                             : "none of theirs";
+    for (const auto& t : theirs) {
+        if (view->kind == HealTargetKind::copy && t.actor == view->copy_actor) whose = t.who;
+    }
+    const auto say = [&](const std::string& text) {
+        if (id_said_ms_ != 0 && now_ms < id_said_ms_ + 2000) {
+            ++id_unsaid_;
+            return;
+        }
+        Say(text + (id_unsaid_ != 0 ? " (" + std::to_string(id_unsaid_) + " since the last line)" : ""));
+        id_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        id_unsaid_ = 0;
+    };
+    // The one line that tells design-fix-522's candidates apart in a player log: 'ours: no' at the time of a failed
+    // equip / Sheik trigger = C1.
+    if (!id_seen_valid_ || view->cur != id_seen_) {
+        id_seen_ = view->cur;
+        id_seen_valid_ = true;
+        say("player id slot: M+0x480 = " + Hex(view->cur) + " (ours: " +
+            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose + ")");
+    }
+    if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
+        id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
+        Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
+    }
+    SayOurWear(guest, now_ms, view->kind == HealTargetKind::ours);
+    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    id_seen_ = view->ours;
+    say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
+        " put back (row 522)");
+}
+
+void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
+    // Row 522 (reports/design-fix-522.md 4e), a log line only: at a change of what our Link really wears (its armor
+    // links) or of the pause menu's flags. Flag != worn = the wear did not happen (C1/C2); flag == worn while the
+    // player says "no change" = the look override (C4). Read at most every 250 ms.
+    if (wear_read_ms_ != 0 && now_ms < wear_read_ms_ + 250) return;
+    wear_read_ms_ = now_ms == 0 ? 1 : now_ms;
+    GuestMemory memory(guest, input_.main_base);
+    coop::host::PlayerReader reader(memory);
+    coop::host::GameFlags flags(memory);
+    const std::string links = reader.read_armor_links_text();
+    const std::string armor = flags.get_string64(addr::kEquipArmorFlag).value_or("?");
+    const std::string boots = flags.get_string64(addr::kEquipBootFlag).value_or("?");
+    const std::string text = links + "|" + armor + "|" + boots;
+    if (text == wear_said_) return;
+    wear_said_ = text;
+    const int equip = equip_slot_ours_.load(std::memory_order_relaxed);
+    Say("our Link wears " + (links.empty() ? std::string("nothing in its armor links") : links) +
+        " (flags: EquipArmor '" + armor + "' EquipBoot '" + boots + "'; M+0x470 ours: " +
+        (equip == 1 ? "yes" : equip == 0 ? "no" : "?") + "; M+0x480 ours: " + (id_ours ? "yes" : "no") + "; row 522)");
 }
 
 bool Director::GameReplaced(Slot& slot, std::size_t i, const std::string& made) {
