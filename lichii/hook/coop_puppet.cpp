@@ -62,6 +62,9 @@ std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_in_hands{};  // row 501 F3a: SetBombHolders' in_hands (by player)
 std::atomic<std::uint32_t> g_bomb_real{0};  // row 501 F3a: HoldsBombAsRealPlayer (bit = player)
 std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2: ObjectHoldReady (bit = player)
+// Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
+// real Player slot, cleared on its delete and with the director.
+std::array<std::atomic<std::uint8_t>, 32> g_carrier_here{};
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
@@ -181,6 +184,47 @@ std::string VecText(const Vec3& v) {
 
 bool Gone(std::uint32_t state) {
     return state >= 7 && state <= 11;  // as 0x37cca0
+}
+
+// Row 511 G4 (design-fix-511 E4): what the game's try step reads when a Lifter took nothing after its lift calls
+// (lift_gave_up): the Lifter's state +0x2b0, the target's Liftable (present; flags +0x276 bit 2 'offered'; its own
+// state +0x2c, valid: +0x28 bit 0), the link gate, and both actors' action verbs (main/sub). Before this the
+// gave-up line had none of it (husky 0.13.4 log.2: 6 x 'did not take' with no reason; the cause was no Liftable).
+std::string LiftTryText(Guest& guest, std::uint64_t carrier, std::uint64_t target, bool lifter_read,
+                        std::uint32_t lifter_state, bool gate) {
+    namespace bn = CoopBossNative::addr;
+    const auto verbs = [&](std::uint64_t actor) {
+        std::uint64_t t = 0, bsa = 0;
+        std::int32_t m = -1, s = -1;
+        if (actor != 0 && ReadValue(guest, actor + bn::kActorComponents, t) && t != 0 &&
+            ReadValue(guest, t + bn::kComponentBsa, bsa) && bsa != 0) {
+            ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), m);
+            ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), s);
+        }
+        return std::to_string(m) + "/" + std::to_string(s);
+    };
+    std::uint64_t table = 0, liftable = 0;
+    std::uint16_t flags = 0;
+    std::uint8_t valid = 0;
+    std::uint32_t state = 0;
+    const bool table_read = target != 0 && ReadValue(guest, target + bn::kActorComponents, table) && table != 0 &&
+                            ReadValue(guest, table + 0x2c0, liftable);
+    std::string liftable_text;
+    if (!table_read) {
+        liftable_text = "not read";
+    } else if (liftable == 0) {
+        liftable_text = "NONE (no LiftableRef in its pack: the try step needs one)";
+    } else {
+        const bool flags_read = ReadValue(guest, liftable + 0x276, flags);
+        const bool state_read = ReadValue(guest, liftable + 0x28, valid) && ReadValue(guest, liftable + 0x2c, state);
+        liftable_text = "at " + Hex(liftable) + " offered bit " +
+                        (!flags_read ? std::string("?") : (flags & 4u) != 0 ? std::string("SET") : std::string("clear")) +
+                        " state " +
+                        (!state_read ? std::string("?") : (valid & 1) != 0 ? std::to_string(state) : std::string("not set"));
+    }
+    return "(Lifter " + (lifter_read ? "state " + std::to_string(lifter_state) : std::string("not read")) +
+           "; target Liftable " + liftable_text + "; link gate " + (gate ? "ok" : "failed") + "; carrier verbs " +
+           verbs(carrier) + ", target verbs " + verbs(target) + ")";
 }
 
 // The actor's name (actor + 0x260 -> a C string, as coop_fairy.h's
@@ -709,6 +753,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
         pending_ = Pending::none;
     }
+    // Row 511 G1: a real Player slot no longer live (gone with a scene, its create undone, deleting) holds nothing:
+    // CarrierHere says none until its frame in Next stores it again. (Only real Player slots: a fairy director's
+    // slot numbers are players' too, and it has none.)
+    for (const Slot& slot : slots_) {
+        if (slot.native && slot.number < kDonorBase && slot.number < g_carrier_here.size() &&
+            (slot.phase != Phase::live || slot.actor == 0)) {
+            g_carrier_here[slot.number].store(0, std::memory_order_relaxed);
+        }
+    }
     {
         std::lock_guard lock(input_mutex_);
         input_ = next_input_;
@@ -878,6 +931,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
             if (slot.number < kDonorBase && PlayerOf(slot.number) < 32) {
                 g_hold_ready.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
+                if (slot.native) g_carrier_here[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);  // row 511
             }
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
             slot.object_actor = 0;
@@ -2036,6 +2090,27 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 } else {
                     g_hold_ready.fetch_or(bit, std::memory_order_relaxed);
                 }
+                // Row 511 G1: whether this real Player's Lifter reads (parked is fine: it waits for its unpark,
+                // CarrierReady): a lift of our Link by this player is answered yes only then (Victim::Ask).
+                namespace ba = CoopBossNative::addr;
+                std::uint64_t table = 0, lifter = 0;
+                const bool lifter_read = ReadValue(guest, slot.actor + ba::kActorComponents, table) && table != 0 &&
+                                         ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) &&
+                                         lifter != 0;
+                g_carrier_here[PlayerOf(slot.number)].store(
+                    static_cast<std::uint8_t>(lifter_read ? CoopLiftPlayer::CarrierHere::ready
+                                                          : CoopLiftPlayer::CarrierHere::no_lifter),
+                    std::memory_order_relaxed);
+            }
+            // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy). Here, in
+            // the real Player's branch (it returns below: review-fix-511 CHANGES 1), shown and not parked.
+            if (slot.number < kDonorBase && !slot.native_parked &&
+                slot.steps.Frame(slot.actor,
+                                 t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
+                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                Say(CoopPuppetSound::StepsLine(slot.number, user,
+                                               user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
             }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
@@ -4027,7 +4102,8 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
     if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
-    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+    // (release: OurLinkLiftRead takes the lift and the throw of one read)
+    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_release);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
     // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw (row 419: logged only; nothing of ours sends a speed).
     if (throws && !own_throw_said_ && own_lifter_ != 0) {
@@ -5176,7 +5252,8 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         return c;
     case CoopLiftPlayer::ThirdHold::Do::lift_gave_up:
         Say(who + "'s Lifter did not take " + whom + "'s donor after " + std::to_string(th::kLiftTries) +
-            " lift calls: it follows " + whom + "'s own places");
+            " lift calls: it follows " + whom + "'s own places " +
+            LiftTryText(guest, slot.actor, donor_actor, lifter_read, g.state, gate));
         return std::nullopt;
     case CoopLiftPlayer::ThirdHold::Do::gave_up:
         Say(who + "'s Lifter still holds " + whom + "'s donor after " +
@@ -5514,7 +5591,8 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
         return c;
     case CoopLiftPlayer::ThirdHold::Do::lift_gave_up:
         Say(who + "'s Lifter did not take " + what + " after " + std::to_string(th::kLiftTries) +
-            " lift calls: it follows its owner's places");
+            " lift calls: it follows its owner's places " +
+            LiftTryText(guest, slot.actor, actor, lifter_read, g.state, gate));
         return std::nullopt;
     case CoopLiftPlayer::ThirdHold::Do::gave_up:
         Say(who + "'s Lifter still holds " + what + " after " + std::to_string(CoopLiftPlayer::release::kTries) +
@@ -6047,11 +6125,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                     // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
-                    // kThrowLatchUs before it): the game's own throw flies the copy; left to it until it lands and its
+                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and its
                     // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
                     const std::uint64_t steady = SteadyMs();
                     if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
-                                                  CoopLiftPlayer::kThrowLatchUs / 1000) {
+                                                  CoopLiftPlayer::kThrowLeftUs / 1000) {
                         slot.throw_left.Start(game_read, now_ms);
                         if (slot.throw_left.Active()) {
                             Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
@@ -7987,6 +8065,7 @@ void WatchGamePlaces(bool on) {
         g_third_lifted.store(0);
         g_our_carrier.store(0);
         for (auto& h : g_third_held_by) h.store(0);
+        for (auto& h : g_carrier_here) h.store(0);  // row 511 G1
         for (auto& h : g_object_held) h.store(0);  // row 414 (g_object_native: each holder lets go, ObjectHoldCall)
         for (auto& h : g_bomb_held) h.store(0);    // row 414 step 2
         for (auto& h : g_bomb_in_hands) h.store(0);  // row 501 F3a
@@ -8024,6 +8103,25 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
 
 std::uint8_t GameHolds() {
     return g_game_holds.load();
+}
+
+OurLinkRead OurLinkLiftRead() {
+    // Row 507 B (review-design-0137-rr N1): the lift and the throw from ONE director read, so a Put/LiftDrop that
+    // clears the throw latch is never a 46 whose throw word went stale apart from its verb. A read that changed
+    // under us (the director stored a new one): taken again.
+    OurLinkRead r;
+    for (int tries = 0; tries < 3; ++tries) {
+        const std::uint64_t at = g_our_lift_ms.load(std::memory_order_acquire);
+        const int lift = g_our_lift.load(std::memory_order_relaxed);
+        const bool throws = g_our_throw.load(std::memory_order_relaxed);
+        if (g_our_lift_ms.load(std::memory_order_acquire) != at) continue;
+        const std::uint64_t now = SteadyMs();
+        if (lift < 0 || at == 0 || (now > at && now - at > kOurLiftStaleMs)) return OurLinkRead{};
+        r.lift = static_cast<CoopLiftPlayer::OurLift>(lift);
+        r.throws = throws;
+        return r;
+    }
+    return OurLinkRead{};  // (never settled: not read this frame)
 }
 
 bool OurLinkThrows() {
@@ -8078,6 +8176,11 @@ void SetCarrySeat(std::optional<std::int32_t> seat) {
 
 bool OurLinkLifterHeld() {
     return g_our_lifter_holds.load(std::memory_order_relaxed);
+}
+
+CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player) {
+    if (player >= g_carrier_here.size()) return CoopLiftPlayer::CarrierHere::none;
+    return static_cast<CoopLiftPlayer::CarrierHere>(g_carrier_here[player].load(std::memory_order_relaxed));
 }
 
 bool OurLinkHeldInHands() {
