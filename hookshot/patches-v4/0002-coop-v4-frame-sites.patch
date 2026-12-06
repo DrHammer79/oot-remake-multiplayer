@@ -1,6 +1,6 @@
 coop: v4 P1 bridge: frame hook + AI hold sites, module start at the first frame hook, present hook
 
-Base: Longshot v4.0.0 + 0001-coop-v4-bridge.patch. Apply with: git apply hookshot/patches-v4/0002-coop-v4-frame-sites.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0001. Apply with: git apply hookshot/patches-v4/0002-coop-v4-frame-sites.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
 index eda9b7548..2f921c9a6 100644
@@ -29,32 +29,35 @@ index c23a7de3b..c2f149a89 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 14ac32c4d..06b8f9875 100644
+index 14ac32c4d..b781ed4d8 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
-@@ -125,6 +125,11 @@ unsafe extern "C" {
+@@ -125,6 +125,12 @@ unsafe extern "C" {
      pub fn hos_zstd_stream(c: *mut Ctx) -> c_int;
      /// host/hos_zstd.c: `zstd.frames`' whole-buffer decode.
      pub fn hos_zstd_frames(c: *mut Ctx) -> c_int;
-+    /// host/coop_bridge.c (co-op, oot-remake-multiplayer): `coop.frameRare` and `coop.frame`, the co-op module's frame
-+    /// hook; `coop.aiHold`, its AI hold (x0 the component's calc bits). Each answers 0.
++    /// host/coop_bridge.c (co-op, oot-remake-multiplayer): `coop.frameRare`, the co-op module's frame hook (site 0); 0.
 +    pub fn hos_coop_site_frame_rare(c: *mut Ctx) -> c_int;
++    /// host/coop_bridge.c: `coop.frame`, the co-op module's every-frame hook (site 1); 0.
 +    pub fn hos_coop_site_frame(c: *mut Ctx) -> c_int;
++    /// host/coop_bridge.c: `coop.aiHold`, the co-op module's AI hold (x0 the component's calc bits); 0.
 +    pub fn hos_coop_site_hold(c: *mut Ctx) -> c_int;
  
      // ---- waits, virtual cores and the scheduling trace (host/hos_thread.c, host/hos_chain.c: hos.h) ----
      /// 1 when this system has a wait on a word (WaitOnAddress); 0: [`hos_wait_on`] returns at once.
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
-index 79867d704..f25dde307 100644
+index 79867d704..451899f91 100644
 --- a/game/crates/host-sys/src/sites.rs
 +++ b/game/crates/host-sys/src/sites.rs
-@@ -31,6 +31,10 @@ site_fns! {
+@@ -31,6 +31,12 @@ site_fns! {
      zstd_stream => hos_zstd_stream;
      /// `zstd.frames`: the whole-buffer decode (host/hos_zstd.c).
      zstd_frames => hos_zstd_frames;
-+    /// `coop.frameRare`, `coop.frame`: the co-op module's frame hook; `coop.aiHold`: its AI hold (host/coop_bridge.c).
++    /// `coop.frameRare`: the co-op module's frame hook, moduleCalc_'s rare call (host/coop_bridge.c).
 +    coop_frame_rare => hos_coop_site_frame_rare;
++    /// `coop.frame`: the co-op module's every-frame hook (host/coop_bridge.c).
 +    coop_frame => hos_coop_site_frame;
++    /// `coop.aiHold`: the co-op module's AI hold (host/coop_bridge.c).
 +    coop_hold => hos_coop_site_hold;
      /// `present.eventPoll` and `present.eventPollLoop`: the game's present poll answered at once with the render thread,
      /// else the call made (host/nvn_native.c).
