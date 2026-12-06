@@ -2280,21 +2280,32 @@ bool RoomMatches(const std::string& room, const std::string& host, const std::st
 }
 
 std::vector<ListLine> ChatHistoryLines(const SessionView& v) {
-    std::vector<ListLine> lines(kListRows);
+    const int view = std::clamp(v.s.chat_rows, 1, kMenuMost);
+    std::vector<ListLine> lines(static_cast<std::size_t>(view) + 1);
     if (!v.s.in_one) return lines;
-    const std::vector<std::string> rows = CoopChatHistory::Rows(v.chat, kListLineChars);
-    const int pages = CoopChatHistory::Pages(static_cast<int>(rows.size()));
-    const int shown = CoopChatHistory::Shown(v.s.chat_page, pages);
-    lines[0] = ListLine{CoopListPages::Heading(CoopI18n::Tr("Chat"), CoopListPages::Line(shown, pages), kListLineChars), ""};
-    lines[0].paged = pages > 1;
-    lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(shown, pages));   // (the width fit keeps it whole)
-    if (pages > 1) lines[0].act = RowAction::kChatPage;
-    if (rows.empty()) {
-        lines[1].name = FitTo(CoopI18n::Tr("No chat yet"), kListLineChars);
-    } else {
-        const std::vector<std::string> page = CoopChatHistory::PageRows(rows, v.s.chat_page);
-        for (std::size_t i = 0; i < page.size() && i + 1 < lines.size(); ++i) lines[i + 1].name = page[i];
+    if (v.chat.empty()) {   // (the list's note: the game's message box, NoteLine)
+        lines[1].name = FitTo(CoopI18n::Tr("No messages yet. Say hi!"), kListLineChars);
+        lines[1].note = true;
+        MarkShown(&lines);
+        return lines;
     }
+    using namespace CoopChatHistory;
+    const std::vector<Row> rows = Build(v.chat, kListLineChars, FirstNew(v.chat, v.s.chat_seen_ms), CoopI18n::Tr("New"));
+    const int total = static_cast<int>(rows.size());
+    const std::vector<Row> shown = Window(rows, v.s.chat_place, view);
+    for (std::size_t i = 0; i < shown.size() && i + 1 < lines.size(); ++i) {
+        const Row& r = shown[i];
+        ListLine& l = lines[i + 1];
+        if (r.kind == RowKind::kName) {   // (the speaker, the time at the right, dim)
+            l.name = FitTo(r.text, kListNameChars), l.value = r.value;
+            l.tint = r.tint, l.value_tint = CoopMenuTint::kDim;
+        } else {
+            l.name = r.text, l.tint = r.tint;
+        }
+    }
+    const std::uint8_t keys = static_cast<std::uint8_t>((MoreOlder(v.s.chat_place, total, view) ? 1 : 0) |
+                                                        (MoreNewer(v.s.chat_place, total, view) ? 2 : 0));
+    lines[0].paged = keys != 0, lines[0].keys = keys;   // (no words: the ZL / ZR keys only, each while there is more)
     MarkShown(&lines);   // (said as typed, notices already in the player's language: never looked up again)
     return lines;
 }
