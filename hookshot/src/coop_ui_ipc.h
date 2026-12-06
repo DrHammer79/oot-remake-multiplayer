@@ -20,9 +20,9 @@ namespace CoopUiIpc {
 
 // Starts the server thread with these menu functions (idempotent). false: the endpoint could not be made (logged once;
 // co-op goes on without the window).
-bool StartServer(Menu menu);
+bool StartServer(MenuCalls menu);
 // The same at a given endpoint name (tests: a name of their own, so a test never meets a running game).
-bool StartServerAt(Menu menu, const std::string& name);
+bool StartServerAt(MenuCalls menu, const std::string& name);
 // The endpoint the server listens at ("" while none): the pipe's full name on Windows, the socket path elsewhere.
 std::string ServingAt();
 // Where the server's lines go (the module's log; nullptr: nowhere). Any thread.

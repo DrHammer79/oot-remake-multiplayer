@@ -67,8 +67,8 @@ struct FakeMenu {
     std::vector<std::uint32_t> text;
     int text_row = -1;
 
-    Menu Bind() {
-        Menu m;
+    MenuCalls Bind() {
+        MenuCalls m;
         m.tabs = [this] { return static_cast<int>(names.size()); };
         m.tab_name = [this](int tab) { return names[static_cast<std::size_t>(tab)].c_str(); };
         m.page = [this](int, HosCoopMenuPage* out) {
@@ -311,7 +311,7 @@ TEST_CASE("squadala ui: the window is answered while the game's thread is stalle
         std::lock_guard lock(game);
         release.get_future().wait();   // (the game's thread, stopped in a long load)
     });
-    Menu m;
+    MenuCalls m;
     m.tabs = [] { return 1; };
     m.tab_name = [](int) { return "Multiplayer"; };
     m.page = [&](int, HosCoopMenuPage* out) { return CoopMenuHandoff::Fill(handoff, held, out) ? 1 : 0; };

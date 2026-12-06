@@ -79,7 +79,7 @@ std::wstring Wide(const std::string& s) {
 
 class Server {
 public:
-    Server(Menu menu, std::string name) : session_(std::move(menu), "squadala-ui 1"), name_(std::move(name)) {}
+    Server(MenuCalls menu, std::string name) : session_(std::move(menu), "squadala-ui 1"), name_(std::move(name)) {}
     ~Server() { Stop(); }
 
     bool Start() {
@@ -249,7 +249,7 @@ private:
 
 class Server {
 public:
-    Server(Menu menu, std::string name) : session_(std::move(menu), "squadala-ui 1"), name_(std::move(name)) {}
+    Server(MenuCalls menu, std::string name) : session_(std::move(menu), "squadala-ui 1"), name_(std::move(name)) {}
     ~Server() { Stop(); }
 
     bool Start() {
@@ -402,7 +402,7 @@ void SetLog(LogFn log) {
     g_log = log;
 }
 
-bool StartServerAt(Menu menu, const std::string& name) {
+bool StartServerAt(MenuCalls menu, const std::string& name) {
     std::lock_guard lock(g_mutex);
     if (g_server) return true;
     auto s = std::make_unique<Server>(std::move(menu), name);
@@ -412,7 +412,7 @@ bool StartServerAt(Menu menu, const std::string& name) {
     return true;
 }
 
-bool StartServer(Menu menu) {
+bool StartServer(MenuCalls menu) {
 #ifdef _WIN32
     const auto pid = static_cast<std::uint32_t>(GetCurrentProcessId());
 #else
