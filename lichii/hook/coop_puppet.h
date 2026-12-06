@@ -1532,6 +1532,7 @@ private:
         std::optional<Vec3> body_last;      // the place last written
         std::optional<Vec3> body_parked;    // where the body was last parked (hidden); unset: shown
         CoopPuppetSound::State sound;       // the player's Ocarina on it (issue 152)
+        CoopPuppetSound::StepsWatch steps;  // row 510 F3: a real Player copy's footsteps line, once per copy
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();

@@ -2144,6 +2144,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (VoiceLines()) {
                 CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
             }
+            // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy).
+            if (slot.native && !slot.native_parked && slot.number < kDonorBase &&
+                slot.steps.Frame(slot.actor, t->anim && t->anim->name == "Move", now_ms)) {
+                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                Say(CoopPuppetSound::StepsLine(slot.number, user,
+                                               user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
+            }
             if (!OcarinaSoundOn()) {
                 // notes are received and logged by the receiver, not played
             } else if (auto c = CoopPuppetSound::Next(slot.sound, t->ocarina, guest,
