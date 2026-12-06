@@ -7008,3 +7008,49 @@ TEST_CASE("row 504 far: the session's gone ids are bounded at 64, the oldest fir
     for (std::uint32_t id = 7; id <= 70; ++id) CHECK(session.gone_ids.count(id) == 1);
     CHECK(session.gone_ids.count(0xffffffffu) == 0);
 }
+
+// Row 526 (report 522 logs: GameData+0x468 is 0x74 while our Link's +0x18 is 0xb9, before any copy): the value written
+// back is our Link's own M+0x468 as the game wrote it, learned while M+0x470 holds our eu registered by the game.
+TEST_CASE("row 526: our Link's own heal id is learned from the game's registration, never from ours, forgotten on a new Link") {
+    constexpr std::uint64_t kLink = 0x1000, kEu = 0x2000, kCopyEu = 0x3000;
+    constexpr std::uint32_t kGameId = 0x74, kNone = 0xffffffffu;
+    CoopPuppet::HealOwnId own;
+    own.Frame(kLink, kEu, 0, 0, kNone);              // slot empty, nothing to learn
+    CHECK(own.id == kNone);
+    own.Frame(kLink, kEu, kEu, 0, kGameId);           // the game registered our Link: learned
+    CHECK(own.id == kGameId);
+    own.Frame(kLink, kEu, 0, 0, kNone);              // a copy's delete cleared both: kept
+    own.Frame(kLink, kEu, kEu, kEu, kNone);          // row 499 wrote the slot back: kept, no longer learnable
+    CHECK(own.id == kGameId);
+    own.Frame(kLink, kEu + 8, kCopyEu, 0, 0x99);     // a new eu (Link remade): forgotten; a copy's slot: not learned
+    CHECK(own.id == kNone);
+    own.Frame(kLink, kEu + 8, kEu + 8, kEu + 8, 0x99);   // the slot ours only by our write: M+0x468 may be the copy's
+    CHECK(own.id == kNone);
+    own.Frame(kLink, kEu + 8, kEu + 8, 0, 0x99);     // still not learnable for this eu
+    CHECK(own.id == kNone);
+    own.Frame(0, 0, 0, 0, kNone);
+    CHECK(own.id == kNone);
+}
+
+TEST_CASE("row 526: ~0 is taken back with the learned id, not the actor's +0x18, unknown id: never written") {
+    HealGame h;
+    const std::vector<std::uint64_t> copies{EquipGame::kCopy};
+    h.Target(0xffffffffu);
+    auto v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0x74u);
+    REQUIRE(v);
+    CHECK(v->take);
+    CHECK(v->ours == 0x74u);
+    REQUIRE(CoopPuppet::WriteHealTarget(h.e.g, *v));
+    CHECK(h.Cur() == 0x74u);
+    v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0x74u);
+    REQUIRE(v);
+    CHECK(v->kind == CoopPuppet::HealTargetKind::ours);
+    CHECK_FALSE(v->take);
+    h.Target(0xffffffffu);
+    h.e.g.writes.clear();
+    v = CoopPuppet::ReadHealTarget(h.e.g, EquipGame::kMain, EquipGame::kLink, copies, {}, true, 0xffffffffu);
+    REQUIRE(v);   // read and said
+    CHECK_FALSE(v->take);
+    CHECK_FALSE(CoopPuppet::WriteHealTarget(h.e.g, *v));
+    CHECK(h.e.g.writes.empty());
+}
