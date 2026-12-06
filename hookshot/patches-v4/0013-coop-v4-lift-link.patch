@@ -29,7 +29,7 @@ index 81d8e5b5d..0353086b9 100644
 +        let movement = layout::COMPONENTS_MOVEMENT.read(components).unwrap_or(0);
 +        if movement != block + layout::MOVEMENT_IN_PLAYER && !SAID.swap(true, Ordering::Relaxed) {
 +            log::info(&format!(
-+                "cheats: Link {actor:#x} found by his component slot {slot:#x} ({block:#x}); slot 100 is {movement:#x}                  (+{:#x}, as shipped +0x1d50: a component of the pack's lies between)",
++                "cheats: Link {actor:#x} found by his component slot {slot:#x} ({block:#x}); slot 100 is {movement:#x} (+{:#x}, as shipped +0x1d50: a component of the pack's lies between)",
 +                movement.wrapping_sub(block)
 +            ));
 +        }

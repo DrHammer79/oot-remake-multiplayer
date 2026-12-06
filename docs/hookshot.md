@@ -27,9 +27,13 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 Longshot v4.0.0 (`b518d140c`, `hookshot/PIN-v4`) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
 v4 is a fork builder made that way from v4.0.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
-`hookshot/patches/` stay as they are for 0.13.6). P0 has one patch, `0001-coop-v4-bridge.patch`: `host/coop_bridge.c`
-loads `hookshot_coop.dll` (`.so`) from beside the game at start (`HOS_COOP=0` turns it off) and logs
-`coop: module loaded (...)`; it does not start the module yet (the full bridge is P1). Measured on the test PC
+`hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0013: `0001` the bridge (`host/coop_bridge.c`
+loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
+from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
+guards, `0006` player slot (v3 0078+0080), `0007` clean stop on v4's close path, `0008` player input (v3 0017),
+`0009` null and heap guards (v3 0023+0076), `0010` close waits for in-flight module calls, `0011` bow guard
+(v3 0038), `0012` pose play (v3 0049/0057/0059), `0013` lift Link (v3 0065, in v4's Rust). v3 0077 (draw slot guard,
+row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. Measured on the test PC
 (Windows, 2026-12-06): fork builder from source 661 s the first time (about 230 s of it downloads); a game build
 with it 664 s cold, 7 s again on a warm cache, 147 s on a cache a stock v4 build warmed (4 of 890 units compiled,
 the rest shader preparation); stock v4 cold 471 s.
