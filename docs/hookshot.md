@@ -351,6 +351,43 @@ heap comes out of; free and largest only for the heap classes whose numbers are 
 the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
 build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
 
+## Loading screen kept
+
+Patch 0079 (`nx2/coop_loading_fade_keep.py`, rows 516 to 518: the endless black screen at loading zones). Pool kind 0x3b
+of the guard above is the loading screen `LoadingFade_00` (the screen kinds are the loaded UIScreen table's rows in its
+order in memory, by `SortKey`; its `HeapInitialSize` is 1,572,864). A loading zone runs GameSystemActor's
+`ReserveBancChange` module: `OneShotLoadScreen` (main+0x28e8a80) makes the screen, then `ExecuteWaitLoadScreen` (enter
+main+0x2888f00, update main+0x2888f80) waits for its slot to be filled, and the Sequence graphs let it go again after each
+load (`CloseLoadingFade`: `SeqOneShotUnloadScreen`), after an event (`AfterEvent`: `SeqExecuteCloseAndUnloadScreen`) and
+at the start (`Opening`: `SeqOneShotUnloadScreen`). So every load asks StaticScreenHeap (29244 KB, the parent of every
+screen heap, class main+0x4bf72c8) for one 1.5 MB block. When the heap has none, the make returns 0 (0076 above), and the
+wait step only polls the slot: it never asks for the screen again, so the scene change waits for good while the game runs
+on. 0.13.4's `LifetimeGroup` `NoUnload` row (`tools/puppet_pack/form_swap_ui.py`) does not help: the graphs' unload nodes
+let a screen go whatever its row says.
+
+Seen with the module's 4 Hz screen watch (0.13.5, solo): after a load the heap's largest free block is 4,557,312 bytes.
+Character Select's Characters page makes `CharacterMenu_00` (no `HeapInitialSize`: it takes the largest block, then keeps
+2991 KB), and his graphs never let it go once his page is closed (his exits' `SeqSelectorScreenOpenCloseState` run
+`SeqExecuteCloseAndUnloadScreen` for Opening, Opened and Closing, and nothing for Closed; that selector, main+0x33036a0,
+takes the Closed branch for a closed screen as for none). After it the largest block is 1,494,480 bytes, and the next loading
+zone hangs. The co-op screens Resident in the same heap (`CoopTalk_00` 1293 KB, `CoopFormSwap_00` 748 KB since 0.13.2)
+are the room that is missing.
+
+`LoadingFade_00` is the only screen the game loads and then waits for (`ExecuteWaitLoadScreen` is used for no other), and
+the only row with a fixed `HeapInitialSize`: every other screen made on demand takes the heap's largest free block, so its
+make fails only on a heap that is entirely full.
+
+Every screen unload, from any graph or actor script, comes to main+0xe44720 (the screens' unload: the maker, the name hash, w2),
+directly (`SeqOneShotUnloadScreen` main+0xe446f0) or through main+0x3bc7240 (its 8 callers). The guard (a `Lifter.unless`
+row, patch 0023's) at main+0xe44764 (the lookup's -1 test, the maker's lock held): when the hash in x21 is
+`LoadingFade_00`'s (MurmurHash3 x86_32, seed 0: 0x012ea343, as main+0x1739e0 hashes a screen name), go to main+0xe447cc,
+the function's own unlock-and-return for a name the table does not have. The screen is made by the first load of a run,
+the heap still whole, and kept (about 12 KB once its heap is adjusted); `OneShotLoadScreen` and both `SeqOneShotLoadScreen`
+classes test the slot before they make anything (main+0x28e8ae4, main+0x9c1624, main+0x3bb36a8), so later loads use it
+as it is, and `ExecuteWaitLoadScreen` ends on its first step. Every other screen unloads as shipped. Build e0f3ccfa only,
+every word checked. The game's log says `coop: screens: LoadingFade_00 kept: an unload of it skipped (<n> so far ...)`
+the first time and each 64th. Tests: `tools/hookshot/tests/test_loading_fade_keep.py`.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.
