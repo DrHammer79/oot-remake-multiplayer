@@ -288,6 +288,10 @@ function Invoke-PuppetPackStep([string]$exeDir) {
     # pack tool, other Character Select characters), and a pack kept from before for exactly these goes back in seconds.
     # make-puppet-pack.cmd (-PackOnly) always makes it.)
     $packDir = Join-Path $kit 'tools\puppet_pack'
+    # Row 526: a pack make stopped last time (window closed) left the game without its pack: the one from before back
+    # first, so this start plays with it when it still fits, else makes it again (the voices carry on where they were).
+    $afterStop = Restore-KitPuppetPackAfterStop $hs $mod
+    if ($afterStop) { Write-Host $afterStop }
     if (-not $PackOnly -and -not (Test-KitPuppetPackStale (Join-Path $mod 'coop_puppet.json') $packDir)) {
         Write-Host '  puppet pack: up to date (made again only when the pack tool, the Character Select characters or a pack file change)'
         return $true
@@ -350,9 +354,14 @@ function Invoke-PuppetPackStep([string]$exeDir) {
         # (why, in one line: Get-PuppetPackHint's reason; and about how long: 1 to 4 minutes, measured 3:19 on a fast PC)
         $why = if (Test-Path -LiteralPath (Join-Path $mod 'coop_puppet.json')) { Get-PuppetPackHint (Join-Path $mod 'coop_puppet.json') $packDir } else { 'Puppet pack: none yet.' }
         if ($why) { Write-Host "  $(($why -split '\. ')[0])." }
-        Write-Host '  Making the puppet pack (how you see the other players; 1 to 4 minutes; longer with the Character Select mod: the voices of its characters are made from your game the first time and kept for later updates) ...'
+        Write-Host '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
         # (the pack there is kept for later: switching Character Select back puts it back in seconds)
         $keptPack = if (-not $PackOnly) { Save-KitPuppetPack $kit $mod } else { '' }
+        # Row 526: the pack moved aside is named in pack-making.txt until the make ends, so a make stopped by a closed
+        # window or a kill puts it back at the next start (Restore-KitPuppetPackAfterStop) instead of leaving the game
+        # with no pack; Ctrl+C reaches the finally below.
+        $makingNote = Join-Path $hs 'pack-making.txt'
+        if ($keptPack) { try { [System.IO.File]::WriteAllText($makingNote, "$keptPack`n") } catch { } }
         $ErrorActionPreference = 'Continue'
         # The kit's pack command (kit-paths.ps1 Get-KitPackArgs: with the title's rows and the pause menu's tab), the
         # same one the test kits run. As the Linux kit's build.sh.
@@ -361,8 +370,14 @@ function Invoke-PuppetPackStep([string]$exeDir) {
         # hookshot\ENEMY-FORMS.txt (make_kit_hookshot.ps1, from the build's CMakeCache) and packs the form actors. The
         # normal kit has no such file (forms are out of 0.13.0); Get-KitPackArgs stays the one list the lanes read.
         $packArgs = @($packArgs) + @(Get-KitFormsPackArgs $hs)
-        & $python @packArgs 2>&1 | ForEach-Object { Write-Host "    $_" }
-        $code = $LASTEXITCODE
+        $code = $null
+        try {
+            & $python @packArgs 2>&1 | ForEach-Object { Write-Host "    $_" }
+            $code = $LASTEXITCODE
+        } finally {
+            if ($null -eq $code) { [void](Restore-KitPuppetPackAfterStop $hs $mod) }   # (stopped: the old pack back)
+            Remove-Item -LiteralPath $makingNote -Force -ErrorAction SilentlyContinue
+        }
         $made = $true
         $ErrorActionPreference = 'Stop'
         if ($code -eq 0) { Remove-Item -LiteralPath (Join-Path $hs 'pack-asked.txt') -Force -ErrorAction SilentlyContinue }
