@@ -82,10 +82,16 @@ rando_tables() {   # the size tables of the mods the game loads besides the seed
 # Windows kit's Get-KitSeedTablesText): a seed with it is built again only when one of those tables changed (player
 # report 210: a pack put back with an older date, or a table written again with the same entries). One without it: the
 # date rule.
+# Row 522: each hash is of the table as its mod shipped it (the kept copy in <mod>/_coop-size-table/ when
+# merge_tables.py raised entries in it, row 506): hashing the raised file built the seeds again at every start, without
+# end (kit-paths.ps1 Get-KitSeedTableHashFile).
 seed_tables_text() {
-    local t
+    local t m h
     while IFS= read -r t; do
-        [[ -n $t ]] && printf '%s %s\n' "${t#"$GAME/mods/"}" "$(sha256_of "$t")"
+        [[ -n $t ]] || continue
+        m=${t%/romfs/System/Resource/*}; h=$t
+        [[ -f $m/_coop-size-table/${t##*/} && -f $m/_coop-size-table/merged.txt ]] && h=$m/_coop-size-table/${t##*/}
+        printf '%s %s\n' "${t#"$GAME/mods/"}" "$(sha256_of "$h")"
     done < <(rando_tables) | LC_ALL=C sort
 }
 # Row 474: coop-seed-kept.txt in a seed folder build.sh KEPT as it is (it could not build it again here, e.g. a host's
