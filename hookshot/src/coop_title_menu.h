@@ -509,8 +509,10 @@ std::uint64_t RequestsLayout(Read64&& read64, std::uint64_t screen) {
 }
 
 // The title's own menu (a pack whose Title_00 has the hidden marker pane kMenuMarker, tools/puppet_pack/title_menu.py):
-// three rows on the game's own buttons, Start, Multiplayer and Options; Multiplayer turns them into Host, Join, Co-op
-// Settings and Back, the game's hidden fourth slot shown (BtnNum's frame 4). With a save-screen mod's file select,
+// three rows on the game's own buttons, Start, Multiplayer and Options; Multiplayer turns them into Host, Join, Local
+// co-op and Settings (no Back row: B goes back; the words are live texts, so no pack rebuild),
+// the game's hidden fourth slot shown (BtnNum's frame 4).
+// With a save-screen mod's file select,
 // Continue and New Game led to the same place, so one Start row stands for both (one_start): the game's first button,
 // Continue with a save, New Game without. Without such a mod (one_start false: no running code mod whose mod.json says
 // "file_select": true, CoopModsRuntime::FileSelectRuns; another menu-screen mod does not count) and with a save the rows are Continue, New Game, Multiplayer and Options, the fourth
@@ -526,12 +528,14 @@ enum class TitleDo {
     kHost,
     kJoin,
     kSettings,
-    kBack,         // the three rows again (also B in the submenu)
+    kBack,         // the title's rows again: B in the submenu; a row only in a pack without the live texts
+    kLocal,
 };
 struct TitleMenuRow {
     const char* label = nullptr;   // LayoutMsg/Title_00 (the pack's 0100..0106)
     TitleDo action = TitleDo::kGame;
     int decide = -1;               // kDecide: which of the game's buttons
+    const char* words = nullptr;   // English, set as the button's live text (Coop_Live_T<row>) in the label's place
 };
 struct TitleMenuLook {
     float btn_num_frame = 3;   // the game's buttons shown (BtnNum's frame)
@@ -539,7 +543,30 @@ struct TitleMenuLook {
     std::size_t count = 0;
     int focus = -1;            // where the cursor goes when this look comes in (-1: where it is)
 };
-TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start);
+// `live`: the pack takes live texts. Without them Multiplayer keeps the pack's labels: Join, Host, Co-op Settings, Back.
+TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start, bool live = true);
+// Puts the look's texts on its buttons: live(row, words) for a row with words, else pack(row, label). A refused live
+// text stops it (no_live): the caller takes MenuFor's look without them.
+struct RowTexts {
+    int set = 0;
+    bool no_live = false;
+};
+template <class Live, class Pack>
+RowTexts PutRowTexts(const TitleMenuLook& look, Live&& live, Pack&& pack) {
+    RowTexts r;
+    for (std::size_t i = 0; i < look.count; ++i) {
+        const TitleMenuRow& row = look.rows[i];
+        if (row.words == nullptr) {
+            r.set += pack(i, row.label) ? 1 : 0;
+        } else if (live(i, row.words)) {
+            ++r.set;
+        } else {
+            r.no_live = true;
+            break;
+        }
+    }
+    return r;
+}
 // Whether an A on that row is the player's own choice on the title (the game's press, or Options decided in its
 // place): it drops a guest's pending switch to the host's save. The module's rows (Multiplayer, Host, Join, Co-op
 // Settings, Back) and no row are not.
@@ -550,10 +577,6 @@ inline bool PlayersOwn(const TitleMenuRow* row) {
 int RowOf(const TitleMenuLook& look, TitleDo action);
 // The line under Multiplayer's rows for the focused one (the title's hint line, Coop_Live_Hint); nullptr: none.
 const char* MenuHint(TitleDo action);
-// Row 439: the sentence after MenuHint's on Join, Host and Back: where local co-op is (Multiplayer's four rows have no room
-// for it, and Minus does nothing on the pack's title). nullptr: none (Settings, the title's own rows).
-inline constexpr const char* kLocalWayHint = "2-4 players on this PC: in the game, - menu, Local co-op.";
-const char* MenuHintMore(TitleDo action);
 // The pack's labels: 0100 Host, 0101 Join, 0102 Co-op Settings (the older packs' rows too), 0103 Start,
 // 0104 Multiplayer, 0105 Options, 0106 Back. (Continue and New Game rows use the game's own 0001 and 0000.)
 inline constexpr std::array<std::pair<const char*, const char*>, 7> kMenuLabels{{{"0100", "Host"},
