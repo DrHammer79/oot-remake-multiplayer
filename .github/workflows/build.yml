@@ -258,6 +258,8 @@ jobs:
         run: python tools/hookshot/tests/test_gauge_intake.py -v
       - name: Only our Link writes PlayerStatus.CurrentPos (Longshot patch 0078, row 509) tests
         run: python tools/hookshot/tests/test_player_pos.py -v
+      - name: Only our Link writes PlayerStatus.CurrentDir and the saved place (Longshot patch 0080, row 521) tests
+        run: python tools/hookshot/tests/test_player_slot.py -v
       - name: Lift-time hook texts call only what the lifted C has (all Longshot patches; the 0074 link failure)
         run: python tools/hookshot/tests/test_lift_hook_names.py -v
       - name: The kit's size table, actor rows and menu archives merge tests
