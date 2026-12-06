@@ -356,7 +356,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // as the director read them on its frame. The main animation stays 'Wait' while Link lifts (the lift is the
         // sub action slot's: rc17o), so the animation-name gate is only the fallback when the verbs are not read.
         const bool anim_lifts = OurLinkLifts(our_animation);
-        const auto our_lift = CoopPuppet::OurLinkLift();
+        const auto our_read = CoopPuppet::OurLinkLiftRead();  // row 507 B: lift and throw of one read
+        const auto& our_lift = our_read.lift;
         if (our_lift) {
             g.lifter.SetOurLift(our_lift);
         } else {
@@ -364,7 +365,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
         // lift-throw-0131-2 / row 419: a throw is said by one flying place (no velocity: the thrown game's own throw).
-        g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows());
+        // Row 507 B: from the same read as the lift verb (the latch clears on a Put only when both are one read).
+        g.lifter.SetOurThrow(our_read.throws, our_lift.has_value());
         // carry-edge-0121: we went down (any DBNO state but up, or dead) while lifting: the lift ends here, and the
         // director lets the game drop the copy by its own let-go if our Lifter still holds it (no half state: the
         // carried player is never left held by a downed or dead carrier).
