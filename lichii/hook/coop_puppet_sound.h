@@ -24,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <string>
@@ -187,5 +188,42 @@ std::string Playing(CoopPuppet::Guest& guest, std::uint64_t user);
 // when its sound user changed ("P1 sound user 0x... is 'Player_Child'", row 319).
 void LogPlaying(State& state, CoopPuppet::Guest& guest, std::uint64_t actor,
                 std::uint64_t now_ms, const std::string& who, const Say& say);
+
+// Row 510 F3 (design-fix-510 'DESIGN 2026-12-06'): the tell-apart line for another player's footsteps, without the
+// debug switch: once per shown real Player copy (per actor), after it has been in "Move" (walk, run, dash) for
+// kStepsAfterMs, what its sound user plays. An empty list while it moves = that copy's steps are silent on this game
+// (candidate A: the copy keeps the player's footstep param); a FootStep asset = they sound.
+inline constexpr std::uint64_t kStepsAfterMs = 3000;
+struct StepsWatch {
+    std::uint64_t actor = 0;         // the copy watched (a new copy: watched again)
+    std::uint64_t move_since_ms = 0; // 0: not in Move
+    bool said = false;
+    // A frame of the copy: true the one frame its line is due.
+    bool Frame(std::uint64_t copy, bool moving, std::uint64_t now_ms) {
+        if (copy != actor) {
+            actor = copy;
+            move_since_ms = 0;
+            said = false;
+        }
+        if (said || copy == 0) return false;
+        if (!moving) {
+            move_since_ms = 0;
+            return false;
+        }
+        if (move_since_ms == 0) move_since_ms = now_ms == 0 ? 1 : now_ms;
+        if (now_ms >= move_since_ms + kStepsAfterMs) {
+            said = true;
+            return true;
+        }
+        return false;
+    }
+};
+inline std::string StepsLine(std::uint8_t player, std::uint64_t user, const std::string& user_name,
+                             const std::string& playing) {
+    char hex[24];
+    std::snprintf(hex, sizeof hex, "%#llx", static_cast<unsigned long long>(user));
+    return "P" + std::to_string(player) + " native copy steps: user " + hex + " '" + user_name + "' plays '" +
+           playing + "'" + (playing.empty() ? " (nothing while it moves: its steps are silent here)" : "");
+}
 
 } // namespace CoopPuppetSound
