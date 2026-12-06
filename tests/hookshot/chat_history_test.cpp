@@ -50,7 +50,7 @@ TEST_CASE("chat history: design-menu-ux G1: a wrapped text is whole words, full 
     CHECK(Wrap("", 46) == std::vector<std::string>{""});
 }
 
-TEST_CASE("chat history: design-menu-ux G1: a name row, then text rows; one speaker inside 2 minutes shares it") {
+TEST_CASE("chat history: design-menu-ux G1: a name row, then text rows, one speaker inside 2 minutes shares it") {
     const std::uint64_t t = 1000000;
     const std::vector<Msg> msgs = {Said("Saria", "hi", t), Said("Saria", "where are you", t + 60000),
                                    Said("Saria", "hello?", t + 60000 + kGroupMs + 1), Said("Malon", "here", t + 300000, 3),
@@ -157,7 +157,7 @@ TEST_CASE("chat history: design-menu-ux G1: bottom-anchored, the newest view ful
     CHECK(Window({}, Place{}, 7).size() == 7);
 }
 
-TEST_CASE("chat history: design-menu-ux G1: while scrolled back new lines do not move the rows read; at the newest it follows") {
+TEST_CASE("chat history: design-menu-ux G1: while scrolled back new lines do not move the rows read, at the newest it follows") {
     const int view = 7;
     Place p = Scroll(Place{}, 20, view, 5);   // (5 rows back, kept at 20 rows)
     CHECK(Window(Numbered(20), p, view).back().text == "r14");

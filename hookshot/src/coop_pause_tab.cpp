@@ -2289,22 +2289,22 @@ std::vector<ListLine> ChatHistoryLines(const SessionView& v) {
         MarkShown(&lines);
         return lines;
     }
-    using namespace CoopChatHistory;
-    const std::vector<Row> rows = Build(v.chat, kListLineChars, FirstNew(v.chat, v.s.chat_seen_ms), CoopI18n::Tr("New"));
+    namespace CH = CoopChatHistory;
+    const std::vector<CH::Row> rows = CH::Build(v.chat, kListLineChars, CH::FirstNew(v.chat, v.s.chat_seen_ms), CoopI18n::Tr("New"));
     const int total = static_cast<int>(rows.size());
-    const std::vector<Row> shown = Window(rows, v.s.chat_place, view);
+    const std::vector<CH::Row> shown = CH::Window(rows, v.s.chat_place, view);
     for (std::size_t i = 0; i < shown.size() && i + 1 < lines.size(); ++i) {
-        const Row& r = shown[i];
+        const CH::Row& r = shown[i];
         ListLine& l = lines[i + 1];
-        if (r.kind == RowKind::kName) {   // (the speaker, the time at the right, dim)
+        if (r.kind == CH::RowKind::kName) {   // (the speaker, the time at the right, dim)
             l.name = FitTo(r.text, kListNameChars), l.value = r.value;
             l.tint = r.tint, l.value_tint = CoopMenuTint::kDim;
         } else {
             l.name = r.text, l.tint = r.tint;
         }
     }
-    const std::uint8_t keys = static_cast<std::uint8_t>((MoreOlder(v.s.chat_place, total, view) ? 1 : 0) |
-                                                        (MoreNewer(v.s.chat_place, total, view) ? 2 : 0));
+    const std::uint8_t keys = static_cast<std::uint8_t>((CH::MoreOlder(v.s.chat_place, total, view) ? 1 : 0) |
+                                                        (CH::MoreNewer(v.s.chat_place, total, view) ? 2 : 0));
     lines[0].paged = keys != 0, lines[0].keys = keys;   // (no words: the ZL / ZR keys only, each while there is more)
     MarkShown(&lines);   // (said as typed, notices already in the player's language: never looked up again)
     return lines;
