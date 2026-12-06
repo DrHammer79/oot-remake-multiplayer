@@ -8510,7 +8510,14 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
     // 0.13.4 log.2: 6 of 6 carries never taken, 0 Liftable lines in all 5 logs; a seed's Player_Child pack served).
     g_our_liftable.store(liftable != 0 ? 1 : 0, std::memory_order_relaxed);
     if (liftable == 0) {
-        if (none_said_link != *link) {
+        // review-fix-511 CHANGES 2: only a young Link is ever lifted (Victim: not_young first), and Player_Adult has
+        // no Liftable by design: said for Player_Child only (actor +0x260 -> its name, as the puppet's NameFits).
+        constexpr u64 kActorName = 0x260;
+        u64 text = 0;
+        char name[13] = {};
+        const bool child = guest.Read(*link + kActorName, &text, sizeof text) && text != 0 &&
+                           guest.Read(text, name, sizeof name) && std::memcmp(name, "Player_Child", 13) == 0;
+        if (child && none_said_link != *link) {
             none_said_link = *link;
             LOG_INFO(Core, "coop: lift: our Link (at {:#x}) has no Liftable (its Player pack has no LiftableRef: a "
                            "mod's Player_Child pack): other players cannot carry it, every lift is refused",
