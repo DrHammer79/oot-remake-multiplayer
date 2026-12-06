@@ -255,6 +255,42 @@ TEST_CASE("lift player: a game that cannot hold our Link refuses at once (row 43
     }
 }
 
+TEST_CASE("lift player: the yes is per carrier: no real Player of it, its Lifter, or our Liftable refuse (row 511)") {
+    // Row 511 (design-fix-511 E2): the yes was global; velvet 0.13.2 had no real Player of the carrier (bodies held,
+    // log.1 3802) and husky 0.13.4's Link had no Liftable (a seed's Player_Child pack): both said yes, never held,
+    // freed 2 s later, the carrier's copy snapped back to the pick-up spot.
+    using CoopLiftPlayer::CanHold;
+    using CoopLiftPlayer::CarrierHere;
+    using CoopLiftPlayer::HoldBlock;
+    CHECK(CanHold(true, CarrierHere::ready, false, true, false) == HoldBlock::none);
+    CHECK(CanHold(true, CarrierHere::ready, false, std::nullopt, false) == HoldBlock::none);  // not read: no check
+    CHECK(CanHold(false, CarrierHere::ready, false, true, false) == HoldBlock::native_off);   // row 438
+    CHECK(CanHold(true, CarrierHere::none, false, true, false) == HoldBlock::no_carrier);
+    CHECK(CanHold(true, CarrierHere::none, true, true, false) == HoldBlock::bodies_held);    // velvet
+    CHECK(CanHold(true, CarrierHere::no_lifter, false, true, false) == HoldBlock::carrier_no_lifter);
+    CHECK(CanHold(true, CarrierHere::ready, false, false, false) == HoldBlock::no_liftable);  // husky
+    // The seat ride needs neither the carrier's Lifter nor our Liftable.
+    CHECK(CanHold(false, CarrierHere::none, true, false, true) == HoldBlock::none);
+    // Each block has its own text (the refusal line names the cause).
+    CHECK(std::string(CoopLiftPlayer::HoldBlockText(HoldBlock::bodies_held)).find("restart") != std::string::npos);
+    CHECK(std::string(CoopLiftPlayer::HoldBlockText(HoldBlock::no_liftable)).find("Liftable") != std::string::npos);
+
+    // A carrier with no real Player here gets not_sharing at once: no carry, input never off, nothing to free.
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    for (const auto block : {CanHold(true, CarrierHere::none, true, true, false),
+                             CanHold(true, CarrierHere::ready, false, false, false)}) {
+        Victim v;
+        Local l = Here();
+        l.can_hold = block == HoldBlock::none;
+        CHECK(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::not_sharing);
+        CHECK(v.By() == 0);
+        const auto s = v.Frame(l, kFrame);
+        CHECK_FALSE(s.input_off);
+        CHECK_FALSE(s.freed);
+    }
+}
+
 TEST_CASE("lift player: carry-form: a player in an enemy form is not lifted (busy)") {
     // owner 12-04: "the carry prompt should go away when you're a form"; a formed player is neither carried nor carries.
     const proto::LiftAsk ask{1, 2};
