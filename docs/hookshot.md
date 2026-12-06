@@ -38,7 +38,11 @@ game function runs inside `hos_coop_wrap_<id>`, which asks the module before it 
 (phase 1), as v3's lift did), `0015` world hooks (v3 0003 0007 0029 0074 0060 0062 0063 0079, the lift's C hooks:
 16 sites `coop.world/actor/node/gauge/prompt/guide/screens.*`; a v3 `Lifter.after` is an `after` site, a goto out of
 one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_bridge.c`). v3 0077 (draw slot guard,
-row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. Measured on the test PC
+row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. `0018` (P3 group G2,
+v3 0019 + 0072's host parts): `camera.view` (`game-core` `debug::free_view`) asks the module's `hos_coop_view` first
+for camera zero's gameplay view (the Customize page's camera around your own Link, spectating while down, a form's
+body), before a mod's camera and the free camera, and the bridge hands the module v4's clean close with an exit code
+(`hos_quit`) through the optional export `hos_coop_set_quit`; logs `coop: module exports view=1 set_quit=1`. Measured on the test PC
 (Windows, 2026-12-06): fork builder from source 661 s the first time (about 230 s of it downloads); a game build
 with it 664 s cold, 7 s again on a warm cache, 147 s on a cache a stock v4 build warmed (4 of 890 units compiled,
 the rest shader preparation); stock v4 cold 471 s.
@@ -56,7 +60,15 @@ that name in `$XDG_RUNTIME_DIR`, `$TMPDIR` or `/tmp`, from its own thread (`coop
 and joined at `hos_coop_stop`), which calls the `hos_coop_menu_*` exports as Hookshot's menu tick did on v3 and never
 waits on the game's thread. Messages: `hello`/`hello_r` (tabs), `show`/`hide`, `input`/`input_r` (the menu events),
 `page` (sent only when it changed), `text` (the window's text field sets the typed row whole: `CoopPause::SetText`),
-`want` (open, close; Longshot's menu and restart are G2), `ping`/`pong`. The window docks at the screen's start, opens
+`want` (open, close, `longshot`, `restart`), `picture`/`rect`, `restart`, `ping`/`pong`. G2: a tab's flat picture
+(`hos_coop_menu_picture`, sent when it changed, at most 10 a second, asked every tick while the tab shows) is a Canvas
+square over the help card; a live one draws nothing there: the window sends `rect`, the game's picture right of it
+(fractions, and the picture's aspect), and the module frames the camera around Link in that part of the screen.
+`want longshot` (the pause tab's Longshot Settings) opens v4's Insert menu (`settingsHost.open`). `want restart` (the
+Mods tab's Reset game) carries `how` and the question; the window asks it once more, and on Restart now the module
+restarts a kit game itself (`coop_ui_restart_os.cpp`: Windows starts the kit's `Start Squadala.bat` as v3's patch 0072
+did, then v4's close with exit code 0; Linux closes with 75 for `start.sh`), and any other game restarts through
+Longshot Builder (`modsHost.restartToApply`). Logs: `restart: through the kit's start file (...)`. The window docks at the screen's start, opens
 when the module wants it (title Host, Join, Co-op Settings) or on its key (**Open Squadala**, F2 by default), and B or
 Esc is the module's Back (the window stays when Back went somewhere, closes when not). Logs: `coop: Squadala window:
 listening at ...`, `connected`, `disconnected`. Tests: `tests/hookshot/ui_ipc_test.cpp`, the mod's
