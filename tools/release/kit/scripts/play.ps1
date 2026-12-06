@@ -687,6 +687,11 @@ if ($Hookshot) {
         } else {
             Write-Host "Games started. Each one's log: longshot_log.txt in its logs folder (game 2 to $localPlayers`: $(Join-Path (Split-Path -Parent $exe) 'local-players')); collect-logs.cmd takes them all."
         }
+        # (row 508: a game closed right after its start: the red lines above stay on the screen; a good start closes at once)
+        if (@($script:KitLocalClosed).Count) {
+            Write-Host "Local co-op: $(@($script:KitLocalClosed).Count) game(s) closed. Read the red lines above; collect-logs.cmd makes the zip to send." -ForegroundColor Red
+            Wait-AnyKey 60
+        }
         exit 0
     }
     $game = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
