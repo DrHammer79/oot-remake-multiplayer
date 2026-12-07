@@ -27,7 +27,7 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 Longshot v4.0.0 (`b518d140c`, `hookshot/PIN-v4`) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
 v4 is a fork builder made that way from v4.0.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
-`hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0015: `0001` the bridge (`host/coop_bridge.c`
+`hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0016: `0001` the bridge (`host/coop_bridge.c`
 loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
 from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
 guards, `0006` player slot (v3 0078+0080), `0007` clean stop on v4's close path, `0008` player input (v3 0017),
@@ -37,7 +37,7 @@ guards, `0006` player slot (v3 0078+0080), `0007` clean stop on v4's close path,
 game function runs inside `hos_coop_wrap_<id>`, which asks the module before it (phase 0, may skip it) and after it
 (phase 1), as v3's lift did), `0015` world hooks (v3 0003 0007 0029 0074 0060 0062 0063 0079, the lift's C hooks:
 16 sites `coop.world/actor/node/gauge/prompt/guide/screens.*`; a v3 `Lifter.after` is an `after` site, a goto out of
-one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_bridge.c`). v3 0077 (draw slot guard,
+one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_bridge.c`). `0016` player setup slots (rows 522 + 527: `coop.playerLifeSlot`/`coop.playerIdSlot`, two `replace` sites in the Player's setup `f_82e8e640` = main+`0x2e6e860`/`0x2e6e868`; another player's Player, by 0006's test, loads the slot's own value, so only our Link's setup writes the life receiver M+`0x468` and the player id M+`0x480`). v3 0077 (draw slot guard,
 row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. Measured on the test PC
 (Windows, 2026-12-06): fork builder from source 661 s the first time (about 230 s of it downloads); a game build
 with it 664 s cold, 7 s again on a warm cache, 147 s on a cache a stock v4 build warmed (4 of 890 units compiled,
