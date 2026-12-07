@@ -46,6 +46,13 @@ check 'versions: v0.12.0 > v0.11.12 > v0.11.9; v0.13.0 > v0.12.0 (the release af
     [ "$(kit_version_compare v0.12.0-test-1234abcd v0.11.12)" = 1 ]' _ "$lib"
 printf '# a comment\ntag=v3.0.0-rc.3\nurl=https://x/y=z\n' >"$tmp/pin"
 check 'pin_get reads key=value lines (a value may hold =)' bash -c '. "$1"; [ "$(pin_get "$2" tag)" = v3.0.0-rc.3 ] && [ "$(pin_get "$2" url)" = https://x/y=z ] && ! pin_get "$2" nope' _ "$lib" "$tmp/pin"
+mkdir -p "$tmp/sq/longshot-4.0.0/squadala" "$tmp/sq/longshot-3.2.0" "$tmp/kitA" "$tmp/kitB"
+check 'fix-519 coop-kit.txt: written in each v4 squadala home, a moved kit rewrites it, the same kit writes nothing' bash -c '. "$1"
+    [ "$(kit_v4_squadala_homes "$2/sq" | kit_write_coop_kit_file "$2/kitA")" = "$2/sq/longshot-4.0.0/squadala/coop-kit.txt" ] &&
+    [ "$(cat "$2/sq/longshot-4.0.0/squadala/coop-kit.txt")" = "$2/kitA" ] &&
+    [ -z "$(kit_v4_squadala_homes "$2/sq" | kit_write_coop_kit_file "$2/kitA")" ] &&
+    [ -n "$(kit_v4_squadala_homes "$2/sq" | kit_write_coop_kit_file "$2/kitB")" ] &&
+    [ "$(cat "$2/sq/longshot-4.0.0/squadala/coop-kit.txt")" = "$2/kitB" ] && [ -z "$(kit_v4_squadala_homes "$2/none")" ]' _ "$lib" "$tmp"
 check 'kit_offline: 1 offline, 0 online; behind a proxy (https_proxy, ALL_PROXY) online with no probe' bash -c '. "$1"
     kit_offline 1 && ! kit_offline 0 && ! https_proxy=http://127.0.0.1:9 kit_offline "" && ! ALL_PROXY=socks5://127.0.0.1:9 kit_offline ""' _ "$lib"
 

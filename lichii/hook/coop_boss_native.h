@@ -525,6 +525,12 @@ struct Counts {
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
     std::uint64_t owner_state_now = 0;
     std::uint64_t held_first = 0;
+    // Rows 523/524 (design-fix-523): a held copy's own brain start run (its BSA in verb 0: the root's Enter set);
+    // a copy left in verb 0 put to the owner's verb after kZeroSteps; an owner's seq that went back, taken as a
+    // first state after kSeqBackStates lower states in a row.
+    std::uint64_t copy_own_start = 0;
+    std::uint64_t zero_fixes = 0;
+    std::uint64_t seq_restarts = 0;
 };
 
 class Table {
@@ -588,7 +594,11 @@ public:
     // put-in started 121 over from PreAttack, again and again: no shot), and an owner's change went unsent. No
     // holder calls the game (Step only returns its call, made after the lock is let go; the others read and
     // write memory), so the wait is short and never on ourselves.
-    bool OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool own);
+    // Row 523 (design-fix-523 3.1, 3.4): `now`, the brain verb the BSA is in before this set (empty: not read). A held
+    // copy in verb 0 is starting its brain (the root's Enter set, e.g. OneShotBSABrainVerbSetter main+0x673320, which
+    // calls main+0x6733b0): that set runs, then the owner's state is taken again. Empty keeps the rule as before.
+    bool OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool own,
+                     std::optional<std::int32_t> now = std::nullopt);
     // Row 222 part 2: `plug_name`, the request's plug read as a name (VariantName; the wrap reads it for every
     // request with a plug): an owner's action keeps it as its variation (component 24), "" for a plain ask.
     // Row 222 (tw-222): a copy's own repeat (changed 0) of the move the owner's last put-in named (same slot and verb;
@@ -793,6 +803,15 @@ public:
     // before it is put back (about a second at the game's 60 frames).
     static constexpr int kDriftSteps = 60;
     static constexpr int kMaxDriftFixes = 5;  // put-backs per owner state the game refuses, then left alone
+    // Row 523 (3.2): steps in a row a copy's brain verb may be read as 0 (None: no verb, its root would take a node
+    // the game never built) with the owner's not 0 and nothing queued, before the owner's is put (counts in
+    // kMaxDriftFixes). 2, not 1: a put the same step could come between the game's brain reset and the root's Enter set.
+    static constexpr int kZeroSteps = 2;
+    // Row 524 (3.3): an owner's states with a seq lower than the one a copy holds, in a row, before the copy takes the
+    // state as a first one (the owner's game started again). A late packet is one, never 30 with no newer between.
+    static constexpr int kSeqBackStates = 30;
+    // (the discriminator line's verbs noted per entry, at most)
+    static constexpr std::size_t kMaxVerbNotes = 8;
     // A copy's own changes skipped up to this many steps before an event or
     // its own hit was seen are made then (about 0.2 s).
     static constexpr std::uint64_t kLookBackSteps = 12;
@@ -881,6 +900,16 @@ private:
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
         int drift = 0;                 // steps the brain verb has differed with nothing queued
         int drift_fixes = 0;           // put-backs since the owner's last new state
+        // Row 523 (3.2): steps in a row its brain verb was read as 0 (owner's not 0, nothing queued); its own brain
+        // sets skipped and its own starts run (3.1, for the discriminator line); the verbs that line named.
+        int zero_steps = 0;
+        std::uint64_t zero_step = 0;  // (the frame, steps_, last counted: StepOne runs more than once a frame)
+        std::uint64_t own_skipped = 0;
+        std::uint64_t own_starts = 0;
+        bool start_noted = false;  // (3.1's line, once per entry)
+        std::vector<std::int32_t> verbs_noted;
+        // Row 524 (3.3): owner's states in a row with a seq lower than wanted's (its game started again?)
+        int seq_back = 0;
         std::uint64_t own_node = 0;    // the copy's own AI node that last asked for an action
         // Row 177: the copy's own asks by move (slot, verb) and by slot (AskFor), at most kMaxOwnAsks moves.
         std::map<std::pair<std::int32_t, std::int32_t>, OwnAsk> own_asks;
@@ -1076,6 +1105,10 @@ private:
     bool actions_on_ = false;
     bool turns_ = false;
     bool held_from_first_ = true;  // (enemy-sync phase 2: SetHeldFromFirst)
+    // Row 524 (design-fix-523 3.3): the highest seq any entry of ours has held. A re-made entry of ours goes on above
+    // it, so a copy that lived through our entry's absence never holds a higher seq of us. Never cleared (not by
+    // EndSession, a new game or Reset): a seq that only rises is harmless.
+    std::uint32_t seq_high_ = 0;
     bool event_ = false;           // our game runs an event (SetEvent)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;
