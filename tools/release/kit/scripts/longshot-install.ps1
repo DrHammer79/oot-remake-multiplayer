@@ -1,5 +1,5 @@
 # Squadala on the player's Longshot 4 (design-longshot4-install, phase I1, Windows; reports/design-longshot4-install.md).
-# Dot-source it (with longshot-find.ps1, coop-ini.ps1) and call Invoke-SquadalaV4Start, or the steps one by one (tests).
+# Dot-source it (with longshot-find.ps1, coop-ini.ps1, kit-paths.ps1) and call Invoke-SquadalaV4Start, or the steps one by one (tests).
 #
 # The ONE mechanism (design section 2): Squadala is a version folder of its own, <Squadala home>\longshot-<tag>\ with
 # OUR Longshot.exe (v4.0.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
@@ -119,8 +119,9 @@ function Join-SquadalaArgs([string[]]$Arguments) {
 # How long the build will take, in honest words (OWNER LOOK 4/6): a game folder built before -> seconds (the
 # builder's fast check); a builder cache with files -> about 3 minutes (p0: 147 s on a stock-warmed cache); none ->
 # about 10 minutes (a first build, 8-11 min).
-function Get-SquadalaBuildWords([string]$VersionDir, [string]$Cache) {
-    if (Test-Path -LiteralPath (Join-Path $VersionDir 'builds\default\longshot_build.json')) { return 'Checking the game (seconds; longer if something changed).' }
+# $Built: the builder's info says this profile's game folder is there (kit-paths.ps1 Get-KitV4Layout .Present).
+function Get-SquadalaBuildWords([string]$VersionDir, [string]$Cache, [bool]$Built = $false) {
+    if ($Built) { return 'Checking the game (seconds; longer if something changed).' }
     if ($Cache -and (Test-Path -LiteralPath (Join-Path $Cache 'work')) -and @(Get-ChildItem -LiteralPath (Join-Path $Cache 'work') -Force -ErrorAction SilentlyContinue).Count) {
         return 'Building the game from the files your PC already built: about 3 minutes. Longshot''s own window shows the progress.'
     }
@@ -258,17 +259,26 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
     Set-SquadalaShortcut $Kit
 
     $exe = Join-Path $versionDir 'Longshot.exe'
-    Write-Host (Get-SquadalaBuildWords $versionDir $cache)
+    $v4 = Get-KitV4Install $sq
+    $built = $false
+    if ($v4) { $l = Get-KitV4Layout $v4 $profileDir -Fresh; $built = [bool]($l -and $l.Present) }
+    Write-Host (Get-SquadalaBuildWords $versionDir $cache $built)
     $env:OOT_COOP_KIT = $Kit
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building'
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }
     if ($code -ne 0) { Write-Host "The game build did not finish (code $code). Longshot's window said why; its log is build.log in $cache\work." -ForegroundColor Yellow; return 1 }
+    # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
+    $v4 = Get-KitV4Install $sq
+    $players = 0
+    if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { $players = [int]$env:OOT_COOP_LOCAL_PLAYERS }
+    if ($players -ge 2) {
+        . (Join-Path $PSScriptRoot 'local-coop.ps1')
+        $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
+        return $(if ($games.Count) { 0 } else { 1 })
+    }
     Write-Host 'Starting Squadala. Host and Join are in the game''s menu.'
-    $had = $env:LONGSHOT_CACHE
-    $env:LONGSHOT_CACHE = $cache
-    try { Start-Process -FilePath $exe -ArgumentList (Join-SquadalaArgs @('play', '--profile', $profileDir, '--output', 'user')) -WorkingDirectory $versionDir | Out-Null }
-    finally { $env:LONGSHOT_CACHE = $had }
+    [void](Start-KitV4Play (Get-KitV4Layout $v4 $profileDir -Fresh))
     return 0
 }
