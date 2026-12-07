@@ -28,14 +28,14 @@ Linux link exports only hos_posix_*).
  game/crates/host-sys/src/ffi.rs                 |   4 +
  game/crates/host-sys/src/mouse.rs               |  25 +++
  gpu/vk/vk_texture.cpp                           |  71 ++++++++-
- host/coop_bridge.c                              | 103 +++++++++++++
+ host/coop_bridge.c                              | 106 +++++++++++++
  host/coop_texture.c                             | 196 ++++++++++++++++++++++++
  host/game_host.h                                |   4 +
  host/hos_coop_texture.h                         |  43 ++++++
  host/hos_coop_turn.h                            |  23 +++
  host/hos_coop_turn_rules.h                      |  41 +++++
  host/nvn_native.c                               |  17 ++
- 13 files changed, 583 insertions(+), 7 deletions(-)
+ 13 files changed, 586 insertions(+), 7 deletions(-)
 
 diff --git a/game/crates/game-core/src/camera/mouse.rs b/game/crates/game-core/src/camera/mouse.rs
 index cb3d09ac9..f1a6bc9b1 100644
@@ -358,7 +358,7 @@ index 4c7c78001..48a956c9d 100644
                      }
                      const auto u0 = std::chrono::steady_clock::now();
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 4ab7b8e72..8cd86e01e 100644
+index 4ab7b8e72..e64d6f674 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -10,6 +10,9 @@
@@ -379,7 +379,14 @@ index 4ab7b8e72..8cd86e01e 100644
  static char game_dir[COOP_PATH_MAX];      /* (UTF-8) */
  static char module_path[COOP_PATH_MAX];   /* (UTF-8, for the log) */
  
-@@ -124,7 +128,23 @@ static const struct { const char *name; void *fn; } host_syms[] = {
+@@ -120,11 +124,30 @@ static int bridge_frame_cap(int fps) {
+    (hos_coop_fs_save_root, ...), which v4's Linux link does not export, are rows here instead, the same on Windows and
+    Linux. HosCoopApi.host_sym answers from this table; NULL for a name it does not have (the module then goes without, as
+    with an older game). Each P4 group adds its rows at the end. A lookup only: no call into the module, so no enter(). */
++/* (patch-v4 0024) host/coop_texture.c's two module functions (hos_coop_texture.h has their types only) */
++int hos_coop_textures(uint64_t size_min, uint64_t size_max, HosCoopTexture *out, int max, uint64_t *generation);
++int hos_coop_texture_override(uint64_t address, uint64_t serial, const void *bytes, uint64_t n);
+ static const struct { const char *name; void *fn; } host_syms[] = {
      {"hos_coop_fs_save_root", (void *)hos_coop_fs_save_root},
      {"hos_coop_fs_save_remount", (void *)hos_coop_fs_save_remount},
      {"hos_coop_fs_save_slot_opened", (void *)hos_coop_fs_save_slot_opened},
@@ -403,7 +410,7 @@ index 4ab7b8e72..8cd86e01e 100644
  static void *bridge_host_sym(const char *name) {
      if (!name) return NULL;
      for (size_t i = 0; i < sizeof host_syms / sizeof host_syms[0]; i++)
-@@ -218,6 +238,7 @@ void hos_coop_boot(void) {
+@@ -218,6 +241,7 @@ void hos_coop_boot(void) {
          hos_log("coop: %s lacks an export: co-op off", path);
          goto off;
      }
@@ -411,7 +418,7 @@ index 4ab7b8e72..8cd86e01e 100644
      hos_log("coop: module found (%s): it starts at the first frame hook", path);
      return;
  off:
-@@ -278,6 +299,88 @@ int hos_coop_site_frame(Ctx *c) {
+@@ -278,6 +302,88 @@ int hos_coop_site_frame(Ctx *c) {
      frame(c, HOS_COOP_SITE_FRAME);
      return 0;
  }
