@@ -466,7 +466,7 @@ TEST_CASE("pause tab: Join a game pages its games by kFindPerPage under a Page r
     CHECK(m.join_text() == nm(2 * kFindPerPage + 2) + "@relay.example.net:27530");
 }
 
-TEST_CASE("pause tab: List options: which list, a search, what to show and the order; the Join page shows the games") {
+TEST_CASE("pause tab: List options: which list, a search, what to show and the order, the Join page shows the games") {
     Menu m;
     CoopTitleMenu::Options o;
     o.relay = "relay.example.net:27530";
