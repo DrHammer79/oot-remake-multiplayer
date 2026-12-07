@@ -50,9 +50,13 @@ std::vector<std::string> PackManifestTexts();
 // LICHII_COOP_LOOK_ITEMS=0 or off), for the fairies' Dm_Npc_Navi copies (coop_fairy.cpp).
 CoopPuppet::LookItems LookItems();
 std::map<std::uint16_t, std::uint16_t> CharacterFiles();
-// Rows 239/240/241: CharacterFiles() with a pack; without one, an empty map when Character Select has no NPC model
-// file at all (its UI-only part), nothing when it has some (unknown: picks are kept). coop_puppet_config.cpp.
-std::optional<std::map<std::uint16_t, std::uint16_t>> KnownCharacterFiles();
+// Our own pick's map (rows 239/240/241, row 519 3.2): the Character Select mod's own romfs/Model files by stored number
+// (coop_char_ages.h OwnFiles), whatever the pack has; no such mod: empty (Link); its list unreadable: nothing (unknown:
+// picks are kept). CharacterFiles() (the pack's) is only for other players' puppets. coop_puppet_config.cpp.
+std::optional<std::map<std::uint16_t, std::uint16_t>> OwnCharacterFiles();
+// Row 519 (3.5): coop-charsel-values.txt's text (tools/puppet_pack/merge_tables.py write_charsel_values, beside the mods
+// where ModRoots look; the first found), or nothing.
+std::optional<std::string> CharselValuesText();
 // The Character Select mod's characters.json text, or empty (coop_char_ages.h ParseCharacters reads it).
 std::string CharacterListText();
 #endif
