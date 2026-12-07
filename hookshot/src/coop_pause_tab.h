@@ -338,6 +338,15 @@ public:
     // Up or Down repeats only while it can (coop_menu_nav.h: a list goes round on a fresh press only); unknown (the
     // Mods tab's page): false, no repeat.
     void SetMinusRawEnds(bool can_up, bool can_down) { minus_raw_up_ = can_up, minus_raw_down_ = can_down; }
+    // design-menu-ux G3a (the Multiplayer tab's tree, 3.2): B in co-op's menu's own page keeps the list (the module
+    // sends the menu its Back and gives the pad to the rows only once the menu is on its first page again:
+    // MinusLeaveList), so B goes exactly one page back. Off: B gives the pad to the rows at once, as before.
+    void SetMinusRawBackKeeps(bool keeps) { minus_raw_back_keeps_ = keeps; }
+    // The rows have the pad again (the module: the tree's menu is back on its first page, or Left left the list).
+    void MinusLeaveList() { minus_list_ = false, minus_moves_ = 0; }
+    // Another tab of ours shown as R / L would (the module: Your game's Players row opens the Lobby tab, G3a), with
+    // the tab sound; nothing when no tab of ours shows or it is that one.
+    void MinusShowTab(int tab);
     bool MinusInList() const { return minus_list_; }
     // Another view shows (the module saw it change): the rows' cursor on `row` (a view's own: Co-op settings' page
     // chosen), the list without the pad. MinusEnterList: the list has the pad (A on a Co-op settings row), when it
@@ -436,6 +445,7 @@ private:
     bool minus_raw_ = false;            // SetMinusLines' raw
     bool minus_raw_back_ = false;       // SetMinusRawBack
     bool minus_raw_up_ = false, minus_raw_down_ = false;   // SetMinusRawEnds
+    bool minus_raw_back_keeps_ = false;                    // SetMinusRawBackKeeps
     std::uint64_t minus_repeated_ = 0;   // this read's held Up / Down repeats (not presses): OnPad
     int minus_line_ = -1;               // MinusLine
     std::uint32_t minus_lines_ = 0;     // SetMinusLines' pickable
@@ -1114,6 +1124,28 @@ struct MenuList {
     int picked = -1;
 };
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page = kCells);
+
+// --- design-menu-ux G3a: the Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---
+// The tab's five buttons are the first page's rows (Host a game / Join a game, or Your game / Invite a friend; Local
+// co-op; Customize Link; Settings), the list on the right the page of the button under the cursor (Menu::Child: a
+// preview, nothing asked), A or Right goes into that page (the list has the pad, the menu's own moves), B one page
+// back (from the page a button opened: the buttons), Left on a row that Left does not change: the buttons. No Back
+// row. The menu is co-op's one (CoopPause::OpenNative on its first page): kTabTree is that page's place among
+// Settings and look's (MenuTabPage(kTabTree) is the first page).
+inline constexpr int kTabTree = kMenuTabs;
+// The buttons for the first page's rows: its rows that can be picked, in order, at most kRows (their words in the
+// player's language, a name of a player's as it is, cut to kRowChars); `menu_row` the menu's row of each button (-1
+// none); `note` the page's notes (a failed Host's why, a copy's "Copied"), one line as the menu says them (English;
+// the help line is looked up whole), for the help ("" none).
+struct TreeButtons {
+    std::vector<std::string> rows;
+    std::array<int, kRows> menu_row{};
+    std::string note;
+};
+TreeButtons TreeRows(const CoopPauseMenu::View& first);
+// Left in the tree's list: true when it goes back to the buttons (the selected row takes no Left: an action, a
+// heading, a note, or none selected; nothing typed), false when the menu takes it (a choice, a switch, typing).
+bool TreeLeftLeaves(const CoopPauseMenu::View& page);
 // Row 339b (plan 2e): a choice row's value is shown between the Options row's own arrows (ListLine::arrows) instead of
 // typed "< >" when it can go both ways, is not being typed, and its words (bytes, in the player's language) fit the
 // space between the arrows: kArrowValueChars (PaOptionBtnLevel_00: the arrows at 140 and 860, 102 wide, leave 618 of
@@ -1592,6 +1624,11 @@ bool CharacterCustomizeOpen() noexcept;
 // shown" and co-op's map-page marks drew every player's icon over our tab). Any thread. The Map page's marks wait while
 // it is.
 bool OwnMinusPageShown() noexcept;
+// design-menu-ux G3a: co-op's menu's Your game > Players row (CoopPauseMenu Request kOpenLobby) while the - menu's
+// Multiplayer tab shows its tree: the Lobby tab shown instead, as R would (`let_in`: on its Let in view, the
+// "NAME asks to join" row's). Any thread (done at the pad's next read). False when the tree has not shown just now
+// (the Squadala window, Longshot's menu): the caller says where the Lobby is.
+bool ShowLobby(bool let_in) noexcept;
 // F6 (coop_players_open.h, ui-audit-01112 B5): opens the game's - menu on co-op's Multiplayer tab, Players view, with
 // the game's own Minus and L / R (a run already going: nothing more). Any thread. False when the pack has no - tabs of
 // ours (seen once a - menu opened without them), or when the - menu cannot open now (an event, a load: f1-event-c31):

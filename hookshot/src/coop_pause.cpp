@@ -1448,8 +1448,10 @@ void Act(const Request& r) {
         CoopSave::RequestResync();
         g_menu.SetNote({"Asked the host for their save again."});
         break;
-    case Request::Kind::kOpenLobby:   // (G2b) Players / "NAME asks to join": the Lobby tab. Until G3a moves there
-        // from this window, the page says where: L / R to the Lobby tab (its Let in page for an asker)
+    case Request::Kind::kOpenLobby:   // (G2b) Players / "NAME asks to join": the Lobby tab
+        // (G3a: on the - menu's Multiplayer tab the Lobby tab is shown, its Let in view for an asker; elsewhere (the
+        // Squadala window, Longshot's menu) the page says where it is)
+        if (CoopPauseTab::ShowLobby(r.text == "let-in")) break;
         g_menu.SetNote({r.text == "let-in" ? std::string("Let them in or refuse them: the Lobby tab (L / R), Let in.")
                                            : std::string("Who is in your game: the Lobby tab (L / R).")});
         break;
@@ -2475,6 +2477,28 @@ void NativeGo(CoopPauseMenu::Page page) {
     if (!g_native) return;
     g_menu.Open(page);
     Settle();
+}
+
+namespace {
+CoopPauseMenu::Menu NativeFirstMenu() {   // (MenuLock held: a copy of the menu on its first page)
+    CoopPauseMenu::Menu first = g_menu;
+    if (first.page() != CoopPauseMenu::Page::kMain || first.typing()) first.Open(CoopPauseMenu::Page::kMain);
+    return first;
+}
+}  // namespace
+
+CoopPauseMenu::View NativeFirst(int row) {
+    MenuLock lock(__func__);
+    if (!g_native) return CoopPauseMenu::View{};
+    CoopPauseMenu::Menu first = NativeFirstMenu();
+    if (row >= 0) first.Select(static_cast<std::size_t>(row));
+    return first.view();
+}
+
+CoopPauseMenu::View NativeChild(int row) {
+    MenuLock lock(__func__);
+    if (!g_native || row < 0) return CoopPauseMenu::View{};
+    return NativeFirstMenu().Child(static_cast<std::size_t>(row));
 }
 
 void NativeSelectHostRules() {
