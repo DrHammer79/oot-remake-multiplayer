@@ -4349,6 +4349,55 @@ TEST_CASE("native look G3: another player's real Player wears their gear, with t
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("row 510: a shown real Player plays its player's relayed sounds, as a puppet does, parked none") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kParts = 0x500000000;  // (GiveComponents' table)
+    constexpr std::uint64_t kSound = 0x520000000;
+    constexpr std::uint64_t kXLink = kSound;
+    constexpr std::uint64_t kUser = kSound + 0x400;
+    constexpr std::uint64_t kResource = kSound + 0x800;
+    g.guest.Map(kSound, 0x1000);
+    g.guest.Set(kParts + CoopPuppetSound::addr::kPartsXLink, kXLink);
+    g.guest.Set(kXLink + CoopPuppetSound::addr::kXLinkSoundUser, kUser);
+    g.guest.Set(kUser + CoopLinkSound::addr::kUserResource, kResource);
+    g.guest.Set(kResource + CoopLinkSound::addr::kResourceAccessor, kSound + 0xc00);
+    const auto searches = [](const std::vector<Call>& calls) {  // on the real Player's own sound user
+        return std::count_if(calls.begin(), calls.end(), [](const Call& c) {
+            return c.function == kBase + CoopLinkSound::addr::kSearchAsset && c.x[0] == kSound + 0xc00;
+        });
+    };
+    SUBCASE("shown: their step is looked up on the real Player's own sound user") {
+        t.sounds.push_back({"Pl_FootStep_Soil", 300});
+        d.SetInput(Wants({t}));
+        const auto calls = Frame(d, g, 300);
+        REQUIRE(searches(calls) == 1);
+        CHECK(d.Slots()[0].actor == kActor);
+        CHECK(d.Slots()[0].phase == Phase::live);
+    }
+    SUBCASE("parked (their donor stands in): nothing started on the real Player") {
+        t.donor = "CoopPuppet_Child_Red";
+        t.native_parked = true;
+        d.SetInput(Wants({t}));
+        for (std::uint64_t now = 300; now < 500; now += 33) Frame(d, g, now);
+        REQUIRE(d.Slots()[0].parked);
+        t.sounds.push_back({"Pl_FootStep_Soil", 500});
+        d.SetInput(Wants({t}));
+        std::vector<Call> calls;
+        for (std::uint64_t now = 500; now < 700; now += 33) {
+            for (const Call& c : Frame(d, g, now)) calls.push_back(c);
+        }
+        CHECK(searches(calls) == 0);
+    }
+    CHECK(g_native_fails.empty());
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
