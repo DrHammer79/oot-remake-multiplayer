@@ -10,8 +10,9 @@
 #                           start file from v0.11.4 on: its old name "Start OoT Co-op.bat" (up to v0.11.3) is gone, and
 #                           the kit's updater points the player's shortcuts and Steam entries at this one
 #                           (update.ps1 Update-KitStartLinks)
-#   Start Squadala Local Co-op.bat   local co-op on this PC with no key at the start: asks 2, 3 or 4 once (an argument
-#                           2/3/4 skips it), sets OOT_COOP_LOCAL_PLAYERS, then Start Squadala.bat runs (one line)
+#   Start Squadala Local Co-op.bat   local co-op on this PC with no key at the start: sets OOT_COOP_LOCAL_SETUP=1 (the
+#                           setup window opens before the games; an argument 2/3/4 sets OOT_COOP_LOCAL_PLAYERS
+#                           instead, no window), then Start Squadala.bat runs (one line)
 #   README.txt              ten lines: what to do
 #   Update.bat              the updater in one file (also attached to the release for older kits)
 #   Revert.bat              back to the version before the last update (Update.bat -Revert)

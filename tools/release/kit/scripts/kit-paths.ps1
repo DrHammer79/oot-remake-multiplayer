@@ -1937,12 +1937,13 @@ function Set-KitCharacterSelectChoice([string]$Kit, [string]$Value) {
 
 # Every key the kit reads or throws away while it starts (row 302): a 2, 3 or 4 is kept for local co-op's question in
 # the file Show-KitLocalPlayersHint named ($env:OOT_COOP_LOCAL_PRESSED; local-coop.ps1 Receive-KitLocalDigit takes it).
-# No hint said (a solo-only start, no console, OOT_COOP_LOCAL_PLAYERS set, or past the question): nothing kept. $true
-# when it was such a digit. It never answers a question by itself (C2-2). Never fails.
+# Also L (last setup) and S (the setup window), kept upper case (design-local-coop-layouts phase 2). No hint said (a
+# solo-only start, no console, OOT_COOP_LOCAL_PLAYERS or OOT_COOP_LOCAL_SETUP set, or past the question): nothing kept.
+# $true when it was such a key. It never answers a question by itself (C2-2). Never fails.
 function Save-KitLocalDigit($Key) {
-    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4]$') { return $false }
+    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4LlSs]$') { return $false }
     $file = "$env:OOT_COOP_LOCAL_PRESSED"
-    if ($file) { try { [System.IO.File]::WriteAllText($file, "$($Key.KeyChar)`r`n") } catch { } }
+    if ($file) { try { [System.IO.File]::WriteAllText($file, "$("$($Key.KeyChar)".ToUpperInvariant())`r`n") } catch { } }
     return $true
 }
 
