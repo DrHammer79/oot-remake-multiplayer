@@ -456,7 +456,7 @@ def main(argv=None):
     for scene, name, p, plug, users in switches:
         key = (scene, name, p, plug)
         if key not in asking:
-            print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", ""}},  // {users}')
+            print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "", ""}},  // {users}')
             continue
         guards, events, native = asking_plug(key, wiring, flags or set())
         if guards is None:
