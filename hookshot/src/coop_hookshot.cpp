@@ -151,6 +151,7 @@
 #include "coop_settings.h"
 #include "coop_svc.h"
 #include "coop_time.h"
+#include "coop_mods_edits.h"
 #include "coop_ui_ipc.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
@@ -5402,6 +5403,13 @@ static void StartUiWindow() {
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
+    };
+    // The Mods page's edits through mods-host (design-longshot4-p4 2.9 P-A, coop_mods_edits.h).
+    menu.mods = &CoopModsEdits::Global();
+    menu.now_ms = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count());
     };
     CoopUiIpc::StartServer(std::move(menu));
 }
