@@ -218,6 +218,9 @@ struct Row {
     // the chosen one `cell`, 0 or 1; -1 none): the value's words then are cells[cell].
     std::array<std::string, 2> cells{};
     int cell = -1;
+    // design-menu-ux 3.4.1: the row's colour (coop_menu_tint.h): 0 the game's, 1-16 a player's, 17 dim, 18 gold. The v4
+    // window's `page` row field `tint` (written by G6); the native list and Longshot's v3 menu ignore it until then.
+    std::uint8_t tint = 0;
 };
 struct View {
     std::vector<Row> rows;
