@@ -48,6 +48,9 @@
 #include "coop_mods_runtime.h"
 #include "coop_seed_gate.h"
 #include "coop_original.h"
+#include "coop_mods_edits.h"
+#include "coop_profile_mods.h"
+#include "coop_start_merge.h"
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -982,6 +985,9 @@ void MicRows() {
     VoiceStatusRows();
 }
 
+// Original game as this run had it (v4): off at the module's start (it stays off in Original game), then as saved.
+bool g_original_was_on = false;
+
 void Save() {
     // (the coop-options.ini the game reads at its start: the kit's, or the one beside longshot.exe in a game with no kit
     // of its own, Nucleus Co-op's instances: before, those saved nothing but coop.ini, a tester's "not saving")
@@ -1009,7 +1015,21 @@ void Save() {
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
         std::string why;
-        if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
+        if (const char* profile = std::getenv(CoopProfileMods::kProfileEnv); profile != nullptr && *profile != '\0') {
+            // Longshot v4 (coop_start_merge.h): the list is profile.json, edited through the Squadala window. ON: the
+            // on mods saved, then switched off; OFF: the next start puts the saved ones back (the module is off in
+            // Original game, so its boot call does it before the game reads the list).
+            const bool was = g_original_was_on;
+            if (g_menu.options().original_game && !was) {
+                const std::string p(profile);
+                const std::filesystem::path pp(std::u8string(p.begin(), p.end()));
+                if (!CoopStartMerge::SwitchOn(pp, CoopStartMerge::SavedHome(pp), CoopModsEdits::Global(), &why)) {
+                    LOG_WARNING(Core, "coop: original game: {}", why);
+                    ok = false;
+                }
+            }
+            g_original_was_on = g_menu.options().original_game;
+        } else if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
             LOG_WARNING(Core, "coop: original game: {}", why);
             ok = false;
         }

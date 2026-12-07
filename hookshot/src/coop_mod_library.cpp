@@ -818,6 +818,12 @@ bool Save(const fs::path& mods_root, const State& state, const std::vector<Mod>&
     if (!WriteFileSafely(mods_root / HOS_COOP_MODS_LIST_FILE, ListText(state, mods), problem)) {
         return false;
     }
+    return SaveSettings(mods_root, state, problem);
+}
+
+bool SaveSettings(const fs::path& mods_root, const State& state, std::string* problem) {
+    std::error_code ec;
+    fs::create_directories(mods_root, ec);
     Value all;
     all.kind = Value::Kind::Object;
     for (const auto& [id, values] : state.settings) {
