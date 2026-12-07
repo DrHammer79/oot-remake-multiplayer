@@ -101,6 +101,24 @@ try {
         Check (((@($script:plays[-1])) -join ' ') -eq "play --profile $p1 --output user") 'play: no --set leaves LONGSHOT_SET to the environment'
     } finally { $env:LONGSHOT_SET = $hadSet }
 
+    # --- Original game (design-longshot4-p4 2.9 P-B kit): profile.json in step before the builder (Start-KitV4Play's
+    # play builds first), the switch from the module home's coop-options.ini, the main profile's list saved in the home
+    $mh1 = $l.ModuleHome
+    Write-Text (Join-Path $mh1 'coop-options.ini') "original_game = on`n"
+    Write-Text (Join-Path $p1 'profile.json') '{ "mods": [ { "id": "local/grass", "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }'
+    $script:KitV4PlayRun = { param($prog, $a, $run) $script:seenList = [System.IO.File]::ReadAllText((Join-Path $p1 'profile.json')); Write-Text $run "run`n"; [pscustomobject]@{ Id = 1 } }
+    [void](Start-KitV4Play $l)
+    Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": false, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }') "original game: the builder sees the list switched (system mods kept) [$script:seenList]"
+    Check (([System.IO.File]::ReadAllText((Join-Path $mh1 'coop-original.txt'))).Contains("`nlocal/grass`n")) 'original game: the main profile saves in the module home'
+    Write-Text (Join-Path $mh1 'coop-options.ini') "original_game = off`n"
+    [void](Start-KitV4Play $l)
+    Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": true, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }' -and -not (Test-Path (Join-Path $mh1 'coop-original.txt'))) "original game: off -> back on before the builder [$script:seenList]"
+    $script:KitV4PlayRun = { param($prog, $a, $run) $script:plays += , @($a); Write-Text $run "run $($script:plays.Count)`n"; [pscustomobject]@{ Id = 1 } }
+    # longshot-install's build step: the sync comes before the builder's build call
+    $inst4 = [System.IO.File]::ReadAllText((Join-Path $scripts 'longshot-install.ps1'))
+    $at = $inst4.IndexOf('Sync-KitOriginalProfile $profileDir'); $bt = $inst4.IndexOf("@('build', '--profile'")
+    Check ($at -gt 0 -and $bt -gt $at) "original game: longshot-install syncs before the build [$at < $bt]"
+
     # --- logs of a profile
     Write-Text (Join-Path $gameB 'logs\longshot_log.txt') 'x'
     Write-Text (Join-Path $gameB 'logs\longshot_log.1.txt') 'x'

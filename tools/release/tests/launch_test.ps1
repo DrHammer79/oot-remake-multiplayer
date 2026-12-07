@@ -2824,6 +2824,7 @@ try {
     $opText = "{ ""v"": 1, ""name"": ""Main"",`n  ""mods"": [ { ""id"": ""local/coop-puppet"", ""path"": ""mods/coop-puppet"", ""on"": true },`n" +
         "    { ""id"": ""local/grass"", ""path"": ""mods/grass"" , ""granted"": { ""on"": true } },`n" +
         "    { ""id"": ""owner/code"", ""version"": ""1.0.0"", ""hash"": ""abcd"", ""on"": true },`n" +
+        "    { ""id"": ""system/graphics"", ""on"": true },`n" +
         "    { ""id"": ""local/off"", ""path"": ""mods/off"", ""on"": false } ],`n  ""other"": [1, 2] }`n"
     Write-File $opFile $opText
     Check ((Sync-KitOriginalProfile $opProfile $opHome $false) -eq '') 'original profile: off with nothing saved -> nothing'

@@ -4,7 +4,9 @@
 // profile.json (hos_main.c:581 vs :811), so what it changes counts for this start. In order:
 //   (1) the boot read of the list (CoopProfileMods::SetBoot) and Original game's boot edit (BootOriginal below);
 //   (2) the kit's merge of the mods' shared tables (tools/puppet_pack/merge_tables.py --profile), stamped, at every start
-//       but Original game, a kit start of the same second (OOT_COOP_KIT_START) or OOT_COOP_START_MERGE=0.
+//       but Original game, a confined game (HOS_SANDBOX: it may not start a process; word "confined") or
+//       OOT_COOP_START_MERGE=0. (No v4 kit start runs the merge before the builder, so unlike v3 there is no kit start
+//       of the same second to skip: design 2.9 P-B's OOT_COOP_KIT_START rule has nothing to act on here.)
 //
 // Original game on v4 (coop_original.h is the switch): the list is <profile>/profile.json, not coop-mods.list.
 // - Switched ON while the module runs (the Co-op settings page): the ids that are on are saved to
@@ -58,6 +60,9 @@ std::string SavedText(const std::vector<std::string>& ids);
 // Our packs' ids in the list (hos_coop_mods_own on the entry's name), local/coop-puppet always among them.
 std::vector<std::string> OwnIds(const CoopProfileMods::List& list);
 bool IsOwn(const CoopProfileMods::Entry& e);
+// An entry Original game leaves as it is: ours, or one of Longshot's system mods (v4 loader/mod.rs: an id starting with
+// "system/" is a system mod, required mods among them), as the window's originalOn skips system and required rows.
+bool KeptByOriginal(const CoopProfileMods::Entry& e);
 
 // Whether a mod.toml's text asks a network or IPC permission (`net:*`, `net:<origin>`, `net.lan`, `ipc` in its
 // `permissions` or `optionalPermissions`, docs/modding/permissions.md). A value it cannot make out counts as asking.

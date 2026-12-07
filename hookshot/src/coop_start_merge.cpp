@@ -122,6 +122,10 @@ bool IsOwn(const CoopProfileMods::Entry& e) {
     return e.id == "local/coop-puppet" || hos_coop_mods_own(CoopProfileMods::NameOf(e).c_str()) != 0;
 }
 
+bool KeptByOriginal(const CoopProfileMods::Entry& e) {
+    return IsOwn(e) || e.id.rfind("system/", 0) == 0;
+}
+
 std::vector<std::string> OwnIds(const CoopProfileMods::List& list) {
     std::vector<std::string> own{"local/coop-puppet"};
     for (const auto& e : list.entries) {
@@ -208,7 +212,7 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
     const auto confined_way = [&](const CoopProfileMods::List& list) {
         if (original_on) {
             for (const auto& e : list.entries) {
-                if (e.on && !IsOwn(e)) out.log.push_back(LeftOnLine(e.id));
+                if (e.on && !KeptByOriginal(e)) out.log.push_back(LeftOnLine(e.id));
             }
             return;
         }
@@ -249,7 +253,7 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
             }
             if (original_on) {
                 for (const auto& e : list.entries) {
-                    if (!e.on || IsOwn(e)) continue;
+                    if (!e.on || KeptByOriginal(e)) continue;
                     if (BootMay(FolderOf(profile, e), false)) {
                         if (auto t = CoopProfileMods::SetOnText(next, e.id, false)) next = std::move(*t);
                     } else {
@@ -331,7 +335,7 @@ bool SwitchOn(const fs::path& profile, const fs::path& home, CoopModsEdits::Edit
     if (!fs::exists(saved_file, ec)) {   // (a first time only: a second ON keeps the player's own list)
         std::vector<std::string> on;
         for (const auto& e : list.entries) {
-            if (e.on && !IsOwn(e)) on.push_back(e.id);
+            if (e.on && !KeptByOriginal(e)) on.push_back(e.id);
         }
         fs::create_directories(home, ec);
         std::ofstream f(saved_file, std::ios::binary | std::ios::trunc);

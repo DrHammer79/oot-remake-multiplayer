@@ -2673,6 +2673,30 @@ function Get-KitProfileEntryName($E) {
     return $E.Id
 }
 
+# The entries Original game leaves as they are: ours, and Longshot's system mods (v4 loader/mod.rs: an id starting with
+# "system/" is a system mod; required mods are system mods), as the window's originalOn skips system and required rows.
+function Test-KitOriginalKeeps($E) {
+    return ($E.Id -eq 'local/coop-puppet' -or $E.Id.StartsWith('system/') -or (Test-KitOwnModName (Get-KitProfileEntryName $E)))
+}
+
+# coop-options.ini's Original game switch (play.ps1's rule, the module's CoopOriginal::OnIn).
+function Get-KitOriginalGameOn([string]$OptionsFile) {
+    if (-not $OptionsFile) { return $false }
+    return @(Get-Content -LiteralPath $OptionsFile -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '^\s*original_game\s*=\s*(on|1|yes|true)\s*$' }).Count -gt 0
+}
+
+# A v4 layout's profile.json in step with Original game before its builder reads it (Start-KitV4Play; longshot-install's
+# build step calls Sync-KitOriginalProfile itself). The switch: the module home's coop-options.ini. The saved list: the
+# module home's coop-original.txt for the main profile (the module's own file, hookshot/src/coop_start_merge.h), the
+# profile's own squadala folder for a local co-op player's profileB-D. The line said, or ''.
+function Sync-KitV4OriginalGame($Layout) {
+    if (-not $Layout -or -not $Layout.Profile -or -not $Layout.ModuleHome) { return '' }
+    $on = Get-KitOriginalGameOn (Join-Path $Layout.ModuleHome 'coop-options.ini')
+    $saved = if ((Split-Path -Leaf $Layout.Profile) -ieq 'profile') { $Layout.ModuleHome } else { $Layout.ProfileCoopDir }
+    return (Sync-KitOriginalProfile $Layout.Profile $saved $on)
+}
+
 # $script:KitProfileLockWaitMs (tests): how long the edit lock is waited for.
 $script:KitProfileLockWaitMs = 2000
 function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$On) {
@@ -2707,14 +2731,14 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
         $todo = New-Object System.Collections.Generic.List[object]
         if ($On) {
             if (-not (Test-Path -LiteralPath $saved -PathType Leaf)) {
-                $ids = @($entries | Where-Object { $_.On -and -not (Test-KitOwnModName (Get-KitProfileEntryName $_)) -and $_.Id -ne 'local/coop-puppet' } | ForEach-Object { $_.Id })
+                $ids = @($entries | Where-Object { $_.On -and -not (Test-KitOriginalKeeps $_) } | ForEach-Object { $_.Id })
                 [void](New-Item -ItemType Directory -Force -Path $HomeDir)
                 $body = "# Original game: the mods that were on when it was switched on (Squadala puts them back)`n"
                 foreach ($id in $ids) { $body += "$id`n" }
                 [System.IO.File]::WriteAllText($saved, $body, $enc)
             }
             foreach ($e in $entries) {
-                if ($e.On -and $e.Id -ne 'local/coop-puppet' -and -not (Test-KitOwnModName (Get-KitProfileEntryName $e))) { $todo.Add(@($e, $false)) }
+                if ($e.On -and -not (Test-KitOriginalKeeps $e)) { $todo.Add(@($e, $false)) }
             }
             $line = 'Original game is on: every mod but co-op''s own is switched off in the mods list.'
         } else {
@@ -4300,6 +4324,9 @@ function Add-KitEnvEntry([string]$List, [string]$Entry) {
 # $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
 $script:KitV4PlayRun = $null
 function Start-KitV4Play($Layout, [string[]]$Set = @()) {
+    # (Original game: the profile's list in step before the builder reads it for its build and stamp)
+    $orig = Sync-KitV4OriginalGame $Layout
+    if ($orig) { Write-Host $orig }
     $run = $Layout.RunLog
     $old = [System.IO.Path]::ChangeExtension($run, '.1.log')
     if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
