@@ -712,13 +712,13 @@ index adf998f2a..415220ab9 100644
 +at = "after"
 +builds.e0f3ccfa = { fn = "f_834267a0" }
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 9b311281b..86b546a56 100644
+index 9b311281b..f94871b1b 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -130,6 +130,13 @@ static int enter(void) {
-     return 0;
- }
- static void leave(void) { __atomic_sub_fetch(&inflight, 1, __ATOMIC_ACQ_REL); }
+@@ -150,6 +150,14 @@ void hos_coop_close(void) {
+ 
+ static void at_exit(void) { hos_coop_close(); }
+ 
 +/* (patches-v4 0017, host/coop_screens.c: the title, pad and menu screens' calls, counted as the sites' are; an export of
 +   the module by name, only once it is on: the module is loaded and stays so until exit) */
 +int hos_coop_bridge_enter(void) { return enter(); }
@@ -726,9 +726,10 @@ index 9b311281b..86b546a56 100644
 +void *hos_coop_bridge_sym(const char *name) {
 +    return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2 && coop_module ? (void *)coop_sym(coop_module, name) : NULL;
 +}
- 
- void hos_coop_close(void) {
-     int expected = 2;
++
+ /* At start: the module's file and exports (no game call yet). */
+ void hos_coop_boot(void) {
+     const char *e = getenv("HOS_COOP");
 diff --git a/host/coop_screens.c b/host/coop_screens.c
 new file mode 100644
 index 000000000..4129e10c8
@@ -870,13 +871,13 @@ index 000000000..4129e10c8
 +/* the HUD screen's own refresh, asked once: it runs at that screen's next update, never on a stored pointer. 1: asked */
 +COOP_EXPORT int hos_coop_hud_refresh(void) { return game_coop_hud_refresh(); }
 diff --git a/host/game_host.h b/host/game_host.h
-index 3e3ea0f09..ac894c456 100644
+index 3e3ea0f09..4b54c28e3 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -215,6 +215,14 @@ int hos_coop_site_pose_play2(Ctx *c);
- int hos_coop_site_pose_slot(Ctx *c);
- int hos_coop_site_counter_start(Ctx *c);   /* (coop.world.counterStart: co-op world sync, patches-v4 0015) */
- int hos_coop_site_create_request(Ctx *c);   /* (coop.actor.createRequest: co-op world sync, patches-v4 0015) */
+@@ -191,6 +191,14 @@ uint64_t hos_rt_pool_size(uint64_t game);
+ /* ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not */
+ /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
+ int hos_zstd_stream(Ctx *c);
 +int hos_coop_site_title_setup(Ctx *c);   /* (coop.title.*: the title menu, host/coop_screens.c, patches-v4 0017; 0) */
 +int hos_coop_site_title_step(Ctx *c);
 +int hos_coop_site_title_gone(Ctx *c);
@@ -885,9 +886,9 @@ index 3e3ea0f09..ac894c456 100644
 +void hos_coop_game_screen_now(Ctx *c, uint64_t screen);
 +int hos_coop_game_pause_page_now(void);
 +int hos_coop_menu_mouse_held_now(void);
- int hos_coop_site_delete_request(Ctx *c);   /* (coop.actor.deleteRequest: co-op world sync, patches-v4 0015) */
- int hos_coop_site_life_step(Ctx *c);   /* (coop.actor.lifeStep: co-op world sync, patches-v4 0015) */
- int hos_coop_site_life_stops(Ctx *c);   /* (coop.actor.lifeStops: co-op world sync, patches-v4 0015) */
+ /* (co-op, oot-remake-multiplayer: host/coop_bridge.c) the sites coop.frameRare, coop.frame and coop.aiHold; each answers 0 */
+ int hos_coop_site_frame_rare(Ctx *c);
+ int hos_coop_site_frame(Ctx *c);
 diff --git a/host/nn_hid.c b/host/nn_hid.c
 index 5f1e94567..6b2ad670a 100644
 --- a/host/nn_hid.c
