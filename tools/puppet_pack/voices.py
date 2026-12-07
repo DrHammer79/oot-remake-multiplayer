@@ -11,6 +11,7 @@ voice is written, and silent() gives every character a silent archive instead (n
 """
 import json
 import os
+import time
 import zlib
 
 try:
@@ -322,10 +323,16 @@ def silent(files, log=print):
     return {"files": out_files, "archives": archives}
 
 
-def build(files, characters, table=None, log=print):
+PROGRESS_S = 30   # row 526: one "N of M done" line per finished archive, at most one per this many seconds
+
+
+def build(files, characters, table=None, log=print, resume=None, clock=time.monotonic):
     """The voice files and lists for the characters ({stored number: name}).
 
     files: .bars(rel) -> the unpacked archive or None; .stream(rel) -> a stream file's bytes or None.
+    resume: a voice_cache.Partial (row 526: each archive made is kept there at once, and an archive a stopped make
+        already kept is read back instead of made), or None. Link() and Voice() still run for every age, so every
+        game file is read (Recording.inputs stays whole) and the result equals an uninterrupted make.
     -> {"files": {rel: bytes} (archives unpacked, streams as they are), "lists": {age: {number: archive}},
         "clips": [vm.Clip]}. Raises VoiceError or ValueError (a broken rule) when no voice may be written."""
     if np is None:
@@ -347,6 +354,16 @@ def build(files, characters, table=None, log=print):
     wanted = sorted({v for k in keys for v in k})
     out_files, lists, clips = {}, {a: {} for a in VARIANTS}, []
     built, creatures, cache, encoded = set(), set(), {}, {}
+    # Row 526: the first make with Character Select takes ~20 min; the window says so and counts up (build.py runs
+    # under python -u, so each line shows at once).
+    total, done, made_now = len(keys) * len(VARIANTS), 0, 0
+    if keys:
+        log(f"voices: making {total} voice sets for {len(characters)} characters from your own game. The first time "
+            f"takes about 20 minutes (longer on a slow PC); they are kept for later updates. Keep this window open.")
+        kept_before = resume.count() if resume is not None else 0
+        if kept_before:
+            log(f"voices: {min(kept_before, total)} of {total} kept from the start that was stopped")
+    t0 = last = clock()
     for age in VARIANTS:
         link = links[age]
         voices = {}
@@ -360,6 +377,16 @@ def build(files, characters, table=None, log=print):
                 creatures.add(v)
         for i, key in enumerate(sorted(keys)):
             archive = archive_name(age, key[0]) + ("" if sum(k[0] == key[0] for k in keys) == 1 else f"_{i}")
+            got = resume.load(age, i, archive) if resume is not None else None
+            if got is not None:   # (kept by a make that was stopped: the same bytes, read back)
+                out_files.update(got["files"])
+                clips.extend(vm.Clip(**c) for c in got["clips"])
+                for number in keys[key]:
+                    lists[age][number] = archive + ".bars"
+                done += 1
+                continue
+            mine = len(clips)
+            before = set(out_files)
             code = stream_code(i)
             chain = [voices[v] for v in key if voices[v]]
             slots = {}
@@ -402,8 +429,15 @@ def build(files, characters, table=None, log=print):
             out_files[f"{RESOURCE}/{archive}.bars"] = bwav.bars_build(assets)
             for number in keys[key]:
                 lists[age][number] = archive + ".bars"
-            if (i + 1) % 10 == 0 and i + 1 < len(keys):   # row 489: a long step never looks hung
-                log(f"voices: {age}: {i + 1} of {len(keys)} voice archives made")
+            if resume is not None:
+                resume.save(age, i, archive, {r: out_files[r] for r in out_files if r not in before}, clips[mine:])
+            done, made_now = done + 1, made_now + 1
+            now = clock()
+            if now - last >= PROGRESS_S and done < total:   # (row 489 + 526: a long step never looks hung)
+                last = now
+                left = (now - t0) / made_now * (total - done)
+                log(f"voices: {done} of {total} done ({int((now - t0) // 60)} min, about {max(1, round(left / 60))} "
+                    f"min left)")
         log(f"voices: {age}: {len(keys)} voice archives, {len(link.names)} of Link's clips each")
     link_names = {a: set(links[a].names) for a in VARIANTS}
     vm.check(chars, built, creatures, clips, link_names)
