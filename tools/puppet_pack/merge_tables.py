@@ -2566,7 +2566,79 @@ def merge_gamedata(root, romfs, say=print):
             if need:
                 key = "GameData/" + fname[:-3]
                 fit[key] = max(fit.get(key, 0), need)
+    write_charsel_values(root, romfs, codec, order, say)
     return fit
+
+
+# Row 519 (3.5): the saved values the Character Select mod ADDS to the game's list (his pick, his Customize options) are
+# each player's own in a co-op save (save_transfer.cpp set_extra_own_values). The module reads them from this file
+# beside the mods (CoopPuppetConfig ModRoots; a fixed floor when it is missing): `coop-charsel-values 1` + one
+# `0x<hash> <type>` line per value he adds (not in the game's list), inline types only (the save holds their value in
+# its table; strings and arrays are not each player's here). Hashes, not names: the module needs nothing else.
+CHARSEL_VALUES = "coop-charsel-values.txt"
+CHARSEL_VALUES_HEAD = "coop-charsel-values 1"
+CHARSEL_VALUE_TYPES = ("Bool", "Int", "Enum", "UInt")
+
+
+def gamedata_own_copy(root, mod_path, fname):
+    """The file to READ for a mod's own saved values list: its copy in GAMEDATA_KEEP when this tool merged others'
+    values into its list (the stamp names the file there now), else the file itself."""
+    path = os.path.join(mod_path, *GAMEDATA, fname)
+    kept = os.path.join(mod_path, GAMEDATA_KEEP, fname)
+    if os.path.isfile(kept) and os.path.isfile(path) and stamp_names(read_text(kept + ".txt"), file_line(root, path)):
+        return kept
+    return path
+
+
+def charsel_added_values(codec, own_raw, game_raw):
+    """[(hash, type)] of every inline value (CHARSEL_VALUE_TYPES) a mod's list adds to the game's, in list order."""
+    _, games = saved_of(codec.unpack(game_raw))
+    _, mine = saved_of(codec.unpack(own_raw))
+    out = []
+    for (kind, h), e in mine.items():
+        if kind in CHARSEL_VALUE_TYPES and h and (kind, h) not in games and isinstance(e, dict):
+            value = _whole(e.get("Hash"))
+            if value is not None:
+                out.append((value & 0xFFFFFFFF, kind))
+    return out
+
+
+def write_charsel_values(root, romfs, codec, order, say=print):
+    """CHARSEL_VALUES for the mods that are on: written whole (tmp + rename) when Character Select (ships_snail_layout)
+    has a saved values list and the game's own is there to tell his additions; removed when he is off or has none.
+    Left as it is when the game's list is missing (no --romfs). Never raises: the floor in the module covers a miss."""
+    path = os.path.join(root, CHARSEL_VALUES)
+    found = None
+    for name, p in order:
+        lists = gamedata_of(p)
+        if lists and ships_snail_layout(root, codec, p):
+            found = (name, p, lists)
+            break
+    try:
+        if found is None:
+            if os.path.isfile(path):
+                os.remove(path)
+            return
+        name, p, lists = found
+        values = []
+        for fname in lists:
+            game = os.path.join(romfs, "GameData", fname) if romfs else ""
+            if not os.path.isfile(game):
+                return
+            with open(gamedata_own_copy(root, p, fname), "rb") as f:
+                own_raw = f.read()
+            with open(game, "rb") as f:
+                game_raw = f.read()
+            values += [v for v in charsel_added_values(codec, own_raw, game_raw) if v not in values]
+        text = CHARSEL_VALUES_HEAD + "\n" + "".join(f"0x{h:x} {kind}\n" for h, kind in values)
+        if read_text(path) == text:
+            return
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+        say(f"Saved values: {name}'s {len(values)} added values are each player's own in a co-op save ({CHARSEL_VALUES}).")
+    except (OSError, ValueError, KeyError, IndexError, TypeError, MergeError) as e:
+        say(f"Saved values: {CHARSEL_VALUES} could not be written ({e}): the module keeps its fixed list.")
 
 
 # Two mods that both add saved values (the Character Select mod: the picked characters; an OOTRR 0.9 seed: its ice
