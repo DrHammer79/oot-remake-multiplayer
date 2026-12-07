@@ -381,15 +381,18 @@ public:
     const TextField& Field(int which) const {
         return which == 6 ? room_name_ : which == 5 ? search_ : which == 4 ? relay_ : which == 3 ? port_ : which == 2 ? new_password_ : which == 1 ? password_ : room_;
     }
-    // Typing into a field turns the list on the right into its keys (TypingLines: the game's own Options rows, the
-    // game has no keyboard of its own): up and down pick a key, Left and Right the letter on Letter, A presses the key
-    // picked, B is Cancel, Y deletes, + is OK, L and R move in the text.
+    // Typing into a field turns the list on the right into its letter rows (TypingLines: the game's own Options rows,
+    // the game has no keyboard of its own; CoopMenuNav::KeyRows): Up and Down pick a row, Left and Right the letter in
+    // it, A types it, Y deletes, X switches capitals (a password), + is OK, B is Cancel, L and R move in the text.
     void StartTyping(int which);
     int Typing() const { return typing_; }
-    // A key pressed some other way (the mouse's click on its row): as A on it.
-    void PressKey(int key);
-    int TypingKey() const { return key_; }        // the key picked (TypeKey)
-    char TypingLetter() const;                    // the letter Letter puts in
+    // A letter row pressed some other way (the mouse's click on it): that row picked, A on it (its letter typed).
+    void PressKey(int row);
+    int TypingKey() const { return key_; }        // the letter row picked (TypingRows().rows)
+    std::size_t TypingColumn() const { return letter_; }   // the letter picked in it
+    bool TypingCaps() const { return caps_; }     // X: capitals on
+    char TypingLetter() const;                    // the letter A types
+    const CoopMenuNav::KeyRows& TypingRows() const { return rows_; }   // the field's letter rows (empty: not typing)
     // A field typed into ended with OK (or Enter, or +) since the last call: which (-1 none). Cancel (Esc) puts the
     // field back as it was and says none.
     int TakeTyped() { return std::exchange(typed_, -1); }
@@ -402,8 +405,10 @@ private:
         new_password_{TextField::Kind::kPassword}, port_{TextField::Kind::kPort}, relay_{TextField::Kind::kAddress},
         search_{TextField::Kind::kRoom}, room_name_{TextField::Kind::kRoom};
     int typing_ = -1, typed_ = -1;
-    int key_ = 0;                // the key picked while typing (TypeKey)
-    std::size_t letter_ = 0;     // Letter's letter: its place in the field's Letters()
+    int key_ = 0;                // the letter row picked while typing
+    std::size_t letter_ = 0;     // the letter picked in that row
+    bool caps_ = false;          // X: capitals (a password starts with them: a host's codes are capitals)
+    CoopMenuNav::KeyRows rows_;  // the field's letter rows (CoopMenuNav::MakeKeyRows of its Letters())
     std::string typing_was_;   // (the field before typing: Cancel puts it back)
     void EndTyping(bool ok);
     CoopMenuNav::Repeat typing_repeat_;   // the typing keys' held directions (TypingPad, coop_menu_nav.h)
@@ -893,16 +898,22 @@ inline bool FooterKeysClash(const float ours[12], float ours_w, float ours_h, co
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its
 // buttons would take some 70 copies of PaCommonBtnThin_00), so while a field is typed into the list on the right, the
-// game's own Options rows (Pa_List_00..06), shows: the header, the field's name and its text (the letter at the cursor
-// in brackets, a password as stars), then the keys: Letter (Left and Right pick it between the row's arrows, A puts it
-// in at the cursor), Delete (the letter before the cursor), OK and Cancel. The key picked bright, the others dimmed, as
-// the browser's games. The PC keyboard types into the field as before.
-enum class TypeKey { kLetter, kDelete, kOk, kCancel };
-inline constexpr int kTypeKeys = 4;
+// game's own Options rows (Pa_List_00..06), shows: the header (drawn at the list's foot, BottomHeading's field rule),
+// the field's name and its text (the letter at the cursor in brackets, a password as stars), then the letter rows
+// (design-menu-ux 3.2, G4; CoopMenuNav::KeyRows): "a b c [d] e f g" / h..n / o..u / v..z and signs / 0..9 / the signs
+// left over. The row picked bright with its letter in brackets, the others dimmed, as the browser's games. A types the
+// letter, Y deletes, X capitals, + is OK, B is Cancel (no Delete / OK / Cancel rows any more). The PC keyboard types
+// into the field as before.
+// Every letter co-op's menu's own typing offers on its letter rows (its rows take only those they allow, Menu::Char).
+inline constexpr std::string_view kMenuTypingLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.: ";
 // The field's name on the header: 0 the room name, 1 the join password, 2 the host's new join password.
 const char* TypingTitle(int which);
-// The list's rows (kListRows) while `f` is typed into: the header, then the keys (TypeKey order), the rest not shown.
-std::vector<ListLine> TypingLines(int which, const TextField& f, char letter);
+// The list's rows (kListRows) while `f` is typed into: the header, then `keys`' rows (`row` picked, its letter `col`
+// in brackets; capitals with `caps`), the rest not shown.
+// KeyLines: the same rows with an empty header (co-op's menu's typing puts its row's name and text there).
+std::vector<ListLine> TypingLines(int which, const TextField& f, const CoopMenuNav::KeyRows& keys, int row,
+                                  std::size_t col, bool caps);
+std::vector<ListLine> KeyLines(const CoopMenuNav::KeyRows& keys, int row, std::size_t col, bool caps);
 
 struct SessionView {
     Session s;
@@ -1174,7 +1185,7 @@ const char* MenuTabHelp(int tab);
 // A game of the browser's list, and the typing keys, as lines of the list (they have no action of their own).
 inline constexpr const char* kGameHelp = "A game you can join: A opens it, with a row for its join password if it has one.";
 inline constexpr const char* kTypingHelp =
-    "Left and Right pick a letter, A types it. Delete, OK and Cancel are below. A keyboard types too.";
+    "Up/Down a row, Left/Right a letter, A types it. Y deletes, X capitals, + OK, B cancels.";
 // Find a game (View::kLan) in a session: the list's one line (on its card, ListLines) and the first row's help
 // (MinusHelp). Co-op that came with the game's start cannot be left from the menu: the game is started again.
 inline constexpr const char* kFindInSessionLine = "In a co-op game: leave it to find another.";

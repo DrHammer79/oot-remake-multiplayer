@@ -570,6 +570,9 @@ void Page::StartTyping(int which) {
     typing_was_ = Field(typing_).text();
     key_ = 0;
     letter_ = 0;
+    rows_ = CoopMenuNav::MakeKeyRows(Field(typing_).Letters());
+    // (a password starts in capitals: a host's join codes are capitals and digits, coop::server::nat::kLetters)
+    caps_ = rows_.caps && Field(typing_).kind() == TextField::Kind::kPassword;
     typing_repeat_.Forget(pad_last_);   // (the direction held as typing starts is not a press of the keys)
     swallow_ |= pad_last_;   // (the A that started it is not the first key's press)
     typing_from_ms_ = pad_ms_;   // (nor the same A coming again: a click's A, in two pulses, typed the first key)
@@ -580,25 +583,20 @@ void Page::EndTyping(bool ok) {
     if (!ok) Field(typing_).Set(typing_was_);
     typed_ = ok ? typing_ : -1;
     typing_ = -1;
+    rows_ = {};
     pages_sound_ = CoopMenuNav::kSoundDecide;
 }
 
 char Page::TypingLetter() const {
     if (typing_ < 0) return 0;
-    const std::string& letters = Field(typing_).Letters();
-    return letters[letter_ % letters.size()];
+    return CoopMenuNav::KeyAt(rows_, key_, letter_, caps_);
 }
 
-void Page::PressKey(int key) {
-    if (typing_ < 0 || key < 0 || key >= kTypeKeys) return;
-    key_ = key;
-    TextField& f = Field(typing_);
-    switch (static_cast<TypeKey>(key)) {
-    case TypeKey::kLetter: f.Type(static_cast<unsigned char>(TypingLetter())); break;
-    case TypeKey::kDelete: f.Backspace(); break;
-    case TypeKey::kCancel: EndTyping(false); return;
-    case TypeKey::kOk: EndTyping(true); return;
-    }
+void Page::PressKey(int row) {
+    if (typing_ < 0 || row < 0 || row >= static_cast<int>(rows_.rows.size())) return;
+    key_ = row;
+    CoopMenuNav::KeyRowsStep(0, 0, false, rows_, &key_, &letter_);   // (the letter's place kept within the row)
+    if (const char c = TypingLetter(); c != 0) Field(typing_).Type(static_cast<unsigned char>(c));
     pages_sound_ = CoopMenuNav::kSoundDecide;
 }
 
@@ -614,16 +612,23 @@ const char* TypingTitle(int which) {
     }
 }
 
-std::vector<ListLine> TypingLines(int which, const TextField& f, char letter) {
+std::vector<ListLine> KeyLines(const CoopMenuNav::KeyRows& keys, int row, std::size_t col, bool caps) {
     std::vector<ListLine> out(kListRows);
+    const int n = std::min(static_cast<int>(keys.rows.size()), kListRows - 1);
+    for (int i = 0; i < n; ++i) {
+        ListLine& l = out[static_cast<std::size_t>(i) + 1];
+        // (the picked row's letter in brackets; the others plain, dimmed by the module as the browser's games)
+        l.name = CoopMenuNav::KeyRowText(keys, i, i == row ? static_cast<int>(col) : -1, caps);
+        l.own_name = true;   // (letters, never the table's words)
+    }
+    return out;
+}
+
+std::vector<ListLine> TypingLines(int which, const TextField& f, const CoopMenuNav::KeyRows& keys, int row,
+                                  std::size_t col, bool caps) {
+    std::vector<ListLine> out = KeyLines(keys, row, col, caps);
     out[0] = {TypingTitle(which), f.Shown(true, kListValueChars)};
     out[0].own_value = true;   // (what is typed: the player's own text, never looked up)
-    out[1] = {"Letter", std::string(1, letter)};
-    out[1].own_value = true;   // (a letter, "A", is not the table's word)
-    out[1].arrows = true;
-    out[2] = {"Delete", ""};
-    out[3] = {"OK", ""};
-    out[4] = {"Cancel", ""};
     return out;
 }
 
@@ -638,7 +643,7 @@ void Page::TypingPad(std::uint64_t down, std::uint64_t held, std::uint64_t now_m
         if (typing_ < 0) return;
     }
     // B is Cancel, the field as it was (a tester: B should back out of typing, not take letters off); Y takes
-    // the letter before the cursor off, as the Delete key does.
+    // the letter before the cursor off, as the Backspace key does; X switches capitals where the field takes them.
     if ((down & kPadB) != 0) {
         EndTyping(false);
         return;
@@ -647,19 +652,22 @@ void Page::TypingPad(std::uint64_t down, std::uint64_t held, std::uint64_t now_m
         f.Backspace();
         pages_sound_ = CoopMenuNav::kSoundMove;
     }
+    if ((down & kPadX) != 0 && rows_.caps) {
+        caps_ = !caps_;
+        pages_sound_ = CoopMenuNav::kSoundMove;
+    }
     if ((down & (kPadL | kPadZL)) != 0) f.Move(-1);
     if ((down & (kPadR | kPadZR)) != 0) f.Move(+1);
     const std::uint64_t up = kPadUp | kPadStickUp, dn = kPadDown | kPadStickDown;
     const std::uint64_t left = kPadLeft | kPadStickLeft, right = kPadRight | kPadStickRight;
     const std::uint64_t dirs = up | dn | left | right;
-    // (one cursor model, coop_menu_nav.h: up and down the key, round on a fresh press only; Left and Right Letter's
-    // letter, round held too; a held direction again and again, as the game's own lists)
+    // (one cursor model, coop_menu_nav.h: up and down the letter row, round on a fresh press only; Left and Right the
+    // letter in it, round held too; a held direction again and again, as the game's own lists)
     std::uint64_t held_again = 0;
     const std::uint64_t moves = typing_repeat_.Presses(held, now_ms, dirs, &held_again);
     const int dy = (moves & dn) != 0 ? 1 : (moves & up) != 0 ? -1 : 0;
     const int dx = (moves & right) != 0 ? 1 : (moves & left) != 0 ? -1 : 0;
-    if (CoopMenuNav::TypingKeysStep(dy, dx, (held_again & (up | dn)) != 0, kTypeKeys, static_cast<int>(TypeKey::kLetter),
-                                    f.Letters().size(), &key_, &letter_)) {
+    if (CoopMenuNav::KeyRowsStep(dy, dx, (held_again & (up | dn)) != 0, rows_, &key_, &letter_)) {
         pages_sound_ = CoopMenuNav::kSoundMove;
     }
 }
@@ -670,8 +678,8 @@ bool Page::Key(std::uint32_t vk, bool repeat) {
     switch (vk) {
     case 0x25: f.Move(-1); return true;      // VK_LEFT
     case 0x27: f.Move(+1); return true;      // VK_RIGHT
-    case 0x26: key_ = (key_ + kTypeKeys - 1) % kTypeKeys; return true;   // VK_UP, VK_DOWN: the key picked
-    case 0x28: key_ = (key_ + 1) % kTypeKeys; return true;
+    case 0x26: CoopMenuNav::KeyRowsStep(-1, 0, repeat, rows_, &key_, &letter_); return true;   // VK_UP, VK_DOWN: the row
+    case 0x28: CoopMenuNav::KeyRowsStep(+1, 0, repeat, rows_, &key_, &letter_); return true;
     case 0x08: f.Backspace(); return true;   // VK_BACK
     case 0x2e: f.Delete(); return true;      // VK_DELETE
     case 0x0d:                               // VK_RETURN: done
