@@ -1405,43 +1405,37 @@ TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X ca
     REQUIRE(p.Shown());
     p.StartTyping(0);
     CHECK(p.Typing() == 0);
-    CHECK(p.TypingKey() == 0);                  // (the first letter row, its first letter)
-    CHECK(p.TypingLetter() == 'a');
+    CHECK(p.TypingKey() == 1);                  // (the first letter row, the q row under the number row: QWERTY)
+    CHECK(p.TypingLetter() == 'q');
     CHECK_FALSE(p.TypingCaps());
     CHECK(p.OnPad(kPadA, 1032) == 0);           // (the A that opened it, coming again: a click taps A just after)
     CHECK(p.Field(0).text().empty());
     p.OnPad(0, 1048);
-    CHECK(p.OnPad(kPadA, 1432) == 0);           // (A: the letter picked in, a room name's a)
-    CHECK(p.Field(0).text() == "a");
+    CHECK(p.OnPad(kPadA, 1432) == 0);           // (A: the letter picked in, a room name's q)
+    CHECK(p.Field(0).text() == "q");
     CHECK(p.OnPad(0, 1448) == 0);
     CHECK(p.OnPad(kPadRight, 1464) == 0);       // (Right: the next letter in the row; none reaches System)
-    CHECK(p.TypingLetter() == 'b');
+    CHECK(p.TypingLetter() == 'w');
     CHECK(p.OnPad(kPadRight | kPadA, 1480) == 0);
-    CHECK(p.Field(0).text() == "ab");
+    CHECK(p.Field(0).text() == "qw");
     p.OnPad(0, 1485);
     p.OnPad(kPadLeft, 1486);                    // (Left: back, round the row's letters)
     p.OnPad(0, 1487);
     p.OnPad(kPadLeft, 1488);
-    CHECK(p.TypingLetter() == 'g');             // (before a: the row's last, a b c d e f g)
+    CHECK(p.TypingLetter() == 'p');             // (before q: the row's last, q w e r t y u i o p)
     p.OnPad(0, 1489);
-    p.OnPad(kPadDown, 1490);                    // (Down: the next row, the letter's place kept)
-    CHECK(p.TypingKey() == 1);
-    CHECK(p.TypingLetter() == 'n');
+    p.OnPad(kPadDown, 1490);                    // (Down: the next row, the letter's place kept, the row's last when shorter)
+    CHECK(p.TypingKey() == 2);
+    CHECK(p.TypingLetter() == 'l');
     p.OnPad(0, 1491);
     p.OnPad(kPadDown, 1492);
-    p.OnPad(0, 1493);
-    p.OnPad(kPadDown, 1494);
     CHECK(p.TypingKey() == 3);
-    CHECK(p.TypingLetter() == ':');             // (v w x y z . : - _: a room name's signs after z)
-    p.OnPad(0, 1495);
-    p.OnPad(kPadDown, 1496);
-    CHECK(p.TypingKey() == 4);
-    CHECK(p.TypingLetter() == '6');             // (0..9)
-    CHECK(p.TypingRows().rows.size() == 5u);
-    p.OnPad(0, 1497);
-    p.OnPad(kPadDown, 1498);                    // (a fresh Down on the last row: round to the first)
+    CHECK(p.TypingLetter() == ':');             // (z x c v b n m . : - _: a room name's signs after m)
+    CHECK(p.TypingRows().rows.size() == 4u);
+    p.OnPad(0, 1493);
+    p.OnPad(kPadDown, 1494);                    // (a fresh Down on the last row: round to the first, 1..0)
     CHECK(p.TypingKey() == 0);
-    CHECK(p.TypingLetter() == 'g');
+    CHECK(p.TypingLetter() == '9');
     // Held: again and again after a moment (the screens updating meanwhile, as in a game).
     p.OnPad(0, 1499);
     OnSystem(p, 1500);
@@ -1456,19 +1450,19 @@ TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X ca
     CHECK(p.TypingKey() == 2);
     CHECK(p.OnPad(0, 2060) == 0);
     CHECK(p.OnPad(kPadY, 2070) == 0);            // (Y: a letter off)
-    CHECK(p.Field(0).text() == "a");
+    CHECK(p.Field(0).text() == "q");
     p.OnPad(0, 2071);
     p.OnPad(kPadX, 2072);                        // (X: a room name takes no capitals, nothing)
     CHECK_FALSE(p.TypingCaps());
     p.OnPad(0, 2073);
-    p.OnPad(kPadA, 2074);                        // (o p q r s t [u])
-    CHECK(p.Field(0).text() == "au");
+    p.OnPad(kPadA, 2074);                        // (a s d f g h j k [l])
+    CHECK(p.Field(0).text() == "ql");
     p.OnPad(0, 2075);
-    p.PressKey(4);                               // (the mouse's click on the 0..9 row: its letter in)
-    CHECK(p.TypingKey() == 4);
-    CHECK(p.Field(0).text() == "au6");
+    p.PressKey(0);                               // (the mouse's click on the 1..0 row: its letter in)
+    CHECK(p.TypingKey() == 0);
+    CHECK(p.Field(0).text() == "ql9");
     p.PressKey(9);                               // (no such row: nothing)
-    CHECK(p.Field(0).text() == "au6");
+    CHECK(p.Field(0).text() == "ql9");
     CHECK(p.Typing() == 0);
     p.OnPad(0, 2080);
     p.OnPad(kPadPlus, 2090);                     // (+: OK)
@@ -1481,8 +1475,8 @@ TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X ca
     p.OnPad(0, 2100);
     // B is Cancel: the field as it was.
     p.StartTyping(2);
-    p.PressKey(0);
-    CHECK(p.Field(2).text() == "A");
+    p.PressKey(1);
+    CHECK(p.Field(2).text() == "Q");
     p.OnPad(kPadB, 2110);
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == -1);
@@ -1491,21 +1485,21 @@ TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X ca
     // A password starts in capitals (a host's codes are), X switches them.
     p.StartTyping(2);
     CHECK(p.TypingCaps());
-    CHECK(p.TypingLetter() == 'A');
+    CHECK(p.TypingLetter() == 'Q');
     p.OnPad(kPadX, 2130);
     CHECK_FALSE(p.TypingCaps());
-    CHECK(p.TypingLetter() == 'a');
+    CHECK(p.TypingLetter() == 'q');
     p.OnPad(0, 2140);
-    p.PressKey(1);
+    p.PressKey(2);
     p.OnPad(kPadX, 2150);
-    p.PressKey(1);
+    p.PressKey(2);
     p.OnPad(0, 2160);
     p.OnPad(kPadPlus, 2170);
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == 2);
-    CHECK(p.Field(2).text() == "hH");
+    CHECK(p.Field(2).text() == "aA");
     p.PressKey(0);                               // (not typing: nothing)
-    CHECK(p.Field(2).text() == "hH");
+    CHECK(p.Field(2).text() == "aA");
     // The PC keyboard: its characters and keys while typing, none otherwise; Esc puts the field back.
     CHECK_FALSE(p.Char('x'));
     p.StartTyping(1);
@@ -1515,9 +1509,9 @@ TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X ca
     CHECK(p.Char('a'));
     CHECK(p.Field(1).text() == "aP");
     CHECK(p.Key(0x28, false));                   // (Down: the letter row picked)
-    CHECK(p.TypingKey() == 1);
+    CHECK(p.TypingKey() == 2);
     CHECK(p.Key(0x26, false));                   // (Up)
-    CHECK(p.TypingKey() == 0);
+    CHECK(p.TypingKey() == 1);
     CHECK(p.Key(0x0d, false));                   // (Enter: OK)
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == 1);
@@ -1539,13 +1533,15 @@ TEST_CASE("pause tab: the typing list: the field on the header, then the letter 
     CHECK(l[0].value.find("Hunter") == std::string::npos);   // (a password: stars)
     CHECK(l[0].value.find('*') != std::string::npos);
     CHECK_FALSE(l[0].arrows);
-    CHECK(l[1].name == "A B C D E F G");
-    CHECK(l[2].name == "H I [J] K L M N");
-    CHECK(l[3].name == "O P Q R S T U");
-    CHECK(l[4].name == "V W X Y Z ! # $ % & *");
-    CHECK(l[5].name == "0 1 2 3 4 5 6 7 8 9");
-    CHECK(l[6].name == "+ - . = ? @ _");
-    for (int i = 1; i < kListRows; ++i) {
+    REQUIRE(k.rows.size() == 5u);
+    CHECK(l[1].name == "1 2 3 4 5 6 7 8 9 0");   // (QWERTY: the number row, then the letter rows)
+    CHECK(l[2].name == "Q W [E] R T Y U I O P");
+    CHECK(l[3].name == "A S D F G H J K L");
+    CHECK(l[4].name == "Z X C V B N M ! # $ %");
+    CHECK(l[5].name == "& * + - . = ? @ _");
+    CHECK(l[6].name.empty());                    // (no sixth row: a password's keys fit five)
+    CHECK_FALSE(l[6].own_name);
+    for (int i = 1; i <= static_cast<int>(k.rows.size()); ++i) {
         const ListLine& r = l[static_cast<std::size_t>(i)];
         CHECK(r.own_name);
         CHECK_FALSE(r.arrows);
@@ -1554,7 +1550,7 @@ TEST_CASE("pause tab: the typing list: the field on the header, then the letter 
     }
     const std::vector<ListLine> small = KeyLines(k, 0, 0, false);
     CHECK(small[0].name.empty());                // (co-op's menu puts its row there)
-    CHECK(small[1].name == "[a] b c d e f g");
+    CHECK(small[1].name == "[1] 2 3 4 5 6 7 8 9 0");
     CHECK(std::string(TypingTitle(0)) == "Room name");
     CHECK(std::string(TypingTitle(1)) == "Join password");
 }
@@ -1581,7 +1577,17 @@ TEST_CASE("pause tab: pad typing reaches every letter of each field kind, and on
         const TextField f(kind);
         reach(CoopMenuNav::MakeKeyRows(f.Letters()), f.Letters(), &f);
     }
-    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters()).rows.size() == 1u);   // (0..9 only)
+    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters()).rows.size() == 1u);   // (1..0 only)
+    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters()).rows[0] == "1234567890");
+    CHECK(CoopMenuNav::KeyRowsHome(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters())) == 0);
+    // QWERTY rows per field kind: the number row, the three letter rows, the signs after m while the row fits.
+    const CoopMenuNav::KeyRows room = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kRoom).Letters());
+    CHECK(room.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm.:-_"});
+    CHECK(CoopMenuNav::KeyRowsHome(room) == 1);
+    const CoopMenuNav::KeyRows address = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kAddress).Letters());
+    CHECK(address.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm.-:"});
+    const CoopMenuNav::KeyRows pass = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPassword).Letters());
+    CHECK(pass.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm!#$%", "&*+-.=?@_"});
     CHECK_FALSE(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kRoom).Letters()).caps);
     CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPassword).Letters()).caps);
     // Co-op's menu's own rows (a name, the relay): every letter it offers, the space on its own row.
@@ -1589,6 +1595,8 @@ TEST_CASE("pause tab: pad typing reaches every letter of each field kind, and on
     reach(menu, std::string(kMenuTypingLetters), nullptr);
     CHECK(menu.caps);
     CHECK(CoopMenuNav::KeyRowText(menu, static_cast<int>(menu.rows.size()) - 1, 0, false) == "[Space]");
+    CHECK(menu.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_.:", " "});
+    CHECK(CoopMenuNav::KeyRowsHome(menu) == 1);
 }
 
 TEST_CASE("pause tab: typing ends when the page goes, and the Join view's rows say the fields") {
