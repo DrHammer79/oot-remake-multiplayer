@@ -43,8 +43,10 @@ function Get-SquadalaSha256([string]$Path) { return (Get-FileHash -LiteralPath $
 #   $Known: install.json as the last start left it. When its record of the installed program and of the kit's program
 #     (size + time, Get-SquadalaProgramRecord) still matches both files, nothing is hashed (a start in seconds); any
 #     difference falls back to the SHA-256 compare.
-#   A program that changes keeps the old one as Longshot.exe.previous until the new game folder is built
-#     (Complete-SquadalaProgram removes it after a good build); $script:SquadalaProgramChanged says it changed.
+#   A program that changes keeps the last one a game was built with as Longshot.exe.previous until the new game folder
+#     is built (Complete-SquadalaProgram removes it after a good build). Nothing starts or restores it: it is a file
+#     for going back by hand only. A second update before a good build keeps the .previous there (the last good one).
+#     $script:SquadalaProgramChanged says the installed file was written.
 #   -Force (Start Squadala.bat -Repair): no fast check: the installed program's SHA-256 is compared with the kit's,
 #     and one that differs (damaged, changed by hand) is written again.
 $script:SquadalaProgramChanged = $false
@@ -59,19 +61,21 @@ function Install-SquadalaProgram([string]$From, [string]$VersionDir, $Known = $n
         if ($same) { return [string]$Known.program_sha256 }
     }
     $want = Get-SquadalaSha256 $From
-    if ((Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -eq (Get-Item -LiteralPath $From).Length -and
+    $had = Test-Path -LiteralPath $to -PathType Leaf
+    # (the installed program hashed once, only when its size could make it the same file)
+    if ($had -and (Get-Item -LiteralPath $to).Length -eq (Get-Item -LiteralPath $From).Length -and
         (Get-SquadalaSha256 $to) -eq $want) { return $want }
     $new = "$to.new"
     Copy-Item -LiteralPath $From -Destination $new -Force
     if ((Get-SquadalaSha256 $new) -ne $want) { Remove-Item -LiteralPath $new -Force; throw "The copy of Squadala's Longshot.exe is damaged ($new)." }
-    if (Test-Path -LiteralPath $to -PathType Leaf) {
-        $old = Get-SquadalaSha256 $to
-        if ($old -ne $want) {
-            # (the old program stays beside until the new game is built; an older .previous is the same kind of file)
-            Move-Item -LiteralPath $to -Destination "$to.previous" -Force
-            $script:SquadalaProgramChanged = $true
-        }
-    } else { $script:SquadalaProgramChanged = $true }
+    $prev = "$to.previous"
+    if ($had -and -not (Test-Path -LiteralPath $prev)) {
+        # (the last program a game was built with is kept beside until the new game is built. A .previous that is
+        # already there is that program, from an update whose build never finished: it is kept, and the program over
+        # which the new one is written now was never built with)
+        Move-Item -LiteralPath $to -Destination $prev -Force
+    }
+    $script:SquadalaProgramChanged = $true
     Move-Item -LiteralPath $new -Destination $to -Force
     return $want
 }
@@ -345,7 +349,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
     $changed = $script:SquadalaProgramChanged
     Write-Host ' done'
     $stamp = Get-SquadalaKitStamp $Kit
-    $words = Get-SquadalaUpdateWords $was $stamp ($changed -and [bool]$was)
+    # ("Updating" only when the kit's program differs from the one install.json says was installed: -Repair writing a
+    # damaged program again from the same kit is no update)
+    $words = Get-SquadalaUpdateWords $was $stamp ($changed -and [bool]$was -and "$($was.program_sha256)" -ne $sha)
     if ($words) { Write-Host $words }
     if ($Repair) { Write-Host 'Repair: Squadala''s game program was checked against this kit (and written again if it differed); the game folder is checked after the build.' }
     [void](Install-SquadalaModule $Kit $versionDir)
@@ -377,7 +383,6 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         longshot_sha256 = $(if ($base) { $base.Sha256 } else { '' }); cache = $cache
         profile_from = $(if ($base) { $base.Profile } else { '' }); game = $game
         kit_version = $stamp.Version; module_sha256 = $stamp.Module
-        v3_cache_removed = [bool]($was -and $was.v3_cache_removed)
     }
     # (the fast check's sizes and times only once the game is built with this program: a build cut off checks again)
     Write-SquadalaInstallJson $sq $record
@@ -420,27 +425,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         return $(if ($games.Count) { 0 } else { 1 })
     }
     Write-Host 'Starting Squadala. Host and Join are in the game''s menu.'
-    $proc = Start-KitV4Play (Get-KitV4Layout $v4 $profileDir -Fresh)
-    if (-not $record.v3_cache_removed) {
-        $said = Remove-SquadalaV3Cache $proc
-        if ($null -ne $said) {
-            if ($said) { Write-Host $said }
-            $record.v3_cache_removed = $true
-            Write-SquadalaInstallJson $sq $record
-        }
-    }
+    [void](Start-KitV4Play (Get-KitV4Layout $v4 $profileDir -Fresh))
     return 0
 }
 
-# Coming from 0.13 (design 4.4): the 0.13 kits' game copies (kit-paths.ps1 Get-KitV3CacheRoot) are removed only after
-# the first good v4 start: the game program the builder started ($Proc's longshot-game.exe) came up. Its size is said.
-# Returns the line to say ('' when there was none), or $null when the game did not come up (asked again next start).
-function Remove-SquadalaV3Cache($Proc) {
-    $root = if (Get-Command Get-KitV3CacheRoot -ErrorAction SilentlyContinue) { Get-KitV3CacheRoot } else { '' }
-    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return '' }
-    if (-not $Proc -or -not (Get-KitV4GameProcess $Proc 90)) { return $null }
-    $bytes = [long](Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $root) { return $null }
-    return ('The 0.13 game copies Squadala no longer needs were removed ({0:N1} GB freed: {1}).' -f ($bytes / 1GB), $root)
-}
