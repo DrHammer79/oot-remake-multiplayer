@@ -3136,6 +3136,7 @@ public:
         {
             EntryCounts counts = sync_.Entries();  // fix-527-boss phase 1: for coop_boss_game's entry line
             counts.listed = sync_.EnemiesListed();
+            std::tie(counts.boss_listed, counts.boss_dead) = sync_.BossListed();  // fix-528 phase 1
             PublishEntryCounts(counts);
         }
         // Sync digest (coop_digest.h): what we hold of each shared object, every 2 s of server time, for
