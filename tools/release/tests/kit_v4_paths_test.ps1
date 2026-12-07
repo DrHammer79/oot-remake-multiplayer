@@ -90,6 +90,17 @@ try {
     Check ((($script:plays[0]) -join ' ') -eq "play --profile $p1 --set system/graphics:fullscreen=0 --output user") 'play: arguments'
     Check ((($script:plays[1]) -join ' ') -eq "play --profile $p1 --output user") 'play: no --set'
 
+    # --- play --set replaces LONGSHOT_SET in the builder: the kit's run values go into the --set list, --set wins per key
+    $hadSet = $env:LONGSHOT_SET
+    try {
+        $env:LONGSHOT_SET = 'system/skip-title:skip_title_screen=0,system/fov:field_of_view=150,system/graphics:fullscreen=1'
+        [void](Start-KitV4Play $l @('system/graphics:fullscreen=0'))
+        $sets = @(); $pa = @($script:plays[-1]); for ($i = 0; $i -lt $pa.Count - 1; $i++) { if ($pa[$i] -eq '--set') { $sets += $pa[$i + 1] } }
+        Check ((($sets | Sort-Object) -join ',') -eq 'system/fov:field_of_view=150,system/graphics:fullscreen=0,system/skip-title:skip_title_screen=0') "play: LONGSHOT_SET folded into --set, --set wins [$($sets -join ',')]"
+        [void](Start-KitV4Play $l)
+        Check (((@($script:plays[-1])) -join ' ') -eq "play --profile $p1 --output user") 'play: no --set leaves LONGSHOT_SET to the environment'
+    } finally { $env:LONGSHOT_SET = $hadSet }
+
     # --- logs of a profile
     Write-Text (Join-Path $gameB 'logs\longshot_log.txt') 'x'
     Write-Text (Join-Path $gameB 'logs\longshot_log.1.txt') 'x'

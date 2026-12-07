@@ -54,17 +54,7 @@ $script:KitSkipTitleOff = 'system/skip-title:skip_title_screen=0'
 # LONGSHOT_SET as this script found it (the player's own entries are kept; ours are added to them).
 $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET }
 
-# A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
-function Add-KitEnvEntry([string]$List, [string]$Entry) {
-    $kept = @()
-    $key = ($Entry -split '=', 2)[0].Trim()
-    foreach ($e in @("$List" -split ',')) {
-        $t = $e.Trim()
-        if (-not $t -or $t -eq $Entry -or ($Entry -match '=' -and ($t -split '=', 2)[0].Trim() -eq $key)) { continue }
-        $kept += $t
-    }
-    return (@($kept) + $Entry) -join ','
-}
+# (Add-KitEnvEntry: kit-paths.ps1, used by Start-KitV4Play too)
 
 # The LONGSHOT_SET entry for local co-op's Field of view in a v4 game with that profile folder, '' when its player chose
 # another Field of view (a number other than 100 in its settings.toml's ["system/fov"] table). No profile: the game has
@@ -997,7 +987,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     $began = Get-Date
     try {
         for ($p = 1; $p -le $Players; $p++) {
-            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir)
+            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir) -ProfileDir $layouts[$p - 1].Profile
             $b = $null
             try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
             $builders += , $b
@@ -1132,6 +1122,7 @@ function Get-KitV4LocalRunning($Install, [int]$Players, [object[]]$Builders = $n
     return $out
 }
 function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart) {
+    $Players = [math]::Max(2, [math]::Min(4, $Players))   # (profiles B-D only, as the v3 path)
     $running = @(Get-KitV4LocalRunning $Install $Players)
     $fps = Get-KitLocalFps $Kit
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
@@ -1148,7 +1139,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             try {
                 $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
                 Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4
-                Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $place $p $l1.GameDir)
+                Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $place $p $l1.GameDir) -ProfileDir $lp.Profile
                 $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps)
                 if ($b) { $g = Get-KitV4GameProcess $b 120 }
             } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
