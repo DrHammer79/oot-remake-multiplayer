@@ -46,7 +46,7 @@ This is an early test release. Everything under "Works" was seen in our two-game
 
 In 0.13.7 (protocol 20: it plays with 0.13.2 to 0.13.6; same Longshot v3.2.0 and the same game patches as 0.13.6, so the game is not built again; the puppet pack tool changed, so the update makes the puppet pack again).
 
-- **Healing in co-op** (rows 520, 522 and 527): 0.13.6's fix did not reach every game. Another player's Link also held the game's player number and the place healing is sent to, so a heart, fairy or heart container could heal no one. Now only your own Link holds them, read from your Link each frame.
+- **Healing in co-op** (rows 520, 522 and 527): 0.13.6's fix did not reach every game. Another player's Link also held the game's player number and the place healing is sent to, so a heart, fairy or heart container could heal no one. Now only your own Link holds them, read from your Link each frame. This fix is confirmed by our tests, not yet in a played game: if hearts still do not heal you, send `/bugreport` from both PCs.
 - **Boss rooms** (rows 527 and 528): when two players entered a boss room, the room's enemies were taken as gone and vanished; now they stay. A stun of Gohma by the player who does not own her was refused; now it counts.
 - **Carrying a player** (rows 507 and 511): a carried player snapped back to the pick-up spot when let go; now they land where they were thrown or put down. An adult Link can throw a child player.
 - **The map shook with two players** (row 521): the other player's Link also set the dungeon room the map shows. Now only your own Link sets it.
