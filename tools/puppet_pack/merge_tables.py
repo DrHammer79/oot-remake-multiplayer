@@ -981,12 +981,32 @@ def add_snail_keys(entries):
     return out, changed
 
 
-def pack_edit(rel, name, theirs):
+def pack_edit(rel, name, theirs, ours=None):
     """The pack's own change of member `name` of archive `rel` made again on the winner's copies (theirs: {name:
-    [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). 0.11.9, lane R1: Character
+    [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). `ours`: the pack's own
+    copies of that member ([bytes], or None). 0.11.9, lane R1: Character
     Select and the pack both change MenuOverlay_00.buil (the - menu's strip); keeping his alone lost co-op's tabs. The
     pause menu's layouts get pause_menu's edits on his copy (his panes kept, ours added); a message file gets co-op's
-    labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot."""
+    labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot.
+    Row 511 G3 (ii): the real Player_Child pack's ActorParam (PACK_ARCHIVES) that a seed changed too (OOTRR writes Link's
+    packs): the pack's Components.LiftableRef goes on the winner's ActorParam, every key of his kept."""
+    if rel in PACK_ARCHIVES and name == player_actor_param(rel):
+        ref = liftable_ref_of((ours or [None])[0])
+        if ref is None:
+            return None   # (a pack without it: before row 419)
+        out = []
+        for d in theirs[name]:
+            doc = byml.loads(d)
+            if not isinstance(doc, dict):
+                raise ValueError(f"{name} is not a table")
+            comps = doc.get("Components")
+            if comps is None:
+                comps = doc["Components"] = {}
+            if not isinstance(comps, dict):
+                raise ValueError(f"{name}'s Components is not a table")
+            comps["LiftableRef"] = ref
+            out.append(byml.dumps(doc))
+        return out
     if rel == pause_menu.COMMON_ARCHIVE:
         if name == pause_menu.OVERLAY_LAYOUT:
             pages = theirs.get(pause_menu.PAGES_LAYOUT) or []
@@ -1027,6 +1047,53 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
 PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+LIFT_NOTE = "other players cannot carry this Link"
+
+
+def player_actor_param(rel):
+    """The ActorParam member of a PACK_ARCHIVES pack (build.py actor_param_path)."""
+    actor = rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
+    return f"Actor/{actor}.engine__actor__ActorParam.bgyml"
+
+
+def liftable_ref_of(data):
+    """The ActorParam's Components.LiftableRef (a str), or None (none, or not a byml table)."""
+    if data is None:
+        return None
+    try:
+        doc = byml.loads(data)
+    except Exception:   # (any parse error: no ref read)
+        return None
+    comps = doc.get("Components") if isinstance(doc, dict) else None
+    ref = comps.get("LiftableRef") if isinstance(comps, dict) else None
+    return ref if isinstance(ref, str) and ref else None
+
+
+def liftable_member(ref):
+    """`?Component/X.bgyml` or `Work/Component/X.gyml` -> the member path (build.py ref_to_member)."""
+    p = ref[1:] if ref.startswith("?") else ref
+    if p.startswith("Work/"):
+        p = p[5:]
+        if p.endswith(".gyml"):
+            p = p[:-5] + ".bgyml"
+    return p
+
+
+def player_liftable(codec, path, rel):
+    """Row 511 G3 (i): whether the served PACK_ARCHIVES pack at `path` gives Link his Liftable: True (its ActorParam has
+    a LiftableRef and the member it names is in the pack), False (not), None (no ActorParam member of that name, or
+    not readable: no check). husky 0.13.4: a seed's Player_Child was served without it and every carry of that Link
+    failed (design-fix-511 E1 cause 2)."""
+    try:
+        with open(path, "rb") as f:
+            members, _ = _members(codec.unpack(f.read()))
+    except Exception:   # (a file another tool is writing, a format this one does not read: no check)
+        return None
+    ap = members.get(player_actor_param(rel))
+    if not ap:
+        return None
+    ref = liftable_ref_of(ap[0])
+    return ref is not None and liftable_member(ref) in members
 # Two mods that change the same actor's pack (an archive of the actor's files: AI, parameters, physics). Longshot
 # serves the winner's whole pack, so the other mod's changed files in it were lost. With Character Select over an
 # OOTRR 0.9 seed: Player_Child and Player_Adult (the seed's Bunny Hood speed and boots change in Link's walk and boots
@@ -1491,9 +1558,16 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp_path = orig_path + ".txt"
     old = read_text(stamp_path)
     head = f"{MEMBERS_HEAD}\nout {file_line(root, path)}\n{ins}"
+    lift_check = rel in PACK_ARCHIVES and pack_file is not None and player_liftable(codec, pack_file, rel) is True
     if stamp_holds(old, head):
-        say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start).")
-        return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
+        if lift_check and player_liftable(codec, path, rel) is False:
+            # Row 511 G3 (i): never the stamp alone: a pack merged before the ActorParam edit (pack_edit) left the
+            # winner's without the LiftableRef; merged again from the kept copy.
+            say(f"Actor packs: {win_name}'s {rel} has no LiftableRef though merged at an earlier start: merged again.")
+        else:
+            say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start)."
+                + (" Its Player_Child gives Link his Liftable (checked)." if lift_check else ""))
+            return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
         os.makedirs(os.path.dirname(orig_path), exist_ok=True)
@@ -1572,7 +1646,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 # was kept: Character Select's - menu strip without co-op's tabs, even after the kit's start.
                 made = None
                 try:
-                    made = pack_edit(rel, name, {**games, **theirs, **take})
+                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas)
                 except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                     say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -1589,7 +1663,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 made = None
                 if mod_path == pack_path:   # (the pack's change made again on the winner's: both kept)
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs})
+                        made = pack_edit(rel, name, {**games, **theirs}, datas)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -1652,6 +1726,9 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp += prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
+    if lift_check and player_liftable(codec, path, rel) is False:
+        # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
+        say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
     lost = "other mod's change" if is_actor_pack(rel) else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
         f"{', '.join(sorted(take)) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}."
