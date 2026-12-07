@@ -1499,8 +1499,15 @@ void ApplyKitOptions() {
         ++set;
     }
     if (set != 0) {
+        // Longshot 4's start (OOT_COOP_KIT_START set, Longshot.exe play) exports no switches by design: the module reads
+        // them here, so that is said, not "without the kit's launcher" (design-v4-kit-mods P2; same count, same values).
+        const char* kit_start = std::getenv("OOT_COOP_KIT_START");
+        const bool v4_start = kit_start != nullptr && *kit_start != '\0' && std::strcmp(kit_start, "0") != 0;
         LOG_INFO(Core, "coop: {} switch(es) from {}\\coop-options.ini{} ({})", set, Utf8Path(kit),
-                 player ? " and this game's coop-player.ini" : "", found ? "the game was started without the kit's launcher" : "beside the game: no kit above it");
+                 player ? " and this game's coop-player.ini" : "",
+                 !found     ? "beside the game: no kit above it"
+                 : v4_start ? "read by the module: Longshot 4 start"
+                            : "the game was started without the kit's launcher");
     }
 }
 

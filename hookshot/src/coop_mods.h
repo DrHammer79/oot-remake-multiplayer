@@ -34,6 +34,8 @@ inline constexpr const char* kOldWindowLine =
     "Squadala's window is older than the game: update the kit to edit mods here";
 inline constexpr const char* kUnreadableLine = "The mods list cannot be read";
 inline constexpr const char* kSavingLine = "Saving...";
+// v4: SetOn(off) of a module-only row (Loader::ModuleOnlyLocked)
+inline constexpr const char* kModuleOnlyLine = "Longshot does not list this mod: its own On setting is its switch.";
 
 // One row of the tab. The first row wins a game file two mods have.
 struct Row {
@@ -202,6 +204,12 @@ private:
     std::string IdOf(std::string_view name) const;   // locked: the profile's id of a row (a folder with no entry:
                                                      // "local/<folder>", v4's id for it)
     bool CanEditLocked(std::string* why) const;      // locked: v4 edits possible now; else why not (a page line)
+    // locked, v4 (design-v4-kit-mods R2): a folder Longshot makes no row for (no profile.json entry and no romfs,
+    // exefs, cheats or mod.toml: the randomizer's control folder, mod.json and files only). Its own setting is its
+    // switch: never off by the list's default-off rule, never a mods-host request (Longshot would answer unknown_mod).
+    bool ModuleOnlyLocked(const Mod& m) const;
+    bool ModuleOnlyIdLocked(std::string_view id) const;   // locked: the row with that IdOf is module-only
+    void DropModuleOnlyLocked(State& state) const;        // locked: module-only rows taken out of state.off
 
     const std::filesystem::path root_;
     const Hooks hooks_;
