@@ -43,13 +43,15 @@ TEST_CASE("pickups: the one-time list of the kit's start (row 219)") {
     REQUIRE(own);
     CHECK(own->served.empty());
     std::string why;
-    for (const char* bad : {"", "coop-one-time-keys 3\nserved - -\n", "coop-one-time-keys 1\npickup 10\n",
+    for (const char* bad : {"", "coop-one-time-keys 4\nserved - -\n", "coop-one-time-keys 1\npickup 10\n",
                             "coop-one-time-keys 1\nserved - -\npickup zz\n", "coop-one-time-keys 1\nserved - -\npickup 0\n",
                             "coop-one-time-keys 1\nserved - -\nkey 10\n", "coop-one-time-keys 1\nserved x 12\n",
                             "coop-one-time-keys 1\nserved - -\nholder 11112222333344445\n",
                             "coop-one-time-keys 2\nserved - -\nflag 0\n", "coop-one-time-keys 2\nserved - -\nflag 123456789\n",
                             "coop-one-time-keys 2\nserved - -\nflag \n", "coop-one-time-keys 2\nserved - -\nflag xy\n",
-                            "coop-one-time-keys 2\nserved - -\ntwin 0\n"}) {
+                            "coop-one-time-keys 2\nserved - -\ntwin 0\n", "coop-one-time-keys 3\nserved - -\nheart 10\n",
+                            "coop-one-time-keys 3\nserved - -\nheart 10 rupee\n", "coop-one-time-keys 3\nserved - -\nheart 0 piece\n",
+                            "coop-one-time-keys 3\nserved - -\nheart zz container\n"}) {
         CAPTURE(bad);
         why.clear();
         CHECK_FALSE(CoopPickups::ParseOneTime(bad, &why));
@@ -73,6 +75,22 @@ TEST_CASE("pickups: an OOTRR 0.9.0 seed's gold twins in the one-time list (row 4
     CHECK(old->flags.empty());
 }
 
+TEST_CASE("pickups: the heart lines of a head 3 list (rows 514/515)") {
+    const auto list = CoopPickups::ParseOneTime(
+        "coop-one-time-keys 3\ngame 1\nserved - -\npickup 10\npickup 19\nheart 0000000000000010 piece\n"
+        "heart 19 container\n");
+    REQUIRE(list);
+    CHECK(list->pickups == std::vector<std::uint64_t>{0x10, 0x19});
+    REQUIRE(list->hearts.size() == 2);
+    CHECK(list->hearts[0].key == 0x10);
+    CHECK_FALSE(list->hearts[0].container);
+    CHECK(list->hearts[1].key == 0x19);
+    CHECK(list->hearts[1].container);
+    const auto old = CoopPickups::ParseOneTime("coop-one-time-keys 2\ngame 1\nserved - -\npickup 10\n");
+    REQUIRE(old);
+    CHECK(old->hearts.empty());
+}
+
 TEST_CASE("pickups: a one-time list's holders only while its served list is the same (row 219)") {
     const auto dir = ModTestDir("coop_one_time_test");
     std::filesystem::remove_all(dir);
@@ -80,7 +98,7 @@ TEST_CASE("pickups: a one-time list's holders only while its served list is the 
     WriteFile(dir / served, "the seed's list");
     const std::string head = "coop-one-time-keys 1\ngame 1\nserved " + served + " ";
     WriteFile(dir / CoopPickups::kOneTimeFile,
-              head + CoopPickups::Fnv64Hex("the seed's list") + "\npickup 10\nholder 13\ntwin 21\nflag 8a7b6c5d\n");
+              head + CoopPickups::Fnv64Hex("the seed's list") + "\npickup 10\nholder 13\ntwin 21\nflag 8a7b6c5d\nheart 10 piece\n");
     std::string note;
     auto list = CoopPickups::LoadOneTime(Utf8(dir / CoopPickups::kOneTimeFile), note);
     REQUIRE(list);
@@ -96,6 +114,7 @@ TEST_CASE("pickups: a one-time list's holders only while its served list is the 
     CHECK(list->holders.empty());
     CHECK(list->twins.empty());  // (row 471: another seed's gold twins are not the served game's)
     CHECK(list->flags.empty());
+    CHECK(list->hearts.size() == 1);  // (rows 514/515: the game's own placements stay)
     CHECK(note.find("1 one-time holders, 1 gold-twin pickups and 1 gold-twin flags left out") != std::string::npos);
     std::filesystem::remove_all(dir);
     CHECK_FALSE(CoopPickups::LoadOneTime(Utf8(dir / CoopPickups::kOneTimeFile), note));

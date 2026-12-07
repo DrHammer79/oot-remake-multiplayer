@@ -40,20 +40,29 @@ void Reset();
 // missed every placement no game had loaded since its start: one taken before a save + reload never loads again,
 // so no game shared its key and another player's copy was taken again; and a randomizer seed's shuffled pots,
 // crates, flying pots and beehives (made saved-once by the seed) were never shared at all.
-//   coop-one-time-keys 2   (1: an older kit's list, no twin/flag lines; still read)
+//   coop-one-time-keys 3   (1: an older kit's list, no twin/flag lines; 2: no heart lines; both still read)
 //   game <FNV-1a 64 of the game's own saved values list>
 //   served <path under the mods folder> <FNV-1a 64 of it>   (or "served - -": the game's own list)
 //   pickup <hex>   a placed one-time pickup (rupee, heart, heart piece, Gold Skulltula, token, ...)
 //   holder <hex>   a placement the served list saves once and the game's own list resets (a seed's pot)
 //   twin <hex>     row 471: the pickup a gold twin reveals (OOTRR >= 0.9.0 pot_slice/twin.rs pick_hash), saved once
 //   flag <hex>     row 471: the spot's named Bool `RandoBrk.<16 hex>` (Murmur3 hash, 1-8 hex), on once taken
+//   heart <hex> piece|container   rows 514/515: a pickup key that is a heart piece or a heart container
+//                  (coop_heart_restore.h: the host's save check counts the taken ones)
 inline constexpr const char* kOneTimeFile = "coop-one-time-keys.txt";
+
+// Rows 514/515: a placed heart piece or heart container (a `heart` line).
+struct OneTimeHeart {
+    std::uint64_t key = 0;
+    bool container = false;  // else a heart piece
+};
 
 struct OneTime {
     std::vector<std::uint64_t> pickups;
     std::vector<std::uint64_t> holders;
     std::vector<std::uint64_t> twins;  // row 471: gold-twin pickup keys (one-time, not holders)
     std::vector<std::uint32_t> flags;  // row 471: gold-twin spot flags (named Bool hashes)
+    std::vector<OneTimeHeart> hearts;  // rows 514/515: heart pieces and containers (game's own Banc, kept always)
     std::string served;      // the served list's path under the mods folder; empty: the game's own
     std::string served_fnv;  // its FNV-1a 64, 16 lower-case hex
 };

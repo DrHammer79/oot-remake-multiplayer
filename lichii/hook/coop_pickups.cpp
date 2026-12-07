@@ -160,8 +160,8 @@ std::optional<OneTime> ParseOneTime(std::string_view text, std::string* why) {
             line.remove_suffix(1);
         }
         if (number == 1) {
-            if (line != "coop-one-time-keys 1" && line != "coop-one-time-keys 2") {
-                return fail(number, "not a one-time list (coop-one-time-keys 1 or 2)");
+            if (line != "coop-one-time-keys 1" && line != "coop-one-time-keys 2" && line != "coop-one-time-keys 3") {
+                return fail(number, "not a one-time list (coop-one-time-keys 1, 2 or 3)");
             }
             head = true;
             continue;
@@ -199,6 +199,24 @@ std::optional<OneTime> ParseOneTime(std::string_view text, std::string* why) {
                 return fail(number, "a bad flag");
             }
             out.flags.push_back(static_cast<std::uint32_t>(flag));
+            continue;
+        }
+        if (line.starts_with("heart ")) {
+            // Rows 514/515: `heart <hex> piece|container` (the placement's actor, from the game's own Banc).
+            const std::string_view rest = line.substr(6);
+            const std::size_t space = rest.find(' ');
+            if (space == std::string_view::npos) {
+                return fail(number, "a heart line without its kind");
+            }
+            const std::string_view kind = rest.substr(space + 1);
+            std::uint64_t key = 0;
+            if (!Hex(rest.substr(0, space), key) || key == 0 || key == ~std::uint64_t{0}) {
+                return fail(number, "a bad heart key");
+            }
+            if (kind != "piece" && kind != "container") {
+                return fail(number, "a heart line that is not a piece or a container");
+            }
+            out.hearts.push_back(OneTimeHeart{key, kind == "container"});
             continue;
         }
         const bool pickup = line.starts_with("pickup ");
@@ -245,7 +263,8 @@ std::optional<OneTime> LoadOneTime(const std::string& file, std::string& note) {
         const auto now = list->served.empty() ? std::nullopt : ReadBytes(path.parent_path() / PathOf(list->served));
         if (!now || Fnv64Hex(*now) != list->served_fnv) {
             // (Row 471: a gold twin's pickup and flag are the seed's own rows too: kept from another seed, they
-            // would share keys and flags the served game does not have.)
+            // would share keys and flags the served game does not have. The heart lines stay, as the pickups: they
+            // are the game's own Banc's placements.)
             note = std::to_string(list->holders.size()) + " one-time holders, " + std::to_string(list->twins.size()) +
                    " gold-twin pickups and " + std::to_string(list->flags.size()) + " gold-twin flags left out: " +
                    (list->served.empty() ? std::string("no served list") : list->served) +
