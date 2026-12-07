@@ -812,9 +812,15 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // Only a THROW is a throw: main verb 46 seen at any frame of this lift from the hold on, up to the landed place, with no
 // Put 49, sub LiftDrop 26, pick or carry seen after it (row 507 B, design-fix-507 3B: the latch threw_; last verb wins).
 // A set-down (Put 49) and a drop by a hit (sub LiftDrop 26) stay the game's own place, as before.
-// carry-fable S3: the throw's velocity is measured over at least this long after the let-go (two 60 fps frames).
+// interactions-smooth P1: the throw mark goes on the FIRST frame the latch threw_ is set with the let-go known (the
+// let-go frame or later), its velocity our Link's flat facing x kMarkSpeed (the thrown game's ThrowVector takes only its
+// heading; the game's own throw sizes stay), sent on kMarkRepeat frames (the same lift) so one lost packet loses no throw.
+inline constexpr float kMarkSpeed = 2.0f;  // m/s: over kThrowHeadingMinSpeed, inside ThrowVelocityUsable
+inline constexpr int kMarkRepeat = 4;
+// Our facing not read on the mark frame only: the old carry-fable S3 measure (the copy's move over at least this long
+// after the let-go, two 60 fps frames) names the heading for that throw.
 inline constexpr std::uint64_t kThrowMeasureUs = 30'000;
-// carry-smooth-0121 (a), the director's ThrowLeft only (Director: our Link's main verb said Throw on the copy's let-go
+// carry-smooth-0121 (a), the director's ReleaseLeft only (Director: our Link's main verb said Throw on the copy's let-go
 // frame or this soon before it). The Lifter's throw no longer has a time window (row 507 B: the latch threw_).
 inline constexpr std::uint64_t kThrowLeftUs = 300'000;
 
@@ -895,8 +901,12 @@ public:
         std::uint8_t skipped = 0;
         const char* skip_why = nullptr;
         // lift-throw-0131-2 / row 419: our Link threw it this frame (out.place is the throw's flying place: the
-        // hands, no velocity: the thrown game's own throw flies it).
+        // hands; its velocity is the mark: our facing's heading, interactions-smooth P1).
         bool thrown = false;
+        // interactions-smooth P1: out.place is a repeat of the throw mark (2nd to kMarkRepeat-th), not a new throw.
+        bool repeat = false;
+        // interactions-smooth P1: the mark's heading is the copy's measured move (our facing was not read).
+        bool measured = false;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -910,12 +920,24 @@ public:
         throwing_ = throwing;
         throw_same_read_ = same_read;
     }
+    // interactions-smooth P1: our Link's flat facing this frame (FlatFacing of its rotation; nothing: not read).
+    void SetOurFacing(std::optional<Vec3> facing) { our_facing_ = facing; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
 
     Out Frame(const Vec3& our_link, const std::vector<CopyView>& copies, std::uint64_t now_us) {
         Out out;
+        // interactions-smooth P1: the throw mark again (same place, same lift) while no new lift started.
+        std::optional<proto::LiftPlace> repeat;
+        if (mark_left_ > 0) {
+            if (state_ == State::idle && mark_ && SameLift(mark_->lift, lift_)) {
+                repeat = mark_;
+                --mark_left_;
+            } else {
+                mark_left_ = 0;
+            }
+        }
         const CopyView* mine = nullptr;
         for (const auto& c : copies) {
             if (c.number == who_ && who_ != 0) mine = &c;
@@ -959,6 +981,15 @@ public:
             // frame of a refused press.
             return c == nullptr || !c->game || (Distance(*c->game, c->drawn) < kMovedM / 2 && !LiftGoesOn());
         });
+        if (repeat) {
+            if (!out.place && !out.ask && state_ == State::idle && SameLift(repeat->lift, lift_)) {
+                out.place = repeat;
+                out.thrown = true;
+                out.repeat = true;
+            } else {
+                mark_left_ = 0;  // a new ask or lift: its own places now
+            }
+        }
         return out;
     }
 
@@ -1142,24 +1173,32 @@ private:
                 return;
             }
         }
-        // lift-throw-0131-2 / row 419: a throw (its verb at the let-go or just after): one flying place, the hands.
-        // carry-fable S3: with the velocity our game's own throw gave the copy, MEASURED (its place now less the
-        // hands, over the time since the let-go, at least kThrowMeasureUs: the let-go frame itself has no move yet).
-        // The thrown game's Link gets off its seat and is given that velocity once; its own fall flies it and ends
-        // the lift at its own landing. Until then the places stay plain flying ones (still held there).
-        // Our lift is over: the copy follows the thrown player's own samples again.
+        // lift-throw-0131-2 / row 419: a throw: the flying place at the hands with a velocity (the mark). The thrown
+        // game's Lifter throws its Link by the game's own throw; the velocity names only the heading (ThrowVector).
+        // interactions-smooth P1: sent on the FIRST frame with the let-go known (release_) and the latch set (the
+        // let-go frame, or later when 46 is read late: row 507 B), no 30 ms wait: velocity = our facing x kMarkSpeed.
+        // Our facing not read: the old measure (the copy's move since the let-go, at least kThrowMeasureUs).
+        // Until the latch, the places stay plain flying ones (still held there). Our lift is over: the copy
+        // follows the thrown player's own samples again; the mark is repeated on the next kMarkRepeat-1 frames.
         if (release_ && threw_) {  // row 507 B R2: the latch, up to the landed place (Drop clears it)
-            const std::uint64_t dt = now_us - release_us_;
-            if (dt < kThrowMeasureUs) {
-                out.place = Place(proto::LiftPhase::flying, at);
-                last_ = at;
-                return;
-            }
-            const float s = static_cast<float>(dt) / 1e6f;
             out.place = Place(proto::LiftPhase::flying, *release_);
-            out.place->velocity = Vec3{(at[0] - (*release_)[0]) / s, (at[1] - (*release_)[1]) / s,
-                                       (at[2] - (*release_)[2]) / s};
+            if (our_facing_) {
+                out.place->velocity = Vec3{(*our_facing_)[0] * kMarkSpeed, 0.0f, (*our_facing_)[2] * kMarkSpeed};
+            } else {
+                const std::uint64_t dt = now_us - release_us_;
+                if (dt < kThrowMeasureUs) {
+                    out.place = Place(proto::LiftPhase::flying, at);
+                    last_ = at;
+                    return;
+                }
+                const float s = static_cast<float>(dt) / 1e6f;
+                out.place->velocity = Vec3{(at[0] - (*release_)[0]) / s, (at[1] - (*release_)[1]) / s,
+                                           (at[2] - (*release_)[2]) / s};
+                out.measured = true;
+            }
             out.thrown = true;
+            mark_ = out.place;
+            mark_left_ = kMarkRepeat - 1;
             Drop();
             return;
         }
@@ -1231,6 +1270,9 @@ private:
     bool threw_ = false;               // row 507 B: the throw latch (Carry R1)
     std::optional<Vec3> release_;      // the let-go: the hands' place ...
     std::uint64_t release_us_ = 0;     // ... and when
+    std::optional<Vec3> our_facing_;   // interactions-smooth P1 (SetOurFacing)
+    std::optional<proto::LiftPlace> mark_;  // interactions-smooth P1: the last throw mark ...
+    int mark_left_ = 0;                     // ... and how many repeats are still owed
     std::uint64_t lost_us_ = 0;        // row 402: since when the carried copy is missing (0: it is not)
 };
 
@@ -1370,18 +1412,25 @@ inline bool LiftsShared(bool connected, bool race) { return connected && !race; 
 // >= CoopShowDelay::kFloorUs). Placed from that frame on (the director's setter is the game's teleport) the copy was
 // pulled out of the game's own throw back into the hands, held there, then flown again on the samples' arc. So the
 // game's own throw keeps it: it stays left to the game (no place, turn or setter of ours, as while held) while the game
-// flies it, and is handed back to the samples once the game has it at rest (landed: kRestFrames frames moving less than
-// kRestM) and the samples are within kThrowHandM of it (they land on the same spot later), so the hand-over eases at
-// most that far, never back toward the hands. Guards: the game never flew it (at rest within kMovedM of the let-go:
-// handed back at once, as before this window); the samples land elsewhere (a wall on one screen): kThrowRestWaitMs
-// after the rest; any case: kThrowLeftMaxMs; the place not read: at once.
+// flies it, and is handed back once the game has it at rest (landed: kRestFrames frames moving less than kRestM).
+// interactions-smooth P1 (ReleaseLeft, was ThrowLeft; owner 2026-12-07: "throwing a player is still a bit laggy"): it
+// never waits on samples that keep moving (before: up to kThrowRestWaitMs 600 ms sitting, then a jump). Once the copy
+// rests it is handed back on the FIRST of: (a) the samples within kThrowHandM (caught_up: as before); (b) the samples
+// at rest (kRestFrames under kRestM) out of the hands (> kMovedM from the let-go place); (c) the samples' flight over:
+// out of the hands and their up/down speed (Target::velocity) under kLandVy for kLandFrames (no velocity: skipped);
+// (d) kHandBackWaitMs after the copy's rest. (b)-(d) EASE (the director eases the copy from the game's place to the
+// samples over kHandEaseMs; ReleaseEases), never a teleport. Guards: the game never flew it (at rest within kMovedM of
+// the let-go: handed back at once); kThrowLeftMaxMs; the place not read: at once.
 inline constexpr float kThrowHandM = 0.35f;                 // samples this near the landed copy: handed back
-inline constexpr std::uint64_t kThrowRestWaitMs = 600;      // landed, samples elsewhere: handed back after this
+inline constexpr float kLandVy = 0.5f;                      // m/s: the samples' up/down speed under it ...
+inline constexpr int kLandFrames = 4;                       // ... this many frames running: their flight is over
+inline constexpr std::uint64_t kHandBackWaitMs = 600;       // landed, samples elsewhere: handed back after this
+inline constexpr std::uint64_t kHandEaseMs = 200;           // (b)-(d): the hand-back eases over this
 inline constexpr std::uint64_t kThrowLeftMaxMs = 3000;      // a thrown copy is left to the game at most this long
 
-class ThrowLeft {
+class ReleaseLeft {
 public:
-    enum class End { none, caught_up, not_flown, rest_wait, cap, not_read };
+    enum class End { none, caught_up, not_flown, samples_rest, samples_landed, wait, cap, not_read };
 
     // The frame our Link's Lifter let go of this copy by a throw; `game`: where the game had it.
     void Start(const std::optional<Vec3>& game, std::uint64_t now_ms) {
@@ -1397,13 +1446,22 @@ public:
     }
 
     // One director frame. `game`: where the game has the copy (before any write of ours); `target`: where its player's
-    // samples put it now. True: still left to the game this frame. False: handed back (Ended() says why, once).
-    bool Frame(const std::optional<Vec3>& game, const Vec3& target, std::uint64_t now_ms) {
+    // samples put it now, `velocity` their speed (Target::velocity; nothing: not known). True: still left to the game
+    // this frame. False: handed back (Ended() says why, once; ReleaseEases(Ended()): eased, not set).
+    bool Frame(const std::optional<Vec3>& game, const Vec3& target, const std::optional<Vec3>& velocity,
+               std::uint64_t now_ms) {
         if (!active_) return false;
         if (!game) return Stop(End::not_read);
         flown_ = std::max(flown_, Distance(*game, from_));
         still_ = Distance(*game, last_) < kRestM ? still_ + 1 : 0;
         last_ = *game;
+        // The samples: out of the hands, at rest, or with their flight over.
+        const bool out = Distance(target, from_) > kMovedM;
+        samples_still_ = samples_last_ && Distance(target, *samples_last_) < kRestM ? samples_still_ + 1 : 0;
+        samples_last_ = target;
+        samples_low_ = velocity && std::isfinite((*velocity)[1]) && std::fabs((*velocity)[1]) < kLandVy
+                           ? samples_low_ + 1
+                           : 0;
         if (now_ms - std::min(now_ms, since_ms_) >= kThrowLeftMaxMs) return Stop(End::cap);
         if (still_ < kRestFrames) {
             rest_ms_ = 0;
@@ -1411,15 +1469,17 @@ public:
         }
         if (flown_ < kMovedM) return Stop(End::not_flown);
         if (Distance(target, *game) <= kThrowHandM) return Stop(End::caught_up);
+        if (out && samples_still_ >= kRestFrames) return Stop(End::samples_rest);
+        if (out && samples_low_ >= kLandFrames) return Stop(End::samples_landed);
         if (rest_ms_ == 0) rest_ms_ = std::max<std::uint64_t>(now_ms, 1);
-        if (now_ms - std::min(now_ms, rest_ms_) >= kThrowRestWaitMs) return Stop(End::rest_wait);
+        if (now_ms - std::min(now_ms, rest_ms_) >= kHandBackWaitMs) return Stop(End::wait);
         return true;
     }
 
     bool Active() const { return active_; }
     End Ended() const { return ended_; }
     float Flown() const { return flown_; }
-    void Reset() { *this = ThrowLeft{}; }
+    void Reset() { *this = ReleaseLeft{}; }
 
 private:
     bool Stop(End why) {
@@ -1434,18 +1494,28 @@ private:
     Vec3 last_{};
     float flown_ = 0.0f;
     int still_ = 0;
+    std::optional<Vec3> samples_last_;
+    int samples_still_ = 0;
+    int samples_low_ = 0;
     std::uint64_t since_ms_ = 0;
     std::uint64_t rest_ms_ = 0;
 };
 
-inline const char* ThrowLeftText(ThrowLeft::End e) {
+// interactions-smooth P1: a hand-back the director eases (kHandEaseMs from the game's place), not sets.
+inline bool ReleaseEases(ReleaseLeft::End e) {
+    return e == ReleaseLeft::End::samples_rest || e == ReleaseLeft::End::samples_landed || e == ReleaseLeft::End::wait;
+}
+
+inline const char* ReleaseLeftText(ReleaseLeft::End e) {
     switch (e) {
-    case ThrowLeft::End::caught_up: return "landed and its samples caught up";
-    case ThrowLeft::End::not_flown: return "the game did not fly it";
-    case ThrowLeft::End::rest_wait: return "landed, its samples elsewhere";
-    case ThrowLeft::End::cap: return "the time cap";
-    case ThrowLeft::End::not_read: return "its place not read";
-    case ThrowLeft::End::none: break;
+    case ReleaseLeft::End::caught_up: return "landed and its samples caught up";
+    case ReleaseLeft::End::not_flown: return "the game did not fly it";
+    case ReleaseLeft::End::samples_rest: return "rest";
+    case ReleaseLeft::End::samples_landed: return "landed";
+    case ReleaseLeft::End::wait: return "wait";
+    case ReleaseLeft::End::cap: return "the time cap";
+    case ReleaseLeft::End::not_read: return "its place not read";
+    case ReleaseLeft::End::none: break;
     }
     return "-";
 }
@@ -1751,15 +1821,16 @@ public:
         // none; a late one is not taken).
         if (thrown_) return;
         if (m.phase == proto::LiftPhase::flying && m.velocity) {
-            // Row 419: the carrier threw (a throw's place carries the velocity field, as a mark only: its value is
-            // never used): the carrier copy's Lifter throws our Link by the game's own throw. A flying place without
-            // it is a set-down on its way to its landed place: still held until then.
+            // Row 419: the carrier threw (a throw's place carries the velocity field as the mark; its value names only
+            // the heading, ThrowVector: the carrier's facing x kMarkSpeed, interactions-smooth P1): the carrier copy's
+            // Lifter throws our Link by the game's own throw. A repeat of the mark returns above (thrown_). A flying
+            // place without it is a set-down on its way to its landed place: still held until then.
             thrown_ = true;
             fell_ = false;
             ResetLanding();
             thrown_us_ = now_us;
             held_at_throw_ = held_last_;
-            throw_velocity_ = *m.velocity;  // carry-fable S3: the carrier game's measured velocity (given once)
+            throw_velocity_ = *m.velocity;  // the mark's velocity: its heading only (ThrowVector)
             return;
         }
         place_us_ = now_us;

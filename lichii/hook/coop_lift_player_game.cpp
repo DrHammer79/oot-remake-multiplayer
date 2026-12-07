@@ -367,6 +367,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // lift-throw-0131-2 / row 419: a throw is said by one flying place (no velocity: the thrown game's own throw).
         // Row 507 B: from the same read as the lift verb (the latch clears on a Put only when both are one read).
         g.lifter.SetOurThrow(our_read.throws, our_lift.has_value());
+        // interactions-smooth P1: the throw mark's heading is our Link's facing (nothing: not read; the old measure).
+        g.lifter.SetOurFacing(reading && reading->rotation ? FlatFacing(*reading->rotation) : std::nullopt);
         // carry-edge-0121: we went down (any DBNO state but up, or dead) while lifting: the lift ends here, and the
         // director lets the game drop the copy by its own let-go if our Lifter still holds it (no half state: the
         // carried player is never left held by a downed or dead carrier).
@@ -394,10 +396,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                      f != copy_facings.end() ? std::optional<Vec3>(f->second) : std::nullopt, our_link,
                                      FlatFacing(*reading->rotation));
         }
-        if (out.thrown && out.place) {  // lift-throw-0131-2 / row 419: one flying place (the hands), then let go
-            LOG_INFO(Core, "coop: lift: P{} thrown from {:.2f} {:.2f} {:.2f} (its game's own throw flies its real "
-                           "Link; our copy follows its samples)",
-                     out.place->lifted, out.place->position[0], out.place->position[1], out.place->position[2]);
+        // lift-throw-0131-2 / row 419: the throw mark (the hands), then let go; interactions-smooth P1: sent again on
+        // the next kMarkRepeat-1 frames (same lift; the thrown game takes the first and ignores the rest).
+        if (out.thrown && out.place && !out.repeat) {
+            LOG_INFO(Core, "coop: lift: P{} thrown from {:.2f} {:.2f} {:.2f} (heading {}; mark x{}; its game's own throw "
+                           "flies its real Link; our copy follows its samples)",
+                     out.place->lifted, out.place->position[0], out.place->position[1], out.place->position[2],
+                     out.measured ? "measured: our facing not read" : "our facing", CoopLiftPlayer::kMarkRepeat);
         }
         // Row 312 round 8: no copy to look at while our Link lifts (each skip is said, none silent).
         if (!g.lifter.OurLinkLiftsNow() || !copies.empty()) {
