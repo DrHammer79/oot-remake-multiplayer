@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_original.h"
 
-#include <cstdlib>
-
 #include "coop_i18n.h"
 
 #include <algorithm>
@@ -192,12 +190,7 @@ void Tab::Flip() {
         note_ = "Could not write " + Utf8(options_) + ".";
         return;
     }
-    if (const char* profile = std::getenv("LONGSHOT_PROFILE"); profile != nullptr && *profile != '\0') {
-        // Longshot v4: the list is profile.json and the module is off (no pipe to the Squadala window): the next
-        // start's boot call puts the saved mods back before the game reads the list (coop_start_merge.h); the kit's
-        // start does it before the builder (Sync-KitOriginalMods).
-        note_.clear();
-    } else if (!ApplyMods(mods_, want, why)) {
+    if (!ApplyMods(mods_, want, why)) {
         note_ = "The switch is saved, but " + why + ".";
     } else {
         note_.clear();

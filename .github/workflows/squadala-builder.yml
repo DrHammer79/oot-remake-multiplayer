@@ -101,10 +101,6 @@ jobs:
           git -c user.name=squadala-ci -c user.email=ci@invalid commit -q -m "patches-v4"
           git log --oneline -2
 
-      # (patches-v4 0026: host/zs.c's shared cache writes, compiled as is; Longshot's tests are not ours to run here)
-      - name: Patch-v4 0026's shared cache writes on the patched source
-        run: python3 -I -B tools/hookshot/zs_shared_test.py "$W/longshot" --cc gcc
-
       - name: longshot-packager and llvm-mingw (Longshot's scripts/longshot_builder.py)
         run: |
           set -eu

@@ -51,9 +51,6 @@ public:
     // The tab came to show: the folder is read again (a mod dropped in shows). The page stays.
     void Show();
     void Hide();  // typing ends, its text dropped
-    // Longshot v4: the Squadala window's answers to this page's edits (Loader::PollEdits) as the page's note; the rows
-    // read profile.json again after one. At every page build, before view().
-    void Poll();
     bool Press(Input input);  // false: nothing took it (Back on the list: the menu closes)
     void Select(std::size_t row);
     void Click(std::size_t row, int side);  // side -1 / 1: the value's halves, 0: the name
