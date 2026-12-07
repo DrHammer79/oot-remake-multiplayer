@@ -315,6 +315,8 @@ struct Counts {
     std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
     std::uint64_t copy_back = 0;     // boss-copy-sync: a copy's own value put back to its owner's (not in `put`)
     std::uint64_t copy_refused = 0;  // boss-copy-sync: ... that the game's setter left alone (a locked key)
+    std::uint64_t made_ours = 0;        // fix-528 phase 1: a boss made ours (role copy -> owner)
+    std::uint64_t made_ours_state = 0;  // fix-528 phase 1: ... with its old owner's move state come
 };
 
 // boss-copy-sync (rows 222, 286, 287): what a COPY puts back. Its own AI runs the owner's moves (the boss table puts
