@@ -154,6 +154,7 @@
 #include "coop_svc.h"
 #include "coop_time.h"
 #include "coop_ui_ipc.h"
+#include "coop_ui_restart.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -5420,7 +5421,33 @@ static void StartUiWindow() {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
     };
+    // Row 0019: the picture beside the page (the Customize page's Link), its live place the window's `rect`.
+    menu.picture = [](int tab, HosCoopMenuPicture* out) { return hos_coop_menu_picture(tab, out); };
+    // Row 0072: the Mods tab's Reset game. The window asks once more, then the module restarts through the kit's start
+    // file (coop_ui_restart.h); a game the kit did not start gets Longshot's own restart, asked by the window.
+    menu.restart_ask = [] {
+        CoopUiIpc::RestartAsk ask;
+        ask.kit = CoopUiRestart::Kit();
+        ask.text = CoopI18n::Tr("Restart the game now?");
+        return ask;
+    };
+    menu.restart = [](bool yes) {
+        static CoopBoundary::Site site{"coop_ui_restart"};
+        CoopExportGuard::Guard(site, 0, [&]() -> int {
+            if (!yes) {
+                LOG_INFO(Core, "restart: the Squadala window's question answered no");
+                return 0;
+            }
+            return CoopUiRestart::Restart([](const char* line) { LOG_INFO(Core, "{}", line); }) ? 1 : 0;
+        });
+    };
     CoopUiIpc::StartServer(std::move(menu));
+}
+// The host's clean close with an exit code (Longshot v4's hos_quit, patches-v4 0018), for the module's own restart
+// through the kit's start file (coop_ui_restart.h, row 0072). An optional export: the bridge calls it once, after
+// hos_coop_start; a host without it (v3's Hookshot) never does, and the restart is Hookshot's own there.
+COOP_HOOKSHOT_EXPORT void hos_coop_set_quit(void (*quit)(int code)) {
+    CoopUiRestart::SetQuit(quit);
 }
 // The player camera's angles (hos_coop_turn.h, patch 0040): turned with the Customize page's orbit, so the game's
 // own collision places the eye.

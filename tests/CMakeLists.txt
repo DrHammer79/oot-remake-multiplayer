@@ -322,7 +322,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/local_start_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_local_start.cpp
   hookshot/menu_handoff_test.cpp
   hookshot/ui_ipc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_codec.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_restart_os.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp

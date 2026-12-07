@@ -160,4 +160,98 @@ export default {
     assert.ok(!game.ui.window("Squadala")?.open);
     assert.equal(inputs(fake, "back").length, 0);
   },
+
+  // ---- group G2: the picture, its live place, the wants (rows 0019, 0037, 0039, 0072) ----
+
+  "a flat picture is drawn in a square, in order; its colours and outlines as the module says": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    fake.send({ t: "picture", tab: 0, rev: 1, live: 0, shapes: [
+      [0x204080ff, 0, 0, 0, 1, 0, 1, 1, 0, 1],
+      [0xffffff80, 1, 0.25, 0.25, 0.75, 0.25, 0.5, 0.75],
+      [0x11223344, 0, 0.5, 0.5, 0.6, 0.6],   // (two points: left out)
+    ] });
+    await game.frames(3);
+    const paths = (game.ui.canvas() as { op: string; fill?: unknown; stroke?: unknown; points?: number[][] }[])
+      .filter((c) => c.op === "path");
+    assert.equal(paths.length, 2, JSON.stringify(paths));
+    assert.ok(paths[0].fill != null && paths[0].stroke == null, `the first filled: ${JSON.stringify(paths[0])}`);
+    assert.ok(paths[1].stroke != null && paths[1].fill == null, `the second an outline: ${JSON.stringify(paths[1])}`);
+    assert.deepEqual(paths[0].points![2], [320, 320], "the unit square is the 320 px picture");
+  },
+
+  "a live picture draws no square, and the window tells the module the game's picture right of it": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    await game.frames(3);
+    const rects = () => fake.got.filter((m) => m.t === "rect");
+    const last = () => rects()[rects().length - 1];
+    assert.ok(rects().length >= 1, "a rect once the window is laid out");
+    const r = last();
+    assert.equal(r.open, true);
+    assert.equal(r.tab, 0);
+    assert.ok((r.x0 as number) > 0 && (r.x0 as number) <= 0.9, `x0 ${r.x0}: the window's right edge`);
+    assert.equal(r.x1, 1);
+    assert.equal(r.y0, 0);
+    assert.equal(r.y1, 1);
+    assert.ok((r.aspect as number) > 0.5 && (r.aspect as number) < 4, `aspect ${r.aspect}`);
+    fake.send({ t: "picture", tab: 0, rev: 1, live: 0, shapes: [[0xff0000ff, 0, 0, 0, 1, 0, 1, 1]] });
+    await game.frames(2);
+    assert.equal(game.ui.findAll({ kind: "Canvas" }).length, 1, "flat: the square");
+    fake.send({ t: "picture", tab: 0, rev: 2, live: 1, shapes: [] });
+    await game.frames(2);
+    assert.equal(game.ui.findAll({ kind: "Canvas" }).length, 0, "live: no square (the game shows beside the window)");
+    const n = rects().length;
+    await game.frames(40, { dt: 0.05 });
+    assert.equal(rects().length, n, "the same place is not sent again");
+    fake.send({ t: "want", what: "close" });
+    await game.frames(3);
+    assert.equal(last().open, false, "closed: the place is gone");
+  },
+
+  "want longshot opens Longshot's own menu and leaves the window as it is": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    fake.send({ t: "want", what: "longshot" });
+    await game.frames(3);
+    assert.ok(game.ui.window("Squadala")?.open, "the window stays");
+    assert.equal(inputs(fake).length, 0, "no press of the module's");
+  },
+
+  "want restart asks once more; Restart now answers yes, through the kit": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    fake.send({ t: "want", what: "restart", how: "kit", text: "Restart the game now?" });
+    await game.frames(3);
+    const t = game.ui.text();
+    assert.ok(t.includes("Restart the game now?") && t.includes("Restart now") && t.includes("Not now"));
+    game.ui.nav("confirm");   // (Restart now has the focus)
+    await game.frames(3);
+    const answers = fake.got.filter((m) => m.t === "restart");
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].answer, "yes");
+    assert.ok(!game.modsTab.edits().includes("restartToApply"), "the kit's restart is the module's");
+    assert.ok(game.ui.text().includes("Host a game"), "the page again");
+  },
+
+  "a game the kit did not start: yes restarts through Longshot's builder; B is not now": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    fake.send({ t: "want", what: "restart", how: "longshot", text: "Restart the game now?" });
+    await game.frames(3);
+    game.ui.nav("back");
+    await game.frames(4);
+    let answers = fake.got.filter((m) => m.t === "restart");
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].answer, "no");
+    assert.equal(inputs(fake, "back").length, 0, "B on the question is not the module's Back");
+    assert.ok(game.ui.window("Squadala")?.open, "the window stays, on its page");
+    fake.send({ t: "want", what: "restart", how: "longshot", text: "Restart the game now?" });
+    await game.frames(3);
+    game.ui.press("Restart now");
+    await game.frames(3);
+    answers = fake.got.filter((m) => m.t === "restart");
+    assert.equal(answers[answers.length - 1].answer, "yes");
+    assert.ok(game.modsTab.edits().includes("restartToApply"), JSON.stringify(game.modsTab.edits()));
+  },
 } satisfies Tests;
