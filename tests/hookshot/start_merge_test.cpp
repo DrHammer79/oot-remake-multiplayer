@@ -99,7 +99,7 @@ TEST_CASE("start merge: the home is <version>/squadala for a builds/<name> game,
     CHECK(Home(fs::path("C:/dev/game")) == fs::path("C:/dev/game"));
 }
 
-TEST_CASE("start merge: the saved list, one id a line; net and ipc permissions asked or not") {
+TEST_CASE("start merge: the saved list, one id a line: net and ipc permissions asked or not") {
     CHECK(ParseSaved("# c\r\nlocal/a\r\n\n  someone/b \nlocal/a\n") == std::vector<std::string>{"local/a", "someone/b"});
     CHECK(ParseSaved(SavedText({"x/y", "local/z"})) == std::vector<std::string>{"x/y", "local/z"});
     CHECK_FALSE(AsksNetOrIpc("[mod]\nid = \"a\"\npermissions = [\"ui\", \"gfx.seen\"]\n"));
@@ -279,4 +279,56 @@ TEST_CASE("start merge: a watched request's result is kept for its sender as wel
     CHECK_FALSE(edits.TakeWatched(seq));     // (once)
     CHECK_FALSE(edits.TakeWatched(plain));   // (not watched)
     CHECK(edits.TakeResults().size() == 2);
+}
+
+extern "C" void hos_coop_before_mods(const char* game_dir, const char* profile_dir);
+
+namespace {
+std::string U8(const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+std::string LastLine(const fs::path& p) {
+    std::string t = Slurp(p);
+    while (!t.empty() && t.back() == '\n') t.pop_back();
+    return t.substr(t.find_last_of('\n') == std::string::npos ? 0 : t.find_last_of('\n') + 1);
+}
+}  // namespace
+
+TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python, the kit found by coop-kit.txt") {
+    Profile p("start-merge-boot");
+    const fs::path version = p.root / "longshot-4.0.0";
+    const fs::path game = version / "builds" / "default";
+    fs::create_directories(game);
+    const fs::path home = version / "squadala";
+    hos_coop_before_mods(U8(game).c_str(), "");
+    if (std::getenv("LONGSHOT_PROFILE") == nullptr) CHECK(LastLine(home / kOutFile) == "no profile");
+    TakeBootLog();
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
+    hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
+    CHECK(LastLine(home / kOutFile) == "no kit");
+    REQUIRE(CoopProfileMods::Boot());
+    CHECK(CoopProfileMods::Boot()->entries.size() == 1);   // (the boot read)
+    const fs::path kit = p.root / "kit";
+    Put(kit / "tools" / "puppet_pack" / "merge_tables.py", "print('merged')\n");
+    Put(home / kKitFile, U8(kit) + "\r\n");
+    REQUIRE(FindKit(game, home));
+    CHECK(*FindKit(game, home) == kit);
+#ifdef _WIN32
+    hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
+    CHECK(LastLine(home / kOutFile) == "no python");   // (the kit's own Python only)
+#endif
+    // a kit file naming a folder without the tool: not a kit (the names under it are fixed)
+    Put(home / kKitFile, U8(p.root / "elsewhere") + "\n");
+    CHECK_FALSE(FindKit(game, home));
+    // Original game on (the kit's coop-options.ini beside its tool): the fix-up, no merge
+    Put(home / kKitFile, U8(kit) + "\n");
+    Put(kit / "coop-options.ini", "original_game = on\n");
+    fs::remove(home / kOutFile);
+    hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
+    CHECK_FALSE(p.On("local/grass"));
+    CHECK_FALSE(fs::exists(home / kOutFile));
+    bool said = false;
+    for (const auto& l : TakeBootLog()) said = said || l.find("put in step") != std::string::npos;
+    CHECK(said);
 }
