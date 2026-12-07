@@ -2104,6 +2104,16 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                                                           : CoopLiftPlayer::CarrierHere::no_lifter),
                     std::memory_order_relaxed);
             }
+            // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy). Here, in
+            // the real Player's branch (it returns below: review-fix-511 CHANGES 1), shown and not parked.
+            if (slot.number < kDonorBase && !slot.native_parked &&
+                slot.steps.Frame(slot.actor,
+                                 t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
+                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                Say(CoopPuppetSound::StepsLine(slot.number, user,
+                                               user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
+            }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
             if (auto c = ObjectHoldCall(slot, guest, t, false)) return c;  // row 414
@@ -2145,14 +2155,6 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             const auto say = [this](const std::string& line) { Say(line); };
             if (VoiceLines()) {
                 CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
-            }
-            // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy).
-            if (slot.native && !slot.native_parked && slot.number < kDonorBase &&
-                slot.steps.Frame(slot.actor, t->anim && t->anim->name == "Move", now_ms)) {
-                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
-                Say(CoopPuppetSound::StepsLine(slot.number, user,
-                                               user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
-                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
             }
             if (!OcarinaSoundOn()) {
                 // notes are received and logged by the receiver, not played
