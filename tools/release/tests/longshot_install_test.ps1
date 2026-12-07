@@ -257,5 +257,81 @@ public static class FakeLongshot {
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+# --- I6: the puppet pack beside the build (puppet-pack.ps1, design-longshot4-install phase I6; design-fix-526) ---------
+$packRoot = Join-Path $env:TEMP "oot-i6-pack-$PID"
+try {
+    # The pack's line every 10 s says about how long is left.
+    Check ((Get-SquadalaPackLine 65 0 0 22) -eq '  Puppet pack... 1:05 so far, about 21 min left') "i6 line: before any tool line, the estimate less the time so far [$(Get-SquadalaPackLine 65 0 0 22)]"
+    Check ((Get-SquadalaPackLine 300 14 70 22) -match '5:00 so far, about 13 min left$') 'i6 line: the tool''s last "about 14 min left" less the minute since'
+    Check ((Get-SquadalaPackLine 1500 0 0 22) -match 'longer than expected, still working$') 'i6 line: past the estimate it never says a negative time'
+    Check ((Get-SquadalaPackEstimate $true $false) -eq 22 -and (Get-SquadalaPackEstimate $true $true) -eq 4 -and (Get-SquadalaPackEstimate $false $false) -eq 4) 'i6 estimate: 20+ min only for Character Select voices not yet kept'
+    # Only whole lines are read while the tool writes; the rest at its end.
+    New-Item -ItemType Directory -Force -Path $packRoot | Out-Null
+    $lf = Join-Path $packRoot 'lines.txt'
+    [System.IO.File]::WriteAllText($lf, ('one{0}{1}two{1}thr' -f [char]13, [char]10))
+    $r1 = Read-SquadalaNewLines $lf 0
+    $r2 = Read-SquadalaNewLines $lf $r1.Pos -All
+    Check ((@($r1.Lines) -join '|') -eq 'one|two' -and (@($r2.Lines) -join '|') -eq 'thr') "i6 lines: whole lines while running, the last part at the end [$(@($r1.Lines) -join '|') / $(@($r2.Lines) -join '|')]"
+    # The v4 profile's mods list switches the Character Select mod the pack looks at (kit-paths.ps1, as build.py).
+    $prof = Join-Path $packRoot 'home\profile'
+    $cs = Join-Path $prof 'mods\OoT CS'
+    Write-File (Join-Path $cs 'characters.json') '{"format": 1, "mod": "OoT Character Select", "characters": []}'
+    Write-File (Join-Path $prof 'profile.json') '{"v": 1, "name": "Squadala", "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": false}]}'
+    $man = Join-Path $prof 'mods\_coop-puppet.new\coop_puppet.json'
+    Check ((Test-KitModListOff (Join-Path $prof 'mods') 'OoT CS') -and -not (Get-KitCharacterSelectSeen $man -Folder)) 'i6 v4 profile: Character Select switched off in profile.json -> not seen'
+    Write-File (Join-Path $prof 'profile.json') '{"v": 1, "name": "Squadala", "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": true}]}'
+    Check (-not (Test-KitModListOff (Join-Path $prof 'mods') 'OoT CS') -and (Get-KitCharacterSelectSeen $man -Folder) -eq $cs) 'i6 v4 profile: switched on -> seen beside the pack''s make folder'
+    Remove-Item -LiteralPath $cs -Recurse -Force
+
+    # A make with a fake pack tool (needs a Python on this PC; the kit's own is Longshot's, puppet-pack.ps1 Get-SquadalaPackPython).
+    $py = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($py) { $ErrorActionPreference = 'Continue'; $one = "$(& $py.Source -c 'print(1)' 2>$null)"; $ErrorActionPreference = 'Stop'; if ($one.Trim() -ne '1') { $py = $null } }   # (not the Store's python.exe stub)
+    if (-not $py) { Write-Host 'skip i6 make: no python.exe on this PC' } else {
+        $script:SquadalaPackPython = $py.Source
+        $pkit = Join-Path $packRoot 'kit'
+        $sqh = Join-Path $packRoot 'home'
+        # (the fake tool: one line, then FAKE_PACK_SLEEP s of silence; it keeps a partial count in the voice cache and
+        # carries on from it, as voices.py with voice_cache.Partial does; writes the pack only at the end)
+        Write-File (Join-Path $pkit 'tools\puppet_pack\build.py') @'
+import json, os, sys, time
+a = sys.argv
+mod = a[a.index("--mod-dir") + 1]; vc = a[a.index("--voice-cache") + 1]
+part = os.path.join(vc, ".partial-test", "done.txt")
+os.makedirs(os.path.dirname(part), exist_ok=True)
+done = int(open(part).read()) if os.path.isfile(part) else 0
+if done:
+    print(f"voices: {done} of 3 kept from the start that was stopped")
+print(f"voices: {done} of 3 done (0 min, about 9 min left)")
+open(part, "w").write(str(done + 1))
+time.sleep(int(os.environ.get("FAKE_PACK_SLEEP", "0")))
+os.makedirs(mod, exist_ok=True)
+json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
+sys.exit(int(os.environ.get("FAKE_PACK_EXIT", "0")))
+'@
+        $game = Join-Path $packRoot 'game.nup'
+        Write-File $game 'nup'
+        $pp = Get-SquadalaPackPaths $sqh $prof
+        Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 1}'
+        # 1. Closed mid-way: the old pack stays in play; the next start carries on (not restarts) and puts the new one in.
+        $env:FAKE_PACK_SLEEP = '60'
+        $m = Start-SquadalaPackMake $pkit $sqh $prof $game -Force 6>$null
+        Start-Sleep -Seconds 2
+        $m.Proc.Kill(); [void]$m.Proc.WaitForExit(5000)
+        Check ((Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 1}' -and (Test-Path -LiteralPath $pp.Note)) 'i6 stop: the window closed mid-way -> the pack from before still in place, the make''s note left'
+        $env:FAKE_PACK_SLEEP = '12'
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        Check (($out -match 'stopped last time') -and ($out -match 'voices: 1 of 3 kept from the start that was stopped')) "i6 resume: the next start says the stop and carries on from the kept voices [$($out -join ' / ')]"
+        Check ([bool]($out -match '^  Puppet pack\.\.\. 0:1\d so far, about \d+ min left$')) 'i6 progress: 10 s without a tool line -> the pack''s line with the time left'
+        Check ($script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) 'i6 done: the new pack in place, the make folder and note gone'
+        # 2. A failed make: the pack before stays, the half one goes.
+        $env:FAKE_PACK_SLEEP = '0'; $env:FAKE_PACK_EXIT = '3'
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        Check (-not $script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and ($out -match 'could not be made \(code 3')) "i6 failed make: the pack before stays, the half one gone [$($out -join ' / ')]"
+        $script:SquadalaPackPython = ''
+    }
+} finally {
+    $env:FAKE_PACK_SLEEP = ''; $env:FAKE_PACK_EXIT = ''
+    Remove-Item -LiteralPath $packRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
