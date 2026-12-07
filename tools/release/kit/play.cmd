@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Asks for the server address and your name the first time, writes
 rem emulator\user\config\coop.ini and starts the emulator.
 rem "play.cmd change" asks again.

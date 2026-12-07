@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Squadala (OoT co-op on Longshot): double-click this. It checks everything, builds the game from your own game file the first
 rem time (it asks for the file once), updates itself and starts the game. Host and Join are in the game's menu.
 rem First what Windows itself may block (scripts\windows-checks.ps1, run as text so a policy that refuses script
