@@ -2875,7 +2875,7 @@ TEST_CASE("hookshot: patch-v4 0027 (design-longshot4-install I1): the module's o
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0027-coop-v4-module-home.patch");
     CHECK(NewFile(patch, "host/hos_coop_home.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_home.h"));
     char out[64];
-    auto home = [&](const char* exe, std::size_t cap = sizeof out) {
+    auto home = [&](const char* exe, std::size_t cap = 64) {   // (sizeof out: MSVC C2648 on a captured member)
         const std::size_t n = hos_coop_home(exe, out, cap);
         CHECK(n == std::strlen(out));
         return std::string(out);
@@ -2924,7 +2924,7 @@ TEST_CASE("hookshot: patch-v4 0028 (design-longshot4-install A3 4+5): coop.ini p
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0028-coop-v4-settings-home.patch");
     CHECK(NewFile(patch, "host/hos_coop_ini.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_ini.h"));
     char out[96];
-    auto pick = [&](const char* profile, const char* home, char sep, std::size_t cap = sizeof out) {
+    auto pick = [&](const char* profile, const char* home, char sep, std::size_t cap = 96) {   // (sizeof out: MSVC C2648)
         const std::size_t n = hos_coop_ini_pick(profile, home, sep, IniThere, out, cap);
         CHECK(n == std::strlen(out));
         return std::string(out);

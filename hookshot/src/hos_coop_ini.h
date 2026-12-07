@@ -25,6 +25,7 @@
 static inline size_t hos_coop_ini_pick(const char *profile, const char *home, char sep, int (*exists)(const char *path),
                                        char *out, size_t cap) {
     if (cap) out[0] = 0;
+    if (!home || !*home) return 0;   /* (no module home: no co-op, whatever the profile has) */
     if (profile && *profile && exists) {
         size_t n = strlen(profile);
         while (n > 1 && (profile[n - 1] == '/' || profile[n - 1] == '\\')) --n;   /* (a trailing separator dropped) */
@@ -39,7 +40,6 @@ static inline size_t hos_coop_ini_pick(const char *profile, const char *home, ch
         }
         if (cap) out[0] = 0;
     }
-    if (!home || !*home) return 0;
     const size_t h = strlen(home);
     const size_t len = h + 1 + sizeof HOS_COOP_INI_NAME - 1;
     if (len + 1 > cap) return 0;
