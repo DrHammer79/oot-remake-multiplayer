@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "coop/host/key_item_tally.hpp"
+#include "coop_chat_history.h"
 #include "coop_menu_state.h"
 #include "coop_menu_nav.h"
 #include "coop_pause_menu.h"
@@ -603,7 +604,11 @@ struct Session {
     int listed = 0;         // the Players view: how many players it lists
     int self = -1;          // the Players view: our own place in its list (-1 not listed): no view of our own
     int page = 0;           // the Players view: its page (PlayerIndex)
-    int chat_page = -1;     // the Players view's chat list: its page from the oldest, -1 the newest (coop_chat_history.h)
+    // the Players / Chat view's chat list: the place read (rows back from the newest, CoopChatHistory::Place), the
+    // rows it shows (7, 6 on a pack with 7 list panes) and the seen mark its "New" row follows (CoopChatHistory::NewMark)
+    CoopChatHistory::Place chat_place{};
+    int chat_rows = 7;
+    std::uint64_t chat_seen_ms = ~std::uint64_t{0};
     int player = 0;         // a player's view: 0 that player left, 1 it is us, 2 another player
 };
 // The Players view: which player (an index of the list) a row shows on a page, or -1. Up to `slots` fit (rows
@@ -790,6 +795,11 @@ struct ListLine {
     // `state_word`: the state's words whole, in the player's language (the name may hold a page and be cut), row 370.
     bool state = false;
     std::string state_word = {};
+    // design-menu-ux 3.4.1 (G1): the name's and the value's colour (CoopMenuTint: a player's, dim, gold; 0 the game's).
+    std::uint8_t tint = 0, value_tint = 0;
+    // design-menu-ux 3.3 (G1): a list with no heading words whose ZL / ZR keys still show, each only while there is
+    // more that way (the chat: bit 0 ZL older, bit 1 ZR newer). Read on line 0 with `paged`.
+    std::uint8_t keys = 0;
 };
 
 // Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
@@ -836,10 +846,10 @@ inline std::uint32_t FootOrderMask(std::uint32_t lines) { return (lines >> 1) | 
 
 // Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
 // window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
-// shows while any line of the list shows, as the System page's card does behind its picture; not on the Players view's
-// chat page (the chat box's look) nor while the list's note is in the game's message box (an empty list: the box alone).
-inline bool ListCardShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
-    if (chat_page || note_boxed) return false;
+// shows while any line of the list shows, as the System page's card does behind its picture (the chat's too, design-menu-ux
+// 3.3); not while the list's note is in the game's message box (an empty list: the box alone).
+inline bool ListCardShown(const std::vector<ListLine>& lines, bool note_boxed) {
+    if (note_boxed) return false;
     for (const ListLine& l : lines) {
         if (!l.name.empty()) return true;
     }
@@ -898,8 +908,9 @@ struct SessionView {
     std::vector<std::string> asking;   // hosting: who asks to join, oldest first
     bool confirm_leave = false;  // the Leave row waits for its second A
     std::vector<std::string> names;   // the Players view: who is in the session, by number ("(you)", "(host)" added)
-    std::vector<std::string> chat;    // the Players view: the session's chat and notices, oldest first, as the banner
-                                      // words them (a notice in the player's language, chat as typed; row 282)
+    // the Players / Chat view: the session's chat and notices, oldest first (a notice in the player's language, chat as
+    // typed; row 282), each with its speaker, colour and time (design-menu-ux 3.3)
+    std::vector<CoopChatHistory::Msg> chat;
     std::string rejoin_host;          // the Join view: the last game's host ("" its name is not known)
     std::string note;                 // what the last copy on the page did, a few seconds (CoopPause::PageNote)
     std::string host_name;            // a guest: the host's name ("" not known)
@@ -1038,9 +1049,11 @@ struct DetailPaging {
     int page = 0, pages = 0;
 };
 DetailPaging DetailPages(View view, const SessionView& v);
-// The Players view's list (row 282, coop_chat_history.h): the heading "Chat  Page 3/3" (paged: the game's ZL and ZR
-// beside it; its A the page of older lines), then a page of v.chat's rows, as they were said (never looked up); "No
-// chat yet" with none; nothing out of a session.
+// The Players / Chat view's list (row 282, design-menu-ux 3.3, coop_chat_history.h): no heading words; line 0 carries
+// only the ZL / ZR keys (`keys`: each while there is more that way); lines 1..s.chat_rows the window of the chat's rows
+// at s.chat_place, bottom-anchored (a name row in the speaker's colour with the time dim at its right, text rows, dim
+// notices, the gold "New"), as they were said (never looked up); "No messages yet. Say hi!" as the list's note with
+// none; nothing out of a session.
 std::vector<ListLine> ChatHistoryLines(const SessionView& v);
 // What a game's right column says: "2/4", "Full", "Other version" (it cannot be joined from here).
 std::string ListValue(int players, int max, bool same_version);

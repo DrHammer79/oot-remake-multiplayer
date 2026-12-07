@@ -138,6 +138,7 @@
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
 #include "coop_pose.h"
+#include "coop_chat_history.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
 #include "coop_pack_notice.h"
@@ -1981,6 +1982,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     if (n.talk_page && n.talk.showing() && now >= n.talk.until() && !n.talk_feed.Busy(now)) {
         if (auto page = n.talk_feed.Next(now)) {   // the next line straight away: only the texts change
             if (n.talk.Show(game, n.ring, *page, now)) {
+                CoopChatHistory::Saw(page->came_ms);   // (seen: no "New" for it in the chat list, design-menu-ux G1)
                 n.talk_page = std::move(page);
                 return;
             }
@@ -1992,6 +1994,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     std::optional<CoopNativeUi::Shown> page = n.talk_feed.Next(now);
     if (!page) return;
     if (n.talk.Show(game, n.ring, *page, now)) {
+        CoopChatHistory::Saw(page->came_ms);   // (seen: no "New" for it in the chat list, design-menu-ux G1)
         static bool said = false;
         if (!std::exchange(said, true)) LOG_INFO(Core, "coop: native ui: first chat line shown in the chat window");
         n.talk_page = std::move(page);
@@ -2154,6 +2157,7 @@ void NativeStep(void* ctx) {
             CutTalk(game, now);
             g_native.talk_feed.Again(last, now);
             g_native.missed = 0;   // (seen now)
+            CoopChatHistory::Saw(now);
             LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
         }
     }
