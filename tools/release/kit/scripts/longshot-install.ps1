@@ -265,7 +265,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
     Write-Host (Get-SquadalaBuildWords $versionDir $cache $built)
     $env:OOT_COOP_KIT = $Kit
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
-    $orig = Sync-KitOriginalProfile $profileDir (Join-Path $versionDir 'squadala') (Get-KitOriginalGameOn (Join-Path $versionDir 'squadala\coop-options.ini'))
+    $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building'
     $shaders = Get-SquadalaShaderLines $cache

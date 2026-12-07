@@ -363,6 +363,28 @@ TEST_CASE("start merge: a confined game starts no merge and says confined") {
     CHECK(said);
 }
 
+TEST_CASE("start merge: the boot call puts back the list saved in the profile's own squadala folder") {
+    Profile p("start-merge-saved-home");
+    const fs::path version = p.root / "longshot-4.0.0";
+    const fs::path game = version / "builds" / "default";
+    fs::create_directories(game);
+    const fs::path home = version / "squadala";
+    const fs::path kit = p.root / "kit";
+    Put(kit / "tools" / "puppet_pack" / "merge_tables.py", "print('merged')\n");
+    Put(kit / "coop-options.ini", "original_game = off\n");
+    Put(home / kKitFile, U8(kit) + "\n");
+    CHECK(SavedHome(p.profile) == p.profile / "squadala");
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": false}");
+    Put(home / kOriginalFile, SavedText({"local/other"}));   // (the module home: not this profile's list)
+    Put(SavedHome(p.profile) / kOriginalFile, SavedText({"local/grass"}));
+    TakeBootLog();
+    hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
+    TakeBootLog();
+    CHECK(p.On("local/grass"));
+    CHECK_FALSE(fs::exists(SavedHome(p.profile) / kOriginalFile));
+    CHECK(fs::exists(home / kOriginalFile));
+}
+
 TEST_CASE("start merge: Original game leaves Longshot's system mods as they are") {
     Profile p("start-merge-system");
     p.List("{\"id\": \"system/squadala\", \"on\": true}, {\"id\": \"local/grass\", \"path\": \"mods/grass\"}");

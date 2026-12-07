@@ -146,11 +146,11 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
     const bool confined = !sandbox.empty() && sandbox != "0";
     {
         auto io = RealIo();
-        Boot boot = BootOriginal(profile, home, original, confined, *io);
+        Boot boot = BootOriginal(profile, SavedHome(profile), original, confined, *io);
         for (auto& l : boot.log) Say(std::move(l));
         boot.log.clear();
         if (!original && (!boot.when_window.empty() || !boot.left_out.empty())) {
-            SetPending(std::move(boot), home / kOriginalFile);
+            SetPending(std::move(boot), SavedHome(profile) / kOriginalFile);
         }
     }
     // (1) the boot read: the list this run uses (after the edit above, before the game reads it)
