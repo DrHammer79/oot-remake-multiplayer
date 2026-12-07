@@ -1532,7 +1532,6 @@ private:
         std::optional<Vec3> body_last;      // the place last written
         std::optional<Vec3> body_parked;    // where the body was last parked (hidden); unset: shown
         CoopPuppetSound::State sound;       // the player's Ocarina on it (issue 152)
-        CoopPuppetSound::StepsWatch steps;  // row 510 F3: a real Player copy's footsteps line, once per copy
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
@@ -2248,12 +2247,6 @@ std::optional<std::int32_t> OurLinkMainVerb();
 // lift-throw-0131: our Link's main action verb is the throw (CoopLiftPlayer::verb::kThrow), as the director read it on
 // its last frame (not read or stale: no). Any thread.
 bool OurLinkThrows();
-// Row 507 B: OurLinkLift and OurLinkThrows of the SAME director read (lift unset: not read or stale; throws false then).
-struct OurLinkRead {
-    std::optional<CoopLiftPlayer::OurLift> lift;
-    bool throws = false;
-};
-OurLinkRead OurLinkLiftRead();
 std::uint8_t GameHolds();
 // lift-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
 // scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps
@@ -2290,10 +2283,6 @@ void SetCarrySeat(std::optional<std::int32_t> seat);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
-// Row 511 G1 (design-fix-511 E4 (b)): what this game has of player `player` to hold our Link with: a live real Player
-// whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
-// the director's frame of that slot; none once it is deleted or the director stops. Any thread.
-CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player);
 // Row 461 (design-fix-460-461): our Link is in another player's hands now: OurCarry::held and the carrier copy's
 // Lifter holds it. False when thrown, freed, set down, not connected. Any thread.
 bool OurLinkHeldInHands();

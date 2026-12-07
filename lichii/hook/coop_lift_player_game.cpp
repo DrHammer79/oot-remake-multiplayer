@@ -310,14 +310,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const std::uint16_t lift = g.lifter.Lift();
         if (g.lifter.Answer(a, now_us)) {
             LOG_INFO(Core, "coop: lift: P{} answered our lift {}: {}", a.player_number, lift, RefusalText(a.refusal));
-            if (a.refusal == proto::LiftRefusal::not_sharing) {
-                // Row 511 G2: their game cannot hold their Link in our hands, so the copy is put back now (no 2 s
-                // carry that ends in a snap back). The cause is named in THEIR log ('cannot carry our Link here').
-                LOG_INFO(Core, "coop: lift: P{} cannot be carried: their game cannot hold their Link in our hands "
-                               "(no real Player of us there, its player bodies held, or their Link has no Liftable: "
-                               "a mod's Player_Child pack; their log names which)",
-                         a.player_number);
-            }
         } else if (was == a.player_number) {
             // lift-model: the answer to an older lift (its late 'freed'): it does not end this one.
             LOG_INFO(Core, "coop: lift: P{}'s answer ({}) is for our lift {}, not for lift {}: ignored",
@@ -356,8 +348,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // as the director read them on its frame. The main animation stays 'Wait' while Link lifts (the lift is the
         // sub action slot's: rc17o), so the animation-name gate is only the fallback when the verbs are not read.
         const bool anim_lifts = OurLinkLifts(our_animation);
-        const auto our_read = CoopPuppet::OurLinkLiftRead();  // row 507 B: lift and throw of one read
-        const auto& our_lift = our_read.lift;
+        const auto our_lift = CoopPuppet::OurLinkLift();
         if (our_lift) {
             g.lifter.SetOurLift(our_lift);
         } else {
@@ -365,8 +356,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
         // lift-throw-0131-2 / row 419: a throw is said by one flying place (no velocity: the thrown game's own throw).
-        // Row 507 B: from the same read as the lift verb (the latch clears on a Put only when both are one read).
-        g.lifter.SetOurThrow(our_read.throws, our_lift.has_value());
+        g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows());
         // carry-edge-0121: we went down (any DBNO state but up, or dead) while lifting: the lift ends here, and the
         // director lets the game drop the copy by its own let-go if our Lifter still holds it (no half state: the
         // carried player is never left held by a downed or dead carrier).
@@ -466,9 +456,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.formed = CoopEnemyFormsGame::OurFormStarted();
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
     // Row 438: a carrier is held here only by its real Player copy or by the seat ride (Local::can_hold).
-    // Row 511 G1: and per ask (below): THIS carrier's real Player with its Lifter, and our Link's Liftable.
-    const bool native_on = CoopNativePlayerGame::On();
-    const bool seat_on = CoopPuppet::CarrySeat().has_value();
+    local.can_hold = CoopNativePlayerGame::On() || CoopPuppet::CarrySeat().has_value();
     if (reading) {
         local.our_link = Vec3{reading->position[0], reading->position[1], reading->position[2]};
     }
@@ -481,28 +469,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     lifter_at = Vec3{r.position[0], r.position[1], r.position[2]};
                 }
             }
-            // Row 511 G1 (design-fix-511 E4): the yes needs THIS carrier's copy able to hold THIS Link: else the
-            // carrier saw a 2 s carry never taken here and a snap back to the pick-up spot (tributoo 67157-67292).
-            const auto block = CoopLiftPlayer::CanHold(native_on, CoopPuppet::CarrierHere(a.player_number),
-                                                       CoopPuppet::CreatesHeld(), CoopObjects::OurLinkHasLiftable(),
-                                                       seat_on);
-            local.can_hold = block == CoopLiftPlayer::HoldBlock::none;
             const auto answer = g.victim.Ask(a, local, lifter_at, now_us);
             LOG_INFO(Core, "coop: lift: P{} lifts our Link (lift {}): {}", a.player_number, a.lift,
                      RefusalText(answer.refusal));
-            if (answer.refusal == proto::LiftRefusal::not_sharing) {
-                // One line a refusal, naming the cause (G1/G2: the carrier's game puts the copy back at once).
-                LOG_INFO(Core, "coop: lift: P{} cannot carry our Link here (lift {}): {}{}", a.player_number, a.lift,
-                         CoopLiftPlayer::HoldBlockText(block),
-                         block == CoopLiftPlayer::HoldBlock::bodies_held
-                             ? std::string(" (") + CoopPuppet::CreatesHeldWhy() + ")"
-                             : std::string());
-                if (block == CoopLiftPlayer::HoldBlock::native_off && !g.cannot_hold_said) {
-                    g.cannot_hold_said = true;  // row 438: once a session
-                    LOG_INFO(Core, "coop: lift: our Link cannot be carried in this game: other players are the puppet "
-                                   "here (real Players off: LICHII_COOP_NATIVE_PLAYER) and the carry seat is off, so "
-                                   "nothing here holds our Link in their hands; every lift of our Link is refused");
-                }
+            if (answer.refusal == proto::LiftRefusal::not_sharing && !g.cannot_hold_said) {
+                g.cannot_hold_said = true;  // row 438: once a session
+                LOG_INFO(Core, "coop: lift: our Link cannot be carried in this game: other players are the puppet "
+                               "here (real Players off: LICHII_COOP_NATIVE_PLAYER) and the carry seat is off, so "
+                               "nothing here holds our Link in their hands; every lift of our Link is refused");
             }
             send.emplace_back(answer);
         }

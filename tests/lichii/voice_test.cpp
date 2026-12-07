@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "coop_puppet_sound.h"
 #include "coop_voice.h"
 
 using namespace CoopVoice;
@@ -308,22 +307,4 @@ TEST_CASE("voice: row 229: silence on an open microphone") {
     const std::int16_t quiet[4] = {3, -3, 2, 0};   // at most kQuiet: nothing
     w.feed(quiet, 4, 34'000'000);
     CHECK(w.silent);
-}
-
-TEST_CASE("puppet sound: row 510 F3: a walking real Player copy's steps line, once per copy after 3 s of Move") {
-    CoopPuppetSound::StepsWatch w;
-    CHECK_FALSE(w.Frame(0x100, true, 1000));
-    CHECK_FALSE(w.Frame(0x100, true, 3999));
-    CHECK_FALSE(w.Frame(0x100, false, 4000));  // stopped: the 3 s start again
-    CHECK_FALSE(w.Frame(0x100, true, 5000));
-    CHECK_FALSE(w.Frame(0x100, true, 7999));
-    CHECK(w.Frame(0x100, true, 8000));
-    CHECK_FALSE(w.Frame(0x100, true, 20000));  // once per copy
-    CHECK_FALSE(w.Frame(0x200, true, 20000));  // a new copy: watched again
-    CHECK(w.Frame(0x200, true, 23000));
-    const std::string silent = CoopPuppetSound::StepsLine(2, 0xabc, "Player_Child", "");
-    CHECK(silent == "P2 native copy steps: user 0xabc 'Player_Child' plays '' (nothing while it moves: its steps are "
-                    "silent here)");
-    CHECK(CoopPuppetSound::StepsLine(3, 0x1, "Player_Adult", "FootStep_Grass") ==
-          "P3 native copy steps: user 0x1 'Player_Adult' plays 'FootStep_Grass'");
 }
