@@ -8,29 +8,29 @@ coop: v4 the game's settings and coop.ini for the module (design-longshot4-insta
 Base: Longshot v4.0.0 + patches-v4 0001-0027 (0022's host_sym table, 0027's module home). Apply with: git apply hookshot/patches-v4/0028-coop-v4-settings-home.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index dfbb28db4..3338273a2 100644
+index f0ef778ae..48e50414a 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -14,6 +14,7 @@
- #include "control.h"          /* (co-op patch 0019: the settings, as the control bridge lists them) */
- #include "../game/game.h"     /* (co-op patch 0019: game_control_setting_row, a cut key's whole row) */
- #include "hos_coop_fs.h"   /* (patch-v4 0022: the host save rows of host_sym) */
+@@ -8,6 +8,7 @@
+    hos_coop_start, on the game's calc thread, as the v3 bridge did at its first frame hook. coop.aiHold is the AI hold;
+    nvnQueuePresentTexture (host/nvn_native.c) the present. The module owns its sockets and network thread; the game never
+    waits for them. Without the module (no file, refused, or co-op off in its settings) every site answers at once. */
 +#include "hos_coop_ini.h"   /* (patch-v4 0028: which coop.ini, the profile's first) */
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
-@@ -52,6 +53,7 @@ typedef int (*coop_view_fn)(double eye[3], double target[3]);   /* (hos_coop_vie
- static coop_view_fn coop_view;                                   /* (atomic) set once the module started */
+ #include "hos.h"
+ #include "hos_coop_api.h"
+ #include "hos_coop_home.h"
+@@ -56,6 +57,7 @@ static coop_view_fn coop_view;                                   /* (atomic) set
+ static hos_coop_turn_fn coop_turn;   /* (optional, patch-v4 0024: the player camera's angles, hos_coop_camera_turn) */
  static char game_dir[COOP_PATH_MAX];      /* (UTF-8) the module's home, <version>/squadala (api.game_dir: coop.ini, the kit's files) */
  static char module_path[COOP_PATH_MAX];   /* (UTF-8, for the log) */
 +static char coop_ini[COOP_PATH_MAX];      /* (UTF-8, patch-v4 0028) the coop.ini this game reads: hos_coop_ini.h's pick */
  
  static int in_guest(uint64_t a, size_t n) { return n == 0 || (a + n > a && hos_mem_region(a, n)); }
  
-@@ -170,10 +172,43 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
-    (hos_coop_fs_save_root, ...), which v4's Linux link does not export, are rows here instead, the same on Windows and
-    Linux. HosCoopApi.host_sym answers from this table; NULL for a name it does not have (the module then goes without, as
-    with an older game). Each P4 group adds its rows at the end. A lookup only: no call into the module, so no enter(). */
+@@ -177,10 +179,43 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
+ /* (patch-v4 0024) host/coop_texture.c's two module functions (hos_coop_texture.h has their types only) */
+ int hos_coop_textures(uint64_t size_min, uint64_t size_max, HosCoopTexture *out, int max, uint64_t *generation);
+ int hos_coop_texture_override(uint64_t address, uint64_t serial, const void *bytes, uint64_t n);
 +/* (patch-v4 0028, design-longshot4-install A3 (4) + (5)) The coop.ini hos_coop_boot chose ("" before it, or with no
 +   module); the module reads and writes that file only. */
 +static const char *hos_coop_ini_path(void) { return coop_ini; }
@@ -68,12 +68,12 @@ index dfbb28db4..3338273a2 100644
 +       only the game reads or writes: profiles.md), and the coop.ini chosen above */
 +    {"game_setting_line", (void *)game_setting_line},
 +    {"hos_coop_ini_path", (void *)hos_coop_ini_path},
+     {"hos_coop_textures", (void *)hos_coop_textures},                 /* (patch-v4 0024: host/coop_texture.c) */
+     {"hos_coop_texture_override", (void *)hos_coop_texture_override},
  };
- static void *bridge_host_sym(const char *name) {
-     if (!name) return NULL;
-@@ -280,6 +315,7 @@ void hos_coop_boot(void) {
-         goto off;
+@@ -312,6 +347,7 @@ void hos_coop_boot(void) {
      }
+     coop_turn = (hos_coop_turn_fn)coop_sym(m, "hos_coop_turn");   /* (optional: none, the game's camera always) */
      hos_log("coop: module found (%s): it starts at the first frame hook", path);
 +    coop_ini_choose();
      return;
