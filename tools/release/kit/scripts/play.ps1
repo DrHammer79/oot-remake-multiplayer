@@ -18,7 +18,9 @@ param(
     [string]$Port = '',
     [switch]$NoUpdate,
     [switch]$Hookshot,
-    [int]$RestartOf = 0
+    [int]$RestartOf = 0,
+    # (Start Squadala.bat -Repair: the Longshot 4 install's program written again and its game folder checked)
+    [switch]$Repair
 )
 $ErrorActionPreference = 'Stop'
 # The marker the co-op module looks for: a game started without it (its own start file by hand) says in the chat to use
@@ -179,6 +181,20 @@ if (-not $NoUpdate -and (Test-Path $updater)) {
                 Wait-AnyKey 60
             }
         }
+    }
+}
+
+# 0.14.0 (design-longshot4-install I1, I4): a kit carrying Squadala's Longshot 4 program goes onto the player's own
+# Longshot (longshot-install.ps1: own version folder + profile, built on their cache), after the update check above, so
+# a 0.14 kit updates as every kit does, and a 0.13 kit updated to 0.14 by its own start (its updater runs this new
+# play.ps1 -NoUpdate) goes onto Longshot 4 too, never into the 0.13 game build below.
+if ($Hookshot) {
+    foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f)) { . (Join-Path $PSScriptRoot $f) } }
+    $v4 = if (Get-Command Get-SquadalaProgramSource -ErrorAction SilentlyContinue) { Get-SquadalaProgramSource $kit } else { $null }
+    if ($v4) {
+        $code = 1
+        try { $code = Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair } catch { Write-Host "Squadala could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
+        exit $code
     }
 }
 
