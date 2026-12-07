@@ -27,6 +27,10 @@
 // - Else the stored pick for this age is the one wanted (Link when its model is not installed; the stored pick is
 //   kept for when it is); when the mod's value differs, it is written, again at most every kRewriteFrames. The log
 //   line is said for the first write of a run that the game took (Wrote), not for one that failed.
+// - "Link when its model is not installed" is only for a pick that came from the save or the per-age store (row 519,
+//   3.2): a pick the player made on his page this run (Chosen) is wanted as it is, whatever the puppet pack's map
+//   says (his page offers only what his mod can show; the map is the puppets', and a kept pack variant made without
+//   the NPC models has none). A stored pick shown as Link is said once (Step::kept_as_link).
 // Any other change of the mod's value (an age change, a save load, a host's save) is written over, never stored.
 // Header only, standard C++ only; tests/lichii/char_ages_test.cpp.
 #pragma once
@@ -86,6 +90,7 @@ struct Input {
 
 struct Step {
     std::optional<std::int32_t> write;  // store this in the mod's value now
+    std::optional<std::int32_t> kept_as_link;  // this stored pick is shown as Link (its model not installed): say once
     bool stored_changed = false;        // the picks changed: save them
     bool say = false;                   // log this write (the first of a run: a fight over the value is said once)
     bool after_screen = false;          // stored_changed by the one change taken after his Customize screen was left
@@ -96,13 +101,22 @@ inline bool IsInstalled(std::int32_t pick, const std::optional<std::map<std::uin
     return !files || CoopCharSlots::Installed(pick, *files);
 }
 
+// The ages whose pick the player made on his page this run (row 519, 3.2): wanted as they are, never "Link when its
+// model is not installed". Not saved: a pick read back from coop-character-ages.txt is a stored one again.
+struct Chosen {
+    bool child = false;
+    bool adult = false;
+    bool Of(bool childhood) const { return childhood ? child : adult; }
+};
+
 // The value the mod's Int should hold for Link at this age: nothing when off, the age unknown, or no pick for it yet.
 inline std::optional<std::int32_t> Wanted(const Stored& s, std::optional<bool> childhood,
-                                          const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
+                                          const std::optional<std::map<std::uint16_t, std::uint16_t>>& files,
+                                          const Chosen& chosen = Chosen()) {
     if (!s.on || !childhood) return std::nullopt;
     const std::optional<std::int32_t>& mine = *childhood ? s.child : s.adult;
     if (!mine) return std::nullopt;
-    return IsInstalled(*mine, files) ? *mine : 0;
+    return chosen.Of(*childhood) || IsInstalled(*mine, files) ? *mine : 0;
 }
 
 class Picks {
@@ -113,13 +127,15 @@ public:
     explicit Picks(Stored s = {}) : s_(s) {}
 
     const Stored& stored() const { return s_; }
+    const Chosen& chosen() const { return chosen_; }
     void SetOn(bool on) {
         s_.on = on;
         wait_ = 0;
     }
-    // A pick chosen outside his page (the settings rows): 0 is Link.
+    // A pick chosen outside his page (the settings rows, which offer only installed ones): 0 is Link. A stored pick.
     void SetPick(bool child, std::int32_t n) {
         (child ? s_.child : s_.adult) = n < 0 ? 0 : n;
+        (child ? chosen_.child : chosen_.adult) = false;
         wait_ = 0;
     }
 
@@ -140,10 +156,14 @@ public:
         }
         std::optional<std::int32_t>& mine = *in.childhood ? s_.child : s_.adult;
         const bool changed = last_seen_ && *in.pick != *last_seen_;
-        // The player's choice: stored for this age, not written (his page writes it).
+        // The player's choice: stored for this age, not written (his page writes it); installed or not (3.2: his page
+        // offers only what his mod can show). Marked Chosen, so it is wanted as it is, also when it was stored already
+        // (a stored pick shown as Link that he picks again).
+        bool& chosen = *in.childhood ? chosen_.child : chosen_.adult;
         const auto choose = [&] {
-            if (IsInstalled(*in.pick, files) && mine != *in.pick) {
+            if (mine != *in.pick || !chosen) {
                 mine = *in.pick;
+                chosen = true;
                 out.stored_changed = true;
             }
         };
@@ -153,7 +173,7 @@ public:
             wait_ = 0;
             return out;
         }
-        if (after_screen && changed && !choice_taken_ && (!mine || *in.pick != Want(*mine, files))) {
+        if (after_screen && changed && !choice_taken_ && (!mine || *in.pick != Want(*in.childhood, *mine, files))) {
             choice_taken_ = true;   // (only the first: a revert after it is written over)
             choose();
             out.after_screen = out.stored_changed;
@@ -167,7 +187,13 @@ public:
             out.stored_changed = true;
             return out;
         }
-        const std::int32_t want = Want(*mine, files);
+        const std::int32_t want = Want(*in.childhood, *mine, files);
+        if (want == 0 && *mine != 0) {
+            if (link_said_ != *mine) out.kept_as_link = *mine;   // (once, until another pick is shown as Link)
+            link_said_ = *mine;
+        } else {
+            link_said_ = -1;
+        }
         if (*in.pick == want) {
             wait_ = 0;
             said_ = -1;
@@ -187,16 +213,19 @@ public:
     void Wrote(std::int32_t value) { said_ = value; }
 
 private:
-    static std::int32_t Want(std::int32_t mine, const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
-        return IsInstalled(mine, files) ? mine : 0;
+    std::int32_t Want(bool childhood, std::int32_t mine,
+                      const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) const {
+        return chosen_.Of(childhood) || IsInstalled(mine, files) ? mine : 0;
     }
 
     Stored s_;
+    Chosen chosen_;
     std::optional<std::int32_t> last_seen_;
     int choice_window_ = 0;      // frames left after his Customize screen was left (kChoiceFrames)
     bool choice_taken_ = false;  // that window's one change has been taken as the player's choice
     int wait_ = 0;
     std::int32_t said_ = -1;   // the value last written (taken) and logged, until the mod's value is the wanted one
+    std::int32_t link_said_ = -1;   // the stored pick last said as kept as Link
 };
 
 // The pick held in place through a save load (the game's thread; the caller locks). Loaded at wrap 6 (the save is
@@ -238,7 +267,8 @@ public:
     // player picks, it ends too: the mod's value is his choice, and an applier pass must not write the held pick over
     // it before the frame has seen the page.
     void Follow(const Stored& s, std::optional<bool> childhood,
-                const std::optional<std::map<std::uint16_t, std::uint16_t>>& files, bool picking) {
+                const std::optional<std::map<std::uint16_t, std::uint16_t>>& files, bool picking,
+                const Chosen& chosen = Chosen()) {
         if (!held_) return;
         if (picking) {
             Stop(End::kStopped);
@@ -249,7 +279,7 @@ public:
             return;
         }
         if (!childhood) return;
-        if (Wanted(s, childhood, files) != held_) Stop(End::kWantChanged);
+        if (Wanted(s, childhood, files, chosen) != held_) Stop(End::kWantChanged);
     }
     // After an applier pass: the value to write in place again (the game put another back), or nothing.
     std::optional<std::int32_t> Applied(std::optional<std::int32_t> live, std::int64_t now_ms) {
