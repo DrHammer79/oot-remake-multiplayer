@@ -397,7 +397,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     $ls = Get-KitV3OptionsFile $Inst
     $o = ''
     try { $o = [System.IO.File]::ReadAllText($ls) } catch { }
-    $set = @(@('fullscreen', '0'), @('discord_status', '0'), @('mouse_camera', '0'))
+    # (fullscreen_monitor_id empty = Auto: a full-screen slot fills the monitor its window is on, not player 1's saved one,
+    # design-local-coop-layouts R1)
+    $set = @(@('fullscreen', '0'), @('fullscreen_monitor_id', ''), @('discord_status', '0'), @('mouse_camera', '0'))
     if ($Fps -gt 0) { $set += , @('frame_rate_cap', $(if ($Fps -eq 30) { '-1' } else { '0' })) }
     foreach ($kv in $set) {
         $o = Set-KitLocalIniValue $o $kv[0] $kv[1]
@@ -408,15 +410,37 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
 # The windows' places: 2 side by side, each the whole height of its half (row 301: a split screen's half, not a 16:9
 # band in its middle), 3 and 4 in quarters of $Work (left, top, right, bottom), in physical pixels. [x, y, w, h] each.
 # Each game draws a picture of its own window's shape (Get-KitLocalClient, Set-KitLocalEnvironment: Hookshot patch 0047).
-function Get-KitLocalRects([int[]]$Work, [int]$Count) {
+# $Shape (design-local-coop-layouts phase 1; Get-KitLocalGrid): tile = the above (the default), side, stacked, quarters.
+function Get-KitLocalRects([int[]]$Work, [int]$Count, [string]$Shape = 'tile') {
     $w = $Work[2] - $Work[0]; $h = $Work[3] - $Work[1]
-    $cols = 2; $rows = if ($Count -le 2) { 1 } else { 2 }
+    $g = Get-KitLocalGrid $Work $Count $Shape
+    $cols = $g[0]; $rows = $g[1]
     $cw = [int][math]::Floor($w / $cols); $ch = [int][math]::Floor($h / $rows)
     $out = @()
     for ($i = 0; $i -lt $Count; $i++) {
         $out += , @(($Work[0] + ($i % $cols) * $cw), ($Work[1] + [math]::Floor($i / $cols) * $ch), $cw, $ch)
     }
     return , $out
+}
+
+# How $Count windows share one work area ([left, top, right, bottom]): @(columns, rows, the shape used). tile = as before
+# (2 side by side, 3-4 quarters); side = columns, the whole height (4 -> 2x2: a 4th column is narrower than 1:2);
+# stacked = rows, the whole width, unless a row is under 360 px (the game's least picture) or wider than 48:9 (its widest
+# shape): then 2x2 for 3-4, side by side for 2; quarters = 2x2. One window: the whole area.
+function Get-KitLocalGrid([int[]]$Work, [int]$Count, [string]$Shape = 'tile') {
+    $w = [double]($Work[2] - $Work[0]); $h = [double]($Work[3] - $Work[1])
+    if ($Count -le 1) { return , @(1, 1, $Shape) }
+    switch ($Shape) {
+        'side' { if ($Count -ge 4) { return , @(2, 2, 'side') }; return , @($Count, 1, 'side') }
+        'stacked' {
+            $rh = $h / $Count
+            if ($rh -ge 360 -and $w / $rh -le 48.0 / 9) { return , @(1, $Count, 'stacked') }
+            if ($Count -ge 3) { return , @(2, 2, 'quarters') }
+            return , @(2, 1, 'side')
+        }
+        'quarters' { return , @(2, 2, 'quarters') }
+    }
+    return , @(2, $(if ($Count -le 2) { 1 } else { 2 }), 'tile')
 }
 
 # The client area (the picture's part, without the title bar and frame) of a game window placed at $Rect, in physical
@@ -538,6 +562,45 @@ public static class KitLocalWin32 {
             return w[0] <= mi[1] && w[1] <= mi[2] && w[2] >= mi[3] && w[3] >= mi[4];
         } finally { Back(o); }
     }
+    // ---- design-local-coop-layouts phase 1: every monitor, the game's own full screen ----
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    public delegate bool MonitorProc(IntPtr m, IntPtr dc, IntPtr r, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc f, IntPtr l);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MonitorInfoEx {
+        public int Size; public int L, T, R, B, WL, WT, WR, WB; public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfoEx(IntPtr m, ref MonitorInfoEx info);
+    // (every monitor, physical pixels: "l|t|r|b|work l|t|r|b|dpi|primary 1/0|device name (\\.\DISPLAYn)")
+    public static string[] Monitors() {
+        IntPtr o = Aware();
+        try {
+            System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (m, dc, r, l) => {
+                MonitorInfoEx mi = new MonitorInfoEx(); mi.Size = Marshal.SizeOf(typeof(MonitorInfoEx));
+                if (GetMonitorInfoEx(m, ref mi)) {
+                    uint x = 96, y;
+                    try { if (GetDpiForMonitor(m, 0, out x, out y) != 0 || x == 0) x = 96; } catch (Exception) { x = 96; }
+                    list.Add(string.Join("|", new string[] { mi.L.ToString(), mi.T.ToString(), mi.R.ToString(), mi.B.ToString(),
+                        mi.WL.ToString(), mi.WT.ToString(), mi.WR.ToString(), mi.WB.ToString(), x.ToString(),
+                        ((mi.Flags & 1) != 0 ? "1" : "0"), mi.Device ?? "" }));
+                }
+                return true;
+            }, IntPtr.Zero);
+            return list.ToArray();
+        } finally { Back(o); }
+    }
+    // (the game's own Fullscreen request: WM_APP + 7, wParam 1 = full screen, 0 = window; v4 host/display.c:898, v3 display.c:577)
+    public static bool FullScreen(IntPtr h, bool on) { return PostMessage(h, 0x8000 + 7, new IntPtr(on ? 1 : 0), IntPtr.Zero); }
+    // (the game's full screen has no caption: v4 host/posix/windows.h:554 reads it the same way)
+    public static bool Captionless(IntPtr h) { return (GetWindowLong(h, -16) & 0x00C00000) == 0; }
+    // (the monitor the window is on: [left, top, right, bottom])
+    public static int[] MonitorOf(IntPtr h) {
+        IntPtr o = Aware();
+        try { int[] mi = new int[10]; mi[0] = 40; return GetMonitorInfo(MonitorFromWindow(h, 2), mi) ? new int[] { mi[1], mi[2], mi[3], mi[4] } : null; } finally { Back(o); }
+    }
 }
 '@
 }
@@ -548,30 +611,257 @@ function Get-KitLocalWorkArea {
     return @(0, 0, 1920, 1040)
 }
 
-# The session's layout for $Count games: @{ Rects = Get-KitLocalRects's; Dpi; Frame; Clients = each window's client }.
-# $Work: another work area than the primary monitor's (the in-game test's display: tools/autotest/ingame/split_layout.ps1).
-function Get-KitLocalLayout([int]$Count, [int[]]$Work = $null) {
-    if (-not $Work) { $Work = Get-KitLocalWorkArea }
-    $dpi = 96; $frame = @(-8, -31, 8, 8)
-    try { Initialize-KitLocalWin32; $dpi = [KitLocalWin32]::DpiAt($Work[0], $Work[1]); $frame = [KitLocalWin32]::Frame($dpi) } catch { }
-    $rects = Get-KitLocalRects $Work $Count
-    $clients = @()
-    foreach ($r in $rects) { $clients += , (Get-KitLocalClient $r $frame) }
-    return @{ Rects = $rects; Dpi = $dpi; Frame = $frame; Clients = $clients }
+# ---- Layouts (design-local-coop-layouts phase 1: coop-options.ini local_layout, local_monitors, local_share, local_fit) ----
+# Every monitor, ordered left to right, then top to bottom ("monitor 1..M"): @{ Index; Name (\\.\DISPLAYn); Rect and Work
+# ([left, top, right, bottom], physical pixels); Dpi; Primary }. Windows not asked: the primary's work area, 96 dpi.
+function Get-KitLocalMonitors {
+    $out = @()
+    try {
+        Initialize-KitLocalWin32
+        foreach ($l in @([KitLocalWin32]::Monitors())) {
+            $f = "$l" -split '\|'
+            if ($f.Count -lt 11) { continue }
+            $n = @($f[0..9] | ForEach-Object { [int]$_ })
+            if ($n[2] -le $n[0] -or $n[3] -le $n[1]) { continue }
+            $out += , @{ Name = $f[10]; Rect = @($n[0..3]); Work = @($n[4..7]); Dpi = $(if ($n[8] -gt 0) { $n[8] } else { 96 }); Primary = ($n[9] -ne 0) }
+        }
+    } catch { }
+    if (-not $out) { $w = Get-KitLocalWorkArea; $out = @(@{ Name = ''; Rect = $w; Work = $w; Dpi = 96; Primary = $true }) }
+    $out = @($out | Sort-Object { $_.Rect[0] }, { $_.Rect[1] })
+    for ($i = 0; $i -lt $out.Count; $i++) { $out[$i].Index = $i + 1 }
+    return , $out
+}
+
+# The layout keys of the kit's coop-options.ini (lower case; '' when not set). Read as local_fps is (Get-KitLocalFps):
+# the kit's file only, every player's game shares one screen plan.
+function Get-KitLocalChoice([string]$Kit) {
+    $text = ''
+    if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
+    $mon = @(("$(Get-KitLocalIniValue $text 'local_monitors')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    return @{
+        Layout = "$(Get-KitLocalIniValue $text 'local_layout')".ToLowerInvariant()
+        Monitors = $mon
+        Share = "$(Get-KitLocalIniValue $text 'local_share')".ToLowerInvariant()
+        Fit = "$(Get-KitLocalIniValue $text 'local_fit')".ToLowerInvariant()
+    }
+}
+
+# A monitor of $Monitors named by $Spec: its device name (\\.\DISPLAY2 or DISPLAY2), else its number 1..M; $null.
+function Find-KitLocalMonitor([object[]]$Monitors, [string]$Spec) {
+    $s = "$Spec".Trim()
+    if (-not $s) { return $null }
+    $bare = $s -replace '^\\\\\.\\', ''
+    foreach ($m in $Monitors) { if ($m.Name -and ($m.Name -replace '^\\\\\.\\', '') -ieq $bare) { return $m } }
+    if ($s -match '^\d+$' -and [int]$s -ge 1 -and [int]$s -le $Monitors.Count) { return $Monitors[[int]$s - 1] }
+    return $null
+}
+
+# "monitor 2 (2560x1440, Windows: 1)": our number (left to right) and Windows Settings' usual one (DISPLAYn; usually,
+# not always, the same as Settings shows).
+function Get-KitLocalMonitorLabel($Monitor) {
+    $r = $Monitor.Rect
+    $win = if ("$($Monitor.Name)" -match '(\d+)\s*$') { ", Windows: $($Matches[1])" } else { '' }
+    return "monitor $($Monitor.Index) ($($r[2] - $r[0])x$($r[3] - $r[1])$win)"
+}
+
+# The plan: where each of $Players games goes on $Monitors (Get-KitLocalMonitors's) for $Choice (Get-KitLocalChoice's).
+# Pure. @{ Layout; Fit; Share; Slots = per player @{ Player; Monitor (index); Name; Rect = [x, y, w, h] (physical
+# pixels; $null: free); Full (the game's own full screen on its monitor); Dpi; Screen = the monitor's [x, y, w, h] };
+# Notes (said, the start goes on); Problems (said in yellow; phase 1 has no setup window: the start still goes on) }.
+# local_layout: tile (missing: as before), side, stacked, quarters (all on player 1's monitor, the primary unless
+# local_monitors says), monitors (own monitor each, full screen), auto (monitors when there are enough, else shared),
+# free (no place, no shape). local_monitors: each player's monitor by device name or number. local_share: how 2+
+# players on one monitor tile under monitors/auto (side). local_fit: fill (the window's own shape) or 16:9.
+function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice) {
+    $notes = @(); $problems = @()
+    if (-not $Choice) { $Choice = @{} }
+    $Monitors = @($Monitors); $count = $Monitors.Count
+    $layout = "$($Choice.Layout)"; if (-not $layout) { $layout = 'tile' }
+    if ($layout -notin @('tile', 'auto', 'monitors', 'side', 'stacked', 'quarters', 'free')) {
+        $notes += "local_layout = $layout is not a layout (tile, side, stacked, quarters, monitors, auto, free): shared monitor, as before."
+        $layout = 'tile'
+    }
+    $fit = "$($Choice.Fit)"; if (-not $fit) { $fit = 'fill' }
+    if ($fit -in @('16:9', '16x9', '169')) { $fit = '16:9' } elseif ($fit -ne 'fill') { $notes += "local_fit = $fit is not known (fill or 16:9): fill."; $fit = 'fill' }
+    $share = "$($Choice.Share)"; if (-not $share) { $share = 'side' }
+    if ($share -notin @('side', 'stacked', 'quarters')) { $notes += "local_share = $share is not known (side, stacked or quarters): side."; $share = 'side' }
+    if ($layout -eq 'auto') { $layout = if ($count -ge $Players) { 'monitors' } else { 'auto' } }
+    $own = $layout -in @('monitors', 'auto')
+    $primary = @($Monitors | Where-Object { $_.Primary })[0]
+    if (-not $primary) { $primary = $Monitors[0] }
+    $specs = @($Choice.Monitors)
+    $on = @()
+    for ($p = 1; $p -le $Players; $p++) {
+        $spec = if ($specs.Count -ge $p) { "$($specs[$p - 1])" } else { '' }
+        $m = $null
+        if ($spec) {
+            $m = Find-KitLocalMonitor $Monitors $spec
+            if (-not $m) { $problems += "Player $p's monitor $spec (local_monitors) is not connected: player $p is on another monitor." }
+        }
+        if (-not $m) { $m = if ($own) { $Monitors[($p - 1) % $count] } elseif ($p -gt 1) { $on[0] } else { $primary } }
+        $on += , $m
+    }
+    $groups = [ordered]@{}
+    for ($i = 0; $i -lt $Players; $i++) {
+        $k = "m$($on[$i].Index)"
+        if (-not $groups.Contains($k)) { $groups[$k] = @() }
+        $groups[$k] += ($i + 1)
+    }
+    $words = @{ side = 'side by side'; stacked = 'top and bottom'; quarters = 'in quarters'; tile = 'side by side or in quarters' }
+    $slots = New-Object object[] $Players
+    $shared = @()
+    foreach ($k in @($groups.Keys)) {
+        $ps = @($groups[$k]); $m = $on[$ps[0] - 1]
+        $scr = @($m.Rect[0], $m.Rect[1], ($m.Rect[2] - $m.Rect[0]), ($m.Rect[3] - $m.Rect[1]))
+        $wk = $m.Work
+        $full = $own -and $ps.Count -eq 1
+        $rects = @()
+        if ($layout -eq 'free') {
+            $rects = New-Object object[] $ps.Count
+        } elseif ($full) {
+            $rects = @(, @($wk[0], $wk[1], ($wk[2] - $wk[0]), ($wk[3] - $wk[1])))
+        } else {
+            $shape = if ($own) { $share } else { $layout }
+            $g = Get-KitLocalGrid $wk $ps.Count $shape
+            if ($g[2] -ne $shape) { $notes += "$(Get-KitLocalMonitorLabel $m): $($ps.Count) windows top and bottom would be too thin or too wide; they go $($words[$g[2]])." }
+            $rects = Get-KitLocalRects $wk $ps.Count $shape
+            if ($own) { $shared += "players $($ps -join ' and ') share $(Get-KitLocalMonitorLabel $m) $($words[$g[2]])" }
+        }
+        for ($j = 0; $j -lt $ps.Count; $j++) {
+            $slots[$ps[$j] - 1] = @{ Player = $ps[$j]; Monitor = $m.Index; Name = $m.Name; Rect = $rects[$j]; Full = $full; Dpi = $m.Dpi; Screen = $scr }
+        }
+    }
+    if ($shared) {
+        $line = "$count monitor$(if ($count -ne 1) { 's' }) for $Players players: $($shared -join '; ')."
+        if ($layout -eq 'monitors' -and $count -lt $Players) { $problems += $line } else { $notes += $line }
+    }
+    if ($layout -eq 'free') { $notes += 'Free: move each window yourself; F11 in a game for full screen.' }
+    return @{ Layout = $layout; Fit = $fit; Share = $share; Slots = $slots; Notes = $notes; Problems = $problems }
+}
+
+# (the game window's frame at $Dpi, KitLocalWin32.Frame; 100 % values when Windows cannot be asked)
+function Get-KitLocalFrame([int]$Dpi) {
+    try { Initialize-KitLocalWin32; return , [KitLocalWin32]::Frame($Dpi) } catch { }
+    $b = [int](8 * $Dpi / 96); return , @(-$b, -($b + [int](23 * $Dpi / 96)), $b, $b)
+}
+
+# The session's layout for $Count games: @{ Rects (per player [x, y, w, h], $null = free); Dpi, Frame (player 1's, as
+# before); Dpis, Frames (each player's monitor's); Clients (each window's picture area; @(0, 0) = no shape switches);
+# Full (each player's game full screen on its monitor); Plan (Get-KitLocalPlan's); Kit }.
+# $Work: one work area instead of the monitors, tiled as before (the in-game test's display: tools/autotest/ingame/
+# split_layout.ps1). $Kit: its coop-options.ini's layout keys (none: as before), and the plan said and logged.
+# $Monitors: a monitor list instead of Windows' (tests).
+function Get-KitLocalLayout([int]$Count, [int[]]$Work = $null, [string]$Kit = '', [object[]]$Monitors = $null) {
+    if ($Work) {
+        $dpi = 96
+        try { Initialize-KitLocalWin32; $dpi = [KitLocalWin32]::DpiAt($Work[0], $Work[1]) } catch { }
+        $Monitors = @(@{ Index = 1; Name = ''; Rect = $Work; Work = $Work; Dpi = $dpi; Primary = $true })
+        $choice = @{}
+    } else {
+        if (-not $Monitors) { $Monitors = Get-KitLocalMonitors }
+        $choice = Get-KitLocalChoice $Kit
+    }
+    $plan = Get-KitLocalPlan $Monitors $Count $choice
+    $rects = @(); $dpis = @(); $frames = @(); $clients = @(); $full = @()
+    foreach ($s in $plan.Slots) {
+        $frame = Get-KitLocalFrame $s.Dpi
+        $rects += , $s.Rect; $dpis += $s.Dpi; $frames += , $frame; $full += [bool]$s.Full
+        $c = if (-not $s.Rect -or $plan.Fit -eq '16:9') { @(0, 0) } elseif ($s.Full) { @($s.Screen[2], $s.Screen[3]) } else { Get-KitLocalClient $s.Rect $frame }
+        $clients += , $c
+    }
+    $layout = @{ Rects = $rects; Dpi = $dpis[0]; Frame = $frames[0]; Clients = $clients; Dpis = $dpis; Frames = $frames; Full = $full; Plan = $plan; Kit = $Kit; Monitors = $Monitors }
+    if ($Kit) { Write-KitLocalPlan $Kit $layout }
+    return $layout
+}
+
+# Says the plan (console: when a layout key is set or there is a Note or Problem) and logs it (logs\local-coop.log, always).
+function Write-KitLocalPlan([string]$Kit, [hashtable]$Layout) {
+    $plan = $Layout.Plan
+    $lines = @("Local co-op layout: $($plan.Layout)$(if ($plan.Fit -ne 'fill') { ", picture $($plan.Fit)" }), $(@($Layout.Monitors).Count) monitor(s)")
+    foreach ($s in $plan.Slots) {
+        $m = @($Layout.Monitors | Where-Object { $_.Index -eq $s.Monitor })[0]
+        $where = if (-not $s.Rect) { 'free (where the game opens it)' } elseif ($s.Full) { 'full screen' } else { "at $($s.Rect[0]),$($s.Rect[1]) $($s.Rect[2])x$($s.Rect[3])" }
+        $lines += "  player $($s.Player): $(Get-KitLocalMonitorLabel $m), $where"
+    }
+    foreach ($n in $plan.Notes) { $lines += "  Note: $n" }
+    foreach ($p in $plan.Problems) { $lines += "  Problem: $p" }
+    if ($plan.Layout -ne 'tile' -or $plan.Notes -or $plan.Problems) {
+        foreach ($l in $lines) { Write-Host $l -ForegroundColor $(if ($l -like '  Problem:*') { 'Yellow' } else { 'Gray' }) }
+    }
+    Write-KitLocalLog $Kit $lines
 }
 
 # The switches for player $Player's window in $Layout, with the player's own output_res from $Folder's options file.
+# A full-screen slot: the picture is the monitor's shape; the window opens at its monitor's work area's size.
 function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Folder) {
     if (-not $Layout -or $Player -lt 1 -or $Player -gt $Layout.Clients.Count) { return @{} }
-    return Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $Layout.Dpi (Get-KitLocalOutputSize $Folder)
+    $dpi = if ($Layout.Dpis) { $Layout.Dpis[$Player - 1] } else { $Layout.Dpi }
+    $s = Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $dpi (Get-KitLocalOutputSize $Folder)
+    if ($Layout.Full -and $Layout.Full[$Player - 1] -and $s['HOS_WINDOW_SIZE'] -and $Layout.Rects[$Player - 1]) {
+        $c = Get-KitLocalClient $Layout.Rects[$Player - 1] $Layout.Frames[$Player - 1]
+        if ($c[0] -gt 0) { $s['HOS_WINDOW_SIZE'] = "$([int][math]::Round($c[0] * 96 / $dpi))x$([int][math]::Round($c[1] * 96 / $dpi))" }
+    }
+    return $s
+}
+
+# One window to its slot of $Layout: placed (none for free), then for a full-screen slot the game's own full screen
+# (Set-KitLocalFullScreen; its line said and logged).
+function Set-KitLocalSlotWindow([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [hashtable]$Layout = $null) {
+    if (-not $Rect) { Write-Host "  window $Player free (where the game opened it)"; return }
+    Set-KitLocalWindowPlace $Handle $Rect $Player
+    if ($Layout -and $Layout.Full -and $Layout.Full[$Player - 1]) {
+        $l = Set-KitLocalFullScreen $Handle $Layout.Plan.Slots[$Player - 1] $Rect $Player
+        Write-Host "  $l" -ForegroundColor $(if ($l -match ': yes$') { 'Gray' } else { 'Yellow' })
+        if ($Layout.Kit) { Write-KitLocalLog $Layout.Kit @($l) }
+    }
+}
+
+# The game's own full screen for a window already on its monitor (its Insert menu's Fullscreen row, WM_APP + 7: it fills
+# the window's monitor, display.c fullscreen_target). Confirmed within $Seconds: whole monitor and no caption. Not taken:
+# the window stays filling the work area. Full screen on another monitor (R1: the player's saved Fullscreen monitor
+# wins over the window's): back to a window, placed again. Returns "window N full screen on monitor M: yes/no ...".
+function Set-KitLocalFullScreen([IntPtr]$Handle, $Slot, [int[]]$Rect, [int]$Player, [int]$Seconds = 5) {
+    $head = "window $Player full screen on monitor $($Slot.Monitor)"
+    if (-not [KitLocalWin32]::FullScreen($Handle, $true)) { return "$($head): no (the request was not sent). It fills the monitor as a window; F11 in that game for full screen." }
+    $until = (Get-Date).AddSeconds($Seconds); $fills = $false
+    do {
+        Start-Sleep -Milliseconds 250
+        $fills = [KitLocalWin32]::FillsScreen($Handle) -and [KitLocalWin32]::Captionless($Handle)
+    } while (-not $fills -and (Get-Date) -lt $until)
+    if (-not $fills) { return "$($head): no (the game did not go full screen in $Seconds s). It fills the monitor as a window; F11 in that game for full screen." }
+    $r = [KitLocalWin32]::MonitorOf($Handle); $w = $Slot.Screen
+    if ($r -and $r[0] -eq $w[0] -and $r[1] -eq $w[1] -and ($r[2] - $r[0]) -eq $w[2] -and ($r[3] - $r[1]) -eq $w[3]) { return "$($head): yes" }
+    [void][KitLocalWin32]::FullScreen($Handle, $false)
+    Start-Sleep -Milliseconds 500
+    Set-KitLocalWindowPlace $Handle $Rect $Player
+    return "$($head): no (it went full screen on another monitor: the game's Fullscreen monitor setting (Insert menu) wins; set it to Auto). It fills monitor $($Slot.Monitor) as a window instead."
+}
+
+# True when a window rect (GetWindowRect: left, top, right, bottom) is the place asked (x, y, width, height). No rect read: true.
+function Test-KitLocalRectIs([int[]]$Window, [int[]]$Rect) {
+    if (-not $Window -or $Window.Count -lt 4) { return $true }
+    return ($Window[0] -eq $Rect[0] -and $Window[1] -eq $Rect[1] -and ($Window[2] - $Window[0]) -eq $Rect[2] -and ($Window[3] - $Window[1]) -eq $Rect[3])
 }
 
 # One window to its place (physical pixels, not activated); a line for the log: the rect asked, the client it got.
-function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player) {
+# The one placer of the kit (Set-KitLocalSlotWindow, Set-KitLocalFullScreen, split_layout.ps1). A place on a monitor with
+# another scale than the window's (local_monitors / monitors with a 150 % monitor) crosses a DPI change: the game applies
+# Windows' suggested rect on WM_DPICHANGED (host/display.c) and the size asked is lost. So the window is read back
+# ($Settle ms at most) and, when it is not where it was asked, placed once more: now on that monitor, no DPI change.
+function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [int]$Settle = 300) {
     $ok = [KitLocalWin32]::Place($Handle, $Rect[0], $Rect[1], $Rect[2], $Rect[3])
+    $again = ''
+    if ($ok) {
+        $until = (Get-Date).AddMilliseconds($Settle)
+        while (($same = Test-KitLocalRectIs ([KitLocalWin32]::Rect($Handle)) $Rect) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+        if (-not $same) {
+            $ok = [KitLocalWin32]::Place($Handle, $Rect[0], $Rect[1], $Rect[2], $Rect[3])
+            $again = if (Test-KitLocalRectIs ([KitLocalWin32]::Rect($Handle)) $Rect) { ', placed again (monitor scale)' } else { ', placed again (monitor scale), still not that size' }
+        }
+    }
     $c = [KitLocalWin32]::Client($Handle)
     $got = if ($c) { "$($c[2] - $c[0])x$($c[3] - $c[1])" } else { '?' }
-    Write-Host "  window $Player at $($Rect[0]),$($Rect[1]) $($Rect[2])x$($Rect[3]) (picture area $got)$(if (-not $ok) { ': not moved' })"
+    Write-Host "  window $Player at $($Rect[0]),$($Rect[1]) $($Rect[2])x$($Rect[3]) (picture area $got$again)$(if (-not $ok) { ': not moved' })"
 }
 
 # Puts each game's window in its place once it shows ($Seconds at most for all), without activating any.
@@ -593,7 +883,7 @@ function Set-KitLocalWindows($Games, [int]$Seconds = 120, [hashtable]$Layout = $
             $h = [KitLocalWin32]::MainWindow([uint32]$Games[$i].Id)
             if ($h -eq [IntPtr]::Zero) { continue }
             $n = if ($Who) { $Who[$i] } else { $i + 1 }
-            Set-KitLocalWindowPlace $h $rects[$n - 1] $n
+            Set-KitLocalSlotWindow $h $rects[$n - 1] $n $Layout
             $placed[$i] = $true
         }
         Start-Sleep -Milliseconds 500
@@ -910,7 +1200,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     $hostLost = $false
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-    $layout = Get-KitLocalLayout $Players
+    $layout = Get-KitLocalLayout $Players -Kit $Kit
     try {
         for ($p = 1; $p -le $Players; $p++) {
             $exeN = $exes[$p - 1]
@@ -977,8 +1267,11 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
 # coop-player.ini, coop-kit.txt and player-key.txt are in <profile>\squadala\ (the bridge reads that coop.ini first,
 # appendix A3 (5)). Game N's window, camera and cap are run settings (play --set: never written, its own saved
 # choices stay; profiles.md:228-236); the kit never writes settings.toml.
-function Get-KitV4LocalSet([int]$Player, [int]$Fps) {
+# $Full: the plan puts this game full screen on its own monitor (Set-KitLocalFullScreen): Borderless (fullscreen_mode
+# choice 1, graphics mod.toml:50-64) so a click on another monitor never minimises it. It still starts windowed.
+function Get-KitV4LocalSet([int]$Player, [int]$Fps, [switch]$Full) {
     $s = @('system/graphics:fullscreen=0')   # (a toggle; graphics mod.toml:27, switch HOS_FULLSCREEN)
+    if ($Full) { $s += 'system/graphics:fullscreen_mode=1' }
     if ($Player -gt 1) {
         $s += 'system/controls:mouse_camera=2'   # (2 = Off: v4 docs/dev/reference/input.md:384)
         # (the cap's INI numbers: -1 = 30, 0 = 60; graphics mod.toml:271-283. Player 1's cap: HOS_FPS_MAX, Set-KitLocalEnvironment)
@@ -1034,14 +1327,14 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-    $place = Get-KitLocalLayout $Players
+    $place = Get-KitLocalLayout $Players -Kit $Kit
     $builders = @()
     $began = Get-Date
     try {
         for ($p = 1; $p -le $Players; $p++) {
             Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir) -ProfileDir $layouts[$p - 1].Profile
             $b = $null
-            try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
+            try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1])) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
             $builders += , $b
         }
     } finally {
@@ -1181,7 +1474,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $started = @(); $failed = @(); $games = @()
     $began = Get-Date
     $problem = if ($Restart) { 'Game 1 keeps its picture shape (a restart is not there yet on Longshot 4).' } else { '' }
-    $place = Get-KitLocalLayout $Players
+    $place = Get-KitLocalLayout $Players -Kit $Kit
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     try {
@@ -1192,7 +1485,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
                 $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
                 Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4
                 Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $place $p $l1.GameDir) -ProfileDir $lp.Profile
-                $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps)
+                $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1]))
                 if ($b) { $g = Get-KitV4GameProcess $b 120 }
             } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
             if ($g) { $started += $p; $games += $g } else { $failed += $p }
@@ -1205,7 +1498,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     try {
         Initialize-KitLocalWin32
         $h = if ($HostPid -gt 0) { [KitLocalWin32]::MainWindow([uint32]$HostPid) } else { [IntPtr]::Zero }
-        if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalWindowPlace $h $place.Rects[0] 1 }
+        if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalSlotWindow $h $place.Rects[0] 1 $place }
     } catch { }
     if ($games) {
         $gone = @((Set-KitLocalWindows $games 120 $place $started).Closed)
@@ -1274,7 +1567,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $started = @(); $failed = @($cannot); $games = @()
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-    $layout = Get-KitLocalLayout $Players
+    $layout = Get-KitLocalLayout $Players -Kit $Kit
     $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
     if ($Restart -and $HostPid -gt 0) {
         $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout
@@ -1363,7 +1656,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         $rects = $layout.Rects
         if ($HostPid -gt 0 -and -not $host1) {
             $h = [KitLocalWin32]::MainWindow([uint32]$HostPid)
-            if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalWindowPlace $h $rects[0] 1 }
+            if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalSlotWindow $h $rects[0] 1 $layout }
         }
         # (each window once it shows: game 1 started again (row 446) first, player 1's part, then the started ones)
         $place = @(); $who = @()
@@ -1377,7 +1670,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
                 if ($place[$i].HasExited) { $closed[$i] = $true; continue }
                 $h = [KitLocalWin32]::MainWindow([uint32]$place[$i].Id)
                 if ($h -eq [IntPtr]::Zero) { continue }
-                Set-KitLocalWindowPlace $h $rects[$who[$i] - 1] $who[$i]
+                Set-KitLocalSlotWindow $h $rects[$who[$i] - 1] $who[$i] $layout
                 $placed[$i] = $true
             }
             Start-Sleep -Milliseconds 500
