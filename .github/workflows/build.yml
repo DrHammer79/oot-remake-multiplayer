@@ -503,6 +503,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/longshot_install_test.ps1
       - name: Kit v4 paths tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_paths_test.ps1
+      - name: Kit v4 upscaler (.bat) tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_upscalers_test.ps1
       - name: Kit v4 coop-kit.txt writer tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_home_test.ps1
       - name: Kit Nucleus handler refresh tests
