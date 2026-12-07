@@ -19,6 +19,8 @@
 #include "coop_switch_stand_mode.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
+#include "coop_host_sym.h"
+#include "coop_problem_ask.h"
 #include "coop_mod_library.h"
 
 #ifdef _WIN32
@@ -154,7 +156,20 @@ std::optional<fs::path> FindKit() {
 }
 
 fs::path CoopIni() {
+    // v4 (patches-v4 0028, design-longshot4-install A3 (5)): the coop.ini the bridge chose, the profile's
+    // <LONGSHOT_PROFILE>/squadala/coop.ini first, else the module home's; v3 (no such host function): beside the game.
+    using IniPathFn = const char* (*)();
+    if (const auto chosen = reinterpret_cast<IniPathFn>(CoopHostSym::Find("hos_coop_ini_path"))) {
+        if (const char* p = chosen(); p != nullptr && *p != '\0') {
+            const std::string u8(p);
+            return fs::path(std::u8string(u8.begin(), u8.end()));   // (UTF-8 from the bridge)
+        }
+    }
     return CoopRuntime::GameDir() / "coop.ini";
+}
+
+fs::path BugReports() {
+    return CoopProblemAsk::ReportsFolder(CoopProblemAsk::ProgramFolder(), CoopRuntime::GameDir());
 }
 
 std::string Utf8Path(const fs::path& p) {

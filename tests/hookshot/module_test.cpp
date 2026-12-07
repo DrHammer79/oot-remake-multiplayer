@@ -58,6 +58,9 @@
 #include "hos_coop_steer_move.h"
 #include "hos_coop_navi_glow.h"
 #include "hos_coop_home.h"
+#include "hos_coop_ini.h"
+#include "coop_game_setting.h"
+#include "coop_i18n.h"
 #include "coop_boss_orders.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
@@ -2904,7 +2907,7 @@ TEST_CASE("hookshot: patch-v4 0027 (design-longshot4-install I1): the module's o
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0027-coop-v4-module-home.patch");
     CHECK(NewFile(patch, "host/hos_coop_home.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_home.h"));
     char out[64];
-    auto home = [&](const char* exe, std::size_t cap = sizeof out) {
+    auto home = [&](const char* exe, std::size_t cap = 64) {   // (sizeof out: MSVC C2648 on a captured member)
         const std::size_t n = hos_coop_home(exe, out, cap);
         CHECK(n == std::strlen(out));
         return std::string(out);
@@ -2934,4 +2937,65 @@ TEST_CASE("hookshot: patch-v4 0027 (design-longshot4-install I1): the module's o
     CHECK(patch.find("+    coop_lib m = LoadLibraryExW(wpath, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);") != std::string::npos);
     CHECK(patch.find("-    coop_lib m = LoadLibraryW(wpath);") != std::string::npos);
     CHECK(patch.find("-    snprintf(game_dir, sizeof game_dir, \"%s\", path);") != std::string::npos);
+}
+
+namespace {
+// hos_coop_ini_pick's file check, for the test: the one profile file that "is there".
+const char* g_ini_there = "";
+int IniThere(const char* path) { return std::strcmp(path, g_ini_there) == 0; }
+int FakeSettingLine(const char* key, char* out, std::size_t cap) {
+    const std::string k = key;
+    const char* v = k == "menu_language" ? "5" : k == "game_language" ? "pt-BR" : nullptr;
+    if (v == nullptr || cap == 0) { if (cap) out[0] = 0; return 0; }
+    std::snprintf(out, cap, "%s", v);
+    return 1;
+}
+}  // namespace
+
+TEST_CASE("hookshot: patch-v4 0028 (design-longshot4-install A3 4+5): coop.ini profile-first, game_setting_line through host_sym") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0028-coop-v4-settings-home.patch");
+    CHECK(NewFile(patch, "host/hos_coop_ini.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_ini.h"));
+    char out[96];
+    auto pick = [&](const char* profile, const char* home, char sep, std::size_t cap = 96) {   // (sizeof out: MSVC C2648)
+        const std::size_t n = hos_coop_ini_pick(profile, home, sep, IniThere, out, cap);
+        CHECK(n == std::strlen(out));
+        return std::string(out);
+    };
+    const char* home = R"(C:\S\longshot-4.0.0\squadala)";
+    // The profile's own file when it is there (local co-op's profileB), else the module home's; no other fallback.
+    g_ini_there = R"(C:\S\profileB\squadala\coop.ini)";
+    CHECK(pick(R"(C:\S\profileB)", home, '\\') == R"(C:\S\profileB\squadala\coop.ini)");
+    CHECK(pick(R"(C:\S\profileB\)", home, '\\') == R"(C:\S\profileB\squadala\coop.ini)");   // (trailing separator)
+    CHECK(pick(R"(C:\S\profile)", home, '\\') == R"(C:\S\longshot-4.0.0\squadala\coop.ini)");   // (none there)
+    CHECK(pick(nullptr, home, '\\') == R"(C:\S\longshot-4.0.0\squadala\coop.ini)");
+    CHECK(pick("", home, '\\') == R"(C:\S\longshot-4.0.0\squadala\coop.ini)");
+    g_ini_there = "/home/a/p/squadala/coop.ini";
+    CHECK(pick("/home/a/p", "/home/a/v/squadala", '/') == "/home/a/p/squadala/coop.ini");
+    CHECK(pick("/home/a/q", "/home/a/v/squadala", '/') == "/home/a/v/squadala/coop.ini");
+    // No home: nothing. Too small for the profile's: the home's; too small for both: "".
+    CHECK(pick("/home/a/p", "", '/').empty());
+    CHECK(pick(nullptr, nullptr, '/').empty());
+    CHECK(pick("/home/a/p", "/h", '/', 12) == "/h/coop.ini");
+    CHECK(pick("/home/a/p", "/h", '/', 11).empty());
+    CHECK(hos_coop_ini_pick("/home/a/p", "/h", '/', nullptr, out, sizeof out) == std::strlen("/h/coop.ini"));   // (no check: home)
+    // The bridge: the pick at boot, and the two host_sym rows the module finds by name.
+    CHECK(patch.find("+    {\"game_setting_line\", (void *)game_setting_line},") != std::string::npos);
+    CHECK(patch.find("+    {\"hos_coop_ini_path\", (void *)hos_coop_ini_path},") != std::string::npos);
+    CHECK(patch.find("+    coop_ini_choose();") != std::string::npos);
+    CHECK(patch.find("_wgetenv(L\"LONGSHOT_PROFILE\")") != std::string::npos);
+    // The module: its settings through game_setting_line, the coop.ini and bug-reports through one function each.
+    CHECK(CoopGameSetting::LineWith(&FakeSettingLine, "menu_language") == std::optional<std::string>("5"));
+    CHECK(CoopGameSetting::LineWith(&FakeSettingLine, "game_language") == std::optional<std::string>("pt-BR"));
+    CHECK_FALSE(CoopGameSetting::LineWith(&FakeSettingLine, "nope"));
+    CHECK_FALSE(CoopGameSetting::LineWith(nullptr, "menu_language"));
+    CHECK(CoopI18n::MenuLanguageAfterRead(0, "menu_language=5\n", nullptr) == 5);
+    const std::string files = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_files.cpp");
+    CHECK(files.find("CoopHostSym::Find(\"hos_coop_ini_path\")") != std::string::npos);
+    for (const char* f : {"coop_hookshot.cpp", "coop_look_live.cpp", "coop_i18n.cpp", "coop_title.cpp"}) {
+        const std::string src = ReadFile(kRepo / "hookshot" / "src" / f);
+        CHECK_MESSAGE(src.find("EdenPath::ConfigDir) / \"coop.ini\"") == std::string::npos, f);
+    }
+    const std::string i18n = ReadFile(kRepo / "hookshot" / "src" / "coop_i18n.cpp");
+    CHECK(i18n.find("CoopGameSetting::Line(\"game_language\")") != std::string::npos);
+    CHECK(i18n.find("CoopGameSetting::LineWith(line, \"menu_language\")") != std::string::npos);
 }
