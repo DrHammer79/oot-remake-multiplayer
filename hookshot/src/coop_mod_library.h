@@ -154,6 +154,9 @@ State Load(const std::filesystem::path& mods_root, std::vector<std::string>* pro
 bool Save(const std::filesystem::path& mods_root, const State& state, const std::vector<Mod>& mods,
           std::string* problem);
 
+// coop-mods.settings.json alone (Longshot v4: the list is the profile's, never written here, design-longshot4-p4 2.9).
+bool SaveSettings(const std::filesystem::path& mods_root, const State& state, std::string* problem);
+
 // A setting's value now: the player's when valid, else the mod's initial one.
 std::string ValueOf(const Mod& mod, const Setting& setting, const State& state);
 
