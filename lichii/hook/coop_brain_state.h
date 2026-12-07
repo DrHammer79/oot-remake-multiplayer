@@ -17,7 +17,9 @@
 // - the owner's game reads the keys of kKeys its boss has, each frame, and sends them in the boss's samples
 //   (OBJECT_SAMPLE component 25 `brain`, coop::protocol::KeyedValues, owner 0; the server keeps them for
 //   HANDOVER_STATE);
-// - a copy keeps the owner's last values and changes nothing in its own game (its place and verbs are the owner's);
+// - a copy keeps the owner's last values, and a carried s32/bool key its own AI writes is put back to the owner's
+//   value through the game's setters once it has differed kCopyBackFrames frames (CopyPlan; its place and verbs are
+//   the owner's);
 // - a game made the owner puts those values into its own blackboard first, through the game's own setters, called
 //   by our caller on the game's calc thread before the boss table's caller (kBrainState < kBossTable), so its brain
 //   decides from where the old owner's stood. Until they are in, it sends them on unchanged, never its stale own.
@@ -211,6 +213,17 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsForceCeilingBattle", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsClimbFromOutside", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsJumpOffImmediately", Kind::boolean),
+    // design-boss-sync-child P1: the egg drop, her leave of a move and her climb's end, each written once per move edge
+    // by other modules than the ones that read it, so a game made her owner goes on from the old owner's:
+    // IsStartSpawnEgg: set by action.spawn [12] (state [15] Enter) and action.root [52] ([51] Leave), cleared by the
+    //   CircleMoveAndSummonLarva actionseq [24]; read by that actionseq and action.root.
+    // IsLeaveMove: set by interruptweakpointhit [4] and brain.landbattle [4]/[24]/[50], cleared by action.spawn [9]
+    //   (Leave) and brain.hangingbattle [7].
+    // IsFinishClimb: set by action.Climb [5], cleared and read by brain.hangingbattle [12].
+    // Not carried: IsEnabledGuard (declared in utility.root's list only, no writer).
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsStartSpawnEgg", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsLeaveMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsFinishClimb", Kind::boolean),
     // Phantom Ganon: the light ball rally, the aura, his hits taken on the ground, the forced special attack.
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_ShootLioghtBallIndex", Kind::s32),
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_CurrentDarknessAuraType", Kind::s32),
@@ -260,10 +273,12 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsBrokenThirdEyeWeakPoint", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsForbidChargeAttack", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_CanRushAttack", Kind::boolean),
-    // Barinade: its form, the jellyfish move and the arms left.
+    // Barinade: its form and the jellyfish move; the arms left are the game's own count from her arms. RemainArmCount
+    // has no ExecuteBlackboardSet* in any Barinade .ainb (the game's own arm code writes it, in every game, as her
+    // arms die there), so a put-back would fight that count; IsDisableCounterAt is set and reset by InterruptSmallHit
+    // alone (Enter [155] / Leave [156]), the state the copy runs itself: neither is carried (design-boss-sync-child P1).
     MakeKey("Enemy_DungeonBoss_Barinade", "CurrentFormType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Barinade", "CurrentJellyfishActionType", Kind::s32),
-    MakeKey("Enemy_DungeonBoss_Barinade", "RemainArmCount", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsBeamAttackAfterChanceTime", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsKnockBackAfterChanceTime", Kind::boolean),
 };
