@@ -545,11 +545,17 @@ struct TitleMenuLook {
 };
 // `live`: the pack takes live texts. Without them Multiplayer keeps the pack's labels: Join, Host, Co-op Settings, Back.
 TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start, bool live = true);
-// Puts the look's texts on its buttons: live(row, words) for a row with words, else pack(row, label). A refused live
-// text stops it (no_live): the caller takes MenuFor's look without them.
+// A live text's outcome (SetLiveText): set; kMissing: the pack has no placeholder for it (an older pack, or a Hookshot
+// without patch 0004's scratch), which stays so for this title; kFailed: a call failed this time only (no scratch
+// memory yet, a game call or a write refused), so the caller tries again at its next step.
+enum class LiveText { kSet, kMissing, kFailed };
+// Puts the look's texts on its buttons: live(row, words) for a row with words, else pack(row, label). A live text the
+// pack lacks stops it (no_live): the caller takes MenuFor's look without them. A failed one only (failed): the other
+// rows still go on and the caller tries again.
 struct RowTexts {
     int set = 0;
     bool no_live = false;
+    bool failed = false;
 };
 template <class Live, class Pack>
 RowTexts PutRowTexts(const TitleMenuLook& look, Live&& live, Pack&& pack) {
@@ -558,8 +564,10 @@ RowTexts PutRowTexts(const TitleMenuLook& look, Live&& live, Pack&& pack) {
         const TitleMenuRow& row = look.rows[i];
         if (row.words == nullptr) {
             r.set += pack(i, row.label) ? 1 : 0;
-        } else if (live(i, row.words)) {
+        } else if (const LiveText t = live(i, row.words); t == LiveText::kSet) {
             ++r.set;
+        } else if (t == LiveText::kFailed) {
+            r.failed = true;
         } else {
             r.no_live = true;
             break;
