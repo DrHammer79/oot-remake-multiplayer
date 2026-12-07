@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_puppet_config.h"
+#include "coop_char_ages.h"
 #include "coop_char_slots.h"
 
 #include <utility>
@@ -104,6 +105,8 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -339,41 +342,69 @@ CoopPuppet::LookItems LookItems() {
 // The stored character numbers the pack has models for (coop_char_slots.h: a pick outside them is put back).
 std::map<std::uint16_t, std::uint16_t> CharacterFiles() { return PackCharacterFiles(); }
 
-// Rows 239/240/241: the pack's map when there is a pack. Without one: no NPC model file at all in the Character Select
-// mod (its UI-only part, the kit's default) is an empty map (every NPC pick has no model here); NPC model files there
-// but no pack to name them is nothing (unknown: a pick is kept).
-std::optional<std::map<std::uint16_t, std::uint16_t>> KnownCharacterFiles() {
-    if (HasPack()) return PackCharacterFiles();
-    const auto roots = ModRoots();
+namespace {
+// The Character Select mod's folder (the first one with a characters.json, beside the pack or in mods: where
+// tools/puppet_pack find_characters looks), or empty.
+std::filesystem::path CharacterModFolder() {
     std::error_code ec;
-    for (const auto& root : roots) {
+    for (const auto& root : ModRoots()) {
         for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code fec;
-            if (!std::filesystem::is_regular_file(it->path() / "characters.json", fec)) continue;
-            const auto model = it->path() / "romfs" / "Model";
-            for (std::filesystem::directory_iterator m(model, fec), mend; !fec && m != mend; m.increment(fec)) {
-                // (Player_<Age>_C<digits>: an NPC's model; the UI part's Player_<Age>_Cba_Animation is not one)
-                if (CoopCharSlots::IsNpcModelName(m->path().filename().string())) return std::nullopt;
-            }
-        }
-    }
-    return std::map<std::uint16_t, std::uint16_t>{};
-}
-
-// The Character Select mod's characters.json text (the first one found where KnownCharacterFiles looks), or empty.
-std::string CharacterListText() {
-    const auto roots = ModRoots();
-    std::error_code ec;
-    for (const auto& root : roots) {
-        for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code fec;
-            const auto file = it->path() / "characters.json";
-            if (!std::filesystem::is_regular_file(file, fec)) continue;
-            std::ifstream in(file, std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (std::filesystem::is_regular_file(it->path() / "characters.json", fec)) return it->path();
         }
     }
     return {};
+}
+std::optional<std::string> ReadWhole(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return std::nullopt;
+    return text;
+}
+}  // namespace
+
+// Row 519 (3.2): our own pick's map = the Character Select mod's own romfs/Model files (CoopCharAges::OwnFiles), never
+// the pack's: the pack's map is only for other players' puppets (CharacterFiles). No such mod: an empty map (every NPC
+// pick has no model here: Link, rows 239-241). characters.json there but unreadable or damaged: nothing (unknown: a pick
+// is kept). Asked every 600 frames on the present thread: the list's parse is kept per text, the Model folder listed
+// once a call (as PackCharacterFiles).
+std::optional<std::map<std::uint16_t, std::uint16_t>> OwnCharacterFiles() {
+    const auto mod = CharacterModFolder();
+    if (mod.empty()) return std::map<std::uint16_t, std::uint16_t>{};
+    const auto text = ReadWhole(mod / "characters.json");
+    if (!text) return std::nullopt;
+    static std::mutex mutex;
+    static bool parsed = false, parsed_ok = false;
+    static std::string parsed_text;
+    static std::vector<CoopCharAges::CharacterRow> parsed_rows;
+    std::vector<CoopCharAges::CharacterRow> rows;
+    {
+        std::lock_guard lock(mutex);
+        if (!parsed || parsed_text != *text) {
+            parsed_rows.clear();
+            parsed_ok = CoopCharAges::detail::ReadRows(*text, parsed_rows);
+            parsed_text = *text;
+            parsed = true;
+        }
+        if (!parsed_ok) return std::nullopt;
+        rows = parsed_rows;
+    }
+    return CoopCharAges::OwnFilesOfRows(rows, CoopManifestCache::FileNames(mod / "romfs" / "Model"));
+}
+
+std::optional<std::string> CharselValuesText() {
+    for (const auto& root : ModRoots()) {
+        if (auto text = ReadWhole(root / "coop-charsel-values.txt")) return text;
+    }
+    return std::nullopt;
+}
+
+// The Character Select mod's characters.json text (the first one found where OwnCharacterFiles looks), or empty.
+std::string CharacterListText() {
+    const auto mod = CharacterModFolder();
+    if (mod.empty()) return {};
+    return ReadWhole(mod / "characters.json").value_or(std::string{});
 }
 
 // A manifest of a pack built with --puppet-pvp (native puppets phase 4).
