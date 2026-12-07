@@ -2686,15 +2686,31 @@ function Get-KitOriginalGameOn([string]$OptionsFile) {
         Where-Object { $_ -match '^\s*original_game\s*=\s*(on|1|yes|true)\s*$' }).Count -gt 0
 }
 
+# The coop-options.ini the game saves its switches in (hookshot coop_title.cpp KitOptionsFile, the module's
+# hos_coop_before_mods): the kit's (OOT_COOP_KIT, else the kit <module home>\coop-kit.txt names), else the home's own.
+function Get-KitV4OptionsFile([string]$ModuleHome) {
+    $kits = @()
+    if ($env:OOT_COOP_KIT) { $kits += $env:OOT_COOP_KIT }
+    $named = Join-Path $ModuleHome 'coop-kit.txt'
+    if (Test-Path -LiteralPath $named) {
+        $k = @(Get-Content -LiteralPath $named -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })[0]
+        if ($k) { $kits += $k.Trim() }
+    }
+    foreach ($k in $kits) {
+        $f = Join-Path $k 'coop-options.ini'
+        if (Test-Path -LiteralPath $f) { return $f }
+    }
+    return (Join-Path $ModuleHome 'coop-options.ini')
+}
+
 # A v4 layout's profile.json in step with Original game before its builder reads it (Start-KitV4Play; longshot-install's
-# build step calls Sync-KitOriginalProfile itself). The switch: the module home's coop-options.ini. The saved list: the
-# module home's coop-original.txt for the main profile (the module's own file, hookshot/src/coop_start_merge.h), the
-# profile's own squadala folder for a local co-op player's profileB-D. The line said, or ''.
-function Sync-KitV4OriginalGame($Layout) {
-    if (-not $Layout -or -not $Layout.Profile -or -not $Layout.ModuleHome) { return '' }
-    $on = Get-KitOriginalGameOn (Join-Path $Layout.ModuleHome 'coop-options.ini')
-    $saved = if ((Split-Path -Leaf $Layout.Profile) -ieq 'profile') { $Layout.ModuleHome } else { $Layout.ProfileCoopDir }
-    return (Sync-KitOriginalProfile $Layout.Profile $saved $on)
+# build step calls it too). The switch: Get-KitV4OptionsFile. The saved list: <profile>\squadala\coop-original.txt for
+# every profile, the main one and a local co-op player's profileB-D alike (the module's CoopStartMerge::SavedHome).
+# The line said, or ''.
+function Sync-KitV4OriginalGame([string]$ProfileDir, [string]$ModuleHome) {
+    if (-not $ProfileDir -or -not $ModuleHome) { return '' }
+    $on = Get-KitOriginalGameOn (Get-KitV4OptionsFile $ModuleHome)
+    return (Sync-KitOriginalProfile $ProfileDir (Join-Path $ProfileDir 'squadala') $on)
 }
 
 # $script:KitProfileLockWaitMs (tests): how long the edit lock is waited for.
@@ -4325,7 +4341,7 @@ function Add-KitEnvEntry([string]$List, [string]$Entry) {
 $script:KitV4PlayRun = $null
 function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     # (Original game: the profile's list in step before the builder reads it for its build and stamp)
-    $orig = Sync-KitV4OriginalGame $Layout
+    $orig = if ($Layout) { Sync-KitV4OriginalGame $Layout.Profile $Layout.ModuleHome } else { '' }
     if ($orig) { Write-Host $orig }
     $run = $Layout.RunLog
     $old = [System.IO.Path]::ChangeExtension($run, '.1.log')

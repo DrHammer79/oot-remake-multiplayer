@@ -102,21 +102,43 @@ try {
     } finally { $env:LONGSHOT_SET = $hadSet }
 
     # --- Original game (design-longshot4-p4 2.9 P-B kit): profile.json in step before the builder (Start-KitV4Play's
-    # play builds first), the switch from the module home's coop-options.ini, the main profile's list saved in the home
+    # play builds first). The switch: the kit's coop-options.ini (where the game saves it: coop-kit.txt in the module
+    # home names the kit), not the home's own. The saved list: <profile>\squadala for every profile (module SavedHome).
     $mh1 = $l.ModuleHome
-    Write-Text (Join-Path $mh1 'coop-options.ini') "original_game = on`n"
-    Write-Text (Join-Path $p1 'profile.json') '{ "mods": [ { "id": "local/grass", "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }'
-    $script:KitV4PlayRun = { param($prog, $a, $run) $script:seenList = [System.IO.File]::ReadAllText((Join-Path $p1 'profile.json')); Write-Text $run "run`n"; [pscustomobject]@{ Id = 1 } }
-    [void](Start-KitV4Play $l)
-    Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": false, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }') "original game: the builder sees the list switched (system mods kept) [$script:seenList]"
-    Check (([System.IO.File]::ReadAllText((Join-Path $mh1 'coop-original.txt'))).Contains("`nlocal/grass`n")) 'original game: the main profile saves in the module home'
-    Write-Text (Join-Path $mh1 'coop-options.ini') "original_game = off`n"
-    [void](Start-KitV4Play $l)
-    Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": true, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }' -and -not (Test-Path (Join-Path $mh1 'coop-original.txt'))) "original game: off -> back on before the builder [$script:seenList]"
+    $kitO = Join-Path $tmp 'kit'
+    $hadKit = $env:OOT_COOP_KIT
+    $env:OOT_COOP_KIT = ''
+    try {
+        Write-Text (Join-Path $mh1 'coop-kit.txt') "$kitO`n"
+        Write-Text (Join-Path $kitO 'coop-options.ini') "original_game = on`n"
+        Write-Text (Join-Path $mh1 'coop-options.ini') "original_game = off`n"   # (a stale home file: not the one read)
+        Check ((Get-KitV4OptionsFile $mh1) -eq (Join-Path $kitO 'coop-options.ini')) 'original game: the switch is read from the kit the home names'
+        Write-Text (Join-Path $p1 'profile.json') '{ "mods": [ { "id": "local/grass", "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }'
+        $script:KitV4PlayRun = { param($prog, $a, $run) $script:seenList = [System.IO.File]::ReadAllText((Join-Path $p1 'profile.json')); Write-Text $run "run`n"; [pscustomobject]@{ Id = 1 } }
+        [void](Start-KitV4Play $l)
+        Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": false, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }') "original game: the builder sees the list switched (system mods kept) [$script:seenList]"
+        Check (([System.IO.File]::ReadAllText((Join-Path $p1 'squadala\coop-original.txt'))).Contains("`nlocal/grass`n") -and -not (Test-Path (Join-Path $mh1 'coop-original.txt'))) 'original game: the main profile saves in <profile>\squadala'
+        # player 2's profile: its own saved list, the main profile's untouched
+        Write-Text (Join-Path $p2 'profile.json') '{ "mods": [ { "id": "local/rocks", "path": "mods/rocks" } ] }'
+        [void](Sync-KitV4OriginalGame $p2 $mh1)
+        Check (([System.IO.File]::ReadAllText((Join-Path $p2 'squadala\coop-original.txt'))).Contains("`nlocal/rocks`n") -and -not ([System.IO.File]::ReadAllText((Join-Path $p1 'squadala\coop-original.txt'))).Contains('rocks')) 'original game: profileB keeps its own saved list'
+        Write-Text (Join-Path $kitO 'coop-options.ini') "original_game = off`n"
+        [void](Start-KitV4Play $l)
+        Check ($script:seenList -ceq '{ "mods": [ { "id": "local/grass", "on": true, "path": "mods/grass" }, { "id": "system/graphics", "on": true } ] }' -and -not (Test-Path (Join-Path $p1 'squadala\coop-original.txt'))) "original game: off -> back on before the builder [$script:seenList]"
+        Check (Test-Path (Join-Path $p2 'squadala\coop-original.txt')) "original game: the main profile's OFF leaves profileB's list"
+        # OOT_COOP_KIT first (longshot-install sets it)
+        $kitE = Join-Path $tmp 'kitE'
+        Write-Text (Join-Path $kitE 'coop-options.ini') "original_game = on`n"
+        $env:OOT_COOP_KIT = $kitE
+        Check ((Get-KitV4OptionsFile $mh1) -eq (Join-Path $kitE 'coop-options.ini')) 'original game: OOT_COOP_KIT first'
+        $env:OOT_COOP_KIT = ''
+        Remove-Item -LiteralPath (Join-Path $mh1 'coop-kit.txt')
+        Check ((Get-KitV4OptionsFile $mh1) -eq (Join-Path $mh1 'coop-options.ini')) "original game: no kit -> the home's own file"
+    } finally { $env:OOT_COOP_KIT = $hadKit }
     $script:KitV4PlayRun = { param($prog, $a, $run) $script:plays += , @($a); Write-Text $run "run $($script:plays.Count)`n"; [pscustomobject]@{ Id = 1 } }
     # longshot-install's build step: the sync comes before the builder's build call
     $inst4 = [System.IO.File]::ReadAllText((Join-Path $scripts 'longshot-install.ps1'))
-    $at = $inst4.IndexOf('Sync-KitOriginalProfile $profileDir'); $bt = $inst4.IndexOf("@('build', '--profile'")
+    $at = $inst4.IndexOf('Sync-KitV4OriginalGame $profileDir'); $bt = $inst4.IndexOf("@('build', '--profile'")
     Check ($at -gt 0 -and $bt -gt $at) "original game: longshot-install syncs before the build [$at < $bt]"
 
     # --- logs of a profile

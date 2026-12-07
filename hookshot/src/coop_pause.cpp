@@ -1022,9 +1022,8 @@ void Save() {
             const bool was = g_original_was_on;
             if (g_menu.options().original_game && !was) {
                 const std::string p(profile);
-                if (!CoopStartMerge::SwitchOn(std::filesystem::path(std::u8string(p.begin(), p.end())),
-                                              CoopStartMerge::Home(CoopRuntime::GameDir()), CoopModsEdits::Global(),
-                                              &why)) {
+                const std::filesystem::path pp(std::u8string(p.begin(), p.end()));
+                if (!CoopStartMerge::SwitchOn(pp, CoopStartMerge::SavedHome(pp), CoopModsEdits::Global(), &why)) {
                     LOG_WARNING(Core, "coop: original game: {}", why);
                     ok = false;
                 }

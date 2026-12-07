@@ -10,7 +10,7 @@
 //
 // Original game on v4 (coop_original.h is the switch): the list is <profile>/profile.json, not coop-mods.list.
 // - Switched ON while the module runs (the Co-op settings page): the ids that are on are saved to
-//   <home>/coop-original.txt (a first time only), then the Squadala window switches off every mod not ours and not
+//   <profile>/squadala/coop-original.txt (SavedHome; a first time only), then the Squadala window switches off every mod not ours and not
 //   required (CoopModsEdits OriginalOn). From the next start the module stays off.
 // - At each start with the switch ON (BootOriginal, before the scan): a code-free manual mod found on and not ours (one
 //   put in meanwhile, or switched on in Longshot's Mods tab) is switched off in place; a code or downloaded mod is
@@ -42,7 +42,7 @@ class Edits;
 
 namespace CoopStartMerge {
 
-inline constexpr const char* kOriginalFile = "coop-original.txt";   // in the module's home: the ids Original game saved
+inline constexpr const char* kOriginalFile = "coop-original.txt";   // in SavedHome(profile): the ids Original game saved
 inline constexpr const char* kKitFile = "coop-kit.txt";             // one line: the kit's folder (the kit's start writes it)
 inline constexpr const char* kOutFile = "coop-start-merge.txt";     // in the home: what the merge said, its last line why
 inline constexpr const char* kSandboxEnv = "HOS_SANDBOX";
@@ -52,6 +52,10 @@ inline constexpr unsigned kLockWaitMs = 2000;                       // edit.rs W
 // The module's home (design-longshot4-install section 3): <version>/squadala for a game in <version>/builds/<name>/,
 // else the game folder itself (a developer's game, v3).
 std::filesystem::path Home(const std::filesystem::path& game);
+
+// Where Original game keeps a profile's saved list (kOriginalFile): <profile>/squadala, for the main profile and a local
+// co-op player's profileB-D alike (each its own list; the kit's Sync-KitV4OriginalGame uses the same folder).
+std::filesystem::path SavedHome(const std::filesystem::path& profile);
 
 // coop-original.txt: one id per line (UTF-8, '\n'). Read: none when the file is missing.
 std::vector<std::string> ParseSaved(std::string_view text);
@@ -90,7 +94,7 @@ struct Boot {
 };
 
 // Original game's boot edit (see the head). original_on: coop-options.ini's switch; confined: HOS_SANDBOX set to
-// anything but empty/0. Reads <profile>/profile.json and <home>/coop-original.txt; writes them only as said above.
+// anything but empty/0. Reads <profile>/profile.json and the saved list in its home argument (SavedHome(profile)); writes them only as said above.
 Boot BootOriginal(const std::filesystem::path& profile, const std::filesystem::path& home, bool original_on,
                   bool confined, Io& io);
 

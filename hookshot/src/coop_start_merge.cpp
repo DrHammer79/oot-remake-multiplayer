@@ -122,6 +122,10 @@ bool IsOwn(const CoopProfileMods::Entry& e) {
     return e.id == "local/coop-puppet" || hos_coop_mods_own(CoopProfileMods::NameOf(e).c_str()) != 0;
 }
 
+fs::path SavedHome(const fs::path& profile) {
+    return profile / "squadala";
+}
+
 bool KeptByOriginal(const CoopProfileMods::Entry& e) {
     return IsOwn(e) || e.id.rfind("system/", 0) == 0;
 }
