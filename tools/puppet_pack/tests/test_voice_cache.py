@@ -81,6 +81,32 @@ class Cache(unittest.TestCase):
     def entries(self):
         return sorted(n for n in os.listdir(self.cache) if not n.startswith(vc.TMP))
 
+    # Row 526: the partial folder of a stopped make
+    def test_a_partial_folder_is_never_pruned_and_another_keys_old_one_goes(self):
+        self.make()
+        mine = vc.Partial(self.cache, NAMES, SRC, DICT, COMP, log=self.said.append)
+        mine.save("Child", 0, "CoopVoice_Child_X", {"a/b.bars": b"x"}, [])
+        other = vc.Partial(self.cache, {9: "Someone"}, SRC, DICT, COMP, log=self.said.append)
+        other.save("Child", 0, "CoopVoice_Child_Y", {"a/b.bars": b"y"}, [])
+        vc.prune(self.cache)
+        self.assertTrue(os.path.isdir(mine.dir) and os.path.isdir(other.dir))
+        old = time.time() - vc.PARTIAL_MAX_AGE_S - 60
+        os.utime(other.dir, (old, old))
+        os.utime(mine.dir, (old, old))
+        self.look()
+        self.assertFalse(os.path.isdir(other.dir))
+        self.assertTrue(os.path.isdir(mine.dir))   # (the key looked up keeps its own, however old)
+        self.assertEqual(vc.Partial(self.cache, NAMES, SRC, DICT, COMP).load("Child", 0, "CoopVoice_Child_X"),
+                         {"files": {"a/b.bars": b"x"}, "clips": []})
+        self.assertIsNone(vc.Partial(self.cache, NAMES, SRC, DICT, COMP).load("Child", 0, "CoopVoice_Child_Z"))
+
+    def test_partial_key_has_every_key_part(self):
+        base = vc.partial_key(NAMES, SRC, DICT, COMP)
+        self.assertTrue(base.startswith(vc.PARTIAL))
+        for other in (vc.partial_key({9: "Someone"}, SRC, DICT, COMP), vc.partial_key(NAMES, "x", DICT, COMP),
+                      vc.partial_key(NAMES, SRC, "x", COMP), vc.partial_key(NAMES, SRC, DICT, "x")):
+            self.assertNotEqual(base, other)
+
     # 1. hit
     def test_a_kept_set_is_put_back_byte_for_byte(self):
         _, files = self.make()
