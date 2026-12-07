@@ -11,7 +11,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath $kit -File) + @(Get-ChildItem -Liter
     $cleared = $false
     foreach ($line in [System.IO.File]::ReadAllLines($f.FullName)) {
         if ($line -match '^\s*rem\b') { continue }
-        if ($line -match '^setlocal & set "PSModulePath="$') { $cleared = $true }
+        if ($line -match '^setlocal & set "PSModulePath="( & |$)') { $cleared = $true }
         if ($line -match '(?i)powershell -') {
             $seen++
             if (-not $cleared) { $bad += $f.Name }
