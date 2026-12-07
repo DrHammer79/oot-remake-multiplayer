@@ -425,6 +425,12 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_GhostPicturePerformer_PhantomGanonHorse", "Enemy_GhostPicturePerformer_PhantomGanonImitation",
               "Enemy_GhostPicturePerformer_PhantomGanonHorse_Imitation"},
              kAny);
+        // Volvagia's hole signs (design-boss-sync-adult1 P1, V1): her jumpout picks the hole on its Enter frame and sends
+        // the signs her order there; a copy picks from its own target. Grouped, each sign is one game's (the boss
+        // owner's) and every game shows it at that game's place. Their glow is NOT the owner's: the sign's root sets
+        // its effect from type-1 blackboard bools (IsPlayEffect*, DungeonBossVolvagia_Appear_Sign.root [5]-[42]), not by
+        // an AS slot, so each game's own sign still lights from its own boss copy's message.
+        boss("Enemy_DungeonBoss_Volvagia", {"DungeonBossVolvagia_Appear_Sign"}, kAny);
         boss("Enemy_DungeonBoss_Morpha",
              {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin",
               "Enemy_DungeonBoss_Morpha_Tentacle"},
