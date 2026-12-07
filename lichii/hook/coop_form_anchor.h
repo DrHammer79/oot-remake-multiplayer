@@ -107,10 +107,27 @@ inline constexpr std::uint64_t kBodyPendingNoHitBit = 1ull << 19;  // [[body+0x6
 // design-fix-492 F1b: our FORM's main body (its first entity body on entity layer Character) put on entity layer Player
 // by the game's per-body layer setter main+0x8d53c0(body, layer) (c_051.cpp f_71008d53c0; read rule kBodyLayerInfo
 // above), so floor switches (SwitchStep_CheckPlayerOn: EnableLayerHitMask HitOnlyPlayer) see the form as they saw Link.
-// OFF in this build (Coordinator #263 / review-0140-n: it adds a new push source on the form; on next round). Off: a
-// formed player presses no floor switch.
+// ON (fix-form-switch; was off by Coordinator #263 / review-0140-n for "a new push source on the form"). What pairs
+// with a body on entity layer Player, and why none of it pushes the form at rest:
+// - our hidden Link (layer Player, his PlayerWeight mask FilterWaterCharacter 0x38bedf HAS the Player bit): with F1b on
+//   his entity bodies lose the Player bit too (kLinkOffBits), and the form's lose it by F4, so neither side's mask asks
+//   for the other's layer (a one-sided or a two-sided mask test alike), on top of F1's no-hit;
+// - real enemies' HitOnlyPlayer / AntiOverlapPlayer bodies: they push the form only when it walks into them, as they
+//   push Link (the native reading of "the form is the player"; the form's Character body met them before too);
+// - other players' Links: they bump the form as they bump Link.
+// The body asked is the first entity body on entity layer Character whose mask has SmallObject (kSmallObjectBit: the
+// floor switch's own layer, Obj_StepSwitch SwitchStep_CheckPlayerOn LayerEntity SmallObject), else the first one on
+// Character. The setter takes ENTITY indices for entity bodies: it reads the field [[body+0x150]+8] & 0x3f, which reads
+// 4 (Character, entity table) on the form's body before we call it, and the read-back proves the change (else F1a).
+// Off: a formed player presses no floor switch (F1a).
 inline constexpr std::uint64_t kBodyLayerSetter = 0x8d53c0;
-inline constexpr bool kFormPressesSwitches = false;
+inline constexpr bool kFormPressesSwitches = true;
+inline constexpr std::uint64_t kSmallObjectBit = 1ull << 1;
+// Link's entity bodies while hidden: the Character bit off (the form's layer), and with F1b the Player bit (the form's
+// main body's layer then) off too; every kept mask is given back on leave.
+constexpr std::uint64_t LinkOffBits(bool form_presses_switches) {
+    return kCharacterBit | (form_presses_switches ? kPlayerBit : 0);
+}
 inline constexpr int kReadBackFrames = 30;  // frames F1's read-back / F1b's layer check wait before they log anyway
 
 // The node ExecutePhysicsSetCharacterMoveStateFree: name main+0x3ccb64f, GetName main+0x2791340 (vtable slot at
@@ -284,7 +301,11 @@ public:
     std::optional<std::int32_t> LinkState(CoopPuppet::Guest& guest) const { return StateNow(guest); }
     // design-fix-492 F1b: whether our form's main body goes on entity layer Player (addr::kFormPressesSwitches; the
     // unit test turns it on).
-    void SetFormPressesSwitches(bool on) { form_presses_switches_ = on; }
+    // (before the first frame only: Link's off bits follow it, addr::LinkOffBits)
+    void SetFormPressesSwitches(bool on) {
+        form_presses_switches_ = on;
+        entities_ = EntityOff{addr::LinkOffBits(on)};
+    }
     // design-fix-492 F1: how many of Link's entity bodies hold our no-hit now (map bit or set directly).
     std::size_t EntityNoHitCount() const { return entity_no_hit_.Count() + entity_direct_.size(); }
 
@@ -335,7 +356,7 @@ private:
     AttnLog attn_;  // design-fix-493-2 11.4 gate log (AttnLine)
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
-    EntityOff entities_;
+    EntityOff entities_{addr::LinkOffBits(addr::kFormPressesSwitches)};
     // design-forms-0433 F4: our form's own entity bodies off the Player layer, every frame while it is live; nothing
     // given back (the form actor is deleted at its end); reset at each form change.
     EntityOff form_entities_{addr::kPlayerBit};
@@ -351,6 +372,7 @@ private:
     bool form_presses_switches_ = addr::kFormPressesSwitches;
     std::uint64_t switch_body_ = 0;  // the form body asked onto layer Player (0 none this form)
     std::uint32_t switch_was_ = 0;   // its layer before
+    bool switch_small_ = true;       // its mask has the SmallObject bit (the switch's layer)
     int switch_wait_ = 0;            // frames since the ask (-1: the result was logged)
     MoveState state_;
     std::vector<CoopCharColours::GearPiece> gear_;
