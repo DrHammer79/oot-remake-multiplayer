@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 $release = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $release 'kit\scripts'
 . (Join-Path $scripts 'coop-ini.ps1')
+. (Join-Path $scripts 'kit-paths.ps1')   # (the v4 layout set, as start.ps1 has it)
 . (Join-Path $scripts 'longshot-find.ps1')
 . (Join-Path $scripts 'longshot-install.ps1')
 

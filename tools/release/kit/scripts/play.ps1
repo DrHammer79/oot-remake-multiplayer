@@ -683,15 +683,15 @@ if ($Hookshot) {
         if (-not $games) { exit 1 }
         foreach ($g in $games) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $g.Id } catch { } }
         if ($games.Count -eq 1) {   # (split screen: one game for every player, local-coop.ps1 Start-KitLocalSplit)
-            Write-Host "Game started. Its log (longshot_log.txt in the game's logs folder) says 'local co-op: split screen: ...'."
+            Write-Host "Game started. Its log ($(Get-KitGameLogName) in the game's logs folder) says 'local co-op: split screen: ...'."
         } else {
-            Write-Host "Games started. Each one's log: longshot_log.txt in its logs folder (game 2 to $localPlayers`: $(Join-Path (Split-Path -Parent $exe) 'local-players')); collect-logs.cmd takes them all."
+            Write-Host "Games started. Each one's log: $(Get-KitGameLogName) in its logs folder (game 2 to $localPlayers`: $(Join-Path (Split-Path -Parent $exe) 'local-players')); collect-logs.cmd takes them all."
         }
         exit 0
     }
     $game = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
     if ($game) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $game.Id } catch { } }   # (sending on: after it closes)
-    Write-Host "Game started. Its log (longshot_log.txt in the game's logs folder) says 'coop: module loaded', then 'coop: connected'."
+    Write-Host "Game started. Its log ($(Get-KitGameLogName) in the game's logs folder) says 'coop: module loaded', then 'coop: connected'."
     exit 0
 }
 # AMD cards: shader libraries off unless the player chose (kit-paths.ps1, issue 118).

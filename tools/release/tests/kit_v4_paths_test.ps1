@@ -1,0 +1,121 @@
+# Tests for the kit's v4 path set (tools/release/kit/scripts/kit-paths.ps1, "v4 kit paths: ONE layout source";
+# design-longshot4-install phase I1b) and the guard: no Windows kit script but kit-paths.ps1 names a game place itself.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\tests\kit_v4_paths_test.ps1
+# Exits 1 when a check fails.
+$ErrorActionPreference = 'Stop'
+$scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'kit\scripts'
+. (Join-Path $scripts 'local-coop.ps1')   # (dot-sources kit-paths.ps1)
+
+$failed = 0
+function Check([bool]$Ok, [string]$What) {
+    if ($Ok) { Write-Host "ok   $What" } else { Write-Host "FAIL $What"; $script:failed++ }
+}
+function Write-Text([string]$Path, [string]$Text) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# --- The guard: the v3/v4 game places are named only in kit-paths.ps1 (allowed: hookshot-build.ps1 and
+# game-core-files.txt until phase I6, discord_status.py until I5).
+$guard = 'bin.longshot|longshot_log|longshot_options\.ini|bug-reports|builds.default|language\.txt|longshot_vk|hs-cache|longshot_version\.txt'
+$allow = @('kit-paths.ps1', 'hookshot-build.ps1', 'game-core-files.txt', 'discord_status.py')
+$hits = @(Get-ChildItem -LiteralPath $scripts -File | Where-Object { $allow -notcontains $_.Name } |
+    Select-String -Pattern $guard | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+Check ($hits.Count -eq 0) "guard: no game place outside kit-paths.ps1 ($($hits -join ', '))"
+
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-v4paths-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    # --- install.json -> the install
+    $sq = Join-Path $tmp 'Squadala'
+    $ver = Join-Path $sq 'longshot\4.0.0'
+    Check ($null -eq (Get-KitV4Install $sq)) 'no install.json: no v4 install'
+    Write-Text (Join-Path $ver 'Longshot.exe') ''
+    $cache = Join-Path $sq 'cache'
+    Write-Text (Join-Path $sq 'install.json') (@{ version_dir = $ver; cache = $cache; kit = 'k' } | ConvertTo-Json)
+    $inst = Get-KitV4Install $sq
+    Check ($inst -and $inst.Program -eq (Join-Path $ver 'Longshot.exe') -and $inst.Cache -eq $cache) 'install.json: program and cache'
+    Check ((Get-KitV4ProfileDir $inst 1) -eq (Join-Path $sq 'profile') -and (Get-KitV4ProfileDir $inst 3) -eq (Join-Path $sq 'profileC')) 'profiles: profile, profileB-D'
+
+    # --- the builder's answer -> the layout
+    $gameA = Join-Path $cache 'builds\default'
+    $gameB = Join-Path $cache 'builds\20261207-stamp'
+    Write-Text (Join-Path $gameA 'data\image.bin') 'x'
+    New-Item -ItemType Directory -Force -Path $gameB | Out-Null
+    $script:answer = @{}
+    $script:asked = 0
+    $script:KitV4InfoRun = { param($exe, $prof, $c) $script:asked++; $script:answer[$prof] }
+    $p1 = Get-KitV4ProfileDir $inst 1
+    $p2 = Get-KitV4ProfileDir $inst 2
+    $script:answer[$p1] = (@{ build = @{ folder = $gameA; present = $true; up_to_date = $true } } | ConvertTo-Json)
+    $l = Get-KitV4Layout $inst $p1
+    Check ($l.GameDir -eq $gameA -and $l.Present -and $l.UpToDate) 'layout: game folder from info build.folder'
+    Check ($l.GameExe -eq (Join-Path $gameA 'longshot-game.exe')) 'layout: longshot-game.exe'
+    Check ($l.LogDir -eq (Join-Path $gameA 'diagnostics\logs') -and $l.Log -eq (Join-Path $gameA 'diagnostics\logs\longshot_log.txt')) 'layout: an image.bin game logs in diagnostics\logs'
+    Check ($l.BugPending -eq (Join-Path $gameA 'diagnostics\bug-reports\pending')) 'layout: bug-reports pending'
+    Check ($l.Settings -eq (Join-Path $p1 'settings\settings.toml') -and $l.RunLog -eq (Join-Path $p1 'squadala-run.log')) 'layout: settings and run log in the profile'
+    Check ($l.ModuleHome -eq (Join-Path $ver 'squadala') -and $l.CoopIni -eq (Join-Path $ver 'squadala\coop.ini')) 'layout: coop.ini of the module home when the profile has none'
+    $script:answer[$p1] = (@{ build = @{ folder = $gameB; present = $true; up_to_date = $false } } | ConvertTo-Json)
+    $n = $script:asked
+    Check ((Get-KitV4Layout $inst $p1).GameDir -eq $gameA -and $script:asked -eq $n) 'layout: asked once per start'
+    Write-Text (Join-Path $p1 'squadala\coop.ini') ''
+    $l = Get-KitV4Layout $inst $p1 -Fresh
+    Check ($l.GameDir -eq $gameB -and -not $l.UpToDate -and $script:asked -eq $n + 1) 'layout: -Fresh asks again (builds\<stamp>)'
+    Check ($l.LogDir -eq (Join-Path $gameB 'logs')) 'layout: a game without image.bin logs in logs'
+    Check ($l.CoopIni -eq (Join-Path $p1 'squadala\coop.ini')) "layout: the profile's coop.ini first"
+    $script:answer[$p2] = (@{ build = @{ folder = $null; present = $false; up_to_date = $false } } | ConvertTo-Json)
+    $l2 = Get-KitV4Layout $inst $p2
+    Check ($l2.GameDir -eq '' -and $l2.GameExe -eq '' -and $l2.Log -eq '' -and -not $l2.Present) 'layout: not built -> no game places'
+    $script:answer[$p2] = 'not json'
+    Check ((Get-KitV4Layout $inst $p2 -Fresh).GameDir -eq '') 'layout: a broken answer -> no game places'
+
+    # --- Get-KitV4Layouts: the profiles that exist
+    Write-Text (Join-Path $p1 'profile.json') '{}'
+    Check (@(Get-KitV4Layouts $inst).Count -eq 1) 'layouts: one profile'
+    Write-Text (Join-Path $p2 'profile.json') '{}'
+    Check (@(Get-KitV4Layouts $inst).Count -eq 2) 'layouts: two profiles'
+
+    # --- two plays keep two whole run logs
+    $script:plays = @()
+    $script:KitV4PlayRun = { param($prog, $a, $run) $script:plays += , @($a); Write-Text $run "run $($script:plays.Count)`n"; [pscustomobject]@{ Id = 1 } }
+    $l = Get-KitV4Layout $inst $p1
+    [void](Start-KitV4Play $l @('system/graphics:fullscreen=0'))
+    [void](Start-KitV4Play $l)
+    Check ((Get-Content -LiteralPath $l.RunLog -Raw) -eq "run 2`n") 'play: the run log is this run whole'
+    Check ((Get-Content -LiteralPath (Join-Path $p1 'squadala-run.1.log') -Raw) -eq "run 1`n") 'play: the run before kept as .1'
+    Check ((($script:plays[0]) -join ' ') -eq "play --profile $p1 --set system/graphics:fullscreen=0 --output user") 'play: arguments'
+    Check ((($script:plays[1]) -join ' ') -eq "play --profile $p1 --output user") 'play: no --set'
+
+    # --- logs of a profile
+    Write-Text (Join-Path $gameB 'logs\longshot_log.txt') 'x'
+    Write-Text (Join-Path $gameB 'logs\longshot_log.1.txt') 'x'
+    $f = @(Get-KitV4LogFiles $l)
+    Check (@($f | Where-Object { $_.Sub -eq 'run' }).Count -eq 2 -and @($f | Where-Object { $_.Sub -eq 'game' }).Count -eq 2) 'log files: two run logs, two game logs'
+    Check (@(Get-KitV4LogFiles $l2).Count -eq 0) 'log files: none for a profile without a game or runs'
+
+    # --- crash records: v4 diagnostics\bug-reports, v3 bug-reports
+    Write-Text (Join-Path $gameA 'diagnostics\bug-reports\pending\crash-20261207T010203Z.txt') 'x'
+    Check ((Get-KitCrashPendingDir $gameA) -eq (Join-Path $gameA 'diagnostics\bug-reports\pending')) 'crash dir: v4'
+    Check ((Get-KitCrashPendingDir $gameB) -eq (Join-Path $gameB 'bug-reports\pending')) 'crash dir: v3'
+    $c = @(Get-KitGameCrashFiles $gameA)
+    Check ($c.Count -eq 1 -and $c[0].Sub -eq 'diagnostics\bug-reports\pending') 'crash files: v4 pending record found'
+
+    # --- v3 exe names
+    $old = Join-Path $tmp 'oldgame'
+    Write-Text (Join-Path $old 'hookshot.exe') ''
+    Check ($null -eq (Get-KitHookshotExe $old) -and (Get-KitHookshotExe $old -Old) -eq (Join-Path $old 'hookshot.exe')) 'exe: hookshot.exe only with -Old'
+
+    # --- local co-op run settings and running profiles
+    Check (((Get-KitV4LocalSet 1 30) -join ' ') -eq 'system/graphics:fullscreen=0') 'local set: player 1 window only'
+    Check (((Get-KitV4LocalSet 2 30) -join ' ') -eq 'system/graphics:fullscreen=0 system/controls:mouse_camera=2 system/graphics:frame_rate_cap=-1') 'local set: player 2 at 30'
+    Check (((Get-KitV4LocalSet 3 60) -join ' ') -match 'frame_rate_cap=0$') 'local set: 60 = 0'
+    Check (((Get-KitV4LocalSet 2 0) -join ' ') -notmatch 'frame_rate_cap') 'local set: no cap'
+    $cmds = @("Longshot.exe play --profile $p1 --output user", "Longshot.exe play --profile `"$(Get-KitV4ProfileDir $inst 3)`" --set a=b --output user")
+    Check ((@(Get-KitV4LocalRunning $inst 4 $cmds) -join ',') -eq '3') 'running: profileC found, profile is not profileB'
+} finally {
+    $script:KitV4InfoRun = $null
+    $script:KitV4PlayRun = $null
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
+Write-Host 'all kit v4 path checks passed'
