@@ -4452,6 +4452,57 @@ $script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pip
 function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
 function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
 
+# Row 508 (review of fix-508-nucleus): Nucleus Co-op's own log. Our handler's Context.Log lines (OoTCoop.js: "OoT Co-op:
+# player N: Game.Play reached", "OoT Co-op: preflight failed: <step>") and Nucleus's "ERROR - <message> | Stacktrace" line
+# go to LogManager's app.log (Nucleus.Gaming IO/Logging/LogManager.cs GetLogPath: %APPDATA%\Nucleus Coop\app.log; ALPHA
+# builds <Nucleus>\content\app.log), not debug-log.txt (GenericGameHandler's "HANDLER:" lines, only with its debug log on).
+# Nucleus empties app.log at each of its starts (FileMode.Create) and lets it grow to 1 GB; LogExceptionFile writes the
+# error dialog's message and stack trace (which step threw) beside it as DDMMYYYY_HHMMSS.log.
+# $Roots: Nucleus's folders. The log folders of those that exist.
+function Get-KitNucleusLogDirs([string[]]$Roots) {
+    $dirs = @()
+    if ($env:APPDATA) { $dirs += Join-Path $env:APPDATA 'Nucleus Coop' }
+    $dirs += @($Roots | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'content' })
+    return @($dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
+# The newest app.log of $Dirs, bounded: only its last $Bytes are read (with sharing: Nucleus may still write it), and of
+# those our handler's lines and Nucleus's errors (the last 200) plus its last $Tail lines, in file order ('...' between
+# parts). @{ File; Text } (Text not masked yet), $null when there is none; never throws.
+function Get-KitNucleusAppLog([string[]]$Dirs, [long]$Bytes = 2MB, [int]$Tail = 300) {
+    $f = @($Dirs | Where-Object { $_ } | ForEach-Object { Get-Item -LiteralPath (Join-Path $_ 'app.log') -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_ } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    if (-not $f) { return $null }
+    $cut = $false
+    try {
+        $in = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            if ($in.Length -gt $Bytes) { $cut = $true; [void]$in.Seek(-$Bytes, [System.IO.SeekOrigin]::End) }
+            $text = (New-Object System.IO.StreamReader($in, (New-Object System.Text.UTF8Encoding($false)), $true)).ReadToEnd()
+        } finally { $in.Dispose() }
+    } catch { return [pscustomobject]@{ File = $f; Text = "(Nucleus app.log not readable: $($_.Exception.Message))" } }
+    $lines = @($text -split "`r?`n")
+    if ($cut -and $lines.Count) { $lines = @($lines | Select-Object -Skip 1) }   # (the first line read is cut)
+    $keep = New-Object bool[] ($lines.Count)
+    $hits = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '(?i)OoT Co-op|ERROR|Exception|denied') { $i } })
+    foreach ($i in @($hits | Select-Object -Last 200)) { $keep[$i] = $true }
+    for ($i = [Math]::Max(0, $lines.Count - $Tail); $i -lt $lines.Count; $i++) { $keep[$i] = $true }
+    $out = @("(Nucleus app.log, $($f.Length) bytes, last written $($f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) local time: our handler's lines, Nucleus's errors and its last $Tail lines$(if ($cut) { ", of its last $Bytes bytes" }))")
+    $prev = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if (-not $keep[$i]) { continue }
+        if ($i -gt $prev + 1) { $out += '...' }
+        $out += $lines[$i]; $prev = $i
+    }
+    return [pscustomobject]@{ File = $f; Text = ($out -join "`r`n") }
+}
+
+# Nucleus's error files in $Dirs (LogExceptionFile: DDMMYYYY_HHMMSS.log, the dialog's message and stack trace), newest $Max.
+function Get-KitNucleusErrorFiles([string[]]$Dirs, [int]$Max = 3) {
+    return @($Dirs | Where-Object { $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*_*.log' -File -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_.Name -match '^\d{8}_\d{6}\.log$' } | Sort-Object LastWriteTime -Descending | Select-Object -First $Max)
+}
+
 # Row 508 (cause B2): each graphics adapter's name and dedicated memory (VRAM) in GB, from the display class's
 # HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
 # throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
