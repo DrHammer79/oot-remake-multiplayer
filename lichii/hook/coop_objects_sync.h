@@ -1976,6 +1976,7 @@ private:
         std::uint64_t since = 0;          // when it left (kAwayEventMaxUs)
         bool split = false;               // row 172: a split enemy that left at life 0 (dead when its brood is)
         bool held_said = false;           // sweep-fix-b2: its "still in our game" note was logged
+        bool deleted = false;             // fix-527-boss K2: our game deleted it (at our room change / event): not held
     };
     std::vector<Away> away_;
     std::map<std::uint64_t, std::uint32_t> away_held_;  // sweep-fix-b2: SetAwayHeld
