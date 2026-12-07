@@ -35,11 +35,67 @@ $script:KitLocalDirsNeeded = @('romfs', 'mods')
 $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP_COLOR')
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
-    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT')
+    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET')
 # Row 325 (owner): every game of a local co-op session starts with its Field of view at 150% (each sees a half or a quarter
 # of the screen), where the player kept the row's own 100%: Hookshot patch 0048, HOS_FOV_DEFAULT. Never saved; a game
 # started alone is unchanged, and a Field of view the player chose stays theirs.
 $script:KitLocalFov = 150
+# The same on Longshot v4 (design-longshot4-ui 0048; v4 has no HOS_FOV_DEFAULT and its Field of view, system mod
+# system/fov, no switch): LONGSHOT_SET, the run's own value over the player's, never written (game/crates/longshot-game/
+# src/run_set.rs:1-8). It always wins, so the kit sets it only where the player kept the row's own 100%: their profile's
+# settings/settings.toml (docs/dev/reference/switches.md:50, :121) has no other ["system/fov"] field_of_view (the file
+# holds only what differs from the default; game/crates/longshot-game/src/settings_file.rs:1-28). A v3 game reads neither
+# variable (as v4 reads no HOS_FOV_DEFAULT): each line takes its own. A game already running (local co-op started from
+# its own page) keeps its own Field of view: v4 has no value for one run once started (coordinator answer (a)).
+$script:KitLocalFovSet = "system/fov:field_of_view=$script:KitLocalFov"
+# Longshot v4's Skip title screen (system/skip-title's skip_title_screen, off by default) decides at the game's start,
+# before co-op runs (game/crates/longshot-game/src/runtime.rs arm_title_skip, which reads LONGSHOT_SET's run value
+# before the settings file). A start that begins a session (local co-op, Host, Join) sets that one row off for the run,
+# never written, so the title waits for the session as in 0.13.6 (design-longshot4-ui 0028). Only that row: the mod's
+# other row (Skip opening) stays as the player set it (not HOS_SYSTEM_MODS_OFF, which would turn the whole mod off).
+$script:KitSkipTitleOff = 'system/skip-title:skip_title_screen=0'
+# LONGSHOT_SET as this script found it (the player's own entries are kept; ours are added to them).
+$script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET }
+
+# A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
+function Add-KitEnvEntry([string]$List, [string]$Entry) {
+    $kept = @()
+    $key = ($Entry -split '=', 2)[0].Trim()
+    foreach ($e in @("$List" -split ',')) {
+        $t = $e.Trim()
+        if (-not $t -or $t -eq $Entry -or ($Entry -match '=' -and ($t -split '=', 2)[0].Trim() -eq $key)) { continue }
+        $kept += $t
+    }
+    return (@($kept) + $Entry) -join ','
+}
+
+# The LONGSHOT_SET entry for local co-op's Field of view in a v4 game with that profile folder, '' when its player chose
+# another Field of view (a number other than 100 in its settings.toml's ["system/fov"] table). No profile: the game has
+# the system mods' defaults and writes nothing (docs/modding/system-mods.md:165-166): the entry.
+function Get-KitLocalFovRunSet([string]$ProfileDir) {
+    if (-not $ProfileDir) { return $script:KitLocalFovSet }
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText((Join-Path $ProfileDir 'settings\settings.toml')) } catch { return $script:KitLocalFovSet }
+    $inFov = $false
+    foreach ($line in ($text -split "`r?`n")) {
+        if ($line -match '^\s*\[') { $inFov = $line -match '^\s*\[\s*"system/fov"\s*\]\s*(#.*)?$'; continue }
+        if ($inFov -and $line -match '^\s*field_of_view\s*=\s*(-?\d+)\s*(#.*)?$') {
+            return $(if ([int]$Matches[1] -ne 100) { '' } else { $script:KitLocalFovSet })
+        }
+    }
+    return $script:KitLocalFovSet   # (no line: the default, 100%; a value that is no number reads the default too)
+}
+
+# The v4 run values a game of a co-op session starts with (local co-op, Host, Join): Skip title screen off for the run
+# and, for local co-op ($Fov), the Field of view entry for its profile. Put back by the caller with the other run keys.
+function Set-KitSessionLists([switch]$Fov, [string]$ProfileDir = '') {
+    $set = Add-KitEnvEntry $script:KitLocalListsAtLoad.LONGSHOT_SET $script:KitSkipTitleOff
+    if ($Fov) {
+        $entry = Get-KitLocalFovRunSet $ProfileDir
+        if ($entry) { $set = Add-KitEnvEntry $set $entry }
+    }
+    $env:LONGSHOT_SET = $set
+}
 
 # How many players on this PC: 1 (just you, as before) or 2 to 4 (local co-op). C2-2 (owner, 0.12.0): a key is never
 # the answer by itself. A solo start asks nothing and is 1 game, always. More games only after the question
@@ -545,12 +601,15 @@ function Set-KitLocalWindows([System.Diagnostics.Process[]]$Games, [int]$Seconds
 # The variables a game of this session starts with, set in this process for the next Start-Process ($Player 1: the
 # host's; N: a joiner's, whose controller and colour come from its coop-player.ini, not the kit's for player 1).
 # $Shape: Get-KitLocalShapeEnv's switches for the game's window (its picture of the window's own shape), @{} for none.
-function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{}) {
+# $ProfileDir: a Longshot v4 game's profile folder (its LONGSHOT_PROFILE), for the Field of view rule (Get-KitLocalFovRunSet).
+function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{},
+        [string]$ProfileDir = '') {
     foreach ($k in $script:KitLocalRunKeys) {
         Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue
     }
     foreach ($k in $Shape.Keys) { [Environment]::SetEnvironmentVariable($k, "$($Shape[$k])") }
     $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (every player, row 325)
+    Set-KitSessionLists -Fov -ProfileDir $ProfileDir   # (v4: the same Field of view, and the title waits: 0048, 0028)
     if ($Player -eq 1) {
         $env:OOT_COOP_LOCAL_HOST = "${Port}:$Password"
         $env:LICHII_COOP_PAD = '1'
@@ -606,6 +665,7 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
         foreach ($k in $keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
         $env:LICHII_COOP_LOCAL_SPLIT = "$Players"
         $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (each player sees a part of the screen, row 325)
+        Set-KitSessionLists -Fov   # (v4: the same Field of view, and the title waits: design-longshot4-ui 0048, 0028)
         if ($script:KitLocalPlayer1Color) { $env:LICHII_COOP_COLOR = $script:KitLocalPlayer1Color }
         if ($Launch) { $g = & $Launch } else { $g = Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru }
     } finally {
