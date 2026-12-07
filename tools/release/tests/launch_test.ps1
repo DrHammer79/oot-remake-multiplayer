@@ -1902,6 +1902,7 @@ exit 0
         $env:OOT_COOP_START_LOG = ''
         Check (-not (Start-KitStartLog $sl)) 'start log: no start named one -> none (play.ps1 from another .bat)'
         Write-File (Join-Path $sl 'hookshot\logs\start-log.txt') "LAST START`n"
+        Write-File (Join-Path $sl 'hookshot\logs\start-log.1.txt') "START BEFORE`n"
         Check (Start-KitStartLog $sl -Fresh) 'start log: start.ps1 begins one'
         Write-Host 'START-LOG LINE ONE'
         Check ((Get-KitStartLogPath $sl) -eq $env:OOT_COOP_START_LOG) 'start log: named for the scripts it starts'
@@ -1914,6 +1915,13 @@ exit 0
         Check ($text -match 'START-LOG LINE ONE' -and $text -match 'START-LOG LINE TWO' -and $text -notmatch 'LAST START') "start log: this start's lines, appended after a child [$($text.Length) chars]"
         Check ([System.IO.File]::ReadAllText((Join-Path $sl 'hookshot\logs\start-log.1.txt')) -eq "LAST START`n") 'start log: the start before kept as start-log.1.txt'
         Check ([bool](Select-String -LiteralPath (Join-Path $kitSrc 'scripts\collect-logs.ps1') -SimpleMatch "hookshot\logs\`$startLog")) 'collect-logs: zips the start logs'
+        # Row 508: a local co-op start stays in the zip after two later plain starts (.1 kept as .2, collect-logs takes .2).
+        Check ([System.IO.File]::ReadAllText((Join-Path $sl 'hookshot\logs\start-log.2.txt')) -eq "START BEFORE`n") 'row 508: start log: the one before that kept as start-log.2.txt'
+        $cl508 = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
+        Check ($cl508.Contains("'start-log.2.txt'")) 'row 508: collect-logs zips start-log.2.txt'
+        Check ($cl508.Contains("'start-result.txt', 'instances.txt'") -and $cl508.Contains("'hookshot\local-players.txt'")) 'row 508: collect-logs zips local-players\start-result.txt, instances.txt and hookshot\local-players.txt'
+        Check ($cl508 -match 'Get-Process lichii, coop_server, longshot') 'row 508: collect-logs notes a running (maybe hidden) longshot'
+        Check ($cl508.Contains("Id = 1123, 1124") -and $cl508.Contains("Id = 1000, 1001, 1002") -and $cl508 -match '-MaxEvents \$Max' -and $cl508 -match 'Protect-LogText \$text \$mask') 'row 508: collect-logs notes Defender blocks and the game''s Application crashes, bounded and masked'
     } finally {
         [void](Suspend-KitStartLog)
         $env:OOT_COOP_START_LOG = $envBefore
