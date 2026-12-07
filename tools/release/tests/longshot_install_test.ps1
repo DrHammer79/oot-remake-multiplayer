@@ -173,7 +173,35 @@ public static class FakeLongshot {
         string what = args.Length > 0 ? args[0] : "none";
         File.WriteAllText(Path.Combine(dir, what + ".txt"),
             string.Join("\n", args) + "\nCACHE=" + Environment.GetEnvironmentVariable("LONGSHOT_CACHE") + "\nKIT=" + Environment.GetEnvironmentVariable("OOT_COOP_KIT") + "\n");
+        // (every command in order, with its argument count: design-v4-kit-mods P1 checks one argv entry per id)
+        File.AppendAllText(Path.Combine(dir, "calls.log"), args.Length + ":" + string.Join("|", args) + "\n");
+        string prof = null;
+        for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--profile") prof = args[i + 1];
+        if (what == "mod") {
+            // (mod --profile P --output json enable ID: FAKE_ENABLE_FAIL's id answers needs_trust; any other is switched
+            // on in profile.json as Longshot does: an off "copied" entry turns on, a missing one is added on)
+            string id = args[args.Length - 1];
+            if (id == Environment.GetEnvironmentVariable("FAKE_ENABLE_FAIL")) {
+                Console.WriteLine("{\"error\": {\"code\": \"needs_trust\", \"text\": \"" + id + " asks for trust\"}}");
+                return 1;
+            }
+            string pj = Path.Combine(prof, "profile.json");
+            string t = File.ReadAllText(pj);
+            string off = "\"id\": \"" + id + "\", \"on\": false, \"copied\": true";
+            if (t.Contains(off)) t = t.Replace(off, "\"id\": \"" + id + "\", \"on\": true");
+            else if (!t.Contains("\"id\": \"" + id + "\"")) t = t.Replace("\"mods\": [", "\"mods\": [{\"id\": \"" + id + "\", \"on\": true}" + (t.Contains("\"mods\": []") ? "" : ", "));
+            File.WriteAllText(pj, t);
+            Console.WriteLine("{\"ok\": true}");
+            return 0;
+        }
         if (what == "build") {
+            // (FAKE_BUILD_MAKES: the pack's folder appears during the build and the build's record enters it off+copied)
+            string makes = Environment.GetEnvironmentVariable("FAKE_BUILD_MAKES");
+            if (!string.IsNullOrEmpty(makes) && !Directory.Exists(makes)) {
+                Directory.CreateDirectory(makes);
+                string pj = Path.Combine(prof, "profile.json");
+                File.WriteAllText(pj, File.ReadAllText(pj).Replace("\"mods\": []", "\"mods\": [{\"id\": \"local/coop-puppet\", \"on\": false, \"copied\": true}]"));
+            }
             string exit = Environment.GetEnvironmentVariable("FAKE_BUILD_EXIT");
             return string.IsNullOrEmpty(exit) ? 0 : int.Parse(exit);
         }
@@ -346,10 +374,70 @@ public static class FakeLongshot {
     [void](Invoke-SquadalaUninstall $env:SQUADALA_HOME 'delete' $env:OOT_COOP_DESKTOP)
     Check (-not (Test-Path $env:SQUADALA_HOME)) 'I4: uninstall delete: the Squadala folder is gone'
     Check ((@(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' '') -join ' ') -match 'not installed') 'I4: uninstall with nothing installed says so'
+
+    # --- 16. design-v4-kit-mods P1: the kit's own mods switched on with Longshot's own `mod enable` ---
+    $env:SQUADALA_LOCALAPPDATA = $lad
+    $env:SQUADALA_HOME = Join-Path $root 'home4\Squadala'
+    $p4 = Join-Path $env:SQUADALA_HOME 'profile'
+    $v4dir = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
+    $calls = Join-Path $v4dir 'calls.log'
+    $nupJ = $script:gameAnswer -replace '\\', '\\'
+    function Set-P1Profile([string]$Mods, [switch]$Folder) {
+        Write-File (Join-Path $p4 'profile.json') "{`"v`": 1, `"name`": `"Squadala`", `"game`": `"$nupJ`", `"mods_recorded`": 1, `"mods`": [$Mods]}"
+        $d = Join-Path $p4 'mods\coop-puppet'
+        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+        if ($Folder) { Write-File (Join-Path $d 'coop_puppet.json') '{}' }
+        Remove-Item -LiteralPath $calls -Force -ErrorAction SilentlyContinue
+    }
+    # (the start with its window lines: { Code; Text; Calls (commands in order, play waited for) })
+    function Invoke-P1Start {
+        $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        while (-not ((Read-Text $calls) -match '(?m)^\d+:play\|') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        return [pscustomobject]@{ Code = "$($all[-1])"; Text = (($all | ForEach-Object { "$_" }) -join "`n"); Calls = @((Read-Text $calls) -split "`n" | Where-Object { $_ } | ForEach-Object { ($_ -split '\|')[0] -replace '^\d+:', '' } | Where-Object { $_ -in 'mod', 'build', 'play' }) }
+    }
+    $enableLine = "7:mod|--profile|$p4|--output|json|enable|local/coop-puppet"
+    # (a) owner3's profile: the pack in place, Longshot's record left it off + copied -> switched on before the build, one build
+    Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false, "copied": true}' -Folder
+    $r = Invoke-P1Start
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,build,play')) "p1 copied+off: enable, then one build, then play [$($r.Calls -join ',')]"
+    Check (((Read-Text $calls) -split "`n")[0] -eq $enableLine) "p1 enable: mod --profile <ours> --output json enable local/coop-puppet [$(((Read-Text $calls) -split "`n")[0])]"
+    Check ($r.Text -match "co-op pack: switched on \(it was off in Longshot's list\)" -and (Get-SquadalaModEntry $p4 'coop-puppet').On) 'p1 copied+off: said, and on in profile.json'
+    # (b) the next start: on already -> no enable, one build
+    Remove-Item -LiteralPath $calls -Force
+    $r = Invoke-P1Start
+    Check ((($r.Calls -join ',') -eq 'build,play') -and -not ($r.Text -match 'switched on')) "p1 on: no enable, one build [$($r.Calls -join ',')]"
+    # (c) the player switched it off (no "copied"): left off, said, never enabled
+    Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false}' -Folder
+    $r = Invoke-P1Start
+    Check ((($r.Calls -join ',') -eq 'build,play') -and $r.Text -match 'co-op pack: left off' -and -not (Get-SquadalaModEntry $p4 'coop-puppet').On) "p1 player off: left off, said, one build [$($r.Calls -join ',')]"
+    # (d) a first start: no pack before the build; it is switched in during it and recorded off -> enable + a second build
+    Set-P1Profile ''
+    $env:FAKE_BUILD_MAKES = Join-Path $p4 'mods\coop-puppet'
+    $r = Invoke-P1Start
+    $env:FAKE_BUILD_MAKES = ''
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'build,mod,build,play') -and $r.Text -match 'Putting the co-op pack into the game') "p1 switched in: enable after the build, a second build, play [$($r.Calls -join ',')]"
+    # (e) needs_trust: one line with the hint, no second try this start, no second build, play still once
+    Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false, "copied": true}' -Folder
+    $env:FAKE_ENABLE_FAIL = 'local/coop-puppet'
+    $r = Invoke-P1Start
+    $env:FAKE_ENABLE_FAIL = ''
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,build,play')) "p1 needs_trust: one try, one build, play [$($r.Calls -join ',')]"
+    Check (@([regex]::Matches($r.Text, 'coop-puppet: not switched on \(needs_trust: local/coop-puppet asks for trust\)\. accept it in the Mods tab')).Count -eq 1) 'p1 needs_trust: one line with the hint'
+    # (f) a folder name with a space is ONE argument; a failure of one id does not stop the other
+    Set-P1Profile ''
+    Write-File (Join-Path $p4 'mods\OoT Character Select\romfs\x.txt') 'x'
+    Write-File (Join-Path $p4 'mods\coop-puppet\coop_puppet.json') '{}'
+    $env:FAKE_ENABLE_FAIL = 'local/coop-puppet'
+    $n = Enable-SquadalaMods (Join-Path $v4dir 'Longshot.exe') $p4 'c' @('coop-puppet', 'OoT Character Select', 'not-there') 6>$null
+    $env:FAKE_ENABLE_FAIL = ''
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
+    Check ($n -eq 1 -and $cl.Count -eq 2 -and $cl[1] -eq "7:mod|--profile|$p4|--output|json|enable|local/OoT Character Select") "p1 space id: one argument, the other id still on, an absent folder skipped [$($cl -join ' / ')]"
+    Check ((Get-SquadalaModEntry $p4 'OoT Character Select').On -and $null -eq (Get-SquadalaModEntry $p4 'coop-puppet')) 'p1: the failed id is left as it was'
 } finally {
     $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
-    $env:FAKE_BUILD_EXIT = ''
+    $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
