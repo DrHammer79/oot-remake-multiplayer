@@ -171,10 +171,18 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
         return;
     }
     const fs::path tool = KitFile(*kit, HOS_COOP_MODS_KIT_TOOL);
+    // Python, first found: Squadala home's (Longshot 4: the v4 start keeps the pinned one there, design-v4-kit-mods P2;
+    // only for a module home that is not the game folder itself), then the kit's own, then the system's (Linux).
     fs::path python;
-    for (int which = HOS_COOP_MODS_KIT_PYTHON; which <= HOS_COOP_MODS_KIT_PYTHON_SYSTEM && python.empty(); ++which) {
-        const fs::path p = KitFile(*kit, which);
-        if (!p.empty() && Exists(p)) python = p;
+    std::vector<fs::path> pythons;
+    if (home != game) pythons.push_back(KitFile(home, HOS_COOP_MODS_KIT_PYTHON_HOME));
+    pythons.push_back(KitFile(*kit, HOS_COOP_MODS_KIT_PYTHON));
+    pythons.push_back(KitFile(*kit, HOS_COOP_MODS_KIT_PYTHON_SYSTEM));
+    for (const fs::path& p : pythons) {
+        if (!p.empty() && Exists(p)) {
+            python = p;
+            break;
+        }
     }
     if (python.empty()) {
         std::ofstream(out, std::ios::binary | std::ios::trunc) << "no python\n";

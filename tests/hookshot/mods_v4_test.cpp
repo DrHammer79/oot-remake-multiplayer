@@ -16,6 +16,7 @@
 #include "coop_mods.h"
 #include "coop_mods_edits.h"
 #include "coop_profile_mods.h"
+#include "coop_rando.h"
 #include "mod_temp.h"
 
 namespace fs = std::filesystem;
@@ -196,4 +197,47 @@ TEST_CASE("mods v4: a pinned mod found off is switched on once the window can ed
     t.loader->Tick();
     CHECK(t.edits.TakeJson(true, 0).empty());   // (once)
     CHECK(Get(t.profile / "profile.json") == kTwo);
+}
+
+TEST_CASE("mods v4: a folder Longshot makes no row for (the randomizer's control mod) is never a request (design-v4-kit-mods R2)") {
+    // mods_recorded: a mods/ folder the list does not name starts off - but the control folder holds only mod.json
+    // and files, Longshot has no row for it, so it is the module's own: on, and never asked of the window.
+    V4 t(R"({ "mods_recorded": true, "mods": [ { "id": "local/a-tunic", "path": "mods/a-tunic", "on": true },
+  { "id": "local/b-hud", "path": "mods/b-hud", "on": false } ] })");
+    Put(t.profile / "mods" / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    t.Start();
+    t.edits.SetCaps(true);
+    std::vector<CoopMods::Row> rows;
+    REQUIRE(t.Row("oot-remake-randomizer", rows) != nullptr);
+    CHECK(t.Row("oot-remake-randomizer", rows)->on);
+    CHECK_FALSE(t.Row("oot-remake-randomizer", rows)->can_switch);
+    CHECK_FALSE(t.loader->PinOn("oot-remake-randomizer"));   // (not off: nothing queued)
+    t.loader->Tick();
+    CHECK(t.edits.TakeJson(true, 0).empty());
+    std::string why;
+    CHECK(t.loader->SetOn("oot-remake-randomizer", true, &why));
+    CHECK_FALSE(t.loader->SetOn("oot-remake-randomizer", false, &why));
+    t.loader->Tick();
+    CHECK(t.edits.TakeJson(true, 0).empty());
+    // the batch paths skip it too: by row name, and by id (nothing else left: done at once, ok)
+    t.loader->SetWhenWindow({{"oot-remake-randomizer", true}});
+    bool done = false, done_ok = false;
+    t.loader->SetWhenWindowIds({{"local/oot-remake-randomizer", true}}, [&](bool ok) {
+        done = true;
+        done_ok = ok;
+    });
+    t.loader->Tick();
+    CHECK(t.edits.TakeJson(true, 0).empty());
+    CHECK(done);
+    CHECK(done_ok);
+    // a real row in the same batch is still asked for, the control row left out
+    t.loader->SetWhenWindowIds({{"local/oot-remake-randomizer", true}, {"local/b-hud", true}}, nullptr);
+    t.loader->Tick();
+    const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].find("local/b-hud") != std::string::npos);
+    CHECK(sent[0].find("oot-remake-randomizer") == std::string::npos);
+    // a folder with game files and no entry is Longshot's (off once recorded, as before)
+    REQUIRE(t.Row("b-hud", rows) != nullptr);
+    CHECK(Get(t.profile / "profile.json").find("oot-remake-randomizer") == std::string::npos);
 }
