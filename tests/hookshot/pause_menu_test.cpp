@@ -2579,8 +2579,12 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kMain)) == "main");
     CHECK(std::string(PageWord(Page::kCustomize)) == "customize");
     CHECK(std::string(PageWord(Page::kFind)) == "find");
+    CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     for (const Page p : {Page::kMain, Page::kHost, Page::kJoin, Page::kLocal, Page::kSettings, Page::kCommands,
-                         Page::kCustomize, Page::kFind}) {
+                         Page::kCustomize, Page::kFind, Page::kYourGame, Page::kInvite, Page::kConnection, Page::kRules,
+                         Page::kQuestion, Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap,
+                         Page::kSetHosting, Page::kSetGame, Page::kWhoCanJoin, Page::kDownButNotOut,
+                         Page::kSharedItems, Page::kDifficulty}) {
         CHECK(std::string(PageWord(p)) != "unknown");
     }
 }
