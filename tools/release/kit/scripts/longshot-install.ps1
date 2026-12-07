@@ -3,7 +3,7 @@
 #
 # The ONE mechanism (design section 2): Squadala is a version folder of its own, <Squadala home>\longshot-<tag>\ with
 # OUR Longshot.exe (v4.0.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
-# the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0020). It builds with
+# the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0027). It builds with
 # LONGSHOT_CACHE = the player's own builder cache, so only our changed files are compiled again (p0: 147 s vs 664 s).
 # Nothing under a Longshot folder is written (section 4.1); the cache is only named to the builder, never touched.
 # I1: the program comes from the kit (longshot4\Longshot.exe + longshot4\squadala-program.json, make_kit_hookshot.ps1
@@ -82,7 +82,7 @@ function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string
     return $true
 }
 
-# The co-op module's one home, <version>\squadala\ (patch-v4 0020: two folders above the game program, whichever
+# The co-op module's one home, <version>\squadala\ (patch-v4 0027: two folders above the game program, whichever
 # builds\<name>\ the builder plays): hookshot_coop.dll and the runtime DLLs the kit carries beside it, the window icon,
 # coop.ini (made from the template when there is none) and coop-options.ini (the kit's, when there is none),
 # coop-kit.txt (this kit's folder: the module's FindKit). Returns the folder.
