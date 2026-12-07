@@ -35,7 +35,7 @@ $script:KitLocalDirsNeeded = @('romfs', 'mods')
 $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP_COLOR')
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
-    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_SYSTEM_MODS_OFF')
+    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET')
 # Row 325 (owner): every game of a local co-op session starts with its Field of view at 150% (each sees a half or a quarter
 # of the screen), where the player kept the row's own 100%: Hookshot patch 0048, HOS_FOV_DEFAULT. Never saved; a game
 # started alone is unchanged, and a Field of view the player chose stays theirs.
@@ -48,12 +48,14 @@ $script:KitLocalFov = 150
 # variable (as v4 reads no HOS_FOV_DEFAULT): each line takes its own. A game already running (local co-op started from
 # its own page) keeps its own Field of view: v4 has no value for one run once started (coordinator answer (a)).
 $script:KitLocalFovSet = "system/fov:field_of_view=$script:KitLocalFov"
-# Longshot v4's Skip title screen (system/skip-title, off by default) decides at the game's start, before co-op runs:
-# a start that begins a session (local co-op, Host, Join) turns that system mod off for the run, so the title waits
-# for the session as in 0.13.6 (design-longshot4-ui 0028; HOS_SYSTEM_MODS_OFF, docs/modding/system-mods.md:176-178).
-$script:KitSkipTitleMod = 'skip-title'
-# The two lists as this script found them (the player's own entries are kept; ours are added to them).
-$script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET; HOS_SYSTEM_MODS_OFF = $env:HOS_SYSTEM_MODS_OFF }
+# Longshot v4's Skip title screen (system/skip-title's skip_title_screen, off by default) decides at the game's start,
+# before co-op runs (game/crates/longshot-game/src/runtime.rs arm_title_skip, which reads LONGSHOT_SET's run value
+# before the settings file). A start that begins a session (local co-op, Host, Join) sets that one row off for the run,
+# never written, so the title waits for the session as in 0.13.6 (design-longshot4-ui 0028). Only that row: the mod's
+# other row (Skip opening) stays as the player set it (not HOS_SYSTEM_MODS_OFF, which would turn the whole mod off).
+$script:KitSkipTitleOff = 'system/skip-title:skip_title_screen=0'
+# LONGSHOT_SET as this script found it (the player's own entries are kept; ours are added to them).
+$script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET }
 
 # A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
 function Add-KitEnvEntry([string]$List, [string]$Entry) {
@@ -84,16 +86,15 @@ function Get-KitLocalFovRunSet([string]$ProfileDir) {
     return $script:KitLocalFovSet   # (no line: the default, 100%; a value that is no number reads the default too)
 }
 
-# The two v4 lists a game of a co-op session starts with (local co-op, Host, Join): Skip title screen off for the run
+# The v4 run values a game of a co-op session starts with (local co-op, Host, Join): Skip title screen off for the run
 # and, for local co-op ($Fov), the Field of view entry for its profile. Put back by the caller with the other run keys.
 function Set-KitSessionLists([switch]$Fov, [string]$ProfileDir = '') {
-    $env:HOS_SYSTEM_MODS_OFF = Add-KitEnvEntry $script:KitLocalListsAtLoad.HOS_SYSTEM_MODS_OFF $script:KitSkipTitleMod
-    $set = $script:KitLocalListsAtLoad.LONGSHOT_SET
+    $set = Add-KitEnvEntry $script:KitLocalListsAtLoad.LONGSHOT_SET $script:KitSkipTitleOff
     if ($Fov) {
         $entry = Get-KitLocalFovRunSet $ProfileDir
         if ($entry) { $set = Add-KitEnvEntry $set $entry }
     }
-    if ($set) { $env:LONGSHOT_SET = $set } else { Remove-Item -Path 'env:LONGSHOT_SET' -ErrorAction SilentlyContinue }
+    $env:LONGSHOT_SET = $set
 }
 
 # How many players on this PC: 1 (just you, as before) or 2 to 4 (local co-op). C2-2 (owner, 0.12.0): a key is never
