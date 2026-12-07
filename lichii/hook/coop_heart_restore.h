@@ -2,8 +2,10 @@
 //
 // Rows 514/515/520/522/527 (reports design-fix-heart-restore, phase 1): co-op saves of 0.13.3-0.13.6 lost heart
 // containers (a 4th heart piece or a boss's container whose MaxLife rise never reached the save). The save still
-// holds what was taken: each placed heart piece's and heart container's 64-bit key (the kit's one-time list names
-// them, `heart` lines, coop_pickups.h) and the piece count (PouchData.Obj_Heart_Piece.StockNum). At the host's own
+// holds what was taken: each placed heart piece's and heart container's 64-bit key, each heart chest's opened flag
+// and each reward piece's flag (the kit's one-time list names them, `heart` lines, coop_pickups.h; phase 2: the
+// chests and rewards, from the game's own heart piece map anchors) and the piece count
+// (PouchData.Obj_Heart_Piece.StockNum). At the host's own
 // save load the hearts the taken ones give are counted, and a MaxLife below that is raised once, through our Link's
 // Life component (coop_cheat_give.h LinkBackedFlags), so the flag watcher sends it as any container rise (max rule).
 // Raise only: a list that misses a source under-counts (no change); the StockNum guard refuses when the count does
@@ -24,11 +26,13 @@ inline constexpr std::int32_t kStartMaxLife = 3 * 4;              // a new file'
 inline constexpr std::uint32_t kMaxLifeHash = 0xfbe01da1u;         // PlayerStatus.MaxLife (game_items.cpp)
 inline constexpr std::uint32_t kPieceCountHash = 0x51ec97b3u;      // PouchData.Obj_Heart_Piece.StockNum (count rule)
 
-// The taken heart placements of the save, read from its 64-bit-key flags.
+// The taken heart sources of the save, read from its 64-bit-key flags and named Bools.
 struct Taken {
     int containers = 0;
-    int pieces = 0;
-    int unread = 0;  // keys the store could not read (counted as not taken: never an over-raise)
+    int pieces = 0;   // every piece: placed, in a chest, a reward
+    int chests = 0;   // of `pieces`: from a chest (its opened flag)
+    int rewards = 0;  // of `pieces`: a reward (NPC, minigame, scrub)
+    int unread = 0;   // flags the store could not read (counted as not taken: never an over-raise)
 };
 Taken Count(coop::host::FlagStore& game, const std::vector<CoopPickups::OneTimeHeart>& hearts);
 

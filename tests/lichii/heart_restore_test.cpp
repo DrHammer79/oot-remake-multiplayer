@@ -61,8 +61,8 @@ constexpr std::uint32_t kStock = CoopHeartRestore::kPieceCountHash;
 // The game's list: one boss container (0x50) and five heart pieces (0x10..0x14).
 CoopPickups::OneTime List() {
     CoopPickups::OneTime l;
-    l.hearts.push_back({0x50, true});
-    for (std::uint64_t k = 0x10; k <= 0x14; ++k) l.hearts.push_back({k, false});
+    l.hearts.push_back({0x50, CoopPickups::HeartSource::container});
+    for (std::uint64_t k = 0x10; k <= 0x14; ++k) l.hearts.push_back({k, CoopPickups::HeartSource::piece});
     return l;
 }
 
@@ -188,7 +188,7 @@ TEST_CASE("hearts: guards refuse or wait and write nothing") {
     }
     SUBCASE("unreadable keys count as not taken (never an over-raise)") {
         CoopPickups::OneTime more = List();
-        more.hearts.push_back({0x99, true});
+        more.hearts.push_back({0x99, CoopPickups::HeartSource::container});
         game.keys_readable = false;
         check.Arm();
         const auto out = check.Frame(store, false, &more);
@@ -203,6 +203,95 @@ TEST_CASE("hearts: guards refuse or wait and write nothing") {
         CHECK(check.Armed());
         CHECK(game.at(kMax) == 16);
         CHECK(check.Frame(store, false, &list).log.find("raised to 20") != std::string::npos);
+    }
+}
+
+// Phase 2: the game's list of every heart source (as the kit writes it from the real romfs: 8 containers, 14 placed
+// pieces, 6 chests that hold one, 16 rewards). A Bool the save has reads 0 until set.
+static CoopPickups::OneTime FullList(FakeHeartGame& game) {
+    using CoopPickups::HeartSource;
+    CoopPickups::OneTime l;
+    for (std::uint64_t k = 0x50; k < 0x58; ++k) l.hearts.push_back({k, HeartSource::container});
+    for (std::uint64_t k = 0x10; k < 0x1e; ++k) l.hearts.push_back({k, HeartSource::piece});
+    for (std::uint32_t f = 0xc0000001u; f <= 0xc0000006u; ++f) l.hearts.push_back({f, HeartSource::chest});
+    for (std::uint32_t f = 0xd0000001u; f <= 0xd0000010u; ++f) l.hearts.push_back({f, HeartSource::reward});
+    for (const auto& h : l.hearts) {
+        if (h.source == HeartSource::chest || h.source == HeartSource::reward) {
+            const FlagKey k{static_cast<std::uint32_t>(h.key), 0};
+            game.flags[k] = FlagEntry(k, FlagKind::boolean, 0);
+        }
+    }
+    return l;
+}
+
+static void TakeAll(FakeHeartGame& game, const CoopPickups::OneTime& l) {
+    for (const auto& h : l.hearts) {
+        if (h.source == CoopPickups::HeartSource::chest || h.source == CoopPickups::HeartSource::reward) {
+            game.flags[FlagKey{static_cast<std::uint32_t>(h.key), 0}].value = 1;
+        } else {
+            game.take(h.key);
+        }
+    }
+}
+
+TEST_CASE("hearts: a 100% save (every piece, chest and reward) gets its 20 hearts (phase 2)") {
+    FakeHeartGame game;
+    FakeHeartLink link;
+    CoopCheatGive::LinkBackedFlags store(game, &link);
+    const auto list = FullList(game);
+    TakeAll(game, list);
+    game.put_int(kMax, 12);   // every heart the save earned lost (the worst case)
+    game.put_int(kStock, 0);  // 36 pieces: 36 % 4
+    CoopHeartRestore::Check check;
+    check.Arm();
+    const auto out = check.Frame(store, false, &list);
+    CHECK(out.log ==
+          "hearts: save check: MaxLife 12 expected 80 (start 12, containers 8, pieces 36 (6 in chests, 16 rewards) -> 9 "
+          "hearts, StockNum 0) -> raised to 80");
+    CHECK(game.at(kMax) == 80);
+    CHECK(link.max == 80);
+    CHECK(out.chat.find("gave back 17 hearts") != std::string::npos);
+}
+
+TEST_CASE("hearts: chest and reward pieces count, a reward only another player's game has refuses (phase 2)") {
+    using CoopPickups::HeartSource;
+    FakeHeartGame game;
+    FakeHeartLink link;
+    CoopCheatGive::LinkBackedFlags store(game, &link);
+    CoopPickups::OneTime l;
+    l.hearts.push_back({0x10, HeartSource::piece});
+    l.hearts.push_back({0x11, HeartSource::piece});
+    l.hearts.push_back({0xc0000001u, HeartSource::chest});
+    l.hearts.push_back({0xd0000001u, HeartSource::reward});
+    l.hearts.push_back({0xd0000002u, HeartSource::reward});
+    for (std::uint32_t f : {0xc0000001u, 0xd0000001u, 0xd0000002u}) {
+        game.flags[FlagKey{f, 0}] = FlagEntry(FlagKey{f, 0}, FlagKind::boolean, 0);
+    }
+    game.take(0x10);
+    game.take(0x11);
+    game.flags[FlagKey{0xc0000001u, 0}].value = 1;  // the chest opened (its own Bool, issue 87: not its key)
+    game.flags[FlagKey{0xd0000001u, 0}].value = 1;  // a reward won here
+    game.put_int(kMax, 12);
+    CoopHeartRestore::Check check;
+    SUBCASE("four pieces from three kinds of source: one heart back") {
+        game.put_int(kStock, 0);
+        check.Arm();
+        CHECK(check.Frame(store, false, &l).log.find("pieces 4 (1 in chests, 1 rewards) -> 1 hearts") !=
+              std::string::npos);
+        CHECK(game.at(kMax) == 16);
+    }
+    SUBCASE("a guest's reward whose Bool is not shared: the host counts 4, StockNum says 5: refused, nothing written") {
+        game.put_int(kStock, 1);  // (the guest's +1 reached the host's count; its reward Bool did not)
+        check.Arm();
+        CHECK(check.Frame(store, false, &l).log.find("refused: StockNum 1 is not pieces 4 % 4") != std::string::npos);
+        CHECK(game.at(kMax) == 12);
+    }
+    SUBCASE("a reward Bool the save does not have reads as unread, not taken") {
+        game.flags.erase(FlagKey{0xd0000002u, 0});
+        game.put_int(kStock, 0);
+        check.Arm();
+        CHECK(check.Frame(store, false, &l).log.find("1 keys unread") != std::string::npos);
+        CHECK(game.at(kMax) == 16);
     }
 }
 

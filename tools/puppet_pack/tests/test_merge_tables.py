@@ -1910,7 +1910,7 @@ class OneTimeKeysTest(unittest.TestCase):
 
     def listed(self):
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
-        self.assertEqual(text[0], "coop-one-time-keys 3")
+        self.assertEqual(text[0], "coop-one-time-keys 4")
         return (text[2], [int(l[7:], 16) for l in text if l.startswith("pickup ")],
                 [int(l[7:], 16) for l in text if l.startswith("holder ")])
 
@@ -1923,15 +1923,47 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
         self.assertEqual([l for l in text if l.startswith("heart ")],
-                         ["heart 0000000000000010 piece", "heart 0000000000000019 container"])
-        self.assertIn("1 heart pieces, 1 heart containers", self.lines[0])
-        # A list an older kit wrote (head 2, no heart lines) is written again.
-        with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8", newline="\n") as f:
-            f.write("\n".join(["coop-one-time-keys 2"] + text[1:]))
-        self.run_it()
-        self.assertNotIn("listed already", self.lines[0])
-        self.assertEqual(read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")[0],
-                         "coop-one-time-keys 3")
+                         ["heart 0000000000000019 container", "heart 0000000000000010 piece"])
+        self.assertIn("1 heart pieces (0 in chests, 0 rewards), 1 heart containers; 0 heart map anchors", self.lines[0])
+        # A list an older kit wrote (head 2 or 3: no heart lines, no chest/reward lines) is written again.
+        for old in ("coop-one-time-keys 2", "coop-one-time-keys 3"):
+            with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join([old] + text[1:]))
+            self.run_it()
+            self.assertNotIn("listed already", self.lines[0])
+            self.assertEqual(read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")[0],
+                             "coop-one-time-keys 4")
+
+    def test_heart_map_anchors_name_chest_and_reward_pieces(self):
+        """Design-fix-heart-restore phase 2: the game's heart piece map anchors (HeartPieceAnchor) give every piece:
+        a reward's Bool, a chest's opened Bool (the GameData Struct 0xce0c4dfe, issue 87), or the placed piece; one
+        anchor is one piece, also when a Child and an Adult file both have it."""
+        reward, chest_open = "MiniGame_Fishing_GetHeartPiece", 0x689cebe8
+        data = self.rows({})
+        data["Data"]["Bool"].append({"Hash": byml.UInt(mt.autogen_flags.murmur3(reward)), "DefaultValue": False})
+        data["Data"]["Struct"] = [{"Hash": byml.UInt(mt.CHEST_OPENED), "DefaultValue": [
+            {"Hash": byml.UInt(mt.autogen_flags.murmur3(str(0x12))), "Value": byml.UInt(chest_open)}]}]
+        self.put(os.path.join(self.romfs, "GameData", GD), data)
+
+        def anchor(h, path=None, to=()):
+            a = {"Gyaml": mt.HEART_ANCHOR, "Hash": byml.UInt64(h),
+                 "Links": [{"Dst": byml.UInt64(d), "Gyaml": "Reference", "Name": "Reference", "Src": byml.UInt64(h)}
+                           for d in to]}
+            if path:
+                a["Dynamic"] = {mt.HEART_ANCHOR_FLAG: path, "MapIconHeartPieceAnchorType": 2}
+            return a
+        for age in ("Child", "Adult"):   # (the same anchors in both ages' files: counted once)
+            self.put(os.path.join(self.romfs, "Banc", "Market", f"Market_{age}_Static.bcett.byml.zs"),
+                     {"Actors": [anchor(0x30, reward), anchor(0x31, to=(0x12,)), anchor(0x32, to=(0x77, 0x10)),
+                                 anchor(0x33, "NoSuchFlag_IsGetHeartPiece"), anchor(0x34, to=(0x11,))]})
+        self.assertEqual(self.run_it(), 0)
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        self.assertEqual([l for l in text if l.startswith("heart ")],
+                         [f"heart {chest_open:08x} chest", "heart 0000000000000019 container",
+                          "heart 0000000000000010 piece", f"heart {mt.autogen_flags.murmur3(reward):08x} reward"])
+        # 0x33: its Bool is not in the list; 0x34: it Links a rupee the game resets (no piece, no chest).
+        self.assertIn("3 heart pieces (1 in chests, 1 rewards), 1 heart containers; 2 heart map anchors not matched",
+                      self.lines[0])
 
     def test_heart_kind(self):
         self.assertEqual(mt.heart_kind("Obj_Heart_Piece"), "piece")

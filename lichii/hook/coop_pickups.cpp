@@ -160,8 +160,9 @@ std::optional<OneTime> ParseOneTime(std::string_view text, std::string* why) {
             line.remove_suffix(1);
         }
         if (number == 1) {
-            if (line != "coop-one-time-keys 1" && line != "coop-one-time-keys 2" && line != "coop-one-time-keys 3") {
-                return fail(number, "not a one-time list (coop-one-time-keys 1, 2 or 3)");
+            if (line != "coop-one-time-keys 1" && line != "coop-one-time-keys 2" && line != "coop-one-time-keys 3" &&
+                line != "coop-one-time-keys 4") {
+                return fail(number, "not a one-time list (coop-one-time-keys 1 to 4)");
             }
             head = true;
             continue;
@@ -202,7 +203,8 @@ std::optional<OneTime> ParseOneTime(std::string_view text, std::string* why) {
             continue;
         }
         if (line.starts_with("heart ")) {
-            // Rows 514/515: `heart <hex> piece|container` (the placement's actor, from the game's own Banc).
+            // Rows 514/515: `heart <hex> piece|container` (the placement's actor, from the game's own Banc), or
+            // `heart <8 hex> chest|reward` (a named Bool: a chest's opened flag, a reward's flag; head 4).
             const std::string_view rest = line.substr(6);
             const std::size_t space = rest.find(' ');
             if (space == std::string_view::npos) {
@@ -213,10 +215,20 @@ std::optional<OneTime> ParseOneTime(std::string_view text, std::string* why) {
             if (!Hex(rest.substr(0, space), key) || key == 0 || key == ~std::uint64_t{0}) {
                 return fail(number, "a bad heart key");
             }
-            if (kind != "piece" && kind != "container") {
-                return fail(number, "a heart line that is not a piece or a container");
+            HeartSource source = HeartSource::piece;
+            if (kind == "container") {
+                source = HeartSource::container;
+            } else if (kind == "chest") {
+                source = HeartSource::chest;
+            } else if (kind == "reward") {
+                source = HeartSource::reward;
+            } else if (kind != "piece") {
+                return fail(number, "a heart line that is not a piece, a container, a chest or a reward");
             }
-            out.hearts.push_back(OneTimeHeart{key, kind == "container"});
+            if ((source == HeartSource::chest || source == HeartSource::reward) && key > 0xffffffffu) {
+                return fail(number, "a heart chest or reward line whose flag is not a 32-bit hash");
+            }
+            out.hearts.push_back(OneTimeHeart{key, source});
             continue;
         }
         const bool pickup = line.starts_with("pickup ");

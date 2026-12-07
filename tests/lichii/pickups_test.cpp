@@ -43,7 +43,7 @@ TEST_CASE("pickups: the one-time list of the kit's start (row 219)") {
     REQUIRE(own);
     CHECK(own->served.empty());
     std::string why;
-    for (const char* bad : {"", "coop-one-time-keys 4\nserved - -\n", "coop-one-time-keys 1\npickup 10\n",
+    for (const char* bad : {"", "coop-one-time-keys 5\nserved - -\n", "coop-one-time-keys 1\npickup 10\n",
                             "coop-one-time-keys 1\nserved - -\npickup zz\n", "coop-one-time-keys 1\nserved - -\npickup 0\n",
                             "coop-one-time-keys 1\nserved - -\nkey 10\n", "coop-one-time-keys 1\nserved x 12\n",
                             "coop-one-time-keys 1\nserved - -\nholder 11112222333344445\n",
@@ -51,7 +51,9 @@ TEST_CASE("pickups: the one-time list of the kit's start (row 219)") {
                             "coop-one-time-keys 2\nserved - -\nflag \n", "coop-one-time-keys 2\nserved - -\nflag xy\n",
                             "coop-one-time-keys 2\nserved - -\ntwin 0\n", "coop-one-time-keys 3\nserved - -\nheart 10\n",
                             "coop-one-time-keys 3\nserved - -\nheart 10 rupee\n", "coop-one-time-keys 3\nserved - -\nheart 0 piece\n",
-                            "coop-one-time-keys 3\nserved - -\nheart zz container\n"}) {
+                            "coop-one-time-keys 3\nserved - -\nheart zz container\n",
+                            "coop-one-time-keys 4\nserved - -\nheart 1689cebe8 chest\n",
+                            "coop-one-time-keys 4\nserved - -\nheart 0 reward\n"}) {
         CAPTURE(bad);
         why.clear();
         CHECK_FALSE(CoopPickups::ParseOneTime(bad, &why));
@@ -83,12 +85,26 @@ TEST_CASE("pickups: the heart lines of a head 3 list (rows 514/515)") {
     CHECK(list->pickups == std::vector<std::uint64_t>{0x10, 0x19});
     REQUIRE(list->hearts.size() == 2);
     CHECK(list->hearts[0].key == 0x10);
-    CHECK_FALSE(list->hearts[0].container);
+    CHECK(list->hearts[0].source == CoopPickups::HeartSource::piece);
     CHECK(list->hearts[1].key == 0x19);
-    CHECK(list->hearts[1].container);
+    CHECK(list->hearts[1].source == CoopPickups::HeartSource::container);
     const auto old = CoopPickups::ParseOneTime("coop-one-time-keys 2\ngame 1\nserved - -\npickup 10\n");
     REQUIRE(old);
     CHECK(old->hearts.empty());
+}
+
+TEST_CASE("pickups: a head 4 list's chest and reward heart lines (design-fix-heart-restore phase 2)") {
+    const auto list = CoopPickups::ParseOneTime(
+        "coop-one-time-keys 4\ngame 1\nserved - -\nheart 689cebe8 chest\nheart 0000000000000019 container\n"
+        "heart 10 piece\nheart f1891f6e reward\n");
+    REQUIRE(list);
+    REQUIRE(list->hearts.size() == 4);
+    CHECK(list->hearts[0].key == 0x689cebe8u);
+    CHECK(list->hearts[0].source == CoopPickups::HeartSource::chest);
+    CHECK(list->hearts[1].source == CoopPickups::HeartSource::container);
+    CHECK(list->hearts[2].source == CoopPickups::HeartSource::piece);
+    CHECK(list->hearts[3].key == 0xf1891f6eu);
+    CHECK(list->hearts[3].source == CoopPickups::HeartSource::reward);
 }
 
 TEST_CASE("pickups: a one-time list's holders only while its served list is the same (row 219)") {
