@@ -586,6 +586,126 @@ try {
     $lc = Read-File (Join-Path $scripts 'local-coop.ps1')
     Check ($lc -notmatch 'Start-Sleep -Seconds \$Pause') 'row crash-0433: no fixed pause between two games is left'
     Check (([regex]::Matches($lc, 'Wait-KitLocalPastPrompts \$')).Count -ge 3) 'row crash-0433: Start-KitLocalCoop, the restarted game 1 and each further player of Add-KitLocalCoop wait for the prompts'
+    # Row 508 (design-fix-508, review-504 section 11): Local Co-op asked for 3 players, only 1 game opened. The start says
+    # what it does while it waits, a game that closed right after its start is said (never "placed"), and game 1 (the
+    # host) closing during its wait starts nothing more. Fake games ($Launch): no game is started.
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"
+    $exe508 = Join-Path $game 'longshot.exe'
+    $global:l508 = @(); $global:l508Dead = @()
+    $launch508 = {
+        param($exe, $p)
+        $global:l508 += $p
+        $dead = $global:l508Dead -contains $p
+        if (-not $dead) { Write-File (Join-Path (Split-Path -Parent $exe) 'logs\longshot_log.txt') "[0.1] prompts: xbox icons, 18 buttons`r`n" }
+        [pscustomobject]@{ HasExited = $dead; Id = 0; ExitCode = $(if ($dead) { 3 } else { $null }) }
+    }
+    function Invoke-Start508([int]$N) {
+        $all = @(Start-KitLocalCoop $kit $exe508 $N -Pause 0 -Launch $launch508 -PlaceSeconds 1 -Settle 0 6>&1)
+        @{ Text = (@($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$_" }) -join "`n")
+           Games = @($all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) }
+    }
+    $script:KitLocalProtectedOf = { param($k) '' }
+    $script:KitLocalBlockEvents = { param($s) @() }
+    Remove-Item -LiteralPath (Join-Path $kit 'logs\local-coop.log') -Force -ErrorAction SilentlyContinue
+    $r = Invoke-Start508 3
+    $t = $r.Text
+    $pos = @('KEEP THIS WINDOW OPEN', 'game 1 of 3 started; waiting for it before game 2', 'game 2 of 3 started', 'all 3 games started',
+        'placing the windows', 'windows placed', 'load your save') | ForEach-Object { $t.IndexOf($_) }
+    Check (($pos | Where-Object { $_ -lt 0 }).Count -eq 0 -and (($pos | Sort-Object) -join ',') -eq ($pos -join ',')) "row 508: F1: keep-open line, game p of N, all started, placing, placed, then 'load your save' last ($($pos -join ','))"
+    Check ($r.Games.Count -eq 3 -and ($global:l508 -join ',') -eq '1,2,3' -and @($script:KitLocalClosed).Count -eq 0) 'row 508: three games started, none closed'
+    Check ($t -notmatch 'closed right after') 'row 508: a good start says nothing red'
+    # (condition 2: game 1, the host, closed during its wait: nothing more is started, the start returns no game)
+    $global:l508 = @(); $global:l508Dead = @(1)
+    $r = Invoke-Start508 3
+    Check (($global:l508 -join ',') -eq '1' -and $r.Games.Count -eq 0) "row 508: game 1 closed during its wait: games 2 and 3 are not started into a dead host ($($global:l508 -join ','))"
+    Check ($r.Text -match 'game 1 \(the host\) closed right after its start \(exit code 3\)' -and $r.Text -match 'no other game was started' -and $r.Text -notmatch 'load your save') 'row 508: the host closing is said in red (with its exit code), no "load your save"'
+    Check ((Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'game 1 \(the host\) closed right after its start') 'row 508: the host closing is in logs\local-coop.log'
+    Check (@($script:KitLocalClosed) -contains 1) 'row 508: play.ps1 sees the closed host'
+    # (a game p > 1 closed during its wait: said at once, the next one still starts)
+    $global:l508 = @(); $global:l508Dead = @(2)
+    $r = Invoke-Start508 3
+    Check (($global:l508 -join ',') -eq '1,2,3' -and $r.Text.IndexOf('game 2 closed right after') -lt $r.Text.IndexOf('game 3 of') -or (($global:l508 -join ',') -eq '1,2,3' -and $r.Text.IndexOf('game 2 closed right after') -ge 0 -and $r.Text.IndexOf('game 2 closed right after') -lt $r.Text.IndexOf('all 3 games started'))) 'row 508: game 2 closed during its wait: said at once, game 3 still starts'
+    Check ((@($script:KitLocalClosed) -join ',') -eq '2' -and ([regex]::Matches($r.Text, 'game 2 closed right after')).Count -eq 1) "row 508: game 2 listed closed once ($(@($script:KitLocalClosed) -join ','))"
+    # (the last game closed at its start: not a placed window; found by the settle re-check)
+    $global:l508 = @(); $global:l508Dead = @(3)
+    $r = Invoke-Start508 3
+    Check ((@($script:KitLocalClosed) -join ',') -eq '3' -and $r.Text -match 'game 3 closed right after its start' -and $r.Text -notmatch '3 of 3 windows placed') 'row 508: game 3 closed at its start: said in red, never "3 of 3 windows placed"'
+    Check ($r.Text -match [regex]::Escape('local-players\player3\logs\longshot_log.txt')) 'row 508: the red line names the closed game''s log'
+    $sw = Set-KitLocalWindows @([pscustomobject]@{ HasExited = $false; Id = 0 }, [pscustomobject]@{ HasExited = $true; Id = 0 }) 1
+    Check ($sw.Placed -eq 0 -and (@($sw.Closed) -join ',') -eq '2') "row 508: Set-KitLocalWindows: an exited game is Closed, not placed ($($sw.Placed); $(@($sw.Closed) -join ','))"
+    # (F3 / condition 6: the cause named only when Defender says so; the pre-start line only for a protected folder)
+    $global:block508 = "Controlled Folder Access blocked $game\local-players\player2\longshot.exe from making changes to memory."
+    $script:KitLocalBlockEvents = { param($s) @($global:block508) }   # (not $game inside: Get-KitLocalClosedLine's $Game is the process)
+    $cl = @(Get-KitLocalClosedLine 2 ([pscustomobject]@{ ExitCode = 1 }) (Join-Path $game 'local-players\player2\longshot.exe') (Get-Date))
+    Check ($cl.Count -eq 2 -and $cl[1] -match 'Controlled folder access\) blocked game 2' -and $cl[1] -match 'C:\\Squadala') 'row 508: F3: Defender''s block named, with how to allow it'
+    $cl = @(Get-KitLocalClosedLine 3 ([pscustomobject]@{ ExitCode = 1 }) (Join-Path $game 'local-players\player3\longshot.exe') (Get-Date))
+    Check ($cl.Count -eq 1) 'row 508: F3: no block for that exe: no cause line'
+    $script:KitLocalBlockEvents = { param($s) throw 'no access' }
+    Check (@(Get-KitLocalBlocked (Get-Date) @('x')).Count -eq 0) 'row 508: F3: Defender''s log not readable: nothing, no throw'
+    $script:KitLocalBlockEvents = { param($s) @() }
+    $global:l508 = @(); $global:l508Dead = @()
+    $script:KitLocalProtectedOf = { param($k) 'C:\Users\someone\Desktop' }
+    $r = Invoke-Start508 2
+    Check ($r.Text -match 'Controlled folder access \(Windows Security\) protects C:\\Users\\someone\\Desktop' -and $r.Text -match [regex]::Escape('local-players\player2\longshot.exe')) 'row 508: kit in a protected folder: one yellow line naming the extra games'' exes'
+    $script:KitLocalProtectedOf = $null
+    $cfaBefore = $env:OOT_COOP_WC_CFA
+    $env:OOT_COOP_WC_CFA = '0'
+    Check ((Get-KitLocalProtected (Join-Path $env:USERPROFILE 'Desktop\kit')) -eq '') 'row 508: Controlled folder access off: no line (windows-checks Get-WcProtectedFolder)'
+    $env:OOT_COOP_WC_CFA = '1'
+    Check ((Get-KitLocalProtected (Join-Path $env:USERPROFILE 'Desktop\kit')) -eq (Join-Path $env:USERPROFILE 'Desktop')) 'row 508: Controlled folder access on, kit on the Desktop: the protected folder'
+    Check ((Get-KitLocalProtected $kit) -eq '') 'row 508: Controlled folder access on, kit in a folder it does not protect: no line'
+    $env:OOT_COOP_WC_CFA = $cfaBefore
+    $script:KitLocalProtectedOf = { param($k) '' }
+    # (condition 3: the exit code is kept: the Handle is taken at the start)
+    $ec = Start-KitLocalGame 'x' 2 { param($e, $p) Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Milliseconds 800; exit 7' -WindowStyle Hidden -PassThru }
+    [void]$ec.WaitForExit(30000)
+    Check ((Get-KitLocalExitCode $ec) -eq '7') "row 508: condition 3: the exit code of a started game is read after it exits ($(Get-KitLocalExitCode $ec))"
+    $lc508 = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check (([regex]::Matches($lc508, 'Start-KitLocalGame \$exeN \$p \$Launch')).Count -eq 2 -and $lc508.Contains('$null = $g.Handle')) 'row 508: condition 3: both launchers start games through Start-KitLocalGame (Handle taken)'
+    # (Add-KitLocalCoop, the in-game page's launcher: condition 7)
+    $res508 = Join-Path $game 'local-players\start-result.txt'
+    $global:l508 = @(); $global:l508Dead = @(2)
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
+    $said = Read-File $res508
+    Check (($global:l508 -join ',') -eq '2,3' -and $said -match '(?m)^started=3\r?$' -and $said -match '(?m)^failed=2\r?$') "row 508: Add-KitLocalCoop: game 2 closed during game 3's wait: failed, not started ($($said -replace '\r?\n', ' | '))"
+    Check ($said -match '(?m)^problem=Local co-op: game 2 closed right after its start') 'row 508: Add-KitLocalCoop: the page''s problem line says it'
+    $global:l508 = @(); $global:l508Dead = @(3)
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
+    $said = Read-File $res508
+    Check ($said -match '(?m)^started=2\r?$' -and $said -match '(?m)^failed=3\r?$' -and $said -match 'game 3 closed right after') "row 508: Add-KitLocalCoop: the last game closed at its start: re-checked after the settle, moved to failed ($($said -replace '\r?\n', ' | '))"
+    $global:l508 = @(); $global:l508Dead = @()
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
+    Check ((Read-File $res508) -match '(?m)^started=2,3\r?$' -and (Read-File $res508) -match '(?m)^failed=\r?$') 'row 508: Add-KitLocalCoop: both started and alive: started=2,3'
+    # (a restarted game 1 that closes during its wait: nothing more is started, the player is told)
+    $global:told508 = @()
+    $script:KitLocalNotify = { param($t) $global:told508 += $t }
+    $realRestart = ${function:Restart-KitLocalHost}
+    ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'restarted'; Game = [pscustomobject]@{ HasExited = $true; Id = 0; ExitCode = 5 }; Why = ''; Since = (Get-Date) } }
+    $global:l508 = @()
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 4242 $res508 -Restart -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
+    ${function:Restart-KitLocalHost} = $realRestart
+    $script:KitLocalNotify = $null
+    $said = Read-File $res508
+    Check ($global:l508.Count -eq 0 -and $said -match '(?m)^failed=2,3\r?$' -and $global:told508.Count -eq 1 -and $global:told508[0] -match 'game 1 \(the host\) closed right after its start \(exit code 5\)') "row 508: a restarted game 1 closed during its wait: no other game started, the player told ($($global:told508 -join ' | '))"
+    # (condition 4: the hidden launcher's transcript is logs\local-coop-start.log; a problem line still reaches logs\local-coop.log)
+    $tl = Join-Path $kit 'logs\local-coop-start.log'
+    Start-Transcript -LiteralPath $tl -Append -Force | Out-Null
+    try {
+        $script:KitLocalNotify = { param($t) }
+        Show-KitLocalProblem $kit 'ROW508 PROBLEM WHILE TRANSCRIPT'
+        Write-KitLocalLog $kit @('ROW508 LINE WHILE TRANSCRIPT')
+        $script:KitLocalNotify = $null
+    } finally { Stop-Transcript | Out-Null }
+    $ll = Read-File (Join-Path $kit 'logs\local-coop.log')
+    Check ($ll.Contains('ROW508 PROBLEM WHILE TRANSCRIPT') -and $ll.Contains('ROW508 LINE WHILE TRANSCRIPT')) 'row 508: condition 4: problem lines reach logs\local-coop.log while the start transcript runs'
+    $start508 = Read-File (Join-Path $scripts 'local-coop-start.ps1')
+    Check ($start508.Contains("'logs\local-coop-start.log'") -and $start508 -notmatch "Start-Transcript[^\r\n]*local-coop\.log") 'row 508: condition 4: local-coop-start.ps1 transcripts into logs\local-coop-start.log, not local-coop.log'
+    Remove-Item -LiteralPath $tl -Force -ErrorAction SilentlyContinue
+    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'local-coop-start.ps1') -Kit $kit -Exe (Join-Path $game 'no-such-game.exe') -Players 2 -Port 27561 -Password 'pw508' -Result $res508
+    Check ((Read-File $tl) -match 'did not start|no-such-game' -and (Read-File $res508) -match '(?m)^failed=2\r?$') 'row 508: F5: the hidden launcher''s lines are in logs\local-coop-start.log'
+    $play508 = Read-File (Join-Path $scripts 'play.ps1')
+    Check ($play508 -match 'KitLocalClosed\)\.Count\) \{[\s\S]{0,300}Wait-AnyKey 60' -and $play508 -match 'if \(-not \$games\) \{ exit 1 \}') 'row 508: play.ps1 keeps the window open when a game closed (a good start still exits 0 at once)'
+    $script:KitLocalProtectedOf = $null; $script:KitLocalBlockEvents = $null
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)

@@ -3923,7 +3923,10 @@ function Start-KitStartLog([string]$Kit, [switch]$Fresh) {
             $log = Get-KitStartLogPath $Kit
             $dir = Split-Path -Parent $log
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $dir 'start-log.1.txt') -Force -ErrorAction Stop }
+            # (row 508: .1 kept as .2, so a local co-op start is still in the zip after two later plain starts)
+            $one = Join-Path $dir 'start-log.1.txt'
+            if (Test-Path -LiteralPath $one) { try { Move-Item -LiteralPath $one -Destination (Join-Path $dir 'start-log.2.txt') -Force -ErrorAction Stop } catch { } }
+            if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination $one -Force -ErrorAction Stop }
         } elseif ($env:OOT_COOP_START_LOG) {
             $log = $env:OOT_COOP_START_LOG
         } else {
