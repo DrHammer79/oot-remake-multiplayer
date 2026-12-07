@@ -4305,6 +4305,32 @@ class FullBuildTest(unittest.TestCase):
             build.build(self.romfs, os.path.join(self.dir, "mod_x"), log=lambda *_: None,
                         skins=[("Mod", mod_src)], test_skin="Other", look_copies=0)
 
+    def test_find_characters_v4_profile_mods_list(self):
+        # design-longshot4-install I6: on Longshot 4 the pack is the profile's manual mod <profile>/mods/coop-puppet
+        # (made in mods/_coop-puppet.new); the Character Select mod beside it is off when profile.json's entry says so.
+        prof = os.path.join(self.dir, "v4profile")
+        cs = os.path.join(prof, "mods", "OoT CS")
+        os.makedirs(os.path.join(cs, "romfs", "Model"))
+        doc = {"format": 1, "mod": "OoT Character Select",
+               "actor_heaps": {v: {"InstanceHeapSize": 1, "PreActorRenderInfoHeapSize": 1} for v in build.VARIANTS},
+               "characters": [{"number": 7, "name": "Made Up", "file": 5}]}
+        with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        with open(os.path.join(cs, "romfs", "Model", "Player_Child_C005.Player_Child.bfres.zs"), "wb") as f:
+            f.write(b"made up")
+        pack = os.path.join(prof, "mods", "_coop-puppet.new")
+        os.makedirs(pack)
+        self.assertEqual(build.find_characters(pack, log=lambda *_: None)["files"], {5: ["Child"]})   # no profile.json: on
+        def profile(on):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": on}]}, f)
+        profile(False)
+        self.assertTrue(build.profile_mod_off(os.path.join(prof, "mods"), "OoT CS"))
+        self.assertIsNone(build.find_characters(pack, log=lambda *_: None))
+        profile(True)
+        self.assertFalse(build.profile_mod_off(os.path.join(prof, "mods"), "oot cs"))
+        self.assertEqual(build.find_characters(pack, log=lambda *_: None)["numbers"], {5: 7})
+
     def test_find_characters_follows_models_and_mods_list(self):
         # C #58 (lane 051234): only the models there count (a UI-only Character Select gives no characters), and a mod
         # switched off in the Mods tab gives none (the game loads none of its models).

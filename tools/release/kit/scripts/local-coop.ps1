@@ -966,6 +966,14 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     Move-Item -LiteralPath "$file.new" -Destination $file -Force
     $set = Join-Path $main 'settings'
     if ((Test-Path -LiteralPath $set) -and -not (Test-Path -LiteralPath (Join-Path $dir 'settings'))) { Copy-Item -LiteralPath $set -Destination (Join-Path $dir 'settings') -Recurse }
+    # (design-longshot4-install I6: the puppet pack is player 1's manual mod <profile>\mods\coop-puppet and the list copied
+    # above names player 1's mods by "path": mods/<name>. Player N's mods\ is a junction to player 1's, so every game
+    # loads the same pack and Character Select without a 1.7 GB copy each; a real folder there is left as it is.)
+    $mods = Join-Path $dir 'mods'
+    $mainMods = Join-Path $main 'mods'
+    if ((Test-Path -LiteralPath $mainMods -PathType Container) -and -not (Test-Path -LiteralPath $mods)) {
+        try { New-Item -ItemType Junction -Path $mods -Target $mainMods | Out-Null } catch { }
+    }
     return $dir
 }
 

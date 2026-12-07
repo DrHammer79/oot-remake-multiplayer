@@ -2788,6 +2788,18 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
 # row for it, as the game reads it. No list, another version, or no row: on; no row in a list with the "default off"
 # line (Original game, hos_coop_mods.h): off.
 function Test-KitModListOff([string]$ModsDir, [string]$Name) {
+    # Longshot 4 (design-longshot4-install I6): a profile's mods (its profile.json beside it) is switched by that
+    # file's "mods" list (v4 profiles.md "mods"): the manual mod mods/<name> (id local/<name>) is off only when its entry
+    # says "on": false; no entry, or no readable list, is on. As tools/puppet_pack build.py profile_mod_off.
+    $pj = Join-Path (Split-Path -Parent $ModsDir) 'profile.json'
+    if (Test-Path -LiteralPath $pj -PathType Leaf) {
+        $entries = $null
+        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) } catch { }
+        foreach ($e in @($entries)) {
+            if ($e -and (("$($e.Path)" -ieq "mods/$Name") -or ("$($e.Id)" -ieq "local/$Name"))) { return (-not $e.On) }
+        }
+        return $false
+    }
     $list = Join-Path $ModsDir 'coop-mods.list'
     if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return $false }
     $defaultOff = $false
@@ -2830,16 +2842,20 @@ function Get-KitCharacterSelectSeen([string]$Manifest, [switch]$Folder) {
     $pack = Split-Path -Parent $Manifest
     $title = Split-Path -Parent $pack
     $contents = Split-Path -Parent $title
-    if (-not $contents -or (Split-Path -Leaf $contents) -ine 'contents') { return $null }
-    $mods = Split-Path -Parent $contents
-    foreach ($root in $title, $mods) {
+    # (the emulator layout, mods\contents\<title>\coop-puppet: beside the pack and in mods; Longshot 4, design-longshot4-install
+    # I6: the pack is the profile's manual mod <profile>\mods\coop-puppet (or its make folder there), mods its one root)
+    if ($contents -and (Split-Path -Leaf $contents) -ieq 'contents') { $mods = Split-Path -Parent $contents; $roots = @($title, $mods) }
+    elseif ($title -and (Split-Path -Leaf $title) -ieq 'mods' -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $title) 'profile.json') -PathType Leaf)) {
+        $mods = $title; $roots = @($title)
+    } else { return $null }
+    foreach ($root in $roots) {
         foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
             if ($d.Name -match '^[-_.]') { continue }
             $file = Join-Path $d.FullName 'characters.json'
             if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (-not $Folder -and -not (Test-Path -LiteralPath (Join-Path $d.FullName 'romfs\Model')))) { continue }
             try { $doc = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop } catch { continue }
             if ($doc.mod -ne 'OoT Character Select' -or $doc.format -ne 1) { continue }
-            $listName = if ($root -eq $title) { "contents/$(Split-Path -Leaf $title)/$($d.Name)" } else { $d.Name }
+            $listName = if ($root -eq $title -and $roots.Count -gt 1) { "contents/$(Split-Path -Leaf $title)/$($d.Name)" } else { $d.Name }
             if (Test-KitModListOff $mods $listName) { continue }
             if ($Folder) { return $d.FullName }   # (-Folder: the mod's folder, on, models or not: Test-KitCharselNative)
             $models = Get-KitCharacterSelectModels $d.FullName $doc
@@ -3499,13 +3515,14 @@ function Move-KitFolder([string]$From, [string]$To) {
 
 # Keeps the pack in $Mod (its coop_puppet.json says what it was made for) before it is made again: moved out, so $Mod is
 # gone afterwards. Only a whole pack (Get-KitPuppetPackGaps finds nothing missing). Returns its keep folder, or ''.
-function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2) {
+# $KeepRoot: where the kept packs go ('' = the kit's, Get-KitPackKeepRoot; Longshot 4: <Squadala home>\pack\variants).
+function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]$KeepRoot = '') {
     $manifest = Join-Path $Mod 'coop_puppet.json'
     if (-not (Test-Path -LiteralPath $manifest)) { return '' }
     try { $json = [System.IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop } catch { return '' }
     if (-not $json.tool_sha256 -or $json.sound -ne $true -or @(Get-KitPuppetPackGaps $manifest $json).Count) { return '' }
     $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json)
-    $root = Get-KitPackKeepRoot $Kit
+    $root = if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }
     $dir = Join-Path $root (Get-KitVariantKey $text)
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if (-not (Move-KitFolder $Mod (Join-Path $dir 'coop-puppet'))) { return '' }
@@ -3540,18 +3557,18 @@ function Restore-KitPuppetPackAfterStop([string]$Hs, [string]$Mod) {
 # Get-KitCharacterSelectSeen finds them), moved back into $Mod. A pack there (made for something else) is kept first.
 # The line to show, or '' when none was kept (the pack is made then). Its size tables get this time as their date:
 # a randomizer seed built beside another pack's tables is then built again (Get-KitStaleRandoSeeds).
-function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir) {
+function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir, [string]$KeepRoot = '') {
     $manifest = Join-Path $Mod 'coop_puppet.json'
     $cs = Get-KitCharacterSelectSeen $manifest
     $tool = Get-PuppetToolHash $ToolDir
     if ($null -eq $cs -or -not $tool) { return '' }
     $text = Get-KitPackKeepText $tool $cs
-    $dir = Join-Path (Get-KitPackKeepRoot $Kit) (Get-KitVariantKey $text)
+    $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
     $key = Join-Path $dir 'key.txt'
     if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
         -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
     if (Test-Path -LiteralPath $Mod) {
-        [void](Save-KitPuppetPack $Kit $Mod)
+        [void](Save-KitPuppetPack $Kit $Mod 2 $KeepRoot)
         if (Test-Path -LiteralPath $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if (-not (Move-KitFolder (Join-Path $dir 'coop-puppet') $Mod)) { return '' }
