@@ -2195,14 +2195,51 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
     }
   }
   if ((o.boss || root->boss) && config_.boss_hitter_cooldown_us != 0) {
-    // A hit that takes life stays with the owner (gohma-sync): only a stun.
-    if ((d.amount == 0 || config_.boss_hit_handover) && root->owner && *root->owner != id && !orders_root(*root) &&
+    // fix-528 phase 2 (G1): a stun by a copy is not held by the two life-hit holds (boss_hitter_cooldown_us,
+    // owner_hit_lately): those were made against LIFE hits bouncing her between two hitters, and since gohma-sync
+    // only a stun hands her over, so they ate every stun by the second player within 6-8 s of the owner's sword
+    // hit (her eye stun is the only time she can be hurt). In their place the plain enemy's stun rule: at least
+    // stun_handover_cooldown_us since her last change of owner (changed_at; a turn sets it). It cannot bounce: a copy
+    // takes no stun of its own while its owner's boss is in a stun, the client says a stun at most once per 2 s, and
+    // next_turn gives no turn in a stun. Stunner up, loaded and ready, orders_root and her finish: as before.
+    if (d.amount == 0 && root->owner && *root->owner != id && !orders_root(*root)) {
+      Object::FightLog& f = root->fight_log;
+      ++f.stuns_asked;
+      f.changed = true;
+      if (busy(c) || !has_loaded(id, *root) || root->unready.contains(id)) {
+        ++f.refused_unfit;
+      } else if (keeps_finish(*root, id)) {  // (its row 215 count and line, as ask_handover's)
+        root->candidate.reset();
+        ++f.refused_finish;
+      } else if (root->ask) {
+        if (root->ask->turn && !root->ask->bomb) {
+          // fix-528 phase 2 step 2: a turn's ask still waiting for the owner's answer is re-aimed at the stunner.
+          // The owner's client answers a HANDOVER_ASK with its state and never reads the ask's target, and
+          // finish_handover reads ask->to only when the answer comes: one change of owner, straight to the stunner,
+          // inside the turn's own answer wait. (The 1 s term is not asked: the turn's own terms held when it was.)
+          root->ask->to = id;
+          root->ask->turn = false;
+          root->ask->why = "a stun by a copy over a turn";
+          ++f.stuns_given;
+          ++stats_.boss_to_hitter;
+        } else {
+          ++f.refused_pending;  // another stun, an unready owner, a finder: kept as it is
+        }
+      } else if (root->changed_at != 0 && now_us - root->changed_at < config_.stun_handover_cooldown_us) {
+        ++f.refused_cooldown;
+      } else if (ask_handover(root_id, *root, id, now_us, "a stun by a copy (issue 150)")) {
+        ++f.stuns_given;
+        ++stats_.boss_to_hitter;
+      }
+      return;  // a boss is not moved by the distance rule below
+    }
+    // A hit that takes life stays with the owner (gohma-sync): only a stun (above). With boss_hit_handover: both holds.
+    if (d.amount != 0 && config_.boss_hit_handover && root->owner && *root->owner != id && !orders_root(*root) &&
         !root->ask && !busy(c) &&
         has_loaded(id, *root) && !root->unready.contains(id) &&
         (root->hitter_changed_at == 0 || now_us - root->hitter_changed_at >= config_.boss_hitter_cooldown_us) &&
         !owner_hit_lately(*root, now_us) && !owner_hit_lately(o, now_us)) {
-      if (ask_handover(root_id, *root, id, now_us,
-                       d.amount == 0 ? "a stun by a copy (issue 150)" : "the hitter takes it")) {
+      if (ask_handover(root_id, *root, id, now_us, "the hitter takes it")) {
         ++stats_.boss_to_hitter;
       }
     }
@@ -2939,6 +2976,32 @@ bool Session::keeps_finish(Object& o, ConnectionId to) {
   return true;
 }
 
+void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
+  Object::FightLog& f = o.fight_log;
+  if (!f.changed && !(end && f.said_at != 0)) return;
+  if (!end && f.said_at != 0 && now_us - f.said_at < kBossFightLineUs) return;
+  if (!end && f.said_at == 0) {
+    f.said_at = stamp(now_us);  // the fight's first count: its first line 30 s from here
+    return;
+  }
+  const std::uint32_t changes = f.turn + f.stun + f.finder + f.unready + f.other;
+  log("boss fight: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " in " + o.scene + ": owner changes " +
+      std::to_string(changes) + " (turn " + std::to_string(f.turn) + ", stun " + std::to_string(f.stun) +
+      ", finder " + std::to_string(f.finder) + ", unready " + std::to_string(f.unready) + ", other " +
+      std::to_string(f.other) + "); stuns asked " + std::to_string(f.stuns_asked) + " given " +
+      std::to_string(f.stuns_given) + ", refused: cooldown " + std::to_string(f.refused_cooldown) + ", owner hit " +
+      std::to_string(f.refused_owner_hit) + ", ask pending " + std::to_string(f.refused_pending) +
+      ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
+      (end ? " (its end)" : ""));
+  if (end) {
+    f = Object::FightLog{};
+    f.ended = true;  // no more lines in this finish
+  } else {
+    f.said_at = stamp(now_us);
+    f.changed = false;
+  }
+}
+
 bool Session::ask_handover(const ObjectId& oid, Object& o, ConnectionId to,
                            std::uint64_t now_us, std::string why) {
   auto target = connections_.find(to);
@@ -3051,6 +3114,22 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
     log("hand-over: " + (o.actor.empty() ? std::string("an object") : o.actor) +
         (o.serial != 0 ? " (group " + std::to_string(o.serial) + ")" : std::string()) + " player " +
         std::to_string(old_owner) + " -> " + to + ": " + (why.empty() ? std::string("no reason given") : why));
+  }
+  if (o.boss && !o.root && o.owner && next && *o.owner != *next) {
+    // fix-528 phase 1: the boss fight line's owner changes, by the rule that asked (ask_handover's why).
+    Object::FightLog& f = o.fight_log;
+    if (why.rfind("a turn", 0) == 0) {
+      ++f.turn;
+    } else if (why.rfind("a stun by a copy", 0) == 0) {
+      ++f.stun;
+    } else if (why.find("another player found it") != std::string::npos) {
+      ++f.finder;
+    } else if (why.find("unready") != std::string::npos) {
+      ++f.unready;
+    } else {
+      ++f.other;
+    }
+    f.changed = true;
   }
   o.previous_owner = o.owner;
   if (o.owner) o.gave_up[*o.owner] = stamp(now_us);
@@ -3239,6 +3318,14 @@ void Session::run_ownership(std::uint64_t now_us) {
     auto it = objects_.find(oid);
     if (it == objects_.end()) continue;
     Object& o = it->second;
+    if (o.boss && !o.root) {
+      // fix-528 phase 1: its fight's line every 30 s while it changes, and once at its finish.
+      const bool finishing = boss_finishing(o);
+      if (!finishing) o.fight_log.ended = false;  // (alive again: a refill for its next phase)
+      if (!o.fight_log.ended && (o.fight_log.changed || (finishing && o.fight_log.said_at != 0))) {
+        log_boss_fight(o, now_us, finishing);
+      }
+    }
     if (o.removed || !o.owner) continue;
     const ConnectionId owner = *o.owner;
     auto owner_it = connections_.find(owner);
@@ -3569,6 +3656,10 @@ void Session::unlink(const ObjectId& oid, Object& o) {
 
 void Session::forget(Objects::iterator it) {
   const ObjectId oid = it->first;
+  if (const Object::FightLog& f = it->second.fight_log;
+      it->second.boss && !it->second.root && !f.ended && (f.changed || f.said_at != 0)) {
+    log_boss_fight(it->second, 0, true);  // fix-528 phase 1: its end (now_us is not read for an end line)
+  }
   unlink(oid, it->second);
   const std::set<ObjectId> members = std::move(it->second.members);
   const std::uint64_t group_fight_until = it->second.fight_until;
