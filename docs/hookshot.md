@@ -70,7 +70,8 @@ and down on a picture narrower than 16:9 (`game/mods/widescreen/src/panes.rs`), 
 blink the minimap. Local co-op's Field of view 150% (row 325): the games the kit starts get
 `LONGSHOT_SET=system/fov:field_of_view=150` unless their profile's `settings/settings.toml` has another Field of view; a
 game already running keeps its own (v4 has no value for one run once started; its log says so). A start that begins a
-session (local co-op, Host, Join) sets `HOS_SYSTEM_MODS_OFF=skip-title`, so the title waits for co-op; with Skip title
+session (local co-op, Host, Join) adds `system/skip-title:skip_title_screen=0` to `LONGSHOT_SET` (that row only, for the
+run; Skip opening stays the player's), so the title waits for co-op; with Skip title
 screen on, the Settings page says Host and Join are in the pause menu's Multiplayer tab. v4's own Restart buttons go
 through Longshot's builder, not the kit's start file (owner OK, 2026-12-06).
 
