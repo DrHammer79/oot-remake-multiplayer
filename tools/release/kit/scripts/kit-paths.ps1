@@ -3499,8 +3499,11 @@ function Get-KitPackKeepRoot([string]$Kit) { return (Join-Path $Kit 'hookshot\pa
 
 function Get-KitPackKeepText([string]$Tool, [string]$Characters) { return "tool=$Tool`ncharacters=$Characters" }
 
-# A folder moved, or copied and then removed where a move cannot (another drive). $true when done.
+# A folder moved, or copied and then removed where a move cannot (another drive). $true when done. $false, nothing
+# touched, when $To is there already: Move-Item / Copy-Item -Recurse would put $From INSIDE it (and the copy's clean-up
+# would remove the folder that was there); every caller removes $To first and takes $false as "not moved".
 function Move-KitFolder([string]$From, [string]$To) {
+    if (Test-Path -LiteralPath $To) { return $false }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
     try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return $true } catch { }
     try {
