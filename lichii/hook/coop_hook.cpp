@@ -126,6 +126,7 @@
 #include "coop_char_colours.h"
 #include "coop_charsel_tidy.h"
 #include "coop_look_share.h"
+#include "coop/host/save_transfer.hpp"
 #include "coop_ocarina_sound.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
@@ -156,6 +157,12 @@
 #include "coop_char_ages.h"
 #include "coop_char_slots.h"
 #include "coop_puppet_config.h"
+
+#ifdef COOP_HOOKSHOT
+namespace CoopPauseTab {
+bool CustomizeScreenOpen();   // coop_pause_tab.h: Character Select's Customize screen shows (from its layout; row 519)
+}
+#endif
 
 namespace CoopHook {
 bool StartMapRefresh();  // rows 63/76: the game's HUD refresh after co-op writes a dungeon item (below)
@@ -1865,6 +1872,9 @@ public:
                              w.is_enum ? std::string("-> the step before its death") : "= " + std::to_string(w.value),
                              ok ? "(written)" : "(could not write)");
                     continue;
+                }
+                if (w.room < 32) {
+                    CoopBossBeaten::TheGivenRooms().fetch_or(1u << w.room);  // fix-527-boss phase 1: the entry line
                 }
                 LOG_INFO(Core, "coop: boss: {} was beaten by the group, not in this game: {} {} {}", set->boss, w.name,
                          w.is_enum ? std::string("-> ") + set->step_name : std::string("= ") + std::to_string(w.value),
@@ -4511,6 +4521,10 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
                    const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
     CoopCharAges::Input in;
     in.pick = pick;
+#ifdef COOP_HOOKSHOT
+    // (row 519: read before any lock of ours; his screen's own lock is taken and let go here)
+    in.screen_open = CoopPauseTab::CustomizeScreenOpen();
+#endif
     {   // Off (the default) and no save-load hold: Frame only forgets the last pick seen; no flag is read
         std::lock_guard lock(g_char_ages_mutex);
         if (!CharAges().stored().on && !g_char_held.load(std::memory_order_relaxed)) {
@@ -4540,7 +4554,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
         {
             std::lock_guard lock(g_char_hold_mutex);
             if (step.stored_changed) g_char_hold.Stop();
-            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy);
+            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy || in.screen_open);
             g_char_hold.Expire(CharNowMs());
             g_char_held.store(g_char_hold.held(), std::memory_order_relaxed);
             said = g_char_hold.TakeSummary();
@@ -4553,8 +4567,11 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
         }
     }
     if (step.stored_changed) {
-        LOG_INFO(Core, "coop: characters: by age: child {}, adult {}", stored.child.value_or(-1),
-                 stored.adult.value_or(-1));
+        LOG_INFO(Core, "coop: characters: by age: child {}, adult {}{}", stored.child.value_or(-1),
+                 stored.adult.value_or(-1),
+                 step.after_screen ? " (the pick changed just after Character Select's Customize screen was left: "
+                                     "the player's choice)"
+                                   : "");
     }
     if (step.write && coop::host::GameFlags::set_int(memory, kPickHash, *step.write)) {
         {
@@ -4625,14 +4642,27 @@ void PickGuardFrame(Core::System& system) {
     static const std::uint32_t pick_hash = coop::host::flag_hash("CharacterMenu_SelectedCharacter");
     static const bool save_fix_set = [] {
         CoopSave::SetSaveFix([](std::vector<std::uint8_t>& progress) -> std::string {
-            const auto files = CoopPuppetConfig::KnownCharacterFiles();
-            if (!files) return {};   // (NPC models there but no pack to name them: a pick is kept)
+            const auto files = CoopPuppetConfig::OwnCharacterFiles();
+            if (!files) return {};   // (Character Select's list unreadable: a pick is kept)
             const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *files);
             if (!fix.changed) return {};
             return fmt::format("Character Select pick {} has no model here (NPC characters not downloaded): stored "
                                "as Link in the save, so the world loads",
                                fix.was.value_or(0));
         });
+        // Row 519 (3.5): Character Select's saved values are each player's own in a co-op save (row 249's own values):
+        // the list the kit's merge wrote, plus a fixed floor that holds without it (no merge ran, an old kit): the pick
+        // and the mod's Customize option Ints.
+        std::vector<std::uint32_t> extras;
+        const auto text = CoopPuppetConfig::CharselValuesText();
+        const auto listed = text ? CoopCharSlots::ParseCharselValues(*text) : std::nullopt;
+        if (listed) extras = *listed;
+        extras.push_back(pick_hash);
+        for (const char* name : CoopLookShare::kCustomFlags) extras.push_back(coop::host::flag_hash(name));
+        coop::host::save::set_extra_own_values(extras);
+        LOG_INFO(Core, "coop: save: Character Select's {} saved values are each player's own (from {})",
+                 coop::host::save::extra_own_values().size(),
+                 listed ? "coop-charsel-values.txt" : "the fixed list");
         return true;
     }();
     (void)save_fix_set;
@@ -4656,19 +4686,30 @@ void PickGuardFrame(Core::System& system) {
         EmulatorMemory memory(system.ApplicationMemory(), base);
         OwnCharacterFrame(memory, coop::host::GameFlags(memory).get_int(pick_hash));
     }
-    if (tick++ % 600 == 0) {   // (the pack's or the mod's, every 10 s)
-        files = CoopPuppetConfig::KnownCharacterFiles();
+    if (tick++ % 600 == 0) {   // (Character Select's own model files, every 10 s; row 519 3.2: not the pack's map)
+        files = CoopPuppetConfig::OwnCharacterFiles();
         PublishCharFiles(files);
+        static bool said_maps = false;   // (once per run: picks use the mod's files, puppets the pack's)
+        if (files && !said_maps && CoopPuppetConfig::HasPack()) {
+            const auto pack = CoopPuppetConfig::CharacterFiles();
+            if (pack != *files) {
+                said_maps = true;
+                LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the "
+                               "mod's, puppets the pack's",
+                         files->size(), pack.size());
+            }
+        }
     }
     EmulatorMemory memory(system.ApplicationMemory(), base);
     const auto pick = coop::host::GameFlags(memory).get_int(pick_hash);
-    if (!files) {   // (NPC models but no pack to name them: a pick is kept; the age picks still run)
+    if (!files) {   // (Character Select's list unreadable: a pick is kept; the age picks still run)
         CharAgesFrame(memory, pick, files);
         return;
     }
     const auto step = own.Check(pick, *files);
     if (step.set && coop::host::GameFlags::set_int(memory, pick_hash, *step.set) && step.say) {
-        LOG_INFO(Core, "coop: characters: pick {} has no model here (NPC characters not downloaded): back to {}{}",
+        LOG_INFO(Core, "coop: characters: pick {} has no model here (not in Character Select's romfs/Model: NPC "
+                       "characters not downloaded): back to {}{}",
                  pick.value_or(0), *step.set, CoopSave::TitleUp() ? " (on the title, before a load)" : "");
         g_pick_said = true;
     }

@@ -287,3 +287,91 @@ TEST_CASE("native guard: row 509 seat Links (patch 0078): listed apart from the 
     CoopNativeGuard::ClearSeats();
     CHECK_FALSE(CoopNativeGuard::IsSeat(kSeatTable));
 }
+
+namespace {
+// Byte-addressed fake guest memory for row 521 (a missing byte = a failed read; writes counted).
+struct RoomMemory {
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    int writes = 0;
+    void Put(std::uint64_t a, const void* in, std::size_t size) {
+        const auto* p = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < size; ++i) bytes[a + i] = p[i];
+    }
+    void Word(std::uint64_t a, std::uint64_t v) { Put(a, &v, sizeof v); }
+    void Byte(std::uint64_t a, std::uint8_t v) { Put(a, &v, 1); }
+    // A Player: its table's room tracker, the tracker's actor, the actor's table, the IsSetDungeonRoomID byte.
+    void Player(std::uint64_t actor, std::uint64_t table, std::uint64_t tracker, std::uint8_t sets) {
+        Word(actor + CoopNativeGuard::kActorTable, table);
+        Word(table + CoopNativeGuard::kTableRoomTracker, tracker);
+        if (tracker != 0) {
+            Word(tracker + CoopNativeGuard::kTrackerActor, actor);
+            Byte(tracker + CoopNativeGuard::kTrackerSetsRoom, sets);
+        }
+    }
+    std::uint8_t Sets(std::uint64_t tracker) { return bytes.at(tracker + CoopNativeGuard::kTrackerSetsRoom); }
+    auto Reader() {
+        return [this](std::uint64_t a, void* out, std::size_t size) {
+            auto* p = static_cast<std::uint8_t*>(out);
+            for (std::size_t i = 0; i < size; ++i) {
+                const auto it = bytes.find(a + i);
+                if (it == bytes.end()) return false;
+                p[i] = it->second;
+            }
+            return true;
+        };
+    }
+    auto Writer() {
+        return [this](std::uint64_t a, const void* in, std::size_t size) {
+            ++writes;
+            Put(a, in, size);
+            return true;
+        };
+    }
+};
+}  // namespace
+
+TEST_CASE("native guard: row 521, only our Link sets the game's dungeon room (VolumeStatsUser IsSetDungeonRoomID)") {
+    CHECK(CoopNativeGuard::kTableRoomTracker == 0x440);  // main+0x2c1dd6c
+    CHECK(CoopNativeGuard::kTrackerActor == 0x18);       // main+0x2ec6190
+    CHECK(CoopNativeGuard::kTrackerSetsRoom == 0x22);    // main+0x2ec60d0
+    constexpr std::uint64_t kOurActor = 0x104fa12d20, kOurTable = 0x104fa13000, kOurTracker = 0x104fa14000;
+    constexpr std::uint64_t kCopyActor = 0x1056309148, kCopyTable = 0x1056309400, kCopyTracker = 0x1056310000;
+    RoomMemory m;
+    m.Player(kOurActor, kOurTable, kOurTracker, 1);
+    m.Player(kCopyActor, kCopyTable, kCopyTracker, 1);
+    const auto read = m.Reader();
+    const auto write = m.Writer();
+
+    // Another player's copy: its room write is cleared once; the next pass finds it 0 and writes nothing.
+    CHECK(CoopNativeGuard::ClearSetsRoom(read, write, kCopyTable, kOurTable));
+    CHECK(m.Sets(kCopyTracker) == 0);
+    CHECK(m.writes == 1);
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, kCopyTable, kOurTable));
+    CHECK(m.writes == 1);
+    // A re-init brings it back to 1: the next pass clears it again.
+    m.Byte(kCopyTracker + CoopNativeGuard::kTrackerSetsRoom, 1);
+    CHECK(CoopNativeGuard::ClearSetsRoom(read, write, kCopyTable, kOurTable));
+    CHECK(m.Sets(kCopyTracker) == 0);
+    m.writes = 0;
+
+    // Our Link: never touched.
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, kOurTable, kOurTable));
+    CHECK(m.Sets(kOurTracker) == 1);
+    // A table of 0: nothing.
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0, kOurTable));
+    // A tracker of 0: nothing.
+    m.Player(0x1060000000, 0x1060000400, 0, 0);
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0x1060000400, kOurTable));
+    // A tracker whose actor's table is another one (not the layout read): nothing.
+    m.Player(0x1061000000, 0x1061000400, 0x1061001000, 1);
+    m.Word(0x1061000000 + CoopNativeGuard::kActorTable, 0x1062000000);
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0x1061000400, kOurTable));
+    CHECK(m.Sets(0x1061001000) == 1);
+    // A flag byte of 7 (not a bool: not the layout read): nothing.
+    m.Player(0x1063000000, 0x1063000400, 0x1063001000, 7);
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0x1063000400, kOurTable));
+    CHECK(m.Sets(0x1063001000) == 7);
+    // A failed read (table not mapped): nothing.
+    CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0x1064000400, kOurTable));
+    CHECK(m.writes == 0);
+}

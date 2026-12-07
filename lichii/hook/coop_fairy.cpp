@@ -259,6 +259,8 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
     } else {
         rooms_.Forget(kLocalKey);
     }
+    // fix-527-boss K2: published for coop_objects (Sync::SetOurRoom); -1 when rooms are off or the scene unknown.
+    CoopObjects::TheOurRoom().store(our_room ? *our_room : -1);
     rooms_.ForgetUnless([&](std::uint32_t key) {
         if (key == kLocalKey) return true;
         return std::any_of(puppets.targets.begin(), puppets.targets.end(),

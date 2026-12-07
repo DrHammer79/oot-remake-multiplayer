@@ -5093,7 +5093,9 @@ class FullBuildTest(unittest.TestCase):
         sizes = "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"
         cache = os.path.join(self.dir, "voice-cache")
 
-        def fake_build(files, names, log=print):
+        def fake_build(files, names, log=print, resume=None):
+            # (row 526: with a cache dir every make gets the per-archive resume store, voices.build's own argument)
+            self.assertIsInstance(resume, build.voice_cache.Partial)
             self.assertIsNotNone(files.bars(f"{res}/Player_Adult.bars"))   # (read: an input of the set)
             self.assertIsNone(files.stream(f"{stream}/Not_In_The_Game.bwav"))
             return made
