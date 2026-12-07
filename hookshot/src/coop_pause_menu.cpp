@@ -876,10 +876,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
-        out.push_back({Action("Copy invite code", hosting ? CodeValue() : "Host only", !hosting || session_.code.empty()),
-                       Act::kCopyInvite,
-                       hosting ? "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."
-                               : "Only the host has the invite code: ask them for it."});
+        if (hosting) {
+            out.push_back({Action("Copy invite code", CodeValue(), session_.code.empty()), Act::kCopyInvite,
+                           "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
+        } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
+            out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
+        }
         out.push_back({Note("Friends: Multiplayer > Join a game > Paste code and join"), Act::kNone, {}});
         if (hosting && !session_.public_game) {
             out.push_back({Action("Copy network address", "Copy"), Act::kCopyLan,
@@ -1240,6 +1242,18 @@ void Menu::Open(Page page) {
     case Page::kCommands: act = Act::kOpenCommands; break;
     case Page::kCustomize: act = Act::kOpenCustomize; break;
     case Page::kFind: act = Act::kOpenFind; break;
+    case Page::kYourGame: act = Act::kOpenYourGame; break;
+    case Page::kInvite: act = Act::kOpenInvite; break;
+    // (the deeper pages open through the page above them, so B goes back the way the rows would have come)
+    case Page::kConnection: Open(Page::kYourGame); Decide(Act::kOpenConnection); return;
+    case Page::kRules: Open(InSession() ? Page::kYourGame : Page::kHost); Decide(Act::kOpenRules); return;
+    case Page::kSetYou: Open(Page::kSettings); Decide(Act::kOpenSetYou); return;
+    case Page::kSetVoice: Open(Page::kSettings); Decide(Act::kOpenSetVoice); return;
+    case Page::kSetControls: Open(Page::kSettings); Decide(Act::kOpenSetControls); return;
+    case Page::kSetMap: Open(Page::kSettings); Decide(Act::kOpenSetMap); return;
+    case Page::kSetHosting: Open(Page::kSettings); Decide(Act::kOpenSetHosting); return;
+    case Page::kSetGame: Open(Page::kSettings); Decide(Act::kOpenSetGame); return;
+    case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
     note_.clear();
@@ -3002,7 +3016,8 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                 out.push_back({NamedAction("Refuse ", who, "", "Refuse"), Act::kRefuse,
                                CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true});
                 if (session_.asking.size() > 1) {
-                    out.push_back({Note("+" + std::to_string(session_.asking.size() - 1) + " more ask"), Act::kNone, {}});
+                    const std::size_t more = session_.asking.size() - 1;   // ("+1 more asks", "+2 more ask": design-menu-ux 4.4)
+                    out.push_back({Note("+" + std::to_string(more) + (more == 1 ? " more asks" : " more ask")), Act::kNone, {}});
                 }
             }
         if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
