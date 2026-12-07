@@ -568,9 +568,9 @@ void Page::StartTyping(int which) {
     if (!shown_ && minus_tab_ < 0) return;   // (our page, or a view on the - menu's)
     typing_ = which >= 0 && which < kFields ? which : 0;
     typing_was_ = Field(typing_).text();
-    key_ = 0;
-    letter_ = 0;
     rows_ = CoopMenuNav::MakeKeyRows(Field(typing_).Letters());
+    key_ = CoopMenuNav::KeyRowsHome(rows_);   // (the q row: a name starts on letters, the number row above it)
+    letter_ = 0;
     // (a password starts in capitals: a host's join codes are capitals and digits, coop::server::nat::kLetters)
     caps_ = rows_.caps && Field(typing_).kind() == TextField::Kind::kPassword;
     typing_repeat_.Forget(pad_last_);   // (the direction held as typing starts is not a press of the keys)

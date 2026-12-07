@@ -900,8 +900,8 @@ inline bool FooterKeysClash(const float ours[12], float ours_w, float ours_h, co
 // buttons would take some 70 copies of PaCommonBtnThin_00), so while a field is typed into the list on the right, the
 // game's own Options rows (Pa_List_00..06), shows: the header (drawn at the list's foot, BottomHeading's field rule),
 // the field's name and its text (the letter at the cursor in brackets, a password as stars), then the letter rows
-// (design-menu-ux 3.2, G4; CoopMenuNav::KeyRows): "a b c [d] e f g" / h..n / o..u / v..z and signs / 0..9 / the signs
-// left over. The row picked bright with its letter in brackets, the others dimmed, as the browser's games. A types the
+// (design-menu-ux 3.2, G4; CoopMenuNav::KeyRows, QWERTY): 1..0 / "q w [e] r t y u i o p" / a..l / z..m and signs /
+// the signs left over. The row picked bright with its letter in brackets, the others dimmed, as the browser's games. A types the
 // letter, Y deletes, X capitals, + is OK, B is Cancel (no Delete / OK / Cancel rows any more). The PC keyboard types
 // into the field as before.
 // Every letter co-op's menu's own typing offers on its letter rows (its rows take only those they allow, Menu::Char).
