@@ -49,6 +49,15 @@ if (-not $lock) { Stop-Start @('Squadala is already starting in another window (
 # (this window's lines from here on into hookshot\logs\start-log.txt, the start before kept as start-log.1.txt: kit-paths.ps1
 # Start-KitStartLog; play.ps1 and update.ps1 add theirs; collect-logs.ps1 zips both)
 [void](Start-KitStartLog $kit -Fresh)
+# fix-519 3.3 item 2 (design-longshot4-p4 2.9 P-B): the kit's folder in each v4 module home (<version>\squadala\coop-kit.txt),
+# where the game's own start merge looks for the kit first; at every start, so a moved kit is found. Never stops the start.
+$v4Home = Join-Path $PSScriptRoot 'kit-v4-home.ps1'
+if (Test-Path -LiteralPath $v4Home) {
+    try {
+        . $v4Home
+        foreach ($f in @(Write-KitCoopKitFile $kit (Get-KitV4SquadalaHomes))) { Write-Host "The game's start merge finds this kit: $f" }
+    } catch { }
+}
 # Players on this PC (local co-op, local-coop.ps1): said now, so a digit 2 to 4 pressed while the start goes on makes play.ps1
 # ask the question before the game starts (C2-2: only its answer starts more games). Every key read of the start keeps
 # such a digit (kit-paths.ps1 Save-KitLocalDigit, row 302); a quick start keeps the hint up 3 s (local-coop.ps1).

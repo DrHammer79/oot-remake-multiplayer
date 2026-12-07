@@ -270,3 +270,34 @@ kit_game_running() {
     done
     return 1
 }
+
+# fix-519 3.3 item 2 (design-longshot4-p4 2.9 P-B "Kit writer"), the twin of the Windows kit's scripts/kit-v4-home.ps1:
+# on Longshot v4 the module's one home is <version>/squadala/ and the game's own start merge looks there FIRST for
+# coop-kit.txt (one line: the kit's folder, the one with tools/puppet_pack/merge_tables.py, here data/). Written at
+# every start, only when it says another folder, so a moved kit is found at the next start. Never fails the start.
+# TEMPORARY PATH HELPER: kit_v4_squadala_homes is the one place this kit joins a v4 path until design-longshot4-install
+# I3's layout function (lib.sh, its "module home") lands and replaces it.
+kit_v4_squadala_homes() {   # every <Squadala home>/longshot-*/squadala/ that exists; $1: the home (default ~/.local/share/squadala)
+    local home=${1:-$HOME/.local/share/squadala} d
+    [[ -d $home ]] || return 0
+    for d in "$home"/longshot-*/squadala; do
+        [[ -d $d ]] && printf '%s\n' "$d"
+    done
+    return 0
+}
+kit_write_coop_kit_file() {   # $1: the kit folder; the homes on stdin (one a line). Prints each file written.
+    local kit h f line
+    kit=$(cd "$1" 2>/dev/null && pwd) || return 0
+    line=$kit
+    while IFS= read -r h; do
+        [[ -n $h ]] || continue
+        f=$h/coop-kit.txt
+        [[ -f $f && $(cat "$f" 2>/dev/null) == "$line" ]] && continue
+        if printf '%s\n' "$line" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f" 2>/dev/null; then
+            printf '%s\n' "$f"
+        else
+            rm -f "$f.tmp" 2>/dev/null
+        fi
+    done
+    return 0
+}

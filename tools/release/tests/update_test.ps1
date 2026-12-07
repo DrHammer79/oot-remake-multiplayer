@@ -1008,5 +1008,14 @@ Check ($fn.Length -gt 100 -and $upText.Contains($fn)) 'QuickEdit: update.ps1 has
 $qe = & $ps -NoProfile -ExecutionPolicy Bypass -Command ". '$(Join-Path $release 'kit\scripts\console-mode.ps1')'; Disable-KitQuickEdit; Disable-KitQuickEdit" 2>&1
 Check ($LASTEXITCODE -eq 0 -and ($qe -join ',') -in 'False,False', 'True,True') "QuickEdit: no throw, twice in one session [$($qe -join ',')]"
 
+# Row 505 case 3: a Steam folder on a drive that is gone now (update.ps1 runs alone, without kit-paths.ps1's Join-Path).
+$free505 = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+if ($free505) {
+    $env:OOT_COOP_STEAM_DIR = "$($free505):\Steam"
+    $r = $null; $threw = ''
+    try { $r = @(Get-KitSteamLists) } catch { $threw = "$_" } finally { Remove-Item env:OOT_COOP_STEAM_DIR -ErrorAction SilentlyContinue }
+    Check (-not $threw -and $r.Count -eq 0) "row 505: Steam on a gone drive -> no Steam lists, no throw [$threw]"
+}
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'

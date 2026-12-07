@@ -2799,6 +2799,30 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     CHECK(m.view().help == plain);
 }
 
+// design-longshot4-ui 0028: with Longshot's Skip title screen on, the title (its Host and Join) is passed by: the
+// Settings page's first lines say where Host and Join are; the cursor stays on its row; each line fits a title button.
+TEST_CASE("pause tab: Settings: Skip title screen on, two lines say Host and Join are in the pause menu") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kSettings);
+    const auto plain = Names(m);
+    SelectRow(m, "Players when you host");
+    m.SetSkipTitle(true);
+    CHECK(Selected(m) == "Players when you host");   // the cursor stays
+    auto names = Names(m);
+    REQUIRE(names.size() == plain.size() + 2);
+    CHECK(names[0] == CoopPauseMenu::kSkipTitleNotes[0]);
+    CHECK(names[1] == CoopPauseMenu::kSkipTitleNotes[1]);
+    CHECK(m.view().rows[0].kind == CoopPauseMenu::RowKind::kNote);
+    for (const char* line : CoopPauseMenu::kSkipTitleNotes) CHECK(std::string(line).size() <= CoopPauseMenu::kTitleRowBytes);
+    m.SetSkipTitle(false);
+    CHECK(Names(m) == plain);
+    CHECK(Selected(m) == "Players when you host");
+    m.SetSkipTitle(true);
+    m.Open(Page::kMain);
+    for (const auto& n : Names(m)) CHECK(n != CoopPauseMenu::kSkipTitleNotes[0]);   // (the Settings page only)
+}
+
 // defaults-0130: coop-options.ini reconnect (on unless off; Write never adds a line) and upnp = no in the in-game Host.
 TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's router forward follows upnp") {
     using CoopTitleMenu::Options;
