@@ -5311,7 +5311,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     in &= ~(kPadA | kPadB | kPadPlus);
                 }
                 if (!g_menu_typed_last && menu_typing) {
-                    g_menu_key = 0, g_menu_letter = 0, g_menu_caps = false, g_menu_keys_repeat.Forget(in);
+                    g_menu_key = CoopMenuNav::KeyRowsHome(CoopMenuNav::MakeKeyRows(kMenuLetters));   // (the q row)
+                    g_menu_letter = 0, g_menu_caps = false, g_menu_keys_repeat.Forget(in);
                 }
                 g_menu_typed_last = menu_typing;
                 const std::uint64_t mdown = in & ~g_menu_pad_last;
