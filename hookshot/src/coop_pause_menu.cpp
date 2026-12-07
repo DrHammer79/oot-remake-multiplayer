@@ -1033,7 +1033,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
                               "presses Continue. About 10 GB of RAM a game.")});
     }
     // (design-menu-ux 3.1 / appendix G3c: the Start row first, so the page opens with the cursor on it, A starts;
-    // the count is one Down away. While starting, the fixed Starting... row is skipped and the cursor is on the count.)
+    // the count is one Down away. While starting, the Start row is fixed (dim, "Starting...", A asks nothing).)
     out.push_back({Choice("Games on this PC", std::to_string(local_count_)), Act::kLocalGames,
                    "How many games run on this PC, this one included: a player and a controller each (2 to " +
                        std::to_string(kLocalMost) + "). This game is player 1 with controller 1 and the keyboard."});
@@ -2287,6 +2287,11 @@ void Menu::Change(Act act, int step) {
         const int span = kLocalMost - kLocalFewest + 1;
         const int at = std::clamp(local_count_, kLocalFewest, kLocalMost) - kLocalFewest;
         local_count_ = kLocalFewest + (at + (step < 0 ? span - 1 : 1)) % span;
+        // (a count above the running games brings the Start row back ABOVE this row (G3c order): the cursor stays
+        // on the count, as SetLocal keeps its row, instead of landing on the new row at the same place)
+        const auto lines = Lines();
+        const auto same = std::find_if(lines.begin(), lines.end(), [](const Line& l) { return l.act == Act::kLocalGames; });
+        if (same != lines.end()) selected_ = static_cast<std::size_t>(same - lines.begin());
         break;
     }
     case Act::kVoice:

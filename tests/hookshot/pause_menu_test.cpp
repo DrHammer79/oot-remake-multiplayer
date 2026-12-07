@@ -678,8 +678,13 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     CHECK(Names(m) == std::vector<std::string>{"Games on this PC", "Players in: 3 of 3", "Closing this game ends the session."});
     SelectRow(m, "Games on this PC");
     m.Press(Input::kRight);
+    CHECK(Selected(m) == "Games on this PC");   // (the Start row came back above it: the cursor stays on the count)
     CHECK(SelectedValue(m) == "4");
     CHECK(Names(m)[0] == "Start missing games");
+    m.Press(Input::kLeft);   // (and back: the Start row goes, the cursor still on the count)
+    CHECK(Selected(m) == "Games on this PC");
+    CHECK(SelectedValue(m) == "3");
+    m.Press(Input::kRight);
     // every row of the page fits a native list line
     for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
 }
