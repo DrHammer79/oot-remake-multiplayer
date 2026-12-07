@@ -352,21 +352,6 @@ const char* PageWord(Page page) {
     case Page::kCommands: return "commands";
     case Page::kCustomize: return "customize";
     case Page::kFind: return "find";
-    case Page::kYourGame: return "your-game";
-    case Page::kInvite: return "invite";
-    case Page::kConnection: return "connection";
-    case Page::kRules: return "rules";
-    case Page::kQuestion: return "question";
-    case Page::kSetYou: return "set-you";
-    case Page::kSetVoice: return "set-voice";
-    case Page::kSetControls: return "set-controls";
-    case Page::kSetMap: return "set-map";
-    case Page::kSetHosting: return "set-hosting";
-    case Page::kSetGame: return "set-game";
-    case Page::kWhoCanJoin: return "who-can-join";
-    case Page::kDownButNotOut: return "down-but-not-out";
-    case Page::kSharedItems: return "shared-items";
-    case Page::kDifficulty: return "difficulty";
     }
     return "unknown";
 }
@@ -552,31 +537,33 @@ std::vector<Menu::Line> Menu::Lines() const {
         // do nothing; the owner, 2026-11-19).
         // (every row says where it stands in its value cell, and the arrow after it says it opens a page: the cell is
         // never left empty, owner photo 2026-11-19)
-        // (design-menu-ux 3.1: five rows that keep their place; only rows 1 and 2 change with a game)
-        if (InSession()) {
-            out.push_back({PageRow("Your game", session_.hosting ? (session_.state == State::kHosting ? "Hosting" : "Starting...")
-                                                : session_.state == State::kJoined ? "Joined" : "Joining..."),
-                           Act::kOpenYourGame,
-                           session_.hosting ? "The invite code, who is in, the join password, the rules, and Stop hosting."
-                                            : "Your friend's game: resync, Auto-rejoin, and Leave the game."});
-            out.push_back({PageRow("Invite a friend", "Code"), Act::kOpenInvite,
-                           "Copies the invite code your friends paste in Join a game."});
-        } else {
-            out.push_back({PageRow("Host a game", "Off"), Act::kOpenHost,
-                           "Starts a game on this PC and makes a code. Send the code to your friends; they choose Join a "
-                           "game and paste it. They play on your save."});
-            out.push_back({PageRow("Join a game", "Off"), Act::kOpenJoin,
-                           "Joins a friend's game with the code they sent you. You play on their save; your own saves "
-                           "are not touched."});
-        }
+        out.push_back({PageRow("Host a game", session_.by_launcher ? "Co-op is on"
+                                              : host ? (session_.state == State::kHosting ? "Hosting" : "Starting...") : "Off",
+                               guest),
+                       Act::kOpenHost,
+                       session_.by_launcher ? kByLauncher
+                       : guest ? "You are in a friend's game. To host your own, leave it first: Join a game, then Leave the game."
+                       : host ? "Your game: the code for your friends, who joined, and Stop hosting."
+                              : "Starts a game on this PC and makes a code. Send the code to your friends; they choose Join a "
+                                "game and paste it. They play on your save."});
+        out.push_back({PageRow("Join a game", session_.by_launcher ? "Co-op is on"
+                                              : guest ? (session_.state == State::kJoined ? "Joined" : "Joining...") : "Off",
+                               host),
+                       Act::kOpenJoin,
+                       session_.by_launcher ? kByLauncher
+                       : host ? "You are hosting. To join a friend's game, stop yours first: Host a game, then Stop hosting."
+                       : guest ? "The game you joined, and Leave the game."
+                               : "Joins a friend's game with the code they sent you. You play on their save; your own saves "
+                                 "are not touched."});
         out.push_back({PageRow("Local co-op", "2 players"), Act::kOpenLocal, kLocalHelp});
+        out.push_back({PageRow("Settings", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name), Act::kOpenSettings,
+                       kSettingsHelp});
         if (snail_home_) {   // (one home: Character Select's Customize screen; the page keeps Your name)
             out.push_back({PageRow("Customize Link", "Characters tab"), Act::kOpenCustomize, kSnailHomeNote});
         } else {
             out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
         }
-        out.push_back({PageRow("Settings", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name), Act::kOpenSettings,
-                       kSettingsHelp});
+        out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
         break;
     case Page::kHost: {
         const bool typing_port = typing_ && typing_act_ == Act::kHostPort;
@@ -588,13 +575,65 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (session_.by_launcher) {
             LauncherLines(out);
         } else if (host) {
-            YourGameLines(out, true);
+            // (who asks to join, the oldest first: let in or turned away here as with /allow and /deny in the chat)
+            if (session_.state == State::kHosting && !session_.asking.empty()) {
+                const std::string& who = session_.asking.front();
+                out.push_back({NamedAction("Let in ", who, "", "Allow"), Act::kLetIn,
+                               CoopI18n::TrAround("", who, " asks to join your game. Lets them in, as /allow in the chat does."), true});
+                out.push_back({NamedAction("Refuse ", who, "", "Refuse"), Act::kRefuse,
+                               CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true});
+                if (session_.asking.size() > 1) {
+                    out.push_back({Note("+" + std::to_string(session_.asking.size() - 1) + " more ask"), Act::kNone, {}});
+                }
+            }
+            // (a public game: relay only, so no row that holds an address or a password: no code, answer,
+            // same-network, VPN or password line)
+            // (the code and the room as rows, as on the title's Host page: they were only in the page's status lines,
+            // which both pages then showed again under their rows: "Code: Starting..." and "Starting...", the audit's
+            // item 16)
+            if (session_.public_game) out.push_back({NamedNote("Room  ", options_.relay_room, ""), Act::kNone, {}});
+            if (!session_.public_game) {
+            out.push_back({Action("Code", CodeValue(), session_.code.empty()), Act::kCopyInvite,
+                           "Puts the invite code on the clipboard. Share it in DMs only (it contains your internet address); your friend pastes it in Join a game."});
+            out.push_back({Action("Paste answer code (or Ctrl+V)", "Paste"), Act::kPasteAnswer,
+                           "Only when a friend's game shows an answer code (their way in was blocked): copy the code they "
+                           "send you, then press this."});
+            out.push_back({Action("Same network", "Copy address"), Act::kCopyLan,
+                           "For friends in the same house, on your home network: copies one line with this PC's address. "
+                           "They paste it in Join a game instead of the code."});
+            out.push_back({Action("VPN", "Copy address"), Act::kCopyVpn,
+                           "For friends on a VPN with you (Radmin VPN, Hamachi, ZeroTier, Tailscale, WireGuard): copies one "
+                           "line with this PC's VPN address. They paste it in Join a game instead of the code."});
+            if (session_.state == State::kHosting && !session_.password.empty()) {
+                if (!show_password_) {
+                    out.push_back({Action("Join password", Ph("Hidden")), Act::kShowPassword, kJoinPasswordHelp});
+                } else {
+                    const std::vector<std::string> shown = PasswordLines(session_.password);
+                    for (std::size_t i = 0; i < shown.size(); ++i) {
+                        out.push_back({Action(i == 0 ? "Join password" : "", shown[i]), Act::kShowPassword, kJoinPasswordHelp});
+                    }
+                }
+                const bool typing_password = typing_ && typing_act_ == Act::kNewPassword;
+                out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
+                               Act::kNewPassword,
+                               "A new join password, typed on the keyboard; Enter gives it to your game. Players who "
+                               "join from now on need it; players already in stay. No spaces, at most 128 characters."});
+            }
+            }   // (not a public game)
+            out.push_back({Action("Port", port_value), Act::kHostPort, kHostPortHelp});
+            // (the game's kind as it was hosted; a change applies at the next Host, and the row says so)
+            out.push_back({Choice("Game", options_.public_game ? "Public game" : "Private game"), Act::kGameKind,
+                           options_.public_game == session_.public_game
+                               ? std::string(session_.public_game ? kPublicHelp : kPrivateHelp)
+                               : std::string("Applies at your next Host: stop hosting, then start again.")});
+            out.push_back({Action("Stop hosting", confirm_leave_ ? "Press again to confirm" : "Stop"), Act::kLeave,
+                           "Ends your game for everyone in it."});
         } else {
             out.push_back({Action("Start hosting", "Start", session_.by_launcher || guest), Act::kStartHost,
                            options_.public_game ? "Starts a public game on this PC: it shows in Public games, and anyone can join without a password."
                                                 : "Starts a game on this PC and makes a code for your friends."});
-            out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
-                           Act::kGameKind, options_.public_game ? kPublicHelp : kPrivateHelp});
+            out.push_back({Choice("Game", options_.public_game ? "Public game" : "Private game"), Act::kGameKind,
+                           options_.public_game ? kPublicHelp : kPrivateHelp});
             if (options_.public_game) {
                 out.push_back({Action("Room name", typing_ && typing_act_ == Act::kRoom ? options_.relay_room + "_"
                                                    : options_.relay_room.empty()        ? Ph("None")
@@ -604,11 +643,8 @@ std::vector<Menu::Line> Menu::Lines() const {
             }
             out.push_back({Choice("Players", std::to_string(options_.max_players)), Act::kPlayers,
                            "The most players in your game, you included."});
-            out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
-                           "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
-            out.push_back({PageRow("Game rules", ""), Act::kOpenRules,
-                           "PvP, Down but not out, Wait for the party, Race mode, Gold Skulltulas, floor switches, the "
-                           "world in menus and Difficulty."});
+            DifficultyLines(out);   // (the lobby's, as the title's Host page: in force from the start)
+            out.push_back({Action("Port", port_value), Act::kHostPort, kHostPortHelp});
         }
         break;
     }
@@ -624,7 +660,18 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (session_.by_launcher) {
             LauncherLines(out);
         } else if (guest) {
-            YourGameLines(out, false);
+            if (session_.state == State::kWaitHost) {
+                out.push_back({Action("Copy your answer code", "Copy", session_.code.empty()), Act::kCopyAnswer,
+                               "Your friend's router blocks the way in: send them this answer code (it is copied "
+                               "already); they paste it on their Host page."});
+            }
+            // (a note first: the title shows a page of one row with Back far below it)
+            if (session_.state != State::kWaitHost) {
+                out.push_back({Note(session_.state == State::kJoined ? "In your friend's game" : "Joining your friend's game"),
+                               Act::kNone, {}});
+            }
+            out.push_back({Action("Leave the game", confirm_leave_ ? "Press again to confirm" : "Leave"), Act::kLeave,
+                           "Leaves your friend's game. Their game goes on without you."});
         } else {
             const bool off = session_.by_launcher || host;
             // (the last join's answer, a refusal, as a line of the page: the title's pages have no help text; gone with
@@ -635,8 +682,11 @@ std::vector<Menu::Line> Menu::Lines() const {
                                "Joins the last game you were in, with the same code. It works while your friend is still "
                                "hosting that game."});
             }
-            out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
-                           "Pastes the invite code or address your friend sent you and joins their game."});
+            // (the games on this network and the relay's public rooms: one picked fills the rows below. After the
+            // last game again, which stays the first row: one press)
+            out.push_back({PageRow("Browse games", find_online_ ? "Public games" : "This network", off), Act::kOpenFind,
+                           "Lists the games on this network and the public rooms on your relay, with a search. Pick "
+                           "one and its room or address is filled in below."});
             const bool typing_ip = typing_ && typing_act_ == Act::kJoinIp;
             const bool typing_port = typing_ && typing_act_ == Act::kJoinPort;
             const bool typing_password = typing_ && typing_act_ == Act::kJoinPassword;
@@ -644,7 +694,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             // gone, a tester asked; a code pasted with Ctrl+V still fills the address and password)
             // (an invite code pasted on the page: shown here, as the code's row did)
             const bool code_in = join_ip_.empty() && !Trim(join_).empty();
-            out.push_back({Action("Type a room or address",
+            out.push_back({Action("Room or address",
                                   typing_ip   ? join_ip_ + "_"
                                   : code_in   ? ShownCode(std::string(Trim(join_)))
                                   : join_ip_.empty() ? Ph("Type")
@@ -654,7 +704,6 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "The host's room name (found through your relay, Settings > Relay) or their IP address or "
                            "PC name. A name without a dot is tried as a PC on your network first, then as a room. "
                            "Copied an invite code or address? Press this: it is pasted."});
-            if (!Trim(join_).empty() || typing_port || typing_password) {
             out.push_back({Action("Port",
                                   typing_port ? port_text_ + "_"
                                               : join_port_.empty() ? std::to_string(CoopTitleMenu::kDefaultPort)
@@ -671,10 +720,6 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "password)."});
             out.push_back({Action("Join", "Join", off || Trim(join_).empty()), Act::kJoinNow,
                            Trim(join_).empty() ? "Type the room name or address first." : "Joins your friend's game."});
-            }   // (Port, Password and Join: once a room or address is in)
-            if (!off) FoundLines(out);   // (the games found; A on one fills it in, as Browse games did)
-            out.push_back({PageRow("List options", find_online_ ? "Public games" : "This network", off), Act::kOpenFind,
-                           "Which list (this network or public games), a search, what to show and the order, and Refresh."});
         }
         break;
     case Page::kFind: {
@@ -698,6 +743,28 @@ std::vector<Menu::Line> Menu::Lines() const {
                        find_online_ ? "Asks the relay for its public rooms again."
                                     : "Forgets the games heard and listens again: the ones still hosting come back "
                                       "within 2 seconds."});
+        const std::vector<Found> games = FoundShown();
+        const int pages = CoopListPages::Pages(static_cast<int>(games.size()), kFindPerPage);
+        const int page = FindPage(games.size());
+        if (pages > 1) {   // (row 264: the page, with its own row to turn it)
+            out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(pages)), Act::kFindPage,
+                           "Left and Right (or A) turn the page of games."});
+        }
+        const std::size_t first = static_cast<std::size_t>(page) * kFindPerPage;
+        for (std::size_t i = first; i < games.size() && i < first + kFindPerPage; ++i) {
+            const Found& g = games[i];
+            out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
+                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
+                                        "it asks one)."
+                                      : "This game is full, or runs another version of co-op."});
+        }
+        if (games.empty()) {
+            const std::string none = !found_.empty() ? std::string("None match the search or Show")
+                                     : !found_state_.empty()                   ? found_state_
+                                     : find_online_                            ? std::string("Asking the relay...")
+                                                                               : std::string("Looking for games...");
+            out.push_back({Note(none), Act::kNone, {}});
+        }
         break;
     }
     case Page::kLocal:
@@ -725,8 +792,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         break;
     }
-    case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
-    case Page::kSetGame:   // (the old Settings list, one group of it: SettingsGroup)
+    case Page::kSettings:
+        if (skip_title_) {   // (0028: the title is passed by, so its Host and Join are not seen: say where they are)
+            for (const char* line : kSkipTitleNotes) out.push_back({Note(line), Act::kNone, {}});
+        }
         out.push_back({Action("Your name", typing_ && typing_act_ == Act::kName ? options_.name + "_" : options_.name),
                        Act::kName,
                        "The name the other players see: 1 to 16 characters, typed with the keyboard."});
@@ -768,6 +837,8 @@ std::vector<Menu::Line> Menu::Lines() const {
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
                        "Only on a network you trust: a tunnel, a VPN or a port forward can bring others in that way."});
+        HostRuleLines(out, guest);
+        DifficultyLines(out);   // (the host's rows: the host changes them, everyone else sees them)
         {
             const char* voice_help = "Talk with players near your Link through your microphone; they sound quieter the "
                                      "farther away they are. Off: you neither send nor hear voices.";
@@ -858,114 +929,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "From the next start, the game as it came: co-op, the pause menu's extra pages and buttons, "
                        "Link's look, the co-op pack and code mods (Save Profiles) all off. Your saves are not touched. "
                        "This switch stays in the F1 menu to turn it back."});
-        std::erase_if(out, [this](const Line& l) { return SettingsGroup(l.act) != page_; });
-        if (page_ == Page::kSetControls) {
-            out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
-        }
         break;
-    case Page::kSettings:   // (6 groups, each a page: design-menu-ux 3.1)
-        if (skip_title_) {   // (0028: the title is passed by, so its Host and Join are not seen: say where they are)
-            for (const char* line : kSkipTitleNotes) out.push_back({Note(line), Act::kNone, {}});
-        }
-        out.push_back({PageRow("You", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name),
-                       Act::kOpenSetYou, "Your name, Link's look, a character by age and the chat key."});
-        out.push_back({PageRow("Voice", options_.voice ? "On" : "Off"), Act::kOpenSetVoice,
-                       "Proximity voice chat, the microphone and the voice mode."});
-        out.push_back({PageRow("Controls", ""), Act::kOpenSetControls,
-                       "Which controller this game reads, the keyboard and mouse, and the chat's commands."});
-        out.push_back({PageRow("Map", options_.map_players ? "On" : "Off"), Act::kOpenSetMap, "Players and their names on the map."});
-        out.push_back({PageRow("Hosting", std::to_string(options_.max_players) + " players"), Act::kOpenSetHosting,
-                       "What your next game uses when you host: players, room name, port, relay, the network password."});
-        out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game and Auto-rejoin."});
-        break;
-    case Page::kYourGame:
-        YourGameLines(out, host || (session_.by_launcher && session_.hosting));
-        break;
-    case Page::kWhoCanJoin:
-        WhoCanJoinLines(out);
-        break;
-    case Page::kInvite: {
-        const bool hosting = session_.hosting && session_.state == State::kHosting;
-        if (hosting) {
-            out.push_back({Action("Copy invite code", CodeValue(), session_.code.empty()), Act::kCopyInvite,
-                           "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
-        } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
-            out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
-        }
-        out.push_back({Note("Friends: Multiplayer > Join a game > Paste code and join"), Act::kNone, {}});
-        if (hosting && !session_.public_game) {
-            out.push_back({Action("Copy network address", "Copy"), Act::kCopyLan,
-                           "For friends on your home network: copies one line with this PC's address."});
-        }
-        break;
-    }
-    case Page::kConnection:
-        if (!session_.lines.empty()) out.push_back({Note(session_.lines.front()), Act::kNone, {}});
-        out.push_back({Action("Port", typing_ && typing_act_ == Act::kHostPort ? port_text_ + "_" : std::to_string(options_.host_port)),
-                       Act::kHostPort, kHostPortHelp});
-        if (!session_.public_game) {
-            out.push_back({Action("Copy address: network", "Copy"), Act::kCopyLan,
-                           "For friends in the same house: copies one line with this PC's address. They paste it in Join a game."});
-            out.push_back({Action("Copy address: VPN", "Copy"), Act::kCopyVpn,
-                           "For friends on a VPN with you (Radmin VPN, Hamachi, ZeroTier, Tailscale, WireGuard): copies one "
-                           "line with this PC's VPN address."});
-            out.push_back({Action("Paste answer code", "Paste"), Act::kPasteAnswer,
-                           "Only when a friend's game shows an answer code (their way in was blocked): copy the code they "
-                           "send you, then press this."});
-        }
-        out.push_back({Action("Relay", options_.relay.empty() ? Ph("None") : options_.relay, true), Act::kRelay,
-                       "The relay your next game uses: Settings > Hosting changes it."});
-        break;
-    case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: {
-        // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
-        // the design's order; Down but not out, Shared items and Difficulty are its child pages
-        std::vector<Line> all;
-        HostRuleLines(all, guest);
-        const auto take = [&](std::initializer_list<Act> acts) {   // (in the order given)
-            for (const Act act : acts) {
-                for (const Line& l : all) {
-                    if (l.act == act) out.push_back(l);
-                }
-            }
-        };
-        if (page_ == Page::kDownButNotOut) {
-            take({Act::kDbno, Act::kDbnoTime, Act::kDbnoHold, Act::kDbnoHearts});
-            break;
-        }
-        if (page_ == Page::kSharedItems) {
-            take({Act::kGoldSkulltulas, Act::kFloorSwitches});
-            break;
-        }
-        std::vector<Line> difficulty;
-        DifficultyLines(difficulty);
-        if (page_ == Page::kDifficulty) {
-            out = std::move(difficulty);
-            break;
-        }
-        take({Act::kPvp});
-        const auto dbno = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kDbno; });
-        out.push_back({PageRow("Down but not out", dbno != all.end() && dbno->row.on ? "On" : "Off"),
-                       Act::kOpenDownButNotOut,
-                       "A downed player waits for a revive instead of falling: on or off, the bleed-out time, the "
-                       "revive hold and the hearts a revive gives."});
-        out.push_back({PageRow("Difficulty", difficulty.empty() ? std::string() : difficulty.front().row.value),
-                       Act::kOpenDifficulty, "How tough the enemies are: Automatic, Easy, Normal, Hard or Custom."});
-        take({Act::kRace, Act::kPartyWait, Act::kPauseWorld});
-        out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
-                       "What the players share: Gold Skulltulas and floor switches."});
-        break;
-    }
-    case Page::kQuestion: {
-        Row title = Note(QuestionTitle());
-        title.kind = RowKind::kHeading;
-        out.push_back({title, Act::kNone, {}});
-        out.push_back({Note(session_.hosting ? "Everyone in your game is sent back to their own game."
-                                             : "Your friend's game goes on without you."),
-                       Act::kNone, {}});
-        out.push_back({Action("No, stay"), Act::kNo, "Keeps the game going."});
-        out.push_back({Action("Yes"), Act::kYes, session_.hosting ? "Ends your game for everyone in it." : "Leaves your friend's game."});
-        break;
-    }
     case Page::kCustomize:   // (its own rows: coop_look_menu.h)
         break;
     }
@@ -1022,7 +986,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         const bool restart = !local && local_.restart;
         out.push_back({Action(local ? "Start missing games" : "Start the games",
                               local ? std::to_string(running) + " of " + std::to_string(local_count_)
-                                    : restart && confirm_restart_ ? std::string("Press again") : std::string()),
+                                    : restart && confirm_leave_ ? std::string("Press again") : std::string()),
                        Act::kLocalStart,
                        (local_.problem.empty() ? std::string() : local_.problem + " ") +
                        (local ? "Starts the games of this PC that are not running (one closed, or did not start), "
@@ -1150,7 +1114,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({Action("Paste answer code", ""), Act::kPasteAnswer,
                        "Only when your friend's game shows an answer code: copy it, then press A here."});
     }
-    out.push_back({Action("Stop hosting", ""), Act::kLeave,
+    out.push_back({Action("Stop hosting", confirm_leave_ ? "Press again" : ""), Act::kLeave,
                    "Ends your game for everyone in it. Back keeps it going."});
 }
 
@@ -1176,11 +1140,7 @@ bool Menu::BackLeaves() const {
     case Page::kHost:
     case Page::kLocal:
     case Page::kSettings:
-    case Page::kCommands:
-    case Page::kYourGame: case Page::kInvite: case Page::kConnection: case Page::kRules: case Page::kQuestion:
-    case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
-    case Page::kSetGame:
-    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: return true;
+    case Page::kCommands: return true;
     }
     return true;
 }
@@ -1193,8 +1153,12 @@ void Menu::RefreshFound() {
 }
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
-    // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's (the help: kByLauncher)
-    out.push_back({Note("This game was started in co-op. Restart the game to change it."), Act::kNone, {}});
+    out.push_back({Note(session_.players > 1 ? "Co-op is on: " + std::to_string(session_.players) + " players"
+                                             : std::string("Co-op is on")),
+                   Act::kNone, {}});
+    out.push_back({Note("Co-op started with the game: Host.bat, Join.bat or coop.ini."), Act::kNone, {}});
+    out.push_back({Note("Who is in the game: the Lobby tab."), Act::kNone, {}});
+    out.push_back({Note("To host or join another game, start the game again."), Act::kNone, {}});
 }
 
 bool Menu::Selectable(const Line& line) const {
@@ -1209,7 +1173,7 @@ void Menu::Go(Page page, Act select) {
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
-    confirm_restart_ = false;
+    confirm_leave_ = false;
     selected_ = 0;
     const auto lines = Lines();
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -1259,14 +1223,14 @@ void Menu::Show(const CoopTitleMenu::Options& options) {
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
     port_text_.clear();
-    confirm_restart_ = false;
+    confirm_leave_ = false;
     note_.clear();
     Clamp();
 }
 
 void Menu::Hide() {
     EndTyping(false);
-    confirm_restart_ = false;
+    confirm_leave_ = false;
     show_password_ = false;
     note_.clear();
 }
@@ -1282,22 +1246,6 @@ void Menu::Open(Page page) {
     case Page::kCommands: act = Act::kOpenCommands; break;
     case Page::kCustomize: act = Act::kOpenCustomize; break;
     case Page::kFind: act = Act::kOpenFind; break;
-    case Page::kYourGame: act = Act::kOpenYourGame; break;
-    case Page::kInvite: act = Act::kOpenInvite; break;
-    // (the deeper pages open through the page above them, so B goes back the way the rows would have come)
-    case Page::kConnection: Open(Page::kYourGame); Decide(Act::kOpenConnection); return;
-    case Page::kRules: Open(InSession() ? Page::kYourGame : Page::kHost); Decide(Act::kOpenRules); return;
-    case Page::kSetYou: Open(Page::kSettings); Decide(Act::kOpenSetYou); return;
-    case Page::kSetVoice: Open(Page::kSettings); Decide(Act::kOpenSetVoice); return;
-    case Page::kSetControls: Open(Page::kSettings); Decide(Act::kOpenSetControls); return;
-    case Page::kSetMap: Open(Page::kSettings); Decide(Act::kOpenSetMap); return;
-    case Page::kSetHosting: Open(Page::kSettings); Decide(Act::kOpenSetHosting); return;
-    case Page::kSetGame: Open(Page::kSettings); Decide(Act::kOpenSetGame); return;
-    case Page::kWhoCanJoin: Open(Page::kYourGame); Decide(Act::kOpenWhoCanJoin); return;
-    case Page::kDownButNotOut: Open(Page::kRules); Decide(Act::kOpenDownButNotOut); return;
-    case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
-    case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
-    case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
     note_.clear();
@@ -1331,15 +1279,9 @@ void Menu::SetSession(Session session) {
         selected_ = static_cast<std::size_t>(same - after.begin());
     } else {
         selected_ = 0;
-        confirm_restart_ = false;
+        confirm_leave_ = false;
     }
     Clamp();
-    const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
-                              page_ == Page::kQuestion || (page_ == Page::kWhoCanJoin && !session_.hosting);
-    if (in_game_page && !InSession()) {   // (the game ended under it: back to the top page, button 1; design 4.4)
-        question_act_ = Act::kNone;
-        Go(Page::kMain);
-    }
 }
 
 void Menu::PrefillJoin(const std::string& room) {
@@ -1356,21 +1298,7 @@ void Menu::PrefillJoin(const std::string& room) {
 }
 
 void Menu::SetNote(std::vector<std::string> lines) {
-    // (a note can add or drop a row on the page, the Join page's "Turned away" one: the same row stays selected, and
-    // never a note)
-    const auto before = Lines();
-    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     note_ = std::move(lines);
-    if (act != Act::kNone) {
-        const auto after = Lines();
-        for (std::size_t i = 0; i < after.size(); ++i) {
-            if (after[i].act == act && Selectable(after[i])) {
-                selected_ = i;
-                break;
-            }
-        }
-    }
-    Clamp();
 }
 
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
@@ -1694,9 +1622,7 @@ void Menu::EndTyping(bool keep) {
             return;
         }
         if (options_.host_port != before) {
-            // (the port's rows while hosting: Connection, as the Host page had it)
-            const bool hosting = (page_ == Page::kHost || page_ == Page::kConnection) && InSession() &&
-                                 !session_.by_launcher && session_.hosting;
+            const bool hosting = page_ == Page::kHost && InSession() && !session_.by_launcher && session_.hosting;
             request_ = Request{hosting ? Request::Kind::kHost : Request::Kind::kSave, {}};
         }
     }
@@ -1782,7 +1708,7 @@ bool Menu::Press(Input input) {
     const auto lines = Lines();
     const Line* line = selected_ < lines.size() && Selectable(lines[selected_]) ? &lines[selected_] : nullptr;
     if (!(input == Input::kDecide && line != nullptr && (line->act == Act::kLeave || line->act == Act::kLocalStart))) {
-        confirm_restart_ = false;
+        confirm_leave_ = false;
     }
     if (typing_) {
         const Act act = typing_act_;
@@ -1875,23 +1801,12 @@ bool Menu::Press(Input input) {
         case Page::kLocal:
             Go(Page::kMain, Act::kOpenLocal);
             break;
-        case Page::kSettings: Go(Page::kMain, Act::kOpenSettings); break;
-        case Page::kCommands: Go(Page::kSetControls, Act::kOpenCommands); break;
-        case Page::kYourGame: Go(Page::kMain, Act::kOpenYourGame); break;
-        case Page::kInvite: Go(Page::kMain, Act::kOpenInvite); break;
-        case Page::kConnection: Go(Page::kYourGame, Act::kOpenConnection); break;
-        case Page::kRules: Go(rules_from_, Act::kOpenRules); break;
-        case Page::kQuestion: Decide(Act::kNo); break;   // (B = No, stay)
-        case Page::kSetYou: Go(Page::kSettings, Act::kOpenSetYou); break;
-        case Page::kSetVoice: Go(Page::kSettings, Act::kOpenSetVoice); break;
-        case Page::kSetControls: Go(Page::kSettings, Act::kOpenSetControls); break;
-        case Page::kSetMap: Go(Page::kSettings, Act::kOpenSetMap); break;
-        case Page::kSetHosting: Go(Page::kSettings, Act::kOpenSetHosting); break;
-        case Page::kSetGame: Go(Page::kSettings, Act::kOpenSetGame); break;
-        case Page::kWhoCanJoin: Go(Page::kYourGame, Act::kOpenWhoCanJoin); break;
-        case Page::kDownButNotOut: Go(Page::kRules, Act::kOpenDownButNotOut); break;
-        case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
-        case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
+        case Page::kSettings:
+            Go(Page::kMain, Act::kOpenSettings);
+            break;
+        case Page::kCommands:
+            Go(Page::kMain, Act::kOpenCommands);
+            break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
@@ -1911,9 +1826,9 @@ bool Menu::Press(Input input) {
             request_ = Request{Request::Kind::kPaste, {}};
             return true;
         }
-        if ((page_ == Page::kHost || page_ == Page::kYourGame || page_ == Page::kConnection) && session_.hosting &&
-            session_.state == State::kHosting && !session_.by_launcher) {
-            // Ctrl+V on Your game / Connection while hosting: the same as Connection's Paste answer code
+        if (page_ == Page::kHost && std::any_of(lines.begin(), lines.end(), [](const Line& l) {
+                return l.act == Act::kPasteAnswer;
+            })) {   // Ctrl+V on the Host page: the same as Paste answer code
             request_ = Request{Request::Kind::kPasteAnswer, {}};
             return true;
         }
@@ -1947,9 +1862,10 @@ void Menu::Decide(Act act) {
         // (the title's Host page opens on Start hosting: one A hosts with the choices as they are (Private, the
         // players from Co-op Settings), the most a host needs; the choices are one Up away. It opened on Who can join,
         // two Downs from hosting: the audit's item 16, as few steps as possible)
-        // design-menu-ux 3.1: Host a game opens its page with Start hosting under the cursor; nothing starts until it
-        // is pressed (pause menu and title alike)
-        Go(Page::kHost, !InSession() && !session_.by_launcher ? Act::kStartHost : Act::kNone);
+        Go(Page::kHost, title_ && !InSession() && !session_.by_launcher ? Act::kStartHost : Act::kNone);
+        if (!InSession() && !title_) {   // (the title: its choices first, Start hosting hosts)   // one press hosts; the page then shows the code
+            request_ = Request{Request::Kind::kHost, {}};
+        }
         break;
     case Act::kStartHost:
         if (options_.public_game && options_.relay_room.empty()) {   // (as kGameKind: a ready name)
@@ -1977,11 +1893,11 @@ void Menu::Decide(Act act) {
         break;
     case Act::kLocalStart:
         if (local_.starting) break;
-        if (local_.restart && local_.asked == 0 && !confirm_restart_) {   // (row 446: this game restarts: a second press)
-            confirm_restart_ = true;
+        if (local_.restart && local_.asked == 0 && !confirm_leave_) {   // (row 446: this game restarts: a second press)
+            confirm_leave_ = true;
             break;
         }
-        confirm_restart_ = false;
+        confirm_leave_ = false;
         request_ = Request{Request::Kind::kLocalStart, std::to_string(local_count_)};
         break;
     case Act::kOpenSettings:
@@ -2013,42 +1929,12 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kCopyVpn, {}};
         break;
     case Act::kLeave:
-        Ask(Act::kLeave);   // (a question page, No first: design-menu-ux 3.1; no "press again" timer)
-        break;
-    case Act::kYes: {
-        const Act asked = std::exchange(question_act_, Act::kNone);
-        Go(Page::kMain);
-        if (asked == Act::kLeave) request_ = Request{Request::Kind::kLeave, {}};
-        break;
-    }
-    case Act::kNo: {
-        const Act asked = std::exchange(question_act_, Act::kNone);
-        Go(question_from_, asked);
-        break;
-    }
-    case Act::kOpenYourGame: Go(Page::kYourGame); break;
-    case Act::kOpenInvite: Go(Page::kInvite); break;
-    case Act::kOpenConnection: Go(Page::kConnection); break;
-    case Act::kOpenRules:
-        rules_from_ = page_;
-        Go(Page::kRules);
-        break;
-    case Act::kOpenSetYou: Go(Page::kSetYou); break;
-    case Act::kOpenSetVoice: Go(Page::kSetVoice); break;
-    case Act::kOpenSetControls: Go(Page::kSetControls); break;
-    case Act::kOpenSetMap: Go(Page::kSetMap); break;
-    case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
-    case Act::kOpenSetGame: Go(Page::kSetGame); break;
-    case Act::kOpenLobby: request_ = Request{Request::Kind::kOpenLobby, {}}; break;
-    case Act::kOpenLetIn: request_ = Request{Request::Kind::kOpenLobby, "let-in"}; break;   // (the Lobby's Let in page)
-    case Act::kOpenWhoCanJoin: Go(Page::kWhoCanJoin); break;
-    case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
-    case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
-    case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
-    case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
-    case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
-        paste_join_ = true;
-        request_ = Request{Request::Kind::kPaste, {}};
+        if (!confirm_leave_) {
+            confirm_leave_ = true;
+            break;
+        }
+        confirm_leave_ = false;
+        request_ = Request{Request::Kind::kLeave, {}};
         break;
     case Act::kRejoin:
         request_ = Request{Request::Kind::kJoin, rejoin_code_};
@@ -2517,7 +2403,7 @@ void Menu::Select(std::size_t row) {
         return;
     }
     selected_ = row;
-    confirm_restart_ = false;
+    confirm_leave_ = false;
 }
 
 void Menu::Click(std::size_t row, int side) {
@@ -2556,7 +2442,7 @@ void Menu::Click(std::size_t row, int side) {
         Press(Input::kDecide);   // (a dim row: Press says why)
     } else if (side != 0) {
         note_.clear();
-        confirm_restart_ = false;
+        confirm_leave_ = false;
         Change(line.act, side);
     }
 }
@@ -2633,7 +2519,7 @@ bool Menu::Char(std::uint32_t cp) {
     return true;
 }
 
-bool Menu::PasteText(std::string_view text) {
+bool Menu::Paste(std::string_view text) {
     const std::string line = std::string(Trim(CoopTitleMenu::OneLine(text)));
     if (std::exchange(drop_open_paste_, false)) {
         return true;
@@ -2808,9 +2694,7 @@ View Menu::view() const {
     v.typing = typing_;
     const bool mine = InSession() && !session_.by_launcher;
     // What Host or Join is doing, or why it failed, on its own page: there the row's help gives way to it.
-    const bool your_game = page_ == Page::kYourGame;
-    const bool host_page = (page_ == Page::kHost || your_game) && session_.hosting,
-               join_page = (page_ == Page::kJoin || your_game) && !session_.hosting;
+    const bool host_page = page_ == Page::kHost && session_.hosting, join_page = page_ == Page::kJoin && !session_.hosting;
     const bool said = !session_.by_launcher && (host_page || join_page) && !session_.lines.empty() &&
                       (mine || session_.state == State::kFailed);
     switch (page_) {
@@ -2843,23 +2727,12 @@ View Menu::view() const {
                  "Join a game in the other with the Same network line. The steps are in PLAY-LAN.md. Native split "
                  "screen, one game for both, comes in a later release.");
         break;
-    case Page::kSettings: v.help_title = CoopI18n::Tr("Settings"); break;
-    case Page::kCommands: v.help_title = CoopI18n::Tr("Commands"); break;
-    case Page::kYourGame: v.help_title = CoopI18n::Tr("Your game"); break;
-    case Page::kInvite: v.help_title = CoopI18n::Tr("Invite a friend"); break;
-    case Page::kConnection: v.help_title = CoopI18n::Tr("Connection"); break;
-    case Page::kRules: v.help_title = CoopI18n::Tr("Game rules"); break;
-    case Page::kQuestion: v.help_title = CoopI18n::Tr(QuestionTitle()); break;
-    case Page::kSetYou: v.help_title = CoopI18n::Tr("You"); break;
-    case Page::kSetVoice: v.help_title = CoopI18n::Tr("Voice"); break;
-    case Page::kSetControls: v.help_title = CoopI18n::Tr("Controls"); break;
-    case Page::kSetMap: v.help_title = CoopI18n::Tr("Map"); break;
-    case Page::kSetHosting: v.help_title = CoopI18n::Tr("Hosting"); break;
-    case Page::kSetGame: v.help_title = CoopI18n::Tr("Game"); break;
-    case Page::kWhoCanJoin: v.help_title = CoopI18n::Tr("Who can join"); break;
-    case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
-    case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
-    case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
+    case Page::kSettings:
+        v.help_title = CoopI18n::Tr("Settings");
+        break;
+    case Page::kCommands:
+        v.help_title = CoopI18n::Tr("Commands");
+        break;
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:
@@ -2871,7 +2744,7 @@ View Menu::view() const {
                                                              : seed_offer_->help;   // (the title stays the Join page's)
     } else if (!note_.empty()) {
         v.help = JoinedTr(note_);
-    } else if (said && !(line != nullptr && confirm_restart_)) {
+    } else if (said && !(line != nullptr && confirm_leave_)) {
         v.help = JoinedTr(session_.lines);
     } else if (line != nullptr) {
         v.help = line->help_done ? line->help : CoopI18n::Tr(line->help);
@@ -3059,191 +2932,6 @@ void Menu::TakeCustomize() {
         options_.colour = CoopLook::ColourText(look_[CoopLook::Part::tunic]);   // the Settings page's row agrees
         request_ = Request{Request::Kind::kLookParts, {}};
     }
-}
-
-// ---------------------------------------------------------------------------
-// design-menu-ux 3.1: the pages of the tree.
-
-void Menu::FoundLines(std::vector<Line>& out) const {
-        const std::vector<Found> games = FoundShown();
-        const int pages = CoopListPages::Pages(static_cast<int>(games.size()), kFindPerPage);
-        const int page = FindPage(games.size());
-        if (pages > 1) {   // (row 264: the page, with its own row to turn it)
-            out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(pages)), Act::kFindPage,
-                           "Left and Right (or A) turn the page of games."});
-        }
-        const std::size_t first = static_cast<std::size_t>(page) * kFindPerPage;
-        for (std::size_t i = first; i < games.size() && i < first + kFindPerPage; ++i) {
-            const Found& g = games[i];
-            out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
-                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
-                                        "it asks one)."
-                                      : "This game is full, or runs another version of co-op."});
-        }
-        if (games.empty()) {
-            const std::string none = !found_.empty() ? std::string("None match the search or Show")
-                                     : !found_state_.empty()                   ? found_state_
-                                     : find_online_                            ? std::string("Asking the relay...")
-                                                                               : std::string("Looking for games...");
-            out.push_back({Note(none), Act::kNone, {}});
-        }
-}
-
-// design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join (hosting): Who can join, Approve joins, the
-// join password (A shows or hides it) and Change join password.
-void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
-        out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
-                       Act::kGameKind,
-                       options_.public_game == session_.public_game
-                           ? std::string(session_.public_game ? kPublicHelp : kPrivateHelp)
-                           : std::string("Applies at your next Host: stop hosting, then start again.")});
-    std::vector<Line> rules;
-    HostRuleLines(rules, false);
-    for (const Line& l : rules) {
-        if (l.act == Act::kApproveJoins) out.push_back(l);
-    }
-        if (!session_.public_game && session_.state == State::kHosting && !session_.password.empty()) {
-            const bool typing_password = typing_ && typing_act_ == Act::kNewPassword;
-            if (!show_password_ && !typing_password) {
-                out.push_back({Action("Join password", Ph("Hidden")), Act::kShowPassword, kJoinPasswordHelp});
-            } else {
-                const std::vector<std::string> shown = PasswordLines(session_.password);
-                out.push_back({Action("Join password", shown.front()), Act::kShowPassword, kJoinPasswordHelp});
-                for (std::size_t i = 1; i < shown.size(); ++i) {   // (the rest of it, a row each: all of it readable)
-                    out.push_back({Action("", shown[i]), Act::kShowPassword, kJoinPasswordHelp});
-                }
-                out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
-                               Act::kNewPassword,
-                               "A new join password, typed on the keyboard; Enter gives it to your game. Players who "
-                               "join from now on need it; players already in stay. No spaces, at most 128 characters."});
-            }
-        }
-}
-
-void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
-    if (host) {
-            if (session_.state == State::kHosting && !session_.asking.empty()) {
-                // design-menu-ux 3.1 (DESIGN QUESTION 12-07): one row, first, to the Lobby's Let in page
-                const std::size_t n = session_.asking.size();
-                out.push_back({n == 1 ? NamedAction("", session_.asking.front(), " asks to join", "Let in")
-                                      : Action(std::to_string(n) + " ask to join", "Let in"),
-                               Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
-            }
-        if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
-        out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
-                              !session_.public_game && session_.code.empty()),
-                       Act::kCopyInvite,
-                       session_.public_game ? "Your public game's room name: friends find it in Join a game."
-                                            : "Puts the invite code on the clipboard. Share it in DMs only (it contains your "
-                                              "internet address); your friend pastes it in Join a game."});
-        out.push_back({PageRow("Players", std::to_string(session_.players > 0 ? session_.players : 1) + " of " +
-                                              std::to_string(options_.max_players)),
-                       Act::kOpenLobby, "Who is in your game: the Lobby tab."});
-        out.push_back({PageRow("Who can join", options_.public_game ? "Anyone" : "Friends"), Act::kOpenWhoCanJoin,
-                       "Who can join, approving joins, and the join password."});
-        out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The rules of this game, yours to change."});
-        out.push_back({PageRow("Connection", ""), Act::kOpenConnection,
-                       "Port, addresses for your network or a VPN, an answer code, the relay."});
-        out.push_back({PageRow("Stop hosting", ""), Act::kLeave, "Ends your game for everyone in it (asks first)."});
-        return;
-    }
-    if (session_.state == State::kWaitHost) {
-        out.push_back({Note("Waiting for the host to let you in"), Act::kNone, {}});
-        out.push_back({Action("Copy your answer code", "Copy", session_.code.empty()), Act::kCopyAnswer,
-                       "Your friend's router blocks the way in: send them this answer code (it is copied "
-                       "already); they paste it on their Your game page (Connection)."});
-    } else if (session_.state != State::kJoined) {
-        out.push_back({Note("Connecting..."), Act::kNone, {}});
-    } else {
-        if (rejoin_host_.empty()) {
-            out.push_back({Note("In your friend's game"), Act::kNone, {}});
-        } else {
-            out.push_back({NamedNote("Host  ", rejoin_host_, ""), Act::kNone, {}});
-        }
-        out.push_back({Action("Resync from host", "Resync"), Act::kResync,
-                       "Asks the host's game for its state again, when yours looks out of step."});
-        out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
-                       "On: when the connection drops, this game joins the same game again by itself."});
-    }
-    out.push_back({PageRow("Leave the game", ""), Act::kLeave, "Leaves your friend's game (asks first)."});
-}
-
-const char* Menu::QuestionTitle() const {
-    return session_.hosting ? "Stop hosting?" : "Leave the game?";
-}
-
-void Menu::Ask(Act act) {
-    question_act_ = act;
-    question_from_ = page_;
-    Go(Page::kQuestion, Act::kNo);   // (No, stay under the cursor)
-}
-
-Page Menu::SettingsGroup(Act act) {
-    switch (act) {
-    case Act::kName: case Act::kLook: case Act::kCharAges: case Act::kCharChild: case Act::kCharAdult: case Act::kChatKey:
-        return Page::kSetYou;
-    case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
-        return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames:
-        return Page::kSetMap;
-    case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
-        return Page::kSetHosting;
-    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin:
-        return Page::kSetGame;
-    default:   // (Proximity voice chat, Microphone, Voice mode and the voice note)
-        return Page::kSetVoice;
-    }
-}
-
-std::optional<Page> Menu::Opens(Act act) {
-    switch (act) {
-    case Act::kOpenHost: return Page::kHost;
-    case Act::kOpenJoin: return Page::kJoin;
-    case Act::kOpenLocal: return Page::kLocal;
-    case Act::kOpenSettings: return Page::kSettings;
-    case Act::kOpenCommands: return Page::kCommands;
-    case Act::kOpenCustomize: return Page::kCustomize;
-    case Act::kOpenFind: return Page::kFind;
-    case Act::kOpenYourGame: return Page::kYourGame;
-    case Act::kOpenInvite: return Page::kInvite;
-    case Act::kOpenConnection: return Page::kConnection;
-    case Act::kOpenRules: return Page::kRules;
-    case Act::kOpenSetYou: return Page::kSetYou;
-    case Act::kOpenSetVoice: return Page::kSetVoice;
-    case Act::kOpenSetControls: return Page::kSetControls;
-    case Act::kOpenSetMap: return Page::kSetMap;
-    case Act::kOpenSetHosting: return Page::kSetHosting;
-    case Act::kOpenSetGame: return Page::kSetGame;
-    case Act::kOpenWhoCanJoin: return Page::kWhoCanJoin;
-    case Act::kOpenDownButNotOut: return Page::kDownButNotOut;
-    case Act::kOpenSharedItems: return Page::kSharedItems;
-    case Act::kOpenDifficulty: return Page::kDifficulty;
-    default: return std::nullopt;
-    }
-}
-
-View Menu::Child(std::size_t row) const {
-    const auto lines = Lines();
-    if (row >= lines.size()) return {};
-    const std::optional<Page> page = Opens(lines[row].act);
-    if (!page) return {};
-    Menu child = *this;   // (read only: a copy goes there; nothing is asked of the module)
-    if (*page == Page::kRules) child.rules_from_ = page_;
-    child.Go(*page);
-    child.request_.reset();
-    return child.view();
-}
-
-bool Menu::Paste(std::string_view text) {
-    const bool join_after = std::exchange(paste_join_, false);
-    const bool used = PasteText(text);
-    if (join_after && page_ == Page::kJoin && !typing_ && note_.empty()) {   // (Paste code and join: one press)
-        const auto lines = Lines();
-        if (selected_ < lines.size() && lines[selected_].act == Act::kJoinNow && !lines[selected_].row.fixed) {
-            Decide(Act::kJoinNow);
-        }
-    }
-    return used;
 }
 
 }  // namespace CoopPauseMenu
