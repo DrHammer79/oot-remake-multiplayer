@@ -793,6 +793,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     }
     case Page::kSettings:
+        if (skip_title_) {   // (0028: the title is passed by, so its Host and Join are not seen: say where they are)
+            for (const char* line : kSkipTitleNotes) out.push_back({Note(line), Act::kNone, {}});
+        }
         out.push_back({Action("Your name", typing_ && typing_act_ == Act::kName ? options_.name + "_" : options_.name),
                        Act::kName,
                        "The name the other players see: 1 to 16 characters, typed with the keyboard."});
@@ -1343,6 +1346,16 @@ void Menu::SetRejoin(std::string host, std::string code) {
 
 void Menu::SetVoiceStatus(std::string words, std::string note) {
     voice_words_ = std::move(words), voice_note_ = std::move(note);   // (the same rows: the cursor stays)
+}
+
+void Menu::SetSkipTitle(bool on) {
+    if (on == skip_title_) return;
+    const auto before = Lines();
+    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    skip_title_ = on;
+    const auto after = Lines();   // (the same row stays selected: the notes are above it)
+    const auto same = std::find_if(after.begin(), after.end(), [act](const Line& l) { return l.act == act; });
+    if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
 }
 
 void Menu::SetMicrophones(std::optional<std::vector<std::string>> listed) {

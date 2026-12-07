@@ -31,6 +31,8 @@ SOURCES = ("voices.py", "voice_map.py", "bwav.py", "zs.py", "sarc.py")
 KEEP = 2                 # entries kept (as the kit's pack-variants)
 TMP = ".tmp-"
 TMP_MAX_AGE_S = 3600     # a .tmp- folder of a process still running is left alone unless older than this
+PARTIAL = ".partial-"    # row 526: the archives of a make that was stopped (Partial), one folder per key
+PARTIAL_MAX_AGE_S = 7 * 24 * 3600   # another key's partial folder older than this is removed at lookup
 ENTRY = "entry.json"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -157,7 +159,7 @@ def prune(cache, keep_key=None):
     entries = []
     for n in os.listdir(_p(cache)):
         path = os.path.join(cache, n)
-        if n.startswith(TMP) or not os.path.isdir(_p(path)):
+        if n.startswith((TMP, PARTIAL)) or not os.path.isdir(_p(path)):
             continue
         t = _entry_time(path)
         if t is None:
@@ -175,6 +177,107 @@ def wanted(names, sources, dict_sha, compress):
             "dict": dict_sha, "compress": compress}
 
 
+def partial_key(names, sources, dict_sha, compress):
+    """The partial folder's name: PARTIAL + the first 20 hex of sha256 of every key part (wanted())."""
+    return PARTIAL + _sha(json.dumps(wanted(names, sources, dict_sha, compress), sort_keys=True).encode("utf-8"))[:20]
+
+
+def _clean_partials(cache, keep):
+    """Removes another key's partial folder older than PARTIAL_MAX_AGE_S (a stopped make of a set no longer made)."""
+    for n in os.listdir(_p(cache)):
+        if not n.startswith(PARTIAL) or n == keep:
+            continue
+        path = os.path.join(cache, n)
+        try:
+            if time.time() - os.stat(_p(path)).st_mtime > PARTIAL_MAX_AGE_S:
+                _rmtree(path)
+        except OSError:
+            pass
+
+
+class Partial:
+    """Row 526: the voice archives of a make in progress, each kept the moment it is made, so a make stopped half way
+    (the window closed after ~10 of ~20 minutes) carries on from there at the next start instead of starting again.
+
+    `<cache>/<partial_key>/<age>-<index>/` holds `files/<rel>` (the archive's files, the bytes voices.build made) and
+    `archive.json` (its name, files, clips, and the game inputs read so far); each is written into a .tmp- folder and
+    renamed into place, so an archive is there whole or not at all. An archive whose recorded game inputs differ from
+    this run's reads (the game's files changed) throws the whole partial away. Removed once the finished set is stored
+    (discard()). Never raises: a failure only means that archive is made (again)."""
+
+    def __init__(self, cache, names, sources, dict_sha, compress, inputs=None, log=print):
+        self.dir = os.path.join(cache, partial_key(names, sources, dict_sha, compress))
+        self.inputs, self.log, self.dead = inputs, log, False
+        try:
+            for n in os.listdir(_p(self.dir)) if os.path.isdir(_p(self.dir)) else ():
+                if n.startswith(TMP):   # (a save cut off by the stop)
+                    _rmtree(os.path.join(self.dir, n))
+        except OSError:
+            pass
+
+    def _where(self, age, index):
+        return os.path.join(self.dir, f"{age}-{index}")
+
+    def count(self):
+        """How many archives are kept."""
+        try:
+            return sum(1 for n in os.listdir(_p(self.dir))
+                       if not n.startswith(".") and os.path.isfile(_p(os.path.join(self.dir, n, "archive.json"))))
+        except OSError:
+            return 0
+
+    def load(self, age, index, archive):
+        """-> {"files": {rel: bytes}, "clips": [dict]} for a kept archive, else None."""
+        if self.dead:
+            return None
+        where = self._where(age, index)
+        try:
+            if not os.path.isfile(_p(os.path.join(where, "archive.json"))):
+                return None
+            doc = json.loads(_read(os.path.join(where, "archive.json")).decode("utf-8"))
+            if doc.get("archive") != archive:
+                return None
+            now = self.inputs() if self.inputs else {}
+            for rel, sha in (doc.get("inputs") or {}).items():
+                if rel not in now or now[rel] != sha:
+                    self.log(f"voices: the game's sound files changed since the start that was stopped ({rel}): "
+                             f"making them all again")
+                    self.discard()
+                    return None
+            files = {rel: _read(os.path.join(where, "files", *rel.split("/"))) for rel in doc["files"]}
+            return {"files": files, "clips": list(doc.get("clips") or ())}
+        except Exception:
+            return None
+
+    def save(self, age, index, archive, files, clips):
+        if self.dead:
+            return
+        tmp = os.path.join(self.dir, f"{TMP}{age}-{index}-{os.getpid()}")
+        try:
+            _rmtree(tmp)
+            os.makedirs(_p(tmp), exist_ok=True)
+            for rel, data in files.items():
+                path = os.path.join(tmp, "files", *rel.split("/"))
+                os.makedirs(_p(os.path.dirname(path)), exist_ok=True)
+                with open(_p(path), "wb") as f:
+                    f.write(data)
+            import dataclasses
+            doc = {"archive": archive, "files": sorted(files),
+                   "clips": [dataclasses.asdict(c) if dataclasses.is_dataclass(c) else dict(c) for c in clips],
+                   "inputs": dict(sorted((self.inputs() if self.inputs else {}).items()))}
+            with open(_p(os.path.join(tmp, "archive.json")), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+            where = self._where(age, index)
+            _rmtree(where)
+            os.replace(_p(tmp), _p(where))
+        except Exception:
+            _rmtree(tmp)
+
+    def discard(self):
+        self.dead = True
+        _rmtree(self.dir)
+
+
 def lookup(cache, names, sources, dict_sha, compress, files, log=print):
     """-> (entry, None) on a hit (entry = the entry.json doc with "dir"), else (None, reason for the `voices: made
     now` line). `files`: a voices.RomfsFiles over the player's game (its _raw re-reads each recorded input). A bad
@@ -186,6 +289,7 @@ def lookup(cache, names, sources, dict_sha, compress, files, log=print):
         if not os.path.isdir(_p(cache)):
             return None, "none kept yet"
         _clean_tmp(cache)
+        _clean_partials(cache, partial_key(names, sources, dict_sha, compress))
         prune(cache, key)
         if not os.path.isfile(_p(os.path.join(path, ENTRY))):
             _rmtree(path)
