@@ -451,6 +451,77 @@ try {
     $three = Get-KitLocalRects @(0, 0, 1920, 1040) 3
     Check ($three.Count -eq 3 -and $three[2][0] -eq 0 -and $three[2][1] -eq 520) '3 games: quarters, the 4th empty'
     foreach ($r in @($two + $four + $three)) { if ($r[2] -le 0 -or $r[3] -le 0) { Check $false "a window with no size: $($r -join ',')" } }
+    # --- Layouts (design-local-coop-layouts phase 1): Get-KitLocalPlan over made-up monitor lists ---
+    function New-FakeMonitor([int]$I, [int]$X, [int]$Y, [int]$W, [int]$H, [int]$Dpi = 96, [bool]$Primary = $false, [int]$Bar = 0) {
+        @{ Index = $I; Name = "\\.\DISPLAY$I"; Rect = @($X, $Y, ($X + $W), ($Y + $H)); Work = @($X, $Y, ($X + $W), ($Y + $H - $Bar)); Dpi = $Dpi; Primary = $Primary }
+    }
+    $m1080 = @(New-FakeMonitor 1 0 0 1920 1080 96 $true 40)
+    $pl = Get-KitLocalPlan $m1080 2 @{}
+    $old2 = Get-KitLocalRects @(0, 0, 1920, 1040) 2
+    Check ($pl.Layout -eq 'tile' -and -not $pl.Problems -and -not $pl.Notes -and ($pl.Slots[0].Rect -join ',') -eq ($old2[0] -join ',') -and ($pl.Slots[1].Rect -join ',') -eq ($old2[1] -join ',') -and -not $pl.Slots[0].Full) "layouts: no key = as before (2 halves of the primary's work area) ($(($pl.Slots | ForEach-Object { $_.Rect -join ',' }) -join ' / '))"
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'monitors' }
+    Check ($pl.Problems.Count -eq 1 -and $pl.Problems[0] -match '1 monitor for 2 players: players 1 and 2 share monitor 1' -and -not $pl.Slots[0].Full -and $pl.Slots[1].Rect[0] -eq 960) "layouts: own monitor each on 1 monitor: shared side by side, said as a Problem ($($pl.Problems -join ' | '))"
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'auto' }
+    Check (-not $pl.Problems -and ($pl.Notes -join ' ') -match 'share monitor 1') 'layouts: auto on 1 monitor shares it, a Note (not a Problem)'
+    $mixed = @((New-FakeMonitor 1 0 0 1920 1080 96 $true 40), (New-FakeMonitor 2 1920 0 3840 2160 144))
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors' }
+    Check (-not $pl.Problems -and $pl.Slots[0].Full -and $pl.Slots[1].Full -and $pl.Slots[0].Monitor -eq 1 -and $pl.Slots[1].Monitor -eq 2 -and $pl.Slots[1].Dpi -eq 144 -and ($pl.Slots[1].Rect -join ',') -eq '1920,0,3840,2160' -and ($pl.Slots[0].Rect -join ',') -eq '0,0,1920,1040') "layouts: 2 monitors (100 % + 150 %): a game full screen on each, placed on its work area first ($(($pl.Slots | ForEach-Object { $_.Rect -join ',' }) -join ' / '))"
+    $lay = Get-KitLocalLayout 2 -Monitors $mixed
+    Check ($lay.Rects.Count -eq 2) 'layouts: no kit: as before'
+    $choiceKit = Join-Path $root 'layout-kit'; New-Item -ItemType Directory -Force -Path $choiceKit | Out-Null
+    Write-File (Join-Path $choiceKit 'coop-options.ini') "# local_layout = side`r`nlocal_layout = Monitors`r`nlocal_monitors = \\.\DISPLAY2, 1  # mine`r`nlocal_fit = 16:9`r`n"
+    $ch = Get-KitLocalChoice $choiceKit
+    Check ($ch.Layout -eq 'monitors' -and $ch.Fit -eq '16:9' -and $ch.Monitors.Count -eq 2 -and $ch.Monitors[0] -eq '\\.\DISPLAY2' -and $ch.Monitors[1] -eq '1' -and $ch.Share -eq '') "layouts: coop-options.ini keys read (lower case, a list, comments off) ($($ch.Layout); $($ch.Monitors -join '|'))"
+    $pl = Get-KitLocalPlan $mixed 2 $ch
+    Check ($pl.Slots[0].Monitor -eq 2 -and $pl.Slots[1].Monitor -eq 1 -and $pl.Fit -eq '16:9') 'layouts: local_monitors by device name, then by number'
+    $lay = Get-KitLocalLayout 2 -Kit $choiceKit -Monitors $mixed
+    Check ($lay.Full[0] -and $lay.Full[1] -and $lay.Dpis[0] -eq 144 -and $lay.Clients[0][0] -eq 0 -and (Get-KitLocalPlayerShape $lay 1 $root).Count -eq 0) 'layouts: picture 16:9: no shape switches'
+    Check ((Read-File (Join-Path $choiceKit 'logs\local-coop.log')) -match 'Local co-op layout: monitors, picture 16:9, 2 monitor' -and (Read-File (Join-Path $choiceKit 'logs\local-coop.log')) -match 'player 1: monitor 2 \(3840x2160, Windows: 2\), full screen') 'layouts: the plan is logged in logs\local-coop.log'
+    Write-File (Join-Path $choiceKit 'coop-options.ini') "local_layout = monitors`r`n"
+    $lay = Get-KitLocalLayout 2 -Kit $choiceKit -Monitors $mixed
+    $sh2 = Get-KitLocalPlayerShape $lay 2 $root
+    Check ($sh2.HOS_ASPECT -eq '3840:2160' -and $sh2.HOS_WINDOW_SIZE -eq "$([int][math]::Round((3840 - ($lay.Frames[1][2] - $lay.Frames[1][0])) * 96 / 144))x$([int][math]::Round((2160 - ($lay.Frames[1][3] - $lay.Frames[1][1])) * 96 / 144))") "layouts: a full-screen slot's picture is its monitor's shape, its window its work area at that monitor's DPI ($($sh2.HOS_ASPECT), $($sh2.HOS_WINDOW_SIZE))"
+    $sh1 = Get-KitLocalPlayerShape $lay 1 $root
+    Check ($sh1.HOS_ASPECT -eq '1920:1080') "layouts: player 1 fills the 1080p monitor ($($sh1.HOS_ASPECT))"
+    $three = @((New-FakeMonitor 1 0 0 1920 1080 96 $true), (New-FakeMonitor 2 1920 0 1920 1080), (New-FakeMonitor 3 3840 0 2560 1440 120))
+    $pl = Get-KitLocalPlan $three 4 @{ Layout = 'monitors' }
+    Check ($pl.Slots[0].Monitor -eq 1 -and $pl.Slots[3].Monitor -eq 1 -and -not $pl.Slots[0].Full -and $pl.Slots[1].Full -and $pl.Slots[2].Full -and $pl.Slots[3].Rect[0] -eq 960 -and ($pl.Problems -join ' ') -match '3 monitors for 4 players: players 1 and 4 share monitor 1 \(1920x1080, Windows: 1\) side by side') "layouts: 3 monitors, 4 players: players 1 and 4 share monitor 1, said before ($($pl.Problems -join ' | '))"
+    $pl = Get-KitLocalPlan $three 4 @{ Layout = 'monitors'; Share = 'stacked' }
+    Check ($pl.Slots[3].Rect[1] -eq 540 -and $pl.Slots[3].Rect[0] -eq 0) 'layouts: local_share = stacked: the shared monitor top and bottom'
+    $portrait = @((New-FakeMonitor 1 0 0 1920 1080 96 $true), (New-FakeMonitor 2 1920 -420 1080 1920))
+    $pl = Get-KitLocalPlan $portrait 2 @{ Layout = 'stacked'; Monitors = @('2') }
+    Check (-not $pl.Notes -and $pl.Slots[0].Rect[1] -eq -420 -and $pl.Slots[1].Rect[1] -eq 540 -and $pl.Slots[0].Rect[2] -eq 1080 -and $pl.Slots[1].Monitor -eq 2) "layouts: a portrait monitor (player 1's), top and bottom ($(($pl.Slots | ForEach-Object { $_.Rect -join ',' }) -join ' / '))"
+    $pl = Get-KitLocalPlan $portrait 2 @{ Layout = 'monitors' }
+    Check ($pl.Slots[1].Full -and $pl.Slots[1].Screen[2] -eq 1080 -and $pl.Slots[1].Screen[3] -eq 1920) 'layouts: full screen on a portrait monitor keeps its shape'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors'; Monitors = @('\\.\DISPLAY9', '2') }
+    Check ($pl.Problems.Count -eq 1 -and $pl.Problems[0] -match 'DISPLAY9' -and $pl.Problems[0] -match 'not connected' -and $pl.Slots[1].Monitor -eq 2) "layouts: a monitor that is gone is a Problem; the player gets another ($($pl.Problems -join ' | '))"
+    $pl = Get-KitLocalPlan $m1080 3 @{ Layout = 'stacked' }
+    Check ($pl.Slots[2].Rect[1] -eq 520 -and $pl.Slots[1].Rect[0] -eq 960 -and ($pl.Notes -join ' ') -match 'too thin or too wide; they go in quarters') "layouts: 3 stacked on 1040 px would be 346 px each: quarters, said ($($pl.Notes -join ' | '))"
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'stacked' }
+    Check ($pl.Slots[1].Rect[1] -eq 520 -and $pl.Slots[1].Rect[2] -eq 1920 -and -not $pl.Notes) 'layouts: 2 stacked: two full-width rows'
+    $pl = Get-KitLocalPlan $m1080 4 @{ Layout = 'side' }
+    Check ($pl.Slots[3].Rect[0] -eq 960 -and $pl.Slots[3].Rect[1] -eq 520) 'layouts: side by side with 4 players is 2x2'
+    $pl = Get-KitLocalPlan $m1080 3 @{ Layout = 'side' }
+    Check ($pl.Slots[2].Rect[0] -eq 1280 -and $pl.Slots[2].Rect[2] -eq 640 -and $pl.Slots[2].Rect[3] -eq 1040) 'layouts: 3 side by side: three columns, whole height'
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'quarters' }
+    Check ($pl.Slots[1].Rect[0] -eq 960 -and $pl.Slots[1].Rect[3] -eq 520) 'layouts: quarters with 2 players: the top two quarters'
+    $lay = Get-KitLocalLayout 2 -Monitors $m1080
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'free' }
+    Check ($null -eq $pl.Slots[0].Rect -and $null -eq $pl.Slots[1].Rect -and ($pl.Notes -join ' ') -match 'F11') 'layouts: free: no place, F11 said'
+    Write-File (Join-Path $choiceKit 'coop-options.ini') "local_layout = free`r`n"
+    $lay = Get-KitLocalLayout 2 -Kit $choiceKit -Monitors $m1080
+    Check ($null -eq $lay.Rects[1] -and (Get-KitLocalPlayerShape $lay 2 $root).Count -eq 0) 'layouts: free: no shape switches'
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'grid' }
+    Check ($pl.Layout -eq 'tile' -and ($pl.Notes -join ' ') -match 'grid is not a layout') 'layouts: an unknown layout is as before, said'
+    $mons = Get-KitLocalMonitors
+    Check ($mons.Count -ge 1 -and $mons[0].Index -eq 1 -and $mons[0].Dpi -ge 96 -and @($mons | Where-Object { $_.Primary }).Count -eq 1) "layouts: this PC's monitors ($(($mons | ForEach-Object { Get-KitLocalMonitorLabel $_ }) -join ', '))"
+    $w = Get-KitLocalLayout 2 @(0, 0, 1920, 1040)
+    Check (($w.Rects[1] -join ',') -eq '960,0,960,1040' -and -not $w.Full[0] -and $w.Clients[0][0] -gt 0) 'layouts: -Work (the in-game test) is tiled as before'
+    Check ((Get-KitV4LocalSet 1 0 -Full) -contains 'system/graphics:fullscreen_mode=1' -and -not ((Get-KitV4LocalSet 2 0) -match 'fullscreen_mode') -and (Get-KitV4LocalSet 1 0 -Full) -contains 'system/graphics:fullscreen=0') 'layouts: v4 full-screen slot runs Borderless and still starts windowed'
+    $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check ($lcText.Contains("@('fullscreen_monitor_id', '')") -and ([regex]::Matches($lcText, 'Get-KitLocalLayout \$Players -Kit \$Kit')).Count -eq 4) 'layouts: v3 games 2..N full screen where their window is; every start reads the plan'
+    Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_layout = monitors') 'coop-options.ini explains local_layout'
+
 
     # --- The start, the kit and collect-logs use it ---
     $play = Read-File (Join-Path $scripts 'play.ps1')

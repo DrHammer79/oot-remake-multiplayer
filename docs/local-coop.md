@@ -22,6 +22,33 @@ the PC with a higher or uncapped cap and leave the others uneven. A game alone k
 Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own cap. A PC that cannot hold
 60 in every window still gives the windows behind uneven frames: `local_fps = 30` (coop-options.ini).
 
+## Choosing the layout
+
+Where each player's game goes is set in the kit's `coop-options.ini` (phase 1 of
+design-local-coop-layouts; a setup window comes later). Without these keys nothing changes: the main
+monitor, side by side for 2 players, quarters for 3-4.
+
+| Key | Values | What it does |
+|---|---|---|
+| `local_layout` | `tile` (default), `monitors`, `auto`, `side`, `stacked`, `quarters`, `free` | `monitors`: each game full screen on its own monitor. `auto`: `monitors` when there are enough, else shared. `side` / `stacked` / `quarters`: all on one monitor. `free`: the windows stay where the games open them (F11 in a game for full screen). |
+| `local_monitors` | e.g. `\\.\DISPLAY2, \\.\DISPLAY1` or `2, 1` | Each player's monitor, by Windows' device name or by our number (1 = leftmost, then top to bottom). `side` / `stacked` / `quarters` use player 1's. |
+| `local_share` | `side` (default), `stacked`, `quarters` | How 2+ players on one monitor share it under `monitors` / `auto`. |
+| `local_fit` | `fill` (default), `16:9` | `fill`: each picture takes its window's shape. `16:9`: the game's own picture, black bars. |
+
+- Full screen is the game's own (the Insert menu's Fullscreen row, the message `WM_APP + 7`): the
+  launcher puts the window on its monitor first, then asks; on Longshot 4 that game runs Borderless, so a
+  click on another monitor never minimises it. The start writes `window N full screen on monitor M: yes/no`.
+- A saved Fullscreen monitor in a game's Insert menu wins over the window's monitor. When a game goes full
+  screen on the wrong monitor the launcher puts it back as a window filling its monitor and says to set
+  that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
+- Every game still starts windowed, so several games never stack full screen on one monitor.
+- The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
+  (a monitor in `local_monitors` that is gone, fewer monitors than players for `monitors`). The start
+  still goes on with a Problem: the shared or other monitor it says.
+- Monitor names: "Windows: n" is the number in the device name `\\.\DISPLAYn`; it is usually, not
+  always, the number Windows Settings shows.
+- A game that moves to a monitor with another scale (DPI) is sized for that monitor's scale.
+
 ## How it is built
 
 | Part | How |
