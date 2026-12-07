@@ -3506,14 +3506,36 @@ function Move-KitFolder([string]$From, [string]$To) {
     if (Test-Path -LiteralPath $To) { return $false }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
     try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return $true } catch { }
-    try {
-        Copy-Item -LiteralPath $From -Destination $To -Recurse -Force -ErrorAction Stop
-        Remove-Item -LiteralPath $From -Recurse -Force -ErrorAction Stop
-        return $true
-    } catch {
-        Remove-Item -LiteralPath $To -Recurse -Force -ErrorAction SilentlyContinue
+    try { Copy-Item -LiteralPath $From -Destination $To -Recurse -Force -ErrorAction Stop }
+    catch { Remove-Item -LiteralPath $To -Recurse -Force -ErrorAction SilentlyContinue; return $false }
+    # (the copy is whole: a source file held open must not cost the copy too, as when the catch above removed $To after
+    # a half-done source removal; what is left of $From the caller removes or finds again)
+    Remove-Item -LiteralPath $From -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+}
+
+# $From (a whole pack) takes the place of the pack in $Mod by renames only: the one there is renamed aside first
+# (_<leaf>.old beside it; a file in it held open, a game reading it -> that rename fails whole and nothing changed), $From
+# goes in, and only then the one aside is kept (Save-KitPuppetPack, for its Character Select set) or removed. $From not
+# going in -> the one aside is renamed back. (Was: Save-KitPuppetPack + Remove-KitFolderRetry on the pack in place, which a
+# held file left half-deleted: review longshot4-install-i6 re-review 0da3a2dfe.) $true when $From is in place.
+function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '') {
+    $aside = Join-Path (Split-Path -Parent $Mod) ('_{0}.old' -f (Split-Path -Leaf $Mod))
+    if (Test-Path -LiteralPath $aside) {
+        Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $aside) { return $false }
+    }
+    $had = Test-Path -LiteralPath $Mod
+    if ($had) { try { [System.IO.Directory]::Move($Mod, $aside) } catch { return $false } }
+    if (-not (Move-KitFolder $From $Mod)) {
+        if ($had) { try { [System.IO.Directory]::Move($aside, $Mod) } catch { } }
         return $false
     }
+    if ($had) {
+        [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot)
+        if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    return $true
 }
 
 # Keeps the pack in $Mod (its coop_puppet.json says what it was made for) before it is made again: moved out, so $Mod is
@@ -3562,19 +3584,17 @@ function Restore-KitPuppetPackAfterStop([string]$Hs, [string]$Mod) {
 # a randomizer seed built beside another pack's tables is then built again (Get-KitStaleRandoSeeds).
 function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir, [string]$KeepRoot = '') {
     $manifest = Join-Path $Mod 'coop_puppet.json'
-    $cs = Get-KitCharacterSelectSeen $manifest
-    $tool = Get-PuppetToolHash $ToolDir
-    if ($null -eq $cs -or -not $tool) { return '' }
-    $text = Get-KitPackKeepText $tool $cs
-    $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
+    $dir = Get-KitPuppetPackKept $Kit $Mod $ToolDir $KeepRoot
+    if (-not $dir) { return '' }
+    # (its key goes first, so Save-KitPuppetPack's keep-2 count of the pack put aside does not count this emptied one;
+    # back when the pack could not go in)
     $key = Join-Path $dir 'key.txt'
-    if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
-        -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
-    if (Test-Path -LiteralPath $Mod) {
-        [void](Save-KitPuppetPack $Kit $Mod 2 $KeepRoot)
-        if (Test-Path -LiteralPath $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue }
+    $keyText = [System.IO.File]::ReadAllText($key)
+    Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+    if (-not (Switch-KitPuppetPack $Kit $Mod (Join-Path $dir 'coop-puppet') $KeepRoot)) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json')) { [System.IO.File]::WriteAllText($key, $keyText) }
+        return ''
     }
-    if (-not (Move-KitFolder (Join-Path $dir 'coop-puppet') $Mod)) { return '' }
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     if (Get-PuppetPackHint $manifest $ToolDir) {
         Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue
@@ -3584,6 +3604,20 @@ function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir, [st
     Get-ChildItem -LiteralPath (Join-Path $Mod 'romfs\System\Resource') -File -Filter '*.rsizetable.zs' -ErrorAction SilentlyContinue |
         ForEach-Object { try { $_.LastWriteTimeUtc = $now } catch { } }
     return '  puppet pack: the one made before for these characters is put back (seconds, instead of making it again)'
+}
+
+# The keep folder of the pack kept for what $Mod's pack would be made for now (Restore-KitPuppetPack), or ''.
+function Get-KitPuppetPackKept([string]$Kit, [string]$Mod, [string]$ToolDir, [string]$KeepRoot = '') {
+    $manifest = Join-Path $Mod 'coop_puppet.json'
+    $cs = Get-KitCharacterSelectSeen $manifest
+    $tool = Get-PuppetToolHash $ToolDir
+    if ($null -eq $cs -or -not $tool) { return '' }
+    $text = Get-KitPackKeepText $tool $cs
+    $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
+    $key = Join-Path $dir 'key.txt'
+    if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
+        -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
+    return $dir
 }
 
 # A puppet pack to make (again) before the game starts: none there, or one Get-PuppetPackHint calls old (no sound,

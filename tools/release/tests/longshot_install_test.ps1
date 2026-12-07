@@ -353,8 +353,35 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
         ${function:Test-SquadalaGameRunning} = $realGame
         Check ($script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 4}' -and (Read-Text $pp.Note) -match '^ready') "i6 game running: the pack in place untouched, the new one waits whole [$($out -join ' / ')]"
+        # Round 2 (re-review 0da3a2dfe CHANGES 1): nothing touches the pack in place while a Squadala game runs, and a ready
+        # pack is never discarded. (a) The next start while that game still runs: the ready pack waits, no make over it.
+        function Test-SquadalaGameRunning { return $true }
+        $out = @(& { $script:i6m3 = Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1 | ForEach-Object { "$_" })
+        ${function:Test-SquadalaGameRunning} = $realGame
+        Check ($null -eq $script:i6m3 -and ($out -match 'waits; it goes in at the next start') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 4}' -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: a start while a game runs -> pack in place and the ready one untouched, note kept, no make [$($out -join ' / ')]"
+        # (b) No game, but a file in the pack in place held open: the swap fails whole (renames only), nothing half-deleted,
+        # the ready pack kept for the next start.
+        $hold = [System.IO.File]::Open((Join-Path $pp.Mod 'coop_puppet.json'), 'Open', 'Read', 'Read')
+        try { $line = Stop-SquadalaPackLeftover $pp $pkit } finally { $hold.Dispose() }
+        Check ($line -match 'could not be put in place yet' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 4}' -and (Read-Text $pp.Note) -match '^ready' -and -not (Test-Path -LiteralPath (Join-Path $prof 'mods\_coop-puppet.old'))) "i6 round 2: a held file -> the pack in place whole, the ready one kept [$line]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
-        Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 4}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 game running: the next start puts the waiting pack in [$line]"
+        Check ($line -match 'in place now' -and -not (Test-Path -LiteralPath (Join-Path $prof 'mods\_coop-puppet.old')) -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 4}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 game running: the next start puts the waiting pack in [$line]"
+        # (c) A game running and a pack kept for these characters: no restore (it moves the pack in place), no make for it.
+        $realKept = ${function:Get-KitPuppetPackKept}; $realRestore = ${function:Restore-KitPuppetPack}
+        $script:i6restored = $false
+        function Get-KitPuppetPackKept { return 'kept-for-these' }
+        function Restore-KitPuppetPack { $script:i6restored = $true; return 'x' }
+        function Test-SquadalaGameRunning { return $true }
+        Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 2}'   # (stale: Test-KitPuppetPackStale)
+        try { $out = @(& { $script:i6m4 = Start-SquadalaPackMake $pkit $sqh $prof $game } 6>&1 | ForEach-Object { "$_" }) }
+        finally { ${function:Test-SquadalaGameRunning} = $realGame; ${function:Get-KitPuppetPackKept} = $realKept; ${function:Restore-KitPuppetPack} = $realRestore }
+        Check ($null -eq $script:i6m4 -and -not $script:i6restored -and ($out -match 'goes back in at the next start') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 round 2: a game running -> no restore of the kept pack, no make [$($out -join ' / ')]"
+        # (d) A make that ends with no game but a held file in the pack in place: the new pack is kept "ready", not lost.
+        $hold = [System.IO.File]::Open((Join-Path $pp.Mod 'coop_puppet.json'), 'Open', 'Read', 'Read')
+        try { $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" }) } finally { $hold.Dispose() }
+        Check (-not $script:i6ok -and ($out -match 'could not be put in place yet.*pack from before') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and (Test-Path -LiteralPath (Join-Path $pp.New 'coop_puppet.json')) -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: made, held file -> kept ready for the next start [$($out -join ' / ')]"
+        $line = Stop-SquadalaPackLeftover $pp $pkit
+        Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "i6 round 2: the next start puts it in [$line]"
         # 4. The lock is let go at every end: a maker in another window gets it now.
         $l2 = Start-Process powershell.exe -ArgumentList (Join-SquadalaArgs @('-NoProfile', '-Command', ". '$($scripts.Replace("'", "''"))\kit-paths.ps1'; . '$($scripts.Replace("'", "''"))\puppet-pack.ps1'; if (Enter-SquadalaPackLock '$($sqh.Replace("'", "''"))') { exit 0 } else { exit 5 }")) -WindowStyle Hidden -PassThru -Wait
         Check ($l2.ExitCode -eq 0) "i6 lock: let go after the make, another window gets it (exit $($l2.ExitCode))"
