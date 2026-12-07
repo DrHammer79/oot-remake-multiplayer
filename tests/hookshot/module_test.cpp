@@ -2865,3 +2865,35 @@ TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is t
     CHECK(forms.find("kFormGaugeWrites") == std::string::npos);
     CHECK(forms.find("gauge.Hooked() && key_ != 0 && form_ != 0") != std::string::npos);
 }
+
+TEST_CASE("hookshot v4: camera turn + wake and texture overrides keep v3's files (patch-v4 0024)") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0024-coop-v4-camera-textures.patch");
+    REQUIRE_FALSE(patch.empty());
+    // The patch's new host files are hookshot/src's (the module and our unit tests build those).
+    for (const char* name : {"hos_coop_turn.h", "hos_coop_turn_rules.h", "hos_coop_texture.h", "coop_texture.c"}) {
+        CAPTURE(name);
+        CHECK(NewFile(patch, std::string("host/") + name) == ReadFile(kRepo / "hookshot" / "src" / name));
+    }
+    // The bridge asks the module's optional export, counted in for the close wait, and hands the texture functions
+    // through host_sym (design-longshot4-p4 R1, R2); the renderer finds the overlay by its Linux names there.
+    CHECK(patch.find("+    coop_turn = (hos_coop_turn_fn)coop_sym(m, \"hos_coop_turn\");") != std::string::npos);
+    CHECK(patch.find("+    if (!coop_turn || !enter()) return 0;") != std::string::npos);
+    CHECK(patch.find("+    {\"hos_coop_textures\", (void *)hos_coop_textures},") != std::string::npos);
+    CHECK(patch.find("+    {\"hos_coop_texture_override\", (void *)hos_coop_texture_override},") != std::string::npos);
+    CHECK(patch.find("+int hos_posix_coop_texture_overlay(uint64_t address, uint8_t *data, uint64_t n) {") !=
+          std::string::npos);
+    CHECK(patch.find("+        x.overlay = (overlay_fn)look(\"hos_posix_coop_texture_overlay\");") != std::string::npos);
+    // The mouse look asks the module first; the gameplay view wakes the camera.
+    CHECK(patch.find("+        if looks_like_camera(cam) && h.coop_turn(cam) {") != std::string::npos);
+    CHECK(patch.find("+        host_sys::mouse::camera::coop_wake();") != std::string::npos);
+    // The texture's made/gone are told inside the three NV() bodies (Initialize, Finalize, FromNativeImage).
+    std::size_t made = 0, gone = 0;
+    for (auto at = patch.find("+    coop_texture_made(o);"); at != std::string::npos;
+         at = patch.find("+    coop_texture_made(o);", at + 1))
+        made++;
+    for (auto at = patch.find("hos_coop_texture_gone(o);   /* (patch-v4 0024"); at != std::string::npos;
+         at = patch.find("hos_coop_texture_gone(o);   /* (patch-v4 0024", at + 1))
+        gone++;
+    CHECK(made == 2);
+    CHECK(gone == 3);
+}
