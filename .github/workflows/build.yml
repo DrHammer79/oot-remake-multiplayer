@@ -196,6 +196,8 @@ jobs:
         run: python tools/autotest/tests/test_until_chunk.py -v
       - name: Rebuild plan selftests (game, pack and module inputs incl. lichii/hook; review-b220-1)
         run: python tools/release/tests/test_rebuild_plan.py -v
+      - name: Squadala builder selftests (PIN-v4 bases, pack reader, windowed swap, manifest, delta; design-longshot4-install I2)
+        run: python tools/release/tests/test_squadala_builder.py -v
       - name: In-game tests' flag names are the game's (flag_table.json from GameDataList; probe0121e Get_Epona)
         run: python tools/autotest/tests/test_flag_names.py -v
       - name: In-game VOID gpu-reset label selftests (fake driver events)
