@@ -74,7 +74,8 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $y += 30
     [void](& $label 'Games:' 12 $y 160)
     $mode = & $combo 180 $y 380 @('A game for each player (recommended)', 'Split screen in one game (experimental)')
-    $mode.SelectedIndex = if ($Start.Split) { 1 } else { 0 }
+    $mode.SelectedIndex = if ($Start.Split -and -not $Start.V4) { 1 } else { 0 }
+    $mode.Enabled = -not $Start.V4   # (Longshot 4 has no split screen: a game for each player; a Notes line says so)
     $y += 30
     [void](& $label 'Layout:' 12 $y 160)
     $keys = @($script:KitLocalLayoutWords.Keys)
@@ -127,7 +128,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
             $looks += , @{ Name = $row.Name.Text.Trim(); Color = $(if ($row.Color.SelectedIndex -gt 0) { "$($row.Color.SelectedItem)" } else { '' }) }
             $mons += $(if ($row.Monitor.SelectedIndex -gt 0) { $mx = $Monitors[$row.Monitor.SelectedIndex - 1]; if ($mx.Name) { "$($mx.Name)" } else { "$($mx.Index)" } } else { '' })
         }
-        @{ Players = $n; Split = ($mode.SelectedIndex -eq 1); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n)
+        @{ Players = $n; V4 = [bool]$Start.V4; Split = (($mode.SelectedIndex -eq 1) -and -not $Start.V4); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n)
             Share = $shares[[Math]::Max(0, $share.SelectedIndex)]; Fit = $(if ($fit.SelectedIndex -eq 1) { '16:9' } else { 'fill' }); Looks = $looks }
     }
     $refresh = {
@@ -137,9 +138,9 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         # (split screen: one game; only player 1's monitor applies, side/stacked/quarters/fit are the game's own views)
         foreach ($x in $layout, $share, $fit) { $x.Enabled = -not $c.Split }
         for ($p = 2; $p -le 4; $p++) { if ($c.Split) { $rows[$p - 1].Monitor.Enabled = $false } }
-        $planChoice = if ($c.Split) { @{ Layout = 'monitors'; Monitors = @($c.Monitors | Select-Object -First 1); Share = 'side'; Fit = 'fill' } } else { $c }
-        $state.Plan = Get-KitLocalPlan $Monitors $(if ($c.Split) { 1 } else { $c.Players }) $planChoice
+        $state.Plan = (Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan   # (the start's own plan: local-coop.ps1)
         $lines = @()
+        if ($c.V4) { $lines += 'Longshot 4: a game for each player (no split screen).' }
         if ($c.Split) { $lines += "Split screen: one game for $($c.Players) players, full screen on player 1's monitor." }
         $lines += @($state.Plan.Notes)
         $notes.Text = ($lines -join ' ')

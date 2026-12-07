@@ -169,11 +169,14 @@ try {
     $st2 = Get-KitLocalSetupStart $kit2
     Check ($st2.Players -eq 3 -and $st2.Layout -eq 'monitors' -and $st2.Share -eq 'stacked' -and $st2.Fit -eq '16:9' -and @($st2.Monitors).Count -eq 2 -and $st2.Monitors[0] -eq '' -and $st2.Monitors[1] -eq '\\.\DISPLAY1') 'phase 2: saved keys read back (round trip, monitors by position)'
     Check ((Get-KitLocalSetupSummary $kit2) -eq '3 players, own monitor each') "phase 2: the hint's last setup ($(Get-KitLocalSetupSummary $kit2))"
-    $inst2 = Join-Path $root 'inst-p1'
+    Check ($o -match '(?m)^color = blue' -and $env:LICHII_COOP_COLOR -eq 'blue') 'phase 2 round 2: player 1''s window tunic is the kit''s own color (game 1''s look file) and LICHII_COOP_COLOR for this start'
+    $inst2 = Join-Path $root 'inst-p2b'
     Write-File (Join-Path $inst2 'coop.ini') "name = Old`r`ncolor = red`r`nlook_hair = 2`r`n"
-    Write-KitLocalPlayer $inst2 $kit2 1 27560 'pw' 0 -V4
-    $ci = Read-File (Join-Path $inst2 'coop.ini')
-    Check ($ci -match 'name = Ann' -and $ci -match 'color = blue' -and $ci -notmatch 'color = red' -and $ci -match 'look_hair = 2') 'phase 2: the window''s name and tunic go into that player''s coop.ini (the rest of the look kept)'
+    $script:KitLocalSetupLooks = @(@{ Name = ''; Color = '' }, @{ Name = 'Bo'; Color = 'purple' })
+    Write-KitLocalPlayer $inst2 $kit2 2 27560 'pw' 0 -V4
+    $ci = Read-File (Join-Path $inst2 'coop.ini'); $cp = Read-File (Join-Path $inst2 'coop-player.ini')
+    Check ($ci -match 'name = Bo' -and $cp -match '(?m)^color = purple' -and $ci -match 'look_hair = 2') 'phase 2 round 2: player 2''s window name into its coop.ini, its tunic into its coop-player.ini (where a local game''s look is read, coop_title.cpp LookFile)'
+    $script:KitLocalSetupLooks = @($looks)
     Write-KitLocalPlayer (Join-Path $root 'inst-p2') $kit2 2 27560 'pw' 0 -V4
     Check ((Read-File (Join-Path $root 'inst-p2\coop.ini')) -match 'name = Player 2') 'phase 2: an empty name keeps the player''s own (Player 2)'
     $script:KitLocalSetupLooks = $null
@@ -199,6 +202,39 @@ try {
     Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon3) -eq 3 -and $script:setupCalls -eq 0) 'phase 2: .bat 3 (OOT_COOP_LOCAL_PLAYERS), plan fine: 3, no window'
     Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon2) -eq 1 -and $script:setupCalls -eq 1) 'phase 2: .bat 3 with a Problem: the window opens (never launched blind)'
     Remove-Item env:OOT_COOP_LOCAL_PLAYERS
+    Remove-Item env:LICHII_COOP_COLOR -ErrorAction SilentlyContinue   # (Save-KitLocalSetup's, above)
+    $script:KitLocalSetupLooks = $null
+    # Round 2 (review-fix-local-coop-layouts-p2 item 1): one plan for the window, Problems and the summary; split screen
+    # only on the 0.13 game, never on Longshot 4.
+    $kit3 = Join-Path $root 'kit3'
+    Write-File (Join-Path $kit3 'coop-options.ini') "local_players = 3`r`nlocal_split = on`r`nlocal_layout = monitors`r`n"
+    Check (-not (Test-KitLocalV4 $kit3)) 'round 2: a kit without longshot4\ is not Longshot 4'
+    Check (@(Get-KitLocalProblems $kit3 3 $mon2).Count -eq 0) 'round 2: v3, split saved: one game, so 3 players on 2 monitors is no Problem'
+    Check ((Get-KitLocalSetupSummary $kit3) -eq '3 players, split screen') "round 2: v3 summary with split ($(Get-KitLocalSetupSummary $kit3))"
+    $sp = Get-KitLocalSetupPlan $mon2 (Get-KitLocalSetupStart $kit3)
+    Check ($sp.Split -and @($sp.Plan.Slots).Count -eq 1) 'round 2: v3 split plan = one game on player 1''s monitor'
+    $kitV = Join-Path $root 'kitV'
+    Write-File (Join-Path $kitV 'coop-options.ini') "local_players = 3`r`nlocal_split = on`r`nlocal_layout = monitors`r`n"
+    Write-File (Join-Path $kitV 'longshot4\Longshot.exe') 'exe'
+    Write-File (Join-Path $kitV 'longshot4\squadala-program.json') '{ "made_for": "v4.0.0" }'
+    Check (Test-KitLocalV4 $kitV) 'round 2: a kit with longshot4\Longshot.exe + squadala-program.json is Longshot 4'
+    $stV = Get-KitLocalSetupStart $kitV
+    Check ($stV.V4 -and -not $stV.Split) 'round 2: v4 window start: no split even with local_split = on saved'
+    Check (@(Get-KitLocalProblems $kitV 3 $mon2).Count -ge 1) 'round 2: v4: split ignored, 3 games on 2 monitors is a Problem'
+    Check ((Get-KitLocalSetupSummary $kitV) -eq '3 players, own monitor each') "round 2: v4 summary never says split ($(Get-KitLocalSetupSummary $kitV))"
+    $env:OOT_COOP_LOCAL_SETUP = '1'
+    $script:setupCalls = 0
+    $script:setupGive = @{ Players = 2; V4 = $true; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = $looks }
+    Write-File (Join-Path $kitV 'coop-options.ini') "local_layout = monitors`r`n"
+    Check ((Read-KitLocalPlayers $kitV 1 $none @() 0 $mon3) -eq 2 -and $script:setupStart.V4 -and -not $script:setupStart.Split) 'round 2: v4 start: the window is told Longshot 4 (no split offered)'
+    $script:setupGive = @{ Players = 2; Split = $true; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = $looks }
+    [void](Read-KitLocalPlayers $kitV 1 $none @() 0 $mon3)
+    Check ((Read-File (Join-Path $kitV 'coop-options.ini')) -notmatch 'local_split') 'round 2: a v4 start never saves local_split'
+    Remove-Item env:OOT_COOP_LOCAL_SETUP
+    Remove-Item env:LICHII_COOP_COLOR -ErrorAction SilentlyContinue
+    $script:KitLocalSetupLooks = $null
+    $ls = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($ls -match 'Get-KitLocalSetupPlan \$Monitors \$c -V4' -and $ls -notmatch 'Get-KitLocalPlan ') 'round 2: the window draws the start''s own plan (Get-KitLocalSetupPlan), not one of its own'
     # The picture: each player's box is the plan's rect, scaled.
     $plan = Get-KitLocalPlan $mon2 3 @{ Layout = 'auto'; Share = 'stacked' }
     $pv = Get-KitLocalPreviewBoxes $mon2 $plan 400 120 8
@@ -239,7 +275,12 @@ try {
     Check ($lsText.Contains('$f.AcceptButton = $go') -and $lsText.Contains('$f.CancelButton = $alone') -and $lsText.Contains('$f.TopMost = $true; $f.Activate(); $f.TopMost = $false')) 'phase 2: the window: Enter = Start, Esc = Start alone, opens in front'
     $mkText = Read-File (Join-Path $release 'make_kit_hookshot.ps1')
     $kitList = if ($mkText -match '(?s)\$KitScripts = @\((.*?)\)\r?\n') { $Matches[1] } else { '' }
-    $notShipped = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | ForEach-Object { [regex]::Matches((Read-File $_.FullName), '\$PSScriptRoot\s+''([\w.-]+\.ps1)''') | ForEach-Object { $_.Groups[1].Value } } | Sort-Object -Unique | Where-Object { -not $kitList.Contains("'$_'") -and -not $mkText.Contains("scripts\$_") })
+    # (every file of the kit's scripts\ a kit script names on a line with $PSScriptRoot: Join-Path $PSScriptRoot 'x.ps1', a
+    # foreach ($f in 'a.ps1', 'b.ps1') { . (Join-Path $PSScriptRoot $f) } list, a .py/.txt/.cmd it reads or runs)
+    $loaded = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | ForEach-Object { (Read-File $_.FullName) -split "`r?`n" } | Where-Object { $_ -match '\$PSScriptRoot' } |
+        ForEach-Object { [regex]::Matches($_, '''([\w.-]+\.(ps1|py|txt|cmd))''') | ForEach-Object { $_.Groups[1].Value } } | Sort-Object -Unique | Where-Object { Test-Path -LiteralPath (Join-Path $scripts $_) })
+    Check ($loaded -contains 'longshot-install.ps1' -and $loaded -contains 'apply_patch.py') "kit lists: the pin sees foreach lists and non-.ps1 loads ($($loaded.Count) files)"
+    $notShipped = @($loaded | Where-Object { -not $kitList.Contains("'$_'") -and -not $mkText.Contains("scripts\$_") })
     Check ($kitList.Contains("'local-setup.ps1'") -and $notShipped.Count -eq 0) "phase 2: the kit ships every script a kit script loads from its own folder, local-setup.ps1 too (missing: $($notShipped -join ', '))"
     $script:setupGive = 'throw'
     if (Test-KitLocalConsole) {
@@ -825,6 +866,44 @@ try {
     }
     $script:KitLocalProtectedOf = { param($k) '' }
     $script:KitLocalBlockEvents = { param($s) @() }
+    # Round 2 (review-fix-local-coop-layouts-p2 item 2): the setup window's looks for player 1 (and 2) through the real
+    # starts, fakes for the games. v3: Start-KitLocalCoop.
+    $coopWas = Read-File (Join-Path $game 'coop.ini')
+    $global:p1Colour = ''; $global:l508 = @(); $global:l508Dead = @()
+    $launchLook = { param($exe, $p) if ($p -eq 1) { $global:p1Colour = "$env:LICHII_COOP_COLOR" }; & $launch508 $exe $p }
+    Save-KitLocalSetup $kit @{ Players = 2; Split = $false; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
+        Looks = @(@{ Name = 'Ann'; Color = 'blue' }, @{ Name = 'Bo'; Color = 'purple' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' }) }
+    [void](Start-KitLocalCoop $kit $exe508 2 -Pause 0 -Launch $launchLook -PlaceSeconds 1 -Settle 0 6>$null)
+    $p2 = Join-Path $game 'local-players\player2'
+    Check ((Read-File (Join-Path $game 'coop.ini')) -match '(?m)^name = Ann') 'round 2: v3 start: player 1''s window name is in game 1''s coop.ini'
+    Check ((Read-File (Join-Path $kit 'coop-options.ini')) -match '(?m)^color = blue' -and $global:p1Colour -eq 'blue') "round 2: v3 start: player 1's window tunic is the kit's color and game 1 starts with it ($($global:p1Colour))"
+    Check ((Read-File (Join-Path $p2 'coop.ini')) -match '(?m)^name = Bo' -and (Read-File (Join-Path $p2 'coop-player.ini')) -match '(?m)^color = purple') 'round 2: v3 start: player 2''s name in its coop.ini, its tunic in its coop-player.ini'
+    # v4: Start-KitLocalCoopV4 with its Longshot 4 steps faked in this scope.
+    & {
+        function Get-KitV4ProfileDir($Install, [int]$Player) { Join-Path $root "v4prof$Player" }
+        function Get-KitV4Layout($Install, [string]$Profile = '', [switch]$Fresh) {
+            [pscustomobject]@{ GameDir = (Join-Path $root 'v4game'); Profile = $Profile; ProfileCoopDir = (Join-Path $Profile 'squadala'); CoopIni = (Join-Path $Profile 'squadala\coop.ini'); RunLog = ''; GameExe = '' }
+        }
+        function Get-KitV4RunningGames($Dir) { @() }
+        function Initialize-KitV4LocalProfile($Install, [int]$Player) { $d = Get-KitV4ProfileDir $Install $Player; New-Item -ItemType Directory -Force -Path $d | Out-Null; $d }
+        function Get-KitLocalLayout { @{ Full = @($false, $false, $false, $false) } }
+        function Get-KitLocalPlayerShape { @{} }
+        function Start-KitV4Play($Layout, $Set) { if ($Layout.Profile -like '*v4prof1') { $global:p1Colour = "$env:LICHII_COOP_COLOR" }; $null }
+        function Set-KitLocalWindows { @{ Placed = 0; Closed = @() } }
+        Write-File (Join-Path $root 'v4prof1\squadala\coop.ini') "name = Old`r`n"
+        $global:p1Colour = ''
+        Save-KitLocalSetup $kitV @{ Players = 2; Split = $true; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
+            Looks = @(@{ Name = 'Cy'; Color = 'green' }, @{ Name = 'Di'; Color = 'orange' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' }) }
+        [void](Start-KitLocalCoopV4 $kitV 'install' 2 6>$null)
+    }
+    Check ((Read-File (Join-Path $root 'v4prof1\squadala\coop.ini')) -match '(?m)^name = Cy') 'round 2: v4 start: player 1''s window name is in profile 1''s coop.ini'
+    Check ((Read-File (Join-Path $kitV 'coop-options.ini')) -match '(?m)^color = green' -and $global:p1Colour -eq 'green') "round 2: v4 start: player 1's window tunic is the kit's color and game 1 starts with it ($($global:p1Colour))"
+    Check ((Read-File (Join-Path $root 'v4prof2\squadala\coop.ini')) -match '(?m)^name = Di' -and (Read-File (Join-Path $root 'v4prof2\squadala\coop-player.ini')) -match '(?m)^color = orange') 'round 2: v4 start: player 2''s name in its coop.ini, its tunic in its coop-player.ini'
+    Check ((Read-File (Join-Path $kitV 'coop-options.ini')) -notmatch 'local_split') 'round 2: v4 start: split asked, local_split never saved'
+    Write-File (Join-Path $game 'coop.ini') $coopWas
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"
+    Remove-Item env:LICHII_COOP_COLOR -ErrorAction SilentlyContinue
+    $script:KitLocalSetupLooks = $null; $global:l508 = @(); $global:l508Dead = @()
     Remove-Item -LiteralPath (Join-Path $kit 'logs\local-coop.log') -Force -ErrorAction SilentlyContinue
     $r = Invoke-Start508 3
     $t = $r.Text
