@@ -4726,7 +4726,7 @@ void StuckLoadFrame(Core::System& system) {
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
                         "Longshot's 'fs: ... not found' lines above name the missing files",
                         watch.LoadMs() / 1000);
-        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::CoopIni().parent_path(), record, line + "\n");
+        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::BugReports(), record, line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
                     kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record + ")"
                          : std::string("its record could not be written"));
