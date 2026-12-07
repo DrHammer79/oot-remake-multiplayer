@@ -241,6 +241,29 @@ bool MenuSetTyped(const std::vector<std::uint32_t>& text) {
     return g_tab.SetTyped(text);
 }
 
+bool MenuKey(std::uint32_t vk) {
+    std::optional<Request> request;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_tab.typing()) return false;
+        if (vk == 0x70 || vk == 0x2D) return false;   // F1, Insert: Hookshot's (the menu closes)
+        switch (vk) {
+        case 0x0D: g_tab.Press(Input::kDecide); break;
+        case 0x1B: g_tab.Press(Input::kBack); break;
+        case 0x08: g_tab.Press(Input::kErase); break;
+        default: break;
+        }
+        request = g_tab.TakeRequest();
+    }
+    if (request) Carry(std::move(request));   // (Enter: the line said)
+    return true;
+}
+
+bool KeysTaken() {
+    std::lock_guard lock(g_mutex);
+    return g_tab.typing();
+}
+
 void MenuTurn(int dir) {
     {
         std::lock_guard lock(g_mutex);

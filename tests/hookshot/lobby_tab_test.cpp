@@ -514,6 +514,48 @@ TEST_CASE("lobby tab G2: the native chat window: bottom-anchored rows, Up reads 
     CHECK(Picked(t.view()) == "Quick message");
 }
 
+TEST_CASE("lobby tab G2: B while typing returns the chat to the newest, leaving the game from Chat marks it seen") {
+    Tab t;
+    t.Show();
+    t.SetChatRows(3);
+    Lobby l = Game(false);
+    for (int i = 0; i < 6; ++i) l.chat.push_back(Said("Link", "line " + std::to_string(i), 1000 + 300000u * i, 1));
+    l.chat_seen_ms = 10000000;
+    t.Set(l);
+    OpenChat(t);
+    t.Turn(-1);
+    REQUIRE(t.view().rows[2].name != "line 5");   // (read back)
+    t.Press(Input::kDecide);   // (Say something: typing)
+    REQUIRE(t.typing());
+    CHECK(t.Char('x'));
+    t.Press(Input::kErase);
+    CHECK(t.view().rows[3].value.empty());
+    t.Press(Input::kBack);   // (stops typing, nothing said, back to the newest)
+    CHECK_FALSE(t.typing());
+    CHECK_FALSE(t.TakeRequest());
+    CHECK(t.view().rows[2].name == "line 5");
+    t.Set(Lobby{});   // (out of the game with the Chat page up)
+    CHECK(t.page() == Page::kTop);
+    const auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeen);
+    CHECK(r->ms == l.chat.back().came_ms);
+}
+
+TEST_CASE("lobby tab G2: Players tells its state by notes at the top, the cursor on the own row") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(false);
+    l.race = true;
+    t.Set(l);
+    Open(t, "Players (3)");
+    const View v = t.view();
+    REQUIRE(v.rows.size() == 5);
+    CHECK(v.rows[0].name == "Load your file to play: the others see you once you do.");
+    CHECK(v.rows[1].name == "Race mode: everyone plays their own world; nothing of it is shared.");
+    CHECK(Picked(v) == "Saria (you)");
+}
+
 TEST_CASE("lobby tab G2: Child(row) equals the page entered from that top row") {
     Tab t;
     t.Show();
