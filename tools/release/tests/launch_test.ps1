@@ -2129,7 +2129,9 @@ try {
         foreach ($f in 'start.ps1', 'start-checks.ps1', 'kit-paths.ps1', 'windows-checks.ps1') { Copy-KitFile (Join-Path $kitSrc "scripts\$f") (Join-Path $Dir "scripts\$f") }
         Write-File "$Dir\scripts\play.ps1" ("param([string]`$Mode, [switch]`$Hookshot, [switch]`$NoUpdate)`r`n" +
             "[System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent `$PSScriptRoot) 'played.txt'), `"`$Mode `$Hookshot `$NoUpdate `$env:OOT_COOP_KIT`")`r`n" +
-            "if (`$env:OOT_TEST_PLAY_MS) { Start-Sleep -Milliseconds ([int]`$env:OOT_TEST_PLAY_MS) }`r`nexit 0`r`n")
+            # (OOT_TEST_PLAY_GATE: the game "runs" until the test makes that file, so a start holds the kit's start lock for as long as
+            # the test needs it, never for a fixed time; the 120 s cap only ends a broken test)
+            "if (`$env:OOT_TEST_PLAY_GATE) { `$until = (Get-Date).AddSeconds(120); while (-not (Test-Path -LiteralPath `$env:OOT_TEST_PLAY_GATE) -and (Get-Date) -lt `$until) { Start-Sleep -Milliseconds 50 } }`r`nexit 0`r`n")
         foreach ($d in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') { Write-File "$Dir\hookshot\$d" 'x' }
         Write-File "$Dir\VERSION.txt" "kit: oot-coop-v2`r`n"
         Write-File "$Dir\MANIFEST.txt" "# Files`r`nMANIFEST.txt`r`nVERSION.txt`r`nscripts\start.ps1`r`nhookshot\vcruntime140.dll`r`n"
@@ -2195,17 +2197,33 @@ try {
     $r = Start-Kit $k
     Check ($r[0] -ne 0 -and $r[1] -match 'antivirus' -and $r[1] -match 'longshot\.exe' -and $r[1] -match 'not built again') "start: the game's exe quarantined: says so [$($r[1])]"
     Remove-Item -LiteralPath "$k\hookshot\game" -Recurse
-    # A second double-click while the first start is busy.
+    # A second double-click while the first start is busy. The first start holds the lock until the test opens the gate
+    # (OOT_TEST_PLAY_GATE), not for a fixed time: a slow PC or CI runner once let the first start end before the second
+    # reached its lock, and the second then started (a flaky FAIL, not a launcher bug).
     Remove-Item -LiteralPath "$k\played.txt" -ErrorAction SilentlyContinue
-    $env:OOT_TEST_PLAY_MS = '6000'
+    $gate = Join-Path $sk 'play-gate.txt'
+    Remove-Item -LiteralPath $gate -ErrorAction SilentlyContinue
+    $env:OOT_TEST_PLAY_GATE = $gate
     Set-StartEnv $true
     try { $first = Start-Process -FilePath $ps -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$k\scripts\start.ps1`"", '-NoUpdate') }
-    finally { Set-StartEnv $false }
+    finally { Set-StartEnv $false; Remove-Item env:OOT_TEST_PLAY_GATE }
+    [void]$first.Handle   # (kept now, so ExitCode is there after the process ends)
     try {
-        for ($i = 0; $i -lt 100 -and -not (Test-Path "$k\played.txt"); $i++) { Start-Sleep -Milliseconds 100 }
-        $r = Start-Kit $k
-        Check ($r[0] -ne 0 -and $r[1] -match 'already starting in another window') "start: a double start is refused while the first runs [$($r[1])]"
-    } finally { $first.WaitForExit(15000) | Out-Null; Remove-Item env:OOT_TEST_PLAY_MS }
+        # (played.txt: the first start is in play.ps1, so it holds the lock; it holds it until the gate opens)
+        $until = (Get-Date).AddSeconds(60)
+        while (-not (Test-Path -LiteralPath "$k\played.txt") -and -not $first.HasExited -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+        $firstIn = (Test-Path -LiteralPath "$k\played.txt") -and -not $first.HasExited
+        Check $firstIn 'start: the first start reached the game and holds the start lock'
+        if ($firstIn) {
+            $r = Start-Kit $k
+            Check ($r[0] -ne 0 -and $r[1] -match 'already starting in another window') "start: a double start is refused while the first runs [$($r[1])]"
+        }
+    } finally {
+        Write-File $gate 'open'
+        $ended = $first.WaitForExit(60000)
+        if (-not $ended) { try { $first.Kill() } catch { } }
+    }
+    Check ($ended -and $first.ExitCode -eq 0) 'start: the first start ends normally once its game ends'
     $r = Start-Kit $k
     Check ($r[0] -eq 0) "start: after the first window ends, a start works again [$($r[1])]"
     # A folder the build cannot use (letters outside ASCII), no game yet: asked once; no -> what to do, no game.
