@@ -328,10 +328,10 @@ inline constexpr std::array kWatchKeys{
 
 // A watched key is a blackboard s32 or bool and never one of its actor's rows (a row is logged as a row).
 constexpr bool WatchFits() {
-    for (const Key&amp; w : kWatchKeys) {
-        if (w.kind != Kind::s32 &amp;&amp; w.kind != Kind::boolean) return false;
-        for (const Key&amp; k : kKeys) {
-            if (k.boss == w.boss &amp;&amp; k.id == w.id) return false;
+    for (const Key& w : kWatchKeys) {
+        if (w.kind != Kind::s32 && w.kind != Kind::boolean) return false;
+        for (const Key& k : kKeys) {
+            if (k.boss == w.boss && k.id == w.id) return false;
         }
     }
     return true;
