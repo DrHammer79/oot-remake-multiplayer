@@ -318,14 +318,19 @@ TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python,
     hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
     CHECK(LastLine(home / kOutFile) == "no python");   // (the kit's own Python only)
     // Longshot 4 (design-v4-kit-mods P2): the pinned Python the v4 start keeps in Squadala home, <home>\..\..\python
-    // (here p.root/python), is found: the merge runs (no "no python"; a fake program, so it does not finish).
+    // (here p.root/python), is found: the merge is started with it. A fake program cannot start, so the out file says
+    // "no python" again, but the log names that Python ("could not be started (<home>\..\..\python\python.exe)").
     Put(p.root / "python" / "python.exe", "not a program");
     TakeBootLog();
     hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
-    CHECK(LastLine(home / kOutFile) != "no python");
-    bool merging = false;
-    for (const auto& l : TakeBootLog()) merging = merging || l.find("coop: merge: merging") != std::string::npos;
+    bool merging = false, home_python = false;
+    for (const auto& l : TakeBootLog()) {
+        merging = merging || l.find("coop: merge: merging") != std::string::npos;
+        home_python = home_python || (l.find("could not be started") != std::string::npos &&
+                                      l.find("..\\..\\python\\python.exe") != std::string::npos);
+    }
     CHECK(merging);
+    CHECK(home_python);
     fs::remove_all(p.root / "python");
 #endif
     // a kit file naming a folder without the tool: not a kit (the names under it are fixed)
