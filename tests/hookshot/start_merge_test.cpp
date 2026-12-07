@@ -12,7 +12,7 @@
 #include "coop_mods_edits.h"
 #include "coop_profile_mods.h"
 #include "coop_start_merge.h"
-#include "test_temp.h"
+#include "../test_temp.h"
 
 using namespace CoopStartMerge;
 namespace fs = std::filesystem;
