@@ -865,22 +865,61 @@ void Loader::SetWhenWindow(std::vector<std::pair<std::string, bool>> names_on) {
     }
 }
 
+void Loader::SetWhenWindowIds(std::vector<std::pair<std::string, bool>> ids_on, std::function<void(bool ok)> done) {
+    if (ids_on.empty()) {
+        return;
+    }
+    const std::lock_guard lock(mutex_);
+    when_ids_.push_back(WhenIds{std::move(ids_on), std::move(done), 0});
+}
+
 void Loader::Tick() {
     if (!v4_ || p4_.edits == nullptr) {
         return;
     }
+    // (answers first: a done one's callback runs with no lock held)
+    std::vector<std::pair<std::function<void(bool)>, bool>> answered;
+    std::vector<std::size_t> unsent;
     std::vector<std::pair<std::string, bool>> send;
     {
         const std::lock_guard lock(mutex_);
-        if (when_window_.empty() || !list_ok_ || !p4_.edits->CapsMods()) {
-            return;
+        for (auto it = when_ids_.begin(); it != when_ids_.end();) {
+            if (it->seq != 0) {
+                if (auto r = p4_.edits->TakeWatched(it->seq)) {
+                    answered.emplace_back(std::move(it->done), r->ok);
+                    it = when_ids_.erase(it);
+                    continue;
+                }
+            }
+            ++it;
         }
-        for (const auto& [name, on] : when_window_) {
-            send.emplace_back(IdOf(name), on);
+        if (list_ok_ && p4_.edits->CapsMods()) {
+            for (const auto& [name, on] : when_window_) {
+                send.emplace_back(IdOf(name), on);
+            }
+            when_window_.clear();
+            for (std::size_t i = 0; i < when_ids_.size(); ++i) {
+                if (when_ids_[i].seq == 0) unsent.push_back(i);
+            }
         }
-        when_window_.clear();
     }
-    p4_.edits->SetMods(send);
+    for (auto& [done, ok] : answered) {
+        if (done) done(ok);
+    }
+    if (!send.empty()) {
+        p4_.edits->SetMods(send);
+    }
+    for (const std::size_t i : unsent) {
+        std::vector<std::pair<std::string, bool>> ids;
+        {
+            const std::lock_guard lock(mutex_);
+            if (i >= when_ids_.size() || when_ids_[i].seq != 0) continue;
+            ids = when_ids_[i].ids_on;
+        }
+        const std::uint64_t seq = p4_.edits->SetMods(ids, true);
+        const std::lock_guard lock(mutex_);
+        when_ids_[i].seq = seq;
+    }
 }
 
 std::vector<Mod> Loader::Mods() const {

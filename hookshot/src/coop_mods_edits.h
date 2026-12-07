@@ -14,7 +14,9 @@
 #ifndef COOP_MODS_EDITS_H
 #define COOP_MODS_EDITS_H
 #include <cstdint>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,7 +39,8 @@ struct Result {
 class Edits {
 public:
     // The page thread: a request, its seq back (never 0).
-    std::uint64_t SetMods(const std::vector<std::pair<std::string, bool>>& mods);
+    // watch: its result is kept for TakeWatched as well (see there).
+    std::uint64_t SetMods(const std::vector<std::pair<std::string, bool>>& mods, bool watch = false);
     // to: the id of the mod whose place it takes (mods-host moveTo: those between move one toward where it was)
     std::uint64_t Move(const std::string& id, const std::string& to);
     std::uint64_t OriginalOn(const std::vector<std::string>& own);
@@ -57,6 +60,11 @@ public:
     bool Pending(std::string_view id) const;  // a request about it waits for its answer: the row says "Saving..."
     bool CapsMods() const;                    // the window can edit (hello caps "mods")
 
+    // Any thread: a request whose outcome its sender needs besides the page (Original game's restore at a start
+    // removes coop-original.txt on ok, design 2.9 P-A), asked with SetMods(..., watch = true): TakeWatched gives its
+    // result once it is done (the page still gets it from TakeResults too), nullopt while it waits.
+    std::optional<Result> TakeWatched(std::uint64_t seq);
+
 private:
     struct Request {
         std::uint64_t seq = 0;
@@ -66,7 +74,7 @@ private:
         std::uint64_t sent_ms = 0;
         std::uint64_t seen_ms = 0;   // the first Expire that saw it unsent (no window to send it to yet)
     };
-    std::uint64_t Add(std::string json_tail, std::vector<std::string> ids);   // locked inside
+    std::uint64_t Add(std::string json_tail, std::vector<std::string> ids, bool watch = false);   // locked inside
     void Done(std::vector<Request>::iterator it, bool ok, std::string why, std::vector<std::string> skipped);   // locked
 
     mutable std::mutex mutex_;
@@ -75,6 +83,7 @@ private:
     std::vector<Result> results_;
     bool changed_ = false;
     bool caps_ = false;
+    std::map<std::uint64_t, std::optional<Result>> watched_;
 };
 
 // The module's one queue (the Mods page and the pipe's session share it).

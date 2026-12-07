@@ -19,17 +19,18 @@ std::string IdArray(const std::vector<std::string>& ids) {
 
 }  // namespace
 
-std::uint64_t Edits::Add(std::string json_tail, std::vector<std::string> ids) {
+std::uint64_t Edits::Add(std::string json_tail, std::vector<std::string> ids, bool watch) {
     std::lock_guard<std::mutex> lock(mutex_);
     Request r;
     r.seq = next_++;
+    if (watch) watched_.emplace(r.seq, std::nullopt);   // (before any answer can come)
     r.json = std::move(json_tail);
     r.ids = std::move(ids);
     requests_.push_back(std::move(r));
     return requests_.back().seq;
 }
 
-std::uint64_t Edits::SetMods(const std::vector<std::pair<std::string, bool>>& mods) {
+std::uint64_t Edits::SetMods(const std::vector<std::pair<std::string, bool>>& mods, bool watch) {
     std::string s = ",\"mods\":[";
     std::vector<std::string> ids;
     for (std::size_t i = 0; i < mods.size(); ++i) {
@@ -37,7 +38,7 @@ std::uint64_t Edits::SetMods(const std::vector<std::pair<std::string, bool>>& mo
         s += "{\"id\":" + CoopUiIpc::JsonString(mods[i].first) + ",\"on\":" + (mods[i].second ? "true" : "false") + "}";
         ids.push_back(mods[i].first);
     }
-    return Add("{\"t\":\"mods_set\"" + std::string("\x01") + s + "]}", std::move(ids));
+    return Add("{\"t\":\"mods_set\"" + std::string("\x01") + s + "]}", std::move(ids), watch);
 }
 
 std::uint64_t Edits::Move(const std::string& id, const std::string& to) {
@@ -58,6 +59,7 @@ void Edits::Done(std::vector<Request>::iterator it, bool ok, std::string why, st
     r.skipped = std::move(skipped);
     r.ids = std::move(it->ids);
     if (ok) changed_ = true;
+    if (const auto w = watched_.find(r.seq); w != watched_.end()) w->second = r;   // (Watch: kept for TakeWatched)
     results_.push_back(std::move(r));
     requests_.erase(it);
 }
@@ -126,6 +128,15 @@ std::vector<Result> Edits::TakeResults() {
     std::vector<Result> out;
     out.swap(results_);
     return out;
+}
+
+std::optional<Result> Edits::TakeWatched(std::uint64_t seq) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto w = watched_.find(seq);
+    if (w == watched_.end() || !w->second) return std::nullopt;
+    std::optional<Result> r = std::move(w->second);
+    watched_.erase(w);
+    return r;
 }
 
 bool Edits::TakeChanged() {
