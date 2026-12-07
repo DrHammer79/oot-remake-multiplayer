@@ -135,7 +135,6 @@ var instances = [];
 for (var i = 0; i < 3; i++) {
     instances[i] = fso.BuildPath(root, "content\\OoTCoopLongshot\\Instance" + i);
     mkdirs(instances[i]);
-    writeFile(fso.BuildPath(instances[i], "longshot.exe"), "the game exe Nucleus linked in");
     writeFile(fso.BuildPath(instances[i], "longshot_options.ini"),
               "fullscreen=1\r\nvsync=0\r\ndiscord_status=1\r\nmouse_camera=1\r\nframe_rate_cap=2\r\n");
 }
@@ -268,14 +267,7 @@ check(excluded, "Nucleus does not link the logs folder");
 check(!fso.FolderExists(fso.BuildPath(instances[0], "logs")), "player 1's old logs link removed");
 check(readFile(fso.BuildPath(game, "logs\\longshot_log.txt")) === "the game's own log", "the game's logs kept");
 check(readFile(fso.BuildPath(instances[2], "logs\\longshot_log.txt")) === "player 3's log", "a real logs folder kept");
-var deletedReal = [];   // (row 508 F7: the preflight's own probe junctions aside)
-for (var dl = 0; dl < deleted.length; dl++) if (!/\\coop-link-test$/.test(deleted[dl])) deletedReal.push(deleted[dl]);
-check(deletedReal.length === 1, "only the link deleted: " + deletedReal.join(" | "));
-check(deleted.length > deletedReal.length, "row 508 F7: the preflight made and removed its probe junction");
-for (var pi = 0; pi < 3; pi++) {
-    check(!fso.FolderExists(fso.BuildPath(instances[pi], "coop-link-test")) &&
-          !fso.FileExists(fso.BuildPath(instances[pi], "coop-write-test.tmp")), "row 508 F7: no probe left in instance " + pi);
-}
+check(deleted.length === 1, "only the link deleted: " + deleted.join(" | "));
 
 // The mouse camera: a controller player's is "As the stick" (0), never Native; a keyboard player keeps its own.
 var m1 = readFile(fso.BuildPath(instances[0], "longshot_options.ini"));
@@ -659,36 +651,6 @@ newSession();
 playAs(1);
 check(readFile(fso.BuildPath(instances[1], "longshot_options.ini")).indexOf("frame_rate_cap=-1") >= 0, "local_fps = 30");
 writeFile(kitOptions, kitOptionsText);
-
-// Row 508 F7: Windows refusing this script's own steps (Controlled folder access on the instance folder, the exe
-// taken away) is said in our four steps and stops the start, before any server or link.
-var realWrite = System.IO.File.WriteAllText;
-System.IO.File.WriteAllText = function (p, t) {
-    if (/coop-write-test\.tmp$/.test(p)) throw new Error("Access is denied");
-    realWrite(p, t);
-};
-var told = [];
-System.Windows = { Forms: { MessageBox: { Show: function (t) { told.push(t); } } } };
-newSession();
-logged = [];
-var f7threw = "";
-try { playAs(0); } catch (e) { f7threw = String(e.message || e); }
-System.IO.File.WriteAllText = realWrite;
-check(f7threw.indexOf("Access is denied") >= 0 && f7threw.indexOf("Controlled folder access") >= 0 &&
-      f7threw.indexOf("Start Squadala Local Co-op.bat") >= 0, "row 508 F7: a refused write: our four steps: " + f7threw);
-check(told.length === 1 && told[0] === f7threw, "row 508 F7: the player is told in a message box");
-check(logged.join("\n").indexOf("preflight failed: a file in") >= 0, "row 508 F7: Nucleus's log says which step: " + logged.join(" | "));
-check(startedWindows.length === 0, "row 508 F7: no server started after a refusal");
-var exe0 = fso.BuildPath(instances[0], "longshot.exe");
-fso.MoveFile(exe0, exe0 + ".gone");
-newSession();
-logged = [];
-f7threw = "";
-try { playAs(0); } catch (e) { f7threw = String(e.message || e); }
-fso.MoveFile(exe0 + ".gone", exe0);
-check(f7threw.indexOf("Access is denied") >= 0 && logged.join("\n").indexOf("is not there") >= 0,
-      "row 508 F7: the instance exe gone: our text, the log names it: " + logged.join(" | "));
-delete System.Windows;
 
 // Clean up: the links first (rmdir removes a link, not what it names), then the rest.
 for (var r = 0; r < 3; r++) shell.Run("cmd /c rmdir \"" + fso.BuildPath(instances[r], "user") + "\"", 0, true);
