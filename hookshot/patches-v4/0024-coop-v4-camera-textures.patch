@@ -1,6 +1,6 @@
 coop: v4 camera turn + wake and texture overrides (v3 0040 0043 0020; design-longshot4-p4 G4)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015 + 0022 (host_sym, longshot4-p4-g1). Apply with: git apply hookshot/patches-v4/0024-coop-v4-camera-textures.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0023. Apply with: git apply hookshot/patches-v4/0024-coop-v4-camera-textures.patch
 
 Camera (design 2.4): host/coop_bridge.c hos_coop_camera_turn(cam) asks the module's optional
 export hos_coop_turn (host/hos_coop_turn.h, as v3) with the camera's yaw (+0x1a4), pitch (+0x18c)
@@ -152,10 +152,10 @@ index cc93c7f49..f8ed9fbc8 100644
  fn turns_the_player_camera_and_holds_it() {
      let mut t = T::new();
 diff --git a/game/crates/game-core/src/debug.rs b/game/crates/game-core/src/debug.rs
-index b1fde6f64..edd9937d7 100644
+index 61cf4d79b..9575e61f2 100644
 --- a/game/crates/game-core/src/debug.rs
 +++ b/game/crates/game-core/src/debug.rs
-@@ -1026,6 +1026,12 @@ pub fn free_view(view: u64) {
+@@ -1048,6 +1048,12 @@ pub fn free_view(view: u64) {
      if !is_gameplay_view(view) || gameplay_view() != Some(view) {
          return;
      }
@@ -167,9 +167,9 @@ index b1fde6f64..edd9937d7 100644
 +    }
      let mut fc = lock(&FREE);
      let out = view + layout::VIEW_MATRIX;
-     if mod_view(view) {
+     if coop_view(view) || mod_view(view) {
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 5ae7abd65..3c770c566 100644
+index a4505c3b1..e4277d185 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -106,6 +106,10 @@ unsafe extern "C" {
@@ -358,12 +358,12 @@ index 4c7c78001..48a956c9d 100644
                      }
                      const auto u0 = std::chrono::steady_clock::now();
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 4ab7b8e72..e64d6f674 100644
+index 8c8214c53..387fb88f6 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -10,6 +10,9 @@
- #include "hos.h"
- #include "hos_coop_api.h"
+@@ -12,6 +12,9 @@
+ #include "control.h"          /* (co-op patch 0019: the settings, as the control bridge lists them) */
+ #include "../game/game.h"     /* (co-op patch 0019: game_control_setting_row, a cut key's whole row) */
  #include "hos_coop_fs.h"   /* (patch-v4 0022: the host save rows of host_sym) */
 +#include "hos_coop_turn.h"        /* (patch-v4 0024: the module may turn the player camera) */
 +#include "hos_coop_turn_rules.h"
@@ -371,15 +371,15 @@ index 4ab7b8e72..e64d6f674 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -45,6 +48,7 @@ static hos_coop_start_fn coop_start;
- static hos_coop_frame_fn coop_frame;
- static hos_coop_hold_fn coop_hold;
+@@ -49,6 +52,7 @@ static hos_coop_hold_fn coop_hold;
  static hos_coop_stop_fn coop_stop;
+ typedef int (*coop_view_fn)(double eye[3], double target[3]);   /* (hos_coop_view.h, patches-v4 0018) */
+ static coop_view_fn coop_view;                                   /* (atomic) set once the module started */
 +static hos_coop_turn_fn coop_turn;   /* (optional, patch-v4 0024: the player camera's angles, hos_coop_camera_turn) */
  static char game_dir[COOP_PATH_MAX];      /* (UTF-8) */
  static char module_path[COOP_PATH_MAX];   /* (UTF-8, for the log) */
  
-@@ -120,11 +124,30 @@ static int bridge_frame_cap(int fps) {
+@@ -169,11 +173,30 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
     (hos_coop_fs_save_root, ...), which v4's Linux link does not export, are rows here instead, the same on Windows and
     Linux. HosCoopApi.host_sym answers from this table; NULL for a name it does not have (the module then goes without, as
     with an older game). Each P4 group adds its rows at the end. A lookup only: no call into the module, so no enter(). */
@@ -410,7 +410,7 @@ index 4ab7b8e72..e64d6f674 100644
  static void *bridge_host_sym(const char *name) {
      if (!name) return NULL;
      for (size_t i = 0; i < sizeof host_syms / sizeof host_syms[0]; i++)
-@@ -218,6 +241,7 @@ void hos_coop_boot(void) {
+@@ -276,6 +299,7 @@ void hos_coop_boot(void) {
          hos_log("coop: %s lacks an export: co-op off", path);
          goto off;
      }
@@ -418,7 +418,7 @@ index 4ab7b8e72..e64d6f674 100644
      hos_log("coop: module found (%s): it starts at the first frame hook", path);
      return;
  off:
-@@ -278,6 +302,88 @@ int hos_coop_site_frame(Ctx *c) {
+@@ -357,6 +381,88 @@ int hos_coop_site_frame(Ctx *c) {
      frame(c, HOS_COOP_SITE_FRAME);
      return 0;
  }
@@ -710,7 +710,7 @@ index 000000000..118294a50
 +    return laid;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index 59ee516ac..8a5b4d84f 100644
+index 38bc9f520..3f328f465 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
 @@ -174,6 +174,10 @@ double hos_mouse_cam_aim_scale(void);
