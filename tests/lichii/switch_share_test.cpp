@@ -336,6 +336,13 @@ struct DekuD {
         return !b.Tick("InsideTheDekuTree", {Seen{line, address, false, true, flag_on}}, true, 2, t += 100, out, notes)
                     .empty();
     }
+    // Issue 194: one walk with our asker read (here or not).
+    bool HeldAsker(bool flag_on, std::optional<bool> asker, std::uint64_t address = 0x2000) {
+        Press();
+        Seen v{line, address, false, true, flag_on};
+        v.asker_here = asker;
+        return !b.Tick("InsideTheDekuTree", {v}, true, 2, t += 100, out, notes).empty();
+    }
     // One walk of this room without the switch (its room unloaded, or the game is reloading).
     void Gone() { b.Tick("InsideTheDekuTree", {}, true, 2, t += 100, out, notes); }
 };
@@ -359,6 +366,34 @@ TEST_CASE("switch share: a load guard that lands mid-visit never arms, a room lo
     CHECK(d.Held(true));
     CHECK(Has(d.notes, "load guard on"));
     CHECK(d.Held(true));
+}
+
+TEST_CASE("switch share: issue 194: a load guard off at the load arms once our asker, seen this visit, is gone") {
+    // Lifts = ORPulse(asker.EventBool, AND(flag, plate)): our own press played the event and its flow deleted our
+    // asker (b21 A 9116 / B 7586). Nothing can replay now, so the other player's later (timed) presses are held.
+    DekuD d;
+    CHECK_FALSE(d.HeldAsker(false, true));  // loaded with the flag off, our asker here
+    CHECK_FALSE(d.HeldAsker(true, true));   // the flag landed live, our asker still here: a hold would replay
+    CHECK_FALSE(Has(d.notes, "our asker is gone"));
+    CHECK(d.HeldAsker(true, false));  // our event ran here: its flow deleted our asker
+    CHECK(Has(d.notes, "our asker is gone"));
+    CHECK(d.HeldAsker(true, false));
+    // A new load latches again (a new switch actor): not armed until its asker is seen and gone again.
+    CHECK_FALSE(d.HeldAsker(false, true, 0x5000));
+    CHECK_FALSE(d.HeldAsker(true, true, 0x5000));
+}
+
+TEST_CASE("switch share: issue 194: an asker never seen, not read, or gone with the flag off does not arm") {
+    DekuD never;  // loaded with the flag off, our asker never seen in a walk (not loaded yet): gone is not proven
+    CHECK_FALSE(never.HeldAsker(false, false));
+    CHECK_FALSE(never.HeldAsker(true, false));
+    CHECK_FALSE(never.HeldAsker(true, false));
+    DekuD unread;  // not read (nullopt): the old latch alone
+    CHECK_FALSE(unread.HeldAsker(false, std::nullopt));
+    CHECK_FALSE(unread.HeldAsker(true, std::nullopt));
+    DekuD off;  // asker gone but the flag off here: the room's AND(flag, plate) would not move the lifts
+    CHECK_FALSE(off.HeldAsker(false, true));
+    CHECK_FALSE(off.HeldAsker(false, false));
 }
 
 TEST_CASE("switch share: a load guard on at the room's load arms at once, a new switch actor is a new load") {
