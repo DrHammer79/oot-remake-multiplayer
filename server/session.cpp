@@ -2426,6 +2426,8 @@ void Session::on_object_group(ConnectionId id, Connection& c, const ObjectGroup&
     }
     ++stats_.group_links;
     member.boss = (e.flags & object_group::boss) != 0;
+    // (set from every entry: a re-link without the bit clears it; a root of its own has no part owner)
+    member.own_owner = top != e.member && (e.flags & object_group::own_owner) != 0;
     const std::uint32_t before = group_of(member);
     if (top == e.member) {
       unlink(e.member, member);
@@ -2602,6 +2604,53 @@ std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId ow
     return other;
   }
   return std::nullopt;
+}
+
+std::optional<ConnectionId> Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
+  if (!o.root) return std::nullopt;
+  const auto r = objects_.find(*o.root);
+  if (r == objects_.end()) return std::nullopt;
+  const Object& root = r->second;
+  // This root's own parts per player; a part already asked counts for the player it goes to, so one pass does not
+  // send two parts to the same empty-handed player.
+  std::map<ConnectionId, std::size_t> held;
+  for (const ObjectId& id : root.members) {
+    const auto m = objects_.find(id);
+    if (m == objects_.end() || !m->second.own_owner || m->second.removed) continue;
+    if (m->second.ask) {
+      ++held[m->second.ask->to];
+    } else if (m->second.owner) {
+      ++held[*m->second.owner];
+    }
+  }
+  const auto holds = [&held](ConnectionId id) {
+    const auto it = held.find(id);
+    return it == held.end() ? std::size_t{0} : it->second;
+  };
+  const auto fit = [&](ConnectionId id) {
+    const auto it = connections_.find(id);
+    return it != connections_.end() && !unfit_owner(it->second, now_us) && !unfit_fight_owner(it->second, now_us) &&
+           has_loaded(id, o) && !root.unready.contains(id);
+  };
+  std::optional<ConnectionId> best;
+  std::uint8_t best_number = 0;
+  for (ConnectionId id : o.present) {
+    if (!fit(id)) continue;
+    const auto it = connections_.find(id);
+    if (id == owner || busy(it->second)) continue;
+    const std::uint8_t number = it->second.number;
+    if (!best || holds(id) < holds(*best) || (holds(id) == holds(*best) && number < best_number)) {
+      best = id;
+      best_number = number;
+    }
+  }
+  if (fit(owner)) {
+    // Kept while fit, unless it holds 2+ of them while a fit player holds none.
+    if (!(holds(owner) >= 2 && best && holds(*best) == 0)) return owner;
+    return best;
+  }
+  if (best) return best;
+  return root.owner;
 }
 
 bool Session::unfit_fight_owner(const Connection& c, std::uint64_t now_us) const {
@@ -3365,6 +3414,28 @@ void Session::run_ownership(std::uint64_t now_us) {
     // lock), the other screens showed the owner's Cucco falling to the ground under the holder.
     if (auto holder = carry_owner(o, owner)) {
       if (ask_handover(oid, o, *holder, now_us, "its holder's Link carries it (row 306)")) ++stats_.carried_to_holder;
+      continue;
+    }
+
+    // SH5 (design-boss-sync-adult1): a boss part with a player of its own (Morpha's tentacles). In its dying boss's
+    // finish it goes to that boss's game, as the follow rule below sends every part (keeps_finish lets exactly this
+    // ask through); a grab or slam in progress stays on its player; else part_owner. It never reaches the rules
+    // below (follow, unfit, unready, pre-battle, orders, turns, grab, near, chase): a root's turn, stun or hit moves
+    // the root only, never its parts.
+    if (o.root && o.own_owner) {
+      if (auto r = objects_.find(*o.root); r != objects_.end() && boss_finishing(r->second)) {
+        if (r->second.owner && r->second.owner != o.owner && !r->second.ask && has_loaded(*r->second.owner, o)) {
+          ask_handover(oid, o, *r->second.owner, now_us, "a part goes to its dying boss's game (row 215)");
+        }
+        continue;
+      }
+      if (mid_attack(o, now_us)) {
+        o.candidate.reset();
+        continue;
+      }
+      if (auto want = part_owner(o, owner, now_us); want && *want != owner) {
+        ask_handover(oid, o, *want, now_us, "a boss part to its own player (SH5)");
+      }
       continue;
     }
 
