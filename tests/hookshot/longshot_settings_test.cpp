@@ -128,7 +128,9 @@ TEST_CASE("settings: the module's HosCoopSetting and HosCoopApi keep patch 0032'
     static_assert(offsetof(HosCoopApi, setting_set) == offsetof(HosCoopApi, setting) + sizeof(void*));
     // Patch 0071 (local pace) adds frame_cap after setting_set as the last field.
     static_assert(offsetof(HosCoopApi, frame_cap) == offsetof(HosCoopApi, setting_set) + sizeof(void*));
-    static_assert(sizeof(HosCoopApi) == offsetof(HosCoopApi, frame_cap) + sizeof(void*));
+    // patches-v4 0022 (design-longshot4-p4 R1) adds host_sym after frame_cap as the last field.
+    static_assert(offsetof(HosCoopApi, host_sym) == offsetof(HosCoopApi, frame_cap) + sizeof(void*));
+    static_assert(sizeof(HosCoopApi) == offsetof(HosCoopApi, host_sym) + sizeof(void*));
     CHECK(true);
 }
 
