@@ -65,10 +65,11 @@ jobs:
           mkdir -p "$W/out" "$W/bin"
           echo "Squadala $v; builder version $lstag-squadala-$v; files for $tag"
 
-      - name: zstd 1.5.5 from source (PIN-v4 zstd-pack; the runner's own is another version, whose keys reuse nothing)
+      - name: zstd from source (PIN-v4 zstd-pack; the runner's own is another version, whose keys reuse nothing)
         run: |
           set -eu
-          read -r url _ sha < <(sed -n 's/^zstd-pack=//p' hookshot/PIN-v4)
+          line=$(sed -n "s/^zstd-pack-$PLATFORM=//p" hookshot/PIN-v4)
+          read -r url _ sha <<< "${line:-$(sed -n 's/^zstd-pack=//p' hookshot/PIN-v4)}"
           curl -sSLf -o "$W/zstd.tar.gz" "$url"
           echo "$sha  $W/zstd.tar.gz" | sha256sum -c -
           tar -xzf "$W/zstd.tar.gz" -C "$W"

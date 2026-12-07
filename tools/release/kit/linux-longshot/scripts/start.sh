@@ -200,7 +200,7 @@ kit_clean_env() {
 kit_window_env() {
     local title release
     title='Squadala!'
-    release=$(kit_version)
+    release=$(kit_version) || release=   # (a kit made without --release names none)
     if [[ -n $release && ${#release} -le 32 && $release =~ ^[A-Za-z0-9.+_-]+$ ]]; then
         [[ $release == [0-9]* ]] && release="v$release"
         title="Squadala! $release"
