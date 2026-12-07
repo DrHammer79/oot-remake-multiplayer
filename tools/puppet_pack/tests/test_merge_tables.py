@@ -1798,6 +1798,65 @@ class MergeGameDataTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD)), self.seed_raw)
 
 
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class CharselValuesTest(unittest.TestCase):
+    """Row 519 (3.5): the merge writes coop-charsel-values.txt beside the mods: one line per inline saved value the
+    Character Select mod adds to the game's list, for the module's co-op own values."""
+
+    CS = MergeGameDataTest.CS
+    HAND = MergeGameDataTest.HAND
+    game_list = staticmethod(MergeGameDataTest.game_list)
+    put = staticmethod(MergeGameDataTest.put)
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="charsel_values_test_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.mods = os.path.join(self.dir, "mods")
+        self.romfs = os.path.join(self.dir, "romfs")
+        self.lines = []
+        os.makedirs(self.mods)
+        self.put(os.path.join(self.romfs, "GameData", GD), self.game_list())
+        seed = self.game_list()
+        seed["Data"]["Bool"][1]["DefaultValue"] = True
+        self.put(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD), seed)
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        cs["Data"]["Bool"].append({"Hash": byml.UInt(0xd6b580ea), "DefaultValue": False})
+        cs["Data"]["String64"] = [{"Hash": byml.UInt(77), "DefaultValue": "x"}]   # (not inline: left out)
+        cs["MetaData"]["AllDataSaveSize"] = 124
+        self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
+        layout = os.path.join(self.mods, self.CS, "romfs", *mt.pause_menu.COMMON_ARCHIVE.split("/"))
+        os.makedirs(os.path.dirname(layout), exist_ok=True)
+        with open(layout, "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(
+                sarc.write({mt.SNAIL_LAYOUT: b"his customize screen"}, data_align=16)))
+        self.values = os.path.join(self.mods, mt.CHARSEL_VALUES)
+
+    def merge(self):
+        self.lines = []
+        return mt.merge_gamedata(self.mods, self.romfs, self.lines.append)
+
+    def test_the_merge_writes_his_added_inline_values(self):
+        self.merge()
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n")
+        self.assertTrue(any("each player's own" in line for line in self.lines))
+        self.merge()   # (again, the winner's list now merged: his own copy is read, the same file)
+        self.assertEqual(read(self.values).decode("utf-8"), "coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n")
+
+    def test_alone_without_a_seed_it_is_written_too(self):
+        shutil.rmtree(os.path.join(self.mods, self.HAND))
+        self.merge()
+        self.assertTrue(read(self.values).decode("utf-8").startswith("coop-charsel-values 1\n0xd6b580ea Bool\n0x384 Int\n"))
+
+    def test_no_file_when_character_select_is_off(self):
+        self.merge()
+        self.assertTrue(os.path.isfile(self.values))
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {self.HAND}\noff {self.CS}\n")
+        self.merge()
+        self.assertFalse(os.path.exists(self.values))
+
 @unittest.skipIf(zstandard is None, "no zstandard package")
 class OneTimeKeysTest(unittest.TestCase):
     """Row 219 (#84): a seed's shuffled pots dropped their item again in every other game, and a freestanding item

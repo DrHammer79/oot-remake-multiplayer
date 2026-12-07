@@ -238,7 +238,7 @@ struct Opening {
     std::optional<std::vector<std::string>> microphones;   // (only while voice is on: none opened)
     bool skip_title = false;   // Longshot's Skip title screen is on (design-longshot4-ui 0028; off g_mutex: the game's list)
     std::string characters;   // Character Select's list and the files this PC has (FeedCharacterAges)
-    decltype(CoopPuppetConfig::KnownCharacterFiles()) known;
+    decltype(CoopPuppetConfig::OwnCharacterFiles()) known;
 };
 Opening GatherOpening() {
     Opening o;
@@ -251,7 +251,7 @@ Opening GatherOpening() {
     const auto skip = CoopLongshotSettings::Find(CoopLongshotSettings::kSkipTitleKey);
     o.skip_title = skip.has_value() && skip->value != 0;
     o.characters = CoopPuppetConfig::CharacterListText();
-    o.known = CoopPuppetConfig::KnownCharacterFiles();
+    o.known = CoopPuppetConfig::OwnCharacterFiles();
     return o;
 }
 const Opening* g_opening = nullptr;   // (under g_mutex, set by MenuStep for a SHOW: ShowTab reads it; null: live)
@@ -1153,7 +1153,7 @@ void Copy(const std::string& text, const char* what) {
 }
 
 // The Settings page's Character by age rows (coop_char_ages.h): the picks and the characters this PC can show.
-void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetConfig::KnownCharacterFiles())& known) {
+void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetConfig::OwnCharacterFiles())& known) {
     const auto all = CoopCharAges::ParseCharacters(characters);
     const auto list = CoopCharAges::Pickable(all, known);
     const auto stored = CoopCharAges::Current();
@@ -1173,7 +1173,7 @@ void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetC
                             std::move(rows));
 }
 
-void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharacterListText(), CoopPuppetConfig::KnownCharacterFiles()); }
+void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharacterListText(), CoopPuppetConfig::OwnCharacterFiles()); }
 
 // A page opens: the menu takes what was read (Opening) for its rows.
 void OpenRows(const Opening& o) {
