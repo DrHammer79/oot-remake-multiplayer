@@ -9,7 +9,7 @@
 #include <string>
 
 #include "coop_profile_mods.h"
-#include "test_temp.h"
+#include "../test_temp.h"
 
 using namespace CoopProfileMods;
 
