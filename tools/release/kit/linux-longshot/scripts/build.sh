@@ -1449,7 +1449,7 @@ elif [[ -n $pack_from && -e $pack_from ]]; then
     if [[ ! -f $mod/coop_puppet.json ]]; then say '  puppet pack: none yet'
     elif [[ $(cat "$mod/.coop-stamp" 2>/dev/null) != "$pack_stamp" ]]; then say '  puppet pack: made for another pack tool or other Character Select characters'
     fi
-    say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; longer with the Character Select mod: the voices of its characters are made from your game the first time and kept for later updates) ...'
+    say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
     # numpy makes Character Select's voices from the game's own clips (docs/puppet.md); without it they are silent.
     if ! "$PY" -I -c 'import numpy' 2>/dev/null; then
         "$PY" -I -m pip install --quiet numpy >/dev/null 2>&1 || true
@@ -1457,7 +1457,7 @@ elif [[ -n $pack_from && -e $pack_from ]]; then
             say "  numpy could not be installed in Longshot's builder Python: Character Select's characters stay silent"
     fi
     [[ -n ${OOT_COOP_PACK_FRESH-} ]] || pack_save   # (kept: switching Character Select back puts it back in seconds)
-    if "$PY" -I -B "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab --puppet-body=auto --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$DATA/voice-cache" 2>&1 | sed 's/^/    /'; then
+    if "$PY" -I -B -u "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab --puppet-body=auto --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$DATA/voice-cache" 2>&1 | sed 's/^/    /'; then
         printf '%s' "$pack_stamp" >"$mod/.coop-stamp"
         rm -f "$pack_asked"
     else
