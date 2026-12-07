@@ -949,15 +949,22 @@ function Find-KitHookshotGameToCopy([string]$Kit, [string]$Stamp, [string[]]$Oth
     return ''
 }
 
+# The co-op game cache of the 0.13 kits on this PC: OOT_COOP_HS_CACHE or %LOCALAPPDATA%\oot-coop\hs-cache ('' when
+# neither can be named). tools/hookshot/hs.py fills it (test lanes, dev PCs; it holds junctions); no player kit does, and
+# nothing in the kit removes it.
+function Get-KitV3CacheRoot {
+    if ($env:OOT_COOP_HS_CACHE) { return $env:OOT_COOP_HS_CACHE }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'oot-coop\hs-cache') }
+    return ''
+}
+
 # A built game in the co-op game cache on this PC made from $Stamp (Get-KitHookshotStamp): <cache>\<key>\game, where
 # <cache> is OOT_COOP_HS_CACHE or %LOCALAPPDATA%\oot-coop\hs-cache (tools/hookshot/hs.py fills it; it keeps the last 3
 # builds). Its game folders hold nothing of a player's. $Dlss, $Fsr4: as Find-KitHookshotGameToCopy's. Returns the game
 # folder, or ''.
 function Find-KitHookshotCachedGame([string]$Stamp, [string]$Root = '', [bool]$Dlss = $false, [bool]$Fsr4 = $false) {
     if (-not $Stamp) { return '' }
-    if (-not $Root) {
-        $Root = if ($env:OOT_COOP_HS_CACHE) { $env:OOT_COOP_HS_CACHE } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'oot-coop\hs-cache' } else { '' }
-    }
+    if (-not $Root) { $Root = Get-KitV3CacheRoot }
     if (-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return '' }
     # (as hs.py's key_of: line endings and trailing space do not count)
     $norm = { param($t) (@(("$t" -replace "`r", '').Trim() -split "`n") | ForEach-Object { $_.TrimEnd() }) -join "`n" }

@@ -56,7 +56,7 @@ function Get-TreeState([string]$Dir) {
 }
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("squadala-l4-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$had = @{ L = $env:SQUADALA_LOCALAPPDATA; H = $env:SQUADALA_HOME; D = $env:OOT_COOP_DESKTOP; C = $env:LONGSHOT_CACHE }
+$had = @{ L = $env:SQUADALA_LOCALAPPDATA; H = $env:SQUADALA_HOME; D = $env:OOT_COOP_DESKTOP; C = $env:LONGSHOT_CACHE; V = $env:OOT_COOP_HS_CACHE }
 try {
     # --- 1. Launcher install, no launcher-instance.json: default cache, data\profiles, newest last_played ---
     $lad = Join-Path $root 'lad1'
@@ -192,6 +192,7 @@ public static class FakeLongshot {
     Check ($source -and $source.MadeFor -eq 'v4.0.0' -and $source.Bases -contains $baseSha) 'kit source: made_for and bases (lower case) read'
 
     # --- 12. A whole start on the launcher install (section 1 tree): read-only, own folder, built on their cache ---
+    $env:OOT_COOP_HS_CACHE = Join-Path $root 'hs-cache'   # (never this PC's own: checked untouched in 15)
     $env:SQUADALA_HOME = Join-Path $root 'home\Squadala'
     $env:OOT_COOP_DESKTOP = Join-Path $root 'desk'
     New-Item -ItemType Directory -Force -Path $env:OOT_COOP_DESKTOP | Out-Null
@@ -251,7 +252,102 @@ public static class FakeLongshot {
     Check ($b[4] -eq $script:gameAnswer -and ($b -contains "CACHE=$(Join-Path $env:SQUADALA_LOCALAPPDATA 'Longshot\cache\longshot-builder')")) 'no Longshot: the game file asked, the per-user default cache (a later Longshot starts warm)'
     Check ($script:askedLongshot -eq 1 -and $script:askedGame -eq 1) 'no Longshot: "Where is your Longshot?" asked once'
     Check ((Invoke-SquadalaV4Start $kit $source) -eq 0 -and $script:askedLongshot -eq 1 -and $script:askedGame -eq 1) 'no Longshot: the next start asks nothing (install.json, the profile''s game)'
+
+    # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
+    $env:SQUADALA_LOCALAPPDATA = $lad
+    $env:SQUADALA_HOME = Join-Path $root 'home3\Squadala'
+    $script:shaCalls = 0
+    function Get-SquadalaSha256([string]$Path) { if ($Path -like '*Longshot.exe*') { $script:shaCalls++ }; return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    Write-File (Join-Path $kit 'VERSION.txt') 'Squadala! v0.14.0'
+    # (0.13 kit game with save slots: copied first, once)
+    $acct = '5a3c9e1f0b7d24680000000000000001'
+    Write-File (Join-Path $kit 'hookshot\game\image.bin') 'image'
+    Write-File (Join-Path $kit "hookshot\game\user\save\$acct\slot_00") 'v3 slot 0'
+    Write-File (Join-Path $kit "hookshot\game\user\save\$acct\account.sav") 'v3 account'
+    Write-File (Join-Path $kit "hookshot\game\user\save\$acct-coop\slot_00") 'guest'
+    Write-File (Join-Path $env:OOT_COOP_HS_CACHE 'aaaaaaaaaaaaaaaaaaaa\game\x.bin') ('x' * 2048)
+    Check ((Invoke-SquadalaV4Start $kit $source) -eq 0) 'I4: first start from a 0.13 kit: exit 0'
+    $p3 = Join-Path $env:SQUADALA_HOME 'profile'
+    $v3 = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
+    Check ((Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0' -and (Read-Text (Join-Path $p3 "saves\save\$acct\account.sav")) -eq 'v3 account') 'I4: the 0.13 kit game''s slots copied into saves\save\<account>'
+    Check (-not (Test-Path (Join-Path $p3 'saves\save\slot_01.bin')) -and -not (Test-Path (Join-Path $p3 "saves\save\$acct-coop"))) 'I4: the 0.13 saves come first: no Longshot profile saves, no guest folder'
+    Check ((Test-Path (Join-Path $p3 'settings\settings.ini'))) 'I4: the Longshot settings still copied'
+    $ij = Get-Content -Raw (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ($ij.kit_version -eq '0.14.0' -and $ij.module_sha256 -and $ij.program_size -gt 0 -and $ij.source_time -gt 0) 'I4: install.json keeps kit version, module, program size/time'
+    Write-File (Join-Path $kit "hookshot\game\user\save\$acct\slot_00") 'v3 slot 0 played again'
+    $script:shaCalls = 0
+    $t0 = (Get-Item (Join-Path $v3 'Longshot.exe')).LastWriteTimeUtc
+    Check ((Invoke-SquadalaV4Start $kit $source) -eq 0) 'I4: a start with nothing changed: exit 0'
+    Check ($script:shaCalls -eq 0) "I4: fast check: no program hashed when size + time match install.json ($script:shaCalls)"
+    Check ((Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0') 'I4: 0.13 saves copied once only'
+    Check ((Read-Text (Join-Path $env:OOT_COOP_HS_CACHE 'aaaaaaaaaaaaaaaaaaaa\game\x.bin')) -eq ('x' * 2048) -and -not ((Get-Content -Raw (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json).PSObject.Properties.Name -contains 'v3_cache_removed')) 'I4: hs-cache (hs.py''s, test lanes) untouched after a good v4 start'
+    # (a newer kit, module only: seconds, the program not written)
+    $kit2 = Join-Path $root 'Squadala Kit 2'
+    Copy-Item -LiteralPath $kit -Destination $kit2 -Recurse
+    Write-File (Join-Path $kit2 'VERSION.txt') 'Squadala! v0.14.1'
+    Write-File (Join-Path $kit2 'hookshot\hookshot_coop.dll') 'module 2'
+    $src2 = Get-SquadalaProgramSource $kit2
+    $w = Get-SquadalaUpdateWords $ij (Get-SquadalaKitStamp $kit2) $false
+    Check ($w -match 'Updating Squadala \(0\.14\.0 -> 0\.14\.1\): co-op files only, seconds') "I4: module-only update words ($w)"
+    Check ((Invoke-SquadalaV4Start $kit2 $src2) -eq 0) 'I4: module-only update: exit 0'
+    Check ((Get-Item (Join-Path $v3 'Longshot.exe')).LastWriteTimeUtc -eq $t0 -and -not (Test-Path (Join-Path $v3 'Longshot.exe.previous'))) 'I4: module-only update: the program is not written again'
+    Check ((Read-Text (Join-Path $v3 'squadala\hookshot_coop.dll')) -eq 'module 2' -and (Get-Content -Raw (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json).kit_version -eq '0.14.1') 'I4: module-only update: the new module in the module home, install.json says 0.14.1'
+    # (a new program: the old one kept until the new game is built)
+    $kit3 = Join-Path $root 'Squadala Kit 3'
+    Copy-Item -LiteralPath $kit2 -Destination $kit3 -Recurse
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $kit3 'longshot4\Longshot.exe')) + [byte[]](1, 2, 3)
+    [System.IO.File]::WriteAllBytes((Join-Path $kit3 'longshot4\Longshot.exe'), $bytes)
+    $src3 = Get-SquadalaProgramSource $kit3
+    $oldSha = Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')
+    $env:FAKE_BUILD_EXIT = '121'
+    Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 1) 'I4: program update, build fails: exit 1'
+    Check ((Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe.previous')) -eq $oldSha -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src3.Exe)) 'I4: program update: the old program kept as Longshot.exe.previous until built'
+    # (a second program update before a good build: the .previous, the last program built with, is kept; hashed once each)
+    $kit4 = Join-Path $root 'Squadala Kit 4'
+    Copy-Item -LiteralPath $kit3 -Destination $kit4 -Recurse
+    $b4 = [System.IO.File]::ReadAllBytes((Join-Path $kit4 'longshot4\Longshot.exe')); $b4[$b4.Length - 1] = [byte](($b4[$b4.Length - 1] + 1) % 256)
+    [System.IO.File]::WriteAllBytes((Join-Path $kit4 'longshot4\Longshot.exe'), $b4)
+    $src4 = Get-SquadalaProgramSource $kit4
+    $script:shaCalls = 0
+    Check ((Invoke-SquadalaV4Start $kit4 $src4) -eq 1) 'I4: second program update, build fails again: exit 1'
+    Check ($script:shaCalls -eq 3) "I4: changed program of the same size: kit, installed and copy hashed once each ($script:shaCalls)"
+    Check ((Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe.previous')) -eq $oldSha -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src4.Exe)) 'I4: second update before a good build: the first .previous (last built with) kept'
+    $env:FAKE_BUILD_EXIT = ''
+    Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 0 -and -not (Test-Path (Join-Path $v3 'Longshot.exe.previous'))) 'I4: program update: built, the old program removed'
+    # (repair: the program written again, then verify --profile --repair)
+    Remove-Item -LiteralPath (Join-Path $v3 'verify.txt') -ErrorAction SilentlyContinue
+    Check ((Invoke-SquadalaV4Start $kit3 $src3 -Repair) -eq 0) 'I4: -Repair: exit 0'
+    $vf = (Read-Text (Join-Path $v3 'verify.txt')) -split "`n"
+    Check (($vf[0..5] -join '|') -eq "verify|--profile|$p3|--repair|--output|user") 'I4: -Repair runs verify --profile <ours> --repair'
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    while ($true) {   # (the fake game the last start played may still hold the program for a moment)
+        try { [System.IO.File]::WriteAllText((Join-Path $v3 'Longshot.exe'), 'damaged'); break } catch { if ([DateTime]::UtcNow -gt $until) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+    $said = @(Invoke-SquadalaV4Start $kit3 $src3 -Repair 6>&1)
+    Check (("$($said[-1])" -eq '0') -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src3.Exe)) 'I4: -Repair: a damaged program is written again from the kit'
+    Check (-not ($said | Where-Object { "$_" -match 'Updating Squadala' }) -and ($said | Where-Object { "$_" -match '^Repair: ' })) 'I4: -Repair of a damaged program (same kit): says Repair, not "Updating Squadala"'
+    # (uninstall: keeps the saves when asked, never the Longshot folder)
+    . (Join-Path $scripts 'uninstall.ps1') -NoRun
+    Write-File (Join-Path $env:SQUADALA_HOME 'profileB\saves\save\b.bin') 'b'
+    Write-File (Join-Path $env:SQUADALA_HOME 'profileB\settings\settings.toml') 's'
+    $lbefore = Get-TreeState (Join-Path $lad 'Longshot')
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }   # (the fake game ends)
+    $say = @(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' $env:OOT_COOP_DESKTOP)
+    $left = @(Get-ChildItem -LiteralPath $env:SQUADALA_HOME -Recurse -Directory | ForEach-Object { $_.FullName.Substring($env:SQUADALA_HOME.Length + 1) } | Where-Object { $_ -notlike 'profile*\saves\*' })
+    Check ((($left | Sort-Object) -join ',') -eq 'profile,profile\saves,profileB,profileB\saves') "I4: uninstall keep: only the profiles' saves left ($($left -join ','))"
+    Check ((Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0' -and -not (Test-Path (Join-Path $env:SQUADALA_HOME 'install.json'))) 'I4: uninstall keep: the saves are whole, install.json gone'
+    Check (-not (Test-Path (Join-Path $env:OOT_COOP_DESKTOP 'Squadala.lnk')) -and (Get-TreeState (Join-Path $lad 'Longshot')) -eq $lbefore) 'I4: uninstall: the shortcut gone, the Longshot folder untouched'
+    Check (($say -join ' ') -match 'saves are kept') 'I4: uninstall keep: said where the saves are'
+    $script:askedLongshot = 0
+    Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 0 -and (Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0' -and $script:SquadalaSavesFrom -eq 'kept') 'I4: a reinstall uses the kept saves'
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+    [void](Invoke-SquadalaUninstall $env:SQUADALA_HOME 'delete' $env:OOT_COOP_DESKTOP)
+    Check (-not (Test-Path $env:SQUADALA_HOME)) 'I4: uninstall delete: the Squadala folder is gone'
+    Check ((@(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' '') -join ' ') -match 'not installed') 'I4: uninstall with nothing installed says so'
 } finally {
+    $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
     $env:FAKE_BUILD_EXIT = ''
     Start-Sleep -Milliseconds 300

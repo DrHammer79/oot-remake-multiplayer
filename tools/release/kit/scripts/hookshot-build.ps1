@@ -88,6 +88,12 @@ $hs = Join-Path $kit 'hookshot'
 Set-KitTls   # (kit-mirror: Tls12 added to what Windows enables, and Tls13 where .NET has it; was Tls12 alone)
 [void](Update-KitNucleusHandler $kit)   # (every build and every Update.bat: Nucleus's copy of the handler is the kit's)
 if ($Repair) {
+    # A Longshot 4 kit (0.14.0 on: longshot4\ or scripts\squadala-builders.json): no 0.13 game to repair; an older
+    # kit's Update.bat runs this after it put such a kit in. Its start puts the co-op files in (longshot-install.ps1).
+    if ((Test-Path -LiteralPath (Join-Path $kit 'longshot4\squadala-program.json')) -or (Test-Path -LiteralPath (Join-Path $kit 'scripts\squadala-builders.json'))) {
+        Write-Host 'Start Squadala.bat sets Squadala up on Longshot 4 when it starts next (your saves are copied over once).'
+        exit 0
+    }
     # Velvet (2026-11-19): Update.bat updated the kit, but the game's tools\ootrr stayed broken until a start the player
     # never watched. Now Update.bat repairs the game's co-op parts itself (the module step below, seconds) while the game
     # is closed; what needs a game build stays with the next start ("Start Squadala.bat"), which asks first.
