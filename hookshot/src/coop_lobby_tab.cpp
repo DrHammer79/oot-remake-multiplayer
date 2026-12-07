@@ -271,6 +271,16 @@ std::vector<Tab::Line> Tab::Lines() const {
         return out;
     }
     case Page::kPlayers: {
+        // (state is told by a NOTE at the top of the page: design-menu-ux 3.2)
+        // Before a file is loaded (at the title or the file select) this game has no place yet.
+        if (std::any_of(lobby_.players.begin(), lobby_.players.end(),
+                        [](const Player& pl) { return pl.self && pl.place.empty(); })) {
+            note("Load your file to play: the others see you once you do.");
+        }
+        // Row 415: a race (the host's Race mode) shares nothing of the world, so everyone can see why (own seeds).
+        if (lobby_.race) {
+            note("Race mode: everyone plays their own world; nothing of it is shared.");
+        }
         const std::vector<const Player*> all = Ordered(lobby_.players);
         const int pages = PlayersPages(), page = PlayersPage();
         const std::size_t first = static_cast<std::size_t>(page) * kPlayersPerPage;
@@ -297,22 +307,13 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (pages > 1) {   // (the list's count, "< 1 of 2 >": Left and Right or A turn it, round)
             Line l;
             l.row.name = "Page";
-            l.row.value = std::to_string(page + 1) + " of " + std::to_string(pages);
+            l.row.value = std::to_string(page + 1) + CoopI18n::Tr(" of ") + std::to_string(pages);
             l.row.own_value = true;
             l.row.kind = RowKind::kChoice;
             l.row.left = l.row.right = true;
             l.act = Act::kPlayersPage;
             l.help = "Left and Right (or A) turn the page of players.";
             out.push_back(std::move(l));
-        }
-        // Before a file is loaded (at the title or the file select) this game has no place yet.
-        if (std::any_of(lobby_.players.begin(), lobby_.players.end(),
-                        [](const Player& pl) { return pl.self && pl.place.empty(); })) {
-            note("Load your file to play: the others see you once you do.");
-        }
-        // Row 415: a race (the host's Race mode) shares nothing of the world, so everyone can see why (own seeds).
-        if (lobby_.race) {
-            note("Race mode: everyone plays their own world; nothing of it is shared.");
         }
         return out;
     }
@@ -379,7 +380,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         action(CoopI18n::TrAround("Refuse ", who), Act::kDeny,
                CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true);
         if (lobby_.asking.size() > 1) {
-            note("+" + std::to_string(lobby_.asking.size() - 1) + " more asks", true);
+            note(CoopI18n::TrAround("+", std::to_string(lobby_.asking.size() - 1), " more asks"), true);
         }
         return out;
     }
@@ -425,6 +426,9 @@ void Tab::LeaveChat() {
 
 void Tab::Set(Lobby lobby) {
     const bool was_connected = lobby_.connected;
+    if (page_ == Page::kChat && (!lobby.connected || lobby.connected != was_connected)) {
+        LeaveChat();   // (out of the game with the Chat page up: what it showed is seen, from the lines it showed)
+    }
     lobby_ = std::move(lobby);
     if (!lobby_.connected || lobby_.connected != was_connected) {
         // In or out of a game: the top page again, cursor on button 1 (design-menu-ux 4.4).
@@ -695,6 +699,7 @@ bool Tab::Press(Input input) {
         case Input::kBack:
             typing_ = false;
             typed_.clear();
+            place_ = {};   // (B returns to the newest, as sending does: design-menu-ux 3.3)
             return true;
         case Input::kErase:
             if (!typed_.empty()) typed_.pop_back();

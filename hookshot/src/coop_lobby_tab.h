@@ -196,5 +196,10 @@ bool MenuChar(std::uint32_t cp);
 bool MenuSetTyped(const std::vector<std::uint32_t>& text);
 // ZL / ZR on this tab's list (Tab::Turn).
 void MenuTurn(int dir);
+// The keyboard while Say something is typed into (as CoopModsTab::Key): Enter says it, Esc stops, Backspace erases;
+// every other key is taken (its character comes as MenuChar). false when the tab is not typing (or F1 / Insert).
+bool MenuKey(std::uint32_t vk);
+// Say something is typed into: the game gets no keys (coop_pause.cpp KeysTaken).
+bool KeysTaken();
 
 }  // namespace CoopLobbyTab

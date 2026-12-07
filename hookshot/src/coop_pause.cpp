@@ -2300,6 +2300,9 @@ bool Key(std::uint32_t vk, bool repeat) {
     if (CoopModsTab::Key(vk, repeat)) {  // the Mods tab's text field, while it is typed into
         return true;
     }
+    if (CoopLobbyTab::MenuKey(vk)) {   // the Lobby's Say something, while it is typed into (design-menu-ux 3.3)
+        return true;
+    }
     MenuLock lock(__func__);
     if (!g_shown && !g_native) {
         return false;
@@ -2342,6 +2345,9 @@ bool Char(std::uint32_t cp) {
     if (CoopModsTab::Char(cp)) {
         return true;
     }
+    if (CoopLobbyTab::MenuChar(cp)) {   // the Lobby's Say something
+        return true;
+    }
     MenuLock lock(__func__);
     if ((!g_shown && !g_native) || !g_menu.typing()) {
         return false;
@@ -2365,8 +2371,11 @@ bool SetText(int tab, int row, const std::vector<std::uint32_t>& text) {
     if (tab == kModsTab) {
         return CoopModsTab::SetTyped(text);
     }
+    if (tab == kLobbyTab) {
+        return CoopLobbyTab::MenuSetTyped(text);   // (Say something, design-menu-ux 3.3)
+    }
     if (tab != kMultiplayerTab) {
-        return false;   // (the lobby tab has no field)
+        return false;
     }
     MenuLock lock(__func__);
     if ((!g_shown && !g_native) || !g_menu.typing()) {
@@ -2376,7 +2385,7 @@ bool SetText(int tab, int row, const std::vector<std::uint32_t>& text) {
 }
 
 bool KeysTaken() {
-    if (CoopModsTab::KeysTaken()) {
+    if (CoopModsTab::KeysTaken() || CoopLobbyTab::KeysTaken()) {
         return true;
     }
     MenuLock lock(__func__);
