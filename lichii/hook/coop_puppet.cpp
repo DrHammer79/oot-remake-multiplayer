@@ -1100,6 +1100,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     // rc4 tour: a shown, dressed real Player IS their shown copy (LiveMask: the fairy, the name
                     // tag, the boxes), as a drawn puppet or donor is below; parked, their donor sets it instead.
                     // (LiveSeenActor stays the perception puppet's only: SeenPuppetActor is never a real Player.)
+                    // Row 521 (design-fix-521 1d): only our Link sets the game's current dungeon room (the HUD
+                    // minimap's floor, the room's light and room queries): clear the room write of every other
+                    // player's Player whose table the guard accepted (never our Link's: Set/SetSeat refuse it).
+                    const auto clear_sets_room = [&](std::uint64_t table, std::uint64_t local_table) {
+                        const auto write = [&guest](std::uint64_t a, const void* in, std::size_t size) {
+                            return guest.Write(a, in, size);
+                        };
+                        if (!CoopNativeGuard::ClearSetsRoom(read, write, table, local_table)) return;
+                        static int s_room_said = 0;  // first 4 a run, then silent
+                        if (s_room_said < 4 && log_) {
+                            ++s_room_said;
+                            log_("coop: map: P" + std::to_string(slot.number) + "'s Player " + Hex(slot.actor) +
+                                " no longer sets the game's dungeon room (only our Link does)");
+                        }
+                    };
                     const auto native_live = [&] {
                         if (input_.scene == slot.scene && slot.number < 32) live |= 1u << slot.number;
                     };
@@ -1118,7 +1133,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t unit = 0, local_unit = 0;
                         std::uint32_t id = 0, local_id = 0;
                         auto starter = CoopNativeGuard::Starter::none;
-                        if (CoopNativeGuard::Set(slot.number, table, local_table) && local_link != 0 &&
+                        const bool listed = CoopNativeGuard::Set(slot.number, table, local_table);
+                        if (listed) clear_sets_room(table, local_table);  // row 521
+                        if (listed && local_link != 0 &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorUnit, unit) &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorId, id) &&
                             ReadValue(guest, local_link + CoopNativeGuard::kActorUnit, local_unit) &&
@@ -1147,7 +1164,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t local_table = 0;
                         if (local_link != 0 && ReadValue(guest, local_link + addr::kActorParts, local_table) &&
                             local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
-                            CoopNativeGuard::SetSeat(slot.number, table, local_table);
+                            if (CoopNativeGuard::SetSeat(slot.number, table, local_table)) {
+                                clear_sets_room(table, local_table);  // row 521
+                            }
                         } else {
                             CoopNativeGuard::Clear(slot.number);
                         }
