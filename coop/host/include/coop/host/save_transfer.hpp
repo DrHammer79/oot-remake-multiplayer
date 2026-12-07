@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -364,8 +365,13 @@ enum class WriteResult {
 // Row 249: the guest's own values (keep_own_values first, from the slot there now) go into the host's progress.sav
 // before it is written; `own_kept` (optional) says how many (-1: none kept yet, the first join: a new player's values,
 // new_player_values, are the start; row 328: never the host's wallet, bags and bottles).
+// Row 519 (3.5): with extra own values set (set_extra_own_values: Character Select's pick and options), those are the
+// guest's too: from the kept file when it vouches for them (head 2), else from `own_dir`'s newest slot (the pick made
+// in the player's own game), else the pick is 0 (Link), never the host's; the kept file is then rewritten with head 2.
+// `fix` (optional) runs on progress.sav AFTER the own values are in (rows 239-241: a pick with no model here -> Link).
 WriteResult write_coop_save(const std::filesystem::path& coop_dir, const SaveSlot& slot,
-                            const std::filesystem::path& own_dir, int* own_kept = nullptr);
+                            const std::filesystem::path& own_dir, int* own_kept = nullptr,
+                            const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
 
 // Which save folder a game plays from (issue 167). Never from coop.ini's address: an invite join is 127.0.0.1
 // (the join helper) and an old address may be a friend's while this player now hosts.
@@ -582,7 +588,13 @@ struct OwnValue {
   std::uint32_t value;
   bool operator==(const OwnValue&) const = default;
 };
-// The per-player values a progress.sav holds, in item_flags() order.
+// Row 519 (3.5): values that are each player's own beside the items' (Character Select's saved values: the module
+// sets them at start; process-wide; empty, the default, is row 249's behaviour exactly, bytes and all). Item hashes,
+// 0 and repeats are left out. Each is read and written inline where a save has it (Int/Enum/UInt, else Bool), with no
+// capacity limit; a value that is not inline (a string, an array) is never read.
+void set_extra_own_values(std::vector<std::uint32_t> hashes);
+std::vector<std::uint32_t> extra_own_values();
+// The per-player values a progress.sav holds, in item_flags() order, then the extras it has (extra_own_values order).
 std::vector<OwnValue> read_own_values(std::span<const std::uint8_t> progress);
 // `own` written into a progress.sav in place, each where that save has it, never above that save's own capacity for
 // it (wallet, bomb bag, quiver, bullet bag, stick and nut capacity, MPMax, MaxLife; at least 0), a bottle's content
@@ -593,13 +605,24 @@ int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue
 std::vector<OwnValue> new_player_values(std::span<const std::uint8_t> progress);
 
 inline constexpr std::string_view kOwnValuesFile = "coop-own-values.txt";
-std::string own_values_text(std::span<const OwnValue> own);
-// Nothing for a text that is not one (another version, a damaged line).
+// `trusted`: head "coop-own-values 2" (row 519 3.5: the extras in it, and in the co-op slot after it, are this
+// player's); else "coop-own-values 1".
+std::string own_values_text(std::span<const OwnValue> own, bool trusted = false);
+// Nothing for a text that is not one (another version, a damaged line). Both heads are read.
 std::optional<std::vector<OwnValue>> parse_own_values(std::string_view text);
+struct KeptValues {
+  std::vector<OwnValue> values;
+  bool trusted = false;  // head 2
+};
+std::optional<KeptValues> parse_kept_values(std::string_view text);
 // The newest slot of a co-op folder read and its values kept in kOwnValuesFile (written whole). False when there is no
-// slot to read (the file, if any, is left as it is), not a co-op folder, or it could not be written.
+// slot to read (the file, if any, is left as it is), not a co-op folder, or it could not be written. The slot's extras
+// are kept (head 2) only when the file it replaces had head 2; else only its item values (head 1): they may be the
+// host's (row 519 3.5).
 bool keep_own_values(const std::filesystem::path& coop_dir);
 // The values kept in a co-op folder, or nothing (none kept yet: the guest's first join).
 std::optional<std::vector<OwnValue>> kept_own_values(const std::filesystem::path& coop_dir);
+// The same with its head (trusted: head 2).
+std::optional<KeptValues> kept_values(const std::filesystem::path& coop_dir);
 
 }  // namespace coop::host::save
