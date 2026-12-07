@@ -1660,6 +1660,10 @@ private:
     // every kDressAgainMs while any is set (a model that was not loaded yet). Never when the bytes at its
     // place are not the ones the pack names (another build of the mod, or its code is not in the game).
     std::optional<Call> Dress(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    // Row 510: a player's relayed sounds / effects on the body shown for them (a puppet or their shown real Player),
+    // and their Navi's keys on their fairy (their own slot only).
+    std::optional<Call> HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms);
+    std::optional<Call> NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms);
     static constexpr std::uint64_t kDressAgainMs = 3000;
     std::optional<Call> Hold(Slot& slot, const Target& target, Guest& guest,
                              std::uint64_t now_ms);

@@ -782,7 +782,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         if (!NativeShown(t)) {
             d = t;  // (a copy of its target: drawn, animated and equipped as their puppet)
             d.why = "stand-in for the real Player";
-            t.sounds.clear();  // (heard on the stand-in: the parked real Player plays none)
+            // (heard on the stand-in: the parked real Player plays none). Row 510: but their Navi's keys stay on
+            // their own slot (NaviKeysCall: a donor never plays them, so dropped here they were never heard).
+            t.sounds.erase(std::remove_if(t.sounds.begin(), t.sounds.end(),
+                                          [](const CoopLinkSound::Sound& s) {
+                                              return !(s.effect && s.piece == CoopLinkSound::kNaviPiece);
+                                          }),
+                           t.sounds.end());
         } else {
             d.position = t.position;
             d.rotation = t.rotation;
@@ -2129,9 +2135,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 slot.steps_watch.Frame(slot.actor,
                                  t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
                 const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                std::string relayed;  // row 510: what of it we started from their game (HeardCall), to tell its own apart
+                for (const auto& s : slot.link_sound.started) {
+                    if (!s.name.empty()) relayed += (relayed.empty() ? "" : ",") + s.name;
+                }
                 Say(CoopPuppetSound::StepsLine(slot.number, user,
                                                user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
-                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string(),
+                                               relayed));
             }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
@@ -2140,7 +2151,25 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = NativeGravity(slot, guest)) return c;
             if (auto c = NativeStill(slot, guest)) return c;  // sweep-fix-a A2: after gravity 0, before the setter
             if (slot.body_move) return Move(slot, guest);
-            return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
+            if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
+            if (auto c = Equip(slot, *t, guest, now_ms)) return c;
+            // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
+            // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
+            // own slot, either way (NaviKeysCall).
+            if (t->show != Show::hide) {
+                if (!slot.native_parked) {
+                    if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
+                } else if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
+                    pending_ = Pending::link_effect;
+                    return c;
+                }
+                return NaviKeysCall(slot, guest, now_ms);
+            }
+            if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
+                pending_ = Pending::link_effect;
+                return c;
+            }
+            return std::nullopt;
         }
         // lift-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
         if (auto c = LetGoCall(slot)) {
@@ -2170,92 +2199,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 (our_user_named_ != 0 ? CoopPuppetSound::UserName(guest, our_user_named_) : std::string()) + "'");
         }
         if (t->show != Show::hide) {
-            const std::string who = "P" + std::to_string(slot.number);
-            const auto say = [this](const std::string& line) { Say(line); };
-            if (VoiceLines()) {
-                CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
-            }
-            if (!OcarinaSoundOn()) {
-                // notes are received and logged by the receiver, not played
-            } else if (auto c = CoopPuppetSound::Next(slot.sound, t->ocarina, guest,
-                                                      input_.main_base, slot.actor, slot.block,
-                                                      now_ms, who, say)) {
-                pending_ = Pending::sound;
-                return c;
-            }
-            // The player's own sounds (coop_link_sound.h), while no note is being started:
-            // the two share the block's asset and text cells.
-            if (slot.sound.step == CoopPuppetSound::State::Step::none &&
-                slot.sound.pending == CoopPuppetSound::State::Step::none) {
-                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_sound, sound_budget_, guest, input_.main_base, slot.actor, user,
-                        slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, VoiceLines())) {
-                    pending_ = Pending::link_sound;
-                    return c;
-                }
-            }
-            // The player's own effects (row 310, coop_link_sound.h): their own cells, on the puppet's ELink user.
-            {
-                const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
-                // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
-                const std::uint8_t player = PlayerOf(slot.number);
-                if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
-                    std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
-                                [](const auto& s) { return !s.name.empty(); })) {
-                    slot.link_effect.held_check_ms = now_ms;
-                    if (const auto held = CoopLinkSound::Casting(player, now_ms); !held.empty()) {
-                        CoopLinkSound::ForgetStopped(slot.link_effect, held, CoopPuppetSound::Playing(guest, user),
-                                                     now_ms);
-                    }
-                }
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
-                        slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                    pending_ = Pending::link_effect;
-                    return c;
-                }
-            }
-            // Its held pieces' effects (the sword trail): on the puppet's piece in the same slot, its own ELink user.
-            if (auto c = CoopLinkSound::Leave(slot.link_piece, input_.main_base, slot.block)) {
-                pending_ = Pending::link_piece;
-                return c;
-            }
-            if (slot.link_piece.piece != 0) {
-                const std::uint64_t piece = PieceIn(slot, guest, slot.link_piece.piece - 1u);
-                const std::uint64_t user = piece != 0 ? CoopPuppetSound::EffectUser(guest, piece) : 0;
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_piece, effect_budget_, guest, input_.main_base, piece != 0 ? piece : slot.actor,
-                        user, slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                    pending_ = Pending::link_piece;
-                    return c;
-                }
-            }
-            // Row 316: their Navi's effects, on their fairy (CoopFairy::FairyActor) and its own ELink user. With no
-            // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
-            // handles (Next: another actor), as a puppet made again does.
-            if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
-                const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
-                const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
-                const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
-                if (fairy != 0 && user != 0) {
-                    if (auto c = CoopLinkSound::Next(
-                            slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
-                            [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                        pending_ = Pending::link_navi;
-                        return c;
-                    }
-                }
-                // Her red (Status_Red): on, off, and again on a new fairy.
-                if (auto c = CoopLinkSound::NaviRedNext(slot.navi_red, guest, input_.main_base, fairy, slot.block,
-                                                        now_ms)) {
-                    pending_ = Pending::navi_red;
-                    return c;
-                }
-            }
+            if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
+            if (auto c = NaviKeysCall(slot, guest, now_ms)) return c;
         } else if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
             // design-nayru-puppet: a hidden body plays no Link effect (the body shown carries the held ones).
             pending_ = Pending::link_effect;
@@ -2731,6 +2676,109 @@ std::optional<Call> Director::Dress(Slot& slot, const Target& target, Guest& gue
 // gauntlets) with the game's own call (addr::kUnequipArmor); a sword or a
 // shield, which has no known call, or armor the call refused, by making the
 // puppet again without it (slot.remake; issue 91: a mask taken off stayed on).
+// Row 510: what player t's game sent of their own Link (coop_link_sound.h: sounds, effects, held pieces' effects),
+// started on the body shown for them, with the same calls for a puppet and for a shown real Player. Until row 510 the
+// real Player's branch of Next returned before these, so a walking player (shown by their real Player since 0.13.2)
+// was heard with none of their relayed footsteps, voice or effects, and Nayru's Love carried onto it
+// (HeldEffectsSlot) never started. A name the body already plays itself is not started again (AlreadyPlaying).
+std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
+    const std::string who = "P" + std::to_string(slot.number);
+    const auto say = [this](const std::string& line) { Say(line); };
+    if (VoiceLines()) {
+        CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
+    }
+    if (!OcarinaSoundOn()) {
+        // notes are received and logged by the receiver, not played
+    } else if (auto c = CoopPuppetSound::Next(slot.sound, t.ocarina, guest,
+                                              input_.main_base, slot.actor, slot.block,
+                                              now_ms, who, say)) {
+        pending_ = Pending::sound;
+        return c;
+    }
+    // The player's own sounds (coop_link_sound.h), while no note is being started:
+    // the two share the block's asset and text cells.
+    if (slot.sound.step == CoopPuppetSound::State::Step::none &&
+        slot.sound.pending == CoopPuppetSound::State::Step::none) {
+        const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+        if (auto c = CoopLinkSound::Next(
+                slot.link_sound, sound_budget_, guest, input_.main_base, slot.actor, user,
+                slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, VoiceLines())) {
+            pending_ = Pending::link_sound;
+            return c;
+        }
+    }
+    // The player's own effects (row 310, coop_link_sound.h): their own cells, on the puppet's ELink user.
+    {
+        const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
+        // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
+        const std::uint8_t player = PlayerOf(slot.number);
+        if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
+            std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
+                        [](const auto& s) { return !s.name.empty(); })) {
+            slot.link_effect.held_check_ms = now_ms;
+            if (const auto held = CoopLinkSound::Casting(player, now_ms); !held.empty()) {
+                CoopLinkSound::ForgetStopped(slot.link_effect, held, CoopPuppetSound::Playing(guest, user),
+                                             now_ms);
+            }
+        }
+        if (auto c = CoopLinkSound::Next(
+                slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
+                slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+            pending_ = Pending::link_effect;
+            return c;
+        }
+    }
+    // Its held pieces' effects (the sword trail): on the puppet's piece in the same slot, its own ELink user.
+    if (auto c = CoopLinkSound::Leave(slot.link_piece, input_.main_base, slot.block)) {
+        pending_ = Pending::link_piece;
+        return c;
+    }
+    if (slot.link_piece.piece != 0) {
+        const std::uint64_t piece = PieceIn(slot, guest, slot.link_piece.piece - 1u);
+        const std::uint64_t user = piece != 0 ? CoopPuppetSound::EffectUser(guest, piece) : 0;
+        if (auto c = CoopLinkSound::Next(
+                slot.link_piece, effect_budget_, guest, input_.main_base, piece != 0 ? piece : slot.actor,
+                user, slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+            pending_ = Pending::link_piece;
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+// Row 316 / row 510: their Navi's keys on their fairy. Only the player's own slot plays them (their puppet, or their
+// real Player shown or parked: the fairy does not change with the body), never a look donor standing in.
+std::optional<Call> Director::NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms) {
+    const std::string who = "P" + std::to_string(slot.number);
+    const auto say = [this](const std::string& line) { Say(line); };
+    // Row 316: their Navi's effects, on their fairy (CoopFairy::FairyActor) and its own ELink user. With no
+    // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
+    // handles (Next: another actor), as a puppet made again does.
+    if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+        const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
+        const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
+        const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
+        if (fairy != 0 && user != 0) {
+            if (auto c = CoopLinkSound::Next(
+                    slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
+                    [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+                pending_ = Pending::link_navi;
+                return c;
+            }
+        }
+        // Her red (Status_Red): on, off, and again on a new fairy.
+        if (auto c = CoopLinkSound::NaviRedNext(slot.navi_red, guest, input_.main_base, fairy, slot.block,
+                                                now_ms)) {
+            pending_ = Pending::navi_red;
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& guest,
                                     std::uint64_t now_ms) {
     if (anim_ && now_ms - slot.gear_log_ms >= 2000) {
