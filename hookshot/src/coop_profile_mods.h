@@ -71,5 +71,11 @@ std::optional<std::string> AddEntryText(std::string_view text, const Entry& e);
 // Reads <profile>/profile.json (no file: an ok empty list).
 List Read(const std::filesystem::path& profile);
 
+// The list the game starts with (design 2.9 P-A "what this run uses"): kept by the boot call (hos_coop_before_mods,
+// before v4's loader reads the file); the Mods page's "Restart needed" compares today's list with it. nullopt: no boot
+// call came (an older game), and the Loader's own read at its start stands in.
+void SetBoot(List list);
+std::optional<List> Boot();
+
 }  // namespace CoopProfileMods
 #endif

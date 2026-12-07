@@ -25,6 +25,8 @@
 #include "coop_mod_screens.h"
 #include "coop_mod_data.h"
 #include "coop_mod_share.h"
+#include "coop_mods_edits.h"
+#include "coop_profile_mods.h"
 #include "coop_part_fallback.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
@@ -159,11 +161,20 @@ std::string Env(const char* name) {
     return v != nullptr ? v : "";
 }
 
-// As Hookshot's host/mods.c finds it.
+// Longshot v4: the profile the builder started the game with (LONGSHOT_PROFILE); empty on v3.
+std::filesystem::path Profile() {
+    const std::string env = Env(CoopProfileMods::kProfileEnv);
+    return env.empty() ? std::filesystem::path() : CoopMods::FromUtf8(env);
+}
+
+// As Hookshot's host/mods.c finds it; on Longshot v4 the profile's mods/ folder (design-longshot4-p4 2.9).
 std::filesystem::path ModsRoot() {
     const std::string env = Env("HOS_MODS");
     if (!env.empty()) {
         return CoopMods::FromUtf8(env);
+    }
+    if (const std::filesystem::path profile = Profile(); !profile.empty()) {
+        return profile / "mods";
     }
     return CoopRuntime::GameDir() / "mods";
 }
@@ -343,9 +354,17 @@ void Start() {
     if (g_loader) {
         return;
     }
-    g_loader = std::make_unique<CoopMods::Loader>(
-        ModsRoot(), CoopMods::Loader::Hooks{[](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); },
-                                            ThisProcess(), ProcessRuns, [] { return CoopPause::ExefsList(); }});
+    CoopMods::Loader::Hooks hooks{[](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); }, ThisProcess(),
+                                  ProcessRuns, [] { return CoopPause::ExefsList(); }};
+    CoopMods::Loader::Profile v4{Profile(), nullptr, nullptr};
+    if (!v4.profile.empty()) {
+        // (v4: profile.json is the list, edits go through the Squadala window; no "as built" exe list: a code mod's
+        // switch needs no build there, v4 builds on its restart, design 2.9 F5)
+        v4.edits = &CoopModsEdits::Global();
+        v4.boot_list = [] { return CoopProfileMods::Boot(); };
+        hooks.exefs_list = nullptr;
+    }
+    g_loader = std::make_unique<CoopMods::Loader>(ModsRoot(), std::move(hooks), std::move(v4));
     g_loader->Start();
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };
@@ -508,6 +527,8 @@ void Frame() {
         g_running = true;
     }
     if (g_running) {
+        g_loader->Tick();   // (v4: switches waiting for the Squadala window, sent once it can edit; g_loader is set
+                            // before g_pending)
         g_host->Frame();
     }
 }

@@ -59,6 +59,7 @@ bool View(CoopPauseMenu::View* out, bool* on_mod_page) {
     std::lock_guard lock(g_mutex);
     Tab* tab = TheTab();
     if (tab == nullptr) return false;
+    tab->Poll();   // (v4: the window's answers to the page's edits, coop_mods_edits.h)
     *out = tab->view();
     *on_mod_page = tab->on_mod_page();
     return true;

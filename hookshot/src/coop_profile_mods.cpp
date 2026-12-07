@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 
 #include "coop_mod_json.h"
@@ -313,6 +314,21 @@ List Read(const std::filesystem::path& profile) {
     }
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     return Parse(text);
+}
+
+namespace {
+std::mutex g_boot_mutex;
+std::optional<List> g_boot;
+}  // namespace
+
+void SetBoot(List list) {
+    const std::lock_guard lock(g_boot_mutex);
+    g_boot = std::move(list);
+}
+
+std::optional<List> Boot() {
+    const std::lock_guard lock(g_boot_mutex);
+    return g_boot;
 }
 
 }  // namespace CoopProfileMods
