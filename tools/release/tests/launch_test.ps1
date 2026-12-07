@@ -2783,5 +2783,33 @@ try {
 } finally {
     Remove-Item -LiteralPath $om -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# --- Row 505, the whole class: kit-paths.ps1's Join-Path (a function over the cmdlet) never asks for the drive.
+$free505 = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
+Check ((Get-Command Join-Path).CommandType -eq 'Function') 'row 505: Join-Path is kit-paths.ps1''s function after dot-sourcing it'
+if ($free505) {
+    $r = $null; $threw = ''
+    try { $r = Join-Path "$($free505):\a" 'b' } catch { $threw = "$_" }
+    Check (-not $threw -and $r -eq "$($free505):\a\b") "row 505: Join-Path on a gone drive joins, no throw [$threw|$r]"
+    $threw = ''; $h = $null
+    try { $h = @(Get-KitLongshotHomes -Named "$($free505):\LongshotBuilder" -LocalAppData '') } catch { $threw = "$_" }
+    Check (-not $threw -and -not ($h | Where-Object { $_.path -like "$($free505):*" })) "row 505: a Longshot Builder home on a gone drive is no home, no throw [$threw]"
+}
+Check ((Join-Path 'C:\a\' '\b/c') -eq 'C:\a\b\c') 'row 505: a rooted child joins under the base as Join-Path does (Combine dropped the base)'
+Check ((Join-Path '\' 'x') -eq '\x' -and (Join-Path 'C:' 'x') -eq 'C:\x' -and (Join-Path '.' 'x') -eq '.\x' -and (Join-Path 'C:\a' '') -eq 'C:\a\') 'row 505: roots, drives, . and an empty child join as the cmdlet does'
+Check ((Join-Path '\\srv\sh' 'x') -eq '\\srv\sh\x' -and (Join-Path 'HKCU:\Software' 'Valve') -eq 'HKCU:\Software\Valve') 'row 505: a share and a registry path join as the cmdlet does'
+$two = @(Join-Path @('C:\a', 'D:\b') 'c')
+Check ($two.Count -eq 2 -and $two[0] -eq 'C:\a\c' -and $two[1] -eq 'D:\b\c') 'row 505: several folders give one join each, as the cmdlet does'
+foreach ($bad in @('', $null)) {
+    $threw = $false; try { [void](Join-Path $bad 'b') } catch { $threw = $true }
+    Check $threw 'row 505: an empty folder to join to throws, as the cmdlet does (callers inside try rely on it)'
+}
+# The function takes the positional form only (arrays included, tested above): no kit script may use -Resolve,
+# -ChildPath, -Path or a pipeline into Join-Path.
+$scan505 = @(Get-ChildItem -LiteralPath (Join-Path $kitSrc 'scripts') -Filter '*.ps1' | ForEach-Object {
+    $f = $_.Name
+    Select-String -LiteralPath $_.FullName -Pattern '(\|\s*Join-Path\b)|(\bJoin-Path\s+-)' | ForEach-Object { "$($f):$($_.LineNumber)" }
+})
+Check ($scan505.Count -eq 0) "row 505: no kit Join-Path with a named parameter or from a pipeline [$($scan505 -join ', ')]"
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
