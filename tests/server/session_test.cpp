@@ -9864,6 +9864,29 @@ TEST_CASE("SH5: own_owner parts spread over the players, keep them, and never fo
   CHECK(messages_to<HandoverAsk>(h, 3) == std::vector<HandoverAsk>{{placed(9), 1, 1}});
 }
 
+TEST_CASE("SH5: a stun on a part hands the root only, every part keeps its player") {
+  PartHarness h;
+  h.run(250'000);
+  h.answer(1, placed(8), 0);
+  h.answer(1, placed(9), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  REQUIRE(h.session.object_owner(placed(9)) == owned(3, 1));
+  h.clear();
+  h.receive(2, Damage{0, placed(9), 1, 0, 0, {}, {}}, kChannelOwnership);  // player 2 stuns its copy of 3's tentacle
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});  // the root (root_id)
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 11)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.clear();
+  h.run(10 * kSecond);
+  // No part follows the root to player 2 (the group-follow rule would move 9 and 10).
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 1));
+  CHECK(h.session.object_owner(placed(9)) == owned(3, 1));
+  CHECK(h.session.object_owner(placed(10)) == owned(1, 0));
+}
+
 TEST_CASE("SH5: without the bit (an older hook) parts follow the root's owner as before") {
   PartHarness h(object_group::boss);
   h.run(5 * kSecond);
