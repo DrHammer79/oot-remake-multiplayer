@@ -1424,15 +1424,6 @@ void Act(const Request& r) {
         g_seed.reset();
         g_seed_run.reset();
         break;
-    case Request::Kind::kResync:   // (G2b) a guest's Resync from host: the host's save again (the chat says how it goes)
-        CoopSave::RequestResync();
-        g_menu.SetNote({"Asked the host for their save again."});
-        break;
-    case Request::Kind::kOpenLobby:   // (G2b) Players / "NAME asks to join": the Lobby tab. Until G3a moves there
-        // from this window, the page says where: L / R to the Lobby tab (its Let in page for an asker)
-        g_menu.SetNote({r.text == "let-in" ? std::string("Let them in or refuse them: the Lobby tab (L / R), Let in.")
-                                           : std::string("Who is in your game: the Lobby tab (L / R).")});
-        break;
     case Request::Kind::kLocalStart:   // (the Local co-op page's Start: this PC's other games, into this game's session)
         LocalAsked(std::atoi(r.text.c_str()));
         break;
