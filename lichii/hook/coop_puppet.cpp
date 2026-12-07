@@ -4200,7 +4200,8 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
     if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
-    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+    // (release: OurLinkLiftRead takes the lift and the throw of one read)
+    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_release);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
     // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw (row 419: logged only; nothing of ours sends a speed).
     if (throws && !own_throw_said_ && own_lifter_ != 0) {
@@ -6222,11 +6223,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                     // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
-                    // kThrowLatchUs before it): the game's own throw flies the copy; left to it until it lands and its
+                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and its
                     // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
                     const std::uint64_t steady = SteadyMs();
                     if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
-                                                  CoopLiftPlayer::kThrowLatchUs / 1000) {
+                                                  CoopLiftPlayer::kThrowLeftUs / 1000) {
                         slot.throw_left.Start(game_read, now_ms);
                         if (slot.throw_left.Active()) {
                             Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
@@ -8200,6 +8201,25 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
 
 std::uint8_t GameHolds() {
     return g_game_holds.load();
+}
+
+OurLinkRead OurLinkLiftRead() {
+    // Row 507 B (review-design-0137-rr N1): the lift and the throw from ONE director read, so a Put/LiftDrop that
+    // clears the throw latch is never a 46 whose throw word went stale apart from its verb. A read that changed
+    // under us (the director stored a new one): taken again.
+    OurLinkRead r;
+    for (int tries = 0; tries < 3; ++tries) {
+        const std::uint64_t at = g_our_lift_ms.load(std::memory_order_acquire);
+        const int lift = g_our_lift.load(std::memory_order_relaxed);
+        const bool throws = g_our_throw.load(std::memory_order_relaxed);
+        if (g_our_lift_ms.load(std::memory_order_acquire) != at) continue;
+        const std::uint64_t now = SteadyMs();
+        if (lift < 0 || at == 0 || (now > at && now - at > kOurLiftStaleMs)) return OurLinkRead{};
+        r.lift = static_cast<CoopLiftPlayer::OurLift>(lift);
+        r.throws = throws;
+        return r;
+    }
+    return OurLinkRead{};  // (never settled: not read this frame)
 }
 
 bool OurLinkThrows() {
