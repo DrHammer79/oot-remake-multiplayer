@@ -445,6 +445,24 @@ bool Refused(const CoopPuppet::Call& c) {
 // (t_copy_game; CoopActorEvents::Ours).
 thread_local bool t_own_call = false;
 thread_local bool t_copy_game = false;
+
+// design-carry-free-actions P1: our Link held in another player's hands and free to act (CoopLiftPlayerGame::HeldFree),
+// never under a game menu over a running world (that menu works the pad, as before). Any thread.
+bool HeldFreeHere() {
+    return CoopLiftPlayerGame::HeldFree() && !CoopPauseWorld::OurInputOff();
+}
+// Our Link's BSA, from the action-verb wrap's held asks (crawl.IsOurs), for the aim fallback's main-verb read.
+std::atomic<std::uint64_t> g_held_bsa{0};
+// The aim fallback (LICHII_COOP_CARRY_FREE_AIMSTICK=1, off): held free and our Link's main verb aims (121 / 5).
+bool HeldAimPass(bool held_free) {
+    if (!held_free || !CoopLiftPlayerGame::CarryFreeAimStick()) return false;
+    const std::uint64_t bsa = g_held_bsa.load(std::memory_order_relaxed);
+    std::int32_t main_now = 0;
+    return bsa != 0 &&
+           CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), &main_now,
+                             sizeof main_now) &&
+           CoopLiftPlayer::AimStickPass(true, true, main_now);
+}
 struct OwnCall {
     explicit OwnCall(bool copy_game) {
         t_own_call = true;
@@ -3724,7 +3742,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             x[0] = 1;
             return 0;
         }
-        if (phase == 0 && ((CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
+        // design-carry-free-actions P1: held free, our Link's own check is not "off" either (the same rule as the pad
+        // site below); this wrap never runs in this game (the pad site's note), counted to prove it (expected 0).
+        const bool held_free = phase == 0 && CoopLiftPlayerGame::On() && HeldFreeHere();
+        if (held_free) CoopLiftPlayerGame::NoteHeldWrap18();
+        if (phase == 0 && ((CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff() && !held_free) ||
                            CoopPauseWorld::OurInputOff())) {
             namespace a = CoopPlayerInput::addr;
             std::uint64_t owner = 0, holder = 0, actor = 0;
@@ -3753,14 +3775,25 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             std::uint64_t actor = 0;
             const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
             if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
-                if (id == CoopPlayerInput::kPadButtons) {
-                    // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
-                    // attack out of Fall); never under a game menu over a running world.
-                    if (menu_off || !CoopLiftPlayerGame::OurFlightButtons()) {
+                // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
+                // attack out of Fall); never under a game menu over a running world. design-carry-free-actions P1:
+                // held free, the buttons and the camera stick (s12/s11) reach it, the move stick (s0/s1) does not
+                // (the aim fallback aside): CoopLiftPlayer::PadWhileOff.
+                const bool held_free = !menu_off && HeldFreeHere();
+                const bool sticks = id != CoopPlayerInput::kPadButtons;
+                const CoopLiftPlayer::HeldPad off = CoopLiftPlayer::PadWhileOff(
+                    menu_off, CoopLiftPlayerGame::OurFlightButtons(), held_free, sticks && HeldAimPass(held_free));
+                if (!sticks) {
+                    if (off.buttons) {
                         x[10] = 0, x[9] = 0, x[8] = 0;
                     }
                 } else {
-                    for (const int r : {0, 1, 12, 11}) CoopPlayerInput::SetSReg(v, r, 0.0f);
+                    if (off.move_stick) {
+                        for (const int r : {0, 1}) CoopPlayerInput::SetSReg(v, r, 0.0f);
+                    }
+                    if (off.camera_stick) {
+                        for (const int r : {12, 11}) CoopPlayerInput::SetSReg(v, r, 0.0f);
+                    }
                 }
             }
         }
@@ -4422,6 +4455,38 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {
             x[0] = CoopBossNative::addr::kActionTaken;
             return 1;
+        }
+        // design-carry-free-actions P1 (owner 12-07: carried players use their slingshot, boomerang, any equipment;
+        // they just can't move): our Link in another player's hands stays in the game's own Wait, whose own children
+        // start every item, attack and the shield. Its own main-slot move/air asks (CoopLiftPlayer::kHeldMoveVerbs) are
+        // taken while it is in Wait already, else rewritten in place to Wait and let through (HeldVerb, RequestToWait).
+        // After the PvP stun (a stunned Link stays stunned) and before the boss table (our Link is no boss).
+        if (!t_own_call && crawl.IsOurs(x[0]) && HeldFreeHere()) {
+            g_held_bsa.store(x[0], std::memory_order_relaxed);
+            std::int32_t main_now = 0;
+            const auto ask = CoopBossNative::ActionFromRequest(r);
+            if (ask && ask->slot == static_cast<std::int32_t>(CoopLiftPlayer::kMainSlot) &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], CoopLiftPlayer::kMainSlot), &main_now,
+                                  sizeof main_now)) {
+                const CoopLiftPlayer::HeldAsk what = CoopLiftPlayer::HeldVerb(ask->verb, main_now);
+                CoopLiftPlayerGame::NoteHeldAsk(ask->verb, what, main_now);
+                if (what == CoopLiftPlayer::HeldAsk::to_wait) {
+                    static_assert(CoopLiftPlayer::held_request::kSize == CoopBossNative::addr::kRequestSize &&
+                                  CoopLiftPlayer::held_request::kPlaces == CoopBossNative::addr::kReqPlaces &&
+                                  CoopLiftPlayer::held_request::kHasPlug == CoopBossNative::addr::kReqHasPlug &&
+                                  CoopLiftPlayer::held_request::kVerb == CoopBossNative::addr::kReqVerb &&
+                                  CoopLiftPlayer::held_request::kFlags == CoopBossNative::addr::kReqFlags &&
+                                  CoopLiftPlayer::held_request::kStartOver == CoopBossNative::addr::kReqStartOver);
+                    CoopLiftPlayer::RequestToWait(r);
+                    if (CoopRuntime::Write(x[1], r.data(), r.size())) {
+                        return 0;  // (the game takes its own request, now Wait)
+                    }
+                }
+                if (what != CoopLiftPlayer::HeldAsk::pass) {  // taken, or a rewrite not written: never a move
+                    x[0] = CoopBossNative::addr::kActionTaken;
+                    return 1;
+                }
+            }
         }
         if (!t.ActionsOn()) {
             return 0;
@@ -5583,9 +5648,14 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 CoopModsRuntime::NotePad(b);
                 // Break free (row 312, coop_lift_player.h Victim::Struggle): lifted by another player, mashing the face
                 // buttons or pushing the stick about frees our Link. (Its input check is off then, so the game reads none.)
+                // design-carry-free-actions P1 (owner: the stick "still works for the struggle mechanic"): held free,
+                // only the move stick's pushes count (the buttons are the items), none while the aim fallback aims.
                 namespace pt = CoopPauseTab;
-                CoopLiftPlayerGame::NotePad(b & (pt::kPadA | pt::kPadB | pt::kPadX | pt::kPadY | pt::kPadStickUp |
-                                                 pt::kPadStickDown | pt::kPadStickLeft | pt::kPadStickRight));
+                static_assert((pt::kPadA | pt::kPadB | pt::kPadX | pt::kPadY) == CoopLiftPlayer::kStruggleFaceBits);
+                static_assert((pt::kPadStickUp | pt::kPadStickDown | pt::kPadStickLeft | pt::kPadStickRight) ==
+                              CoopLiftPlayer::kStruggleStickBits);
+                const bool held_free = HeldFreeHere();
+                CoopLiftPlayerGame::NotePad(b & CoopLiftPlayer::StruggleMask(held_free, HeldAimPass(held_free)));
             },
             [] {
                 const uint64_t h = CoopTitle::RowsOurs() || CoopTitle::FocusOffFirst() ? std::uint64_t{0}
