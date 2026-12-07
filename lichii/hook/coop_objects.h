@@ -75,6 +75,9 @@ std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
 // object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// Row 511 G1 (c): whether our current Link has a Liftable component (table+0x2c0 non-null), as the lift gate step last
+// read it; nothing until first read (solo before any read, tests): no check. Any thread.
+std::optional<bool> OurLinkHasLiftable();
 // True PvP's U5 probe: our Link's two guard words as the last walk read them (coop_objects.cpp TheLinkGuardWords:
 // bits 0-7 player part +0x32, bits 8-39 EquipmentUser +0x13a0, bit 63 read); none while PvP native is off.
 std::optional<std::uint64_t> OurLinkGuardWords();

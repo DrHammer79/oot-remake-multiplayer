@@ -380,6 +380,7 @@ private:
             s.link_held_riding.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
+            ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -406,6 +407,7 @@ private:
             s.link_held_riding.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
+            ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             return;
         }
         std::array<float, 3> at{};

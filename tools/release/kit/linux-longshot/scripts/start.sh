@@ -209,6 +209,8 @@ start_merge() {
         say "  Size tables: not merged (no Python): with a mod that has its own size table, the other players can't be shown."
     fi
 }
+# fix-519 3.3 item 2: the kit's folder in each v4 module home, where the game's own start merge looks first (lib.sh).
+while IFS= read -r kit_file; do say "The game's start merge finds this kit: $kit_file"; done < <(kit_v4_squadala_homes | kit_write_coop_kit_file "$DATA")
 start_merge
 # Co-op's Characters tab's code goes with its files (build.sh charsel_native_sync, which merged first and kept what it
 # saw in data/charsel-parked.txt): when this merge, after the pack step, parked them or put them back otherwise (a pack

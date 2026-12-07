@@ -1,6 +1,9 @@
 Split screen with Nucleus Co-op (experimental, Windows): 2 to 4 players on this PC, one game each
 ==============================================================================================
 
+The supported way to play 2 to 4 players on this PC is the kit's own Local co-op: Start Squadala Local
+Co-op.bat (no Nucleus needed). Nucleus stays experimental.
+
 OoTCoop.js in this folder is the Nucleus Co-op handler for Squadala!. Each player runs a full game:
 about 10 GB of RAM per player and a strong graphics card. Build the co-op game first (Start Squadala.bat).
 
@@ -31,6 +34,18 @@ Each time:
    your network (join_lan_host = <host's name> in coop-options.ini picks one). With none after
    60 seconds, pick one under Browse games.
 9. To stop, end the session in Nucleus: it closes the games and the server.
+
+"Access is denied" (Nucleus says "failed setting up the handler ... Win32Exception ... Access is
+denied", or the handler's own message names these steps): Windows refused a link or the game's start.
+Nucleus needs one of these:
+1. Run NucleusCoop.exe as administrator.
+2. Windows Security > Virus & threat protection > Ransomware protection: allow NucleusCoop.exe and
+   longshot.exe, or turn Controlled folder access off.
+3. Keep the kit and Nucleus on the same NTFS drive (not a USB stick or a FAT/exFAT drive).
+4. Delete C:\NucleusApp\content\OoTCoopLongshot (or C:\Nucleus\content\OoTCoopLongshot) and press
+   Play again.
+Or use the kit's own Local co-op instead: Start Squadala Local Co-op.bat (no Nucleus needed). If it
+still fails, run collect-logs.cmd: the zip then has Nucleus's own debug-log.txt.
 
 More: docs\SETUP.md, and on the web docs/play-lan.md, "Split screen (experimental)", and
 tools/nucleus/README.md in https://github.com/daurosk/oot-remake-multiplayer
