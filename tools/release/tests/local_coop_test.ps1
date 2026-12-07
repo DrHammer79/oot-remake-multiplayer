@@ -678,6 +678,40 @@ try {
     Check ($cl.Count -eq 1) 'row 508: F3: no block for that exe: no cause line'
     $script:KitLocalBlockEvents = { param($s) throw 'no access' }
     Check (@(Get-KitLocalBlocked (Get-Date) @('x')).Count -eq 0) 'row 508: F3: Defender''s log not readable: nothing, no throw'
+    # (fix-508-nucleus B1: Longshot 4 runs every player from one exe: the allow line names that exe, not "each player's")
+    $v4exe = Join-Path $game 'v4game\longshot-game.exe'
+    $global:block508 = "Controlled Folder Access blocked $v4exe from making changes."
+    $script:KitLocalBlockEvents = { param($s) @($global:block508) }
+    $cl = @(Get-KitLocalClosedLine 2 ([pscustomobject]@{ ExitCode = 1 }) $v4exe (Get-Date) (Join-Path $game 'no-such.log') -Layout v4)
+    Check ($cl.Count -eq 2 -and $cl[1] -match 'every player''s game is this one exe' -and $cl[1] -notmatch 'each player') "fix-508-nucleus B1: v4 allow line names the one exe ($($cl -join ' | '))"
+    # (review of fix-508-nucleus: the layout comes from the caller, not $Exe's path: a v3 game 1 is the kit's own exe, not
+    # local-players\playerN; the block event names each v3 exe, so the allow line is made)
+    foreach ($v3 in @(@{ P = 1; Exe = (Join-Path $game 'longshot.exe') }, @{ P = 2; Exe = (Join-Path $game 'local-players\player2\longshot.exe') })) {
+        $global:block508 = "Controlled Folder Access blocked $($v3.Exe) from making changes."
+        $cl = @(Get-KitLocalClosedLine $v3.P ([pscustomobject]@{ ExitCode = 1 }) $v3.Exe (Get-Date) (Join-Path $game 'no-such.log') -Layout v3)
+        Check ($cl.Count -eq 2 -and $cl[1] -match 'each player''s longshot\.exe \(game 1: the kit''s game; games 2 and up: its local-players\\playerN\)' -and $cl[1] -notmatch 'this one exe') "fix-508-nucleus B1: v3 game $($v3.P): allow each player's exe ($($cl -join ' | '))"
+    }
+    $global:block508 = "Controlled Folder Access blocked $v4exe from making changes."
+    $cl = @(Get-KitLocalClosedLine 2 ([pscustomobject]@{ ExitCode = 1 }) $v4exe (Get-Date) (Join-Path $game 'no-such.log'))
+    Check ($cl.Count -eq 2 -and $cl[1] -match ([regex]::Escape("> add $v4exe,")) -and $cl[1] -notmatch 'each player|this one exe') "fix-508-nucleus B1: no layout given: the exe only, no layout claimed ($($cl -join ' | '))"
+    $lcSrc = [System.IO.File]::ReadAllText((Join-Path $scripts 'local-coop.ps1'))
+    $calls = @([regex]::Matches($lcSrc, '@\(Get-KitLocalClosedLine [^\r\n]*') | ForEach-Object { $_.Value })
+    Check ($calls.Count -ge 7 -and @($calls | Where-Object { $_ -notmatch ' -Layout v[34]\)$' }).Count -eq 0) "fix-508-nucleus B1: every caller passes its layout ($($calls.Count) calls)"
+    Check (@([regex]::Matches($lcSrc, 'function (Start|Add)-KitLocalCoopV4[\s\S]*?\n}') | ForEach-Object { $_.Value } | Where-Object { $_ -match 'Get-KitLocalClosedLine' -and $_ -match ' -Layout v3\)' }).Count -eq 0) 'fix-508-nucleus B1: the v4 starts pass v4'
+    $script:KitLocalBlockEvents = { param($s) @() }
+    # (fix-508-nucleus B2: a closed game whose log ends in a graphics error: the line quotes it with the GPU memory)
+    $script:KitGpuMemoryOf = { @([pscustomobject]@{ Name = 'Test GPU'; GB = 6 }) }
+    $gfxLog = Join-Path $game 'gfx508.log'
+    Write-File $gfxLog "[info] title`r`n[error] vkAllocateMemory: VK_ERROR_OUT_OF_DEVICE_MEMORY`r`n[info] closing`r`n"
+    $cl = @(Get-KitLocalClosedLine 3 ([pscustomobject]@{ ExitCode = 1 }) $v4exe (Get-Date) $gfxLog)
+    Check ($cl.Count -eq 2 -and $cl[1] -match 'graphics error' -and $cl[1] -match 'VK_ERROR_OUT_OF_DEVICE_MEMORY' -and $cl[1] -match 'Test GPU 6 GB') "fix-508-nucleus B2: graphics error quoted with the GPU memory ($($cl -join ' | '))"
+    Write-File $gfxLog "[info] title`r`n[info] closing`r`n"
+    Check (@(Get-KitLocalClosedLine 3 ([pscustomobject]@{ ExitCode = 1 }) $v4exe (Get-Date) $gfxLog).Count -eq 1) 'fix-508-nucleus B2: no graphics error in the log: no line'
+    Check ((Get-KitLocalGraphicsError (Join-Path $game 'no-such.log')) -eq '') 'fix-508-nucleus B2: no log: nothing, no throw'
+    $script:KitGpuMemoryOf = { @() }
+    Check ((Get-KitLocalGpuText) -eq 'GPU memory unknown') 'fix-508-nucleus B2: no GPU read: says unknown'
+    $script:KitGpuMemoryOf = $null
+    Check (@(Get-KitGpuMemory | Where-Object { -not $_.Name -or $_.GB -le 0 }).Count -eq 0) 'fix-508-nucleus B2: Get-KitGpuMemory on this PC: only named adapters with memory, no throw'
     $script:KitLocalBlockEvents = { param($s) @() }
     $global:l508 = @(); $global:l508Dead = @()
     $script:KitLocalProtectedOf = { param($k) 'C:\Users\someone\Desktop' }

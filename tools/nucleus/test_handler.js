@@ -679,6 +679,10 @@ check(f7threw.indexOf("Access is denied") >= 0 && f7threw.indexOf("Controlled fo
 check(told.length === 1 && told[0] === f7threw, "row 508 F7: the player is told in a message box");
 check(logged.join("\n").indexOf("preflight failed: a file in") >= 0, "row 508 F7: Nucleus's log says which step: " + logged.join(" | "));
 check(startedWindows.length === 0, "row 508 F7: no server started after a refusal");
+check(f7threw.indexOf("StartGame.exe") >= 0 && f7threw.indexOf("exclusions") >= 0,
+      "fix-508-nucleus N0: the text names the antivirus and Nucleus's StartGame.exe: " + f7threw);
+check(/player 1: Game\.Play reached/.test(logged.join("\n")),
+      "fix-508-nucleus N0: Game.Play's first line in Nucleus's log (tells its own link step's failure apart): " + logged.join(" | "));
 var exe0 = fso.BuildPath(instances[0], "longshot.exe");
 fso.MoveFile(exe0, exe0 + ".gone");
 newSession();

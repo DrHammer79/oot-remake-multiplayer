@@ -1949,6 +1949,27 @@ exit 0
         Check ($cl508 -match 'Get-Process lichii, coop_server, longshot') 'row 508: collect-logs notes a running (maybe hidden) longshot'
         Check ($cl508.Contains("Id = 1123, 1124") -and $cl508.Contains("Id = 1000, 1001, 1002") -and $cl508 -match '-MaxEvents \$Max' -and $cl508 -match 'Protect-LogText \$text \$mask') 'row 508: collect-logs notes Defender blocks and the game''s Application crashes, bounded and masked'
         Check ($cl508.Contains("Join-Path `$root 'debug-log.txt'") -and $cl508.Contains("'nucleus\debug-log.txt'") -and $cl508.Contains("'C:\NucleusApp'")) 'row 508 F8: collect-logs zips Nucleus''s own debug-log.txt (from the instances'' root or its usual folders)'
+        # (review of fix-508-nucleus: the handler's Context.Log lines are in Nucleus's app.log, not debug-log.txt: zipped bounded)
+        Check ($cl508.Contains('Get-KitNucleusAppLog $nucDirs') -and $cl508.Contains("'nucleus\app.log'") -and $cl508 -match 'Protect-LogText \$nucApp\.Text \$mask' -and $cl508.Contains('Get-KitNucleusErrorFiles $nucDirs')) 'row 508: collect-logs zips Nucleus''s app.log (masked) and its error files'
+        $na = Join-Path ([System.IO.Path]::GetTempPath()) "coop-nucleus-applog-$PID"
+        try {
+            $naRoot = Join-Path $na 'NucleusApp'; $naDir = Join-Path $naRoot 'content'
+            New-Item -ItemType Directory -Force -Path $naDir | Out-Null
+            $naLines = @('first line') + @(1..400 | ForEach-Object { "filler $_" }) + @('OoT Co-op: player 1: Game.Play reached (x): C:\i1') + @(1..400 | ForEach-Object { "more $_" }) + @('ERROR - Access is denied | Stacktrace: at StartGameUtil.SymlinkGame') + @(1..50 | ForEach-Object { "tail $_" })
+            [System.IO.File]::WriteAllText((Join-Path $naDir 'app.log'), (($naLines -join "`r`n") + "`r`n"))
+            Set-Content -LiteralPath (Join-Path $naDir '07122026_101112.log') -Value 'x'
+            Set-Content -LiteralPath (Join-Path $naDir 'other.log') -Value 'x'
+            $nd = @(Get-KitNucleusLogDirs @($naRoot, (Join-Path $na 'missing')))
+            Check ($nd -contains $naDir -and -not ($nd -match 'missing')) "Nucleus logs: <root>\content found, a missing root left out ($($nd -join ', '))"
+            $a = Get-KitNucleusAppLog @($naDir) 6KB 20
+            $at = if ($a) { $a.Text } else { '' }
+            Check ($at -match 'Game\.Play reached' -and $at -match 'ERROR - Access is denied' -and $at -match 'tail 50' -and $at -notmatch 'tail 30\b' -and $at -notmatch 'first line' -and $at -match '\.\.\.' -and $at -match 'of its last 6144 bytes') "Nucleus app.log: our lines + errors + the last lines, from its end only ($($at.Length) chars)"
+            $a = Get-KitNucleusAppLog @($naDir) 2MB 1000
+            Check ($a.Text -match 'first line' -and $a.Text -notmatch 'of its last') 'Nucleus app.log: a small log whole'
+            Check ($null -eq (Get-KitNucleusAppLog @((Join-Path $na 'missing'))) -and $null -eq (Get-KitNucleusAppLog @())) 'Nucleus app.log: none: $null, no throw'
+            $ef = @(Get-KitNucleusErrorFiles @($naDir))
+            Check ($ef.Count -eq 1 -and $ef[0].Name -eq '07122026_101112.log') "Nucleus error files: only DDMMYYYY_HHMMSS.log ($(@($ef | ForEach-Object Name) -join ', '))"
+        } finally { Remove-Item -LiteralPath $na -Recurse -Force -ErrorAction SilentlyContinue }
         Check ($cl508.Contains('AppCompatFlags\Layers') -and $cl508 -match 'compatibility \(\$hive\): \$\(Protect-LogText') 'row 508 F8: collect-logs notes a compatibility mark (run as administrator) on longshot or Nucleus, masked'
     } finally {
         [void](Suspend-KitStartLog)
