@@ -1147,6 +1147,21 @@ std::optional<CoopPuppet::Call> Setter::Frame(CoopPuppet::Guest& guest, std::uin
     Try& t = wanted_.front();
     if (t.until_ms == 0) t.until_ms = now_ms + kTryMs;
     const auto lines = AskerLines(t.event, t.scene, t.link);
+    // Issue 194: while an event of ours runs (its flow owns the askers now) the try's clock waits too; before, a door
+    // or an item cutscene longer than kTryMs ended the try ("not set here") and the timed lifts never rose here.
+    // (until_ms 1 is a forced end: Visit, not waited.)
+    if (t.until_ms > 1 && EventRunning(guest, main)) {
+        if (t.waited_from_ms == 0) t.waited_from_ms = now_ms;
+        t.until_ms = std::max(t.until_ms, now_ms + kTryMs);
+        return std::nullopt;
+    }
+    if (t.waited_from_ms != 0) {
+        char text[160];
+        std::snprintf(text, sizeof text, "result: %s: waited %.1f s behind an event of ours (the try's clock too)",
+                      t.event.c_str(), static_cast<double>(now_ms - t.waited_from_ms) / 1000.0);
+        notes_.push_back(text);
+        t.waited_from_ms = 0;
+    }
     if (now_ms > t.until_ms || lines.empty()) {
         char text[200];
         std::snprintf(text, sizeof text,
@@ -1157,7 +1172,6 @@ std::optional<CoopPuppet::Call> Setter::Frame(CoopPuppet::Guest& guest, std::uin
         End(text, false);
         return std::nullopt;
     }
-    if (EventRunning(guest, main)) return std::nullopt;  // an event of ours runs: its flow owns the askers now
     // Our asker: the first line (nearest our Link) with an asker at its placement. Once found, only that one.
     const Result* line = nullptr;
     std::uint64_t asker = 0;
