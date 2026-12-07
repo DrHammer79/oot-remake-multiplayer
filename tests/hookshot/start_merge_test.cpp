@@ -248,7 +248,7 @@ TEST_CASE("start merge: the real lock and in-place write: same file (no move), .
 TEST_CASE("start merge: switching Original game on saves the on ids once, then asks the window with our ids") {
     Profile p("start-merge-switch");
     p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\"}, {\"id\": \"someone/seed\", \"on\": false},"
-           "{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\"}");
+           "{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\"}, {\"id\": \"system/graphics\", \"on\": true}");
     CoopModsEdits::Edits edits;
     std::string why;
     REQUIRE(SwitchOn(p.profile, p.home, edits, &why));
@@ -331,4 +331,44 @@ TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python,
     bool said = false;
     for (const auto& l : TakeBootLog()) said = said || l.find("put in step") != std::string::npos;
     CHECK(said);
+}
+
+TEST_CASE("start merge: a confined game starts no merge and says confined") {
+    Profile p("start-merge-confined");
+    const fs::path version = p.root / "longshot-4.0.0";
+    const fs::path game = version / "builds" / "default";
+    fs::create_directories(game);
+    const fs::path home = version / "squadala";
+    const fs::path kit = p.root / "kit";
+    Put(kit / "tools" / "puppet_pack" / "merge_tables.py", "print('merged')\n");
+    Put(home / kKitFile, U8(kit) + "\n");
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
+    const char* had = std::getenv(kSandboxEnv);
+    const std::string before = had ? had : "";
+#ifdef _WIN32
+    _putenv_s(kSandboxEnv, "1");
+#else
+    setenv(kSandboxEnv, "1", 1);
+#endif
+    TakeBootLog();
+    hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
+#ifdef _WIN32
+    _putenv_s(kSandboxEnv, before.c_str());
+#else
+    if (had) setenv(kSandboxEnv, before.c_str(), 1); else unsetenv(kSandboxEnv);
+#endif
+    CHECK(LastLine(home / kOutFile) == "confined");
+    bool said = false;
+    for (const auto& l : TakeBootLog()) said = said || l == "coop: merge: not run, the game is confined";
+    CHECK(said);
+}
+
+TEST_CASE("start merge: Original game leaves Longshot's system mods as they are") {
+    Profile p("start-merge-system");
+    p.List("{\"id\": \"system/squadala\", \"on\": true}, {\"id\": \"local/grass\", \"path\": \"mods/grass\"}");
+    auto io = RealIo();
+    const Boot b = BootOriginal(p.profile, p.home, true, true, *io);   // (confined: only the log lines)
+    for (const auto& l : b.log) CHECK(l.find("system/squadala") == std::string::npos);
+    CHECK(KeptByOriginal(CoopProfileMods::Entry{"system/graphics", "", true}));
+    CHECK_FALSE(KeptByOriginal(CoopProfileMods::Entry{"someone/systems", "", true}));
 }

@@ -159,6 +159,11 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
     if (original) return;   // (Original game: no merge, as the kit's start)
     const std::string sw = Env(HOS_COOP_MODS_START_MERGE_ENV);
     if (!sw.empty() && !hos_coop_mods_env_on(sw.c_str())) return;
+    if (confined) {   // (design 2.9 related case (d): a confined game may not start a process; say so, start none)
+        std::ofstream(out, std::ios::binary | std::ios::trunc) << "confined\n";
+        Say("coop: merge: not run, the game is confined");
+        return;
+    }
     if (!kit) {
         std::ofstream(out, std::ios::binary | std::ios::trunc) << "no kit\n";
         Say("coop: merge: no co-op kit found (" + Utf8(home / kKitFile) + ", " + Utf8(game / kKitFile) +
