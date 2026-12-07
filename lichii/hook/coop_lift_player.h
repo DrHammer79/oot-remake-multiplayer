@@ -1597,6 +1597,48 @@ struct Local {
     bool formed = false;
 };
 
+// Row 511 G1 (design-fix-511 E4): what this game has of ONE asking carrier, as the puppet director last saw it
+// (CoopPuppet::CarrierHere): no live real Player of theirs (only a look donor, or none: bodies held, its create
+// failed, not made yet), a real Player whose Lifter did not read, or a real Player with its Lifter (parked is fine).
+enum class CarrierHere : std::uint8_t { none = 0, no_lifter = 1, ready = 2 };
+
+// Row 511 G1: why our Link cannot be held in THIS carrier's hands here (none: it can). A yes is only given when the
+// hold can happen: else the carrier saw a 2 s carry that was never taken, and the copy snapped back to the pick-up
+// spot on our `freed` (tributoo log.3 67157-67292; velvet log.1 3802 bodies held, 4778-4931; husky log.2 6 of 6).
+enum class HoldBlock : std::uint8_t {
+    none,
+    native_off,         // real Players off here (row 438): other players are puppets, nothing holds our Link
+    bodies_held,        // no real Player of the carrier because the module holds player bodies (SetCreatesHeld)
+    no_carrier,         // no live real Player of the carrier here (only a look donor, or none yet)
+    carrier_no_lifter,  // its real Player's Lifter does not read
+    no_liftable,        // our Link has no Liftable (a mod's Player_Child pack without the LiftableRef)
+};
+
+// The rule. `seat`: the carry seat ride is on (needs neither the Lifter nor the Liftable). `liftable` unset: not read
+// yet (solo, tests): no check, as before.
+inline HoldBlock CanHold(bool native_on, CarrierHere carrier, bool bodies_held, std::optional<bool> liftable,
+                         bool seat) {
+    if (seat) return HoldBlock::none;
+    if (!native_on) return HoldBlock::native_off;
+    if (carrier == CarrierHere::none) return bodies_held ? HoldBlock::bodies_held : HoldBlock::no_carrier;
+    if (carrier == CarrierHere::no_lifter) return HoldBlock::carrier_no_lifter;
+    if (liftable.has_value() && !*liftable) return HoldBlock::no_liftable;
+    return HoldBlock::none;
+}
+
+inline const char* HoldBlockText(HoldBlock b) {
+    switch (b) {
+    case HoldBlock::none: return "can be held";
+    case HoldBlock::native_off:
+        return "other players are puppets here (real Players off: LICHII_COOP_NATIVE_PLAYER) and the carry seat is off";
+    case HoldBlock::bodies_held: return "our game holds player bodies (restart the game)";
+    case HoldBlock::no_carrier: return "our game has no real Player of the carrier";
+    case HoldBlock::carrier_no_lifter: return "the carrier's real Player here has no Lifter read";
+    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child pack)";
+    }
+    return "?";
+}
+
 // carry-edge-0121: held (not thrown), our real Link must be in the carrier copy's hands: nothing of ours moves it
 // (row 419), so a hold the carrier copy's Lifter never took (no real Player copy of the carrier here, its Lifter not
 // read, the link gate failed, kLiftTries refused) or lost (that copy hit on our game: the game's own drop, deleted
