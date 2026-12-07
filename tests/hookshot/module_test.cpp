@@ -2748,6 +2748,26 @@ TEST_CASE("hookshot: patch 0078 (row 509): the seat Links' header is the module'
           std::string::npos);
 }
 
+TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
+    CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_seat_bodies.h"));
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_bodies(void) {") != std::string::npos);
+    // The site: main+0x830988 in f_808507c0 (the query's execute), the 8 words 0x830978-0x830994 (unique in main).
+    CHECK(patch.find("signature = \"f940a808 f9401a69 b9400908 927ef529 b9400129 12001508 6b09011f 540000a1\"") !=
+          std::string::npos);
+    CHECK(patch.find("offset = 0x1c8\n") != std::string::npos);
+    CHECK(patch.find("builds.e0f3ccfa = { fn = \"f_808507c0\" }") != std::string::npos);
+    // Only the five map/room/save areas; never an exit's, a camera's or AreaCanCallPierre.
+    for (const char* area : {"\"LocationArea\"", "\"LocationArea_LonLonRanch\"", "\"DungeonRoomArea\"",
+                             "\"TemporarySaveArea\"", "\"ForbidSetWarpPointArea\""}) {
+        CHECK_MESSAGE(patch.find(area) != std::string::npos, area);
+    }
+    CHECK(patch.find("\"AreaCanCallPierre\"") == std::string::npos);
+    CHECK(patch.find("c->x[9] = 0xffffffffu;") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Player-component contact loads with the module's copy list") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0053-coop-native-guard.patch");
     CHECK(NewFile(patch, "host/hos_coop_native_guard.h") ==
