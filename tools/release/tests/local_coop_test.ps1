@@ -521,6 +521,11 @@ try {
     $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
     Check ($lcText.Contains("@('fullscreen_monitor_id', '')") -and ([regex]::Matches($lcText, 'Get-KitLocalLayout \$Players -Kit \$Kit')).Count -eq 4) 'layouts: v3 games 2..N full screen where their window is; every start reads the plan'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_layout = monitors') 'coop-options.ini explains local_layout'
+    # Review round 2: every start places through Set-KitLocalSlotWindow (v3 page games 2..N: full screen, free = no place);
+    # the one Place call is inside Set-KitLocalWindowPlace (placed again when a DPI change moved the window).
+    Check (([regex]::Matches($lcText, 'Set-KitLocalWindowPlace \$h ')).Count -eq 0 -and ([regex]::Matches($lcText, '\[KitLocalWin32\]::Place\(')).Count -eq 2 -and ([regex]::Matches($lcText, 'Set-KitLocalSlotWindow \$h \$rects\[\$who\[\$i\] - 1\] \$who\[\$i\] \$layout')).Count -eq 1) 'layouts: all starts place through Set-KitLocalSlotWindow; one placer'
+    Check ((Test-KitLocalRectIs @(100, 0, 1060, 1040) @(100, 0, 960, 1040)) -and -not (Test-KitLocalRectIs @(100, 0, 1540, 1560) @(100, 0, 960, 1040)) -and (Test-KitLocalRectIs $null @(0, 0, 1, 1))) 'layouts: a window moved by a DPI change is seen (placed again)'
+    Check ($lcText -match "placed again \(monitor scale\)") 'layouts: the place line says placed again'
 
 
     # --- The start, the kit and collect-logs use it ---
