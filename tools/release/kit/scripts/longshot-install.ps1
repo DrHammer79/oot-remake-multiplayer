@@ -264,6 +264,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
     if ($v4) { $l = Get-KitV4Layout $v4 $profileDir -Fresh; $built = [bool]($l -and $l.Present) }
     Write-Host (Get-SquadalaBuildWords $versionDir $cache $built)
     $env:OOT_COOP_KIT = $Kit
+    # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
+    $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
+    if ($orig) { Write-Host $orig }
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building'
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }

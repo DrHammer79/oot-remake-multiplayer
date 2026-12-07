@@ -326,6 +326,12 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/menu_handoff_test.cpp
   hookshot/ui_ipc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_codec.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_restart_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods_edits.cpp
+  hookshot/profile_mods_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_profile_mods.cpp
+  hookshot/mods_v4_test.cpp
+  hookshot/start_merge_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge_module.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp
