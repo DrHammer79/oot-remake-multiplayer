@@ -19,6 +19,8 @@ using namespace CoopFormAnchor;
 constexpr std::uint64_t kDefaultMask = 0x3fffff;     // Default: all 22 entity layers
 constexpr std::uint64_t kHitOnlyPlayer = 0x208008;   // HitOnlyPlayer: no Character bit
 constexpr std::uint64_t kFilterWaterChar = 0x38bedf;  // FilterWaterCharacter (Link's PlayerWeight)
+// Link's entity bodies' bits off while hidden (fix-form-switch: Character, and Player while F1b is on).
+constexpr std::uint64_t kLinkOff = addr::LinkOffBits(addr::kFormPressesSwitches);
 
 TEST_CASE("form anchor: entity bodies off the Character layer and back (the layer-mask node's rules)") {
     static_assert(addr::kCharacterBit == 0x10);
@@ -213,7 +215,7 @@ TEST_CASE("form anchor: a spell in a form, frame by frame") {
     CHECK(calls[2].x[1] == 1);
     CHECK(calls[3].function == kMain + addr::kLayerMaskSetter);
     CHECK(calls[3].x[0] == kEntity);
-    CHECK(calls[3].x[1] == (kDefaultMask & ~addr::kCharacterBit));
+    CHECK(calls[3].x[1] == (kDefaultMask & ~kLinkOff));
     CHECK(calls[4].function == kMain + CoopBossNative::addr::kMalloc);
     CHECK(calls[4].x[0] == FakeNode::kSize);
     CHECK(calls[5].function == kMain + addr::kFreeEnter);
@@ -227,7 +229,7 @@ TEST_CASE("form anchor: a spell in a form, frame by frame") {
     CHECK(a.Hidden());
 
     // The game applied it all: frame 2 only puts Link on the form's place again.
-    g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~addr::kCharacterBit);
+    g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~kLinkOff);
     g.Put<std::int32_t>(kMachine + addr::kStateNow, addr::kStateFree);
     calls = Frame(g, a, kForm, {4.0f, 5.0f, 6.0f});
     REQUIRE(calls.size() == 1);
@@ -398,7 +400,7 @@ TEST_CASE("form anchor: the forms caller's order (the Anchor's calls first, then
                         [](const std::string& s) { return s.rfind("anchor: on (1 entity bodies", 0) == 0; }) == 1);
 
     // The form ends: the Anchor's Back calls, nothing of the caller's.
-    g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~addr::kCharacterBit);
+    g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~kLinkOff);
     g.Put<std::int32_t>(kMachine + addr::kStateNow, addr::kStateFree);
     calls = CallerFrame(g, a, first, 0);
     REQUIRE(calls.size() == 5);
@@ -866,8 +868,11 @@ TEST_CASE("fix-492 F1: Link gone: his entity bodies are forgotten, never a call 
     CHECK(a.EntityNoHitCount() == 0);
 }
 
-TEST_CASE("fix-492 F1b: off by default, and when on the form's Character body goes on entity layer Player once") {
-    static_assert(!addr::kFormPressesSwitches);  // (Coordinator #263: off in this build)
+TEST_CASE("fix-form-switch F1b: on by default, the form's Character body goes on entity layer Player once") {
+    static_assert(addr::kFormPressesSwitches);  // (fix-form-switch: on)
+    static_assert(kLinkOff == (addr::kCharacterBit | addr::kPlayerBit));
+    static_assert(addr::LinkOffBits(false) == addr::kCharacterBit);
+    static_assert((kFilterWaterChar & addr::kPlayerBit) != 0);  // (Link's PlayerWeight asks for the Player layer)
     constexpr std::uint64_t kFormBody = 0xf800, kFormInfo = 0xf900;
     auto lay_form = [&](Mem& g) {
         g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0xf100);
@@ -880,7 +885,7 @@ TEST_CASE("fix-492 F1b: off by default, and when on the form's Character body go
         g.Put<std::int32_t>(0xf610, 1);
         g.Put<std::uint64_t>(0xf618, 0xf700);
         g.Put<std::uint64_t>(0xf708, kFormBody);
-        g.Put<std::uint64_t>(kFormBody + addr::kBodyMask, kHitOnlyPlayer & ~addr::kPlayerBit);
+        g.Put<std::uint64_t>(kFormBody + addr::kBodyMask, kDefaultMask & ~addr::kPlayerBit);
         g.Put<std::uint64_t>(kFormBody + addr::kBodyLayerInfo, kFormInfo);
         g.Put<std::uint32_t>(kFormInfo + addr::kBodyLayerInfoLayer, 0x40 | addr::kLayerCharacter);
     };
@@ -889,30 +894,119 @@ TEST_CASE("fix-492 F1b: off by default, and when on the form's Character body go
                              [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; });
     };
     {
+        // Off (F1a): no layer call, and Link keeps his Player bit (Character only off).
         Mem g;
         Lay(g);
         lay_form(g);
         Anchor a([](const std::string&) {});
-        CHECK(layer_calls(Frame(g, a, kForm, {})) == 0);
+        a.SetFormPressesSwitches(false);
+        const auto calls = Frame(g, a, kForm, {});
+        CHECK(layer_calls(calls) == 0);
+        const auto m = std::find_if(calls.begin(), calls.end(), [](const auto& c) {
+            return c.function == kMain + addr::kLayerMaskSetter && c.x[0] == kEntity;
+        });
+        REQUIRE(m != calls.end());
+        CHECK(m->x[1] == (kDefaultMask & ~addr::kCharacterBit));
     }
     Mem g;
     Lay(g);
     lay_form(g);
     std::vector<std::string> said;
     Anchor a([&](const std::string& s) { said.push_back(s); });
-    a.SetFormPressesSwitches(true);
     auto calls = Frame(g, a, kForm, {});
     REQUIRE(layer_calls(calls) == 1);
     const auto c = *std::find_if(calls.begin(), calls.end(),
                                  [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; });
     CHECK(c.x[0] == kFormBody);
     CHECK(c.x[1] == addr::kEntityLayerPlayer);
+    // Hidden Link's entity body: Character AND Player bits off, so no mask on either side asks for the other.
+    const auto m = std::find_if(calls.begin(), calls.end(), [](const auto& c) {
+        return c.function == kMain + addr::kLayerMaskSetter && c.x[0] == kEntity;
+    });
+    REQUIRE(m != calls.end());
+    CHECK(m->x[1] == (kDefaultMask & ~(addr::kCharacterBit | addr::kPlayerBit)));
+    CHECK(Said(said, "anchor: on (1 entity bodies off the Character and Player layers") == 1);
+    g.Put<std::uint64_t>(kEntity + addr::kBodyMask, kDefaultMask & ~kLinkOff);
     CHECK(layer_calls(Frame(g, a, kForm, {})) == 0);  // (asked once)
     g.Put<std::uint32_t>(kFormInfo + addr::kBodyLayerInfoLayer, addr::kEntityLayerPlayer);
     Frame(g, a, kForm, {});
-    CHECK(Said(said, "anchor: form body 0xf800 on entity layer Player (was 4)") == 1);
-    // Leaving gives nothing back to the form (it is deleted).
-    CHECK(layer_calls(Frame(g, a, 0, {})) == 0);
+    CHECK(Said(said, "anchor: form body 0xf800 on entity layer Player (was 4): floor switches see the form") == 1);
+    CHECK(std::none_of(said.begin(), said.end(),
+                       [](const std::string& s) { return s.find("a switch may not see it") != std::string::npos; }));
+    // Swap back: Link's own mask given back whole (both bits), nothing given to the form (it is deleted).
+    calls = Frame(g, a, 0, {});
+    CHECK(layer_calls(calls) == 0);
+    const auto back = std::find_if(calls.begin(), calls.end(), [](const auto& c) {
+        return c.function == kMain + addr::kLayerMaskSetter && c.x[0] == kEntity;
+    });
+    REQUIRE(back != calls.end());
+    CHECK(back->x[1] == kDefaultMask);
+    CHECK(std::none_of(calls.begin(), calls.end(), [](const auto& c) { return c.x[0] == kFormBody; }));
+}
+
+TEST_CASE("fix-form-switch F1b: the body with the SmallObject bit is picked, F1a when the layer does not take") {
+    // Two Character bodies: an anti-overlap one (HitOnlyPlayer: no SmallObject) first, the walking body second.
+    constexpr std::uint64_t kAnti = 0xf800, kWalk = 0xf880, kInfoA = 0xf900, kInfoW = 0xf980;
+    Mem g;
+    Lay(g);
+    g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0xf100);
+    g.Put<std::uint64_t>(0xf100 + addr::kComponentPhysics, 0xf200);
+    g.Put<std::uint64_t>(0xf200 + addr::kPhysicsBodies, 0xf300);
+    g.Put<std::int32_t>(0xf300 + addr::kEntityCount, 1);
+    g.Put<std::uint64_t>(0xf300 + addr::kEntityList, 0xf400);
+    g.Put<std::uint64_t>(0xf400, 0xf500);
+    g.Put<std::uint64_t>(0xf508, 0xf600);
+    g.Put<std::int32_t>(0xf610, 2);
+    g.Put<std::uint64_t>(0xf618, 0xf700);
+    g.Put<std::uint64_t>(0xf708, kAnti);
+    g.Put<std::uint64_t>(0xf720, kWalk);
+    g.Put<std::uint64_t>(kAnti + addr::kBodyMask, kHitOnlyPlayer & ~addr::kPlayerBit);
+    g.Put<std::uint64_t>(kWalk + addr::kBodyMask, kDefaultMask & ~addr::kPlayerBit);
+    g.Put<std::uint64_t>(kAnti + addr::kBodyLayerInfo, kInfoA);
+    g.Put<std::uint64_t>(kWalk + addr::kBodyLayerInfo, kInfoW);
+    g.Put<std::uint32_t>(kInfoA + addr::kBodyLayerInfoLayer, addr::kLayerCharacter);
+    g.Put<std::uint32_t>(kInfoW + addr::kBodyLayerInfoLayer, addr::kLayerCharacter);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto calls = Frame(g, a, kForm, {});
+    const auto it = std::find_if(calls.begin(), calls.end(),
+                                 [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; });
+    REQUIRE(it != calls.end());
+    CHECK(it->x[0] == kWalk);
+    // The layer never changes: after kReadBackFrames the F1a line, then no more asks.
+    for (int i = 0; i < addr::kReadBackFrames + 2; ++i) {
+        const auto f = Frame(g, a, kForm, {});
+        CHECK(std::none_of(f.begin(), f.end(),
+                           [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; }));
+    }
+    CHECK(Said(said, "anchor: form body 0xf880 still on entity layer 4 after 30 frames: the layer change did not take, "
+                     "the form presses no floor switch (F1a)") == 1);
+}
+
+TEST_CASE("fix-form-switch F1b: no form body on Character -> the F1a line once, no call") {
+    Mem g;
+    Lay(g);
+    g.Put<std::uint64_t>(kForm + CoopBossNative::addr::kActorComponents, 0xf100);
+    g.Put<std::uint64_t>(0xf100 + addr::kComponentPhysics, 0xf200);
+    g.Put<std::uint64_t>(0xf200 + addr::kPhysicsBodies, 0xf300);
+    g.Put<std::int32_t>(0xf300 + addr::kEntityCount, 1);
+    g.Put<std::uint64_t>(0xf300 + addr::kEntityList, 0xf400);
+    g.Put<std::uint64_t>(0xf400, 0xf500);
+    g.Put<std::uint64_t>(0xf508, 0xf600);
+    g.Put<std::int32_t>(0xf610, 1);
+    g.Put<std::uint64_t>(0xf618, 0xf700);
+    g.Put<std::uint64_t>(0xf708, 0xf800);
+    g.Put<std::uint64_t>(0xf800 + addr::kBodyMask, kDefaultMask & ~addr::kPlayerBit);
+    g.Put<std::uint64_t>(0xf800 + addr::kBodyLayerInfo, 0xf900);
+    g.Put<std::uint32_t>(0xf900 + addr::kBodyLayerInfoLayer, 0);  // (Object)
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    for (int i = 0; i < 3; ++i) {
+        const auto f = Frame(g, a, kForm, {});
+        CHECK(std::none_of(f.begin(), f.end(),
+                           [](const auto& c) { return c.function == kMain + addr::kBodyLayerSetter; }));
+    }
+    CHECK(Said(said, "anchor: no form body on entity layer Character: the form presses no floor switch (F1a)") == 1);
 }
 
 TEST_CASE("fix-492 step 4: stray asks counted by verb, one line every 600 frames when the count rose") {
