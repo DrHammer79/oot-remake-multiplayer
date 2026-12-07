@@ -291,7 +291,7 @@ textures in the same handle.
   real Player made again would wear your save's gear again, so it is never made again for a piece), and a piece
   left off puppets (issue 232). What the equip call writes (dump, `f_7102df7b20` and the 236 functions it calls
   directly): only the slot's own block on the module side; in the game, one GameData write, for boots (kind 9,
-  `f_7101013f20`: the saved Bool `0x68a52a09`, member `0x8fc90019` of the `PlayerStatus` struct, set to 1 when it is
+  `f_7101013f20`: the saved Bool `0x68a50809`, member `0x8fc90019` of the `PlayerStatus` struct, set to 1 when it is
   0, whoever wears the boots; its only reader, the armor take-off's `f_71002147a0`, then switches the belt materials
   `Mt_Belt_C` / `Mt_Belt_A`). Every puppet and donor wearing boots made that write from 0.11 on. Now, for every co-op copy
   (puppet, donor, real Player: all through `Director::Equip`), the game's get there (`f_7100179f70`, the entry's live
