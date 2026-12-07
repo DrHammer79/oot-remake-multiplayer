@@ -833,16 +833,35 @@ function Set-KitLocalFullScreen([IntPtr]$Handle, $Slot, [int[]]$Rect, [int]$Play
     if ($r -and $r[0] -eq $w[0] -and $r[1] -eq $w[1] -and ($r[2] - $r[0]) -eq $w[2] -and ($r[3] - $r[1]) -eq $w[3]) { return "$($head): yes" }
     [void][KitLocalWin32]::FullScreen($Handle, $false)
     Start-Sleep -Milliseconds 500
-    [void][KitLocalWin32]::Place($Handle, $Rect[0], $Rect[1], $Rect[2], $Rect[3])
+    Set-KitLocalWindowPlace $Handle $Rect $Player
     return "$($head): no (it went full screen on another monitor: the game's Fullscreen monitor setting (Insert menu) wins; set it to Auto). It fills monitor $($Slot.Monitor) as a window instead."
 }
 
+# True when a window rect (GetWindowRect: left, top, right, bottom) is the place asked (x, y, width, height). No rect read: true.
+function Test-KitLocalRectIs([int[]]$Window, [int[]]$Rect) {
+    if (-not $Window -or $Window.Count -lt 4) { return $true }
+    return ($Window[0] -eq $Rect[0] -and $Window[1] -eq $Rect[1] -and ($Window[2] - $Window[0]) -eq $Rect[2] -and ($Window[3] - $Window[1]) -eq $Rect[3])
+}
+
 # One window to its place (physical pixels, not activated); a line for the log: the rect asked, the client it got.
-function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player) {
+# The one placer of the kit (Set-KitLocalSlotWindow, Set-KitLocalFullScreen, split_layout.ps1). A place on a monitor with
+# another scale than the window's (local_monitors / monitors with a 150 % monitor) crosses a DPI change: the game applies
+# Windows' suggested rect on WM_DPICHANGED (host/display.c) and the size asked is lost. So the window is read back
+# ($Settle ms at most) and, when it is not where it was asked, placed once more: now on that monitor, no DPI change.
+function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [int]$Settle = 300) {
     $ok = [KitLocalWin32]::Place($Handle, $Rect[0], $Rect[1], $Rect[2], $Rect[3])
+    $again = ''
+    if ($ok) {
+        $until = (Get-Date).AddMilliseconds($Settle)
+        while (($same = Test-KitLocalRectIs ([KitLocalWin32]::Rect($Handle)) $Rect) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+        if (-not $same) {
+            $ok = [KitLocalWin32]::Place($Handle, $Rect[0], $Rect[1], $Rect[2], $Rect[3])
+            $again = if (Test-KitLocalRectIs ([KitLocalWin32]::Rect($Handle)) $Rect) { ', placed again (monitor scale)' } else { ', placed again (monitor scale), still not that size' }
+        }
+    }
     $c = [KitLocalWin32]::Client($Handle)
     $got = if ($c) { "$($c[2] - $c[0])x$($c[3] - $c[1])" } else { '?' }
-    Write-Host "  window $Player at $($Rect[0]),$($Rect[1]) $($Rect[2])x$($Rect[3]) (picture area $got)$(if (-not $ok) { ': not moved' })"
+    Write-Host "  window $Player at $($Rect[0]),$($Rect[1]) $($Rect[2])x$($Rect[3]) (picture area $got$again)$(if (-not $ok) { ': not moved' })"
 }
 
 # Puts each game's window in its place once it shows ($Seconds at most for all), without activating any.
@@ -1616,7 +1635,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
                 if ($place[$i].HasExited) { $closed[$i] = $true; continue }
                 $h = [KitLocalWin32]::MainWindow([uint32]$place[$i].Id)
                 if ($h -eq [IntPtr]::Zero) { continue }
-                Set-KitLocalWindowPlace $h $rects[$who[$i] - 1] $who[$i]
+                Set-KitLocalSlotWindow $h $rects[$who[$i] - 1] $who[$i] $layout
                 $placed[$i] = $true
             }
             Start-Sleep -Milliseconds 500
