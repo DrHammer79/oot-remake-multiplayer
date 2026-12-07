@@ -180,6 +180,7 @@ constexpr std::uint32_t kLivePlaceholder = 64, kHintPlaceholder = 160;
 // guard and the mouse look at these only).
 std::atomic<int> g_page_buttons{CoopTitleNative::kButtons};
 std::atomic<int> g_shown_buttons{CoopTitleNative::kButtons};
+std::atomic<bool> g_live_rows{true};   // Multiplayer's words as live texts; false once the pack had no placeholder for one
 std::atomic<bool> g_sub{false};    // the Multiplayer submenu shows (atomic: RowsOurs reads it without the lock)
 bool g_any_save = true;            // the look's save list: a save or not (the caption manager's)
 bool g_one_start = false;          // one Start row for Continue and New Game (a file select mod runs)
@@ -338,9 +339,11 @@ bool SetPaneText(void* ctx, std::uint64_t layout, const std::string& pane, const
 
 // A title button's live text (co-op's menu on the title's buttons): the pack's placeholder Coop_Live_T<slot>
 // (LayoutMsg/Title_00) written over in the game's memory with `utf8`, then set on the button's text pane as the game
-// sets its own (SetPaneText). False when the pack has no placeholder (an older pack) or a call failed.
-bool SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
-    if (slot < 0 || slot >= kLiveSlots || !HasScratch()) return false;
+// sets its own (SetPaneText). kMissing when the pack has no placeholder (an older pack) or this Hookshot has no scratch;
+// kFailed when a call failed this time (the caller tries again, it is not an older pack).
+CoopTitleMenu::LiveText SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
+    using CoopTitleMenu::LiveText;
+    if (slot < 0 || slot >= kLiveSlots || !HasScratch()) return LiveText::kMissing;
     LiveSlot& l = g_live[static_cast<std::size_t>(slot)];
     if (l.layout != layout) l = LiveSlot{}, l.layout = layout;
     const std::uint32_t placeholder = slot == kHintSlot ? kHintPlaceholder : kLivePlaceholder;
@@ -350,11 +353,11 @@ bool SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
         utf8.resize(k);
     }
     if (utf8.empty()) utf8 = " ";
-    if (l.text != 0 && l.shown == utf8) return true;
+    if (l.text != 0 && l.shown == utf8) return LiveText::kSet;
     // [0x00] the ref, [0x20] &path, [0x28] &label, [0x30] path, [0x50] label, [0x60] pane
     std::array<std::uint8_t, 0x90> b{};
     const std::uint64_t base = g_api->scratch(ctx, b.data(), b.size());
-    if (base == 0) return false;
+    if (base == 0) return LiveText::kFailed;
     const std::string path = "LayoutMsg/Title_00";
     const std::string label = slot == kHintSlot ? std::string("Coop_Live_Hint") : fmt::format("Coop_Live_T{}", slot);
     const std::string pane =
@@ -365,16 +368,16 @@ bool SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
     std::memcpy(b.data() + 0x30, path.c_str(), path.size() + 1);
     std::memcpy(b.data() + 0x50, label.c_str(), label.size() + 1);
     std::memcpy(b.data() + 0x60, pane.c_str(), pane.size() + 1);
-    if (g_api->scratch(ctx, b.data(), b.size()) != base) return false;
+    if (g_api->scratch(ctx, b.data(), b.size()) != base) return LiveText::kFailed;
     std::uint64_t x0 = 0;
     HosCoopCall k{};
     k.function = Main(kMsgRefInit);
     k.x[0] = base;
-    if (!g_api->call(ctx, &k, &x0)) return false;
+    if (!g_api->call(ctx, &k, &x0)) return LiveText::kFailed;
     k = HosCoopCall{};
     k.function = Main(kMsgRefSet);
     k.x[0] = base, k.x[1] = base + 0x20, k.x[2] = base + 0x28, k.x[3] = 1;
-    if (!g_api->call(ctx, &k, &x0)) return false;
+    if (!g_api->call(ctx, &k, &x0)) return LiveText::kFailed;
     const std::uint64_t text = Read64(base);
     std::uint32_t length = 0;
     CoopRuntime::Read(base + 8, &length, sizeof length);
@@ -388,7 +391,7 @@ bool SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
             LOG_INFO(Core, "coop: title: live text: {} is not the pack's placeholder: co-op's pages open in the overlay "
                            "(build the puppet pack again)", label);
         }
-        return false;
+        return LiveText::kMissing;
     }
     if (dots) g_live_extra[static_cast<std::size_t>(slot)] = length >= placeholder ? length - placeholder : 0;
     l.extra = g_live_extra[static_cast<std::size_t>(slot)];
@@ -396,15 +399,15 @@ bool SetLiveText(void* ctx, std::uint64_t layout, int slot, std::string utf8) {
     l.text = text;
     std::string bytes = utf8;
     bytes.push_back('\0');
-    if (!CoopRuntime::Write(text, bytes.data(), bytes.size())) return false;
+    if (!CoopRuntime::Write(text, bytes.data(), bytes.size())) return LiveText::kFailed;
     const std::uint32_t now = static_cast<std::uint32_t>(utf8.size()) + l.extra;
-    if (!CoopRuntime::Write(base + 8, &now, sizeof now)) return false;
+    if (!CoopRuntime::Write(base + 8, &now, sizeof now)) return LiveText::kFailed;
     k = HosCoopCall{};
     k.function = Main(kPaneText);
     k.x[0] = layout, k.x[1] = at_pane, k.x[2] = base, k.x[3] = 1, k.x[4] = 0;
-    if (!g_api->call(ctx, &k, &x0)) return false;
+    if (!g_api->call(ctx, &k, &x0)) return LiveText::kFailed;
     l.shown = utf8;
-    return true;
+    return LiveText::kSet;
 }
 
 // The rows' texts (labels 0100..0102). True when all three were set.
@@ -990,7 +993,8 @@ void StepNative(void* ctx, std::uint64_t screen) {
         if (now >= g_apply_next) apply = true, g_apply_next = now + 250;
     }
     if (apply) StopBtnNum(ctx, layout, std::min(frame, static_cast<float>(CoopTitleNative::kButtons)));
-    bool ok = true;
+    using CoopTitleMenu::LiveText;
+    bool missing = false, failed = false;
     // (the toggle's button under it: no words of its own; until the toggle is found on this layout, or where it cannot
     // be shown, the row's own text)
     const bool toggled = look.toggle >= 0 && g_toggle.layout == layout && g_toggle.usable;
@@ -998,14 +1002,25 @@ void StepNative(void* ctx, std::uint64_t screen) {
         // The page's rows are already in the player's language (coop_title_native.cpp: RowText, TypingLook, LookFor), a
         // field's own text and a player's or a room's name as it is: not looked up again here, which would turn a name
         // that is also a word of the table ("Link") into the table's line.
-        ok = SetLiveText(ctx, layout, i, toggled && i == look.toggle ? std::string(" ") : look.texts[static_cast<std::size_t>(i)]) && ok;
+        const LiveText t =
+            SetLiveText(ctx, layout, i, toggled && i == look.toggle ? std::string(" ") : look.texts[static_cast<std::size_t>(i)]);
+        missing = missing || t == LiveText::kMissing;
+        failed = failed || t == LiveText::kFailed;
     }
+    const bool ok = !missing && !failed;
     if (g_column.layout != layout) FindColumn(ctx, screen, layout);
-    const bool hint = !look.hint.empty() && g_column.hint != 0 && SetLiveText(ctx, layout, kHintSlot, look.hint);
+    const bool hint =
+        !look.hint.empty() && g_column.hint != 0 && SetLiveText(ctx, layout, kHintSlot, look.hint) == LiveText::kSet;
     ShowColumn(ctx, screen, look.buttons, hint, look.dim, true);
     if (ok) StepToggle(ctx, screen, layout, look);
     else HideToggle(ctx);
-    if (!ok) {   // (an older pack: the page in the overlay, as before)
+    if (!missing && failed) {   // (a call failed this step only: the page stays and its texts go on at the next step)
+        std::lock_guard lock(g_mutex);
+        g_native_refocus = g_native_refocus || refocus;
+        if (sound != nullptr && g_sound == nullptr) g_sound = sound;
+        return;
+    }
+    if (missing) {   // (an older pack: the page in the overlay, as before)
         const int page = g_native_page.exchange(-1);
         CoopPause::CloseNative();
         if (page >= 0) CoopPause::Open(static_cast<CoopPauseMenu::Page>(page));
@@ -1105,13 +1120,22 @@ void StepAsk(void* ctx, std::uint64_t screen) {
     ShowColumn(ctx, screen, CoopTitleNative::kButtons, false, {});
     HideToggle(ctx);
     KeepFocusShown(ctx, screen, CoopTitleNative::kButtons);
-    bool ok = true;
+    using CoopTitleMenu::LiveText;
+    bool missing = false, failed = false;
     for (int i = 0; i < CoopTitleNative::kButtons; ++i) {
         const auto& words = stuck ? CoopProblemAsk::kStuckWords : CoopProblemAsk::kWords;
-        ok = SetLiveText(ctx, layout, i, CoopI18n::Tr(words[static_cast<std::size_t>(i)])) && ok;
+        const LiveText t = SetLiveText(ctx, layout, i, CoopI18n::Tr(words[static_cast<std::size_t>(i)]));
+        missing = missing || t == LiveText::kMissing;
+        failed = failed || t == LiveText::kFailed;
     }
-    if (!ok) {   // (an older pack: no page of ours on the title, so no ask)
+    if (missing) {   // (an older pack: no page of ours on the title, so no ask)
         CloseAsk(false);
+        return;
+    }
+    if (failed) {   // (a call failed this step only: the ask stays and its texts go on at the next step)
+        std::lock_guard lock(g_mutex);
+        if (focus) g_ask_focused = false;
+        if (sound != nullptr && g_sound == nullptr) g_sound = sound;
         return;
     }
     if (focus) {
@@ -1183,15 +1207,13 @@ void StepMenu(void* ctx, std::uint64_t screen) {
         std::swap(sound, g_sound);
         wait_line = g_wait.Line();
     }
-    const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(any_save, sub, one_start);
+    const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(any_save, sub, one_start, g_live_rows.load());
     const std::uint64_t layout = Read64(screen + kTitleLayout);
     {   // (the game's own buttons; on Multiplayer's rows a line under them says what the focused one does)
         if (layout != 0 && g_column.layout != layout) FindColumn(ctx, screen, layout);
         const int f = FocusedIndex(screen);
         const bool on_row = sub && f >= 0 && static_cast<std::size_t>(f) < look.count;
         const char* words = on_row ? CoopTitleMenu::MenuHint(look.rows[static_cast<std::size_t>(f)].action) : nullptr;
-        // (row 439: then where local co-op is; its own lookup, so the hint before it keeps its translation)
-        const char* more = on_row ? CoopTitleMenu::MenuHintMore(look.rows[static_cast<std::size_t>(f)].action) : nullptr;
         if (words == nullptr && !sub && CoopPackNotice::DirectOn()) words = CoopPackNotice::kDirectHint;   // (player report 225: solo has no chat box)
         std::string host_line;   // (in a session: who hosts, so the player knows whose save Continue loads)
         if (words == nullptr && !sub && wait_line.empty()) {
@@ -1204,10 +1226,11 @@ void StepMenu(void* ctx, std::uint64_t screen) {
         }
         // (the host's save on its way after a Join here comes first: "Loading Saria's save...", the name is data)
         const std::string said = !wait_line.empty() ? CoopI18n::Tr(wait_line)
-                                 : words != nullptr  ? CoopI18n::Tr(words) + (more != nullptr ? " " + CoopI18n::Tr(more) : std::string())
+                                 : words != nullptr  ? CoopI18n::Tr(words)
                                  : !host_line.empty() ? host_line
                                                       : std::string();
-        const bool hint = !said.empty() && layout != 0 && g_column.hint != 0 && SetLiveText(ctx, layout, kHintSlot, said);
+        const bool hint = !said.empty() && layout != 0 && g_column.hint != 0 &&
+                          SetLiveText(ctx, layout, kHintSlot, said) == CoopTitleMenu::LiveText::kSet;
         g_wait_on_hint.store(hint && !wait_line.empty());
         ShowColumn(ctx, screen, CoopTitleNative::kButtons, hint, {});
         HideToggle(ctx);
@@ -1215,10 +1238,26 @@ void StepMenu(void* ctx, std::uint64_t screen) {
     }
     if (apply && layout != 0) {
         const char* why = StopBtnNum(ctx, layout, look.btn_num_frame);
-        int texts = 0;
-        for (std::size_t i = 0; i < look.count; ++i) {
-            texts += SetPaneText(ctx, layout, fmt::format("Pa_Button_{:02d}/T_Btn_00", i), look.rows[i].label) ? 1 : 0;
+        // (SetLiveText keeps what a button shows: forgotten here, as the label or the game may have written over it)
+        const CoopTitleMenu::RowTexts put = CoopTitleMenu::PutRowTexts(
+            look,
+            [&](std::size_t i, const char* words) {
+                g_live[i].text = 0;
+                return SetLiveText(ctx, layout, static_cast<int>(i), CoopI18n::Tr(words));
+            },
+            [&](std::size_t i, const char* label) {
+                g_live[i].text = 0;
+                return SetPaneText(ctx, layout, fmt::format("Pa_Button_{:02d}/T_Btn_00", i), label);
+            });
+        if (put.no_live) {   // (a pack without the live texts: the pack's own rows, set at the next step)
+            std::lock_guard lock(g_mutex);
+            g_live_rows = false;
+            g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
+        } else if (put.failed) {   // (a call failed this time only: the live rows stay, tried again until they are on)
+            std::lock_guard lock(g_mutex);
+            g_apply_until = std::max(g_apply_until, NowMs() + kApplyForMs);
         }
+        const int texts = put.set;
         static std::string logged;
         const std::string line = fmt::format("{} rows{}{}, {} of {} texts{}", sub ? "Multiplayer's" : "the title's",
                                              any_save ? "" : " (no save yet)",
@@ -1486,6 +1525,7 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
             g_rows = true;
             std::lock_guard lock(g_mutex);
             g_sub = false;
+            g_live_rows = true;
             g_swallow = 0, g_focus_to = -1, g_decide = -1, g_sound = nullptr;
             g_one_start = CoopModsRuntime::FileSelectRuns();
             g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
@@ -1526,7 +1566,7 @@ bool OnCoopRow(int focused) {
     if (g_native_page.load() >= 0) return true;   // (co-op's page on the title's buttons: every button is a co-op row)
     if (g_ask.load()) return true;                // (the /bugreport ask on them: its OK is not the player's file pick)
     if (g_menu.load()) {
-        const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(g_any_save, g_sub, g_one_start);
+        const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(g_any_save, g_sub, g_one_start, g_live_rows.load());
         return focused < 0 || static_cast<std::size_t>(focused) >= look.count ||
                !CoopTitleMenu::PlayersOwn(&look.rows[static_cast<std::size_t>(focused)]);
     }
@@ -1761,10 +1801,11 @@ std::uint64_t NativePad(std::uint64_t buttons, std::int32_t stick[4]) {
             using CoopTitleMenu::TitleDo;
             const TitleDo row = opened == static_cast<int>(CoopPauseMenu::Page::kHost)   ? TitleDo::kHost
                                 : opened == static_cast<int>(CoopPauseMenu::Page::kJoin) ? TitleDo::kJoin
-                                                                                          : TitleDo::kSettings;
+                                : opened == static_cast<int>(CoopPauseMenu::Page::kLocal) ? TitleDo::kLocal
+                                                                                           : TitleDo::kSettings;
             g_native_page = -1;
             g_sub = true;
-            g_focus_to = CoopTitleMenu::RowOf(CoopTitleMenu::MenuFor(g_any_save, true, g_one_start), row);
+            g_focus_to = CoopTitleMenu::RowOf(CoopTitleMenu::MenuFor(g_any_save, true, g_one_start, g_live_rows.load()), row);
             g_sound = CoopMenuNav::kSoundBack;   // (B or Back: the back sound, as on every co-op list)
             g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
             g_swallow |= buttons;   // (the B or A that left: not the Multiplayer rows' too)
@@ -1915,7 +1956,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
         g_swallow &= buttons;   // (let go: the game gets it again)
         const int focused = title ? ClickedButton((down & kA) != 0, FocusedIndex(g_screen.load())) : -1;
         const bool menu = g_menu.load();
-        const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(g_any_save, g_sub.load(), g_one_start);
+        const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(g_any_save, g_sub.load(), g_one_start, g_live_rows.load());
         const CoopTitleMenu::TitleMenuRow* menu_row =
             menu && focused >= 0 && static_cast<std::size_t>(focused) < look.count ? &look.rows[static_cast<std::size_t>(focused)]
                                                                                  : nullptr;
@@ -1976,7 +2017,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
             }
             if ((down & kA) != 0 && menu_row != nullptr && menu_row->action != TitleDo::kGame) {
                 g_swallow |= kA;
-                LOG_INFO(Core, "coop: title: menu: row {} pressed ({})", focused, menu_row->label);
+                LOG_INFO(Core, "coop: title: menu: row {} pressed ({})", focused,
+                         menu_row->label != nullptr ? menu_row->label : menu_row->words);
                 switch (menu_row->action) {
                 case TitleDo::kGame: break;
                 case TitleDo::kDecide: g_decide = menu_row->decide; break;   // (Options: the player's own)
@@ -1984,6 +2026,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
                 case TitleDo::kBack: back(); break;
                 case TitleDo::kHost: page(CoopPauseMenu::Page::kHost); break;
                 case TitleDo::kJoin: page(CoopPauseMenu::Page::kJoin); break;
+                case TitleDo::kLocal: page(CoopPauseMenu::Page::kLocal); break;
                 case TitleDo::kSettings: page(CoopPauseMenu::Page::kSettings); break;
                 }
             } else if ((down & kB) != 0 && g_sub) {
