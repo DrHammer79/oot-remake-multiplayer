@@ -218,10 +218,10 @@ index 38c3c5fcf..43ae768f2 100644
          assert_eq!(wide_max_px(Some("12")), WIDE_MAX_PX, "too small");
          assert_eq!(wide_max_px(None), WIDE_MAX_PX);
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 3fcd6cba7..a98e1c4c3 100644
+index 48e50414a..d91e9d372 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -176,12 +176,24 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
+@@ -179,6 +179,13 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
  /* (patch-v4 0024) host/coop_texture.c's two module functions (hos_coop_texture.h has their types only) */
  int hos_coop_textures(uint64_t size_min, uint64_t size_max, HosCoopTexture *out, int max, uint64_t *generation);
  int hos_coop_texture_override(uint64_t address, uint64_t serial, const void *bytes, uint64_t n);
@@ -232,10 +232,11 @@ index 3fcd6cba7..a98e1c4c3 100644
 +int hos_coop_pad_info(int n, uint32_t *serial, char *name, size_t cap, int *npad);
 +int hos_coop_pad_read(int n, uint64_t *buttons, int32_t stick[4]);
 +int hos_coop_pad_take(int n, uint32_t serial, int npad);
- static const struct { const char *name; void *fn; } host_syms[] = {
-     {"hos_coop_fs_save_root", (void *)hos_coop_fs_save_root},
-     {"hos_coop_fs_save_remount", (void *)hos_coop_fs_save_remount},
-     {"hos_coop_fs_save_slot_opened", (void *)hos_coop_fs_save_slot_opened},
+ /* (patch-v4 0028, design-longshot4-install A3 (4) + (5)) The coop.ini hos_coop_boot chose ("" before it, or with no
+    module); the module reads and writes that file only. */
+ static const char *hos_coop_ini_path(void) { return coop_ini; }
+@@ -218,6 +225,11 @@ static const struct { const char *name; void *fn; } host_syms[] = {
+     {"hos_coop_ini_path", (void *)hos_coop_ini_path},
      {"hos_coop_textures", (void *)hos_coop_textures},                 /* (patch-v4 0024: host/coop_texture.c) */
      {"hos_coop_texture_override", (void *)hos_coop_texture_override},
 +    {"hos_coop_input_select", (void *)hos_coop_input_select},         /* (patch-v4 0029: host/pad_sdl.c) */
