@@ -49,7 +49,8 @@ Nucleus needs one of these:
 5. Delete C:\NucleusApp\content\OoTCoopLongshot (or C:\Nucleus\content\OoTCoopLongshot) and press
    Play again.
 Or use the kit's own Local co-op instead: Start Squadala Local Co-op.bat (no Nucleus needed). If it
-still fails, run collect-logs.cmd: the zip then has Nucleus's own debug-log.txt.
+still fails, run collect-logs.cmd before you start Nucleus again (Nucleus empties its log at its start):
+the zip then has Nucleus's own app.log, its error files and debug-log.txt.
 
 More: docs\SETUP.md, and on the web docs/play-lan.md, "Split screen (experimental)", and
 tools/nucleus/README.md in https://github.com/daurosk/oot-remake-multiplayer

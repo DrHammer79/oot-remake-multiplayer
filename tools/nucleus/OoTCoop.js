@@ -505,7 +505,8 @@ function coopServersRunning() {
 // folder is missing or empty. An antivirus that blocks StartGame.exe (it also injects DLLs, so antiviruses flag it)
 // makes that Process.Start throw Win32Exception "Access is denied" even for an administrator: Nucleus's own "failed
 // setting up the handler" message, which this text cannot replace (the README says the same steps for it). Game.Play's
-// first log line ("Game.Play reached") tells the two apart in Nucleus's debug-log.txt.
+// first log line ("Game.Play reached") tells the two apart in Nucleus's app.log (Context.Log goes to Nucleus's LogManager:
+// %APPDATA%\Nucleus Coop\app.log, not debug-log.txt; collect-logs.cmd zips it as nucleus\app.log).
 var coopDeniedText = "Windows refused a link or the game's start (Access is denied). Nucleus needs one of these: " +
     "1. your antivirus may block Nucleus's helper utils\\StartGame.exe (it makes the links): restore it from the " +
     "antivirus's quarantine (Windows Security > Protection history) and add the Nucleus folder and the kit folder " +
@@ -674,7 +675,7 @@ Game.Play = function () {
     var player = Context.PlayerID + 1;                  // 1 to 4
     var game = String(Context.RootInstallFolder);       // the game folder Nucleus was given
     var inst = String(System.IO.Path.GetDirectoryName(Context.ExePath));   // this player's instance folder
-    // (row 508: Nucleus's own link step is done when this runs; no such line in debug-log.txt = it failed before)
+    // (row 508: Nucleus's own link step is done when this runs; no such line in Nucleus's app.log = it failed before)
     Context.Log("OoT Co-op: player " + player + ": Game.Play reached (Nucleus's links of the game are made): " + inst);
     // Row 508 F7: a refusal in this script's own steps (N1: Windows Security, N5: a compatibility mark) is said in
     // plain steps, not as a bare Win32Exception.
