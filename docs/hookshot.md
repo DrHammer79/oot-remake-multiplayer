@@ -43,7 +43,7 @@ one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_br
 hands every menu screen to `hos_coop_game_screen` before the screen's own update, its mouse counts co-op's fifth pause
 tab (`hos_coop_game_pause_page`) and neither points nor clicks while `hos_coop_menu_mouse_held`; its screen tracker runs on
 Linux too and fills `hos_coop_menu_state` / `hos_coop_hud_refresh`, exported from the game by name, Linux by the
-builder's `--export-dynamic-symbol` for those two names only). 0016 is claimed by fix-522. v3 0077 (draw slot guard,
+builder's `--export-dynamic-symbol` for those two names only). 0016 is fix-522's (player id slot). v3 0077 (draw slot guard,
 row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. Measured on the test PC
 (Windows, 2026-12-06): fork builder from source 661 s the first time (about 230 s of it downloads); a game build
 with it 664 s cold, 7 s again on a warm cache, 147 s on a cache a stock v4 build warmed (4 of 890 units compiled,

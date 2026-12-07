@@ -1,6 +1,6 @@
 coop: v4 native screens (v3 0004 0030 0018): the title menu's three sites and the pad first, every menu screen to the module, co-op's fifth pause tab for the mouse, the menu state exported
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015 (0016 is claimed by fix-522). Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
 
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
 index 5a3f12e71..627face85 100644
@@ -18,10 +18,10 @@ index 5a3f12e71..627face85 100644
              ]);
              cmd.extend(linux_file_wraps());
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 5a7b88974..d65989ea6 100644
+index ea665f885..48276960e 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -403,3 +403,6 @@ coop.prompt.lift	core
+@@ -405,3 +405,6 @@ coop.prompt.lift	core
  coop.guide.choice	core
  coop.guide.remove	core
  coop.screens.fadeKeep	core
@@ -47,10 +47,10 @@ index 33f28f6e5..d1d6b930c 100644
  pub fn item_refresh(c: &mut impl Caller, screen: u64) -> Result<(), GameCallError> {
      let f = call::fixed(layout::ITEM_REFRESH, "Key Items' refresh")?;
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index 59cc04ec1..8c57a07f9 100644
+index ad742e037..6aa76f5fb 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
-@@ -177,6 +177,10 @@ pub fn callbacks() -> Vec<EngineCallback> {
+@@ -179,6 +179,10 @@ pub fn callbacks() -> Vec<EngineCallback> {
          EngineCallback { site: "coop.guide.choice", handler: Handler::C(host_sys::sites::guide_choice()) },
          EngineCallback { site: "coop.guide.remove", handler: Handler::C(host_sys::sites::guide_remove()) },
          EngineCallback { site: "coop.screens.fadeKeep", handler: Handler::C(host_sys::sites::fade_keep()) },
@@ -563,10 +563,10 @@ index 000000000..c5c5c13f4
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 5ae7abd65..3f445e6c6 100644
+index 06e6fbee6..0008f2304 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
-@@ -191,6 +191,18 @@ unsafe extern "C" {
+@@ -197,6 +197,18 @@ unsafe extern "C" {
      pub fn hos_coop_site_guide_remove(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.screens.fadeKeep` (patches-v4 0015, world sync).
      pub fn hos_coop_site_fade_keep(c: *mut Ctx) -> c_int;
@@ -600,10 +600,10 @@ index 675f64a0c..9daf74035 100644
  pub mod romfs;
  
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
-index 8e1dd12fb..90fe379cd 100644
+index 2c4974df5..542ba43bd 100644
 --- a/game/crates/host-sys/src/sites.rs
 +++ b/game/crates/host-sys/src/sites.rs
-@@ -97,6 +97,12 @@ site_fns! {
+@@ -101,6 +101,12 @@ site_fns! {
      guide_remove => hos_coop_site_guide_remove;
      /// `coop.screens.fadeKeep`: co-op world sync (host/coop_bridge.c).
      fade_keep => hos_coop_site_fade_keep;
@@ -662,13 +662,13 @@ index f058b5d3a..426d01bc7 100644
  
  /// The host's `GetSystemTick` was called (`host/hos_thread.c`), returning to `lr` with `x19` as the caller left it:
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index f5d328281..f5050291e 100644
+index adf998f2a..415220ab9 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -5115,3 +5115,45 @@ offset = 0x44
- to = 0xac
- at = "jump"
- builds.e0f3ccfa = { fn = "f_80e64720" }
+@@ -5149,3 +5149,45 @@ signature_offset = 0x224
+ offset = 0x228
+ at = "replace"
+ builds.e0f3ccfa = { fn = "f_82e8e640" }
 +
 +# Co-op (oot-remake-multiplayer, GPL-3.0; host/coop_screens.c, patches-v4 0017 = v3 patch 0004): the title menu. The game's
 +# title screen is a UITitleScreen (vtable 0x84c106e8, made by main+0x3406710); three of its functions hand the screen to the
@@ -712,7 +712,7 @@ index f5d328281..f5050291e 100644
 +at = "after"
 +builds.e0f3ccfa = { fn = "f_834267a0" }
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..ae1d0ddc9 100644
+index 9b311281b..86b546a56 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -130,6 +130,13 @@ static int enter(void) {
@@ -731,10 +731,10 @@ index 13b3f9999..ae1d0ddc9 100644
      int expected = 2;
 diff --git a/host/coop_screens.c b/host/coop_screens.c
 new file mode 100644
-index 000000000..57bb92da2
+index 000000000..4129e10c8
 --- /dev/null
 +++ b/host/coop_screens.c
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,134 @@
 +/* Co-op (oot-remake-multiplayer, GPL-3.0; its docs/hookshot.md): the game's own screens for the co-op module, v4
 +   (patches-v4 0017; v3 patches 0004 the title menu, 0030 the pause menu's tab, 0018 the map state).
 +
@@ -768,26 +768,26 @@ index 000000000..57bb92da2
 +static void (*coop_game_screen)(void *ctx, uint64_t screen);
 +static int (*coop_pause_page)(void);
 +static int (*coop_mouse_held)(void);
-+static int looked;   /* (atomic) 0 not yet, 1 looking, 2 done */
++static int looked;   /* (atomic) 1 once the exports are looked up */
++static int said;     /* (atomic) 1 once the lookup was logged */
 +
-+/* 1 with the module on and the call counted (hos_coop_bridge_leave after); the exports looked up the first time */
++/* 1 with the module on and the call counted (hos_coop_bridge_leave after); the exports looked up the first time. Every
++   thread that finds them not yet looked up looks them up itself (the same answers from the same loaded module), so no
++   first call (a title set-up) is ever dropped while another thread looks */
 +static int enter(void) {
 +    if (!hos_coop_bridge_enter()) return 0;
-+    if (__atomic_load_n(&looked, __ATOMIC_ACQUIRE) != 2) {
-+        int expected = 0;
-+        if (!__atomic_compare_exchange_n(&looked, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-+            hos_coop_bridge_leave();   /* (another thread looks now: this call passes) */
-+            return 0;
-+        }
-+        coop_pad = (hos_coop_pad_fn)hos_coop_bridge_sym("hos_coop_pad");
-+        coop_title = (hos_coop_title_fn)hos_coop_bridge_sym("hos_coop_title");
-+        coop_game_screen = (void (*)(void *, uint64_t))hos_coop_bridge_sym("hos_coop_game_screen");
-+        coop_pause_page = (int (*)(void))hos_coop_bridge_sym("hos_coop_game_pause_page");
-+        coop_mouse_held = (int (*)(void))hos_coop_bridge_sym("hos_coop_menu_mouse_held");
-+        hos_log("coop: screens: title %s, pad %s, menu screens %s, pause tab %s, menu mouse hold %s (patches-v4 0017)",
++    if (!__atomic_load_n(&looked, __ATOMIC_ACQUIRE)) {
++        __atomic_store_n(&coop_pad, (hos_coop_pad_fn)hos_coop_bridge_sym("hos_coop_pad"), __ATOMIC_RELAXED);
++        __atomic_store_n(&coop_title, (hos_coop_title_fn)hos_coop_bridge_sym("hos_coop_title"), __ATOMIC_RELAXED);
++        __atomic_store_n(&coop_game_screen, (void (*)(void *, uint64_t))hos_coop_bridge_sym("hos_coop_game_screen"),
++                         __ATOMIC_RELAXED);
++        __atomic_store_n(&coop_pause_page, (int (*)(void))hos_coop_bridge_sym("hos_coop_game_pause_page"), __ATOMIC_RELAXED);
++        __atomic_store_n(&coop_mouse_held, (int (*)(void))hos_coop_bridge_sym("hos_coop_menu_mouse_held"), __ATOMIC_RELAXED);
++        __atomic_store_n(&looked, 1, __ATOMIC_RELEASE);
++        if (!__atomic_exchange_n(&said, 1, __ATOMIC_ACQ_REL))
++            hos_log("coop: screens: title %s, pad %s, menu screens %s, pause tab %s, menu mouse hold %s (patches-v4 0017)",
 +                coop_title ? "on" : "none", coop_pad ? "on" : "none", coop_game_screen ? "on" : "none",
 +                coop_pause_page ? "on" : "none", coop_mouse_held ? "on" : "none");
-+        __atomic_store_n(&looked, 2, __ATOMIC_RELEASE);
 +    }
 +    return 1;
 +}
@@ -796,7 +796,8 @@ index 000000000..57bb92da2
 +/* ---- the title (v3 0004): coop.title.* sites; each answers 0, the game goes on as it would ---- */
 +static void title(Ctx *c, uint64_t screen, int event) {
 +    if (!enter()) return;
-+    if (coop_title) coop_title(c, screen, event);
++    const hos_coop_title_fn f = __atomic_load_n(&coop_title, __ATOMIC_RELAXED);
++    if (f) f(c, screen, event);
 +    leave();
 +}
 +/* coop.title.setup: after `ldr x0, [x19, #0x28]` in its set-up (its buttons made and focused), x19 the screen */
@@ -819,7 +820,8 @@ index 000000000..57bb92da2
 +   game's input thread, several times a frame. */
 +uint64_t hos_coop_pad_filter(uint64_t buttons, int32_t stick[4]) {
 +    if (!enter()) return buttons;
-+    const uint64_t out = coop_pad ? coop_pad(buttons, stick) : buttons;
++    const hos_coop_pad_fn f = __atomic_load_n(&coop_pad, __ATOMIC_RELAXED);
++    const uint64_t out = f ? f(buttons, stick) : buttons;
 +    leave();
 +    return out;
 +}
@@ -829,14 +831,16 @@ index 000000000..57bb92da2
 +   use */
 +void hos_coop_game_screen_now(Ctx *c, uint64_t screen) {
 +    if (!enter()) return;
-+    if (coop_game_screen) coop_game_screen(c, screen);
++    void (*f)(void *, uint64_t) = __atomic_load_n(&coop_game_screen, __ATOMIC_RELAXED);
++    if (f) f(c, screen);
 +    leave();
 +}
 +/* the page the module shows in the pause menu (4: its tab), -1 (it has the page, not shown) or -2: no module page (no
 +   module, co-op off, or a module without the export). Any thread, often */
 +int hos_coop_game_pause_page_now(void) {
 +    if (!enter()) return -2;
-+    const int page = coop_pause_page ? coop_pause_page() : -2;
++    int (*f)(void) = __atomic_load_n(&coop_pause_page, __ATOMIC_RELAXED);
++    const int page = f ? f() : -2;
 +    leave();
 +    return page;
 +}
@@ -844,7 +848,8 @@ index 000000000..57bb92da2
 +   points nor clicks in the game's menus (1 = held; without the export: never) */
 +int hos_coop_menu_mouse_held_now(void) {
 +    if (!enter()) return 0;
-+    const int held = coop_mouse_held ? coop_mouse_held() : 0;
++    int (*f)(void) = __atomic_load_n(&coop_mouse_held, __ATOMIC_RELAXED);
++    const int held = f ? f() : 0;
 +    leave();
 +    return held;
 +}
@@ -865,15 +870,13 @@ index 000000000..57bb92da2
 +/* the HUD screen's own refresh, asked once: it runs at that screen's next update, never on a stored pointer. 1: asked */
 +COOP_EXPORT int hos_coop_hud_refresh(void) { return game_coop_hud_refresh(); }
 diff --git a/host/game_host.h b/host/game_host.h
-index 59ee516ac..59cdc19ce 100644
+index 3e3ea0f09..ac894c456 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -212,7 +212,15 @@ int hos_coop_site_pose_play(Ctx *c);
- int hos_coop_site_pose_play2(Ctx *c);
+@@ -215,6 +215,14 @@ int hos_coop_site_pose_play2(Ctx *c);
  int hos_coop_site_pose_slot(Ctx *c);
  int hos_coop_site_counter_start(Ctx *c);   /* (coop.world.counterStart: co-op world sync, patches-v4 0015) */
--int hos_coop_site_create_request(Ctx *c);   /* (coop.actor.createRequest: co-op world sync, patches-v4 0015) */
-+int hos_coop_site_create_request(Ctx *c);
+ int hos_coop_site_create_request(Ctx *c);   /* (coop.actor.createRequest: co-op world sync, patches-v4 0015) */
 +int hos_coop_site_title_setup(Ctx *c);   /* (coop.title.*: the title menu, host/coop_screens.c, patches-v4 0017; 0) */
 +int hos_coop_site_title_step(Ctx *c);
 +int hos_coop_site_title_gone(Ctx *c);
@@ -881,7 +884,7 @@ index 59ee516ac..59cdc19ce 100644
 +   page (4 shown, -1 usable, -2 none); 1 while it presses the game's menu buttons for the player */
 +void hos_coop_game_screen_now(Ctx *c, uint64_t screen);
 +int hos_coop_game_pause_page_now(void);
-+int hos_coop_menu_mouse_held_now(void);   /* (coop.actor.createRequest: co-op world sync, patches-v4 0015) */
++int hos_coop_menu_mouse_held_now(void);
  int hos_coop_site_delete_request(Ctx *c);   /* (coop.actor.deleteRequest: co-op world sync, patches-v4 0015) */
  int hos_coop_site_life_step(Ctx *c);   /* (coop.actor.lifeStep: co-op world sync, patches-v4 0015) */
  int hos_coop_site_life_stops(Ctx *c);   /* (coop.actor.lifeStops: co-op world sync, patches-v4 0015) */
