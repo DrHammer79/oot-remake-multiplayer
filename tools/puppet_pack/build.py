@@ -447,6 +447,27 @@ def character_param_entry(game_entry, old, new):
     return game_entry + ((max(0, len(new) - len(old)) + 0x1F) & ~0x1F)
 
 
+def profile_mod_off(mods_root, name):
+    """Longshot 4 (design-longshot4-install I6): the pack is a profile's manual mod (<profile>/mods/coop-puppet) and the
+    profile's profile.json "mods" list switches the others (v4 profiles.md "mods"): the entry of mods/<name> (id
+    local/<name>, letters without case) is off only when its "on" is false. No profile.json, no list, no entry: on.
+    kit-paths.ps1 Test-KitModListOff says the same for the kit."""
+    path = os.path.join(os.path.dirname(os.path.abspath(mods_root)), "profile.json")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            mods = json.load(f).get("mods")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not isinstance(mods, list):
+        return False
+    for e in mods:
+        if not isinstance(e, dict):
+            continue
+        if str(e.get("path", "")).lower() == f"mods/{name}".lower() or str(e.get("id", "")).lower() == f"local/{name}".lower():
+            return e.get("on") is False
+    return False
+
+
 def mod_list_off(mods_root, name):
     """The Mods tab's list (mods/coop-mods.list, "coop-mods 1") names `name` (its path under mods with '/') off: the
     first row for it, letters without case (as Longshot reads it). No list or no row: on (C #58: a mod switched off
@@ -493,8 +514,9 @@ def find_characters(mod_dir, log=print):
                     doc = json.load(f)
                 if doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
                     continue
-                if len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
-                                                             if root == roots[0] else name)):
+                if (len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
+                                                              if root == roots[0] else name))) or \
+                        (len(roots) == 1 and os.path.basename(root).lower() == "mods" and profile_mod_off(root, name)):
                     log(f"characters: {name} is switched off in the Mods tab: no character puppets from it")
                     continue
                 files, numbers, names = {}, {}, {}

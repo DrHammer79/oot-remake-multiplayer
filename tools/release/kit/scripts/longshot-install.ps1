@@ -10,6 +10,9 @@
 # -Longshot4Program); I2 replaces that source with the release's delta / full download.
 
 $script:SquadalaFreeBytes = 4GB   # program 0.16 + game ~1.5 + pack 1.7 GB (p1-longshot4.md:130), said before anything is written
+# The puppet pack made beside the build (phase I6): puppet-pack.ps1's Squadala functions (dot-sourced: functions only).
+$script:SquadalaPackScript = Join-Path $PSScriptRoot 'puppet-pack.ps1'
+if (Test-Path -LiteralPath $script:SquadalaPackScript) { . $script:SquadalaPackScript }
 
 # The program the kit carries and what it is made from: $null when this kit has no v4 program (the 0.13 start then).
 #   { Exe; MadeFor ('v4.0.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
@@ -250,14 +253,20 @@ function Get-SquadalaShaderLines([string]$Cache) {
 
 # Runs our program ($Exe) with $Arguments, LONGSHOT_CACHE = $Cache, and prints a line at least every 10 s while it
 # runs (its own window shows the progress; design-fix-526 fault 2: a silent console looks stuck). Returns its exit code.
-function Invoke-SquadalaBuilder([string]$Exe, [string[]]$Arguments, [string]$Cache, [string]$What) {
+# $Beside: a puppet pack make running beside it (puppet-pack.ps1 Start-SquadalaPackMake, design-longshot4-install I6):
+# its lines and its own line every 10 s go to the window too, so both are seen moving.
+function Invoke-SquadalaBuilder([string]$Exe, [string[]]$Arguments, [string]$Cache, [string]$What, $Beside = $null) {
     $had = $env:LONGSHOT_CACHE
     $env:LONGSHOT_CACHE = $Cache
     try {
         $p = Start-Process -FilePath $Exe -ArgumentList (Join-SquadalaArgs $Arguments) -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
         $t0 = [DateTime]::UtcNow
-        while (-not $p.WaitForExit(10000)) {
-            $s = [int]([DateTime]::UtcNow - $t0).TotalSeconds
+        $said = $t0
+        while (-not $p.WaitForExit($(if ($Beside) { 1000 } else { 10000 }))) {
+            if ($Beside) { [void](Update-SquadalaPackMake $Beside) }
+            if (([DateTime]::UtcNow - $said).TotalSeconds -lt 9.5) { continue }
+            $said = [DateTime]::UtcNow
+            $s = [int]($said - $t0).TotalSeconds
             Write-Host ("  {0}... {1}:{2:00} so far" -f $What, [int][math]::Floor($s / 60), ($s % 60))
         }
         $p.WaitForExit()
@@ -397,7 +406,18 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
-    $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building'
+    # The puppet pack beside the build (design-longshot4-install I6; puppet-pack.ps1): made from the same game file into
+    # the profile's mods\_coop-puppet.new while the builder compiles; the game is started only once it is in place.
+    $pack = $null
+    if (Get-Command Start-SquadalaPackMake -ErrorAction SilentlyContinue) {
+        try { $pack = Start-SquadalaPackMake $Kit $sq $profileDir $game }
+        catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
+    $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
+    if ($pack -and -not $pack.Done) {
+        if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
+        [void](Wait-SquadalaPackMake $pack)
+    }
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }
