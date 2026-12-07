@@ -40,6 +40,15 @@ try {
     Write-File (Join-Path $game 'logs\longshot_log.txt') 'p1 log'
 
     # --- How many players ---
+    # (design-local-coop-layouts phase 2: a key asks through the setup window; here a fake one. 'throw' = no window
+    # possible, so the console question comes as before.)
+    . (Join-Path $scripts 'local-setup.ps1')
+    $script:setupCalls = 0; $script:setupGive = 'throw'; $script:setupStart = $null; $script:setupProblems = @()
+    function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems = @(), [object[]]$Monitors = $null) {
+        $script:setupCalls++; $script:setupStart = $Start; $script:setupProblems = @($Problems)
+        if ("$($script:setupGive)" -eq 'throw') { throw 'no window (test)' }
+        return $script:setupGive
+    }
     $env:OOT_COOP_LOCAL_PLAYERS = '3'
     Check ((Read-KitLocalPlayers $kit) -eq 3) 'players: OOT_COOP_LOCAL_PLAYERS answers without asking'
     $env:OOT_COOP_LOCAL_PLAYERS = '7'
@@ -71,12 +80,12 @@ try {
     Check ((Read-KitLocalPlayers $kit 1 $two @('x', '1')) -eq 1) 'players: other keys or 1 pressed during the start do not ask'
     $three = { & $key '3' 'D3' }.GetNewClosure()
     Check ((Read-KitLocalPlayers $kit 5 $three @('3')) -eq 3) 'players: 3 pressed, then 3 answered -> 3 games'
-    Check ((Read-File $lpFile).Trim() -eq '3') 'players: the answer is written'
+    Check ((Get-KitLocalPlayersLast $kit) -eq 3 -and -not (Test-Path -LiteralPath $lpFile)) 'players: the answer is written (coop-options.ini local_players; local-players.txt no more)'
     Check ((Read-KitLocalPlayers $kit 1 $none @()) -eq 1) 'players: last answer 3, no answer this start -> 1 game (a start with no answer is 1, always)'
-    Check ((Read-File $lpFile).Trim() -eq '3') 'players: no answer -> the file is not written'
     $enter = { & $key ([char]13) 'Enter' }.GetNewClosure()
     Check ((Read-KitLocalPlayers $kit 5 $enter @()) -eq 1) 'players: last answer 3, Enter -> 1 game'
-    Check ((Read-File $lpFile).Trim() -eq '1') 'players: Enter is an answer of 1, written'
+    Check ((Get-KitLocalPlayersLast $kit) -eq 3) 'players: last answer 3 and no key: no question at all (phase 2), the count kept'
+    Write-File (Join-Path $kit 'coop-options.ini') "local_players = 1`r`n"
     Check ((Read-KitLocalPlayers $kit 5 $two @()) -eq 1) 'players: last answer 1 -> not asked again (solo)'
     $nKey = { & $key 'n' 'N' }.GetNewClosure()
     Write-File $lpFile "2`r`n"
@@ -135,6 +144,100 @@ try {
     Check ((Get-KitLocalWindowLeft) -eq 0) 'row 302: a start with an update or a build is past the window (no wait)'
     Remove-Item env:OOT_COOP_LOCAL_HINT_AT
     Check ((Get-KitLocalWindowLeft) -eq 0) 'row 302: no hint said -> no window'
+
+    # --- Phase 2 of design-local-coop-layouts: the setup window, L and S, OOT_COOP_LOCAL_SETUP, the v4 start ---
+    $mk = { param($i, $x, $w, $h, $p) @{ Index = $i; Name = "\\.\DISPLAY$i"; Rect = @($x, 0, ($x + $w), $h); Work = @($x, 0, ($x + $w), ($h - 40)); Dpi = 96; Primary = $p } }
+    $mon2 = @((& $mk 1 0 1920 1080 $true), (& $mk 2 1920 1920 1080 $false))
+    $mon3 = @($mon2) + @(, (& $mk 3 3840 1920 1080 $false))
+    $kit2 = Join-Path $root 'kit2'
+    New-Item -ItemType Directory -Force -Path (Join-Path $kit2 'hookshot') | Out-Null
+    &$startKept
+    [void](Clear-KitKeysAhead (& $keys @('x', 'l')))
+    Check ((Read-File $pressedFile).Trim() -eq 'L') 'phase 2: an L pressed while it starts is kept (upper case)'
+    Check ((Receive-KitLocalDigit) -eq 'L') 'phase 2: ... and Receive-KitLocalDigit gives the key'
+    &$startKept
+    [void](Clear-KitKeysAhead (& $keys @('s')))
+    Check ((Receive-KitLocalDigit) -eq 'S') 'phase 2: S kept too'
+    Check (-not (Test-KitLocalSaved $kit2)) 'phase 2: no local_layout = no saved setup'
+    $looks = @(@{ Name = 'Ann'; Color = 'blue' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' })
+    $script:setupGive = @{ Players = 3; Split = $false; Layout = 'monitors'; Monitors = @('', '\\.\DISPLAY1', ''); Share = 'stacked'; Fit = '16:9'; Looks = $looks }
+    $script:setupCalls = 0
+    Check ((Read-KitLocalPlayers $kit2 1 $none @('L') 0 $mon3) -eq 3) 'phase 2: L with no saved setup = S: the window opens, its Start gives 3'
+    Check ($script:setupCalls -eq 1 -and $script:setupStart.Players -eq 2 -and $script:setupStart.Layout -eq 'auto') 'phase 2: first time: pre-filled with 2 players and auto'
+    $o = Read-File (Join-Path $kit2 'coop-options.ini')
+    Check ((Test-KitLocalSaved $kit2) -and $o -match 'local_players = 3' -and $o -match 'local_layout = monitors' -and $o -match 'local_split = off' -and $o -match 'local_fit = 16:9') "phase 2: Start saves every key ($($o -replace "`r?`n", ' | '))"
+    $st2 = Get-KitLocalSetupStart $kit2
+    Check ($st2.Players -eq 3 -and $st2.Layout -eq 'monitors' -and $st2.Share -eq 'stacked' -and $st2.Fit -eq '16:9' -and @($st2.Monitors).Count -eq 2 -and $st2.Monitors[0] -eq '' -and $st2.Monitors[1] -eq '\\.\DISPLAY1') 'phase 2: saved keys read back (round trip, monitors by position)'
+    Check ((Get-KitLocalSetupSummary $kit2) -eq '3 players, own monitor each') "phase 2: the hint's last setup ($(Get-KitLocalSetupSummary $kit2))"
+    $inst2 = Join-Path $root 'inst-p1'
+    Write-File (Join-Path $inst2 'coop.ini') "name = Old`r`ncolor = red`r`nlook_hair = 2`r`n"
+    Write-KitLocalPlayer $inst2 $kit2 1 27560 'pw' 0 -V4
+    $ci = Read-File (Join-Path $inst2 'coop.ini')
+    Check ($ci -match 'name = Ann' -and $ci -match 'color = blue' -and $ci -notmatch 'color = red' -and $ci -match 'look_hair = 2') 'phase 2: the window''s name and tunic go into that player''s coop.ini (the rest of the look kept)'
+    Write-KitLocalPlayer (Join-Path $root 'inst-p2') $kit2 2 27560 'pw' 0 -V4
+    Check ((Read-File (Join-Path $root 'inst-p2\coop.ini')) -match 'name = Player 2') 'phase 2: an empty name keeps the player''s own (Player 2)'
+    $script:KitLocalSetupLooks = $null
+    $script:setupCalls = 0
+    Check ((Read-KitLocalPlayers $kit2 1 $none @('L') 0 $mon3) -eq 3 -and $script:setupCalls -eq 0) 'phase 2: L with a saved setup and no Problems starts it, no window'
+    $script:setupGive = $null
+    Check ((Read-KitLocalPlayers $kit2 1 $none @('L') 0 $mon2) -eq 1) 'phase 2: L, a Problem (2 monitors for 3 on monitors): the window opens; Start alone -> 1'
+    Check ($script:setupCalls -eq 1 -and @($script:setupProblems).Count -ge 1) "phase 2: ... with the Problem said ($(@($script:setupProblems) -join ' '))"
+    $script:setupGive = @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = $looks }
+    $script:setupCalls = 0
+    Check ((Read-KitLocalPlayers $kit2 1 $none @('s') 0 $mon3) -eq 2 -and $script:setupStart.Players -eq 3) 'phase 2: S opens the window with the saved count'
+    Check ((Read-KitLocalPlayers $kit2 1 $none @('4') 0 $mon3) -eq 2 -and $script:setupStart.Players -eq 4) 'phase 2: 4 opens the window with 4'
+    Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon3) -eq 1 -and $script:setupCalls -eq 2) 'phase 2: a saved setup and no key: 1 game, no window, no question'
+    $env:OOT_COOP_LOCAL_SETUP = '1'
+    $script:setupGive = $null
+    Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon3) -eq 1 -and $script:setupCalls -eq 3) 'phase 2: OOT_COOP_LOCAL_SETUP=1 opens the window with nothing pressed; Esc -> 1'
+    Show-KitLocalPlayersHint $kit2
+    Check (-not $env:OOT_COOP_LOCAL_PRESSED -and -not $env:OOT_COOP_LOCAL_HINT_AT) 'phase 2: OOT_COOP_LOCAL_SETUP=1: no hint, no key kept'
+    Remove-Item env:OOT_COOP_LOCAL_SETUP
+    Write-File (Join-Path $kit2 'coop-options.ini') "local_players = 3`r`nlocal_layout = monitors`r`n"
+    $env:OOT_COOP_LOCAL_PLAYERS = '3'
+    $script:setupCalls = 0
+    Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon3) -eq 3 -and $script:setupCalls -eq 0) 'phase 2: .bat 3 (OOT_COOP_LOCAL_PLAYERS), plan fine: 3, no window'
+    Check ((Read-KitLocalPlayers $kit2 1 $none @() 0 $mon2) -eq 1 -and $script:setupCalls -eq 1) 'phase 2: .bat 3 with a Problem: the window opens (never launched blind)'
+    Remove-Item env:OOT_COOP_LOCAL_PLAYERS
+    # The picture: each player's box is the plan's rect, scaled.
+    $plan = Get-KitLocalPlan $mon2 3 @{ Layout = 'auto'; Share = 'stacked' }
+    $pv = Get-KitLocalPreviewBoxes $mon2 $plan 400 120 8
+    $okBoxes = $pv.Players.Count -eq 3
+    foreach ($b in $pv.Players) {
+        $r = $plan.Slots[$b.Player - 1].Rect
+        $want = @([int][Math]::Round(8 + $r[0] * $pv.Scale), [int][Math]::Round(8 + $r[1] * $pv.Scale), [int][Math]::Round($r[2] * $pv.Scale), [int][Math]::Round($r[3] * $pv.Scale))
+        if ((@($b.Box) -join ',') -ne ($want -join ',')) { $okBoxes = $false }
+    }
+    Check $okBoxes "phase 2: picture boxes = plan rects scaled ($(@($pv.Players | ForEach-Object { "P$($_.Player)=" + ($_.Box -join ',') }) -join ' '))"
+    Check ($pv.Monitors.Count -eq 2 -and $pv.Monitors[1].Box[0] -gt $pv.Monitors[0].Box[0] -and ($pv.Monitors[1].Box[0] + $pv.Monitors[1].Box[2]) -le 392) 'phase 2: monitors drawn left to right inside the picture'
+    $free = Get-KitLocalPreviewBoxes $mon2 (Get-KitLocalPlan $mon2 2 @{ Layout = 'free' }) 400 120
+    Check (@($free.Players | Where-Object { $_.Free }).Count -eq 2) 'phase 2: free windows drawn as free boxes'
+    # The v4 start (Round 4): longshot-install.ps1 Get-SquadalaV4LocalPlayers.
+    . (Join-Path $scripts 'longshot-install.ps1')
+    $kit3 = Join-Path $root 'kit3'
+    New-Item -ItemType Directory -Force -Path (Join-Path $kit3 'hookshot') | Out-Null
+    $env:OOT_COOP_LOCAL_SETUP = '1'
+    $script:setupGive = @{ Players = 3; Split = $false; Layout = 'auto'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = $looks }
+    $script:setupCalls = 0
+    Check ((Get-SquadalaV4LocalPlayers $kit3 -Ask) -eq 3 -and $script:setupCalls -eq 1) 'v4 (a): SETUP=1 -Ask -> the window, 3'
+    $script:setupGive = $null
+    Check ((Get-SquadalaV4LocalPlayers $kit3 -Ask) -eq 1) 'v4 (a): Esc -> 1'
+    $script:setupCalls = 0
+    Check ((Get-SquadalaV4LocalPlayers $kit3) -eq 1 -and $script:setupCalls -eq 0) 'v4 (b): no -Ask (kit mode, restart): 1, no window'
+    Remove-Item env:OOT_COOP_LOCAL_SETUP
+    $env:OOT_COOP_LOCAL_PLAYERS = '3'
+    Check ((Get-SquadalaV4LocalPlayers $kit3 -Ask) -eq 3 -and (Get-SquadalaV4LocalPlayers $kit3) -eq 3 -and $script:setupCalls -eq 0) 'v4 (c): .bat 3 -> 3 (with and without -Ask), no window'
+    Remove-Item env:OOT_COOP_LOCAL_PLAYERS
+    $liText = Read-File (Join-Path $scripts 'longshot-install.ps1')
+    $fnAt = $liText.IndexOf('function Get-SquadalaV4LocalPlayers'); $fnEnd = $liText.IndexOf('function Invoke-SquadalaV4Start')
+    $outside = $liText.Substring(0, $fnAt) + $liText.Substring($fnEnd)
+    $outside = @($outside -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"   # (code, not comments)
+    Check ($fnAt -ge 0 -and -not $outside.Contains('OOT_COOP_LOCAL_PLAYERS') -and $liText.Contains('$players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal')) 'v4 (d): longshot-install.ps1 reads OOT_COOP_LOCAL_PLAYERS only in Get-SquadalaV4LocalPlayers'
+    $playText = Read-File (Join-Path $scripts 'play.ps1')
+    Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard'
+    $lsText = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($lsText.Contains('$f.AcceptButton = $go') -and $lsText.Contains('$f.CancelButton = $alone') -and $lsText.Contains('$f.TopMost = $true; $f.Activate(); $f.TopMost = $false')) 'phase 2: the window: Enter = Start, Esc = Start alone, opens in front'
+    $script:setupGive = 'throw'
     if (Test-KitLocalConsole) {
         Write-File $pressedFile "2`r`n"
         $said = @(& { Show-KitLocalPlayersHint $kit } 6>&1 | ForEach-Object { "$_" }) -join ' '
