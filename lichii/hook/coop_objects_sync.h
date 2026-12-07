@@ -25,6 +25,7 @@
 #include "coop_enemy_forms.h"
 #include "coop/host/game_items.hpp"
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <deque>
 #include <functional>
@@ -48,6 +49,41 @@
 #include "coop_show_delay.h"
 
 namespace CoopObjects {
+
+// fix-527-boss K2: our Link's room index, published by coop_fairy's room tracker (its own frame and clock) and read by
+// coop_objects into Sync::SetOurRoom on Sync's clock. -1: not known (rooms off, or a scene the room table lacks).
+inline std::atomic<int>& TheOurRoom() {
+    static std::atomic<int> room{-1};
+    return room;
+}
+
+// fix-527-boss phase 1: cumulative counts of the ways an enemy leaves our game (Sync raises them where its notes are
+// written); coop_boss_game takes a copy at a boss-room entry and logs the difference 10 s later.
+struct EntryCounts {
+    std::uint32_t away = 0;             // off our walk alive at our room change (away_)
+    std::uint32_t left_told = 0;        // our game's own delete told `gone` to the others (left_)
+    std::uint32_t gone_by_owner = 0;    // deleted here because its owner's game deleted it (OBJECT_REMOVE gone)
+    std::uint32_t minions_deleted = 0;  // a copy's boss's add refused (MinionMaker)
+    std::uint32_t twins_deleted = 0;    // a run-time spawn another game had already shared (SpawnTwin)
+    std::uint32_t listed = 0;           // not cumulative: enemies on our walk now (set at PublishEntryCounts)
+};
+// The last walk's counts, for another thread (coop_boss_game): a locked copy.
+inline std::mutex& EntryCountsLock() {
+    static std::mutex lock;
+    return lock;
+}
+inline EntryCounts& EntryCountsShared() {
+    static EntryCounts counts;
+    return counts;
+}
+inline void PublishEntryCounts(const EntryCounts& counts) {
+    const std::lock_guard<std::mutex> hold(EntryCountsLock());
+    EntryCountsShared() = counts;
+}
+inline EntryCounts ReadEntryCounts() {
+    const std::lock_guard<std::mutex> hold(EntryCountsLock());
+    return EntryCountsShared();
+}
 
 // One actor of one walk.
 // A hit place read from a game's hit record: kept only when finite and within `near` of the boss (a stale or
@@ -1184,6 +1220,24 @@ public:
         in_event_ = in_event;
         event_ours_ = in_event && ours;
     }
+    // fix-527-boss K2: our Link's room index now (-1: not known), on Sync's clock (server_now_us). A change is
+    // stamped only when the old and the new index are both known and differ; unknown = no change, as before.
+    void SetOurRoom(int room, std::uint64_t now_us) {
+        if (room >= 0 && our_room_ >= 0 && room != our_room_) {
+            room_changes_.push_back(now_us);
+            if (room_changes_.size() > kRoomChangesKept) {
+                room_changes_.erase(room_changes_.begin());
+            }
+        }
+        our_room_ = room;
+    }
+    // fix-527-boss K2: our game's own delete at `deleted_at` came with an event in our game (any event it plays,
+    // in [deleted_at - kLeftEventBeforeUs, deleted_at + kDeleteBurstUs]) or a change of our room (within
+    // kDeleteBurstUs either side): the door / room change / event deleted it, it did not leave for good.
+    static constexpr std::uint64_t kLeftEventBeforeUs = 2'000'000;
+    bool DeletedAtOurChange(std::uint64_t deleted_at) const;
+    // fix-527-boss phase 1: the cumulative counts (PublishEntryCounts gives them to other threads).
+    const EntryCounts& Entries() const { return entry_counts_; }
     // A copy our event claimed (within kEventKeepUs of the last Tick that
     // flagged it): the owner's routine is not put on it while the hand-over
     // runs, as the 8 m event rule (coop_guard.h) does nearer. Row 138(8):
@@ -1457,6 +1511,12 @@ public:
 
     // For tests and logs.
     std::size_t Count() const { return objects_.size(); }
+    // fix-527-boss phase 1: the enemies (Enemy_) on our walk now.
+    std::uint32_t EnemiesListed() const {
+        return static_cast<std::uint32_t>(std::count_if(objects_.begin(), objects_.end(), [](const auto& e) {
+            return e.second.name.starts_with("Enemy_");
+        }));
+    }
     // What Flush decided for each shared object that left the walk, as log
     // lines; taken (and cleared) by the caller.
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
@@ -1872,6 +1932,11 @@ private:
     std::uint8_t RollerFor(std::uint8_t self, const coop::protocol::Vec3& at, std::uint64_t now_us) const;
     // The owner of the nearest `maker` within kMinionReachM of `at` (0: none known).
     std::uint8_t MinionOwner(std::string_view maker, const coop::protocol::Vec3& at) const;
+    // fix-527-boss K4: that nearest `maker` (MinionOwner's) was ours until the owner news Applied in the walk just
+    // before this one: an add it laid as ours is first seen now. Only this ONE walk (a copy's own add later is refused).
+    bool MinionMakerJustLost(std::string_view maker, const coop::protocol::Vec3& at) const;
+    std::uint64_t walk_ = 0;  // fix-527-boss K4: Ticks so far (raised at each Tick's start)
+    std::map<coop::protocol::ObjectId, std::uint64_t> lost_ours_;  // K4: boss id -> the walk_ our ownership ended in
     // Eggs we owned that left the walk alive, waiting kHatchWindowUs for the
     // hatchling that came out of them.
     struct Egg {
@@ -1939,6 +2004,10 @@ private:
     bool in_event_ = false;  // issue 200: SetEvent
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)
+    int our_room_ = -1;  // fix-527-boss K2: SetOurRoom (-1: not known)
+    EntryCounts entry_counts_;  // fix-527-boss phase 1
+    static constexpr std::size_t kRoomChangesKept = 4;
+    std::vector<std::uint64_t> room_changes_;  // fix-527-boss K2: when our room index last changed (SetOurRoom)
     // Row 97: why `o` is our running event's partner now (none: it is not):
     // it is an event member in our Link's event (member); it has no event member component and its
     // own AI asked for another animation since the event began, within
