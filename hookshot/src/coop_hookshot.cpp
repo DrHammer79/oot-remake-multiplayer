@@ -3989,14 +3989,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their
         // fight brain verb (coop_form_copies_game.h). Our own form has no AI (row 342 P-AI): nothing to refuse.
+        // Row 523 (design-fix-523 3.4): the verb the BSA is in, or nothing when it was not read (a failed read is not
+        // a brain start: 0 would let a held copy's own set run).
         std::int32_t brain_was = 0;
-        CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const bool was_read =
+            CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const std::optional<std::int32_t> now = was_read ? std::optional<std::int32_t>(brain_was) : std::nullopt;
         if (CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
             x[0] = 0;
             return 1;
         }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
-                                                    t_own_call)) {
+                                                    t_own_call, now)) {
             return 0;
         }
         x[0] = 0;
