@@ -3289,6 +3289,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // that boss stopped being ours (laid as ours before the hand-over; the new owner's copy never made it).
             if (MinionOwner(maker, s->position) == self || MinionMakerJustLost(maker, s->position)) {
                 // Our boss made it: share it (the others make it from this).
+                ++entry_counts_.minions_made;  // fix-528 phase 1
                 o.id = {proto::ObjectKind::made, self, ++made_counter_};
                 owners_[o.id] = {self, 0};
                 proto::ObjectSpawn spawn;
@@ -3847,6 +3848,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         owners_.erase(l.id);
         return true;
     });
+
+    // fix-528 phase 1: a boss copy's own stun past its bound (BossStunPasses false) with the boss still a copy: the
+    // owner's animation covers it and no hand-over came (counted once per stun).
+    for (auto& [address, o] : objects_) {
+        const auto own = owners_.find(o.id);
+        if (o.stun_at != 0 && o.stun_covered_at != o.stun_at && IsBossOrPart(o.name) && own != owners_.end() &&
+            own->second.player != 0 && own->second.player != self && !BossStunPasses(o.stun_at, now_us)) {
+            o.stun_covered_at = o.stun_at;
+            ++entry_counts_.stuns_covered;
+        }
+    }
 
     std::vector<proto::ObjectPresence> present;
     present.reserve(objects_.size() + away_.size());
@@ -4693,6 +4705,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             Object* o = owner->owner != before ? find(owner->id) : nullptr;
             if (o == nullptr) {
                 continue;
+            }
+            if (before != 0 && owner->owner != 0 && IsBoss(o->name)) {
+                ++entry_counts_.boss_owner_changes;  // fix-528 phase 1
             }
             // Another owner: its samples alone place the enemy from now on,
             // none of the old owner's are blended in. Its boss verbs too: the

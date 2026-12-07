@@ -66,6 +66,13 @@ struct EntryCounts {
     std::uint32_t minions_deleted = 0;  // a copy's boss's add refused (MinionMaker)
     std::uint32_t twins_deleted = 0;    // a run-time spawn another game had already shared (SpawnTwin)
     std::uint32_t listed = 0;           // not cumulative: enemies on our walk now (set at PublishEntryCounts)
+    // fix-528 phase 1 (the `coop: bosses: fight:` line, coop_hookshot.cpp): cumulative too.
+    std::uint32_t minions_made = 0;        // our boss's add shared (MinionMaker)
+    std::uint32_t boss_owner_changes = 0;  // a boss on our walk changed owner (OBJECT_OWNER, one owner to another)
+    std::uint32_t stuns_covered = 0;       // a boss copy's own stun covered at BossStunPasses's bound, still a copy
+    // Not cumulative (set at PublishEntryCounts): a room-table boss on our walk now (empty: none), and whether it died.
+    std::string boss_listed;
+    bool boss_dead = false;
 };
 // The last walk's counts, for another thread (coop_boss_game): a locked copy.
 inline std::mutex& EntryCountsLock() {
@@ -1511,6 +1518,15 @@ public:
 
     // For tests and logs.
     std::size_t Count() const { return objects_.size(); }
+    // fix-528 phase 1: the first room-table boss (InBossRoomTable) on our walk now, and whether it is dead.
+    std::pair<std::string, bool> BossListed() const {
+        for (const auto& [address, o] : objects_) {
+            if (IsBoss(o.name) && InBossRoomTable(o.name)) {
+                return {o.name, o.dead_at != 0 || o.dead_now || (o.life && *o.life <= 0)};
+            }
+        }
+        return {};
+    }
     // fix-527-boss phase 1: the enemies (Enemy_) on our walk now.
     std::uint32_t EnemiesListed() const {
         return static_cast<std::uint32_t>(std::count_if(objects_.begin(), objects_.end(), [](const auto& e) {
@@ -1822,6 +1838,7 @@ private:
         // due), and when that last went out.
         bool stun_due = false;
         std::uint64_t stun_at = 0;
+        std::uint64_t stun_covered_at = 0;  // fix-528 phase 1: the stun_at its cover was counted for (stuns_covered)
         // Row 169: the stun this copy plays began in its own game (read at its first stun walk, issue 150's
         // reading), so it is told every walk while it plays (TakeOwnStuns). A stun begun as the owner's (the copy
         // played the owner's) never is, even when the owner's next sample leaves it a walk before the copy does.
