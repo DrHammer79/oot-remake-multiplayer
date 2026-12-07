@@ -533,6 +533,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.mine_action_variant.reset();
                 if (e.wanted) {
                     e.mine = *e.wanted;
+                    if (b.role == Role::owner) {
+                        seq_high_ = std::max(seq_high_, e.mine.seq);  // row 524 (3.3): the old owner's seq goes on
+                    }
                     if (b.role == Role::owner && e.wanted_variants) {
                         // Row 222 part 2: the old owner's variations go on with its seqs (a copy's next resync).
                         e.mine_variants = e.wanted_variants->recent;
@@ -559,6 +562,12 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         } else {
             e.actor = b.actor;
             e.seen_since = steps_;
+            if (b.role == Role::owner && seq_high_ > 0) {
+                // Row 524 (design-fix-523 3.3): an entry of ours made again (an actor off our list for a Publish:
+                // a Guay flock re-formed, a pooled actor) goes on above every seq we have sent: a copy that kept its
+                // entry holds an older seq of ours and takes this state (a resync), not drops it as an old one.
+                e.mine.seq = ++seq_high_;
+            }
             Note(b.name + ": native boss sync on (BSA " + Hex(b.bsa) + ", " +
                  (b.role == Role::owner ? "ours" : "a copy") + ")");
             if (const auto early = early_.find(b.bsa); early != early_.end()) {
@@ -793,7 +802,7 @@ std::int32_t Table::HeldLifeStep(std::uint64_t component, std::int32_t life, std
     return sum;
 }
 
-bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool own) {
+bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool own, std::optional<std::int32_t> now) {
     std::lock_guard lock(mutex_);  // (waits: see the header, "The wraps")
     if (!brain_on_) {
         return false;
@@ -818,8 +827,25 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
         ++counts_.copy_own_run;  // our event or our own hit: the game's own change runs
         return false;
     }
+    if (now && *now == 0) {
+        // Row 523 (design-fix-523 3.1): its BSA in verb 0 (None) is its brain starting (again: the game re-used or
+        // reset it, e.g. a Guay flock re-formed). This set is the root's Enter (OneShotBSABrainVerbSetter, also in
+        // EnemyCommon.SelectIdleBrainVerb): skipped, the root's selector ran in verb 0 and took a child the game
+        // never built (null node, main+0xc9a58). It runs; the next step takes the owner's state again (Resync).
+        // Not kept in own_late: not a change to make late.
+        ++counts_.copy_own_start;
+        ++e->own_starts;
+        e->held = true;
+        e->zero_steps = 0;
+        if (!std::exchange(e->start_noted, true)) {
+            Note(e->name + " (BSA " + Hex(bsa) + "): its own AI started again (brain 0): its start runs, then the "
+                 "owner's state");
+        }
+        return false;
+    }
     Keep(*e, BossBrain{verb, force});
     ++counts_.copy_skipped;
+    ++e->own_skipped;
     if (e->plain && verb != e->wanted->brain_verb) {
         ++counts_.plain_wants;
         if (wants_.size() < kMaxWants && std::find(wants_.begin(), wants_.end(), e->actor) == wants_.end()) {
@@ -1540,6 +1566,7 @@ std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> Table::TakeReturns()
 
 void Table::Record(Entry& e, std::variant<BossBrain, BossAction> what) {
     ++e.mine.seq;
+    seq_high_ = std::max(seq_high_, e.mine.seq);  // row 524 (3.3)
     e.mine.recent.push_back(BossChange{e.mine.seq, std::move(what)});
     if (e.mine.recent.size() > coop::protocol::kMaxBossChanges) {
         e.mine.recent.erase(e.mine.recent.begin());
@@ -1692,12 +1719,22 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
         return;
     }
     bool first = !e->wanted;
+    bool restarted = false;  // row 524 (3.3): the owner's seq went back for good
     if (!first && state.seq <= e->wanted->seq) {
-        // The same state again (every sample carries it), or an older sample
-        // after a newer one. One owner's seq only rises: a new owner is seen
-        // in Publish, which makes the next state a first one.
-        return;
+        // The same state again (every sample carries it), or an older sample after a newer one. Row 524 (3.3): the
+        // owner's seq never goes back within its game (its Table's seq_high_, also when its entry is made again); a
+        // new owner is seen in Publish, which makes the next state a first one. An owner whose game started again
+        // (same player, seq from 0) sends only lower ones: kSeqBackStates of them in a row are taken as a first.
+        if (state.seq == e->wanted->seq || ++e->seq_back < kSeqBackStates) {
+            return;
+        }
+        ++counts_.seq_restarts;
+        Note(e->name + ": the owner's seq started again (" + std::to_string(e->wanted->seq) + " -> " +
+             std::to_string(state.seq) + "): from its state now");
+        e->queued_seq = 0;
+        restarted = true;
     }
+    e->seq_back = 0;
     if (first && e->handover) {
         // Twinrova hand-over: the new owner's first state goes on from the chain we held: its changes after our
         // newest are made in order (the old owner's still queued here stay); else a resync as before.
@@ -1716,10 +1753,10 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
     const auto next = std::find_if(state.recent.begin(), state.recent.end(),
                                    [&](const BossChange& c) { return c.seq > e->queued_seq; });
     const bool joined = !state.recent.empty() && state.recent.front().seq <= e->queued_seq + 1;
-    if (first || !joined) {
-        // First state (of this owner), or more missed than a sample holds:
+    if (first || restarted || !joined) {
+        // First state (of this owner), its game started again, or more missed than a sample holds:
         // from the state now.
-        if (!first) {
+        if (!first && !restarted) {
             ++counts_.resyncs;
             Note(e->name + ": started again from the owner's state (seq " + std::to_string(state.seq) + ")");
         }
@@ -1747,6 +1784,7 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
     }
     e->drift = 0;
     e->drift_fixes = 0;
+    e->zero_steps = 0;  // row 523 (3.2)
     if (first) {
         Note(e->name + ": the owner's verbs came (brain " + std::to_string(state.brain_verb) +
              "): the copy's own brain is skipped from now");
@@ -1782,9 +1820,10 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             e.mine.brain_verb = own;
             if (held_from_first_ && !e.have_mine && !e.dying) {
                 // enemy-sync phase 2: its state now goes out from this step (OwnerState), with no change kept yet
-                // (seq 0, nothing recent): every copy is held from the owner's first sample (Receive's resync puts
-                // this brain verb, skipped when it is so already) instead of running its own AI until our enemy's
-                // first change. Its next change (seq 1) joins on in order.
+                // (its seq now, nothing recent: 0 on a fresh table; row 524: above every seq we sent when the entry
+                // is made again): every copy is held from the owner's first sample (Receive's resync puts this brain
+                // verb, skipped when it is so already) instead of running its own AI until our enemy's first change.
+                // Its next change (seq now + 1) joins on in order.
                 e.have_mine = true;
                 ++counts_.owner_state_now;
             }
@@ -1902,6 +1941,23 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         }
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
+    }
+    const bool zero = read && now == 0 && e.wanted->brain_verb != 0 && e.due.empty() && !e.dying && !e.released;
+    if (!zero) {
+        e.zero_steps = 0;
+    } else if (std::exchange(e.zero_step, steps_) != steps_ && ++e.zero_steps >= kZeroSteps &&
+               e.drift_fixes < kMaxDriftFixes) {
+        // Row 523 (3.2): verb 0 (None) on kZeroSteps steps in a row: its brain root would take a node the game never
+        // built. The owner's verb is put now, not after kDriftSteps (it counts with the drift rule's put-backs).
+        e.zero_steps = 0;
+        e.drift = 0;
+        ++counts_.zero_fixes;
+        ++counts_.drift_fixes;
+        if (++e.drift_fixes == kMaxDriftFixes) {
+            Note(e.name + ": brain verb " + std::to_string(e.wanted->brain_verb) +
+                 " put back " + std::to_string(kMaxDriftFixes) + " times, refused: left until the owner's next state");
+        }
+        e.due.push_back({BossChange{e.wanted->seq, BossBrain{e.wanted->brain_verb, true}}, true});  // (made below)
     }
     bool resynced = false;  // B3 (3.3): a copy with no node starts from the owner's state now at most once a step
     while (!e.due.empty()) {
@@ -2060,6 +2116,15 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             }
             e.due.push_back(std::move(d));
         }
+    }
+    if (e.due.empty() && read && now != e.wanted->brain_verb && e.verbs_noted.size() < kMaxVerbNotes &&
+        std::find(e.verbs_noted.begin(), e.verbs_noted.end(), now) == e.verbs_noted.end()) {
+        // Row 523 (3.2): the discriminator of a next crash at main+0xc9a58 (a brain root in a verb it has no case
+        // for): 0 = its own start skipped; the owner's verb = one we put; another = the game's own late set.
+        e.verbs_noted.push_back(now);
+        Note(e.name + ": a copy's brain verb is " + std::to_string(now) + ", the owner's " +
+             std::to_string(e.wanted->brain_verb) + " (own sets skipped " + std::to_string(e.own_skipped) +
+             ", started " + std::to_string(e.own_starts) + ")");
     }
     if (!e.due.empty() || !read || now == e.wanted->brain_verb) {
         e.drift = 0;
