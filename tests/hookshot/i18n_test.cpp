@@ -786,18 +786,22 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         CoopPauseMenu::Menu m;
         m.Show(CoopTitleMenu::Options{});
         m.SetSession(ss);
-        m.Open(CoopPauseMenu::Page::kSettings);
+        for (const CoopPauseMenu::Page page : {CoopPauseMenu::Page::kRules, CoopPauseMenu::Page::kDownButNotOut}) {
+        m.Open(page);   // (design-menu-ux 3.1: Game rules and its Down but not out page)
         const std::size_t rows = m.view().rows.size();
         for (std::size_t i = 0; i < rows; ++i) {
             m.Select(i);
             const CoopPauseMenu::View mv = m.view();
             const CoopPauseMenu::Row& r = mv.rows[i];
-            const bool host_row = r.name == "Game" || r.name == "Approve joins" || r.name == "PvP" ||
-                                  r.name == "Down but not out" || r.name == "Bleed-out time" ||
-                                  r.name == "Revive hold" || r.name == "Revive hearts";
+            // (Game rules' "Down but not out" row opens its page: its own words are checked there)
+            const bool host_row = page == CoopPauseMenu::Page::kRules
+                                      ? r.name == "PvP"
+                                      : r.name == "Down but not out" || r.name == "Bleed-out time" ||
+                                            r.name == "Revive hold" || r.name == "Revive hearts";
             if (!host_row) continue;   // (the other rows' words: the 0.11.7 and 0.11.8 cases above)
             CHECK_MESSAGE(!english(r.name), r.name);
             if (static_cast<std::size_t>(mv.selected) == i) CHECK_MESSAGE(!english(mv.help), mv.help);
+        }
         }
     }
 }
