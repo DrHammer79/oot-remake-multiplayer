@@ -4141,3 +4141,96 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     const std::string puppet = SourceOf("coop_puppet.cpp");
     CHECK(puppet.find("== OurCarry::held &&\n           g_our_lifter_holds.load(") != std::string::npos);
 }
+
+TEST_CASE("interactions-smooth P2: an early landed waits until our copy shows the let-go (mark), then the place") {
+    // Victim lifted by P1; the landed arrives L = 40 ms after the let-go, the copy is drawn D = 100 ms behind.
+    Victim v;
+    std::uint64_t now = 1'000'000;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+    const std::uint64_t t_let = 50'000'000;   // server time of the let-go sample (mark)
+    std::uint64_t server = t_let + 40'000;    // arrival, server time
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 0, {}, {}}, t_let, now, 100'000);
+    CHECK(s.Pending());
+    // Shown = server - D is before the mark for D - L = 60 ms: nothing due, our Link stays held.
+    for (int i = 0; i < 3; ++i) {
+        CHECK_FALSE(s.Take(server - 100'000, now).has_value());
+        CHECK(v.Frame(Here(), now).input_off);
+        CHECK(v.Carried());
+        now += kFrame;
+        server += kFrame;
+    }
+    server += 20'000;  // shown passes the mark
+    const auto d = s.Take(server - 100'000, now);
+    REQUIRE(d);
+    CHECK(d->by_mark);
+    CHECK(d->place.phase == proto::LiftPhase::landed);
+    CHECK_FALSE(s.Pending());
+    v.Place(d->place, now);
+    CHECK_FALSE(v.Frame(Here(), now += kFrame).input_off);
+    CHECK(v.By() == 0);
+}
+
+TEST_CASE("interactions-smooth P2: early landed + show delay D, no samples: OurCarry stays held D ms, then none (cap)") {
+    ShownLetGo s;
+    const std::uint64_t at = 2'000'000;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 0, {}, {}}, std::nullopt, at, 250'000);
+    CHECK_FALSE(s.Take(std::nullopt, at).has_value());
+    CHECK_FALSE(s.Take(99'999'999, at + 249'999).has_value());  // no mark: a shown time alone never releases it
+    const auto d = s.Take(std::nullopt, at + 250'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->by_mark);
+    CHECK(d->held_us == 250'000);
+    // D grown past the presence cap (stalled samples): clamped, so the cap stays under kPlaceWaitUs.
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 0, {}, {}}, std::nullopt, at, 5'000'000);
+    CHECK_FALSE(s.Take(std::nullopt, at + ShownLetGo::kMaxShowUs - 1).has_value());
+    CHECK(s.Take(std::nullopt, at + ShownLetGo::kMaxShowUs).has_value());
+    CHECK(ShownLetGo::kMaxShowUs < kPlaceWaitUs);
+}
+
+TEST_CASE("interactions-smooth P2: a late landed (its let-go already shown) is due at once") {
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 0, {}, {}}, 10'000'000, 3'000'000, 100'000);
+    const auto d = s.Take(10'000'000 + 33'000, 3'000'000);  // the copy shows a frame after the mark
+    REQUIRE(d);
+    CHECK(d->by_mark);
+    CHECK(d->held_us == 0);
+}
+
+TEST_CASE("interactions-smooth P2: Clear (freed/struggled during the wait) leaves nothing, a newer landed replaces") {
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 5, {}, {}}, 1'000, 0, 100'000);
+    s.Clear();
+    CHECK_FALSE(s.Pending());
+    CHECK_FALSE(s.Take(1'000'000, 1'000'000).has_value());
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 5, {}, {}}, 1'000, 0, 100'000);
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 6, {}, {}}, 9'000, 10'000, 100'000);
+    CHECK_FALSE(s.Take(5'000, 10'000).has_value());  // the older mark is gone with its place
+    const auto d = s.Take(9'000, 10'000);
+    REQUIRE(d);
+    CHECK(d->place.lift == 6);
+    CHECK_FALSE(s.Take(9'000, 10'000).has_value());  // handed out once
+}
+
+TEST_CASE("interactions-smooth P2: a watched landed is held until shown: the carry stays listed, then erased") {
+    Watcher w;
+    std::uint64_t now = 1'000'000;
+    w.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 7, {}, {}}, 3, now);
+    REQUIRE(w.HolderOf(2) == 1);
+    ShownLetGo s;
+    const std::uint64_t mark = 40'000'000;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 7, {}, {}}, mark, now, 100'000);
+    for (int i = 0; i < 4; ++i) {
+        CHECK_FALSE(s.Take(mark - 60'000 + i * 10'000, now).has_value());
+        w.Frame(now);
+        CHECK(w.HolderOf(2) == 1);
+        REQUIRE(w.Carries().size() == 1);
+        CHECK(w.Carries()[0].phase == proto::LiftPhase::held);
+        now += kFrame;
+    }
+    const auto d = s.Take(mark, now);
+    REQUIRE(d);
+    w.Place(d->place, 3, now);
+    CHECK(w.Carries().empty());
+}

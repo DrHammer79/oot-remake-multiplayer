@@ -17,7 +17,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -28,6 +30,7 @@
 #include "coop/host/event_owner.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_lift_prompt.h"
@@ -37,6 +40,7 @@
 #include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_race_mode.h"
+#include "coop_show_delay.h"
 
 namespace CoopLiftPlayerGame {
 namespace {
@@ -104,6 +108,10 @@ struct Glue {
     // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
     // that is over, EndOurLift puts back everything the lift set, whatever ended it (present thread).
     CoopLiftPlayer::AfterLift after_lift;
+    // interactions-smooth P2 (ShownLetGo): a landed place held until our copy of its lifter shows the let-go: our
+    // carrier's, and per lifter the watched carries' (present thread).
+    ShownLetGo our_let_go;
+    std::map<std::uint8_t, ShownLetGo> watch_let_go;
 };
 
 Glue& TheGlue() {
@@ -175,6 +183,7 @@ void EndOurLift(Glue& g) {
     CoopLiftPrompt::SetCarried(false);
     g.flying = false;
     CoopPuppet::SetOurCarry(CoopPuppet::OurCarry::none);  // row 419: the carrier copy's Lifter lets go (the game's drop)
+    g.our_let_go.Clear();                                  // interactions-smooth P2: no set-down left held
     LogHeldPreAbyssCount();                                // row 461 (also on a disconnect)
 }
 }  // namespace
@@ -265,6 +274,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.lifter.Reset();
         g.victim.Reset();
         g.watcher.Reset();
+        g.watch_let_go.clear();
         g.watch_count = 0;
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::SetThirdCarries(0, 0);
@@ -512,15 +522,60 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             send.emplace_back(answer);
         }
     }
+    // interactions-smooth P2 (CoopLiftPlayer::ShownLetGo): the lifter sends a set-down's landed on its let-go frame,
+    // so it comes L after the let-go while our copy of the lifter shows it D (CoopShowDelay::Us) after: a landed of our
+    // carrier, or of a carry we watch, waits until the copy SHOWS the let-go (mark: the lifter's newest buffered
+    // sample's server time at arrival; shown: server now - D, as Collect draws it; cap: arrival + D). Meanwhile our Link
+    // stays held (OurCarry held) and the copy's Lifter keeps lowering it with the put. Every other place goes at once.
+    const auto lifter_mark = [&](std::uint8_t lifter) {
+        std::optional<std::uint64_t> mark;
+        session->with_presence([&](coop::presence::Presence& pr) {
+            if (const auto* pl = pr.player(lifter); pl != nullptr && !pl->samples().empty()) {
+                mark = pl->samples().back().time.server_time_us;
+            }
+        });
+        return mark;
+    };
+    const auto shown_at = [&](std::uint8_t lifter) -> std::optional<std::uint64_t> {
+        const std::uint64_t d = CoopShowDelay::Us(lifter);
+        if (server_now_us == 0 || server_now_us < d) return std::nullopt;
+        return server_now_us - d;
+    };
     for (const auto& p : places) {
+        const bool landed = p.phase == proto::LiftPhase::landed;
+        if (landed && self != 0 && p.lifted == self && p.player_number == g.victim.By() && g.victim.Carried()) {
+            g.our_let_go.Hold(p, lifter_mark(p.player_number), now_us, CoopShowDelay::Us(p.player_number));
+            continue;
+        }
+        if (landed && p.player_number != 0 && p.player_number != self && p.lifted != self &&
+            g.watcher.HolderOf(p.lifted) == p.player_number) {
+            g.watch_let_go[p.player_number].Hold(p, lifter_mark(p.player_number), now_us,
+                                                 CoopShowDelay::Us(p.player_number));
+            continue;
+        }
         g.victim.Place(p, now_us);           // (only ours: it checks lifter and lifted)
         g.watcher.Place(p, self, now_us);    // (only other pairs': it skips every lift our Link is in)
+    }
+    if (g.victim.By() == 0) g.our_let_go.Clear();
+    if (const auto d = g.our_let_go.Take(shown_at(g.victim.By()), now_us)) {
+        LOG_INFO(Core, "coop: lift: set-down of P{} held {} ms for our copy's shown let-go ({})",
+                 d->place.player_number, d->held_us / 1000, d->by_mark ? "mark" : "cap");
+        g.victim.Place(d->place, now_us);
     }
     // lift-model-b (third games): every end path of another pair's lift. Our scene changed: all end. Either player
     // gone, in another place, or not a young Link now (the lifted): that lift ends. No place for kPlaceWaitUs: ends.
     if (scene != g.watch_scene) {
         g.watcher.Reset();
+        g.watch_let_go.clear();
         g.watch_scene = scene;
+    }
+    for (auto it = g.watch_let_go.begin(); it != g.watch_let_go.end();) {
+        if (const auto d = it->second.Take(shown_at(it->first), now_us)) {
+            LOG_INFO(Core, "coop: lift: set-down of P{} by P{} held {} ms for our copy's shown let-go ({})",
+                     d->place.lifted, d->place.player_number, d->held_us / 1000, d->by_mark ? "mark" : "cap");
+            g.watcher.Place(d->place, self, now_us);  // (a carry forgotten meanwhile: no carry, nothing done)
+        }
+        it = it->second.Pending() ? std::next(it) : g.watch_let_go.erase(it);
     }
     if (!g.watcher.Carries().empty()) {
         std::vector<std::uint8_t> gone;
