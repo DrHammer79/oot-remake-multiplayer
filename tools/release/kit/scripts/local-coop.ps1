@@ -22,11 +22,8 @@
 #  - Nobody's title is pressed: each player loads a save (or presses Continue) as in any join.
 #  - Game 1 closing ends its server, so the others get the usual "the host left".
 
-$script:KitLocalDirsNotLinked = @('user', 'logs', 'local-players', 'nucleus-players', 'bug-reports', 'playtest')
-# The small files a game writes in place (not through a .tmp moved over them): each game its own copy, made once.
-# (as tools/nucleus/OoTCoop.js Game.FileSymlinkCopyInstead)
-$script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pipeline_states.bin', 'longshot_compute_variants.bin',
-    'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
+# The v3 instance folders' places (KitLocalDirsNotLinked, KitLocalCopied) and every Longshot 4 place: kit-paths.ps1, the one layout source.
+if (-not (Get-Command Get-KitV4Layout -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'kit-paths.ps1') }
 # The game's own files that every game shares as they are (by name: the per-player text files the game writes beside
 # its exe, coop-*.ini/.txt and the rest, stay each game's own).
 $script:KitLocalLinkedPattern = '^(?i)(.+\.(exe|dll|bin|idx|png)|exefs_patches\.txt|longshot_title\.txt|coop-built-from\.txt)$'
@@ -320,9 +317,11 @@ function Test-KitLocalLinks([string]$Game, [string]$Inst) {
 
 # Player N's own files for this session (N 2 to 4): coop.ini (the session; the name kept, else "Player N"),
 # coop-player.ini (the controller: pad N and no keyboard unless the player chose another there), coop-kit.txt,
-# player-key.txt (made once), longshot_options.ini (a window, no Discord status, the pad's camera; the frame cap only
-# with local_fps, else the player's own stays).
-function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps) {
+# player-key.txt (made once), and on the v3 start the game's options file (Get-KitV3OptionsFile: a window, no Discord status, the pad's camera; the frame cap only
+# with local_fps, else the player's own stays). -V4: no options file (the kit never writes settings.toml; game N's
+# window, camera and cap are play --set run settings, Get-KitV4LocalSet).
+function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps, [switch]$V4) {
+    New-Item -ItemType Directory -Force -Path $Inst | Out-Null
     $ini = Join-Path $Inst 'coop.ini'
     $before = ''
     try { $before = [System.IO.File]::ReadAllText($ini) } catch { }
@@ -348,7 +347,8 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     if (-not (Test-Path -LiteralPath $key) -or -not "$(Get-Content -LiteralPath $key -TotalCount 1)".Trim()) {
         [System.IO.File]::WriteAllText($key, [guid]::NewGuid().ToString('N') + "`r`n")
     }
-    $ls = Join-Path $Inst 'longshot_options.ini'
+    if ($V4) { return }
+    $ls = Get-KitV3OptionsFile $Inst
     $o = ''
     try { $o = [System.IO.File]::ReadAllText($ls) } catch { }
     $set = @(@('fullscreen', '0'), @('discord_status', '0'), @('mouse_camera', '0'))
@@ -382,11 +382,11 @@ function Get-KitLocalClient([int[]]$Rect, [int[]]$Frame) {
     return , @([int]$w, [int]$h)
 }
 
-# The game's own output size in $Folder's longshot_options.ini (output_res=<w>x<h>, or a number saved before:
+# The game's own output size in $Folder's options file (v3, Get-KitV3OptionsFile) (output_res=<w>x<h>, or a number saved before:
 # host/nn_applet.c hos_output_parse; a number is 16:9 at its height), @(0, 0) when it has none (the game picks its own then).
 function Get-KitLocalOutputSize([string]$Folder) {
     $text = ''
-    try { $text = [System.IO.File]::ReadAllText((Join-Path $Folder 'longshot_options.ini')) } catch { return , @(0, 0) }
+    try { $text = [System.IO.File]::ReadAllText((Get-KitV3OptionsFile $Folder)) } catch { return , @(0, 0) }
     $v = Get-KitLocalIniValue $text 'output_res'
     if ($v -match '^\s*(\d+)\s*[xX]\s*(\d+)\s*$') { return , @([int]$Matches[1], [int]$Matches[2]) }
     $h = 0
@@ -640,10 +640,10 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
 # icons, ...')? Until then it is writing cache\prompts\ (External.bfotf.zs, rsizetable.zs), which every local player's
 # game shares through the cache link (Sync-KitLocalInstance): a second game starting then rewrote the font the first one
 # was reading (owner crash 04:33 UTC 12-04, reports/design-crash-0433.md). Each start moves the last log to
-# longshot_log.1.txt, so a log not written since $Since is the run before's and does not count.
+# its .1 copy, so a log not written since $Since is the run before's and does not count.
 $script:KitLocalPromptsLine = 'prompts: \w+ icons, '
 function Test-KitLocalPastPrompts([string]$Folder, [datetime]$Since) {
-    $log = Join-Path $Folder 'logs\longshot_log.txt'
+    $log = Get-KitV3GameLog $Folder
     try {
         $f = Get-Item -LiteralPath $log -ErrorAction Stop
         if ($f.LastWriteTime -lt $Since) { return $false }
@@ -728,6 +728,78 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
     $n = Set-KitLocalWindows $games 120 $layout
+    Write-Host "Local co-op: $n of $Players windows placed."
+    return $games
+}
+
+# ---- Longshot 4 local co-op (design-longshot4-install section 3, phase I1b) ----
+# One game folder, one PROFILE per player: player 1 the Squadala profile, 2-4 profileB-D (Get-KitV4ProfileDir), each
+# played by the same Longshot.exe with play --profile (each profile has its own lock, v4 build.md:392-406). All games
+# start at once: the v3 wait past the prompts (shared cache\prompts\ of the instance folders, design-crash-0433) has
+# no v4 counterpart, and each game's lines go to its own profile's run log (Start-KitV4Play). Player N's coop.ini,
+# coop-player.ini, coop-kit.txt and player-key.txt are in <profile>\squadala\ (the bridge reads that coop.ini first,
+# appendix A3 (5)). Game N's window, camera and cap are run settings (play --set: never written, its own saved
+# choices stay; profiles.md:228-236); the kit never writes settings.toml.
+function Get-KitV4LocalSet([int]$Player, [int]$Fps) {
+    $s = @('system/graphics:fullscreen=0')   # (a toggle; graphics mod.toml:27, switch HOS_FULLSCREEN)
+    if ($Player -gt 1) {
+        $s += 'system/controls:mouse_camera=2'   # (2 = Off: v4 docs/dev/reference/input.md:384)
+        # (the cap's INI numbers: -1 = 30, 0 = 60; graphics mod.toml:271-283. Player 1's cap: HOS_FPS_MAX, Set-KitLocalEnvironment)
+        if ($Fps -gt 0) { $s += "system/graphics:frame_rate_cap=$(if ($Fps -eq 30) { '-1' } else { '0' })" }
+    }
+    return $s
+}
+
+# Player N's profile: profile.json written at every start from player 1's (the same game and upscalers, so the same
+# game folder; its own name), settings\ copied once from player 1's, its own saves.
+function Initialize-KitV4LocalProfile($Install, [int]$Player) {
+    $main = Get-KitV4ProfileDir $Install 1
+    $dir = Get-KitV4ProfileDir $Install $Player
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $pj = Get-Content -LiteralPath (Join-Path $main 'profile.json') -Raw | ConvertFrom-Json
+    $pj | Add-Member -NotePropertyName name -NotePropertyValue "Squadala player $Player" -Force
+    $file = Join-Path $dir 'profile.json'
+    [System.IO.File]::WriteAllText("$file.new", ($pj | ConvertTo-Json -Depth 6) + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath "$file.new" -Destination $file -Force
+    $set = Join-Path $main 'settings'
+    if ((Test-Path -LiteralPath $set) -and -not (Test-Path -LiteralPath (Join-Path $dir 'settings'))) { Copy-Item -LiteralPath $set -Destination (Join-Path $dir 'settings') -Recurse }
+    return $dir
+}
+
+# The whole v4 start: $Players games. Returns the game processes (longshot-game.exe, game 1 first).
+function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
+    $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1) -Fresh
+    if (@(Get-KitV4RunningGames $l1.GameDir).Count) {
+        Write-Host 'Local co-op: games of an earlier session still run. Close them first, then start again.' -ForegroundColor Yellow
+        return @()
+    }
+    $port = Get-KitLocalPort
+    $password = New-KitLocalPassword
+    $fps = Get-KitLocalFps $Kit
+    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $layouts = @($l1)
+    for ($p = 2; $p -le $Players; $p++) {
+        $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
+        Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $port $password $fps -V4
+        if ($lp.GameDir -ne $l1.GameDir) { Write-Host "Local co-op: player $p's profile plays another game folder ($($lp.GameDir)); it may build first." -ForegroundColor Yellow }
+        $layouts += $lp
+    }
+    Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
+    Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
+    $saved = @{}
+    foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $place = Get-KitLocalLayout $Players
+    $builders = @()
+    try {
+        for ($p = 1; $p -le $Players; $p++) {
+            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir)
+            $builders += Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps)
+        }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    $games = @($builders | ForEach-Object { if ($_) { Get-KitV4GameProcess $_ 120 } } | Where-Object { $_ })
+    $n = Set-KitLocalWindows $games 120 $place
     Write-Host "Local co-op: $n of $Players windows placed."
     return $games
 }
