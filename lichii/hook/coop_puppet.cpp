@@ -3241,7 +3241,8 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
 
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
-    // re-read right before it; the same guards (3 steady frames, same known scene, no local event, our Link only).
+    // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
+    // #346, the slot is taken back inside our cutscene too (HealGuard::Step through_event; coop_puppet.h).
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
@@ -3284,17 +3285,18 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
         id_seen_ = view->cur;
         id_seen_valid_ = true;
         say("player id slot: M+0x480 = " + Hex(view->cur) + " (ours: " +
-            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose + ")");
+            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
+            (input_.local_event ? ", in our event" : "") + ")");
     }
     if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
         Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
     }
     SayOurWear(guest, now_ms, view->kind == HealTargetKind::ours);
-    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event, true) || !WriteHealTarget(guest, *view)) return;
     id_seen_ = view->ours;
     say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
-        " put back (row 522)");
+        " put back (row 522" + std::string(input_.local_event ? "; in our event, #346" : "") + ")");
 }
 
 void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
