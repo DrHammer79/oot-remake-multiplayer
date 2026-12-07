@@ -36,6 +36,7 @@ Code copied in from other projects gets an entry here, with its copyright line a
 | ENet 1.3.18 | `server\coop_server.exe`, `emulator\lichii.exe`, `hookshot\hookshot_coop.dll` | MIT | `ENet-MIT.txt` |
 | fmt 12.1.0 (Victor Zverovich and contributors) (only in kits with the Hookshot part) | `hookshot\hookshot_coop.dll` | MIT | `fmt-MIT.txt` |
 | Microsoft Visual C++ runtime | `emulator\*140*.dll`, `server\*140*.dll`, `hookshot\*140*.dll` | Microsoft Visual C++ redistributable licence | (redistributable files) |
+| Zstandard (zstd) 1.5.7 command-line program (Meta Platforms, Inc. and affiliates), the official Windows build (only in kits with the Longshot 4 install: `squadala-builders.json` beside it) | `scripts\zstd.exe` (applies the Squadala builder's delta to the player's own Longshot program) | BSD-3-Clause (zstd is offered also under GPL-2.0; used under BSD); source and the zip at https://github.com/facebook/zstd/releases/tag/v1.5.7 (its SHA-256 in `hookshot/PIN-v4`) | `zstd-BSD.txt` |
 | Monocypher 4.0.2 | `server\coop_server.exe`, `emulator\lichii.exe`, `hookshot\hookshot_coop.dll` | CC0-1.0 (used under it; also offered under BSD-2-Clause) | none needed under CC0-1.0; source at https://github.com/LoupVaillant/Monocypher |
 | Python (only in kits made with `-Python`) | `python\` | PSF License | `python\LICENSE.txt` |
 | python-zstandard (only with `-Python`) | `python\Lib\site-packages\zstandard\` | BSD-3-Clause | its `zstandard-*.dist-info` folder |

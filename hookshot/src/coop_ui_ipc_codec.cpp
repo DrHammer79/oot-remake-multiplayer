@@ -2,6 +2,7 @@
 // The Squadala window's protocol, the part with no OS in it (coop_ui_ipc_codec.h).
 #include "coop_ui_ipc_codec.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -33,6 +34,20 @@ std::optional<int> Int(const CoopModJson::Value& v, std::string_view key) {
     const auto n = v.Number(key);
     if (!n || !std::isfinite(*n) || *n < -2147483648.0 || *n > 2147483647.0) return std::nullopt;
     return static_cast<int>(*n);
+}
+
+// A fraction or ratio of `rect` (finite, else 0: the module's Window::Valid then refuses the place).
+float Float(const CoopModJson::Value& v, std::string_view key) {
+    const auto n = v.Number(key);
+    return n && std::isfinite(*n) && *n > -1e6 && *n < 1e6 ? static_cast<float>(*n) : 0.0f;
+}
+
+// A number of a shape, short: 4 significant digits are a tenth of a pixel on a 4K square.
+std::string Short(float f) {
+    if (!std::isfinite(f)) f = 0;
+    char b[32];
+    std::snprintf(b, sizeof b, "%.4g", static_cast<double>(f));
+    return b;
 }
 
 }  // namespace
@@ -207,6 +222,26 @@ std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page) {
     return "{\"t\":\"page\",\"rev\":" + std::to_string(rev) + "," + PageBody(tab, page) + "}";
 }
 
+std::string PictureBody(int tab, bool filled, const HosCoopMenuPicture& picture) {
+    std::string s = "\"tab\":" + std::to_string(tab) + ",\"live\":" + std::to_string(filled && picture.live ? 1 : 0) +
+                    ",\"shapes\":[";
+    const int n = filled && picture.shapes != nullptr && picture.shapes_n > 0
+                      ? (picture.shapes_n < HOS_COOP_MENU_MAX_SHAPES ? picture.shapes_n : HOS_COOP_MENU_MAX_SHAPES)
+                      : 0;
+    bool first = true;
+    for (int i = 0; i < n; ++i) {
+        const HosCoopMenuShape& p = picture.shapes[i];
+        if (p.n < 3 || p.n > HOS_COOP_MENU_SHAPE_POINTS) continue;
+        if (!first) s.push_back(',');
+        first = false;
+        s += "[" + std::to_string(p.rgba) + "," + std::to_string(p.outline ? 1 : 0);
+        for (int k = 0; k < 2 * p.n; ++k) s += "," + Short(p.xy[k]);
+        s.push_back(']');
+    }
+    s.push_back(']');
+    return s;
+}
+
 void Outbox::Push(Kind kind, std::string frame) {
     if (frame.empty()) return;
     if (frames_.size() >= kMaxOutbox) {
@@ -270,15 +305,34 @@ bool Session::Receive(std::string_view json) {
         if (tab >= 0 && tab < menu_.tabs() && row >= 0 && menu_.set_text) {
             menu_.set_text(tab, row, DecodeUtf8(v->Text("value").value_or("")));
         }
+    } else if (t == "rect") {
+        // The live picture's place (row 0019): the game's picture beside the window, as fractions of it. Kept for the
+        // next picture asked (the module frames its camera in it); `open` false: the window shows no picture place.
+        rect_.tab = tab;
+        rect_.x0 = Float(*v, "x0");
+        rect_.y0 = Float(*v, "y0");
+        rect_.x1 = Float(*v, "x1");
+        rect_.y1 = Float(*v, "y1");
+        rect_.aspect = Float(*v, "aspect");
+        rect_.open = v->Bool("open").value_or(false);
+    } else if (t == "restart") {
+        // The window's answer to `want restart` (row 0072): only "yes" restarts.
+        if (menu_.restart) menu_.restart(v->Text("answer").value_or("") == "yes");
     } else if (t == "ping") {
         out_.Push(Outbox::Kind::kAnswer,
                   Frame("{\"t\":\"pong\",\"n\":" + std::to_string(Int(*v, "n").value_or(0)) + "}"));
     }
-    // (rect, restart and unknown types: G2's, or a newer mod's: ignored)
+    // (unknown types, a newer mod's: ignored)
     return true;
 }
 
 void Session::Tick() {
+    Tick(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count()));
+}
+
+void Session::Tick(std::uint64_t now_ms) {
     if (!greeted_) return;
     SendTabs(false, "tabs");
     if (shown_ >= 0) {
@@ -286,6 +340,7 @@ void Session::Tick() {
             Hide(shown_);   // (the tab went: the Mods tab with no mods)
         } else {
             SendPage(shown_, false);
+            SendPicture(shown_, now_ms);
         }
     }
     const int want = menu_.wanted ? menu_.wanted() : HOS_COOP_MENU_WANT_NOTHING;
@@ -298,7 +353,9 @@ void Session::Tick() {
     } else if (want == kWantLongshot) {
         w = "{\"t\":\"want\",\"what\":\"longshot\"}";
     } else if (want == kWantRestart) {
-        w = "{\"t\":\"want\",\"what\":\"restart\"}";
+        const RestartAsk ask = menu_.restart_ask ? menu_.restart_ask() : RestartAsk{};
+        w = std::string("{\"t\":\"want\",\"what\":\"restart\",\"how\":\"") + (ask.kit ? "kit" : "longshot") +
+            "\",\"text\":" + JsonString(ask.text) + "}";
     }
     if (!w.empty()) out_.Push(Outbox::Kind::kAnswer, Frame(w));
 }
@@ -306,6 +363,8 @@ void Session::Tick() {
 void Session::Close() {
     if (shown_ >= 0) Hide(shown_);
     greeted_ = false;
+    rect_ = Rect{};   // (the next window says its place again)
+    picture_sent_ = false;
     out_.Clear();
 }
 
@@ -348,6 +407,34 @@ void Session::SendPage(int tab, bool force) {
     out_.Push(Outbox::Kind::kPage, std::move(frame));
 }
 
+// The shown tab's picture, asked every tick while it shows (the live picture's camera holds only while it is asked:
+// coop_look_view.h kHoldMs), sent when it changed and at most every kPictureMs. A tab with no picture sends none, and
+// one whose picture went sends one empty picture (the mod hides its square).
+void Session::SendPicture(int tab, std::uint64_t now_ms) {
+    if (!menu_.picture) return;
+    HosCoopMenuPicture p{};
+    p.size = sizeof(HosCoopMenuPicture);
+    if (rect_.open && rect_.tab == tab) {
+        p.window[0] = rect_.x0;
+        p.window[1] = rect_.y0;
+        p.window[2] = rect_.x1;
+        p.window[3] = rect_.y1;
+        p.aspect = rect_.aspect;
+    }
+    const bool filled = menu_.picture(tab, &p) != 0;
+    if (!filled && last_picture_.empty()) return;   // (no picture, and none shown)
+    std::string body = PictureBody(tab, filled, p);   // (copied at once: the shapes hold until the next call)
+    if (body == last_picture_) return;
+    if (picture_sent_ && now_ms - picture_ms_ < kPictureMs) return;   // (the next tick sends it, still changed)
+    std::string frame = Frame("{\"t\":\"picture\",\"rev\":" + std::to_string(picture_rev_ + 1) + "," + body + "}");
+    if (frame.empty()) return;   // (over 60000 bytes: 256 shapes of 8 points are ~45 KB, so never)
+    ++picture_rev_;
+    last_picture_ = filled ? std::move(body) : std::string();
+    picture_ms_ = now_ms;
+    picture_sent_ = true;
+    out_.Push(Outbox::Kind::kPage, std::move(frame));
+}
+
 void Session::Show(int tab) {
     if (shown_ == tab) {
         SendPage(tab, true);
@@ -356,6 +443,7 @@ void Session::Show(int tab) {
     if (shown_ >= 0) Hide(shown_);
     shown_ = tab;
     last_page_.clear();
+    last_picture_.clear();
     menu_.input(tab, HOS_COOP_MENU_SHOW, 0, 0);
     SendPage(tab, true);
 }
@@ -365,6 +453,7 @@ void Session::Hide(int tab) {
     if (shown_ == tab) {
         shown_ = -1;
         last_page_.clear();
+        last_picture_.clear();
     }
 }
 

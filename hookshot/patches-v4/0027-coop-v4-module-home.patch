@@ -1,9 +1,9 @@
 coop: v4 the module's one home is <version>/squadala/ (design-longshot4-install section 3): the bridge loads hookshot_coop from two folders above the game program, whichever builds/<name>/ plays; api.game_dir names that home
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0027-coop-v4-module-home.patch
+Base: Longshot v4.0.0 + patches-v4 0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 0013 0014 0015 0016 0018 0019 0020 0021 0022 0023 0025. Apply with: git apply hookshot/patches-v4/0027-coop-v4-module-home.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..29fd50635 100644
+index 8c8214c53..dfbb28db4 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -1,7 +1,8 @@
@@ -22,10 +22,10 @@ index 13b3f9999..29fd50635 100644
  #include "hos.h"
  #include "hos_coop_api.h"
 +#include "hos_coop_home.h"
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
-@@ -25,7 +27,6 @@ short GetAsyncKeyState(int vk);   /* (host/posix/win32_posix.c: the SDL window's
+ #include "control.h"          /* (co-op patch 0019: the settings, as the control bridge lists them) */
+ #include "../game/game.h"     /* (co-op patch 0019: game_control_setting_row, a cut key's whole row) */
+ #include "hos_coop_fs.h"   /* (patch-v4 0022: the host save rows of host_sym) */
+@@ -28,7 +30,6 @@ short GetAsyncKeyState(int vk);   /* (host/posix/win32_posix.c: the SDL window's
  
  #ifdef _WIN32
  #define COOP_DLL "hookshot_coop.dll"
@@ -33,16 +33,16 @@ index 13b3f9999..29fd50635 100644
  typedef HMODULE coop_lib;
  #define COOP_PATH_MAX (MAX_PATH * 3)
  #define coop_sym(m, n) ((void *)GetProcAddress((m), (n)))
-@@ -44,7 +45,7 @@ static hos_coop_start_fn coop_start;
- static hos_coop_frame_fn coop_frame;
- static hos_coop_hold_fn coop_hold;
+@@ -49,7 +50,7 @@ static hos_coop_hold_fn coop_hold;
  static hos_coop_stop_fn coop_stop;
+ typedef int (*coop_view_fn)(double eye[3], double target[3]);   /* (hos_coop_view.h, patches-v4 0018) */
+ static coop_view_fn coop_view;                                   /* (atomic) set once the module started */
 -static char game_dir[COOP_PATH_MAX];      /* (UTF-8) */
 +static char game_dir[COOP_PATH_MAX];      /* (UTF-8) the module's home, <version>/squadala (api.game_dir: coop.ini, the kit's files) */
  static char module_path[COOP_PATH_MAX];   /* (UTF-8, for the log) */
  
  static int in_guest(uint64_t a, size_t n) { return n == 0 || (a + n > a && hos_mem_region(a, n)); }
-@@ -160,27 +161,29 @@ void hos_coop_boot(void) {
+@@ -235,27 +236,29 @@ void hos_coop_boot(void) {
      }
      char *path = module_path;
  #ifdef _WIN32
@@ -90,7 +90,7 @@ index 13b3f9999..29fd50635 100644
      if (!m) {
 diff --git a/host/hos_coop_home.h b/host/hos_coop_home.h
 new file mode 100644
-index 000000000..a78a2af90
+index 000000000..be2718b29
 --- /dev/null
 +++ b/host/hos_coop_home.h
 @@ -0,0 +1,43 @@

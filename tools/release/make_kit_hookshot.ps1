@@ -44,6 +44,9 @@
 # -Longshot4Program  Squadala's Longshot 4 program (v4.0.0 + hookshot/patches-v4; design-longshot4-install I1): into
 #               longshot4\Longshot.exe with longshot4\squadala-program.json (made_for = hookshot/PIN-v4's tag, bases = its
 #               builder's SHA-256); Start Squadala.bat then installs onto the player's Longshot (scripts\longshot-install.ps1)
+# -Builders     squadala-builders.json from CI's squadala-builder workflow for this release (design-longshot4-install I2):
+#               put in scripts\ with longshot-delta.ps1 and the kit's zstd.exe (PIN-v4's zstd-windows-x64). None: no
+#               builder list (a kit of the v3 build)
 param(
     [string]$BuildDir = '',
     [string]$HookshotDll = '',
@@ -51,7 +54,8 @@ param(
     [ValidateRange(1, 65535)][int]$Port = 27510,
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
     [switch]$NoZip,
-    [string]$Longshot4Program = ''
+    [string]$Longshot4Program = '',
+    [string]$Builders = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -75,7 +79,7 @@ $KitTop = @('Start Squadala.bat', 'README.txt', 'Revert.bat', 'start-server.cmd'
     'Uninstall Character Select.bat', 'Reinstall Character Select.bat', 'Start Squadala Local Co-op.bat')
 $KitScripts = @('start.ps1', 'start-checks.ps1', 'play.ps1', 'coop-ini.ps1', 'kit-paths.ps1', 'hosting.ps1', 'relay-join.ps1',
     'invite.ps1', 'hookshot-build.ps1', 'apply_patch.py', 'discord_status.py', 'update.ps1', 'start-server.ps1', 'collect-logs.ps1', 'collect-logs.cmd', 'problem-report.ps1', 'problem-report.cmd', 'problem-send.ps1', 'problem-send-url.txt', 'game-core-files.txt',
-    'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'character-select.ps1',
+    'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'character-select.ps1', 'kit-v4-home.ps1',
     'longshot-find.ps1', 'longshot-install.ps1')
 $KitDocs = @(@('setup.md', 'SETUP.md'), @('known-issues.md', 'KNOWN-ISSUES.md'))
 # Never in this kit (emulator kits only); make_kit_hookshot refuses a kit that has one.
@@ -147,6 +151,23 @@ Copy-Text (Join-Path $src 'coop.ini.template') (Join-Path $kit 'scripts\coop.ini
 foreach ($f in 'squadala-icon.png', 'squadala.ico') { Copy-Item -LiteralPath (Join-Path $src "assets\$f") -Destination (Join-Path $kit "scripts\$f") -Force }
 Copy-Text (Join-Path $src 'coop-options.ini') (Join-Path $kit 'scripts\coop-options.default.ini')
 Copy-Text (Join-Path $here 'verify_kit.ps1') (Join-Path $kit 'scripts\verify_kit.ps1')
+# The Longshot 4 install's Squadala builder (design-longshot4-install I2): the list of its files (CI-made), the script that
+# turns the player's stock Longshot program into it, and the zstd.exe that applies the delta, checked by PIN-v4's SHA-256.
+if ($Builders) {
+    Copy-Text $Builders (Join-Path $kit 'scripts\squadala-builders.json')
+    Copy-Text (Join-Path $src 'scripts\longshot-delta.ps1') (Join-Path $kit 'scripts\longshot-delta.ps1')
+    $zl = @(((Get-Content -LiteralPath (Join-Path $repo 'hookshot\PIN-v4') | Where-Object { $_ -like 'zstd-windows-x64=*' }) -replace '^zstd-windows-x64=', '') -split '\s+')
+    if ($zl.Count -ne 4 -or $zl[1] -ne 'sha256') { throw 'hookshot\PIN-v4 has no zstd-windows-x64=<url> sha256 <hex> <path in zip>' }
+    $zzip = Join-Path $OutRoot ".cache\$($zl[2]).zip"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $zzip) | Out-Null
+    if (-not (Test-Path -LiteralPath $zzip) -or (Get-Sha $zzip) -ne $zl[2]) { Invoke-WebRequest -Uri $zl[0] -OutFile $zzip -UseBasicParsing }
+    if ((Get-Sha $zzip) -ne $zl[2]) { throw "$($zl[0]): SHA-256 differs from hookshot\PIN-v4" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $za = [System.IO.Compression.ZipFile]::OpenRead($zzip)
+    try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($za.GetEntry($zl[3]), (Join-Path $kit 'scripts\zstd.exe'), $true) } finally { $za.Dispose() }
+    New-Item -ItemType Directory -Force -Path (Join-Path $kit 'licenses') | Out-Null
+    Copy-Text (Join-Path $src 'zstd-LICENSE.txt') (Join-Path $kit 'licenses\zstd-BSD.txt')
+}
 & (Join-Path $here 'make_update_bat.ps1') -Out (Join-Path $kit 'Update.bat')
 if ($Longshot4Program) {
     # (one source for the Longshot Squadala is made from: hookshot/PIN-v4's tag and its builder's SHA-256)
