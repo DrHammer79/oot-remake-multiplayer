@@ -950,8 +950,8 @@ function Find-KitHookshotGameToCopy([string]$Kit, [string]$Stamp, [string[]]$Oth
 }
 
 # The co-op game cache of the 0.13 kits on this PC: OOT_COOP_HS_CACHE or %LOCALAPPDATA%\oot-coop\hs-cache ('' when
-# neither can be named). Its game folders hold nothing of a player's; Squadala on Longshot 4 removes it after its first
-# good start (longshot-install.ps1 Remove-SquadalaV3Cache, design-longshot4-install 4.4 "Coming from 0.13.6").
+# neither can be named). tools/hookshot/hs.py fills it (test lanes, dev PCs; it holds junctions); no player kit does, and
+# nothing in the kit removes it.
 function Get-KitV3CacheRoot {
     if ($env:OOT_COOP_HS_CACHE) { return $env:OOT_COOP_HS_CACHE }
     if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'oot-coop\hs-cache') }
