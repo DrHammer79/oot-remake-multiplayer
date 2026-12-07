@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Original game's boot edit on Longshot v4 and the start's helpers (hookshot/src/coop_start_merge.h, design-longshot4-p4
+// 2.9 P-A/P-B): code-free manual mods only, net/ipc and code and store mods through the window, a confined game writes
+// nothing, a busy lock writes nothing, a failed write keeps the .bak and the saved list.
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include "coop_mods_edits.h"
+#include "coop_profile_mods.h"
+#include "coop_start_merge.h"
+#include "test_temp.h"
+
+using namespace CoopStartMerge;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string Slurp(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+void Put(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << text;
+}
+
+// A fake Io: the lock and the write as the test says; writes really go to disk when kOk.
+struct FakeIo final : Io {
+    Lock lock = Lock::kOk;
+    Write write = Write::kOk;
+    int locks = 0, releases = 0, writes = 0;
+    Lock TakeLock(const fs::path&, std::string* error) override {
+        ++locks;
+        if (lock == Lock::kDenied) *error = "access denied";
+        return lock;
+    }
+    void ReleaseLock() override { ++releases; }
+    Write WriteInPlace(const fs::path& file, const std::string& text, std::string* error) override {
+        ++writes;
+        if (write == Write::kOk) {
+            Put(file, text);
+        } else {
+            *error = write == Write::kDenied ? "access denied" : "disk full";
+            if (write == Write::kFailed) Put(fs::path(file) += ".bak", text);
+        }
+        return write;
+    }
+};
+
+struct Profile {
+    fs::path root, profile, home;
+    explicit Profile(const char* name) : root(ModTestDir(name)), profile(root / "profile"), home(root / "squadala") {
+        // grass: code-free; chat: code-free but asks net; code: an exefs patch; puppet: ours; store/seed: no path
+        Put(profile / "mods" / "grass" / "romfs" / "a.bin", "x");
+        Put(profile / "mods" / "chat" / "mod.toml", "[mod]\nid = \"local/chat\"\npermissions = [\"ui\", \"net:*\"]\n");
+        Put(profile / "mods" / "chat" / "main.ts", "x");
+        Put(profile / "mods" / "code" / "exefs" / "a.ips", "x");
+        Put(profile / "mods" / "coop-puppet" / "romfs" / "b.bin", "x");
+        fs::create_directories(home);
+    }
+    void List(const std::string& mods, bool recorded = true) {
+        Put(profile / "profile.json", std::string("{\n  \"v\": 1,\n") + (recorded ? "  \"mods_recorded\": true,\n" : "") +
+                                          "  \"mods\": [" + mods + "]\n}\n");
+    }
+    CoopProfileMods::List Read() const { return CoopProfileMods::Read(profile); }
+    bool On(const std::string& id) const {
+        for (const auto& e : Read().entries)
+            if (e.id == id) return e.on;
+        FAIL("no entry " << id);
+        return false;
+    }
+};
+
+const char* kAll =
+    "{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": false},"
+    "{\"id\": \"local/chat\", \"path\": \"mods/chat\", \"on\": false},"
+    "{\"id\": \"local/code\", \"path\": \"mods/code\", \"on\": false},"
+    "{\"id\": \"someone/seed\", \"version\": \"1.0.0\", \"on\": false},"
+    "{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\", \"on\": true}";
+
+bool Has(const std::vector<std::string>& v, const std::string& s) {
+    for (const auto& x : v)
+        if (x == s || x.find(s) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("start merge: the home is <version>/squadala for a builds/<name> game, else the game folder") {
+    CHECK(Home(fs::path("C:/L/longshot-4.0.0/builds/default")) == fs::path("C:/L/longshot-4.0.0/squadala"));
+    CHECK(Home(fs::path("C:/L/longshot-4.0.0/builds/ab12/")) == fs::path("C:/L/longshot-4.0.0/squadala"));
+    CHECK(Home(fs::path("C:/dev/game")) == fs::path("C:/dev/game"));
+}
+
+TEST_CASE("start merge: the saved list, one id a line; net and ipc permissions asked or not") {
+    CHECK(ParseSaved("# c\r\nlocal/a\r\n\n  someone/b \nlocal/a\n") == std::vector<std::string>{"local/a", "someone/b"});
+    CHECK(ParseSaved(SavedText({"x/y", "local/z"})) == std::vector<std::string>{"x/y", "local/z"});
+    CHECK_FALSE(AsksNetOrIpc("[mod]\nid = \"a\"\npermissions = [\"ui\", \"gfx.seen\"]\n"));
+    CHECK_FALSE(AsksNetOrIpc("[mod]\nname = \"permissions = [ipc]\"\n"));   // (not a key)
+    CHECK(AsksNetOrIpc("permissions = [\"net:https://x.org\"]\n"));
+    CHECK(AsksNetOrIpc("[mod]\noptionalPermissions = [\n  \"ui\", # c\n  'net.lan',\n]\n"));
+    CHECK(AsksNetOrIpc("\"permissions\" = [\"ipc\"]"));
+    CHECK(AsksNetOrIpc("permissions = \"ui\"\n"));        // (not an array: cannot be made out = asks)
+    CHECK(AsksNetOrIpc("permissions = [\"ui\", \n"));     // (not closed)
+}
+
+TEST_CASE("start merge: Original game off: a code-free saved mod on in place, code/store/net through the window") {
+    Profile p("start-merge-off");
+    p.List(kAll);
+    const std::string before = Slurp(p.profile / "profile.json");
+    Put(p.home / kOriginalFile, SavedText({"local/grass", "local/chat", "local/code", "someone/seed", "local/gone"}));
+    FakeIo io;
+    const Boot b = BootOriginal(p.profile, p.home, false, false, io);
+    CHECK(io.locks == 1);
+    CHECK(io.releases == 1);
+    CHECK(p.On("local/grass"));                 // on in THIS start
+    CHECK_FALSE(p.On("local/chat"));            // asks net: the builder's set_mods
+    CHECK_FALSE(p.On("local/code"));
+    CHECK(b.when_window == std::vector<std::string>{"local/chat", "local/code", "someone/seed"});
+    CHECK(b.left_out == std::vector<std::string>{"local/gone"});
+    CHECK(Has(b.log, "left as they were: local/gone (no longer installed)"));
+    CHECK(b.remove_saved_on_ok);
+    CHECK(fs::exists(p.home / kOriginalFile));   // (kept until the window answered ok)
+    // every other byte kept: only grass's "on" changed
+    std::string expect = before;
+    const auto at = expect.find("\"on\": false");
+    expect.replace(at, std::string("\"on\": false").size(), "\"on\": true");
+    CHECK(Slurp(p.profile / "profile.json") == expect);
+}
+
+TEST_CASE("start merge: Original game off with only code-free mods: the saved list removed at once") {
+    Profile p("start-merge-off-done");
+    p.List(kAll);
+    Put(p.home / kOriginalFile, SavedText({"local/grass", "local/coop-puppet"}));
+    FakeIo io;
+    const Boot b = BootOriginal(p.profile, p.home, false, false, io);
+    CHECK(b.when_window.empty());
+    CHECK(p.On("local/grass"));
+    CHECK_FALSE(fs::exists(p.home / kOriginalFile));
+    // no saved list: nothing read, nothing locked
+    FakeIo io2;
+    BootOriginal(p.profile, p.home, false, false, io2);
+    CHECK(io2.locks == 0);
+}
+
+TEST_CASE("start merge: Original game on: a code-free mod found on is switched off, code and store left on and logged") {
+    Profile p("start-merge-on");
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true},"
+           "{\"id\": \"local/code\", \"path\": \"mods/code\"},"
+           "{\"id\": \"someone/seed\", \"on\": true},"
+           "{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\", \"on\": true}",
+           false);
+    FakeIo io;
+    const Boot b = BootOriginal(p.profile, p.home, true, false, io);
+    CHECK_FALSE(p.On("local/grass"));
+    CHECK(p.On("local/code"));
+    CHECK(p.On("someone/seed"));
+    CHECK(p.On("local/coop-puppet"));   // ours
+    CHECK(Has(b.log, "local/code is on and has code"));
+    CHECK(Has(b.log, "someone/seed is on and has code"));
+    CHECK(b.when_window.empty());       // (no pipe in Original game)
+    // no mods_recorded: a folder with no entry (chat) is added off when code-free
+    bool chat = false;
+    for (const auto& e : p.Read().entries) chat = chat || (e.id == "local/chat" && !e.on);
+    CHECK(chat);
+}
+
+TEST_CASE("start merge: a busy edit lock writes nothing and keeps everything for the next start") {
+    Profile p("start-merge-busy");
+    p.List(kAll);
+    const std::string before = Slurp(p.profile / "profile.json");
+    Put(p.home / kOriginalFile, SavedText({"local/grass", "local/code"}));
+    FakeIo io;
+    io.lock = Lock::kBusy;
+    const Boot b = BootOriginal(p.profile, p.home, false, false, io);
+    CHECK(io.writes == 0);
+    CHECK(b.when_window.empty());
+    CHECK(Slurp(p.profile / "profile.json") == before);
+    CHECK(fs::exists(p.home / kOriginalFile));
+    CHECK(Has(b.log, "edit lock is held"));
+}
+
+TEST_CASE("start merge: a confined game writes nothing: every saved mod through the window, ON only logs") {
+    Profile p("start-merge-confined");
+    p.List(kAll);
+    const std::string before = Slurp(p.profile / "profile.json");
+    Put(p.home / kOriginalFile, SavedText({"local/grass", "local/code", "local/gone"}));
+    for (int how = 0; how < 3; ++how) {   // HOS_SANDBOX set; the lock refused; the write refused
+        FakeIo io;
+        if (how == 1) io.lock = Lock::kDenied;
+        if (how == 2) io.write = Write::kDenied;
+        const Boot b = BootOriginal(p.profile, p.home, false, how == 0, io);
+        CHECK(io.locks == (how == 0 ? 0 : 1));
+        CHECK(b.when_window == std::vector<std::string>{"local/grass", "local/code"});
+        CHECK(b.left_out == std::vector<std::string>{"local/gone"});
+        CHECK(b.remove_saved_on_ok);
+        CHECK(Has(b.log, "confined game"));
+        CHECK(Slurp(p.profile / "profile.json") == before);
+        CHECK(fs::exists(p.home / kOriginalFile));
+    }
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
+    FakeIo io;
+    const Boot on = BootOriginal(p.profile, p.home, true, true, io);
+    CHECK(io.writes == 0);
+    CHECK(p.On("local/grass"));
+    CHECK(Has(on.log, "local/grass is on"));
+}
+
+TEST_CASE("start merge: a write that fails after the .bak keeps the .bak, the saved list and logs where it is") {
+    Profile p("start-merge-failed");
+    p.List(kAll);
+    Put(p.home / kOriginalFile, SavedText({"local/grass"}));
+    FakeIo io;
+    io.write = Write::kFailed;
+    const Boot b = BootOriginal(p.profile, p.home, false, false, io);
+    CHECK(Has(b.log, "coop: profile.json write failed (disk full); its copy is "));
+    CHECK(fs::exists(p.profile / "profile.json.bak"));
+    CHECK(fs::exists(p.home / kOriginalFile));
+    CHECK_FALSE(b.remove_saved_on_ok);
+}
+
+TEST_CASE("start merge: the real lock and in-place write: same file (no move), .bak gone, a second holder is busy") {
+    Profile p("start-merge-real");
+    p.List(kAll);
+    Put(p.home / kOriginalFile, SavedText({"local/grass"}));
+    auto holder = RealIo();
+    std::string error;
+    REQUIRE(holder->TakeLock(p.profile, &error) == Lock::kOk);
+    auto io = RealIo();
+    const Boot busy = BootOriginal(p.profile, p.home, false, false, *io);
+    CHECK(Has(busy.log, "edit lock is held"));
+    CHECK_FALSE(p.On("local/grass"));
+    holder->ReleaseLock();
+    const Boot b = BootOriginal(p.profile, p.home, false, false, *io);
+    CHECK(p.On("local/grass"));
+    CHECK_FALSE(fs::exists(p.profile / "profile.json.bak"));
+    CHECK_FALSE(fs::exists(p.home / kOriginalFile));
+    CHECK(fs::exists(p.profile / kEditLock));
+}
+
+TEST_CASE("start merge: switching Original game on saves the on ids once, then asks the window with our ids") {
+    Profile p("start-merge-switch");
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\"}, {\"id\": \"someone/seed\", \"on\": false},"
+           "{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\"}");
+    CoopModsEdits::Edits edits;
+    std::string why;
+    REQUIRE(SwitchOn(p.profile, p.home, edits, &why));
+    CHECK(ParseSaved(Slurp(p.home / kOriginalFile)) == std::vector<std::string>{"local/grass"});
+    edits.SetCaps(true);
+    const auto json = edits.TakeJson(true, 0);
+    REQUIRE(json.size() == 1);
+    CHECK(json[0].find("\"original\":\"on\"") != std::string::npos);
+    CHECK(json[0].find("local/coop-puppet") != std::string::npos);
+    // a second ON keeps the player's list
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": false}");
+    REQUIRE(SwitchOn(p.profile, p.home, edits, &why));
+    CHECK(ParseSaved(Slurp(p.home / kOriginalFile)) == std::vector<std::string>{"local/grass"});
+}
+
+TEST_CASE("start merge: a watched request's result is kept for its sender as well as the page") {
+    CoopModsEdits::Edits edits;
+    const auto seq = edits.SetMods({{"local/code", true}}, true);
+    const auto plain = edits.SetMods({{"local/x", true}});
+    CHECK_FALSE(edits.TakeWatched(seq));
+    CHECK(edits.TakeJson(true, 0).size() == 2);   // (sent: answers count only then)
+    edits.Answer(seq, true, "", {"local/gone"});
+    edits.Answer(plain, true, "", {});
+    const auto r = edits.TakeWatched(seq);
+    REQUIRE(r);
+    CHECK(r->ok);
+    CHECK(r->skipped == std::vector<std::string>{"local/gone"});
+    CHECK_FALSE(edits.TakeWatched(seq));     // (once)
+    CHECK_FALSE(edits.TakeWatched(plain));   // (not watched)
+    CHECK(edits.TakeResults().size() == 2);
+}

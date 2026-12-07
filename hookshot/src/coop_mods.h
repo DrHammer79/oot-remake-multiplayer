@@ -168,6 +168,10 @@ public:
     // v4: switches to make as soon as the window can edit (its hello had caps "mods"), e.g. a pinned mod found off at
     // the start. Tick (every frame) sends them then, once.
     void SetWhenWindow(std::vector<std::pair<std::string, bool>> names_on);
+    // v4: the same by profile id, with what to do once the window answered (ok: every switch made). Original game's
+    // way back at a start (coop_start_merge.h): a saved mod the boot could not switch on itself. Sent as its own
+    // request; `done` is called from Tick (no lock held).
+    void SetWhenWindowIds(std::vector<std::pair<std::string, bool>> ids_on, std::function<void(bool ok)> done);
     void Tick();
     bool V4() const { return v4_; }
 
@@ -205,6 +209,12 @@ private:
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
+    struct WhenIds {
+        std::vector<std::pair<std::string, bool>> ids_on;
+        std::function<void(bool ok)> done;
+        std::uint64_t seq = 0;   // sent: its request
+    };
+    std::vector<WhenIds> when_ids_;                    // v4: SetWhenWindowIds's
     mutable std::mutex mutex_;
     std::vector<Mod> mods_;
     State state_;
