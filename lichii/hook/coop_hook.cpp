@@ -86,6 +86,7 @@
 #include "coop_hud_hearts.h"
 #include "coop_hud.h"  // the HUD's hearts (PLAYER_LIFE), docs/overlay.md
 #include "coop_cheats.h"
+#include "coop_cheat_give.h"
 #include "coop_link_life.h"
 #include "coop_chests.h"
 #include "coop_flags.h"
@@ -101,6 +102,7 @@
 #include "coop_game_build.h"
 #include "coop_game_scan.h"
 #include "coop_pickups.h"
+#include "coop_heart_restore.h"
 #include "coop_fairy.h"
 #include "coop_difficulty.h"
 #include "coop_ngplus.h"
@@ -693,6 +695,8 @@ public:
         // one-time pots too), shared from the start: the host's snapshot then carries one taken before a save +
         // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime). Row 471: + gold twins.
         CoopPickups::SetOneTime({});
+        one_time_.reset();
+        heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
         if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
             std::string note;
             if (const auto list = CoopPickups::LoadOneTime(file, note)) {
@@ -712,6 +716,7 @@ public:
                     session_->share_pickup_named(coop::protocol::FlagKey(flag, std::uint16_t{0}));
                 }
                 CoopPickups::SetOneTime(*list);
+                one_time_ = *list;  // rows 514/515: its heart lines, for the host's save check
                 LOG_INFO(Core,
                          "coop: flags: {} one-time pickups, {} one-time holders, {} gold-twin pickups and {} "
                          "gold-twin flags shared from {}",
@@ -1417,6 +1422,7 @@ public:
                                "goes back into our game, nothing of it is reset (row 360)");
             }
             CoopTime::SaveLoaded(report.server_now_us);  // issue 159
+            if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
             race_loaded_ = CoopSave::PlaysRaceSave() ? CoopGoldMode::RaceId() : std::string();
@@ -1955,6 +1961,20 @@ public:
                 const bool ok = game_store->write(set);
                 LOG_INFO(Core, "coop: boss: our maximum life {} -> {} (the boss's one heart container){}",
                          static_cast<std::int32_t>(max_life->value), *to, ok ? "" : ": the write failed");
+            }
+            // Rows 514/515/520/522/527 (design-fix-heart-restore): hearts a 0.13.3-0.13.6 co-op save lost, given back
+            // once at the host's own save load. Host only; after the load window, with our Link present and not in an
+            // event, and MaxLife neither held lower nor capped (a boss-area cap never puts the restore back).
+            if (session_ && report.hosting && heart_check_.Armed() && known && report.window_for == 0 &&
+                !report.holding && CoopObjects::OurLife() && !OurLinkInEvent(reading) &&
+                !session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0}) && !CoopBoss::MaxLifeCap()) {
+                const auto seeds = CoopModShare::HelloSeeds();
+                CoopLinkLife::GameLinkLife link(system, base_);  // (MaxLife: our Link's component first)
+                CoopCheatGive::LinkBackedFlags hearts(*game_store, &link);
+                auto out = heart_check_.Frame(hearts, seeds ? std::optional<bool>(!seeds->empty()) : std::nullopt,
+                                              one_time_ ? &*one_time_ : nullptr);
+                if (!out.log.empty()) LOG_INFO(Core, "coop: {}", out.log);
+                if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
         }
         // Issue 144: changes from the others to actors near our Link wait while
@@ -3391,6 +3411,8 @@ private:
     std::string_view boss_shut_in_name_;  // issue 148: CoopBoss::ShutInFlag, and its hash
     std::uint32_t boss_shut_in_hash_ = 0;
     bool pickups_ = false;  // one-time pickups are shared (coop_pickups.h)
+    std::optional<CoopPickups::OneTime> one_time_;  // the session's one-time list (rows 514/515: its heart lines)
+    CoopHeartRestore::Check heart_check_;  // rows 514/515: the host's heart check at its own save load
     std::uint64_t doubled_since_ms_ = 0;  // issue 195: a reopened chest's take-back is armed
     bool doubled_event_seen_ = false;     // its get scene (our Link's event) began
     static constexpr std::uint64_t kDoubledNoEventMs = 1000;

@@ -2839,7 +2839,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
 
 
 ONE_TIME_FILE = "coop-one-time-keys.txt"   # beside the mods (the module's kOneTimeFile, coop_pickups.h)
-ONE_TIME_HEAD = "coop-one-time-keys 2"   # (2: + the gold-twin lines, row 471; every kit writes it once again)
+ONE_TIME_HEAD = "coop-one-time-keys 3"   # (2: + the gold-twin lines, row 471; 3: + the heart lines, rows 514/515/520/522/527)
 KEY_TABLE = "Bool64bitKey"   # the game's one table of 64-bit-key flags, keyed by a placement's Hash
 SAVED_ONCE = 24              # ResetTypeValue of a placement the save keeps done (chests, heart pieces)
 RESETTING = (88, 280)        # ResetTypeValue of pots, crates, rocks (88) and enemies, flying pots (280)
@@ -2911,6 +2911,16 @@ def placed_pickups(codec, romfs, actors=None):
     return {h: g for h, g in actors.items() if is_placed_pickup(g)}
 
 
+def heart_kind(name):
+    """Rows 514/515 (design-fix-heart-restore): "piece" for a heart piece placement (the CoopPickups::IsPickup rule,
+    coop_pickups.cpp), "container" for a heart container (Obj_Heart_Container*), else None."""
+    if name.startswith("Obj_") and "Heart_Piece" in name:
+        return "piece"
+    if name.startswith("Obj_Heart_Container"):
+        return "container"
+    return None
+
+
 def bool_rows(data):
     """The Hashes (u32) of a saved values list's Bool table (named flags; a seed adds its own there)."""
     root = byml.loads(data)
@@ -2973,6 +2983,8 @@ def one_time_keys(root, romfs, say=print):
     - `holder <hex>`: a key the served list keeps saved once and the game's own list resets (88, 280): a randomizer
       seed's shuffled pot, crate, flying pot, beehive, rock or grass (OOTRR pot_slice/persist.rs), which gives its
       item once;
+    - `heart <hex> piece|container` (rows 514/515): of the `pickup` keys, the heart pieces and containers, for the
+      host's heart check at its save load (coop_heart_restore.h);
     - `twin <hex>` / `flag <8 hex>` (row 471): a gold twin's pickup key and its spot's `RandoBrk.*` Bool, from an
       OOTRR >= 0.9.0 seed (gold_twins); the module drops them with the holders when the served list changed.
 
@@ -3012,7 +3024,9 @@ def one_time_keys(root, romfs, say=print):
                 served_data = codec.unpack(f.read())
             served_rows, served_bools = key_rows(served_data), bool_rows(served_data)
         actors = banc_actors(codec, romfs)
-        pickups = sorted(h for h in placed_pickups(codec, romfs, actors) if saved_once(served_rows.get(h)))
+        placed = placed_pickups(codec, romfs, actors)
+        pickups = sorted(h for h in placed if saved_once(served_rows.get(h)))
+        hearts = [(h, heart_kind(placed[h])) for h in pickups if heart_kind(placed[h])]
         holders = sorted(h for h, r in served_rows.items()
                          if saved_once(r) and h in game_rows and game_rows[h][0] in RESETTING)
         twins, flags, unmatched = gold_twins(actors, game_rows, served_rows, game_bools, served_bools)
@@ -3022,11 +3036,14 @@ def one_time_keys(root, romfs, say=print):
         say(f"One-time pickups: not listed ({e}): each is shared once seen in a game, as before.")
         return 1
     text = "\n".join([ONE_TIME_HEAD, game_line, served_line] + [f"pickup {h:016x}" for h in pickups]
-                     + [f"holder {h:016x}" for h in holders] + [f"twin {h:016x}" for h in twins]
+                     + [f"holder {h:016x}" for h in holders] + [f"heart {h:016x} {k}" for h, k in hearts]
+                     + [f"twin {h:016x}" for h in twins]
                      + [f"flag {f:08x}" for f in flags]) + "\n"
     write_atomic(out_path, text.encode("utf-8"))
     say(f"One-time pickups: {len(pickups)} placed pickups, {len(holders)} one-time holders and {len(twins)} gold-twin "
         f"pickups, {len(flags)} gold-twin flags{' of ' + served_rel if having else ''} listed for co-op "
+        f"(of the pickups {sum(1 for _, k in hearts if k == 'piece')} heart pieces, "
+        f"{sum(1 for _, k in hearts if k == 'container')} heart containers) "
         f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched.")
     return 0
 
