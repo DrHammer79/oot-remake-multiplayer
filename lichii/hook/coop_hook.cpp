@@ -157,6 +157,12 @@
 #include "coop_char_slots.h"
 #include "coop_puppet_config.h"
 
+#ifdef COOP_HOOKSHOT
+namespace CoopPauseTab {
+bool CustomizeScreenOpen();   // coop_pause_tab.h: Character Select's Customize screen shows (from its layout; row 519)
+}
+#endif
+
 namespace CoopHook {
 bool StartMapRefresh();  // rows 63/76: the game's HUD refresh after co-op writes a dungeon item (below)
 namespace {
@@ -4514,6 +4520,10 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
                    const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
     CoopCharAges::Input in;
     in.pick = pick;
+#ifdef COOP_HOOKSHOT
+    // (row 519: read before any lock of ours; his screen's own lock is taken and let go here)
+    in.screen_open = CoopPauseTab::CustomizeScreenOpen();
+#endif
     {   // Off (the default) and no save-load hold: Frame only forgets the last pick seen; no flag is read
         std::lock_guard lock(g_char_ages_mutex);
         if (!CharAges().stored().on && !g_char_held.load(std::memory_order_relaxed)) {
@@ -4543,7 +4553,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
         {
             std::lock_guard lock(g_char_hold_mutex);
             if (step.stored_changed) g_char_hold.Stop();
-            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy);
+            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy || in.screen_open);
             g_char_hold.Expire(CharNowMs());
             g_char_held.store(g_char_hold.held(), std::memory_order_relaxed);
             said = g_char_hold.TakeSummary();
@@ -4556,8 +4566,11 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
         }
     }
     if (step.stored_changed) {
-        LOG_INFO(Core, "coop: characters: by age: child {}, adult {}", stored.child.value_or(-1),
-                 stored.adult.value_or(-1));
+        LOG_INFO(Core, "coop: characters: by age: child {}, adult {}{}", stored.child.value_or(-1),
+                 stored.adult.value_or(-1),
+                 step.after_screen ? " (the pick changed just after Character Select's Customize screen was left: "
+                                     "the player's choice)"
+                                   : "");
     }
     if (step.write && coop::host::GameFlags::set_int(memory, kPickHash, *step.write)) {
         {

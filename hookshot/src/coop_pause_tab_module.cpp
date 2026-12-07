@@ -6031,6 +6031,11 @@ CoopMenuState::Screen CustomizeScreen() {
     return CoopMenuState::FromDriver(g_snail, g_snail_open, !g_snail_wait && !g_snail_fallback);
 }
 
+bool CustomizeScreenOpen() {
+    std::lock_guard lock(g_snail_mutex);
+    return g_snail_open;
+}
+
 CoopMenuState::MapPage MapPageNow() {
     CoopMenuState::MapPage m;
     const std::uint64_t seen = g_map_page_ms.load(), now = NowMs();

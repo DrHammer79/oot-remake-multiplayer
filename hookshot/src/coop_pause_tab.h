@@ -1615,6 +1615,9 @@ int MousePage() noexcept;
 // Character Select's Customize screen as co-op drives it, for the play-test bridge's `menu` state (coop_menu_state.h).
 // Any thread (takes the screen's lock).
 CoopMenuState::Screen CustomizeScreen();
+// Only whether that screen shows (found from its layout, not from the mod's CharacterMenu_IsPageOpen flag): the
+// Character by age frame's sign that a change of the pick is the player's (coop_char_ages.h, row 519). Any thread.
+bool CustomizeScreenOpen();
 // Co-op's - menu tabs as MinusWords last drew them (row 223: the details list's page and its key items), for the same
 // state; closed while none of ours shows. Any thread.
 CoopMenuState::Minus MinusNow();
