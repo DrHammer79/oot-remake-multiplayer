@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Lobby tab (hookshot/src/coop_lobby_tab.*): the list, a player's page,
-// what every player may do and what only the host may, and Kick's confirm.
+// The Lobby tab (hookshot/src/coop_lobby_tab.*, design-menu-ux 3.1-3.3 G2): the top page's buttons, Players, a
+// player's page, what every player may do and what only the host may, the Kick / Ban question, Chat and Let in.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "coop_lobby_tab.h"
 #include "coop/protocol/messages.hpp"
@@ -33,13 +35,9 @@ Lobby Game(bool we_host) {
     l.connected = true;
     l.hosting = we_host;
     l.max_players = we_host ? 4 : 0;
-    l.invite = we_host ? "INVITE-CODE-1234" : "";
     l.players.push_back(P(1, "Link", we_host, true));
     l.players.push_back(P(2, "Saria", !we_host));
     l.players.push_back(P(3, "Mido"));
-    l.host_place = "Kokiri Forest";
-    l.host_life = 10;
-    l.host_max = 12;
     return l;
 }
 
@@ -64,324 +62,544 @@ void Choose(Tab& t, const std::string& name) {
 
 }  // namespace
 
-TEST_CASE("lobby tab: out of a game it says where to host or join, and lists Public games") {
-    Tab t;
-    t.Show();
-    const View v = t.view();
-    REQUIRE(v.rows.size() == 6);
-    CHECK(v.rows[1].kind == RowKind::kNote);
-    CHECK(v.rows[1].name == "You are not in a game.");
-    CHECK(v.rows[3].kind == RowKind::kHeading);
-    CHECK(v.rows[3].name == "Public games");
-    CHECK(v.rows[4].name == "Looking for public games...");   // (nothing heard yet)
-    CHECK(v.rows[5].name == "Refresh list");
-    CHECK(v.selected == 5);
-    CHECK_FALSE(t.BackTaken());  // (Hookshot's menu is answered from it: coop_menu_handoff.h)
-    CHECK_FALSE(t.Press(Input::kBack));  // the menu closes
+
+namespace {
+
+// The row's name: the selected one, "" none.
+std::string Picked(const View& v) {
+    return v.selected >= 0 && static_cast<std::size_t>(v.selected) < v.rows.size() ? v.rows[static_cast<std::size_t>(v.selected)].name : "";
 }
 
-TEST_CASE("lobby tab: Public games: a public game joins with one press, a private one goes to its password, "
-          "the empty and unreachable states say so") {
+std::vector<std::string> Names(const View& v) {
+    std::vector<std::string> out;
+    for (const auto& r : v.rows) out.push_back(r.name);
+    return out;
+}
+
+int Actions(const View& v) {
+    return static_cast<int>(std::count_if(v.rows.begin(), v.rows.end(), [](const CoopPauseMenu::Row& r) {
+        return r.kind == RowKind::kAction || r.kind == RowKind::kChoice || r.kind == RowKind::kToggle;
+    }));
+}
+
+// Letters, not bytes (the rows are English here).
+bool Fits(const CoopPauseMenu::Row& r) {
+    return r.own_name || r.kind == RowKind::kNote || r.name.size() <= 24;
+}
+
+CoopChatHistory::Msg Said(std::string who, std::string text, std::uint64_t at, std::uint8_t number, bool self = false) {
+    CoopChatHistory::Msg m;
+    m.speaker = std::move(who);
+    m.text = std::move(text);
+    m.time = "12:03";
+    m.came_ms = at;
+    m.self = self;
+    m.tint = number;
+    return m;
+}
+
+void Open(Tab& t, const std::string& button) {
+    Choose(t, button);
+}
+
+// The top page's Chat button, whatever its count says ("Chat (2 new)").
+void OpenChat(Tab& t) {
+    t.Select(1);
+    t.Press(Input::kDecide);
+    REQUIRE(t.page() == Page::kChat);
+}
+
+}  // namespace
+
+TEST_CASE("lobby tab G2: not in a game: one note, nothing to select, connecting: today's waiting notes") {
     Tab t;
     t.Show();
-    Lobby l;
-    l.games_state = "No public games right now. Host one and choose Public game.";
-    t.Set(l);
-    CHECK(t.view().rows[4].name == l.games_state);
-    l.games_state.clear();
-    l.games = {PublicGame{"forest-4821", "forest-4821", "Public game, Players 1/8", true, true},
-               PublicGame{"kokiri", "kokiri (Saria)", "Needs the host's password, Players 1/4", true, false},
-               PublicGame{"lake", "lake (Ruto)", "Public game, Full", false, true}};
-    t.Set(l);
+    t.Set(Lobby{});
     View v = t.view();
-    REQUIRE(v.rows.size() == 8);
-    CHECK(v.rows[4].name == "forest-4821");
-    CHECK(v.rows[4].value == "Join");
-    CHECK(v.rows[6].value == "Public game, Full");   // (not joinable: why, instead of Join)
-    t.Select(4);
-    CHECK(t.Press(Input::kDecide));
-    auto r = t.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kJoinRoom);
-    CHECK(r->name == "forest-4821");
-    CHECK(r->on);
-    t.Select(5);
-    t.Press(Input::kDecide);
-    r = t.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kJoinRoom);
-    CHECK(r->name == "kokiri");
-    CHECK_FALSE(r->on);   // (the Join page asks for the host's password; nothing is tried)
-    t.Select(6);
-    t.Press(Input::kDecide);
-    CHECK_FALSE(t.TakeRequest().has_value());   // (full: nothing to do)
-    t.Select(7);
-    t.Press(Input::kDecide);
-    r = t.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kRefreshGames);
+    REQUIRE(v.rows.size() == 1);
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(v.rows[0].name == "Not in a game yet. Host or Join on the Multiplayer tab.");
+    CHECK(v.selected == -1);
+    CHECK_FALSE(t.BackTaken());
+    CHECK_FALSE(t.Press(Input::kBack));   // (the game closes the menu)
+    CHECK(t.Child(0).rows.empty());
 }
 
-TEST_CASE("lobby tab: Public games page by kGamesPerPage with a Page row that Left, Right, A and a click turn, round "
-          "(row 264)") {
-    Tab t;
-    t.Show();
-    Lobby l;
-    const auto with = [&](int n) {
-        l.games.clear();
-        for (int i = 0; i < n; ++i) {
-            const std::string room = "room-" + std::to_string(i);
-            l.games.push_back(PublicGame{room, room, "Public game, Players 1/4", true, true});
-        }
-        t.Set(l);
-    };
-    with(kGamesPerPage);   // (one page: no Page row, every game listed)
-    View v = t.view();
-    CHECK_FALSE(Has(v, "Page"));
-    CHECK(Has(v, "room-0"));
-    CHECK(Has(v, "room-" + std::to_string(kGamesPerPage - 1)));
-    with(2 * kGamesPerPage + 3);   // (three pages)
-    v = t.view();
-    const int page = RowOf(v, "Page");
-    REQUIRE(page == 4);   // (right under the heading)
-    CHECK(v.rows[4].kind == RowKind::kChoice);
-    CHECK(v.rows[4].value == "1/3");
-    CHECK(v.rows[4].left);
-    CHECK(v.rows[4].right);
-    CHECK(Has(v, "room-0"));
-    CHECK_FALSE(Has(v, "room-" + std::to_string(kGamesPerPage)));
-    CHECK(Has(v, "Refresh list"));
-    t.Select(4);
-    CHECK(t.view().change == "Turn the page");
-    t.Press(Input::kRight);
-    v = t.view();
-    CHECK(v.rows[4].value == "2/3");
-    CHECK(v.selected == 4);   // (the cursor stays on the Page row)
-    CHECK(Has(v, "room-" + std::to_string(kGamesPerPage)));
-    CHECK_FALSE(Has(v, "room-0"));
-    t.Press(Input::kDecide);   // (A: the page after)
-    CHECK(t.view().rows[4].value == "3/3");
-    CHECK(Has(t.view(), "room-" + std::to_string(2 * kGamesPerPage + 2)));
-    t.Press(Input::kRight);   // (round: past the last, the first)
-    CHECK(t.view().rows[4].value == "1/3");
-    t.Press(Input::kLeft);    // (round: before the first, the last)
-    CHECK(t.view().rows[4].value == "3/3");
-    t.Click(4, -1);           // (the value's left half: the page before)
-    CHECK(t.view().rows[4].value == "2/3");
-    // A game on a later page joins by its own room.
-    v = t.view();
-    const int game = RowOf(v, "room-" + std::to_string(kGamesPerPage + 1));
-    REQUIRE(game >= 0);
-    t.Select(static_cast<std::size_t>(game));
-    t.Press(Input::kDecide);
-    auto r = t.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kJoinRoom);
-    CHECK(r->name == "room-" + std::to_string(kGamesPerPage + 1));
-    // The list shrinks under the last page: the last page there is shown.
-    t.Select(4);
-    t.Press(Input::kRight);
-    CHECK(t.view().rows[4].value == "3/3");
-    with(kGamesPerPage + 1);
-    CHECK(t.view().rows[4].value == "2/2");
-    with(1);   // (one page again: no Page row)
-    CHECK_FALSE(Has(t.view(), "Page"));
-    t.Show();   // (the tab shown again: its first page)
-    with(3 * kGamesPerPage);
-    CHECK(t.view().rows[4].value == "1/3");
-}
-
-TEST_CASE("lobby tab: the list shows the players, the host, open places, the invite and the host's game") {
-    Tab t;
-    t.Show();
-    Lobby l = Game(true);
-    l.players[1].ms = 42;
-    l.players[1].place = "Lost Woods";
-    l.players[1].talking = true;
-    l.players[2].life = Player::Life::downed;
-    l.players[2].host_mutes = kChat;
-    t.Set(l);
-    const View v = t.view();
-    CHECK(v.rows[0].kind == RowKind::kHeading);
-    CHECK(v.rows[0].name == "Players  3 / 4");
-    CHECK(Has(v, "Host: Link (you)"));
-    REQUIRE(Has(v, "Saria"));
-    CHECK(v.rows[RowOf(v, "Saria")].value == "42 ms  Lost Woods  talking");
-    CHECK(v.rows[RowOf(v, "Mido")].value == "downed  muted");
-    CHECK(Has(v, "Open place"));
-    REQUIRE(Has(v, "Copy the invite code"));
-    CHECK(v.rows[RowOf(v, "Copy the invite code")].value == "INVITE-CODE-1234");
-    CHECK(Has(v, "Kokiri Forest  2.5 / 3 hearts"));
-    CHECK(v.selected == 1);  // the first player
-    // Copy.
-    Choose(t, "Copy the invite code");
-    const auto r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->kind == Request::Kind::kCopyInvite);
-    CHECK(t.view().gold == "The invite code is on the clipboard.");
-}
-
-TEST_CASE("lobby tab: row 415: a race session says so under the host's game, the usual session does not") {
-    const std::string line = "Race mode: everyone plays their own world; nothing of it is shared.";
-    for (const bool host : {true, false}) {
+TEST_CASE("lobby tab G2: the top page: Players (n) and Chat, Let in (n) for the host only while somebody asks") {
+    for (const bool host : {false, true}) {
+        CAPTURE(host);
         Tab t;
         t.Show();
         Lobby l = Game(host);
         t.Set(l);
-        CHECK_FALSE(Has(t.view(), line));
-        l.race = true;
+        View v = t.view();
+        CHECK(Names(v) == std::vector<std::string>{"Players (3)", "Chat"});
+        CHECK(Picked(v) == "Players (3)");   // (cursor on button 1)
+        CHECK(v.back == "Close");
+        l.asking = {"Malon", "Talon"};
         t.Set(l);
-        const View v = t.view();
-        REQUIRE(Has(v, line));
-        CHECK(v.rows[RowOf(v, line)].kind == RowKind::kNote);
-        CHECK(RowOf(v, line) > RowOf(v, "Host's game"));
+        v = t.view();
+        if (host) {
+            CHECK(Names(v) == std::vector<std::string>{"Players (3)", "Chat", "Let in (2)"});
+        } else {
+            CHECK(Names(v) == std::vector<std::string>{"Players (3)", "Chat"});   // (a guest is never asked)
+        }
+        CHECK(Actions(v) <= 5);
+        for (const auto& r : v.rows) CHECK(r.kind == RowKind::kAction);
     }
 }
 
-TEST_CASE("lobby tab: a guest sees no invite code and no host controls") {
+TEST_CASE("lobby tab G2: Players: own row first, the player's colour, (you) / (host), the place as the value") {
     Tab t;
     t.Show();
-    t.Set(Game(false));
-    View v = t.view();
-    CHECK(v.rows[0].name == "Players  3");  // a guest does not know the most
-    CHECK_FALSE(Has(v, "Copy the invite code"));
-    CHECK(Has(v, "Only the host has the invite code: ask them for it."));
-    Choose(t, "Mido");
-    v = t.view();
-    CHECK(t.shown_player() == 3);
-    CHECK(Has(v, "Mute their voice (only you)"));
-    CHECK(Has(v, "Mute their chat (only you)"));
-    CHECK(Has(v, "Teleport to them"));
-    CHECK_FALSE(Has(v, "Kick"));
-    CHECK_FALSE(Has(v, "Ban for this session"));
-    CHECK_FALSE(Has(v, "Mute their voice for everyone"));
-}
-
-TEST_CASE("lobby tab: every player mutes others for themselves and teleports to them") {
-    Tab t;
-    t.Show();
-    t.Set(Game(false));
-    Choose(t, "Mido");
-    Choose(t, "Mute their voice (only you)");
-    auto r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->kind == Request::Kind::kOwnMute);
-    CHECK(r->player == 3);
-    CHECK(r->what == kVoice);
-    CHECK(r->on);
-    // The game says it is muted now; Left turns it back off, Left again does nothing.
-    Lobby l = Game(false);
-    l.players[2].own_mutes = kVoice;
+    Lobby l = Game(false);   // (we are Saria, number 2)
+    l.players[0].place = "Kokiri Forest";
+    l.players[1].place = "Hyrule Field";
     t.Set(l);
-    CHECK(t.view().rows[RowOf(t.view(), "Mute their voice (only you)")].on);
-    t.Press(Input::kLeft);
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK_FALSE(r->on);
-    t.Press(Input::kRight);  // already on (the game has not changed yet): nothing
-    CHECK_FALSE(t.TakeRequest());
-    // A click on the chat toggle's On half.
-    const int chat = RowOf(t.view(), "Mute their chat (only you)");
-    t.Click(static_cast<std::size_t>(chat), 1);
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->what == kChat);
-    CHECK(r->on);
-    Choose(t, "Teleport to them");
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->kind == Request::Kind::kTeleport);
-    CHECK(r->name == "Mido");
+    Open(t, "Players (3)");
+    CHECK(t.page() == Page::kPlayers);
+    View v = t.view();
+    REQUIRE(v.rows.size() >= 3);
+    CHECK(v.rows[0].name == "Saria (you)");
+    CHECK(v.rows[0].value == "Hyrule Field");
+    CHECK(v.rows[0].tint == 2);
+    CHECK(v.rows[1].name == "Link (host)");
+    CHECK(v.rows[1].tint == 1);
+    CHECK(v.rows[2].name == "Mido");
+    CHECK(Picked(v) == "Saria (you)");
+    CHECK(v.back == "Back");
+    for (const auto& r : v.rows) CHECK(r.own_name == (r.kind != RowKind::kNote));   // (names as they are)
 }
 
-TEST_CASE("lobby tab: our own page has no actions") {
+TEST_CASE("lobby tab G2: more than 7 players page by 7 with a Page row, round") {
     Tab t;
     t.Show();
-    t.Set(Game(false));
-    Choose(t, "Saria (you)");
-    const View v = t.view();
-    CHECK(t.shown_player() == 2);
-    CHECK_FALSE(Has(v, "Mute their voice (only you)"));
-    CHECK_FALSE(Has(v, "Teleport to them"));
-    CHECK(v.selected == -1);
+    Lobby l = Game(true);
+    for (std::uint8_t n = 4; n <= 9; ++n) l.players.push_back(P(n, "P" + std::to_string(n)));
+    l.players.back().place = "Lake Hylia";
+    for (auto& p : l.players) p.place = p.place.empty() ? "Kokiri Forest" : p.place;
+    t.Set(l);
+    Open(t, "Players (9)");
+    View v = t.view();
+    CHECK(v.rows.size() == 8);
+    REQUIRE(Has(v, "Page"));
+    CHECK(v.rows[static_cast<std::size_t>(RowOf(v, "Page"))].value == "1 of 2");
+    CHECK(v.rows[static_cast<std::size_t>(RowOf(v, "Page"))].kind == RowKind::kChoice);
+    t.Turn(1);
+    v = t.view();
+    CHECK(v.rows[static_cast<std::size_t>(RowOf(v, "Page"))].value == "2 of 2");
+    CHECK(Has(v, "P8"));
+    CHECK(Has(v, "P9"));
+    CHECK_FALSE(Has(v, "Link (you) (host)"));
+    t.Turn(1);   // (round)
+    CHECK(Has(t.view(), "Link (you) (host)"));
+    // Back from the player on page 2 lands on their row on page 2.
+    t.Turn(1);
+    Choose(t, "P9");
+    CHECK(t.page() == Page::kPlayer);
+    REQUIRE(t.Press(Input::kBack));
+    CHECK(Picked(t.view()) == "P9");
+}
+
+TEST_CASE("lobby tab G2: a player's page: Teleport and own mutes for all, the host's rows only for the host") {
+    for (const bool host : {false, true}) {
+        CAPTURE(host);
+        Tab t;
+        t.Show();
+        t.Set(Game(host));
+        Open(t, "Players (3)");
+        Choose(t, "Mido");
+        CHECK(t.page() == Page::kPlayer);
+        CHECK(t.shown_player() == 3);
+        View v = t.view();
+        if (host) {
+            CHECK(Names(v) == std::vector<std::string>{"Teleport to Mido", "Mute their voice", "Mute their chat",
+                                                       "Mute voice for all", "Mute chat for all", "Kick", "Ban"});
+        } else {
+            CHECK(Names(v) == std::vector<std::string>{"Teleport to Mido", "Mute their voice", "Mute their chat"});
+        }
+        CHECK(v.rows.size() <= 7);
+        CHECK(Picked(v) == "Teleport to Mido");
+        for (const auto& r : v.rows) CHECK_FALSE(r.fixed);
+        Choose(t, "Teleport to Mido");
+        auto r = t.TakeRequest();
+        REQUIRE(r);
+        CHECK(r->kind == Request::Kind::kTeleport);
+        CHECK(r->name == "Mido");
+        Choose(t, "Mute their voice");
+        r = t.TakeRequest();
+        REQUIRE(r);
+        CHECK(r->kind == Request::Kind::kOwnMute);
+        CHECK(r->player == 3);
+        CHECK(r->what == kVoice);
+        CHECK(r->on);
+        t.Press(Input::kDown);   // (Mute their chat)
+        t.Press(Input::kRight);
+        r = t.TakeRequest();
+        REQUIRE(r);
+        CHECK(r->what == kChat);
+        if (host) {
+            Choose(t, "Mute chat for all");
+            r = t.TakeRequest();
+            REQUIRE(r);
+            CHECK(r->kind == Request::Kind::kServer);
+            CHECK(r->action.action == LobbyActionKind::mute_chat);
+            CHECK(r->action.target == 3);
+        }
+    }
+}
+
+TEST_CASE("lobby tab G2: our own page: every row dim and its help says why, nothing is asked") {
+    Tab t;
+    t.Show();
+    t.Set(Game(true));
+    Open(t, "Players (3)");
+    Choose(t, "Link (you) (host)");
+    View v = t.view();
+    CHECK(v.rows.size() == 7);
+    for (const auto& r : v.rows) CHECK(r.fixed);
+    CHECK(v.help == "This is you: pick another player to mute them or go to them.");
+    for (int i = 0; i < 7; ++i) {
+        t.Press(Input::kDecide);
+        t.Press(Input::kRight);
+        CHECK_FALSE(t.TakeRequest());
+        t.Press(Input::kDown);
+    }
+    CHECK(t.page() == Page::kPlayer);
+}
+
+TEST_CASE("lobby tab G2: Kick and Ban ask first: No, stay has the cursor, Yes does it, no timer") {
+    for (const bool ban : {false, true}) {
+        CAPTURE(ban);
+        Tab t;
+        t.Show();
+        t.Set(Game(true));
+        Open(t, "Players (3)");
+        Choose(t, "Saria");
+        Choose(t, ban ? "Ban" : "Kick");
+        CHECK(t.page() == Page::kQuestion);
+        CHECK_FALSE(t.TakeRequest());
+        View v = t.view();
+        REQUIRE(v.rows.size() == 4);
+        CHECK(v.rows[0].kind == RowKind::kHeading);
+        CHECK(v.rows[0].name == (ban ? "Ban Saria?" : "Kick Saria?"));
+        CHECK(v.rows[1].kind == RowKind::kNote);
+        CHECK(v.rows[2].name == "No, stay");
+        CHECK(v.rows[3].name == "Yes");
+        CHECK(Picked(v) == "No, stay");
+        // No, stay: back on the player's page, on the row asked from; nothing asked of the server.
+        t.Press(Input::kDecide);
+        CHECK(t.page() == Page::kPlayer);
+        CHECK(Picked(t.view()) == (ban ? "Ban" : "Kick"));
+        CHECK_FALSE(t.TakeRequest());
+        // B from the question: the same.
+        t.Press(Input::kDecide);
+        REQUIRE(t.page() == Page::kQuestion);
+        t.Press(Input::kBack);
+        CHECK(t.page() == Page::kPlayer);
+        // Yes: the server's kick / ban, back on Players.
+        t.Press(Input::kDecide);
+        Choose(t, "Yes");
+        const auto r = t.TakeRequest();
+        REQUIRE(r);
+        CHECK(r->kind == Request::Kind::kServer);
+        CHECK(r->action.action == (ban ? LobbyActionKind::ban : LobbyActionKind::kick));
+        CHECK(r->action.target == 2);
+        CHECK(t.page() == Page::kPlayers);
+        CHECK(t.view().gold == (ban ? "Banning Saria." : "Kicking Saria."));
+    }
+}
+
+TEST_CASE("lobby tab G2: B is one step back from every depth, then the menu closes") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(true);
+    l.asking = {"Malon"};
+    t.Set(l);
+    // question -> player -> Players -> top -> (closes)
+    Open(t, "Players (3)");
+    Choose(t, "Mido");
+    Choose(t, "Kick");
+    REQUIRE(t.page() == Page::kQuestion);
     CHECK(t.BackTaken());
     CHECK(t.Press(Input::kBack));
-    CHECK(t.shown_player() == 0);
+    CHECK(t.page() == Page::kPlayer);
+    CHECK(t.Press(Input::kBack));
+    CHECK(t.page() == Page::kPlayers);
+    CHECK(Picked(t.view()) == "Mido");
+    CHECK(t.Press(Input::kBack));
+    CHECK(t.page() == Page::kTop);
+    CHECK(Picked(t.view()) == "Players (3)");
     CHECK_FALSE(t.BackTaken());
-    CHECK(t.view().rows[t.view().selected].name == "Saria (you)");  // back on that row
+    CHECK_FALSE(t.Press(Input::kBack));
+    // Chat (typing: B stops typing first) and Let in.
+    Open(t, "Chat");
+    t.Press(Input::kDecide);   // (Say something: typing)
+    REQUIRE(t.typing());
+    CHECK(t.BackTaken());
+    CHECK(t.Press(Input::kBack));
+    CHECK_FALSE(t.typing());
+    CHECK(t.page() == Page::kChat);
+    CHECK(t.Press(Input::kBack));
+    CHECK(t.page() == Page::kTop);
+    CHECK(Picked(t.view()) == "Chat");
+    Open(t, "Let in (1)");
+    CHECK(t.page() == Page::kLetIn);
+    CHECK(t.Press(Input::kBack));
+    CHECK(Picked(t.view()) == "Let in (1)");
 }
 
-TEST_CASE("lobby tab: the host mutes for everyone, and Kick and Ban need a second press") {
+TEST_CASE("lobby tab G2: Let in: the oldest let in or refused, +N more asks, the page closes when nobody asks") {
     Tab t;
     t.Show();
-    t.Set(Game(true));
-    Choose(t, "Saria");
+    Lobby l = Game(true);
+    l.asking = {"Malon", "Talon"};
+    t.Set(l);
+    Open(t, "Let in (2)");
     View v = t.view();
-    CHECK(Has(v, "Host"));
-    Choose(t, "Mute their chat for everyone");
+    CHECK(Names(v) == std::vector<std::string>{"Let in Malon", "Refuse Malon", "+1 more asks"});
+    CHECK(Picked(v) == "Let in Malon");
+    t.Press(Input::kDecide);
     auto r = t.TakeRequest();
     REQUIRE(r);
-    CHECK(r->kind == Request::Kind::kServer);
-    CHECK(r->action == coop::protocol::LobbyAction{LobbyActionKind::mute_chat, 2});
-    Choose(t, "Mute their voice for everyone");
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->action == coop::protocol::LobbyAction{LobbyActionKind::mute_voice, 2});
-    // The server says muted: the toggle is on, and choosing it again unmutes.
-    Lobby l = Game(true);
-    l.players[1].host_mutes = kVoice;
+    CHECK(r->kind == Request::Kind::kAllow);
+    CHECK(r->name == "Malon");
+    l.asking = {"Talon"};
     t.Set(l);
-    Choose(t, "Mute their voice for everyone");
+    Choose(t, "Refuse Talon");
     r = t.TakeRequest();
     REQUIRE(r);
-    CHECK(r->action == coop::protocol::LobbyAction{LobbyActionKind::unmute_voice, 2});
-    // Kick: once asks, twice does.
-    Choose(t, "Kick");
-    CHECK_FALSE(t.TakeRequest());
-    CHECK(t.view().rows[RowOf(t.view(), "Kick")].value == "Press again to kick");
-    t.Press(Input::kDecide);
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->action == coop::protocol::LobbyAction{LobbyActionKind::kick, 2});
-    CHECK(t.shown_player() == 0);  // back to the list
-    CHECK(t.view().gold == "Kicking Saria.");
-    // Ban: a move in between forgets the first press.
-    Choose(t, "Mido");
-    Choose(t, "Ban for this session");
-    t.Press(Input::kUp);
-    t.Press(Input::kDown);
-    CHECK(t.view().rows[RowOf(t.view(), "Ban for this session")].value.empty());
-    t.Press(Input::kDecide);
-    CHECK_FALSE(t.TakeRequest());
-    t.Press(Input::kDecide);
-    r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->action == coop::protocol::LobbyAction{LobbyActionKind::ban, 3});
+    CHECK(r->kind == Request::Kind::kDeny);
+    CHECK(r->name == "Talon");
+    l.asking.clear();
+    t.Set(l);
+    CHECK(t.page() == Page::kTop);
+    CHECK(Names(t.view()) == std::vector<std::string>{"Players (3)", "Chat"});
 }
 
-TEST_CASE("lobby tab: a player who leaves takes their page with them, many places are one line") {
+TEST_CASE("lobby tab G2: a page whose player left closes to its parent, leaving the game goes to the top") {
     Tab t;
     t.Show();
-    t.Set(Game(true));
-    Choose(t, "Mido");
     Lobby l = Game(true);
-    l.players.pop_back();
     t.Set(l);
-    CHECK(t.shown_player() == 0);
-    l.max_players = 16;
-    t.Set(l);
-    const View v = t.view();
-    CHECK(Has(v, "14 more players can join"));
-    CHECK_FALSE(Has(v, "Open place"));
-    // A new host (us, after the host left) gets the host rows.
-    Lobby g = Game(false);
-    g.hosting = true;
-    t.Set(g);
+    Open(t, "Players (3)");
     Choose(t, "Mido");
-    CHECK(Has(t.view(), "Kick"));
+    Choose(t, "Ban");
+    REQUIRE(t.page() == Page::kQuestion);
+    l.players.pop_back();   // (Mido left)
+    t.Set(l);
+    CHECK(t.page() == Page::kPlayers);
+    CHECK(t.shown_player() == 0);
+    Choose(t, "Saria");
+    t.Set(Lobby{});   // (out of the game)
+    CHECK(t.page() == Page::kTop);
+    CHECK(t.view().rows.size() == 1);
+    t.Set(l);   // (back in: the top page, button 1)
+    CHECK(t.page() == Page::kTop);
+    CHECK(Picked(t.view()) == "Players (2)");
 }
 
-// lobby-state-b (player report 22): the Multiplayer tab said "Connected!" while this tab said "You are not in a game".
+TEST_CASE("lobby tab G2: Chat: empty note, Say something and Quick message, cursor on Say something") {
+    Tab t;
+    t.Show();
+    t.Set(Game(false));
+    Open(t, "Chat");
+    View v = t.view();
+    CHECK(Names(v) == std::vector<std::string>{"No messages yet. Say hi!", "Say something", "Quick message"});
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(Picked(v) == "Say something");
+    CHECK(v.rows[2].kind == RowKind::kChoice);
+    CHECK(v.rows[2].value == "Hi!");
+    CHECK_FALSE(v.rows[2].left);
+    CHECK(v.rows[2].right);
+    // Quick message: Right picks Follow me!, A says it.
+    t.Press(Input::kDown);
+    t.Press(Input::kRight);
+    CHECK(t.view().rows[2].value == "Follow me!");
+    t.Press(Input::kDecide);
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSay);
+    CHECK(r->name == "Follow me!");
+    for (int i = 0; i < 5; ++i) t.Press(Input::kRight);   // (stops at the end)
+    CHECK(t.view().rows[2].value == "Thanks!");
+    CHECK_FALSE(t.view().rows[2].right);
+    // Say something: A types, the text shows as the value, A says it; an empty line says nothing.
+    t.Press(Input::kUp);
+    t.Press(Input::kDecide);
+    REQUIRE(t.typing());
+    CHECK(t.view().typing);
+    CHECK(t.view().confirm == "Send");
+    for (const char c : std::string("hey")) CHECK(t.Char(static_cast<unsigned char>(c)));
+    t.Press(Input::kErase);
+    CHECK(t.Char('y'));
+    CHECK(t.view().rows[1].value == "hey");
+    t.Press(Input::kDecide);
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSay);
+    CHECK(r->name == "hey");
+    CHECK_FALSE(t.typing());
+    t.Press(Input::kDecide);
+    CHECK(t.SetTyped({'h', 0x00E9}));   // (the window's text field: whole; UTF-8 out)
+    t.Press(Input::kDecide);
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->name == "h\xC3\xA9");
+    t.Press(Input::kDecide);
+    t.Press(Input::kDecide);   // (nothing typed: nothing said)
+    CHECK_FALSE(t.TakeRequest());
+    CHECK_FALSE(t.Char('x'));   // (not typing)
+}
+
+TEST_CASE("lobby tab G2: Chat rows: a name row (HEADING, time value, colour), text NOTEs, the New row, (n new)") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(false);
+    l.chat = {Said("Link", "hi", 1000, 1), Said("You", "hello", 2000, 2, true), Said("Mido", "yo", 9000, 3)};
+    l.chat_seen_ms = 5000;   // (Mido's line came since the chat was last seen)
+    t.Set(l);
+    CHECK(Names(t.view())[1] == "Chat (1 new)");
+    OpenChat(t);
+    View v = t.view();
+    const std::vector<std::string> want{"Link", "hi", "You", "hello", "New", "Mido", "yo", "Say something", "Quick message"};
+    CHECK(Names(v) == want);
+    CHECK(v.rows[0].kind == RowKind::kHeading);
+    CHECK(v.rows[0].value == "12:03");
+    CHECK(v.rows[0].tint == 1);
+    CHECK(v.rows[1].kind == RowKind::kNote);
+    CHECK(v.rows[4].tint == CoopMenuTint::kGold);
+    CHECK(Picked(v) == "Say something");
+    // The New row stays while the page is up, even when the seen mark moves on.
+    l.chat_seen_ms = 9000;
+    t.Set(l);
+    CHECK(Has(t.view(), "New"));
+    // Leaving the page: what it showed is seen.
+    t.Press(Input::kBack);
+    const auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeen);
+    CHECK(r->ms == 9000);
+    CHECK(Names(t.view())[1] == "Chat");
+}
+
+TEST_CASE("lobby tab G2: the native chat window: bottom-anchored rows, Up reads older, ZL / ZR a view, stops at both ends") {
+    Tab t;
+    t.Show();
+    t.SetChatRows(3);
+    Lobby l = Game(false);
+    for (int i = 0; i < 6; ++i) l.chat.push_back(Said("Link", "line " + std::to_string(i), 1000 + 300000u * i, 1));
+    l.chat_seen_ms = 10000000;   // (all seen: no New row)
+    t.Set(l);
+    OpenChat(t);
+    View v = t.view();
+    REQUIRE(v.rows.size() == 5);   // (3 history rows + the 2 entry rows)
+    CHECK(v.rows[1].name == "Link");
+    CHECK(v.rows[2].name == "line 5");
+    t.Press(Input::kUp);   // (one row older; the cursor stays on Say something)
+    v = t.view();
+    CHECK(v.rows[2].name == "Link");
+    CHECK(Picked(v) == "Say something");
+    t.Turn(-1);   // (ZL: a view older)
+    CHECK(t.view().rows[2].name == "line 3");
+    for (int i = 0; i < 20; ++i) t.Turn(-1);   // (stops at the oldest)
+    CHECK(t.view().rows[0].name == "Link");
+    CHECK(t.view().rows[1].name == "line 0");
+    CHECK(t.view().help.empty() == false);
+    t.Press(Input::kDown);   // (one row newer while read back)
+    CHECK(Picked(t.view()) == "Say something");
+    for (int i = 0; i < 20; ++i) t.Turn(1);   // (stops at the newest)
+    CHECK(t.view().rows[2].name == "line 5");
+    t.Press(Input::kDown);   // (at the newest Down goes to Quick message)
+    CHECK(Picked(t.view()) == "Quick message");
+}
+
+TEST_CASE("lobby tab G2: Child(row) equals the page entered from that top row") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(true);
+    l.asking = {"Malon"};
+    l.chat = {Said("Link", "hi", 1000, 1)};
+    t.Set(l);
+    const View top = t.view();
+    for (std::size_t row = 0; row < top.rows.size(); ++row) {
+        CAPTURE(row);
+        const View child = t.Child(row);
+        Tab entered = t;
+        entered.Select(row);
+        entered.Press(Input::kDecide);
+        CHECK(Names(child) == Names(entered.view()));
+        CHECK(child.selected == entered.view().selected);
+        CHECK_FALSE(child.rows.empty());
+    }
+    CHECK(t.page() == Page::kTop);   // (the preview opens nothing)
+    CHECK_FALSE(t.TakeRequest());
+    CHECK(t.Child(99).rows.empty());
+    Open(t, "Players (3)");
+    CHECK(t.Child(0).rows.empty());   // (only the top page has children)
+}
+
+TEST_CASE("lobby tab G2: every English row fits 24 letters, no page over 7 rows except the lists") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(true);
+    l.asking = {"Malon", "Talon"};
+    t.Set(l);
+    const auto check = [&](const char* where, bool list) {
+        CAPTURE(where);
+        const View v = t.view();
+        for (const auto& r : v.rows) {
+            CAPTURE(r.name);
+            CHECK(Fits(r));
+        }
+        if (!list) CHECK(v.rows.size() <= 7);
+    };
+    check("top", false);
+    Open(t, "Players (3)");
+    check("players", true);
+    Choose(t, "Saria");
+    check("player", false);
+    Choose(t, "Kick");
+    check("question", false);
+    t.Press(Input::kBack);
+    t.Press(Input::kBack);
+    t.Press(Input::kBack);
+    Open(t, "Chat");
+    check("chat", true);
+    t.Press(Input::kBack);
+    Open(t, "Let in (2)");
+    check("let in", false);
+}
+
+TEST_CASE("lobby tab: row 415: a race session says so on Players, the usual session does not") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(false);
+    l.race = true;
+    t.Set(l);
+    Open(t, "Players (3)");
+    CHECK(Has(t.view(), "Race mode: everyone plays their own world; nothing of it is shared."));
+    l.race = false;
+    t.Set(l);
+    CHECK_FALSE(Has(t.view(), "Race mode: everyone plays their own world; nothing of it is shared."));
+}
+
+TEST_CASE("lobby tab: in the session before a file is loaded, Players has a line to load one") {
+    for (const bool host : {false, true}) {
+        Tab t;
+        t.Show();
+        Lobby l = Game(host);
+        t.Set(l);
+        Open(t, "Players (3)");
+        CHECK(Has(t.view(), "Load your file to play: the others see you once you do."));
+        for (auto& p : l.players) {
+            if (p.self) p.place = "Kokiri Forest";
+        }
+        t.Set(l);
+        CHECK_FALSE(Has(t.view(), "Load your file to play: the others see you once you do."));
+    }
+}
+
 TEST_CASE("lobby tab: co-op started but not in the session yet says so, not 'not in a game'") {
     Tab t;
     t.Show();
@@ -389,17 +607,17 @@ TEST_CASE("lobby tab: co-op started but not in the session yet says so, not 'not
     l.waiting = "Co-op is starting...";
     t.Set(l);
     View v = t.view();
-    REQUIRE(v.rows.size() == 3);
-    CHECK(v.rows[1].name == "Co-op is starting...");
-    CHECK_FALSE(Has(v, "You are not in a game."));
+    REQUIRE(v.rows.size() == 2);
+    CHECK(v.rows[0].name == "Co-op is starting...");
+    CHECK_FALSE(Has(v, "Not in a game yet. Host or Join on the Multiplayer tab."));
     l.waiting = "Your friend's game turned this one away: the session is full.";
     t.Set(l);
-    CHECK(t.view().rows[1].name == l.waiting);
-    CHECK(t.view().rows[2].name == "The players show here once this game is in the session.");
+    CHECK(t.view().rows[0].name == l.waiting);
+    CHECK(t.view().rows[1].name == "The players show here once this game is in the session.");
     l.waiting_next = "Ask the host to choose Host (Multiplayer tab, or the title screen). Keep this page open: it joins "
                      "by itself.";
     t.Set(l);
-    CHECK(t.view().rows[2].name == l.waiting_next);
+    CHECK(t.view().rows[1].name == l.waiting_next);
 }
 
 TEST_CASE("lobby tab: a join with no host to answer says so, not 'Co-op is starting...' forever (row 208)") {
@@ -432,24 +650,6 @@ TEST_CASE("lobby tab: a join with no host to answer says so, not 'Co-op is start
     }
 }
 
-TEST_CASE("lobby tab: in the session before a file is loaded, the players show with a line to load one") {
-    for (const bool host : {false, true}) {
-        Tab t;
-        t.Show();
-        Lobby l = Game(host);
-        t.Set(l);
-        View v = t.view();
-        CHECK(Has(v, "Host: Link" + std::string(host ? " (you)" : "")));
-        CHECK(Has(v, host ? "Saria" : "Saria (you)"));
-        CHECK(Has(v, "Load your file to play: the others see you once you do."));
-        for (auto& p : l.players) {
-            if (p.self) p.place = "Kokiri Forest";
-        }
-        t.Set(l);
-        CHECK_FALSE(Has(t.view(), "Load your file to play: the others see you once you do."));
-    }
-}
-
 TEST_CASE("Lobby tab: the Discord status line is Solo with co-op idle and the count in a session") {
     CHECK(DiscordState(false, 0) == "Solo");
     CHECK(DiscordState(false, 3) == "Solo");   // still starting: not in the session yet
@@ -460,35 +660,6 @@ TEST_CASE("Lobby tab: the Discord status line is Solo with co-op idle and the co
         CHECK(s.size() >= 2);
         CHECK(s.size() <= 127);
     }
-}
-
-// Player report 120: a guest asks for the host's save again from the Lobby tab (CoopSave::RequestResync).
-TEST_CASE("lobby tab: Resync from host is a guest's row only, and asks once per press") {
-    Tab t;
-    t.Show();
-    Lobby guest = Game(false);
-    guest.can_resync = true;
-    t.Set(guest);
-    REQUIRE(Has(t.view(), "Resync from host"));
-    Choose(t, "Resync from host");
-    const auto r = t.TakeRequest();
-    REQUIRE(r);
-    CHECK(r->kind == Request::Kind::kResync);
-    CHECK_FALSE(t.TakeRequest());
-    CHECK(t.view().gold == "Asked the host for its save: the chat says how it goes.");
-
-    // Never for the host, never where the game cannot take it (the emulator), never out of a session (solo).
-    Lobby host = Game(true);
-    host.can_resync = true;
-    t.Set(host);
-    CHECK_FALSE(Has(t.view(), "Resync from host"));
-    guest.can_resync = false;
-    t.Set(guest);
-    CHECK_FALSE(Has(t.view(), "Resync from host"));
-    Lobby solo;
-    solo.can_resync = true;
-    t.Set(solo);
-    CHECK_FALSE(Has(t.view(), "Resync from host"));
 }
 
 TEST_CASE("public games: only a room with a proof that checks is the official game, first and marked") {
@@ -609,3 +780,4 @@ TEST_CASE("public games: each room's tag (row 281, its randomizer seed) by its n
     CoopRoomList::ApplyTags(rooms, {});   // (a relay before 0.12.0: no tags)
     CHECK(rooms[0].tag.empty());
 }
+
