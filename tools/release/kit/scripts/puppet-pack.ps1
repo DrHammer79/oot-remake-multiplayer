@@ -132,34 +132,39 @@ function Exit-SquadalaPackLock($Lock) {
 # Is a Squadala game running (it reads the pack in place when it starts and holds its files)?
 function Test-SquadalaGameRunning { return [bool](Get-Process longshot-game -ErrorAction SilentlyContinue) }
 
-# A whole new pack (mods\_coop-puppet.new) takes the place of the one in place (that one kept in variants\ for its
-# Character Select set, Save-KitPuppetPack). $true when it is in place.
-function Install-SquadalaPackNew([string]$Kit, $Paths) {
-    if (Test-Path -LiteralPath $Paths.Mod) {
-        [void](Save-KitPuppetPack $Kit $Paths.Mod 2 $Paths.Variants)
-        if (Test-Path -LiteralPath $Paths.Mod) { [void](Remove-KitFolderRetry $Paths.Mod 10) }
-    }
-    if (Test-Path -LiteralPath $Paths.Mod) { return $false }
-    try { Rename-Item -LiteralPath $Paths.New -NewName (Split-Path -Leaf $Paths.Mod) -ErrorAction Stop; return $true } catch { return $false }
+# A whole new pack (mods\_coop-puppet.new) takes the place of the one in place, by renames only (kit-paths.ps1
+# Switch-KitPuppetPack: a held file fails the swap whole, the pack in place never half-deleted; the one before kept in
+# variants\ for its Character Select set). Only with no Squadala game running: the callers ask Test-SquadalaGameRunning
+# first. $true when it is in place.
+function Install-SquadalaPackNew([string]$Kit, $Paths) { return (Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants) }
+
+# A whole pack made earlier waits in _coop-puppet.new for a start with no game running (make.txt "ready").
+function Test-SquadalaPackReady($Paths) {
+    if (-not (Test-Path -LiteralPath $Paths.Note)) { return $false }
+    return ("$(Get-Content -LiteralPath $Paths.Note -TotalCount 1)".Trim() -eq 'ready' -and (Test-Path -LiteralPath (Join-Path $Paths.New 'coop_puppet.json')))
 }
 
 # Called only by the holder of the pack lock (Start-SquadalaPackMake), so a make named in make.txt is not running in
 # another open window: it is one from before that did not end (its window closed, a kill). Its Python is stopped when it
-# still runs, its half pack removed, its note gone; the pack in place was never touched. A make that ended whole while a
-# game ran (make.txt "ready", Complete-SquadalaPackMake) is put in place now. The line to show, or ''.
+# still runs, its half pack removed, its note gone; the pack in place was never touched. A whole pack waiting (make.txt
+# "ready", Complete-SquadalaPackMake) is put in place now when no Squadala game runs; while one runs (it reads the pack in
+# place and holds its files) nothing is touched and it waits, as when it cannot go in: a ready pack is never discarded,
+# and the caller makes none over it (Test-SquadalaPackReady). The line to show, or ''.
 function Stop-SquadalaPackLeftover($Paths, [string]$Kit = '') {
+    if (Test-SquadalaPackReady $Paths) {
+        if (Test-SquadalaGameRunning) { return '  Puppet pack: a new one is made and waits; it goes in at the next start with no Squadala game running (one runs now and uses the pack in place).' }
+        if (Install-SquadalaPackNew $Kit $Paths) {
+            Remove-Item -LiteralPath $Paths.Note -Force -ErrorAction SilentlyContinue
+            return '  Puppet pack: the one made while a game ran is in place now.'
+        }
+        return '  The puppet pack made while a game ran could not be put in place yet (a file in the pack in place is held open): the pack from before stays, and the new one waits for the next start.'
+    }
     $line = ''
     if (Test-Path -LiteralPath $Paths.Note) {
         $first = "$(Get-Content -LiteralPath $Paths.Note -TotalCount 1)".Trim()
-        if ($first -eq 'ready' -and (Test-Path -LiteralPath (Join-Path $Paths.New 'coop_puppet.json'))) {
-            if (Install-SquadalaPackNew $Kit $Paths) {
-                Remove-Item -LiteralPath $Paths.Note -Force -ErrorAction SilentlyContinue
-                return '  Puppet pack: the one made while a game ran is in place now.'
-            }
-        }
         $id = 0
         [void][int]::TryParse($first, [ref]$id)
-        $line = if ($first -eq 'ready') { '  The puppet pack made while a game ran could not be put in place (a file in the pack in place is held open): the pack from before stays.' }
+        $line = if ($first -eq 'ready') { '  The puppet pack made while a game ran is not whole any more: it is made again.' }
                 else { '  The puppet pack''s make was stopped last time: the pack from before stays in play, and the voices made so far are kept: the make carries on from them.' }
         if ($id -gt 0) {
             $p = Get-Process -Id $id -ErrorAction SilentlyContinue
@@ -233,14 +238,26 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     try {
     $stopped = Stop-SquadalaPackLeftover $p $Kit
     if ($stopped) { Write-Host $stopped }
+    # (a whole pack still waiting, a game running or a held file: it goes in at the next start; none made over it)
+    if (Test-SquadalaPackReady $p) { return $null }
     $manifest = Join-Path $p.Mod 'coop_puppet.json'
     if (-not $Force -and -not (Test-KitPuppetPackStale $manifest $toolDir)) {
         Write-Host '  puppet pack: up to date (made again only when the pack tool, the Character Select characters or a pack file change)'
         return $null
     }
     if (-not $Force) {
-        $back = Restore-KitPuppetPack $Kit $p.Mod $toolDir $p.Variants
-        if ($back) { Write-Host $back; return $null }
+        # (the pack in place changes only with no Squadala game running: one running reads it and holds its files. The
+        # pack kept for these characters then waits for the next start, no make for it; with none kept the make below
+        # runs into _coop-puppet.new and Complete-SquadalaPackMake leaves it waiting)
+        if (Test-SquadalaGameRunning) {
+            if (Get-KitPuppetPackKept $Kit $p.Mod $toolDir $p.Variants) {
+                Write-Host '  Puppet pack: the one made before for these characters goes back in at the next start with no Squadala game running (one runs now and uses the pack in place).'
+                return $null
+            }
+        } else {
+            $back = Restore-KitPuppetPack $Kit $p.Mod $toolDir $p.Variants
+            if ($back) { Write-Host $back; return $null }
+        }
     }
     if (-not $Game -or -not (Test-Path -LiteralPath $Game)) {
         Write-Host '  No puppet pack this time (no game file to make it from): the other players show as names only.' -ForegroundColor Yellow
@@ -316,7 +333,13 @@ function Complete-SquadalaPackMake($M) {
     } elseif ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $p.New 'coop_puppet.json'))) {
         $M.Ok = Install-SquadalaPackNew $M.Kit $p
         if ($M.Ok) { Write-Host '  Puppet pack: made.' -ForegroundColor Green }
-        else { Write-Host "  The puppet pack was made but could not be put in place (a file in $($p.Mod) is held open): this start plays without it." -ForegroundColor Yellow }
+        else {
+            # (kept whole, never discarded: the next start puts it in, Stop-SquadalaPackLeftover)
+            [System.IO.File]::WriteAllText($p.Note, ('ready{1}{0}{1}' -f $p.New, [char]10))
+            $ready = $true
+            $how = if (Test-Path -LiteralPath (Join-Path $p.Mod 'coop_puppet.json')) { 'this start plays with the pack from before' } else { 'this start plays without one' }
+            Write-Host "  The puppet pack was made but could not be put in place yet (a file in $($p.Mod) is held open): $how, and the new one goes in at the next start." -ForegroundColor Yellow
+        }
     } else {
         [void](Remove-KitFolderRetry $p.New 10)
         $had = Test-Path -LiteralPath (Join-Path $p.Mod 'coop_puppet.json')
