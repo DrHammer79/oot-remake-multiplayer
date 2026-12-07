@@ -1660,18 +1660,145 @@ TEST_CASE("lift-throw-0131-2: the throw verb a little after the let-go still thr
         CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});  // from the hands at the let-go
         CHECK(l.Held() == 0);
     }
-    SUBCASE("too late") {
+    SUBCASE("after the landed place (row 507 B T5)") {
+        // The lift ends at its landed place (the copy still kRestFrames): a 46 after it is no throw of this lift.
         std::uint64_t now = 0;
         Lifter l = Carrying(now);
         l.SetOurLift(OurLift::none);
         l.SetOurThrow(false);
         const auto c = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f});
-        l.Frame(kLink, {c}, now += kFrame);
-        now += kThrowLatchUs + kFrame;
+        auto out = l.Frame(kLink, {c}, now += kFrame);
+        for (int i = 0; i < kRestFrames + 1 && !(out.place && out.place->phase == proto::LiftPhase::landed); ++i) {
+            out = l.Frame(kLink, {c}, now += kFrame);
+        }
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::landed);
+        l.SetOurLift(OurLift::releasing);
         l.SetOurThrow(true);
-        const auto out = l.Frame(kLink, {c}, now);
+        out = l.Frame(kLink, {c}, now += kFrame);
         CHECK_FALSE(out.thrown);
-        CHECK_FALSE((out.place && out.place->velocity));
+        CHECK_FALSE(out.place);
+    }
+}
+
+TEST_CASE("row 507 B: the throw latch: the game's Throw verb at any frame of the lift up to the landed place") {
+    // design-fix-507 3B. L1: 46 seen while holding, over before the let-go's measure frame; L2: 46 read late.
+    const auto two_frames = 2.0f * static_cast<float>(kFrame) / 1e6f;
+    SUBCASE("T1 (L1): 46 while holding, over at the let-go: thrown on the measure frame, from the hands") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::held);
+        l.SetOurLift(OurLift::none);  // 46 over: no lift verb on the let-go frame
+        l.SetOurThrow(false);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK_FALSE(out.thrown);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f, 1.25f, 0.0f})}, now += kFrame);
+        CHECK_FALSE(out.thrown);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.2f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.thrown);
+        CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});
+        REQUIRE(out.place->velocity);
+        CHECK((*out.place->velocity)[0] == doctest::Approx(0.2f / two_frames).epsilon(1e-3));
+    }
+    SUBCASE("T2 (L2): let-go with no verb, 46 first read 400 ms later while it still flies: thrown") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(false);
+        float x = 0.0f;
+        auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{x, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::flying);
+        for (int i = 0; i < 24; ++i) {  // ~400 ms, moving (never kRestFrames still)
+            x += 0.05f;
+            out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{x, 1.25f, 0.0f})}, now += kFrame);
+            REQUIRE(out.place);
+            CHECK(out.place->phase == proto::LiftPhase::flying);
+            CHECK_FALSE(out.thrown);
+        }
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{x + 0.05f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.thrown);
+        CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});
+    }
+    SUBCASE("T3: last verb wins: 46 then Put while holding, let-go: a set-down") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurThrow(false);  // Put 49: releasing, no throw (same read)
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::none);
+        const Vec3 down{0.5f, 0.0f, 0.0f};
+        auto out = l.Frame(kLink, {LetGoCopy(down)}, now += kFrame);
+        for (int i = 0; i < kRestFrames + 2 && out.place && out.place->phase != proto::LiftPhase::landed; ++i) {
+            CHECK_FALSE(out.thrown);
+            out = l.Frame(kLink, {LetGoCopy(down)}, now += kFrame);
+        }
+        REQUIRE(out.place);
+        CHECK_FALSE(out.thrown);
+        CHECK(out.place->phase == proto::LiftPhase::landed);
+    }
+    SUBCASE("T3b (N1): a Put whose throw word is not of the same read keeps the latch") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurThrow(false, false);  // the throw word stale apart from the verb: not a fresh non-46 release
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(false);
+        auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f, 1.25f, 0.0f})}, now += kFrame);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.2f, 1.25f, 0.0f})}, now += kFrame);
+        CHECK(out.thrown);
+    }
+    SUBCASE("T4: not sticky: 46, then carrying again, then Put and let-go: never thrown") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::carrying);  // the game's throw did not let go (can-throw said no)
+        l.SetOurThrow(false);
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::releasing);  // Put
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::none);
+        const Vec3 down{0.5f, 0.0f, 0.0f};
+        for (int i = 0; i < kRestFrames + 3; ++i) {
+            const auto out = l.Frame(kLink, {LetGoCopy(down)}, now += kFrame);
+            CHECK_FALSE(out.thrown);
+        }
+    }
+    SUBCASE("T6: flying, then picking another thing, then 46: not thrown") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(false);
+        float x = 0.0f;
+        l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{x, 1.25f, 0.0f})}, now += kFrame);
+        l.SetOurLift(OurLift::picking);  // a pot: this copy is not held
+        x += 0.05f;
+        auto out = l.Frame(kLink, {LetGoCopy(Vec3{x, 1.25f, 0.0f})}, now += kFrame);
+        CHECK_FALSE(out.thrown);
+        l.SetOurLift(OurLift::releasing);
+        l.SetOurThrow(true);
+        for (int i = 0; i < 4; ++i) {
+            x += 0.05f;
+            out = l.Frame(kLink, {LetGoCopy(Vec3{x, 1.25f, 0.0f})}, now += kFrame);
+            CHECK_FALSE(out.thrown);
+        }
     }
 }
 

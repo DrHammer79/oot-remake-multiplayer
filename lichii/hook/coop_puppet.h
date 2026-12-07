@@ -2294,6 +2294,12 @@ std::optional<std::int32_t> OurLinkMainVerb();
 // lift-throw-0131: our Link's main action verb is the throw (CoopLiftPlayer::verb::kThrow), as the director read it on
 // its last frame (not read or stale: no). Any thread.
 bool OurLinkThrows();
+// Row 507 B: OurLinkLift and OurLinkThrows of the SAME director read (lift unset: not read or stale; throws false then).
+struct OurLinkRead {
+    std::optional<CoopLiftPlayer::OurLift> lift;
+    bool throws = false;
+};
+OurLinkRead OurLinkLiftRead();
 std::uint8_t GameHolds();
 // lift-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
 // scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps
