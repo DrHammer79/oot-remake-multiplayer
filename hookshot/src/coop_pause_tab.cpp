@@ -226,6 +226,14 @@ void Page::MinusViewChanged(int row) {
     minus_list_ = false, minus_line_ = -1, minus_line_decide_ = -1, minus_moves_ = 0, minus_list_back_ = false;
 }
 
+void Page::MinusShowTab(int tab) {
+    if (minus_tab_ < 0 || tab < 0 || tab >= kMinusTabs || tab == minus_tab_) return;
+    minus_slide_ = tab > minus_tab_ ? 1 : -1;
+    strip_sound_ = tab > minus_tab_ ? CoopMenuNav::kSoundTabRight : CoopMenuNav::kSoundTabLeft;
+    minus_tab_ = tab;
+    MinusTabMoved();
+}
+
 void Page::MinusEnterList() {
     if (minus_lines_ == 0 || minus_tab_ < 0) return;
     minus_list_ = true;
@@ -243,9 +251,13 @@ void Page::MinusTabMoved() {
     // theirs; the module sets its rows, and a row gone since finds the next shown: SetMinusRows)
     if (minus_row_tab_ >= 0 && minus_row_tab_ < kMinusTabs) minus_row_kept_[static_cast<std::size_t>(minus_row_tab_)] = minus_row_;
     minus_row_ = minus_tab_ >= 0 && minus_tab_ < kMinusTabs ? minus_row_kept_[static_cast<std::size_t>(minus_tab_)] : 0;
+    // (design-menu-ux 3.2, G3a: the Multiplayer tab opens on its first button, always: in a game that is Your game,
+    // whose page starts with who asks to join; the tree remembers nothing else)
+    if (minus_tab_ == static_cast<int>(MinusPage::kMultiplayer)) minus_row_ = 0;
     minus_row_tab_ = minus_tab_;
     minus_rows_ = 0;
     minus_list_ = false, minus_line_ = -1, minus_lines_ = 0, minus_raw_ = false, minus_raw_back_ = false;
+    minus_raw_back_keeps_ = false;
     minus_in_view_ = false, minus_back_ = false, minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
     minus_decide_ = -1;
     minus_tab_changed_ = true;
@@ -300,7 +312,9 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
         swallow_ |= kPadL;
     } else if (minus_list_ && minus_raw_) {   // (co-op's menu's own page: the moves are its events)
         if ((down & kPadB) != 0 && (minus_rows_ != 0 || minus_raw_back_)) {
-            if (minus_rows_ != 0) minus_list_ = false;   // (back to the rows; a tab with none keeps the list)
+            // (back to the rows; a tab with none keeps the list; the tree's: the module, once its menu is on its first
+            // page again, MinusLeaveList)
+            if (minus_rows_ != 0 && !minus_raw_back_keeps_) minus_list_ = false;
             minus_list_back_ = true;
             strip_sound_ = CoopMenuNav::kSoundBack;
             swallow_ |= kPadB;
@@ -2508,6 +2522,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
 
 CoopPauseMenu::Page MenuTabPage(int tab) {
     switch (tab) {
+    case kTabTree: return CoopPauseMenu::Page::kMain;   // (G3a: the Multiplayer tab's tree)
     case 0: return CoopPauseMenu::Page::kCustomize;
     case 1: return CoopPauseMenu::Page::kSettings;
     case 2: return CoopPauseMenu::Page::kCommands;
@@ -2621,6 +2636,37 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
     }
     MarkShown(&out.lines);   // (all in the player's language now: the module draws them as they are)
     return out;
+}
+
+TreeButtons TreeRows(const CoopPauseMenu::View& first) {
+    using CoopPauseMenu::RowKind;
+    TreeButtons out;
+    out.rows.assign(kRows, std::string());
+    out.menu_row.fill(-1);
+    int k = 0;
+    for (std::size_t i = 0; i < first.rows.size(); ++i) {
+        const CoopPauseMenu::Row& r = first.rows[i];
+        if (r.kind == RowKind::kHeading || r.kind == RowKind::kNote) {
+            // (a note of the page's: its words, whichever holds them, for the help; the buttons hold no notes)
+            // (as the menu says them: the help line looks the whole up in the player's language, MinusHelp's caller)
+            const std::string& said = !r.name.empty() ? r.name : r.value;
+            if (!said.empty()) out.note += (out.note.empty() ? "" : " ") + said;
+            continue;
+        }
+        if (k >= kRows) continue;   // (the first page has at most 5 rows to pick: design-menu-ux 3.1, G2's test)
+        out.rows[static_cast<std::size_t>(k)] = Fit(r.own_name ? r.name : CoopI18n::Tr(r.name));
+        out.menu_row[static_cast<std::size_t>(k)] = static_cast<int>(i);
+        ++k;
+    }
+    return out;
+}
+
+bool TreeLeftLeaves(const CoopPauseMenu::View& page) {
+    using CoopPauseMenu::RowKind;
+    if (page.typing) return false;
+    if (page.selected < 0 || page.selected >= static_cast<int>(page.rows.size())) return true;
+    const RowKind kind = page.rows[static_cast<std::size_t>(page.selected)].kind;
+    return kind != RowKind::kChoice && kind != RowKind::kToggle;
 }
 
 int SystemButtonOf(const std::vector<SystemButtonSeen>& seen, std::optional<std::pair<float, float>> mouse) {

@@ -2168,11 +2168,12 @@ TEST_CASE("pause tab (tabs-overhaul-01110): each - tab of ours keeps its cursor'
     CHECK(p.MinusRow() == 0);
     p.OnPad(kPadDown, now + 26), p.OnPad(0, now + 28);
     CHECK(p.MinusRow() == 1);
-    // Back to Multiplayer: its row 2 again; then Lobby: its row 1.
+    // Back to Multiplayer: its first button (design-menu-ux 3.2, G3a: the tree opens on button 1 and remembers nothing
+    // else); then Lobby: its row 1, as before.
     p.OnPad(kPadL, now + 30), p.OnPad(0, now + 32);
     REQUIRE(p.MinusTab() == 0);
     p.SetMinusRows(0b1111);
-    CHECK(p.MinusRow() == 2);
+    CHECK(p.MinusRow() == 0);
     p.OnPad(kPadR, now + 34), p.OnPad(0, now + 36);
     p.SetMinusRows(0b111);
     CHECK(p.MinusRow() == 1);
@@ -4499,4 +4500,213 @@ TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach
   CHECK(kPaneTextWidth == 0x13c);
   CHECK(kPaneTextLeft == 0x134);
   CHECK(kPaneTextHeight == 0x140);
+}
+
+// --- design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---
+namespace {
+
+CoopPauseMenu::Menu TreeMenu(const CoopPauseMenu::Session& s) {
+    CoopPauseMenu::Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    return m;
+}
+
+CoopPauseMenu::Session TreeHosting(std::vector<std::string> asking = {}) {
+    CoopPauseMenu::Session s;
+    s.state = CoopPauseMenu::Session::State::kHosting;
+    s.hosting = true;
+    s.players = 1;
+    s.code = "ABCDE-FGHJK";
+    s.code_done = true;
+    s.asking = std::move(asking);
+    return s;
+}
+
+std::vector<std::string> TreeLineNames(const MenuList& ml) {
+    std::vector<std::string> out;
+    for (std::size_t k = 1; k < ml.lines.size(); ++k) out.push_back(ml.lines[k].name);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("pause tab (design-menu-ux G3a): the Multiplayer tab's buttons are the tree's first page, no Back row") {
+    const CoopPauseMenu::Menu solo = TreeMenu({});
+    TreeButtons b = TreeRows(solo.view());
+    CHECK(b.rows == std::vector<std::string>{"Host a game", "Join a game", "Local co-op", "Customize Link", "Settings"});
+    CHECK(b.menu_row == std::array<int, kRows>{0, 1, 2, 3, 4});
+    CHECK(b.note.empty());
+    for (const std::string& r : b.rows) CHECK(r.size() <= kRowChars);
+    const CoopPauseMenu::Menu host = TreeMenu(TreeHosting());
+    b = TreeRows(host.view());
+    CHECK(b.rows == std::vector<std::string>{"Your game", "Invite a friend", "Local co-op", "Customize Link", "Settings"});
+    // A note on the first page (a failed Host's why): not a button; the buttons' menu rows step over it; the help has it.
+    CoopPauseMenu::View v = solo.view();
+    CoopPauseMenu::Row note;
+    note.kind = CoopPauseMenu::RowKind::kNote;
+    note.name = "Hosting did not work.";
+    v.rows.insert(v.rows.begin(), note);
+    b = TreeRows(v);
+    CHECK(b.rows.front() == "Host a game");
+    CHECK(b.menu_row == std::array<int, kRows>{1, 2, 3, 4, 5});
+    CHECK(b.note == "Hosting did not work.");
+    // More rows than buttons: the first five; an empty page: no buttons.
+    v.rows.push_back(v.rows.back());
+    CHECK(TreeRows(v).menu_row.back() == 5);
+    b = TreeRows(CoopPauseMenu::View{});
+    CHECK(b.rows == std::vector<std::string>(kRows));
+    CHECK(b.menu_row == std::array<int, kRows>{-1, -1, -1, -1, -1});
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
+    for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, TreeHosting()}) {
+        const CoopPauseMenu::Menu m = TreeMenu(s);
+        const TreeButtons b = TreeRows(m.view());
+        for (int k = 0; k < kRows; ++k) {
+            CAPTURE(k);
+            const int row = b.menu_row[static_cast<std::size_t>(k)];
+            REQUIRE(row >= 0);
+            const CoopPauseMenu::View child = m.Child(static_cast<std::size_t>(row));
+            REQUIRE_FALSE(child.rows.empty());   // (every button opens a page: its preview is never empty)
+            const MenuList preview = MenuLines(child, -1, 0, false, kMenuMost);
+            CHECK(preview.picked == -1);   // (a preview: nothing picked until the list has the pad)
+            CHECK(std::any_of(preview.selectable.begin(), preview.selectable.end(), [](bool on) { return on; }));
+            // A (or Right): the menu's row decided on its first page: the same page, the cursor on its first row
+            CoopPauseMenu::Menu entered = m;
+            entered.Select(static_cast<std::size_t>(row));
+            entered.Press(CoopPauseMenu::Input::kDecide);
+            REQUIRE(entered.page() != CoopPauseMenu::Page::kMain);
+            const MenuList in = MenuLines(entered.view(), -1, 0, true, kMenuMost);
+            CHECK(TreeLineNames(in) == TreeLineNames(preview));
+            CHECK(in.picked >= 0);
+            CHECK(in.selectable[static_cast<std::size_t>(in.picked + 1)]);
+            // B from that page: the first page again (the module gives the buttons the pad then: TreeFollow)
+            entered.Press(CoopPauseMenu::Input::kBack);
+            CHECK(entered.page() == CoopPauseMenu::Page::kMain);
+        }
+    }
+    // Hosting and somebody asks: the tab opens on button 1, Your game, whose page starts with who asks (under the cursor)
+    const CoopPauseMenu::Menu asked = TreeMenu(TreeHosting({"Saria"}));
+    const TreeButtons b = TreeRows(asked.view());
+    CHECK(b.rows[0] == "Your game");
+    const CoopPauseMenu::View yours = asked.Child(static_cast<std::size_t>(b.menu_row[0]));
+    REQUIRE_FALSE(yours.rows.empty());
+    CHECK(yours.rows[0].name == "Saria asks to join");
+    CHECK(yours.selected == 0);
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): Left in the list goes to the buttons only on a row Left does not change") {
+    CoopPauseMenu::View v;
+    v.rows.resize(4);
+    v.rows[0].kind = CoopPauseMenu::RowKind::kAction;
+    v.rows[1].kind = CoopPauseMenu::RowKind::kChoice;
+    v.rows[2].kind = CoopPauseMenu::RowKind::kToggle;
+    v.rows[3].kind = CoopPauseMenu::RowKind::kNote;
+    v.selected = 0;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = 1;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (the choice's own Left)
+    v.selected = 2;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (the switch's)
+    v.selected = 3;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = -1;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = 0, v.typing = true;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (typing: the field's)
+    CHECK(MenuTabPage(kTabTree) == CoopPauseMenu::Page::kMain);
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): the tree's pad: Right / A in, B one page back, L / R out, button 1 on opening") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    const auto press = [&](std::uint64_t b) {
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        p.OnPad(b, now + 2), p.OnPad(0, now + 4);
+        now += 10;
+    };
+    press(kPadR);
+    REQUIRE(p.MinusTab() == 0);
+    const auto set = [&] {   // (what MinusWords sets for the tree: five buttons, co-op's menu's page on the list)
+        p.SetMinusRows(0b11111);
+        p.SetMinusLines(0b110, true);
+        p.SetMinusRawBackKeeps(true);
+    };
+    set();
+    CHECK(p.MinusRow() == 0);
+    press(kPadDown), press(kPadDown);
+    CHECK(p.MinusRow() == 2);
+    CHECK_FALSE(p.MinusInList());   // (Up / Down on the buttons: the list shows that button's page, no pad)
+    // Right: into the list; its moves are the menu's
+    press(kPadRight);
+    CHECK(p.MinusInList());
+    (void)p.TakeMinusMoves();
+    press(kPadDown), press(kPadLeft), press(kPadA);
+    CHECK(p.TakeMinusMoves() == (Page::kMinusMoveDown | Page::kMinusMoveLeft | Page::kMinusMoveA));
+    CHECK(p.MinusRow() == 2);   // (the buttons' cursor stays)
+    // B: the menu's Back, one page; the list keeps the pad until the module sees the first page (MinusLeaveList)
+    press(kPadB);
+    CHECK(p.TakeMinusListBack());
+    CHECK(p.MinusInList());
+    p.MinusLeaveList();
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.TakeMinusMoves() == 0u);
+    CHECK(p.MinusRow() == 2);
+    // A on a button: that button (the module opens its page and gives the list the pad)
+    press(kPadA);
+    CHECK(p.TakeMinusDecide() == 2);
+    // R / L from the list: another tab, on its buttons; back on Multiplayer: button 1 again (nothing remembered)
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    press(kPadR);
+    CHECK(p.MinusTab() == 1);
+    CHECK_FALSE(p.MinusInList());
+    press(kPadL);
+    CHECK(p.MinusTab() == 0);
+    set();
+    CHECK(p.MinusRow() == 0);
+    CHECK_FALSE(p.MinusInList());
+    // Without the tree's rule (Co-op settings' list): B gives the buttons the pad at once, as before
+    p.SetMinusRawBackKeeps(false);
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    press(kPadB);
+    CHECK(p.TakeMinusListBack());
+    CHECK_FALSE(p.MinusInList());
+    // B on the buttons: the game's (the menu closes): not ours
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    CHECK((p.OnPad(kPadB, now + 2) & kPadB) != 0);
+    p.OnPad(0, now + 4);
+    now += 10;
+    CHECK_FALSE(p.TakeMinusBack());
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): Your game's Players row shows the Lobby tab as R would") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    p.MinusShowTab(1);   // (no tab of ours shows: nothing)
+    CHECK(p.MinusTab() == -1);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 2), p.OnPad(0, now + 4);
+    REQUIRE(p.MinusTab() == 0);
+    (void)p.TakeStripSound();
+    (void)p.MinusTabChanged();
+    p.SetMinusRows(0b11111);
+    p.SetMinusLines(0b10, true);
+    p.MinusEnterList();
+    REQUIRE(p.MinusInList());
+    p.MinusShowTab(1);
+    CHECK(p.MinusTab() == 1);
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.MinusTabChanged());   // (the module's view back to the tab's rows, then the Let in view it asked for)
+    CHECK(std::string(p.TakeStripSound()) == "mc_TabToRight");
+    const Page::Do d = p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 10);
+    CHECK(d.minus_lit == 1);
+    p.MinusShowTab(1);   // (already there: nothing)
+    CHECK(p.TakeStripSound() == nullptr);
+    p.MinusShowTab(7);   // (not a tab)
+    CHECK(p.MinusTab() == 1);
 }
