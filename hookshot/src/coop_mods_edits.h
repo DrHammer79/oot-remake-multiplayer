@@ -3,7 +3,7 @@
 // game runs; it asks the Squadala window (system/squadala, the only mod with "mods.host") to make the change through
 // v4's mods-host, over the squadala-ui pipe:
 //   module -> mod  mods_set  {seq, mods:[{id,on}]}  or  {seq, original:"on", own:[ids]}   -> modsHost.setMods
-//   module -> mod  mods_move {seq, id, to}                                                -> modsHost.edit("moveTo")
+//   module -> mod  mods_move {seq, id, to}   (to: a mod id)                               -> modsHost.edit("moveTo")
 //   mod -> module  mods_r    {seq, ok, why, skipped:[ids]}
 //   mod -> module  mods_changed {}                   (profileChanged: an edit made anywhere, v4's own Mods tab too)
 // The page thread asks (SetMods / Move / OriginalOn) and never waits; the pipe thread sends (TakeJson, from
@@ -38,7 +38,8 @@ class Edits {
 public:
     // The page thread: a request, its seq back (never 0).
     std::uint64_t SetMods(const std::vector<std::pair<std::string, bool>>& mods);
-    std::uint64_t Move(const std::string& id, int to);
+    // to: the id of the mod whose place it takes (mods-host moveTo: those between move one toward where it was)
+    std::uint64_t Move(const std::string& id, const std::string& to);
     std::uint64_t OriginalOn(const std::vector<std::string>& own);
 
     // The pipe thread. The JSON texts of the requests not sent yet (when the window cannot edit, they are answered

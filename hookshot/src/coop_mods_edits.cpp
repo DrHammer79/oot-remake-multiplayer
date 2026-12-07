@@ -40,9 +40,10 @@ std::uint64_t Edits::SetMods(const std::vector<std::pair<std::string, bool>>& mo
     return Add("{\"t\":\"mods_set\"" + std::string("\x01") + s + "]}", std::move(ids));
 }
 
-std::uint64_t Edits::Move(const std::string& id, int to) {
-    return Add("{\"t\":\"mods_move\"\x01,\"id\":" + CoopUiIpc::JsonString(id) + ",\"to\":" + std::to_string(to) + "}",
-               {id});
+std::uint64_t Edits::Move(const std::string& id, const std::string& to) {
+    return Add("{\"t\":\"mods_move\"\x01,\"id\":" + CoopUiIpc::JsonString(id) + ",\"to\":" + CoopUiIpc::JsonString(to) +
+                   "}",
+               {id, to});
 }
 
 std::uint64_t Edits::OriginalOn(const std::vector<std::string>& own) {

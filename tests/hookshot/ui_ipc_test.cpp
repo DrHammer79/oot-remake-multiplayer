@@ -448,7 +448,7 @@ TEST_CASE("squadala ui mods: a window whose hello has caps mods gets mods_set an
     CHECK(t.edits.CapsMods());
     Drain(t.s.out());
     const auto a = t.edits.SetMods({{"local/grass", false}});
-    const auto b = t.edits.Move("local/grass", 3);
+    const auto b = t.edits.Move("local/grass", "local/seed");
     CHECK(t.edits.Pending("local/grass"));
     t.s.Tick();
     std::vector<CoopModJson::Value> sent;
@@ -463,7 +463,7 @@ TEST_CASE("squadala ui mods: a window whose hello has caps mods gets mods_set an
     CHECK(mods->array[0].Bool("on") == std::optional<bool>(false));
     CHECK(T(sent[1]) == "mods_move");
     CHECK(sent[1].Number("seq").value_or(0) == static_cast<double>(b));
-    CHECK(sent[1].Number("to").value_or(-1) == 3);
+    CHECK(sent[1].Text("to").value_or("") == "local/seed");
     // the answer: ok, the page reads profile.json again
     REQUIRE(t.s.Receive("{\"t\":\"mods_r\",\"seq\":" + std::to_string(a) + ",\"ok\":true,\"why\":\"\",\"skipped\":[]}"));
     auto r = t.edits.TakeResults();
@@ -521,7 +521,7 @@ TEST_CASE("squadala ui mods: a request with no window (closed pipe) is no answer
     REQUIRE(t.s.Receive("{\"t\":\"hello\",\"v\":1,\"caps\":[\"mods\"]}"));
     t.s.Close();
     CHECK_FALSE(t.edits.CapsMods());
-    t.edits.Move("local/grass", 0);
+    t.edits.Move("local/grass", "local/seed");
     t.s.Tick();
     t.now += CoopModsEdits::kAnswerMs;
     t.s.Tick();
