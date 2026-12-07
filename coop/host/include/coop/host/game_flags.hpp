@@ -57,6 +57,9 @@ class GameFlags {
   // 0x179f70 read), or nullopt when the flag is unknown. Not its saved copy (+0x17) nor the queue: a byte written
   // there is seen by the game's getters at once and never reaches the save (docs/flags.md). Looks G3 (coop_puppet).
   std::optional<std::uint64_t> bool_live_address(std::uint32_t hash);
+  // Row 529 (reports/design-fix-522.md 4d): why bool_live_address(hash) gave nothing, for one log line (no
+  // behaviour): `manager <0|addr>, Bool table cap <n> count <n>, probe: <empty slot|index out of range|entries 0|...>`.
+  std::string bool_live_why(std::uint32_t hash);
   // A UInt flag (type 20; 0x57a4e0 reads it, 0x57af30 sets it). A hash only in
   // the game's fallback UInt table (M + 0x800, not read) is not found.
   std::optional<std::uint32_t> get_uint(std::uint32_t hash);
