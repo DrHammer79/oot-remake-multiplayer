@@ -25,7 +25,12 @@ export type FromModule =
   | ({ t: "page" } & Page)
   | { t: "want"; what: "open" | "close" | "longshot" | "restart"; tab?: number; text?: string }
   | { t: "input_r"; seq: number; taken: number }
-  | { t: "pong"; n: number };
+  | { t: "pong"; n: number }
+  | { t: "mods_set"; seq: number; mods?: { id: string; on: boolean }[]; original?: "on"; own?: string[] }
+  | { t: "mods_move"; seq: number; id: string; to: string };
+
+/** What this window can do beyond v1, said in hello (`caps`): "mods" = it edits the mods list (src/mods.ts) */
+export const CAPS = ["mods"];
 
 /** hos_coop_menu_input's events, as words */
 export type InputEv = "up" | "down" | "left" | "right" | "confirm" | "back" | "select" | "click";

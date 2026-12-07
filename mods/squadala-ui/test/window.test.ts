@@ -3,6 +3,8 @@
 // of "squadala-ui" v1 (hookshot/src/coop_ui_ipc_codec.h): hello_r, a page, input_r, want.
 import type { FakeGame, Tests } from "longshot/testing";
 import { Frames, frame } from "../src/proto.ts";
+import { SET_MAX, handle } from "../src/mods.ts";
+import type { Host, HostRow } from "../src/mods.ts";
 
 type Msg = Record<string, unknown> & { t: string };
 
@@ -160,4 +162,92 @@ export default {
     assert.ok(!game.ui.window("Squadala")?.open);
     assert.equal(inputs(fake, "back").length, 0);
   },
+
+  // ---- the Mods page's edits through mods-host (src/mods.ts, design-longshot4-p4 2.9 P-A) ----
+
+  "hello says caps mods: this window edits the mods list": async (game, assert) => {
+    const fake = await connected(game);
+    const hello = fake.got.find((m) => m.t === "hello")!;
+    assert.ok(Array.isArray(hello.caps) && (hello.caps as string[]).includes("mods"));
+    assert.ok(game.granted.has("mods.host"));
+  },
+
+  "mods_set one row goes to setMods as is: refused and unknown_mod come back as the why": async (_game, assert) => {
+    const host = fakeHost([row("a/req", true, true), row("a/b", true)]);
+    let r = await handle(host, { t: "mods_set", seq: 4, mods: [{ id: "a/b", on: false }] });
+    assert.deepEqual([r.seq, r.ok, r.skipped.length], [4, true, 0]);
+    assert.deepEqual(host.calls, [[{ id: "a/b", on: false }]]);
+    r = await handle(host, { t: "mods_set", seq: 5, mods: [{ id: "a/req", on: false }] });
+    assert.deepEqual([r.ok, r.why], [false, "refused"]);
+    r = await handle(host, { t: "mods_set", seq: 6, mods: [{ id: "a/gone", on: true }] });
+    assert.deepEqual([r.ok, r.why], [false, "unknown_mod"]);
+  },
+
+  "Original game on: a required row that is on is left on and named in skipped, no refused": async (_game, assert) => {
+    const host = fakeHost([row("system/menu", true, false, true), row("a/req", true, true), row("a/seed", true),
+      row("local/coop-puppet", true), row("a/off", false)]);
+    const r = await handle(host, { t: "mods_set", seq: 1, original: "on", own: ["local/coop-puppet"] });
+    assert.deepEqual([r.ok, r.why, r.skipped], [true, "", ["a/req"]]);
+    assert.deepEqual(host.calls, [[{ id: "a/seed", on: false }]]);
+  },
+
+  "Original game off: a saved id no longer installed is in skipped, the rest switched on": async (_game, assert) => {
+    const host = fakeHost([row("a/seed", false), row("a/chars", false)]);
+    const r = await handle(host, { t: "mods_set", seq: 2,
+      mods: [{ id: "a/seed", on: true }, { id: "a/gone", on: true }, { id: "a/chars", on: true }] });
+    assert.deepEqual([r.ok, r.skipped], [true, ["a/gone"]]);
+    assert.deepEqual(host.calls, [[{ id: "a/seed", on: true }, { id: "a/chars", on: true }]]);
+  },
+
+  "a 300-entry list goes in two setMods calls, 256 then 44, in order": async (_game, assert) => {
+    const rows: HostRow[] = [];
+    for (let i = 0; i < 300; i++) rows.push(row(`m/${i}`, true));
+    const host = fakeHost(rows);
+    const r = await handle(host, { t: "mods_set", seq: 3, original: "on", own: [] });
+    assert.ok(r.ok);
+    assert.deepEqual(host.calls.map((c) => c.length), [SET_MAX, 44]);
+    assert.equal(host.calls[1][0].id, "m/256");
+  },
+
+  "mods_move is moveTo with the mod whose place; a bad request and a safe start answer ok false": async (_game, assert) => {
+    const host = fakeHost([row("a/x", true), row("a/y", true)]);
+    let r = await handle(host, { t: "mods_move", seq: 7, id: "a/x", to: "a/y" });
+    assert.ok(r.ok);
+    assert.deepEqual(host.edits, [["moveTo", { id: "a/x", to: "a/y" }]]);
+    r = await handle(host, { t: "mods_set", seq: 8, original: "on", own: [], mods: [] });
+    assert.deepEqual([r.ok, r.why], [false, "bad request"]);
+    host.channel = false;
+    r = await handle(host, { t: "mods_set", seq: 9, mods: [{ id: "a/x", on: false }] });
+    assert.deepEqual([r.ok, r.why], [false, "Started without mods (safe start)"]);
+  },
 } satisfies Tests;
+
+function row(id: string, enabled: boolean, required = false, system = false): HostRow {
+  return { id, enabled, required, system };
+}
+
+/** mods-host as setMods behaves (reference.md: all-or-nothing, refused / unknown_mod), every call recorded */
+function fakeHost(rows: HostRow[]): Host & { calls: { id: string; on: boolean }[][]; edits: [string, object][];
+  channel: boolean } {
+  const h = {
+    calls: [] as { id: string; on: boolean }[][],
+    edits: [] as [string, object][],
+    channel: true,
+    tab: () => ({ mods: rows }),
+    state: () => ({ channel: h.channel, why: h.channel ? "" : "Started without mods (safe start)" }),
+    setMods: (mods: { id: string; on: boolean }[]) => {
+      for (const m of mods) {
+        const r = rows.find((x) => x.id === m.id);
+        if (!r) return Promise.reject({ code: "unknown_mod", message: "No mod" });
+        if (!m.on && r.required) return Promise.reject({ code: "refused", message: "cannot" });
+      }
+      h.calls.push(mods);
+      return Promise.resolve(true);
+    },
+    edit: (op: string, args: object) => {
+      h.edits.push([op, args]);
+      return Promise.resolve(true);
+    },
+  };
+  return h;
+}

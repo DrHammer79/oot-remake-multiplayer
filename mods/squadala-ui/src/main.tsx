@@ -11,14 +11,16 @@
 // (a page to go back to, a field's typing to end), the window opens again on the page it now shows; when not, it
 // stays closed and the tab is hidden, as Back with nowhere to go closed Hookshot's menu.
 import ipc from "longshot/ipc";
+import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
 import { action } from "longshot/input";
 import { ButtonPrompt, Pressable, Text, Window, mount, styles } from "longshot/ui";
 import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
-  CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame,
+  CAPS, CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame,
 } from "./proto.ts";
+import { handle } from "./mods.ts";
 import type { FromModule, InputEv, Page, Row } from "./proto.ts";
 
 const MOD_VERSION = "0.1.0";
@@ -89,7 +91,7 @@ function connectNext(): void {
       dropped();
     }
   });
-  send({ t: "hello", v: VERSION, mod: MOD_VERSION, lang: "", pid: ipc.pid });
+  send({ t: "hello", v: VERSION, mod: MOD_VERSION, lang: "", pid: ipc.pid, caps: CAPS });
   if (win?.isOpen) send({ t: "show", tab: state.tab });   // (a reconnect: the window still open)
 }
 
@@ -140,6 +142,11 @@ function receive(m: FromModule): void {
       else if (m.what === "close") closeWindow(false);
       // (longshot, restart: design-longshot4-ui group G2)
       break;
+    case "mods_set":
+    case "mods_move":
+      // (the Mods page's edits through mods-host, src/mods.ts; the answer whenever it settles, never dropped)
+      void handle(modsHost, m as unknown as Record<string, unknown>).then((r) => send(r));
+      return;
     default:
       break;
   }
@@ -279,5 +286,8 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
     </Pressable>
   );
 }
+
+// An edit made anywhere (v4's own Mods tab too): the module reads profile.json again.
+modsHost.profileChanged.on(() => send({ t: "mods_changed" }));
 
 connectNext();
