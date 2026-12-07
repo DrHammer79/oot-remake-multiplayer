@@ -245,7 +245,7 @@ struct Glue {
     std::vector<std::string> searched;             // our boss intro/death read with no name (Sync's intro_here/beaten_here)
     std::vector<std::string> lines;                // chat lines (TakeLines)
     // fix-527-boss phase 1: a boss-room entry waiting for its `entry:` line (kEntryLineAfterUs after it).
-    struct Entry {
+    struct RoomEntry {
         std::uint64_t at_us = 0;  // steady clock
         std::string dungeon;
         int room = -1;  // our room index at the entry (TheOurRoom; -1 not known)
@@ -254,7 +254,7 @@ struct Glue {
         CoopObjects::EntryCounts before;
         std::uint32_t scene_loads = 0;
     };
-    std::optional<Entry> entry;
+    std::optional<RoomEntry> entry;
     std::optional<std::string> entry_scene;  // the last scene seen (scene loads during an entry's wait)
     void EntryLine(const Local& local, std::uint64_t at_us);
 
@@ -439,7 +439,7 @@ struct Glue {
             LOG_INFO(Core, "coop: boss: {}", line);
             if (line.rfind("in the boss room of ", 0) == 0) {
                 // fix-527-boss phase 1: count what leaves our game in the next 10 s (the entry line).
-                Entry e;
+                RoomEntry e;
                 e.at_us = steady_us;
                 e.dungeon = line.substr(std::string_view("in the boss room of ").size());
                 e.dungeon = e.dungeon.substr(0, e.dungeon.find_first_of(": ("));
@@ -528,7 +528,7 @@ struct Glue {
 // Boss cutscenes (coop_boss_scenes.h). True when its rules are the ones in force.
 // fix-527-boss phase 1 (design-fix-527-boss section 3): once, 10 s after a boss-room entry, what left our game since.
 void Glue::EntryLine(const Local& local, std::uint64_t at_us) {
-    const Entry& e = *entry;
+    const RoomEntry& e = *entry;
     const CoopObjects::EntryCounts now = CoopObjects::ReadEntryCounts();
     const auto kind = static_cast<MoveKind>(last_move_kind.load());
     const std::uint64_t moved_at = last_move_us.load();
