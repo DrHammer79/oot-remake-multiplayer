@@ -1862,7 +1862,8 @@ TEST_CASE("hookshot: on Linux the exe exports every function the module finds in
             names.push_back(text.substr(start, text.find('"', start) - start));
         }
     };
-    collect(ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp"), "dlsym(RTLD_DEFAULT, \"");
+    // (coop_host_sym.h: host_sym first on v4, then the exe by these names, dlsym(RTLD_DEFAULT) on a v3 Linux game)
+    collect(ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp"), "CoopHostSym::Find(\"");
     const std::string pads = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pads.h");
     for (const char* d : {"#define HOS_COOP_PAD_INFO \"", "#define HOS_COOP_PAD_READ \"", "#define HOS_COOP_PAD_TAKE \""}) {
         collect(pads, d);
