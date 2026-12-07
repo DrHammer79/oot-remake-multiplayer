@@ -1130,9 +1130,10 @@ TEST_CASE("title menu: Multiplayer's words go on as live texts, a pack without t
         put.push_back(std::to_string(i) + " pack " + label);
         return true;
     };
+    using CoopTitleMenu::LiveText;
     const auto live = [&](std::size_t i, const char* words) {
         put.push_back(std::to_string(i) + " live " + words);
-        return true;
+        return LiveText::kSet;
     };
     auto r = PutRowTexts(MenuFor(true, true, false), live, pack);
     CHECK(r.set == 4);
@@ -1140,9 +1141,24 @@ TEST_CASE("title menu: Multiplayer's words go on as live texts, a pack without t
     CHECK(put == std::vector<std::string>{"0 live Host", "1 live Join", "2 live Local co-op", "3 live Settings"});
     // A live text refused (no placeholder in the pack): said at once, nothing more put; the caller takes the pack's rows.
     put.clear();
-    r = PutRowTexts(MenuFor(true, true, false), [](std::size_t, const char*) { return false; }, pack);
+    r = PutRowTexts(MenuFor(true, true, false), [](std::size_t, const char*) { return LiveText::kMissing; }, pack);
     CHECK(r.no_live);
+    CHECK_FALSE(r.failed);
     CHECK(put.empty());
+    // A live text that failed this time only (no scratch memory yet, a game call refused): not an older pack. The live
+    // rows stay (no_live false), the other rows still go on, and the caller tries again.
+    r = PutRowTexts(MenuFor(true, true, false),
+                    [&](std::size_t i, const char* words) {
+                        if (i == 1) return LiveText::kFailed;
+                        put.push_back(std::to_string(i) + " live " + words);
+                        return LiveText::kSet;
+                    },
+                    pack);
+    CHECK_FALSE(r.no_live);
+    CHECK(r.failed);
+    CHECK(r.set == 3);
+    CHECK(put == std::vector<std::string>{"0 live Host", "2 live Local co-op", "3 live Settings"});
+    put.clear();
     const auto old = MenuFor(true, true, false, false);
     r = PutRowTexts(old, live, pack);
     CHECK_FALSE(r.no_live);
