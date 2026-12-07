@@ -1244,7 +1244,7 @@ inline constexpr int kSettingListRows = kSettingsPerPageMost + 1;   // (the head
 inline constexpr int kSettingRows = 6;   // (the five rows and the Longshot Settings button's copy)
 inline constexpr std::array<const char*, kSettingRows> kSettingTabs{"Graphics", "Audio", "Gameplay", "Controls", "Motion", "Debug"};
 struct SettingRow {
-    std::string key, name, text, tab;   // its line in longshot_options.ini, what the menu calls it, its value's words
+    std::string key, name, text, tab;   // its key (the game's, through HosCoopApi::setting), what the menu calls it, its value's words
     int value = 0, lo = 0, hi = 0, step = 1;
     bool restart = false;   // it applies at the next start
     bool fixed = false;     // nothing to choose on this PC

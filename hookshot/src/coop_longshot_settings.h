@@ -14,7 +14,7 @@
 namespace CoopLongshotSettings {
 
 struct Setting {
-    std::string key;    // its line in longshot_options.ini
+    std::string key;    // its key (v3: its line in longshot_options.ini; v4: the game's settings, never settings.toml)
     std::string name;   // as the menu names it
     std::string text;   // its value as the menu shows it
     std::string tab;    // the menu's tab (Graphics, Audio, ...)

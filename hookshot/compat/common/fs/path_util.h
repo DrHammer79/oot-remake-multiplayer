@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // hookshot/compat: the emulator's folders, as a Hookshot game folder has them.
-// ConfigDir: the game folder (coop.ini beside longshot.exe). LoadDir:
+// ConfigDir: the game folder (the module reads coop.ini only through
+// CoopFiles::CoopIni(): on v4 the bridge's choice, patches-v4 0028). LoadDir:
 // mods\contents, so LoadDir\0400486024DEC000\<mod>\romfs is a mod Hookshot
 // loads (its host/mods.c takes that deeper layout too).
 #pragma once
