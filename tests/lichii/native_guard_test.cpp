@@ -6,6 +6,7 @@
 #include "coop_native_guard.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_seat_links.h"
+#include "hos_coop_seat_bodies.h"
 
 #include <cstring>
 #include <map>
@@ -374,4 +375,100 @@ TEST_CASE("native guard: row 521, only our Link sets the game's dungeon room (Vo
     // A failed read (table not mapped): nothing.
     CHECK_FALSE(CoopNativeGuard::ClearSetsRoom(read, write, 0x1064000400, kOurTable));
     CHECK(m.writes == 0);
+}
+
+TEST_CASE("native guard: row 521 seat case (patch-v4 0030): a seat Link's entity and sensor bodies, as the game's lists hold them") {
+    CHECK(CoopNativeGuard::kTablePhysics == 0x50);  // coop_form_anchor.h addr (main+0x295f0d0's walk)
+    CHECK(CoopNativeGuard::kPhysicsBodies == 0x20);
+    CHECK(CoopNativeGuard::kEntityCount == 0x18);
+    CHECK(CoopNativeGuard::kEntityList == 0x20);
+    CHECK(CoopNativeGuard::kSensorCount == 0x38);
+    CHECK(CoopNativeGuard::kSensorList == 0x40);
+    constexpr std::uint64_t kTable = 0x1057000000, kPhysics = 0x1057001000, kLists = 0x1057002000;
+    RoomMemory m;
+    const auto s32 = [&m](std::uint64_t a, std::int32_t v) { m.Put(a, &v, sizeof v); };
+    m.Word(kTable + CoopNativeGuard::kTablePhysics, kPhysics);
+    m.Word(kPhysics + CoopNativeGuard::kPhysicsBodies, kLists);
+    // A group: n bodies at items + 0x18 * j + 8 (entry [+8] = group, group +0x10 n, +0x18 items).
+    const auto group = [&](std::uint64_t entry, std::uint64_t g, std::uint64_t items, std::vector<std::uint64_t> bodies) {
+        m.Word(entry + 8, g);
+        s32(g + 0x10, static_cast<std::int32_t>(bodies.size()));
+        m.Word(g + 0x18, items);
+        for (std::size_t j = 0; j < bodies.size(); ++j) m.Word(items + 0x18 * j + 8, bodies[j]);
+    };
+    // Entities: 2 entries (the 2nd has a null body and one under 1 MB, both skipped); sensors: 1 entry.
+    s32(kLists + CoopNativeGuard::kEntityCount, 2);
+    m.Word(kLists + CoopNativeGuard::kEntityList, 0x1057003000);
+    m.Word(0x1057003000, 0x1057004000);
+    m.Word(0x1057003008, 0x1057005000);
+    group(0x1057004000, 0x1057004100, 0x1057004200, {0x1058000000, 0x1058000400});
+    group(0x1057005000, 0x1057005100, 0x1057005200, {0, 0x1058000800, 0x8000});
+    s32(kLists + CoopNativeGuard::kSensorCount, 1);
+    m.Word(kLists + CoopNativeGuard::kSensorList, 0x1057006000);
+    m.Word(0x1057006000, 0x1057007000);
+    group(0x1057007000, 0x1057007100, 0x1057007200, {0x1059000000});
+    const auto read = m.Reader();
+    CHECK(CoopNativeGuard::SeatBodies(read, kTable) ==
+          std::vector<std::uint64_t>{0x1058000000, 0x1058000400, 0x1058000800, 0x1059000000});
+
+    // A sensor count past the bound: the sensors are skipped, the entities kept.
+    s32(kLists + CoopNativeGuard::kSensorCount, CoopNativeGuard::kMaxBodyList + 1);
+    CHECK(CoopNativeGuard::SeatBodies(read, kTable).size() == 3);
+    // A group count of 0 or past the bound: that group skipped.
+    s32(0x1057004100 + 0x10, CoopNativeGuard::kMaxBodyList + 1);
+    CHECK(CoopNativeGuard::SeatBodies(read, kTable) == std::vector<std::uint64_t>{0x1058000800});
+    s32(0x1057004100 + 0x10, 0);
+    CHECK(CoopNativeGuard::SeatBodies(read, kTable) == std::vector<std::uint64_t>{0x1058000800});
+    // Table 0, an unreadable table, physics 0: nothing.
+    CHECK(CoopNativeGuard::SeatBodies(read, 0).empty());
+    CHECK(CoopNativeGuard::SeatBodies(read, 0x1070000000).empty());
+    m.Word(kTable + CoopNativeGuard::kTablePhysics, 0);
+    CHECK(CoopNativeGuard::SeatBodies(read, kTable).empty());
+}
+
+TEST_CASE("native guard: row 521 seat case (patch-v4 0030): seat body words per seat, cleared with the seat") {
+    static_assert(CoopNativeGuard::kSeatBodySlots == HOS_COOP_SEAT_BODY_SLOTS);
+    constexpr std::uint64_t kOurTable = 0x104fa13000, kSeatTable = 0x10577aa000;
+    const std::vector<std::uint64_t> bodies{0x1058000000, 0x1058000400, 0x1059000000};
+    CoopNativeGuard::ClearSeats();
+    const std::uint64_t* w = CoopNativeGuard::SeatBodyWords();
+    REQUIRE(CoopNativeGuard::SetSeat(18, kSeatTable, kOurTable));
+    CHECK(CoopNativeGuard::SetSeatBodies(18, bodies) == 3);
+    // Seat 2 (number 18) at words 32..63.
+    CHECK(w[CoopNativeGuard::kSeatBodySlots + 0] == 0x1058000000);
+    CHECK(w[CoopNativeGuard::kSeatBodySlots + 2] == 0x1059000000);
+    CHECK(w[CoopNativeGuard::kSeatBodySlots + 3] == 0);
+    CHECK(w[0] == 0);
+    CHECK(CoopNativeGuard::IsSeatBody(0x1058000400));
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1058000800));
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0));
+    // A re-made Link: the next pass's list replaces the old one (the old words 0).
+    CHECK(CoopNativeGuard::SetSeatBodies(18, {0x1060000000}) == 1);
+    CHECK(CoopNativeGuard::IsSeatBody(0x1060000000));
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1058000000));
+    CHECK(w[CoopNativeGuard::kSeatBodySlots + 1] == 0);
+    // More than kSeatBodySlots: the first ones listed.
+    std::vector<std::uint64_t> many;
+    for (std::uint64_t i = 0; i < 40; ++i) many.push_back(0x1061000000 + 0x100 * i);
+    CHECK(CoopNativeGuard::SetSeatBodies(17, many) == CoopNativeGuard::kSeatBodySlots);
+    CHECK(CoopNativeGuard::IsSeatBody(0x1061000000 + 0x100 * 31));
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1061000000 + 0x100 * 32));
+    // Not a seat's number: nothing listed.
+    CHECK(CoopNativeGuard::SetSeatBodies(5, {0x1062000000}) == 0);
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1062000000));
+    // Clear(number): that seat's bodies end, the other seat's stay.
+    CoopNativeGuard::Clear(18);
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1060000000));
+    CHECK(CoopNativeGuard::IsSeatBody(0x1061000000));
+    // A SetSeat that lists nothing (our Link's table) ends that seat's bodies too.
+    CHECK_FALSE(CoopNativeGuard::SetSeat(17, kOurTable, kOurTable));
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1061000000));
+    // ClearAll (the native switch off) keeps them; ClearSeats ends them.
+    REQUIRE(CoopNativeGuard::SetSeat(19, kSeatTable, kOurTable));
+    CoopNativeGuard::SetSeatBodies(19, bodies);
+    CoopNativeGuard::ClearAll();
+    CHECK(CoopNativeGuard::IsSeatBody(0x1059000000));
+    CoopNativeGuard::ClearSeats();
+    CHECK_FALSE(CoopNativeGuard::IsSeatBody(0x1059000000));
+    for (std::size_t i = 0; i < CoopNativeGuard::kSeatSlots * CoopNativeGuard::kSeatBodySlots; ++i) CHECK(w[i] == 0);
 }
