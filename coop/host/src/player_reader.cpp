@@ -415,6 +415,17 @@ std::optional<std::string> PlayerReader::read_slot_name(std::uint32_t slot_index
   return read_link_name(addr::kEquipSlots + addr::kEquipSlotStride * slot_index);
 }
 
+std::string PlayerReader::read_armor_links_text() {
+  std::string out;
+  for (std::uint32_t i = 0; i < addr::kArmorLinkCount; ++i) {
+    const auto name = read_armor_link_name(i);
+    if (name && name->empty()) continue;
+    if (!out.empty()) out += ' ';
+    out += name ? "'" + *name + "'" : std::string("?");
+  }
+  return out;
+}
+
 std::optional<std::string> PlayerReader::read_armor_link_name(std::uint32_t link_index) {
   if (link_index >= addr::kArmorLinkCount) return std::nullopt;
   return read_link_name(addr::kArmorLinks + addr::kEquipSlotStride * link_index);
