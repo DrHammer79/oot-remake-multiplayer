@@ -100,6 +100,11 @@ void NativeRefresh();
 void NativeGo(CoopPauseMenu::Page page);
 // Co-op settings shown natively: its first host row selected (Menu::HostRulesRow; the Host view's Host settings).
 void NativeSelectHostRules();
+// design-menu-ux G3a, the - menu's Multiplayer tab draws the menu's tree: its first page (with row `row` selected,
+// for that row's help; -1 as it is) and the page its row `row` opens (Menu::Child), as they would show wherever the
+// menu is now. Read only (copies; nothing asked, nothing changed). Empty while the menu is not open natively.
+CoopPauseMenu::View NativeFirst(int row = -1);
+CoopPauseMenu::View NativeChild(int row);
 
 // The pause menu's Multiplayer page (coop_pause_tab.h): its copies, done on the page itself (co-op's menu stays shut): the host's room name (else its relay join code,
 // else its invite code), a waiting guest's answer code, the host's same-network or VPN join line (as the menu's rows).
