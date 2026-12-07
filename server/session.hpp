@@ -986,6 +986,19 @@ class Session {
     bool roll_hold_said = false;
     // Boss turns (boss_turn_us): when its current fight began; 0: not in one.
     std::uint64_t fight_began = 0;
+    // fix-528 phase 1: a boss root's fight, for its `boss fight:` line (every boss_fight_line_us while it changes, and
+    // once at its end: its finish or forget). Owner changes by the rule that asked; stuns by a copy given or refused
+    // by the first term that failed (stunner unfit, finish, ask pending, owner hit, cooldown).
+    struct FightLog {
+      std::uint32_t turn = 0, stun = 0, finder = 0, unready = 0, other = 0;
+      std::uint32_t stuns_asked = 0, stuns_given = 0;
+      std::uint32_t refused_cooldown = 0, refused_owner_hit = 0, refused_pending = 0, refused_unfit = 0,
+                    refused_finish = 0;
+      std::uint64_t said_at = 0;
+      bool changed = false;  // since its last line
+      bool ended = false;    // its end line said (until it is alive again)
+    };
+    FightLog fight_log{};
     // Boss turns, the attack edge (boss_turn_edge_us): as of its owner's latest sample of this epoch.
     bool attack_read = false;         // the owner reads its attacks (object_state::attack_read)
     bool battle_manager = false;      // row 222: a game said it is a battle manager (object_presence::battle_manager)
@@ -1166,6 +1179,9 @@ class Session {
   // boss's part) stays. A part may still go to its boss's own owner (the group together). Only an owner that
   // leaves or unloads it gives it on (drop_presence: nobody else could run it).
   bool keeps_finish(Object& o, ConnectionId to);
+  // fix-528 phase 1: the `boss fight:` line of a boss root (end: its finish or forget; else only every 30 s).
+  static constexpr std::uint64_t kBossFightLineUs = 30'000'000;
+  void log_boss_fight(Object& o, std::uint64_t now_us, bool end);
   // The owner answered (or never did: answer null) and the object moves.
   void finish_handover(const protocol::ObjectId& oid, Object& o,
                        const protocol::ObjectState* answer, std::uint64_t now_us);
