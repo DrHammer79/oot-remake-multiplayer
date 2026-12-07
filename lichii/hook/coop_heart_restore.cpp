@@ -26,12 +26,19 @@ std::string Num(const std::optional<std::int32_t>& v) { return v ? std::to_strin
 
 Taken Count(coop::host::FlagStore& game, const std::vector<CoopPickups::OneTimeHeart>& hearts) {
     Taken out;
+    using CoopPickups::HeartSource;
     for (const auto& h : hearts) {
-        const auto v = game.read(FlagKey::key64_flag(h.key));
+        const bool named = h.source == HeartSource::chest || h.source == HeartSource::reward;
+        const auto v = game.read(named ? FlagKey{static_cast<std::uint32_t>(h.key), 0} : FlagKey::key64_flag(h.key));
         if (!v) {
             ++out.unread;
         } else if (v->value != 0) {
-            ++(h.container ? out.containers : out.pieces);
+            switch (h.source) {
+            case HeartSource::container: ++out.containers; break;
+            case HeartSource::chest: ++out.chests, ++out.pieces; break;
+            case HeartSource::reward: ++out.rewards, ++out.pieces; break;
+            case HeartSource::piece: ++out.pieces; break;
+            }
         }
     }
     return out;
@@ -82,7 +89,12 @@ std::string LogLine(const HeartView& view, const Decision& decision) {
     std::string out = "hearts: save check: MaxLife " + Num(view.max_life) + " expected " +
                       std::to_string(Expected(view.taken)) + " (start " + std::to_string(kStartMaxLife) +
                       ", containers " + std::to_string(view.taken.containers) + ", pieces " +
-                      std::to_string(view.taken.pieces) + " -> " + std::to_string(view.taken.pieces / 4) +
+                      std::to_string(view.taken.pieces) +
+                      (view.taken.chests != 0 || view.taken.rewards != 0
+                           ? " (" + std::to_string(view.taken.chests) + " in chests, " +
+                                 std::to_string(view.taken.rewards) + " rewards)"
+                           : std::string()) +
+                      " -> " + std::to_string(view.taken.pieces / 4) +
                       " hearts, StockNum " + Num(view.piece_count) +
                       (view.taken.unread != 0 ? ", " + std::to_string(view.taken.unread) + " keys unread" : std::string()) +
                       ") -> ";
