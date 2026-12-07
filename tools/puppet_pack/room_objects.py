@@ -462,7 +462,8 @@ def main(argv=None):
         if guards is None:
             not_held.append((key, users, events, native))
             continue
-        print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "{"+".join(guards)}"}},  '
+        print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "{"+".join(guards)}", '
+              f'"{"+".join(events)}"}},  '
               f'// {users}; asks {"+".join(events)}')
     print("// read by room objects, but the plug also raises an event asker that no flag stops: not held")
     for (scene, name, p, plug), users, events, native in not_held:
