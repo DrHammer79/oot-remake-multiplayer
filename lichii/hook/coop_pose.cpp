@@ -822,7 +822,19 @@ struct StateData {
     };
     std::map<std::uint64_t, CopyDrive> copy_targets;
     std::map<std::uint64_t, std::uint64_t> copy_since_ms;
+    // N5 proof (review-fix-anim-sync-p1 item 1): a copy whose skeleton id differs from the source's gets no track,
+    // so nothing is written and, without these, nothing told it apart from 'no horse sent'. The sender logs each
+    // source's model + id once (sources_logged: actor -> id); the receiver logs each chosen copy's model + id and
+    // whether its player has a fresh track of that id, again when that changes (copies_logged, by actor).
+    std::map<std::uint64_t, std::uint32_t> sources_logged;
+    struct CopyLogged {
+        std::uint8_t number = 0;
+        std::uint32_t skeleton = 0;
+        bool matched = false;
+    };
+    std::map<std::uint64_t, CopyLogged> copies_logged;
     unsigned copies_sent_n = 0, copies_written = 0, copies_waiting = 0, copies_kept = 0, copies_overwritten = 0;
+    unsigned copies_unmatched = 0;  // chosen copies with no fresh track of their id (an older game, none sent, or N5)
     std::size_t copies_bones = 0;  // B4: our copies' bones in the newest send that carried one
     // Which of Link's moving bones go in the next pose (what plan.bytes leaves them).
     BonePicker picker;
@@ -939,6 +951,32 @@ bool NaviPoseOn() {
         return v == nullptr || std::strcmp(v, "0") != 0;
     }();
     return on;
+}
+
+std::string Hex(std::uint64_t v) {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(v));
+    return buf;
+}
+
+std::string IdText(std::uint32_t skeleton) {
+    return Hex(skeleton) + " (" + std::to_string(BoneCountOf(skeleton)) + " bones)";
+}
+
+const char* SourceName(std::size_t kind) {
+    static constexpr const char* kNames[kSourceKinds] = {"horse", "shot", "form"};
+    return kind < kSourceKinds ? kNames[kind] : "?";
+}
+
+// Calc thread, under the lock, sender (N5): each source's model + skeleton id, once per source (and again when its id
+// changes), so the other game's copy line can be held against it.
+void LogSource(State& s, std::size_t kind, std::uint64_t actor, const Skeleton& skel) {
+    const std::uint32_t id = SkeletonId(skel.count, skel.model);
+    const auto it = s.sources_logged.find(actor);
+    if (it != s.sources_logged.end() && it->second == id) return;
+    s.sources_logged[actor] = id;
+    Say(s, std::string("source ") + SourceName(kind) + ": actor " + Hex(actor) + " model " + skel.model + " id " +
+               IdText(id) + ", sent as its own pose");
 }
 
 // Calc thread, under the lock: every bone of a held piece, as a pose. A
@@ -1219,11 +1257,12 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             // anim-sync-all P1: our copies' bodies (our Epona), every bone; one source per skeleton id (B2).
             s.copies_outbox.clear();
             if (CopyPoseOn()) {
-                for (const auto& kind : s.sources) {
-                    for (const std::uint64_t actor : kind) {
+                for (std::size_t k = 0; k < s.sources.size(); ++k) {
+                    for (const std::uint64_t actor : s.sources[k]) {
                         if (actor == 0 || actor == player) continue;
                         const auto skel = FindSkeleton(guest, actor);
                         if (!skel || skel->model.empty()) continue;
+                        LogSource(s, k, actor, *skel);
                         auto pose = ReadPiece(guest, *skel, static_cast<std::uint32_t>(kMaxBones));
                         if (!pose || std::any_of(s.copies_outbox.begin(), s.copies_outbox.end(),
                                                  [&](const Pose& p) { return p.skeleton == pose->skeleton; })) {
@@ -1287,10 +1326,11 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                    std::to_string(s.copies_sent_n) + " sent/s x " + std::to_string(s.copies_bones) + " bones, " +
                    std::to_string(s.copies_written) + " written/s, kept " + std::to_string(s.copies_kept) +
                    ", overwritten " + std::to_string(s.copies_overwritten) + ", waiting " +
-                   std::to_string(s.copies_waiting) + facing);
+                   std::to_string(s.copies_waiting) + ", no track " + std::to_string(s.copies_unmatched) + facing);
         s.sent = s.received = s.written = s.refused = s.kept = s.overwritten = 0;
         s.pieces_sent_n = s.pieces_written = s.navi_sent_n = 0;
         s.copies_sent_n = s.copies_written = s.copies_kept = s.copies_overwritten = s.copies_waiting = 0;
+        s.copies_unmatched = 0;
     }
 }
 
@@ -1308,6 +1348,12 @@ void SetSources(SourceKind kind, std::vector<std::uint64_t> actors) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     s.sources[k] = std::move(actors);
+    // A source again later (a new ride) is logged again.
+    std::erase_if(s.sources_logged, [&](const auto& kv) {
+        return std::none_of(s.sources.begin(), s.sources.end(), [&](const auto& kind) {
+            return std::find(kind.begin(), kind.end(), kv.first) != kind.end();
+        });
+    });
 }
 
 namespace {
@@ -1330,6 +1376,37 @@ bool CopyWhole(const State& s, std::uint8_t number, std::uint32_t skeleton, cons
     if (track.Bones() >= BoneCountOf(skeleton)) return true;
     const auto since = s.copy_since_ms.find(CopyKey(number, skeleton));
     return since != s.copy_since_ms.end() && now_ms - std::min(now_ms, since->second) >= kCopyWholeMs;
+}
+
+// Under the lock, receiver (N5): copy `t` (chosen for its player and id) logged when first chosen and whenever its
+// player's fresh track of that id comes or goes. Without one: that player's fresh tracks of more than kMaxPieceBones
+// bones (bodies: Link's and any source's), so a source whose id differs from the copy's shows here.
+void LogCopy(State& s, CoopPuppet::Guest& guest, const CopyTarget& t, std::uint32_t skeleton, bool matched,
+             std::uint64_t now_ms) {
+    const auto it = s.copies_logged.find(t.actor);
+    if (it != s.copies_logged.end() && it->second.number == t.number && it->second.skeleton == skeleton &&
+        it->second.matched == matched) {
+        return;
+    }
+    s.copies_logged[t.actor] = StateData::CopyLogged{t.number, skeleton, matched};
+    const auto skel = FindSkeleton(guest, t.actor);
+    std::string line = "copy of P" + std::to_string(t.number) + ": actor " + Hex(t.actor) + " model " +
+                       (skel ? skel->model : std::string("?")) + " id " + IdText(skeleton);
+    if (matched) {
+        line += ": matched, P" + std::to_string(t.number) + "'s track of it is fresh";
+    } else {
+        line += ": unmatched, no fresh track of it from P" + std::to_string(t.number) + "; its fresh bodies:";
+        bool any = false;
+        if (t.number < s.tracks.size()) {
+            for (const auto& [id, track] : s.tracks[t.number]) {
+                if (BoneCountOf(id) <= kMaxPieceBones || now_ms - std::min(now_ms, track.last_ms()) >= kFreshMs) continue;
+                line += " " + IdText(id);
+                any = true;
+            }
+        }
+        if (!any) line += " none";
+    }
+    Say(s, line);
 }
 
 bool DrivesCopyLocked(const State& s, std::uint8_t number, std::uint32_t skeleton, std::uint64_t now_ms) {
@@ -1364,7 +1441,9 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
         const CopyTarget& t = *c.target;
         drive[t.actor] = StateData::CopyDrive{t.number, c.skeleton};
         const Track* track = FreshTrack(s, t.number, c.skeleton, now_ms);
+        LogCopy(s, guest, t, c.skeleton, track != nullptr, now_ms);
         if (track == nullptr) {
+            ++s.copies_unmatched;
             s.copy_since_ms.erase(key);  // none (an older game) or stopped: its AS commands, as before
             continue;
         }
@@ -1383,6 +1462,7 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
         }
     }
     std::erase_if(s.copy_since_ms, [&](const auto& kv) { return chosen.count(kv.first) == 0; });
+    std::erase_if(s.copies_logged, [&](const auto& kv) { return drive.count(kv.first) == 0; });
     s.copy_targets = std::move(drive);
     if (s.written_last.size() > kWrittenKeep) {
         s.written_last.erase(s.written_last.begin(),
