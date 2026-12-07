@@ -67,6 +67,8 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
         if (!s.load_on || v.address != s.load_address) {
             s.load_on = v.load_on;
             s.load_address = v.address;
+            s.asker_seen = false;
+            s.told_gone = false;
             if (v.line->guard.find(CoopRoomObjects::kLoadGuard) != std::string_view::npos) {
                 notes.push_back("switch share: " + Describe(*v.line) +
                                 (v.load_on ? ": room loaded with its load guard on: our asker is gone"
@@ -75,7 +77,17 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             }
         }
         s.seen_tick = tick_;
-        const bool armed = v.armed && *s.load_on;
+        // Issue 194: a load guard off at the load still opens once our asker, seen this visit, is gone (deleted by its
+        // own event's flow after our own press): it can no longer fire, so a hold is the result only (no replay). The
+        // guard flag must be on now too (the room reads it with the plate: AND(flag, OnState)).
+        if (v.asker_here == std::optional<bool>(true)) s.asker_seen = true;
+        const bool asker_gone = s.asker_seen && v.asker_here == std::optional<bool>(false) && v.load_on;
+        if (asker_gone && !*s.load_on && !s.told_gone) {
+            s.told_gone = true;
+            notes.push_back("switch share: " + Describe(*v.line) +
+                            ": our asker is gone (its event ran here): another player's presses are held from now on");
+        }
+        const bool armed = v.armed && (*s.load_on || asker_gone);
         const bool remote_on = RemoteOn(s, now_ms, away);
         // g3-objects: a plug that also raises our event asker is held only once that asker cannot fire (armed);
         // until then another player's press is not ours to hold, and our own plug is still our own.

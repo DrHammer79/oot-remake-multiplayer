@@ -71,6 +71,9 @@ struct Seen {
     std::optional<bool> on;
     bool armed = true;
     bool load_on = true;
+    // Issue 194: an asker of the line's events (SwitchPlug::asks) is in our room now; nullopt not read (no load guard,
+    // or no asks). Seen once this visit and gone later: our asker was deleted (its event's flow), the load latch opens.
+    std::optional<bool> asker_here;
 };
 
 // A plug to set this frame (another player's switch is on, ours is not).
@@ -118,6 +121,8 @@ private:
         // a pause menu stops the walks mid-visit, and a later sight there is no load.
         std::optional<bool> load_on;
         std::uint64_t load_address = 0;  // the switch actor of that sight
+        bool asker_seen = false;         // issue 194: our asker was in the room at a walk since that sight
+        bool told_gone = false;          // issue 194: "our asker is gone" logged
         std::uint64_t seen_tick = 0;     // the last Tick that saw this line
         std::uint64_t held_since_ms = 0;  // for the log: how long we held it, how long our press lasted
         std::uint64_t pressed_since_ms = 0;

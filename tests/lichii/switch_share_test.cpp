@@ -34,7 +34,8 @@ struct Game {
 
     void Tick(std::uint64_t now_ms, bool others = true, const std::string& scene = kScene) {
         std::vector<proto::SwitchState> out;
-        holds = sharer.Tick(scene, {Seen{Plate(), 0x1000, on, true}}, others, self, now_ms, out, notes, away);
+        const std::vector<Seen> seen{Seen{Plate(), 0x1000, on, true, true, std::nullopt}};
+        holds = sharer.Tick(scene, seen, others, self, now_ms, out, notes, away);
         for (auto& m : out) {
             m.player_number = self;  // the server's relay writes the sender
             sent.push_back(m);
@@ -279,7 +280,8 @@ TEST_CASE("switch share: a plug that also raises our event asker is held only on
         const bool at_load = CoopRoomObjects::GuardFlags(*found[0])[0].at_load;
         CHECK(at_load == (std::string_view(l.scene) == "InsideTheDekuTree"));
         const auto seen = [&](bool plug, bool guard_on) {
-            return std::vector<Seen>{Seen{found[0], 0x2000, plug, at_load || guard_on, !at_load || guard_on}};
+            return std::vector<Seen>{
+                Seen{found[0], 0x2000, plug, at_load || guard_on, !at_load || guard_on, std::nullopt}};
         };
         // Not armed: nothing held, nothing sent (our plug is 0), the wait is logged once.
         for (int i = 0; i < 5; ++i) {
@@ -333,8 +335,14 @@ struct DekuD {
     // One walk: our switch at `address`, the load guard on in our game now or not.
     bool Held(bool flag_on, std::uint64_t address = 0x2000) {
         Press();
-        return !b.Tick("InsideTheDekuTree", {Seen{line, address, false, true, flag_on}}, true, 2, t += 100, out, notes)
-                    .empty();
+        const std::vector<Seen> seen{Seen{line, address, false, true, flag_on, std::nullopt}};
+        return !b.Tick("InsideTheDekuTree", seen, true, 2, t += 100, out, notes).empty();
+    }
+    // Issue 194: one walk with our asker read (here or not).
+    bool HeldAsker(bool flag_on, std::optional<bool> asker, std::uint64_t address = 0x2000) {
+        Press();
+        Seen v{line, address, false, true, flag_on, asker};
+        return !b.Tick("InsideTheDekuTree", {v}, true, 2, t += 100, out, notes).empty();
     }
     // One walk of this room without the switch (its room unloaded, or the game is reloading).
     void Gone() { b.Tick("InsideTheDekuTree", {}, true, 2, t += 100, out, notes); }
@@ -359,6 +367,34 @@ TEST_CASE("switch share: a load guard that lands mid-visit never arms, a room lo
     CHECK(d.Held(true));
     CHECK(Has(d.notes, "load guard on"));
     CHECK(d.Held(true));
+}
+
+TEST_CASE("switch share: issue 194: a load guard off at the load arms once our asker, seen this visit, is gone") {
+    // Lifts = ORPulse(asker.EventBool, AND(flag, plate)): our own press played the event and its flow deleted our
+    // asker (b21 A 9116 / B 7586). Nothing can replay now, so the other player's later (timed) presses are held.
+    DekuD d;
+    CHECK_FALSE(d.HeldAsker(false, true));  // loaded with the flag off, our asker here
+    CHECK_FALSE(d.HeldAsker(true, true));   // the flag landed live, our asker still here: a hold would replay
+    CHECK_FALSE(Has(d.notes, "our asker is gone"));
+    CHECK(d.HeldAsker(true, false));  // our event ran here: its flow deleted our asker
+    CHECK(Has(d.notes, "our asker is gone"));
+    CHECK(d.HeldAsker(true, false));
+    // A new load latches again (a new switch actor): not armed until its asker is seen and gone again.
+    CHECK_FALSE(d.HeldAsker(false, true, 0x5000));
+    CHECK_FALSE(d.HeldAsker(true, true, 0x5000));
+}
+
+TEST_CASE("switch share: issue 194: an asker never seen, not read, or gone with the flag off does not arm") {
+    DekuD never;  // loaded with the flag off, our asker never seen in a walk (not loaded yet): gone is not proven
+    CHECK_FALSE(never.HeldAsker(false, false));
+    CHECK_FALSE(never.HeldAsker(true, false));
+    CHECK_FALSE(never.HeldAsker(true, false));
+    DekuD unread;  // not read (nullopt): the old latch alone
+    CHECK_FALSE(unread.HeldAsker(false, std::nullopt));
+    CHECK_FALSE(unread.HeldAsker(true, std::nullopt));
+    DekuD off;  // asker gone but the flag off here: the room's AND(flag, plate) would not move the lifts
+    CHECK_FALSE(off.HeldAsker(false, true));
+    CHECK_FALSE(off.HeldAsker(false, false));
 }
 
 TEST_CASE("switch share: a load guard on at the room's load arms at once, a new switch actor is a new load") {
@@ -400,7 +436,8 @@ TEST_CASE("switch share: a remote press that ends while not armed logs the next 
         for (const std::string& s : notes) n += s.find("waiting for") != std::string::npos ? 1 : 0;
         return n;
     };
-    const std::vector<Seen> unarmed{Seen{found[0], 0x2000, false, true, false}};  // its load guard off at the load
+    // its load guard off at the load
+    const std::vector<Seen> unarmed{Seen{found[0], 0x2000, false, true, false, std::nullopt}};
     b.Receive(on, t);
     b.Tick("InsideTheDekuTree", unarmed, true, 2, t += 100, out, notes);
     b.Tick("InsideTheDekuTree", unarmed, true, 2, t += 100, out, notes);
@@ -422,7 +459,8 @@ TEST_CASE("switch share: a guarded line not armed is still our own: our press is
     Sharer a;
     std::vector<proto::SwitchState> out;
     std::vector<std::string> notes;
-    const auto holds = a.Tick("InsideTheDekuTree", {Seen{found[0], 0x3000, true, true, false}}, true, 2, 1000, out, notes);
+    const std::vector<Seen> seen{Seen{found[0], 0x3000, true, true, false, std::nullopt}};
+    const auto holds = a.Tick("InsideTheDekuTree", seen, true, 2, 1000, out, notes);
     CHECK(holds.empty());
     REQUIRE(out.size() == 1);
     CHECK(out[0].on);
