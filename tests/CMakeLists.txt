@@ -260,9 +260,11 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/hud_dim_test.cpp
   hookshot/talk_marks_test.cpp
   hookshot/discord_activity_test.cpp
+  hookshot/discord_rpc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_discord_rpc.cpp
   hookshot/skip_title_test.cpp
   hookshot/native_tags_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_tags.cpp
   hookshot/map_icons_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_map_icons.cpp
+  hookshot/map_shake_test.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
@@ -273,6 +275,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/png_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_png.cpp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
   hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
+  hookshot/host_sym_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_host_sym.cpp
   hookshot/party_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_party_hud.cpp
   hookshot/window_brand_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_window_brand.cpp
   hookshot/local_pace_test.cpp
@@ -321,7 +324,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/local_start_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_local_start.cpp
   hookshot/menu_handoff_test.cpp
   hookshot/ui_ipc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_codec.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_restart_os.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp
@@ -335,6 +338,7 @@ target_include_directories(coop_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hoo
 if(NOT WIN32)   # the module's Linux clipboard (wl-copy, xclip, xsel), tried with stand-in tools
   target_sources(coop_tests PRIVATE hookshot/clipboard_posix_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_clipboard_posix.cpp)
+  target_link_libraries(coop_tests PRIVATE ${CMAKE_DL_LIBS})   # (coop_host_sym.cpp's dlsym, as the module's)
 endif()
 if(WIN32)   # the Squadala window's pipe DACL (coop_ui_ipc_os.cpp)
   target_link_libraries(coop_tests PRIVATE advapi32)
