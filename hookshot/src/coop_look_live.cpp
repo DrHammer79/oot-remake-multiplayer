@@ -751,7 +751,7 @@ void AgreeStartTunic() {
     // An older pack (no green.bin): the files should be the chosen colour's, as before. Under Nucleus a start in
     // other files is the way it always goes (NucleusWrote; row 194): said as what happens, not as a fault.
     std::vector<std::string> errors;
-    const fs::path ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const fs::path ini = CoopFiles::CoopIni();
     const auto chosen = CoopHook::LoadSettings(ini, errors).color;
     std::error_code no_file;
     const bool painted = fs::exists(LookDir() / "green.bin", no_file);
@@ -791,7 +791,7 @@ void StartModule() {
     if (g_wardrobe) {
         return;
     }
-    const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;   // (said by the module's own start)
     // The parts but the tunic: from the file the pause menu saves them to (CoopTitle::LookFile). Row 198 (0.11.9):
     // read from a kit's coop-options.ini only, a game with its coop-options.ini beside longshot.exe (the owner's

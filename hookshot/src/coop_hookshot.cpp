@@ -10,7 +10,7 @@
 //   cave asks them one at a time through `svc #0xf4` (coop_svc.cpp);
 // - the AI hold reads the same table the emulator's hold cave reads
 //   (coop_hold.h), at the same place in main;
-// - settings: coop.ini beside longshot.exe, then the LICHII_COOP_* variables,
+// - settings: coop.ini (CoopFiles::CoopIni: v4 the bridge's choice, the profile's first), then the LICHII_COOP_* variables,
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_game_clock.h"
@@ -1336,7 +1336,7 @@ CoopHostMenu::Menu& HostMenu() {
     static CoopHostMenu::Menu menu([] {
         CoopHostMenu::Hooks h;
         h.connect = [](const CoopHostMenu::Target& t) {
-            const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+            const auto ini = CoopFiles::CoopIni();
             std::vector<std::string> errors;
             CoopHook::Settings s = CoopHook::LoadSettings(ini, errors);  // the colour, as the player set it
             s.server = t.server;
@@ -1355,7 +1355,7 @@ CoopHostMenu::Menu& HostMenu() {
         h.password_changed = [](const std::string& password) { CoopHook::SetJoinPassword(password); };
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         h.default_name = [] {
-            const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+            const auto ini = CoopFiles::CoopIni();
             std::vector<std::string> errors;
             return CoopHook::LoadSettings(ini, errors).name;
         };
@@ -2752,7 +2752,7 @@ bool Start(const HosCoopApi* api) {
     g_map_players.store(!EnvOff("LICHII_COOP_MAP"));   // (the same for the map's players and names)
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
-    const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;
     // The Multiplayer tab (patch 0004's Hookshot and later, or HOS_COOP_MENU=1): the module stays loaded with co-op idle
     // until the player hosts or joins from the tab (coop_pause.h, hos_coop_host.h).
