@@ -297,6 +297,37 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
     CHECK(kCctMoveKey.id == KeyId("Coop_PhysicsCctMoveState"));
 }
 
+TEST_CASE("design-boss-sync-child P1: Gohma's egg drop, leave and climb end are carried, Barinade's arms are not") {
+    const std::vector<Key> gohma = KeysOf("Enemy_DungeonBoss_Gohma");
+    const auto find = [&](const std::vector<Key>& keys, std::string_view name) -> const Key* {
+        for (const Key& k : keys) {
+            if (k.id == KeyId(name)) return &k;
+        }
+        return nullptr;
+    };
+    for (const char* name : {"DungeonBossGohma_IsStartSpawnEgg", "DungeonBossGohma_IsLeaveMove",
+                             "DungeonBossGohma_IsFinishClimb"}) {
+        CAPTURE(name);
+        const Key* k = find(gohma, name);
+        REQUIRE(k != nullptr);
+        CHECK(k->name == std::string_view(name));  // the full name: the short one hashes to another KeyId
+        CHECK(k->kind == Kind::boolean);
+    }
+    // Gohma's 10 keys and her CCT move state fit one component.
+    CHECK(gohma.size() == 11);
+    CHECK(gohma.size() <= kMaxBrainValues);
+    // Keys with no writer of their own, or set and reset by one state the copy runs itself: never carried.
+    const std::vector<Key> barinade = KeysOf("Enemy_DungeonBoss_Barinade");
+    CHECK(find(barinade, "RemainArmCount") == nullptr);
+    CHECK(find(barinade, "IsDisableCounterAt") == nullptr);
+    CHECK(find(barinade, "CurrentFormType") != nullptr);
+    CHECK(find(KeysOf("Enemy_DungeonBoss_Dodongo"), "DungeonBossDodongo_IsInvincible") == nullptr);
+    CHECK(find(gohma, "DungeonBossGohma_IsEnabledGuard") == nullptr);
+    for (const Key& k : kKeys) {
+        CHECK(std::string_view(k.name) != "RemainArmCount");
+    }
+}
+
 TEST_CASE("row 149: the plan puts in only what differs, only carried and read keys, bools as 0 or 1") {
     const std::vector<Key> king = KeysOf(kKing);
     const BrainState ours = State({C(0), R(0), S(1)});
