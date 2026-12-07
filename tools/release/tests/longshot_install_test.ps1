@@ -312,11 +312,29 @@ sys.exit(int(os.environ.get("FAKE_PACK_EXIT", "0")))
         Write-File $game 'nup'
         $pp = Get-SquadalaPackPaths $sqh $prof
         Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 1}'
-        # 1. Closed mid-way: the old pack stays in play; the next start carries on (not restarts) and puts the new one in.
+        # 1. Two makers, one Squadala home (CHANGES 1: another kit's start, make-puppet-pack): the first window's make runs
+        # in its own PowerShell (the pack lock is a mutex: one per window, as in play); the second maker says so and goes on
+        # without it, never stopping the first. Then the first window is closed mid-way: the old pack stays in play; the
+        # next start gets the lock (abandoned), stops the leftover Python and carries on (not restarts).
         $env:FAKE_PACK_SLEEP = '60'
-        $m = Start-SquadalaPackMake $pkit $sqh $prof $game -Force 6>$null
+        $first = Join-Path $packRoot 'first-window.ps1'
+        Write-File $first @'
+param([string]$Scripts, [string]$Kit, [string]$Sq, [string]$Prof, [string]$Game, [string]$Py)
+$ErrorActionPreference = 'Stop'
+foreach ($f in 'coop-ini.ps1', 'kit-paths.ps1', 'longshot-find.ps1', 'longshot-install.ps1') { . (Join-Path $Scripts $f) }
+$script:SquadalaPackPython = $Py
+$m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
+[void](Wait-SquadalaPackMake $m)
+'@
+        $win = Start-Process powershell.exe -ArgumentList (Join-SquadalaArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $first, $scripts, $pkit, $sqh, $prof, $game, $py.Source)) -WindowStyle Hidden -PassThru
+        $until = [DateTime]::UtcNow.AddSeconds(30)
+        while (-not (Test-Path -LiteralPath $pp.Note) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
         Start-Sleep -Seconds 2
-        $m.Proc.Kill(); [void]$m.Proc.WaitForExit(5000)
+        $firstPy = 0; [void][int]::TryParse("$(Get-Content -LiteralPath $pp.Note -TotalCount 1 -ErrorAction SilentlyContinue)".Trim(), [ref]$firstPy)
+        $out = @(& { $script:i6m2 = Start-SquadalaPackMake $pkit $sqh $prof $game -Force } 6>&1 | ForEach-Object { "$_" })
+        Check ($firstPy -gt 0 -and $null -eq $script:i6m2 -and ($out -match 'being made in another window') -and -not ($out -match 'stopped last time')) "i6 lock: a second maker on the same Squadala home says the other window and goes on [$($out -join ' / ')]"
+        Check ([bool](Get-Process -Id $firstPy -ErrorAction SilentlyContinue) -and (Read-Text $pp.Note) -match "^$firstPy") 'i6 lock: the first window''s make still runs (its Python not stopped), its note untouched'
+        $win.Kill(); [void]$win.WaitForExit(5000)
         Check ((Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 1}' -and (Test-Path -LiteralPath $pp.Note)) 'i6 stop: the window closed mid-way -> the pack from before still in place, the make''s note left'
         $env:FAKE_PACK_SLEEP = '12'
         $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
@@ -327,8 +345,60 @@ sys.exit(int(os.environ.get("FAKE_PACK_EXIT", "0")))
         $env:FAKE_PACK_SLEEP = '0'; $env:FAKE_PACK_EXIT = '3'
         $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
         Check (-not $script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and -not (Test-Path -LiteralPath $pp.New) -and ($out -match 'could not be made \(code 3')) "i6 failed make: the pack before stays, the half one gone [$($out -join ' / ')]"
+        # 3. Made while a game runs (another window's, it holds the pack's files): the new pack waits whole, the next start
+        # puts it in.
+        $env:FAKE_PACK_EXIT = '0'
+        $realGame = ${function:Test-SquadalaGameRunning}
+        function Test-SquadalaGameRunning { return $true }
+        $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+        ${function:Test-SquadalaGameRunning} = $realGame
+        Check ($script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 2}' -and (Read-Text (Join-Path $pp.New 'coop_puppet.json')) -eq '{"made": 4}' -and (Read-Text $pp.Note) -match '^ready') "i6 game running: the pack in place untouched, the new one waits whole [$($out -join ' / ')]"
+        $line = Stop-SquadalaPackLeftover $pp $pkit
+        Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"made": 4}' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "i6 game running: the next start puts the waiting pack in [$line]"
+        # 4. The lock is let go at every end: a maker in another window gets it now.
+        $l2 = Start-Process powershell.exe -ArgumentList (Join-SquadalaArgs @('-NoProfile', '-Command', ". '$($scripts.Replace("'", "''"))\kit-paths.ps1'; . '$($scripts.Replace("'", "''"))\puppet-pack.ps1'; if (Enter-SquadalaPackLock '$($sqh.Replace("'", "''"))') { exit 0 } else { exit 5 }")) -WindowStyle Hidden -PassThru -Wait
+        Check ($l2.ExitCode -eq 0) "i6 lock: let go after the make, another window gets it (exit $($l2.ExitCode))"
         $script:SquadalaPackPython = ''
     }
+
+    # CHANGES 2: the pack's Python downloaded into a python\ that is there without python.exe (a half delete, an
+    # antivirus quarantine) replaces that folder, not lands inside it; a failed unpack leaves no python.new.
+    $dkit = Join-Path $packRoot 'dkit'
+    $dsq = Join-Path $packRoot 'dhome'
+    Write-File (Join-Path $dkit 'hookshot\TOOLS.txt') "release=tools-test`nlock_sha256=$('a' * 64)`n"
+    Write-File (Join-Path $dkit 'hookshot\PIN') "repo=https://example.invalid/longshot`n"
+    $zsrc = Join-Path $packRoot 'zsrc'
+    Write-File (Join-Path $zsrc 'python.exe') 'fake python'
+    $goodZip = Join-Path $packRoot 'good.zip'
+    Compress-Archive -Path (Join-Path $zsrc 'python.exe') -DestinationPath $goodZip -Force
+    $badZip = Join-Path $packRoot 'bad.zip'
+    Write-File $badZip 'not a zip'
+    $script:i6zip = $goodZip
+    $realDl = ${function:Get-KitDownload}
+    function Get-KitDownload($Urls, [string]$Out, [string]$Sha, $Mirrors) {
+        if ($Out -like '*.lock') { Write-File $Out "tool python 3.12 windows-x64 $('b' * 64) x x - https://example.invalid/python.zip`n" }
+        else { Copy-Item -LiteralPath $script:i6zip -Destination $Out -Force }
+        return ''
+    }
+    try {
+        $script:SquadalaPackPython = ''
+        Write-File (Join-Path $dsq 'python\Lib\left.txt') 'left from a half delete'
+        $got = Get-SquadalaPackPython $dkit $dsq 6>$null
+        Check ($got -eq (Join-Path $dsq 'python\python.exe') -and (Test-Path -LiteralPath $got) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python\python.new')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.new')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.old')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python\Lib\left.txt'))) "i6 python: a python\ without python.exe is replaced, not entered [$got]"
+        Remove-Item -LiteralPath (Join-Path $dsq 'python\python.exe') -Force
+        $script:i6zip = $badZip
+        $ErrorActionPreference = 'Continue'
+        $got = Get-SquadalaPackPython $dkit $dsq 6>$null 2>$null
+        $ErrorActionPreference = 'Stop'
+        Check ($got -eq '' -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.new')) -and (Test-Path -LiteralPath (Join-Path $dsq 'python'))) "i6 python: a failed unpack leaves no python.new and the folder there as it was [$got]"
+    } finally { ${function:Get-KitDownload} = $realDl }
+
+    # Move-KitFolder never moves into a folder that is there (Move-Item would nest it; the copy fallback's clean-up
+    # would remove it).
+    $mf = Join-Path $packRoot 'mf'
+    Write-File (Join-Path $mf 'from\a.txt') 'from'
+    Write-File (Join-Path $mf 'to\b.txt') 'to'
+    Check (-not (Move-KitFolder (Join-Path $mf 'from') (Join-Path $mf 'to')) -and -not (Test-Path -LiteralPath (Join-Path $mf 'to\from')) -and (Read-Text (Join-Path $mf 'to\b.txt')) -eq 'to' -and (Test-Path -LiteralPath (Join-Path $mf 'from\a.txt'))) 'i6 Move-KitFolder: a folder there already -> $false, both untouched'
 } finally {
     $env:FAKE_PACK_SLEEP = ''; $env:FAKE_PACK_EXIT = ''
     Remove-Item -LiteralPath $packRoot -Recurse -Force -ErrorAction SilentlyContinue
