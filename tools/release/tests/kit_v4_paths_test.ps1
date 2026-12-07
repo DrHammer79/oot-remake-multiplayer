@@ -36,6 +36,11 @@ try {
     Check ($inst -and $inst.Program -eq (Join-Path $ver 'Longshot.exe') -and $inst.Cache -eq $cache) 'install.json: program and cache'
     Check ((Get-KitV4ProfileDir $inst 1) -eq (Join-Path $sq 'profile') -and (Get-KitV4ProfileDir $inst 3) -eq (Join-Path $sq 'profileC')) 'profiles: profile, profileB-D'
 
+    # --- module homes: the install's own and each longshot-<version>\squadala (coop-kit.txt, kit-v4-home.ps1)
+    New-Item -ItemType Directory -Force -Path (Join-Path $ver 'squadala'), (Join-Path $sq 'longshot-3.9.0\squadala') | Out-Null
+    $mh = @(Get-KitV4ModuleHomes $sq)
+    Check ($mh.Count -eq 2 -and $mh[0] -eq (Join-Path $ver 'squadala')) "module homes: the install's first, then the others [$($mh -join ', ')]"
+
     # --- the builder's answer -> the layout
     $gameA = Join-Path $cache 'builds\default'
     $gameB = Join-Path $cache 'builds\20261207-stamp'

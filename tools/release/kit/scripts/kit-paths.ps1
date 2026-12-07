@@ -3960,6 +3960,20 @@ function Get-KitV4Home {
     return (Join-Path $env:LOCALAPPDATA 'Squadala')
 }
 
+# Every v4 module home on this PC (fix-519 3.3 item 2: Write-KitCoopKitFile writes coop-kit.txt in each): the
+# install's own (<version>\squadala, Get-KitV4Install) and each <Squadala home>\longshot-<version>\squadala that exists
+# (one per Longshot version the player had). $SqHome: default Get-KitV4Home.
+function Get-KitV4ModuleHomes([string]$SqHome = '') {
+    if (-not $SqHome) { $SqHome = Get-KitV4Home }
+    if (-not $SqHome -or -not (Test-Path -LiteralPath $SqHome -PathType Container)) { return @() }
+    $out = @()
+    $inst = Get-KitV4Install $SqHome
+    if ($inst) { $out += (Join-Path $inst.Version 'squadala') }
+    $out += @(Get-ChildItem -LiteralPath $SqHome -Directory -Filter 'longshot-*' -ErrorAction SilentlyContinue |
+        Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'squadala' })
+    @($out | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
 # What longshot-install.ps1 made (install.json): @{ Home; Version; Program; Cache; Kit } or $null (no v4 install:
 # the v3 start's places then).
 function Get-KitV4Install([string]$SqHome = '') {

@@ -55,7 +55,7 @@ $v4Home = Join-Path $PSScriptRoot 'kit-v4-home.ps1'
 if (Test-Path -LiteralPath $v4Home) {
     try {
         . $v4Home
-        foreach ($f in @(Write-KitCoopKitFile $kit (Get-KitV4SquadalaHomes))) { Write-Host "The game's start merge finds this kit: $f" }
+        foreach ($f in @(Write-KitCoopKitFile $kit (Get-KitV4ModuleHomes))) { Write-Host "The game's start merge finds this kit: $f" }
     } catch { }
 }
 # Players on this PC (local co-op, local-coop.ps1): said now, so a digit 2 to 4 pressed while the start goes on makes play.ps1
