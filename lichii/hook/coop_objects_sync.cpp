@@ -399,11 +399,11 @@ const std::vector<PartRule>& PartRules() {
         std::vector<PartRule> r;
         auto boss = [&r](std::string_view root, std::initializer_list<std::string_view> parts,
                          float reach) {
-            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, true}});
+            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, true, false}});
         };
         auto enemy = [&r](std::string_view root, std::initializer_list<std::string_view> parts,
                           float reach) {
-            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, false}});
+            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, false, false}});
         };
         // Bosses.
         boss("Enemy_DungeonBoss_Gohma",
@@ -447,7 +447,7 @@ const std::vector<PartRule>& PartRules() {
         for (std::string_view w : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume"}) {
             r.push_back({w, GroupPart{{"Enemy_KotakeKoumeBattleManager",
                                        "Enemy_DungeonBoss_Twinrova"},
-                                      kAny, true}});
+                                      kAny, true, false}});
         }
         boss("Enemy_KotakeKoumeBattleManager", {"Enemy_DungeonBoss_Twinrova"}, kAny);
         // Mini-bosses.
@@ -469,14 +469,14 @@ const std::vector<PartRule>& PartRules() {
         enemy("Enemy_Anubis", {"Enemy_Anubis_MagicField"}, 20.0f);
         enemy("Enemy_FlockGuayManager", {"Enemy_Guay_Flock"}, 60.0f);
         r.push_back({"Enemy_Peahat_Larva",
-                     GroupPart{{"Enemy_Peahat_AircraftCarrier", "Enemy_Peahat"}, 30.0f, false}});
+                     GroupPart{{"Enemy_Peahat_AircraftCarrier", "Enemy_Peahat"}, 30.0f, false, false}});
         // Row 172: a brood from the enemy's own ActorHolder (Pack/Actor ActorHolderParam, every Enemy_ pack read
         // 2026-11-20). The Floormaster's Littles split from it and grow it back (SplitsAtZero), so one owner runs
         // the whole brood and a hand-over moves it together; the Lens of Truth Floormaster holds both kinds. The
         // Big Leever calls up its Leevers (MaxActors 5). The Bari's Biri come at its real death (each game's own
         // Bari dies by the shared kill and makes its own, matched by order): no root left to follow.
         r.push_back({"Enemy_Floormaster_Little",
-                     GroupPart{{"Enemy_Floormaster", "Enemy_Floormaster_Truth"}, 30.0f, false}});
+                     GroupPart{{"Enemy_Floormaster", "Enemy_Floormaster_Truth"}, 30.0f, false, false}});
         enemy("Enemy_Floormaster_Truth", {"Enemy_Floormaster_Little_Truth"}, 30.0f);
         enemy("Enemy_Leever_Big", {"Enemy_Leever"}, 30.0f);
         return r;
