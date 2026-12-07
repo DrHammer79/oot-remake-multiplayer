@@ -2,6 +2,7 @@
 // return to the title, Resync and host change; the host's own saves and solo saves are never touched.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -33,11 +34,15 @@ constexpr std::uint32_t kCapBomb = 0xe753508b;  // 0xf80f8077.Bomb: the bomb bag
 const std::uint32_t kMaxLife = coop::host::flag_hash("PlayerStatus.MaxLife");
 const std::uint32_t kMPMax = coop::host::flag_hash("PlayerStatus.MPMax");
 const std::uint32_t kBottleAValid = coop::host::flag_hash("PlayerStatus.AssignableItem.BottleInfo.BottleA.IsValid");
+const std::uint32_t kPick = coop::host::flag_hash("CharacterMenu_SelectedCharacter");
+constexpr std::uint32_t kOption = 0x5eed0b01;   // (a Bool of Character Select's in these saves)
 
 struct Values {
   std::int32_t rupee = 0, bomb = 0, life = 12, max_life = 12, wallet = 1, mp = 0, mp_max = 240, rupee_cap = 999,
                bomb_cap = 40;
   std::uint32_t bottle = 0, bottle_valid = 1;
+  std::int32_t pick = 0;   // Character Select's CharacterMenu_SelectedCharacter (Int; row 519 3.5's extras)
+  std::uint32_t option = 0;   // a Bool Character Select adds (kOption)
 };
 
 // A saved game in tools/autotest/save_flags.py's layout: Bool (type 0), Int (type 2), UInt (type 20), padding.
@@ -58,6 +63,7 @@ Bytes FakeSave(const Values& v) {
     if (type == 0) {
       rec(kRupee, 1);  // a Bool with a per-player value's hash: never taken for it
       rec(kBottleAValid, v.bottle_valid);
+      rec(kOption, v.option);
     }
     if (type == 2) {
       rec(kRupee, static_cast<std::uint32_t>(v.rupee));
@@ -69,6 +75,7 @@ Bytes FakeSave(const Values& v) {
       rec(kMPMax, static_cast<std::uint32_t>(v.mp_max));
       rec(kCapRupee, static_cast<std::uint32_t>(v.rupee_cap));
       rec(kCapBomb, static_cast<std::uint32_t>(v.bomb_cap));
+      rec(kPick, static_cast<std::uint32_t>(v.pick));
     }
     if (type == 20) rec(kBottleA, v.bottle);
   }
@@ -206,7 +213,7 @@ TEST_CASE("own values: the kept file reads back, anything else is refused") {
   CHECK(save::parse_own_values(crlf) == std::vector<save::OwnValue>{{kRupee, 250}});
   CHECK(save::parse_own_values("coop-own-values 1\n") == std::vector<save::OwnValue>{});
   CHECK_FALSE(save::parse_own_values(""));
-  CHECK_FALSE(save::parse_own_values("coop-own-values 2\n0xa77921d7 1\n"));
+  CHECK_FALSE(save::parse_own_values("coop-own-values 3\n0xa77921d7 1\n"));   // (head 2: row 519, read below)
   CHECK_FALSE(save::parse_own_values("coop-own-values 1\na77921d7 1\n"));
   CHECK_FALSE(save::parse_own_values("coop-own-values 1\n0xa77921d7\n"));
   CHECK_FALSE(save::parse_own_values("coop-own-values 1\n0xa77921d7 1x\n"));
@@ -346,4 +353,192 @@ TEST_CASE("own values: new_player_values: no bottle content where the save has n
   CHECK(At(host, kLife) == 12);
   CHECK(At(host, kMP) == 0);  // no magic meter: none
   CHECK(save::new_player_values(Bytes(10, 0)).empty());
+}
+
+// --- Row 519 (3.5): Character Select's saved values (the pick, its options) are each player's own too ---
+
+namespace {
+// The module's list, set for one test and taken away after it (process-wide).
+struct Extras {
+  Extras() { save::set_extra_own_values({kPick, kOption}); }
+  ~Extras() { save::set_extra_own_values({}); }
+};
+std::uint32_t PickIn(const fs::path& slot_dir) { return At(ReadFile(slot_dir / "progress.sav"), kPick); }
+std::string KeptText(const fs::path& coop) {
+  const Bytes b = ReadFile(coop / std::string(save::kOwnValuesFile));
+  return std::string(b.begin(), b.end());
+}
+}  // namespace
+
+TEST_CASE("own values 519: the extras list leaves out items, 0 and repeats, and is empty by default") {
+  CHECK(save::extra_own_values().empty());
+  save::set_extra_own_values({kPick, 0, kRupee, kPick, kOption});
+  CHECK(save::extra_own_values() == std::vector<std::uint32_t>{kPick, kOption});
+  save::set_extra_own_values({});
+  CHECK(save::extra_own_values().empty());
+}
+
+TEST_CASE("own values 519: a guest's own pick survives the host's saves, rejoins, Resync and another host") {
+  Extras extras;
+  TempDir base("coop-own-values-519-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.rupee = 99, .pick = 5, .option = 1}, -100);   // (the pick made in its own game)
+  const Bytes solo_before = ReadFile(own / "slot_00" / "progress.sav");
+
+  // First join: nothing kept here: the pick from its own solo save, never the host's 0.
+  int kept = 0;
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 0}), own, &kept) == save::WriteResult::written);
+  CHECK(kept == -1);
+  CHECK(PickIn(coop / "slot_00") == 5);
+  CHECK(At(ReadFile(coop / "slot_00" / "progress.sav"), kOption, save::kSaveTypeBool) == 1);
+  CHECK(RupeesIn(coop / "slot_00") == 0);   // (row 328 unchanged)
+  CHECK(KeptText(coop).rfind("coop-own-values 2\n", 0) == 0);
+
+  // It changes its character while playing co-op: the game saves pick 6.
+  GameSaves(coop, "slot_03", {.rupee = 250, .pick = 6}, 5);
+  CHECK(save::clear_coop_slots(coop) == 2);
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 0, .option = 1}), own, &kept) ==
+          save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 6);
+  CHECK(RupeesIn(coop / "slot_00") == 250);
+  CHECK(At(ReadFile(coop / "slot_00" / "progress.sav"), kOption, save::kSaveTypeBool) == 0);
+  CHECK(kept == 5 + 2);   // (the item values and the two extras)
+
+  // The host's save again while it plays from the folder, then two clears, then another host with pick 7.
+  GameSaves(coop, "slot_04", {.rupee = 300, .pick = 8}, 10);
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own, &kept) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_04") == 8);
+  CHECK(save::clear_coop_slots(coop) > 0);
+  CHECK(save::clear_coop_slots(coop) == 0);
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 777, .pick = 7}), own, &kept) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 8);
+
+  CHECK(ReadFile(own / "slot_00" / "progress.sav") == solo_before);   // (its own save never written)
+}
+
+TEST_CASE("own values 519: no own pick anywhere: Link (0), never the host's") {
+  Extras extras;
+  TempDir base("coop-own-values-519-none-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  fs::create_directories(own);   // (no solo save)
+  REQUIRE(save::write_coop_save(coop, Slot({.pick = 7, .option = 1}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 0);
+  CHECK(At(ReadFile(coop / "slot_00" / "progress.sav"), kOption, save::kSaveTypeBool) == 1);   // (only the pick has a floor)
+}
+
+TEST_CASE("own values 519: a co-op slot from before the fix (the host's pick) is not trusted, the solo save's pick is") {
+  TempDir base("coop-own-values-519-old-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.pick = 5}, -100);
+  // An older build: the host's pick 7 written into the co-op slot, saved by the game, kept with head 1.
+  GameSaves(coop, "slot_01", {.rupee = 50, .pick = 7}, 5);
+  REQUIRE(save::keep_own_values(coop));
+  REQUIRE(KeptText(coop).rfind("coop-own-values 1\n", 0) == 0);
+  {
+    const auto kept = save::kept_values(coop);
+    REQUIRE(kept);
+    CHECK_FALSE(kept->trusted);
+  }
+
+  Extras extras;
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 5);
+  CHECK(RupeesIn(coop / "slot_00") == 50);
+  CHECK(KeptText(coop).rfind("coop-own-values 2\n", 0) == 0);
+
+  // From then on the co-op slot is trusted: a pick of 9 saved in co-op is read back.
+  GameSaves(coop, "slot_02", {.rupee = 60, .pick = 9}, 10);
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 9);
+  // A clear keeps head 2 (and the pick) only because the old file had it.
+  CHECK(save::clear_coop_slots(coop) > 0);
+  {
+    const auto kept = save::kept_values(coop);
+    REQUIRE(kept);
+    CHECK(kept->trusted);
+    CHECK(std::find(kept->values.begin(), kept->values.end(), save::OwnValue{kPick, 9}) != kept->values.end());
+  }
+}
+
+TEST_CASE("own values 519: an old slot with no solo save to read: Link (0), and a head-1 clear drops the slot's extras") {
+  TempDir base("coop-own-values-519-old2-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  fs::create_directories(own);
+  GameSaves(coop, "slot_01", {.rupee = 50, .pick = 7}, 5);
+  REQUIRE(save::keep_own_values(coop));   // (head 1, an older build)
+  Extras extras;
+  CHECK(save::clear_coop_slots(coop) == 1);   // (old head 1: the slot's pick 7 is not kept)
+  {
+    const auto kept = save::kept_values(coop);
+    REQUIRE(kept);
+    CHECK_FALSE(kept->trusted);
+    for (const auto& v : kept->values) CHECK(v.hash != kPick);
+  }
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 0);
+  CHECK(RupeesIn(coop / "slot_00") == 50);
+}
+
+TEST_CASE("own values 519: a failed slot write leaves the kept file untrusted (the old slot is not vouched for)") {
+  TempDir base("coop-own-values-519-fail-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.pick = 5}, -100);
+  GameSaves(coop, "slot_01", {.rupee = 50, .pick = 7}, 5);   // (an older build: the host's pick 7 in the co-op slot)
+  REQUIRE(save::keep_own_values(coop));   // (head 1)
+  Extras extras;
+  save::SaveSlot bad = Slot({.rupee = 5, .pick = 7});
+  bad.files.push_back({"not-a-slot-file.sav", Bytes(8, 1)});   // (a slot that cannot be written whole)
+  CHECK(save::write_coop_save(coop, bad, own) == save::WriteResult::failed);
+  CHECK(PickIn(coop / "slot_01") == 7);   // (the old slot is still there)
+  {
+    const auto kept = save::kept_values(coop);
+    REQUIRE(kept);
+    CHECK_FALSE(kept->trusted);
+  }
+  // The next join still takes the pick from the solo save, never the old slot's host pick.
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 5);
+  CHECK(save::kept_values(coop)->trusted);
+}
+
+TEST_CASE("own values 519: the save fix runs after our own values (a kept pick with no model is Link)") {
+  Extras extras;
+  TempDir base("coop-own-values-519-fix-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.pick = 9}, -100);
+  int ran = 0;
+  const auto fix = [&](Bytes& progress) {
+    ++ran;
+    const auto at = save::save_value_at(progress, kPick);
+    REQUIRE(at);
+    if (progress[at->offset] == 9) progress[at->offset] = 0;   // (pick 9 has no model here)
+  };
+  REQUIRE(save::write_coop_save(coop, Slot({.pick = 3}), own, nullptr, fix) == save::WriteResult::written);
+  CHECK(ran == 1);
+  CHECK(PickIn(coop / "slot_00") == 0);
+}
+
+TEST_CASE("own values 519: no extras set: the kept file has head 1 and the host's pick is left as it is") {
+  TempDir base("coop-own-values-519-off-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.pick = 5}, -100);
+  GameSaves(coop, "slot_01", {.rupee = 50, .pick = 6}, 5);
+  REQUIRE(save::write_coop_save(coop, Slot({.pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 7);
+  CHECK(KeptText(coop) == save::own_values_text(save::read_own_values(FakeSave({.rupee = 50, .pick = 6}))));
+  CHECK(KeptText(coop).rfind("coop-own-values 1\n", 0) == 0);
+}
+
+TEST_CASE("own values 519: both heads parse, head 2 is trusted") {
+  const std::vector<save::OwnValue> v{{kRupee, 5}, {kPick, 3}};
+  const auto one = save::parse_kept_values(save::own_values_text(v));
+  const auto two = save::parse_kept_values(save::own_values_text(v, true));
+  REQUIRE(one);
+  REQUIRE(two);
+  CHECK_FALSE(one->trusted);
+  CHECK(two->trusted);
+  CHECK(one->values == v);
+  CHECK(two->values == v);
+  CHECK(save::parse_own_values(save::own_values_text(v, true)) == v);
+  CHECK_FALSE(save::parse_kept_values("coop-own-values 3\n0x1 2\n"));
 }
