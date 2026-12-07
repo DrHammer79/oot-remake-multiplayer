@@ -2836,7 +2836,17 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
         ++input_reads;
     }
     CHECK(input_reads == 2);
-    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
+    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);") !=
+          std::string::npos);
+    // design-pause-live-world C2 / review B2: the "row hidden by us" bit comes from the atomic, never g_hidden.
+    CHECK(src.find("const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&") != std::string::npos);
+    // C5: per update no game call; the lookup only for screens allowed now, never under a held world.
+    CHECK(src.find("now = ReadScreens(g_cache, game, UiMgr(), NowUs(), may_live ? all : ScreensOf(g_hidden));") !=
+          std::string::npos);
+    CHECK(src.find("FindBackdropPane") == std::string::npos);
+    // G5: a line per open, capped; no once-a-session gate.
+    CHECK(src.find("g_said_kinds") == std::string::npos);
+    CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
