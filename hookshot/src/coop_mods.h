@@ -17,11 +17,23 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop_mod_library.h"
+#include "coop_profile_mods.h"
+
+namespace CoopModsEdits {
+class Edits;
+}
 
 namespace CoopMods {
+
+// The page's lines for the Mods page's edits on Longshot v4 (design-longshot4-p4 2.9 P-A).
+inline constexpr const char* kOldWindowLine =
+    "Squadala's window is older than the game: update the kit to edit mods here";
+inline constexpr const char* kUnreadableLine = "The mods list cannot be read";
+inline constexpr const char* kSavingLine = "Saving...";
 
 // One row of the tab. The first row wins a game file two mods have.
 struct Row {
@@ -76,8 +88,19 @@ public:
         // patch 0011). Unset: not known, and nothing is said about it.
         std::function<std::string()> exefs_list;
     };
+    // Longshot v4 (design-longshot4-p4 2.9 P-A). `profile` (<LONGSHOT_PROFILE>) set: the list is profile.json's "mods"
+    // (read only: v4's loader owns the file), a switch or a move is a request to the Squadala window (`edits`,
+    // mods-host), and coop-mods.list / coop-mods.applied are neither read nor written. Empty: Longshot v3.
+    // (A struct of its own, not more Hooks members: Hooks is built positionally in many places.)
+    struct Profile {
+        std::filesystem::path profile;
+        CoopModsEdits::Edits* edits = nullptr;
+        // the list the game started with (CoopProfileMods::Boot). Unset or nullopt: the list Start reads
+        std::function<std::optional<CoopProfileMods::List>()> boot_list;
+    };
 
     Loader(std::filesystem::path mods_root, Hooks hooks);
+    Loader(std::filesystem::path mods_root, Hooks hooks, Profile v4);
     Loader(const Loader&) = delete;
     Loader& operator=(const Loader&) = delete;
 
@@ -138,6 +161,22 @@ public:
     void CodeStarting(std::string_view name);
     void CodeStarted();
 
+    // Longshot v4 (Hooks::profile set). The page thread, at each page build: the window's answers as page lines
+    // ("This mod cannot be switched off", "Left as they were: ..."), and profile.json read again when an answer or a
+    // mods_changed came. Empty and nothing done on v3.
+    std::vector<std::string> PollEdits();
+    // v4: switches to make as soon as the window can edit (its hello had caps "mods"), e.g. a pinned mod found off at
+    // the start. Tick (every frame) sends them then, once.
+    void SetWhenWindow(std::vector<std::pair<std::string, bool>> names_on);
+    // v4: the same by profile id, with what to do once the window answered (ok: every switch made). Original game's
+    // way back at a start (coop_start_merge.h): a saved mod the boot could not switch on itself. Sent as its own
+    // request; `done` is called from Tick (no lock held).
+    // v4: a line for the page's next build (PollEdits gives it once), e.g. the boot's "Left as they were".
+    void AddPageLine(std::string line);
+    void SetWhenWindowIds(std::vector<std::pair<std::string, bool>> ids_on, std::function<void(bool ok)> done);
+    void Tick();
+    bool V4() const { return v4_; }
+
     // The mods as found, for co-op's list and the tests.
     std::vector<Mod> Mods() const;
     State Current() const;
@@ -158,8 +197,27 @@ private:
     // locked: its code in the game is older than its patch files (a new release put in by hand): a build is needed
     bool CodeChanged(const Mod& m) const;
 
+    // v4: profile.json read into state_ (order, off, default_off) and ids_; nothing written. Locked.
+    void ReadProfileLocked(std::vector<std::string>* problems);
+    std::string IdOf(std::string_view name) const;   // locked: the profile's id of a row (a folder with no entry:
+                                                     // "local/<folder>", v4's id for it)
+    bool CanEditLocked(std::string* why) const;      // locked: v4 edits possible now; else why not (a page line)
+
     const std::filesystem::path root_;
     const Hooks hooks_;
+    const Profile p4_;
+    const bool v4_;
+    bool list_ok_ = true;                           // v4: profile.json is a list
+    std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
+    std::map<std::string, std::string> ids_;        // v4: row name -> profile id
+    std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
+    struct WhenIds {
+        std::vector<std::pair<std::string, bool>> ids_on;
+        std::function<void(bool ok)> done;
+        std::uint64_t seq = 0;   // sent: its request
+    };
+    std::vector<WhenIds> when_ids_;                    // v4: SetWhenWindowIds's
+    std::vector<std::string> page_lines_;              // v4: AddPageLine's, until PollEdits
     mutable std::mutex mutex_;
     std::vector<Mod> mods_;
     State state_;

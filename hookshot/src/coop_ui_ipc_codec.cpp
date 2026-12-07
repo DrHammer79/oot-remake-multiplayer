@@ -277,6 +277,13 @@ bool Session::Receive(std::string_view json) {
         const int theirs = Int(*v, "v").value_or(1);
         version_ = theirs < kVersion ? theirs : kVersion;
         greeted_ = true;
+        caps_mods_ = false;
+        if (const auto* caps = v->Get("caps"); caps != nullptr && caps->kind == CoopModJson::Value::Kind::Array) {
+            for (const auto& c : caps->array) {
+                if (c.kind == CoopModJson::Value::Kind::String && c.string == "mods") caps_mods_ = true;
+            }
+        }
+        if (menu_.mods) menu_.mods->SetCaps(caps_mods_);
         SendTabs(true, "hello_r");
         if (shown_ >= 0) SendPage(shown_, true);   // (a reconnect: the window still open)
         return true;
@@ -305,6 +312,22 @@ bool Session::Receive(std::string_view json) {
         if (tab >= 0 && tab < menu_.tabs() && row >= 0 && menu_.set_text) {
             menu_.set_text(tab, row, DecodeUtf8(v->Text("value").value_or("")));
         }
+    } else if (t == "mods_r") {
+        if (menu_.mods) {
+            const auto seq = v->Number("seq");
+            std::vector<std::string> skipped;
+            if (const auto* sk = v->Get("skipped"); sk != nullptr && sk->kind == CoopModJson::Value::Kind::Array) {
+                for (const auto& id : sk->array) {
+                    if (id.kind == CoopModJson::Value::Kind::String) skipped.push_back(id.string);
+                }
+            }
+            if (seq && *seq >= 1) {
+                menu_.mods->Answer(static_cast<std::uint64_t>(*seq), v->Bool("ok").value_or(false),
+                                   v->Text("why").value_or(""), std::move(skipped));
+            }
+        }
+    } else if (t == "mods_changed") {
+        if (menu_.mods) menu_.mods->Changed();
     } else if (t == "rect") {
         // The live picture's place (row 0019): the game's picture beside the window, as fractions of it. Kept for the
         // next picture asked (the module frames its camera in it); `open` false: the window shows no picture place.
@@ -333,6 +356,14 @@ void Session::Tick() {
 }
 
 void Session::Tick(std::uint64_t now_ms) {
+    if (menu_.mods) {
+        // (also before hello and between connections: a request with no window to send it to waits, then "no answer")
+        const std::uint64_t now = menu_.now_ms ? menu_.now_ms() : now_ms;
+        if (greeted_) {
+            for (auto& json : menu_.mods->TakeJson(caps_mods_, now)) out_.Push(Outbox::Kind::kAnswer, Frame(json));
+        }
+        menu_.mods->Expire(now);
+    }
     if (!greeted_) return;
     SendTabs(false, "tabs");
     if (shown_ >= 0) {
@@ -363,6 +394,8 @@ void Session::Tick(std::uint64_t now_ms) {
 void Session::Close() {
     if (shown_ >= 0) Hide(shown_);
     greeted_ = false;
+    caps_mods_ = false;
+    if (menu_.mods) menu_.mods->SetCaps(false);
     rect_ = Rect{};   // (the next window says its place again)
     picture_sent_ = false;
     out_.Clear();

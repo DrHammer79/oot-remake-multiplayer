@@ -147,6 +147,8 @@
 #include "coop_frame_clock.h"
 #include "coop_frame_cost.h"
 #include "coop_original.h"
+#include "coop_profile_mods.h"
+#include "coop_start_merge.h"
 #include "coop/protocol/messages.hpp"
 #include "coop_runtime.h"
 #include "coop_pause_files.h"
@@ -154,6 +156,7 @@
 #include "coop_settings.h"
 #include "coop_svc.h"
 #include "coop_time.h"
+#include "coop_mods_edits.h"
 #include "coop_ui_ipc.h"
 #include "coop_ui_restart.h"
 #include "coop_pause.h"
@@ -2704,6 +2707,9 @@ bool Start(const HosCoopApi* api) {
     }
     g_api = api;
     CoopHostSym::Bind(api);   // (design-longshot4-p4 R1: the host's functions by name, before any finder below)
+    for (const std::string& line : CoopStartMerge::TakeBootLog()) {   // (hos_coop_before_mods's, before the log was up)
+        CoopRuntime::Log(line);
+    }
     g_build = api->main_build_id != nullptr ? api->main_build_id : "";
     if (!BuildSupported(g_build)) {
         LOG_WARNING(Core, "coop: {}", CoopGameBuild::LogRefusal(g_build));
@@ -2728,7 +2734,8 @@ bool Start(const HosCoopApi* api) {
     // taken out by hand in coop-options.ini; report 266), for the next start: Longshot read the list before the module.
     const auto options = CoopTitle::KitOptionsFile();
     const bool original = options && CoopOriginal::OnIn(CoopTitle::ReadKitOptions());
-    if (options) {
+    const bool v4_profile = !Env(CoopProfileMods::kProfileEnv).empty();
+    if (options && !v4_profile) {   // (v4: profile.json, put in step by hos_coop_before_mods at boot, coop_start_merge.h)
         bool changed = false;
         std::string why;
         if (!CoopOriginal::Sync(CoopRuntime::GameDir() / "mods", original, changed, why)) {
@@ -5444,6 +5451,13 @@ static void StartUiWindow() {
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
+    };
+    // The Mods page's edits through mods-host (design-longshot4-p4 2.9 P-A, coop_mods_edits.h).
+    menu.mods = &CoopModsEdits::Global();
+    menu.now_ms = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count());
     };
     // Row 0019: the picture beside the page (the Customize page's Link), its live place the window's `rect`.
     menu.picture = [](int tab, HosCoopMenuPicture* out) { return hos_coop_menu_picture(tab, out); };
