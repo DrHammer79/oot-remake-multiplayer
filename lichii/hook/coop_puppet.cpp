@@ -1221,6 +1221,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
                             if (CoopNativeGuard::SetSeat(slot.number, table, local_table)) {
                                 clear_sets_room(table, local_table);  // row 521
+                                // Row 521 seat case (patch-v4 0030): the seat Link's bodies, which the game's
+                                // player-only map/room/save areas skip (only our Link enters them). Every pass: a
+                                // re-made Link has new bodies.
+                                const auto bodies = CoopNativeGuard::SeatBodies(read, table);
+                                const std::size_t listed = CoopNativeGuard::SetSeatBodies(slot.number, bodies);
+                                static int s_bodies_said = 0;  // first 4 a run
+                                if (s_bodies_said < 4 && log_) {
+                                    ++s_bodies_said;
+                                    log_("coop: area: P" + std::to_string(slot.number) + "'s Link " +
+                                         Hex(slot.actor) + ": " + std::to_string(listed) + " of " +
+                                         std::to_string(bodies.size()) +
+                                         " bodies listed (the map, room and save areas see only our Link)");
+                                }
                             }
                         } else {
                             CoopNativeGuard::Clear(slot.number);
