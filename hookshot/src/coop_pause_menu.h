@@ -51,7 +51,9 @@ inline constexpr const char* kCustomizeHelp =
     "when you close the menu.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
-// "local", "settings", "commands", "customize", "find".
+// "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
+// "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
+// "down-but-not-out", "shared-items", "difficulty" (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
 // by default; "off": none).
