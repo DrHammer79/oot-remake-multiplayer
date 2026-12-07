@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Lobby tab of Hookshot's menu (docs/hookshot.md "The Lobby tab",
-// docs/play-online.md "Lobby"), right after Multiplayer: who is in the game
-// (name, colour, the host, ping, where, up or downed, talking, muted), the
-// invite code with Copy, the host's game (place, hearts) and the places
-// left; on a player, every player's own mutes and Teleport to them, and the
-// host's Mute for everyone, Kick and Ban. This file is the tab's logic only
+// docs/play-online.md "Lobby"), right after Multiplayer (design-menu-ux 3.1-3.3): its top page's buttons Players (n),
+// Chat and, for the host while somebody asks, Let in (n). Players: who is in the game (name in their colour, "(you)",
+// "(host)", where); on a player, every player's own mutes and Teleport to them, and the host's Mute for all, Kick and
+// Ban (each asks first). Chat: the session's chat as a chat reads, Say something and a Quick message. Let in: the
+// oldest asking let in or refused. This file is the tab's logic only
 // (no game, no network, no files), so the tests drive it: the module
 // (coop_lobby_tab_module.cpp) gives it the session each refresh and carries
 // out its requests; the server checks every host action itself.
@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_chat_history.h"
 #include "coop_pause_menu.h"
 #include "hos_coop_menu.h"
 
@@ -43,23 +44,8 @@ struct Player {
     bool operator==(const Player&) const = default;
 };
 
-// A game on the relay's public room list, as the Lobby shows it while this game is in none (CoopRoomList: the same
-// list and words as Browse games).
-struct PublicGame {
-    std::string room;          // what Join takes
-    std::string name;          // the row's name, as Browse games' (CoopPauseTab::ListName)
-    std::string detail;        // CoopRoomList::DetailText: "Public game, Players 2/4", "Needs the host's password, ..."
-    bool joinable = true;      // same version, room for one more
-    bool is_public = false;    // joined at once with no password (else the Join page asks for it)
-    bool operator==(const PublicGame&) const = default;
-};
-
 struct Lobby {
     bool connected = false;             // the session took this game in (WELCOME came)
-    // Not in a game: the relay's Public games (the list asked while this tab shows), and why there are none
-    // (CoopRoomList's words; "" still asking).
-    std::vector<PublicGame> games;
-    std::string games_state;
     // Not connected yet, but co-op was started (Host or Join on the Multiplayer tab): what it is doing, as that tab
     // says it ("" co-op is off).
     std::string waiting;
@@ -68,14 +54,15 @@ struct Lobby {
     std::string waiting_next;
     bool hosting = false;               // we are the session's host
     int max_players = 0;                // 0: not known
-    std::string invite;                 // the invite code (host), "" none yet
     std::vector<Player> players;        // by number
-    std::string host_place;             // the host's game: where its Link is
-    std::optional<std::uint16_t> host_life, host_max;   // quarter hearts
-    bool can_resync = false;            // a guest whose game can take the host's save again (CoopSave::CanResync)
     // Row 415: the session is in race mode (CoopRaceMode::InForce): each player plays their own world (a ghost mode).
     bool race = false;
-    bool operator==(const Lobby&) const = default;
+    // design-menu-ux 3.1: who asks to join this host now, oldest first (CoopLobby::Asking; the host's Let in page).
+    std::vector<std::string> asking;
+    // design-menu-ux 3.3: the session's chat and notices, oldest first (ChatMsgs), and the seen mark now
+    // (CoopChatHistory::SeenMs: the Chat button's "(2 new)"; the Chat page keeps the mark it opened with).
+    std::vector<CoopChatHistory::Msg> chat;
+    std::uint64_t chat_seen_ms = 0;
 };
 
 struct Request {
@@ -83,11 +70,10 @@ struct Request {
         kServer,      // `action` to the server (the host's)
         kOwnMute,     // our own mute of `player`: `what` (proto::lobby_mute bits) on or off
         kTeleport,    // /teleport to `name`
-        kCopyInvite,  // the invite code onto the clipboard
-        kResync,      // a guest: the host's save again (CoopSave::RequestResync; player report 120)
-        kJoinRoom,    // join the public list's room `name`: at once with no password (`on`: a public game), else
-                      // the Join page with the room typed, its Password row chosen
-        kRefreshGames,   // the public list asked again now
+        kSay,         // `name` said in the chat (typed, or a quick message already in the player's language)
+        kAllow,       // the oldest asking (`name`) let in, as the chat's /allow
+        kDeny,        // ... turned away, as /deny
+        kSeen,        // the Chat page was left: its lines up to `ms` (steady clock) were seen (CoopChatHistory::Saw)
     };
     Kind kind = Kind::kServer;
     coop::protocol::LobbyAction action{};
@@ -95,55 +81,90 @@ struct Request {
     std::uint8_t what = 0;
     bool on = false;
     std::string name;
+    std::uint64_t ms = 0;
 };
+
+// design-menu-ux 3.1 / 3.3: the Lobby tab's pages. The top page's buttons (Players (n) / Chat / Let in (n), the host's,
+// only while somebody asks), each opening its page; a player's page from Players; a question (Kick / Ban) from a
+// player's page. B (kBack) is one step back from every depth; on the top page nothing takes it (the menu closes).
+enum class Page : std::uint8_t { kTop, kPlayers, kPlayer, kQuestion, kChat, kLetIn };
 
 class Tab {
 public:
-    // The tab came to show: the first page.
+    // The tab came to show: the top page, cursor on its first button.
     void Show();
     void Hide();
-    // The session now; a player page whose player left goes back to the list.
+    // The session now; a page whose subject went (a player left, nobody asks, out of the game) closes to its parent.
     void Set(Lobby lobby);
 
-    // false when nothing took it (Back on the list: the menu closes).
+    // false when nothing took it (Back on the top page: the menu closes).
     bool Press(Input input);
     void Select(std::size_t row);
     void Click(std::size_t row, int side);
+    // A typed character (Unicode) into Say something while it is typed into; false when it is not.
+    bool Char(std::uint32_t cp);
+    // Say something's text set whole (the Squadala window's text field); false when it is not typed into.
+    bool SetTyped(const std::vector<std::uint32_t>& text);
+    // ZL (-1) / ZR (+1): Players a page before / after; Chat a view older / newer (native, SetChatRows > 0).
+    void Turn(int dir);
+    // The native list's history rows (6, 5 on a 7-pane pack): the tab windows the chat itself (scroll owner, 3.3);
+    // 0 (the default, the v4 window): every row, the window scrolls.
+    void SetChatRows(int rows);
     std::optional<Request> TakeRequest();
 
     View view() const;
-    std::uint8_t shown_player() const { return player_; }   // 0: the list
-    bool BackTaken() const { return player_ != 0; }          // Press(kBack) would be taken: a player's page, to the list
+    // The page the top page's row `row` opens, as it would show (G3a's preview on cursor move); an empty View (no rows,
+    // selected -1) for a row that opens none or another page than the top.
+    View Child(std::size_t row) const;
+    Page page() const { return page_; }
+    bool typing() const { return typing_; }
+    std::uint8_t shown_player() const { return player_; }   // the player page's (or question's) player; 0 none
+    bool BackTaken() const { return typing_ || page_ != Page::kTop; }   // Press(kBack) would be taken
 
 private:
     enum class Act : std::uint8_t {
-        kNone, kPlayer, kCopy, kOwnVoice, kOwnChat, kTeleport, kHostVoice, kHostChat, kKick, kBan, kResync,
-        kJoinGame, kRefreshGames, kGamesPage
+        kNone, kOpenPlayers, kOpenChat, kOpenLetIn, kPlayer, kPlayersPage, kTeleport, kOwnVoice, kOwnChat, kHostVoice,
+        kHostChat, kKick, kBan, kNo, kYes, kSay, kQuick, kAllow, kDeny
     };
     struct Line;
     std::vector<Line> Lines() const;
+    void ChatLines(std::vector<Line>& out) const;
     const Player* Shown() const;
     void Move(int step);
     void Clamp();
     void Decide(const Line& line);
     void Change(const Line& line, int side);
-    void Go(std::uint8_t player);
-    int GamesPages() const;
-    int GamesPage() const;      // games_page_ within the list's pages now (the list may have shrunk)
-    void TurnGames(int dir);    // the page of Public games before (-1) or after (+1), round (CoopListPages::Step)
+    void Open(Page page, std::uint8_t player = 0);
+    void Back();
+    void LeaveChat();
+    int PlayersPages() const;
+    int PlayersPage() const;
+    int ChatTotal() const;
+    int NewCount() const;
 
     Lobby lobby_;
-    std::uint8_t player_ = 0;       // the player page shown; 0: the list
+    Page page_ = Page::kTop;
+    std::uint8_t player_ = 0;       // the player page's or the question's player
+    Act asked_ = Act::kNone;        // the question's: kKick or kBan
     std::size_t selected_ = 0;
-    int games_page_ = 0;            // Public games: the page shown (kGamesPerPage a page)
-    Act confirm_ = Act::kNone;      // Kick or Ban pressed once: the next press does it
+    int players_page_ = 0;          // Players: the page shown (kPlayersPerPage a page)
+    int quick_ = 0;                 // Quick message: the one picked (kQuickMessages)
+    bool typing_ = false;           // Say something is typed into
+    std::vector<std::uint32_t> typed_;
+    int chat_rows_ = 0;             // SetChatRows
+    CoopChatHistory::Place place_;  // the native chat's reading place
+    std::uint64_t chat_mark_ms_ = 0;   // the seen mark the Chat page opened with (its New row stays while it is up)
     std::string note_;              // the answer to the last press, until the next one
     std::optional<Request> request_;
 };
 
-// Public games a page (row 264: every game list pages, none runs on under a scroll): the title's eight, and a page of
-// them with the Page row, the heading and Refresh list fits Hookshot's menu without its scroll bar.
-inline constexpr int kGamesPerPage = 8;
+// Players a page (design-menu-ux 3.1: more than 7 the list pages, "< 1 of 2 >", as co-op's menu does).
+inline constexpr int kPlayersPerPage = 7;
+// The chat's text rows: full width (design-menu-ux 3.3, CoopTextFit letters), as the native list's (kListLineChars).
+inline constexpr std::size_t kChatChars = 46;
+// The Quick message row's choices, in English (the request says them through the table).
+inline constexpr int kQuickMessages = 4;
+const char* QuickMessage(int i);
 
 // The value cell of a player's row on the list: "42 ms  Kokiri Forest  downed  talking  muted".
 std::string Summary(const Player& p);
@@ -170,5 +191,15 @@ Waiting WaitingText(int state, const std::string& answer, bool held, std::uint64
 const char* TabName();
 bool MenuView(CoopPauseMenu::View* out, bool* back_taken);
 bool MenuInput(int event, int arg, int arg2);
+// Say something's typing (coop_pause.cpp's Char / SetText for this tab; false when it is not typed into).
+bool MenuChar(std::uint32_t cp);
+bool MenuSetTyped(const std::vector<std::uint32_t>& text);
+// ZL / ZR on this tab's list (Tab::Turn).
+void MenuTurn(int dir);
+// The keyboard while Say something is typed into (as CoopModsTab::Key): Enter says it, Esc stops, Backspace erases;
+// every other key is taken (its character comes as MenuChar). false when the tab is not typing (or F1 / Insert).
+bool MenuKey(std::uint32_t vk);
+// Say something is typed into: the game gets no keys (coop_pause.cpp KeysTaken).
+bool KeysTaken();
 
 }  // namespace CoopLobbyTab
