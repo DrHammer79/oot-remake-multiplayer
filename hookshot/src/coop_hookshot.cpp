@@ -10,7 +10,7 @@
 //   cave asks them one at a time through `svc #0xf4` (coop_svc.cpp);
 // - the AI hold reads the same table the emulator's hold cave reads
 //   (coop_hold.h), at the same place in main;
-// - settings: coop.ini beside longshot.exe, then the LICHII_COOP_* variables,
+// - settings: coop.ini (CoopFiles::CoopIni: v4 the bridge's choice, the profile's first), then the LICHII_COOP_* variables,
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_game_clock.h"
@@ -127,6 +127,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_objects.h"
+#include "coop_brain_state.h"  // fix-528 phase 1: LogBossFight
 #include "coop_copy_gate.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
@@ -154,6 +155,7 @@
 #include "coop_svc.h"
 #include "coop_time.h"
 #include "coop_ui_ipc.h"
+#include "coop_ui_restart.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -197,6 +199,7 @@
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_seat_links.h"
 #include "hos_coop_pads.h"
+#include "coop_host_sym.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
 #include "hos_coop_pane_body.h"
@@ -782,6 +785,49 @@ void LogBossNative() {
              c.heal_asks, c.heal_given_up);
 }
 
+// fix-528 phase 1 (design-fix-528 section 3): beside the counts line, every 10 s while a room-table boss is on our
+// walk and once at its death, what its fight did here: owner changes (total; the reasons are on the server's line),
+// our stuns said / made ours after our hit (the counts above), our copy's stuns covered with no hand-over, the old
+// owner's move state when it was made ours, and its adds made / deleted (CoopObjects::EntryCounts).
+void LogBossFight() {
+    struct Start {
+        std::string boss;
+        CoopObjects::EntryCounts objects;
+        CoopBossNative::Counts native{};
+        CoopBrainState::Counts brain{};
+    };
+    static std::optional<Start> fight;
+    static bool ended = false;
+    static std::uint64_t said_ms = 0;
+    const CoopObjects::EntryCounts now = CoopObjects::ReadEntryCounts();
+    if (now.boss_listed.empty()) {
+        fight.reset();
+        ended = false;
+        return;
+    }
+    const std::uint64_t at = SteadyMs();
+    if (!fight || fight->boss != now.boss_listed) {
+        fight = Start{now.boss_listed, now, CoopBossNative::TheTable().Totals(), CoopBrainState::TheTable().GetCounts()};
+        ended = false;
+        said_ms = at;
+        return;
+    }
+    if (ended || (!now.boss_dead && at - said_ms < 10'000)) {
+        return;
+    }
+    said_ms = at;
+    ended = now.boss_dead;
+    const CoopBossNative::Counts native = CoopBossNative::TheTable().Totals();
+    const CoopBrainState::Counts brain = CoopBrainState::TheTable().GetCounts();
+    LOG_INFO(Core, "coop: bosses: fight: {} owner changes {}; our stuns said {}, made ours after {}, covered with no "
+                   "hand-over {}; move state came {} of {} made ours; adds made {} deleted {}{}",
+             fight->boss, now.boss_owner_changes - fight->objects.boss_owner_changes,
+             native.copy_own_stuns - fight->native.copy_own_stuns, native.made_ours_late - fight->native.made_ours_late,
+             now.stuns_covered - fight->objects.stuns_covered, brain.made_ours_state - fight->brain.made_ours_state,
+             brain.made_ours - fight->brain.made_ours, now.minions_made - fight->objects.minions_made,
+             now.minions_deleted - fight->objects.minions_deleted, ended ? " (its death)" : "");
+}
+
 // ---- Name tags on the game's own balloons (coop_native_tags.h, B3 of reports/ui-audit-01112.md), at the frame hook.
 // LICHII_COOP_NATIVE_TAGS=0: the overlay's drawn name text instead (no arrows, no dots either way). The game gave no
 // memory for the names: the drawn text too, said once in the log.
@@ -1290,7 +1336,7 @@ CoopHostMenu::Menu& HostMenu() {
     static CoopHostMenu::Menu menu([] {
         CoopHostMenu::Hooks h;
         h.connect = [](const CoopHostMenu::Target& t) {
-            const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+            const auto ini = CoopFiles::CoopIni();
             std::vector<std::string> errors;
             CoopHook::Settings s = CoopHook::LoadSettings(ini, errors);  // the colour, as the player set it
             s.server = t.server;
@@ -1309,7 +1355,7 @@ CoopHostMenu::Menu& HostMenu() {
         h.password_changed = [](const std::string& password) { CoopHook::SetJoinPassword(password); };
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         h.default_name = [] {
-            const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+            const auto ini = CoopFiles::CoopIni();
             std::vector<std::string> errors;
             return CoopHook::LoadSettings(ini, errors).name;
         };
@@ -2618,15 +2664,9 @@ bool KeysTaken() {
 // keep their own pads either way (the choice stays in the exe). An exe without patch 0015: every pad counts.
 void UseInputSelect() {
     CoopInput::Exports e;
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
-    e.select = reinterpret_cast<decltype(e.select)>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_input_select")));
-    e.pad_name =
-        reinterpret_cast<decltype(e.pad_name)>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_input_pad_name")));
-#else
-    e.select = reinterpret_cast<decltype(e.select)>(dlsym(RTLD_DEFAULT, "hos_coop_input_select"));
-    e.pad_name = reinterpret_cast<decltype(e.pad_name)>(dlsym(RTLD_DEFAULT, "hos_coop_input_pad_name"));
-#endif
+    // (host_sym first, the exe after: coop_host_sym.h)
+    e.select = reinterpret_cast<decltype(e.select)>(CoopHostSym::Find("hos_coop_input_select"));
+    e.pad_name = reinterpret_cast<decltype(e.pad_name)>(CoopHostSym::Find("hos_coop_input_pad_name"));
     CoopInput::Bind(e);
     std::vector<std::string> warnings;
     const auto s = CoopInput::FromValues(Env("LICHII_COOP_PAD"), Env("LICHII_COOP_KEYBOARD"), &warnings);
@@ -2663,6 +2703,7 @@ bool Start(const HosCoopApi* api) {
         return false;
     }
     g_api = api;
+    CoopHostSym::Bind(api);   // (design-longshot4-p4 R1: the host's functions by name, before any finder below)
     g_build = api->main_build_id != nullptr ? api->main_build_id : "";
     if (!BuildSupported(g_build)) {
         LOG_WARNING(Core, "coop: {}", CoopGameBuild::LogRefusal(g_build));
@@ -2711,7 +2752,7 @@ bool Start(const HosCoopApi* api) {
     g_map_players.store(!EnvOff("LICHII_COOP_MAP"));   // (the same for the map's players and names)
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
-    const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;
     // The Multiplayer tab (patch 0004's Hookshot and later, or HOS_COOP_MENU=1): the module stays loaded with co-op idle
     // until the player hosts or joins from the tab (coop_pause.h, hos_coop_host.h).
@@ -3014,6 +3055,7 @@ void Frame(void* ctx, int site) {
         NativeStep(ctx);            // chat in the game's own message window and banner (coop_native_ui.h)
         NativeTags(ctx);            // the name tags on the game's balloons (coop_native_tags.h)
         LogBossNative();
+        LogBossFight();  // fix-528 phase 1
         LogBossOrders();
         LogBossShooter();
         ShooterProbe();
@@ -4926,12 +4968,7 @@ void DressCharacters(void* ctx) {
 // An exe without them: CoopLocal says NotSupported. LICHII_COOP_LOCAL=<pad slot> starts a second player on that pad
 // at the first frame in play, without the menu (tests).
 void UseLocalPads() {
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
-    const auto find = [exe](const char* name) { return reinterpret_cast<void*>(GetProcAddress(exe, name)); };
-#else
-    const auto find = [](const char* name) { return dlsym(RTLD_DEFAULT, name); };
-#endif
+    const auto find = [](const char* name) { return CoopHostSym::Find(name); };   // (host_sym, then the exe)
     const auto info = reinterpret_cast<hos_coop_pad_info_fn>(find(HOS_COOP_PAD_INFO));
     const auto take = reinterpret_cast<hos_coop_pad_take_fn>(find(HOS_COOP_PAD_TAKE));
     CoopLocalGame::Deps deps;
@@ -4984,18 +5021,11 @@ extern "C" {
 // re-mount of it; with them a guest switches to the co-op folder when it joins (CoopSave, save::folder_choice).
 // An exe without patch 0008: CoopSave as on a fixed folder (LICHII_COOP_HOST_SAVE, else the player's own).
 void UseSaveSwitch() {
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
+    // (v4: patch-v4 0022's host_sym rows; v3: the exe's exports. coop_host_sym.h)
     using RootFn = int (*)(char*, size_t);
     using RemountFn = int (*)(const char*);
-    const auto root = reinterpret_cast<RootFn>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_fs_save_root")));
-    const auto remount = reinterpret_cast<RemountFn>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_fs_save_remount")));
-#else
-    using RootFn = int (*)(char*, size_t);
-    using RemountFn = int (*)(const char*);
-    const auto root = reinterpret_cast<RootFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_root"));
-    const auto remount = reinterpret_cast<RemountFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_remount"));
-#endif
+    const auto root = reinterpret_cast<RootFn>(CoopHostSym::Find("hos_coop_fs_save_root"));
+    const auto remount = reinterpret_cast<RemountFn>(CoopHostSym::Find("hos_coop_fs_save_remount"));
     if (!root || !remount) {
         LOG_INFO(Core, "coop: save: this Hookshot has no save-folder switch (patch 0008): the host's save goes only to "
                        "a game started with LICHII_COOP_HOST_SAVE=1");
@@ -5036,12 +5066,7 @@ unsigned SlotOpenedNative(char* out, size_t cap, int* write) {
 // newest file on disk). An exe without it: the newest slot, as before.
 void UseSlotOpens() {
     using OpenedFn = unsigned (*)(char*, size_t, int*);
-#ifdef _WIN32
-    const auto opened = reinterpret_cast<OpenedFn>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(nullptr), "hos_coop_fs_save_slot_opened")));
-#else
-    const auto opened = reinterpret_cast<OpenedFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_slot_opened"));
-#endif
+    const auto opened = reinterpret_cast<OpenedFn>(CoopHostSym::Find("hos_coop_fs_save_slot_opened"));   // (host_sym, then the exe)
     if (!opened) {
         LOG_INFO(Core, "coop: save: this Hookshot does not say which save slot the game opens (patch 0025): the host "
                        "sends its newest slot");
@@ -5420,7 +5445,33 @@ static void StartUiWindow() {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
     };
+    // Row 0019: the picture beside the page (the Customize page's Link), its live place the window's `rect`.
+    menu.picture = [](int tab, HosCoopMenuPicture* out) { return hos_coop_menu_picture(tab, out); };
+    // Row 0072: the Mods tab's Reset game. The window asks once more, then the module restarts through the kit's start
+    // file (coop_ui_restart.h); a game the kit did not start gets Longshot's own restart, asked by the window.
+    menu.restart_ask = [] {
+        CoopUiIpc::RestartAsk ask;
+        ask.kit = CoopUiRestart::Kit();
+        ask.text = CoopI18n::Tr("Restart the game now?");
+        return ask;
+    };
+    menu.restart = [](bool yes) {
+        static CoopBoundary::Site site{"coop_ui_restart"};
+        CoopExportGuard::Guard(site, 0, [&]() -> int {
+            if (!yes) {
+                LOG_INFO(Core, "restart: the Squadala window's question answered no");
+                return 0;
+            }
+            return CoopUiRestart::Restart([](const char* line) { LOG_INFO(Core, "{}", line); }) ? 1 : 0;
+        });
+    };
     CoopUiIpc::StartServer(std::move(menu));
+}
+// The host's clean close with an exit code (Longshot v4's hos_quit, patches-v4 0018), for the module's own restart
+// through the kit's start file (coop_ui_restart.h, row 0072). An optional export: the bridge calls it once, after
+// hos_coop_start; a host without it (v3's Hookshot) never does, and the restart is Hookshot's own there.
+COOP_HOOKSHOT_EXPORT void hos_coop_set_quit(void (*quit)(int code)) {
+    CoopUiRestart::SetQuit(quit);
 }
 // The player camera's angles (hos_coop_turn.h, patch 0040): turned with the Customize page's orbit, so the game's
 // own collision places the eye.

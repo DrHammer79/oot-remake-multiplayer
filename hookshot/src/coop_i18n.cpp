@@ -15,6 +15,7 @@
 // gpu/vk/vk_ui.h passes every string it draws through i18n::tr(). The lines
 // this table does not know stay English.
 #include "coop_i18n.h"
+#include "coop_game_setting.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2941,7 +2942,8 @@ std::string Trim(std::string s) {
 
 // The game's folder: the exe's, or the one above it when the exe is in a
 // "bin" folder beside image.bin (Longshot's game_module_path, vk_paths.h).
-// Longshot keeps language.txt and longshot_options.ini there.
+// Longshot v3 keeps language.txt and longshot_options.ini there; v4 has
+// neither (its settings are the game's: CoopGameSetting, read first).
 std::string GameFolder() {
 #ifdef _WIN32
     char exe[MAX_PATH] = {};
@@ -2967,7 +2969,9 @@ std::string GameFolder() {
 }
 
 // The game's language, which the Menu language row's Auto follows: HOS_LANGUAGE
-// when the game was started with it, else language.txt's first line that is
+// when the game was started with it, else on v4 the game's game_language line
+// (a language code: longshot-game settings_now.rs line(), row_code; none when
+// the player chose none), else (v3) language.txt's first line that is
 // not a comment (a UTF-8 mark at its start skipped), else English: the game
 // and Longshot's Auto run in en-US then and never ask the system, so the tabs
 // match them (longshot-src host/nn_applet.c, gpu/vk/vk_menu_i18n.h
@@ -2976,6 +2980,9 @@ std::string GameFolder() {
 std::string ReadLanguage() {
     if (const char* env = std::getenv("HOS_LANGUAGE"); env != nullptr && *env != '\0') {
         return Trim(env);
+    }
+    if (const auto v4 = CoopGameSetting::Line("game_language"); v4 && !Trim(*v4).empty()) {
+        return Trim(*v4);
     }
     const std::string folder = GameFolder();
     if (!folder.empty()) {
@@ -2996,7 +3003,9 @@ std::string ReadLanguage() {
     return "en";
 }
 
-// longshot_options.ini as it was last read: Longshot's menu writes it on
+// The Menu language row: on v4 the game's menu_language line, asked at each
+// look (the run's value, never settings.toml: design-longshot4-install A3
+// (4)); on v3 longshot_options.ini as it was last read: Longshot's menu writes it on
 // every change of a row, so a change of Menu language shows here within a
 // moment (its write time is looked at a few times a second, the file read
 // only when that changed).
@@ -3017,6 +3026,13 @@ int MenuLanguageNow() {
     }
     ini.checked = now;
     ini.seen = true;
+    if (const auto line = CoopGameSetting::Fn()) {
+        const auto text = CoopGameSetting::LineWith(line, "menu_language");
+        if (!text) {
+            return ini.value = 0;   // (no line: Auto, the game's default)
+        }
+        return ini.value = MenuLanguageAfterRead(ini.value, "menu_language=" + *text + "\n", nullptr);
+    }
     const std::string folder = GameFolder();
     if (folder.empty()) {
         return ini.value = 0;

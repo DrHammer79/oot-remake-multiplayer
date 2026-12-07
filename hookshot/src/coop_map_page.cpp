@@ -21,7 +21,10 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "coop_host_sym.h"
+#include "coop_hook.h"        // CurrentMapView: the places in the shake line
 #include "coop_hud_layout.h"
+#include "coop_map_shake.h"   // row 521 phase 1
 #include "coop_native_ui.h"   // SceneLoading: no screen's layout called into while a scene loads
 #include "coop_pause_files.h"
 #include "coop_runtime.h"
@@ -46,13 +49,8 @@ using MenuStateFn = int (*)(HosCoopMenuState*);
 
 // One of patch 0018's exports, by name in the exe: dllexport on Windows; on Linux the exe's link exports it by name
 // (patch 0001, as 0008's and 0015's) and dlsym finds it. Nothing in a Longshot without it.
-void* FindExport(const char* name) {
-#ifdef _WIN32
-    return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(nullptr), name));
-#else
-    return dlsym(RTLD_DEFAULT, name);
-#endif
-}
+// On Longshot v4 the bridge's HosCoopApi.host_sym answers first (coop_host_sym.h, design-longshot4-p4 R1).
+void* FindExport(const char* name) { return CoopHostSym::Find(name); }
 
 MenuStateFn FindMenuState() {
     static const MenuStateFn fn = [] {
@@ -195,6 +193,46 @@ void Probe(const Menu& menu) {
              now.cached[1], now.cached[2], now.cached[3], menu.menu_open ? "open" : "closed",
              menu.map_page ? "shown" : "not shown");
     was = now, was_screen = s;
+}
+
+// Row 521 phase 1 (design-fix-521 section 4, coop_map_shake.h): every frame the HUD screen's map index, variant,
+// name and floor (read only, no call); a value that comes back within 30 frames is a shake, said at most once per 10 s
+// with our Link's and the other players' places. Floor flips with one name: the game's dungeon room (1d); name flips:
+// the Location manager (1c). On by default (one line at most every 10 s, only while it shakes).
+void Shake(const Menu& menu, std::uint64_t now_ms) {
+    static CoopMapShake::Detector detector;
+    static std::uint64_t was_screen = 0;
+    const std::uint64_t s = menu.hud_screen;
+    if (s != was_screen) detector.Reset(), was_screen = s;
+    if (s == 0 || !menu.HudRuns()) return;  // (only a HUD screen that runs: never a freed one, GitHub #340)
+    std::int32_t index = 0, variant = 0, floor = 0, length = 0;
+    std::uint64_t name_at = 0;
+    if (!CoopRuntime::Read(s + CoopMapShake::kHudMapIndex, &index, sizeof index) ||
+        !CoopRuntime::Read(s + CoopMapShake::kHudVariant, &variant, sizeof variant) ||
+        !CoopRuntime::Read(s + CoopMapShake::kHudFloor, &floor, sizeof floor) ||
+        !CoopRuntime::Read(s + CoopMapShake::kHudName, &name_at, sizeof name_at) ||
+        !CoopRuntime::Read(s + CoopMapShake::kHudName + 8, &length, sizeof length)) {
+        return;
+    }
+    std::array<char, CoopMapShake::kNameMax + 1> name{};
+    const std::size_t n = length > 0 ? (std::min)(static_cast<std::size_t>(length), CoopMapShake::kNameMax) : 0;
+    if (name_at != 0 && n > 0 && !CoopRuntime::Read(name_at, name.data(), n)) return;
+    const auto shake = detector.Push(CoopMapShake::MakeSample(std::string_view(name.data()), index, variant, floor), now_ms);
+    if (!shake) return;
+    std::string places;
+    CoopHook::MapView view;
+    if (CoopHook::CurrentMapView(view)) {
+        places = fmt::format("; our Link ({:.1f},{:.1f},{:.1f})", view.self[0], view.self[1], view.self[2]);
+        for (const auto& o : view.others) {
+            places += fmt::format("; P{} body ({:.1f},{:.1f},{:.1f}){}", o.number, o.position[0], o.position[1],
+                                  o.position[2], o.scene && *o.scene != view.scene ? " in " + *o.scene : std::string());
+        }
+    }
+    const auto& a = shake->a;
+    const auto& b = shake->b;
+    LOG_INFO(Core, "coop: map: shake: the HUD map {}/{}/{}/floor {} <-> {}/{}/{}/floor {}, {} flips in {} frames{}",
+             a.Name(), a.index, a.variant, a.floor, b.Name(), b.index, b.variant, b.floor, shake->flips,
+             CoopMapShake::kWindow, places);
 }
 
 }  // namespace
@@ -416,6 +454,7 @@ void Frame(void* ctx, const HosCoopApi* api) {
         return;
     }
     Probe(*menu);
+    Shake(*menu, NowMs());  // row 521 phase 1
     SearchStatus(ctx, api, *menu);  // (row 141: the game's own HUD, for the player list's top)
     if (g_refresh_pending && menu->hud_refreshes != g_refresh_asked_at) {  // rows 63/76: the asked refresh has run
         g_refresh_pending = false;

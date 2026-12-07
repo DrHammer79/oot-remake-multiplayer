@@ -11,28 +11,20 @@
 
 #include "common/logging.h"
 #include "coop_colors.h"
+#include "coop_chat_history.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
 #include "coop_talk_marks.h"
 #include "coop_hud.h"
 #include "coop_i18n.h"
 #include "coop_lobby_game.h"
-#include "coop/protocol/join_password.hpp"
 #include "coop/protocol/messages.hpp"
-#include "coop_objects.h"
-#include "coop_pause.h"
+#include "coop_menu_tint.h"
+#include "coop_native_ui.h"
 #include "coop_pause_files.h"
-#include "coop_pause_tab.h"
 #include "coop_race_mode.h"
-#include "coop_room_list.h"
-#include "coop_save.h"
 #include "coop_title_menu.h"
-#include "coop_voice.h"
 #include "hos_coop_host.h"
-
-#ifndef _WIN32
-#include "coop_clipboard_posix.h"
-#endif
 
 namespace CoopLobbyTab {
 
@@ -67,6 +59,37 @@ std::string ColourWords(std::uint32_t rgb) {
     return CoopI18n::Tr(s);
 }
 
+// The session's chat and notices as the Chat page's messages (design-menu-ux 3.3, as the - menu's chat list reads
+// them): "Saria: hi" split into the speaker (in their colour: their number) and the words, our own "you: hi" as "You",
+// the time it came (chat-box-340's clock) and when (steady ms: the seen mark's clock, CoopChatHistory::Saw).
+std::vector<CoopChatHistory::Msg> ChatMsgs(const CoopLobby::Seen& seen) {
+    std::vector<CoopChatHistory::Msg> out;
+    const std::uint64_t now = NowMs();
+    const auto number_of = [&](std::string_view who) -> int {
+        for (const CoopLobby::PlayerSeen& p : seen.players) {
+            if (p.name == who || (who == "you" && p.self) || who == "P" + std::to_string(p.number)) return p.number;
+        }
+        return 0;
+    };
+    for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {
+        CoopChatHistory::Msg m;
+        m.time = CoopChatHistory::Stamp(l.age_ms);
+        m.came_ms = now >= l.age_ms ? now - l.age_ms : 0;
+        m.notice = l.notice;
+        if (l.notice) {
+            m.text = CoopI18n::Tr(l.text);
+        } else {
+            const CoopNativeUi::Said said = CoopNativeUi::SplitSpeaker(l.text);
+            m.self = said.speaker == "you";
+            m.speaker = m.self ? CoopI18n::Tr("You") : said.speaker;
+            m.text = said.text;
+            m.tint = CoopMenuTint::Player(number_of(said.speaker));
+        }
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
 // The session as the tab shows it. Takes the network lock (PlayerList), so never under g_mutex.
 Lobby Read(int max_players) {
     const CoopLobby::Seen seen = CoopLobby::Now();
@@ -98,17 +121,13 @@ Lobby Read(int max_players) {
         return l;
     }
     l.hosting = seen.host != 0 && seen.host == seen.self;
-    l.can_resync = !l.hosting && CoopSave::CanResync();   // (the guest's row; never solo or for the host)
     l.race = CoopRaceMode::InForce();   // row 415: the session's mode, as the welcome or our Host set it
     l.max_players = l.hosting ? max_players : 0;
     if (l.hosting) {
-        HosCoopStatus st{};
-        st.size = sizeof st;
-        CoopHookshot::HostMenu().Status(&st);
-        if (st.state == HOS_COOP_HOSTING) {
-            l.invite = st.invite;
-        }
+        l.asking = CoopLobby::Asking();   // (the Let in page: the oldest first, as the chat's /allow takes them)
     }
+    l.chat = ChatMsgs(seen);
+    l.chat_seen_ms = CoopChatHistory::SeenMs();
     const auto rows = CoopHook::PlayerList();
     for (const auto& s : seen.players) {
         Player p;
@@ -140,18 +159,6 @@ Lobby Read(int max_players) {
                 }
             }
         }
-        if (s.host) {
-            l.host_place = p.place;
-            if (s.self) {
-                if (const auto ours = CoopObjects::OurLife()) {
-                    l.host_life = static_cast<std::uint16_t>(ours->life);
-                    l.host_max = static_cast<std::uint16_t>(ours->max);
-                }
-            } else if (const auto theirs = CoopHud::PlayerLife(s.number)) {
-                l.host_life = theirs->life;
-                l.host_max = theirs->max;
-            }
-        }
         l.players.push_back(std::move(p));
     }
     return l;
@@ -168,21 +175,8 @@ void Refresh(bool now) {
         g_refreshed_ms = ms;
         max_players = g_max_players;
     }
+    // (not in a game the tab is one note: Join a game on the Multiplayer tab has the public list, design-menu-ux 3.1)
     Lobby lobby = Read(max_players);
-    // Not in a game: the relay's Public games, asked while this tab shows (Refresh runs only then; CoopRoomList's
-    // own pace, kEveryMs), with Browse games' words.
-    const bool want_games = !lobby.connected && lobby.waiting.empty();
-    CoopRoomList::Look(CoopRoomList::Viewer::kLobby, want_games, NowMs(), CoopPause::Relay());
-    if (want_games) {
-        const int mine = coop::protocol::kProtocolVersion;
-        const CoopRoomList::Snapshot rooms = CoopRoomList::Now();
-        for (const CoopRoomList::Room& r : rooms.rooms) {
-            lobby.games.push_back(PublicGame{r.room, CoopPauseTab::ListName(r.host, r.room),
-                                             CoopI18n::Tr(CoopRoomList::DetailText(r, mine)),
-                                             CoopRoomList::Joinable(r, mine), r.is_public});
-        }
-        lobby.games_state = rooms.state.empty() ? std::string() : CoopI18n::Tr(rooms.state);
-    }
     std::lock_guard lock(g_mutex);
     g_tab.Set(std::move(lobby));
 }
@@ -200,35 +194,20 @@ void Carry(std::optional<Request> r) {
         break;
     case Request::Kind::kOwnMute: CoopLobby::SetOwnMute(r->player, r->what, r->on); break;
     case Request::Kind::kTeleport: CoopHook::SendChat("/teleport " + r->name); break;
-    case Request::Kind::kJoinRoom:
-        if (r->on) {
-            // A public game: its password is the room's, as its host made it; nothing to type.
-            LOG_INFO(Core, "coop: lobby tab: join a public game from Public games");
-            CoopPause::JoinRoomNow(r->name, coop::protocol::public_join_password(r->name));
-        } else {
-            // A private game (or an older kit's listing): never tried with the public password; its Join page.
-            LOG_INFO(Core, "coop: lobby tab: a private game from Public games: to the Join page for its password");
-            CoopPause::OpenJoinRoom(r->name);
-        }
-        break;
-    case Request::Kind::kRefreshGames: CoopRoomList::AskNow(); break;
-    case Request::Kind::kResync:
-        LOG_INFO(Core, "coop: lobby tab: resync from host");
-        CoopSave::RequestResync();
-        break;
-    case Request::Kind::kCopyInvite: {
-        HosCoopStatus st{};
-        st.size = sizeof st;
-        CoopHookshot::HostMenu().Status(&st);
-        if (st.invite[0] != '\0') {
-#ifdef _WIN32
-            CoopFiles::SetClipboardText(st.invite);
-#else
-            CoopClipboard::CopyLater(st.invite, false);   // (off the game's thread: wl-copy or xclip may wait 2 s)
-#endif
-        }
+    case Request::Kind::kSay: {
+        const bool sent = CoopHook::SendChat(r->name);
+        LOG_INFO(Core, "coop: lobby tab: said in the chat{}", sent ? "" : " (not sent)");
         break;
     }
+    case Request::Kind::kAllow:
+    case Request::Kind::kDeny: {   // (as the chat's /allow and /deny: the oldest asking; the chat says what came of it)
+        const bool allow = r->kind == Request::Kind::kAllow;
+        const bool sent = CoopHook::SendChat(allow ? "/allow" : "/deny");
+        LOG_INFO(Core, "coop: lobby tab: host: {} the player asking to join{}", allow ? "let in" : "turned away",
+                 sent ? "" : " (not sent)");
+        break;
+    }
+    case Request::Kind::kSeen: CoopChatHistory::Saw(r->ms); break;
     }
     Refresh(true);
 }
@@ -250,6 +229,47 @@ bool MenuView(CoopPauseMenu::View* out, bool* back_taken) {
     *out = g_tab.view();
     *back_taken = g_tab.BackTaken();
     return true;
+}
+
+bool MenuChar(std::uint32_t cp) {
+    std::lock_guard lock(g_mutex);
+    return g_tab.Char(cp);
+}
+
+bool MenuSetTyped(const std::vector<std::uint32_t>& text) {
+    std::lock_guard lock(g_mutex);
+    return g_tab.SetTyped(text);
+}
+
+bool MenuKey(std::uint32_t vk) {
+    std::optional<Request> request;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_tab.typing()) return false;
+        if (vk == 0x70 || vk == 0x2D) return false;   // F1, Insert: Hookshot's (the menu closes)
+        switch (vk) {
+        case 0x0D: g_tab.Press(Input::kDecide); break;
+        case 0x1B: g_tab.Press(Input::kBack); break;
+        case 0x08: g_tab.Press(Input::kErase); break;
+        default: break;
+        }
+        request = g_tab.TakeRequest();
+    }
+    if (request) Carry(std::move(request));   // (Enter: the line said)
+    return true;
+}
+
+bool KeysTaken() {
+    std::lock_guard lock(g_mutex);
+    return g_tab.typing();
+}
+
+void MenuTurn(int dir) {
+    {
+        std::lock_guard lock(g_mutex);
+        g_tab.Turn(dir);
+    }
+    Refresh(true);
 }
 
 bool MenuInput(int event, int arg, int arg2) {

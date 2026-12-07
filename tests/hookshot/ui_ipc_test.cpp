@@ -7,6 +7,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <mutex>
 #include <string>
@@ -17,6 +19,8 @@
 #include "coop_mod_json.h"
 #include "coop_ui_ipc.h"
 #include "coop_ui_ipc_codec.h"
+#include "coop_ui_restart.h"
+#include "hos_coop_restart.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -24,7 +28,9 @@
 #endif
 #include <windows.h>
 #else
+#include <cstdlib>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -66,6 +72,13 @@ struct FakeMenu {
     std::vector<int> wants;
     std::vector<std::uint32_t> text;
     int text_row = -1;
+    // The picture: none (0), flat shapes (1) or live (2); the window the module was given at each ask.
+    int picture = 0;
+    std::vector<HosCoopMenuShape> shapes;
+    std::vector<std::vector<float>> windows;   // {x0, y0, x1, y1, aspect}
+    int picture_asks = 0;
+    CoopUiIpc::RestartAsk ask{true, "Restart the game now?"};
+    std::vector<int> restarts;   // 1 yes, 0 no
 
     MenuCalls Bind() {
         MenuCalls m;
@@ -104,6 +117,17 @@ struct FakeMenu {
             text_row = row;
             return true;
         };
+        m.picture = [this](int, HosCoopMenuPicture* out) {
+            ++picture_asks;
+            windows.push_back({out->window[0], out->window[1], out->window[2], out->window[3], out->aspect});
+            if (picture == 0) return 0;
+            out->live = picture == 2 ? 1 : 0;
+            out->shapes_n = picture == 2 ? 0 : static_cast<std::int32_t>(shapes.size());
+            out->shapes = picture == 2 ? nullptr : shapes.data();
+            return 1;
+        };
+        m.restart_ask = [this] { return ask; };
+        m.restart = [this](bool yes) { restarts.push_back(yes ? 1 : 0); };
         return m;
     }
 };
@@ -419,4 +443,206 @@ TEST_CASE("squadala ui: the real endpoint serves a client, then stops promptly")
     CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
     CHECK(ServingAt().empty());
     StopServer();   // (twice: nothing)
+}
+
+// ---- group G2 (design-longshot4-ui rows 0019, 0072) ----
+
+namespace {
+
+HosCoopMenuShape Shape(std::uint32_t rgba, int outline, std::initializer_list<float> xy) {
+    HosCoopMenuShape sh{};
+    sh.rgba = rgba;
+    sh.outline = static_cast<std::uint8_t>(outline);
+    sh.n = static_cast<std::uint8_t>(xy.size() / 2);
+    int k = 0;
+    for (const float f : xy) sh.xy[k++] = f;
+    return sh;
+}
+
+std::vector<CoopModJson::Value> Of(std::vector<CoopModJson::Value> got, const char* t) {
+    std::vector<CoopModJson::Value> out;
+    for (auto& v : got) {
+        if (T(v) == t) out.push_back(std::move(v));
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("squadala ui: the shown tab's picture is asked every tick, sent on change at most 10 a second") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test");
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1}"));
+    s.Tick(1000);
+    CHECK(fake.picture_asks == 0);   // (no tab shown: nothing asked)
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":0}"));
+    Drain(s.out());
+    s.Tick(1000);
+    CHECK(fake.picture_asks == 1);
+    CHECK(Of(Drain(s.out()), "picture").empty());   // (a tab with no picture sends none)
+
+    fake.picture = 1;
+    fake.shapes = {Shape(0x204080FFu, 0, {0, 0, 1, 0, 1, 1, 0, 1}), Shape(0xFFFFFF80u, 1, {0.25f, 0.25f, 0.75f, 0.25f, 0.5f, 0.75f}),
+                   Shape(0x11223344u, 0, {0.5f, 0.5f, 0.6f, 0.6f})};   // (the last has 2 points: left out)
+    s.Tick(1033);
+    auto pics = Of(Drain(s.out()), "picture");
+    REQUIRE(pics.size() == 1);
+    CHECK(*pics[0].Number("tab") == 0);
+    CHECK(*pics[0].Number("live") == 0);
+    const auto* shapes = pics[0].Get("shapes");
+    REQUIRE(shapes != nullptr);
+    REQUIRE(shapes->array.size() == 2);
+    CHECK(shapes->array[0].array.size() == 2 + 8);
+    CHECK(shapes->array[0].array[0].number == static_cast<double>(0x204080FFu));
+    CHECK(shapes->array[1].array[1].number == 1);   // (an outline)
+    CHECK(shapes->array[1].array[2].number == doctest::Approx(0.25));
+
+    s.Tick(1066);
+    CHECK(Of(Drain(s.out()), "picture").empty());   // (unchanged: not sent again)
+    CHECK(fake.picture_asks == 3);                  // (but asked: the live camera holds only while asked)
+
+    fake.picture = 2;   // live
+    s.Tick(1100);       // (67 ms after the last: held back)
+    CHECK(Of(Drain(s.out()), "picture").empty());
+    s.Tick(1133);       // (100 ms: sent)
+    pics = Of(Drain(s.out()), "picture");
+    REQUIRE(pics.size() == 1);
+    CHECK(*pics[0].Number("live") == 1);
+    CHECK(pics[0].Get("shapes")->array.empty());
+    CHECK(*pics[0].Number("rev") == 2);
+
+    fake.picture = 0;   // the picture went (another page): one empty picture, then none
+    s.Tick(1300);
+    pics = Of(Drain(s.out()), "picture");
+    REQUIRE(pics.size() == 1);
+    CHECK(*pics[0].Number("live") == 0);
+    CHECK(pics[0].Get("shapes")->array.empty());
+    s.Tick(1500);
+    CHECK(Of(Drain(s.out()), "picture").empty());
+}
+
+TEST_CASE("squadala ui: the window's rect is the live picture's place, for its tab while it is open") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test");
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1}"));
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":0}"));
+    s.Tick(1000);
+    REQUIRE(fake.windows.size() == 1);
+    CHECK(fake.windows[0] == std::vector<float>{0, 0, 0, 0, 0});   // (none yet: the flat picture)
+
+    REQUIRE(s.Receive("{\"t\":\"rect\",\"tab\":0,\"x0\":0.4,\"y0\":0,\"x1\":1,\"y1\":1,\"aspect\":1.7778,\"open\":true}"));
+    CHECK(s.rect().open);
+    s.Tick(1033);
+    REQUIRE(fake.windows.size() == 2);
+    CHECK(fake.windows[1][0] == doctest::Approx(0.4f));
+    CHECK(fake.windows[1][2] == doctest::Approx(1.0f));
+    CHECK(fake.windows[1][4] == doctest::Approx(1.7778f));
+
+    REQUIRE(s.Receive("{\"t\":\"rect\",\"tab\":1,\"x0\":0.4,\"y0\":0,\"x1\":1,\"y1\":1,\"aspect\":1.7778,\"open\":true}"));
+    s.Tick(1066);
+    CHECK(fake.windows[2] == std::vector<float>{0, 0, 0, 0, 0});   // (another tab's place: not this one's)
+
+    REQUIRE(s.Receive("{\"t\":\"rect\",\"tab\":0,\"x0\":\"x\",\"y0\":0,\"x1\":1e300,\"y1\":1,\"aspect\":1,\"open\":true}"));
+    s.Tick(1100);
+    CHECK(fake.windows[3][0] == 0.0f);   // (not numbers, or out of range: 0, which the module's Window::Valid refuses)
+    CHECK(fake.windows[3][2] == 0.0f);
+
+    REQUIRE(s.Receive("{\"t\":\"rect\",\"tab\":0,\"x0\":0.4,\"y0\":0,\"x1\":1,\"y1\":1,\"aspect\":1.7778,\"open\":false}"));
+    s.Tick(1133);
+    CHECK(fake.windows[4] == std::vector<float>{0, 0, 0, 0, 0});   // (closed)
+
+    REQUIRE(s.Receive("{\"t\":\"rect\",\"tab\":0,\"x0\":0.4,\"y0\":0,\"x1\":1,\"y1\":1,\"aspect\":1.7778,\"open\":true}"));
+    s.Close();   // (the connection went: the next window says its place again)
+    CHECK_FALSE(s.rect().open);
+}
+
+TEST_CASE("squadala ui: want restart says how and asks in the player's words, only yes restarts") {
+    FakeMenu fake;
+    Session s(fake.Bind(), "test");
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1}"));
+    Drain(s.out());
+    fake.wants = {-4};
+    s.Tick(1000);
+    auto w = Of(Drain(s.out()), "want");
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].Text("what") == "restart");
+    CHECK(w[0].Text("how") == "kit");
+    CHECK(w[0].Text("text") == "Restart the game now?");
+    fake.ask = {false, "x"};
+    fake.wants = {-4};
+    s.Tick(1033);
+    w = Of(Drain(s.out()), "want");
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].Text("how") == "longshot");
+
+    REQUIRE(s.Receive("{\"t\":\"restart\",\"answer\":\"no\"}"));
+    REQUIRE(s.Receive("{\"t\":\"restart\",\"answer\":\"yes\"}"));
+    REQUIRE(s.Receive("{\"t\":\"restart\"}"));
+    CHECK(fake.restarts == std::vector<int>{0, 1, 0});
+}
+
+namespace {
+
+void SetEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value != nullptr ? value : "");
+#else
+    if (value != nullptr) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+
+int g_quit_code = -1;
+void FakeQuit(int code) {
+    g_quit_code = code;
+}
+
+}  // namespace
+
+TEST_CASE("squadala ui: the module's restart goes through the kit only in a kit game, with the host's close") {
+    const char* names[] = {HOS_COOP_RESTART_KIT_START_ENV, HOS_COOP_RESTART_KIT_ENV, HOS_COOP_RESTART_LOCAL_HOST_ENV,
+                           HOS_COOP_RESTART_LOOP_ENV};
+    for (const char* n : names) SetEnv(n, nullptr);
+    CoopUiRestart::SetQuit(&FakeQuit);
+    g_quit_code = -1;
+
+    // Not the kit's game: Longshot's own restart, nothing done here.
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_DIRECT);
+    CHECK_FALSE(CoopUiRestart::Kit());
+    CHECK_FALSE(CoopUiRestart::Restart(nullptr));
+    CHECK(g_quit_code == -1);
+
+    const std::filesystem::path kit = std::filesystem::temp_directory_path() / "squadala-ui-restart-test";
+    std::filesystem::create_directories(kit);
+    SetEnv(HOS_COOP_RESTART_KIT_START_ENV, "1");
+    SetEnv(HOS_COOP_RESTART_KIT_ENV, kit.string().c_str());
+#ifdef _WIN32
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_DIRECT);   // (no start file in the kit's folder)
+    { std::ofstream(kit / HOS_COOP_RESTART_START_FILE) << "@echo off\r\n"; }
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_KIT_SPAWN);
+    CHECK(CoopUiRestart::Kit());
+    // (Restart itself would start the file in a new console: proven by v3's same code, patch 0072, and the owner's play)
+#else
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_DIRECT);   // (start.sh does not wait to start itself again)
+    SetEnv(HOS_COOP_RESTART_LOOP_ENV, "1");
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_KIT_EXIT);
+    CHECK(CoopUiRestart::Kit());
+    CHECK(CoopUiRestart::Restart(nullptr));
+    CHECK(g_quit_code == HOS_COOP_RESTART_EXIT_CODE);   // (the close with 75: start.sh starts itself again)
+#endif
+    SetEnv(HOS_COOP_RESTART_LOCAL_HOST_ENV, "1");   // a local co-op game on one PC: never the kit's start file
+    CHECK(CoopUiRestart::How() == HOS_COOP_RESTART_DIRECT);
+    CHECK_FALSE(CoopUiRestart::Kit());
+    SetEnv(HOS_COOP_RESTART_LOCAL_HOST_ENV, nullptr);
+
+    CoopUiRestart::SetQuit(nullptr);   // no close from the host (v3's Hookshot): never the module's restart
+    CHECK_FALSE(CoopUiRestart::Kit());
+    CHECK_FALSE(CoopUiRestart::Restart(nullptr));
+
+    for (const char* n : names) SetEnv(n, nullptr);
+    std::error_code ec;
+    std::filesystem::remove_all(kit, ec);
 }

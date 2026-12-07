@@ -32,6 +32,7 @@
 #pragma once
 
 #include <charconv>
+#include <cstdio>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -365,52 +366,109 @@ struct Reader {
 
 }  // namespace detail
 
+// One "characters" row as read (ReadRows): the mod's stored number, name, "picker" and model file number.
+struct CharacterRow {
+    std::int32_t number = 0;
+    bool has_number = false;
+    bool picker = false;
+    std::string name;
+    std::optional<std::int32_t> file;   // "file": the C<NNN> of its model (Player_<Age>_C<NNN>), when the row has one
+};
+
+namespace detail {
+// The "characters" rows in file order; false when the list cannot be read to its end (the rows read so far are kept).
+inline bool ReadRows(std::string_view text, std::vector<CharacterRow>& out) {
+    const auto key = text.find("\"characters\"");
+    if (key == std::string_view::npos) return false;
+    Reader r{text, key + 12};
+    if (!r.Eat(':') || !r.Eat('[')) return false;
+    if (r.Eat(']')) return true;
+    while (r.Eat('{')) {
+        CharacterRow row;
+        while (!r.Eat('}')) {
+            const auto k = r.String();
+            if (!k || !r.Eat(':')) return false;
+            r.Space();
+            if (*k == "number" || *k == "picker" || *k == "file") {
+                const std::size_t from = r.at;
+                if (!r.Skip()) return false;
+                std::string_view v = text.substr(from, r.at - from);
+                while (!v.empty() && IsSpace(v.back())) v.remove_suffix(1);
+                if (*k == "picker") {
+                    row.picker = v == "true";
+                } else {
+                    std::int32_t n = 0;
+                    const auto res = std::from_chars(v.data(), v.data() + v.size(), n);
+                    const bool ok = res.ec == std::errc{} && n >= 0;
+                    if (*k == "number") {
+                        row.has_number = ok;
+                        row.number = n;
+                    } else if (ok) {
+                        row.file = n;
+                    }
+                }
+            } else if (*k == "name") {
+                const auto v = r.String();
+                if (!v) return false;
+                row.name = *v;
+            } else if (!r.Skip()) {
+                return false;
+            }
+            r.Eat(',');
+        }
+        out.push_back(std::move(row));
+        if (!r.Eat(',')) return r.Eat(']');
+    }
+    return false;
+}
+}  // namespace detail
+
 // The characters a player can pick on the mod's page: the "characters" rows with "picker": true, in file order, by the
 // mod's stored number and name (a row without a number or a name is left out; a list that cannot be read is empty).
 // Which of them have a model on this PC is CoopCharSlots::Installed's question (Pickable).
 inline std::vector<Character> ParseCharacters(std::string_view text) {
+    std::vector<CharacterRow> rows;
+    detail::ReadRows(text, rows);
     std::vector<Character> out;
-    const auto key = text.find("\"characters\"");
-    if (key == std::string_view::npos) return out;
-    detail::Reader r{text, key + 12};
-    if (!r.Eat(':') || !r.Eat('[')) return out;
-    while (r.Eat('{')) {
-        Character c;
-        bool has_number = false, picker = false;
-        std::string name;
-        while (!r.Eat('}')) {
-            const auto k = r.String();
-            if (!k || !r.Eat(':')) return out;
-            r.Space();
-            if (*k == "number" || *k == "picker") {
-                const std::size_t from = r.at;
-                if (!r.Skip()) return out;
-                std::string_view v = text.substr(from, r.at - from);
-                while (!v.empty() && detail::IsSpace(v.back())) v.remove_suffix(1);
-                if (*k == "picker") {
-                    picker = v == "true";
-                } else {
-                    std::int32_t n = 0;
-                    const auto res = std::from_chars(v.data(), v.data() + v.size(), n);
-                    has_number = res.ec == std::errc{} && n >= 0;
-                    c.number = n;
-                }
-            } else if (*k == "name") {
-                const auto v = r.String();
-                if (!v) return out;
-                name = *v;
-            } else if (!r.Skip()) {
-                return out;
-            }
-            r.Eat(',');
-        }
-        if (has_number && picker && !name.empty()) {
-            c.name = std::move(name);
-            out.push_back(std::move(c));
-        }
-        if (!r.Eat(',')) break;
+    for (auto& row : rows) {
+        if (row.has_number && row.picker && !row.name.empty()) out.push_back(Character{row.number, std::move(row.name)});
     }
     return out;
+}
+
+// Row 519 (3.2): our own pick's "installed" test = the Character Select mod's OWN model files, the ones the game loads
+// for Link (not the puppet pack's map, which is for other players' puppets: a kept pack variant made without the NPC
+// models reverted picks the mod could show). The stored number -> model file number of every "picker" row with a
+// "number" and a "file" whose player_<child|adult>_c<NNN>.player_<child|adult>.bfres.zs is in `model_names` (the mod's
+// romfs/Model listing, lower case: CoopManifestCache::FileNames); either age is enough, as tools/puppet_pack/build.py
+// find_characters and CoopPuppetConfig's PackCharacterFiles. Nothing when the list cannot be read (unknown: a pick is
+// kept: CoopPuppetConfig::OwnCharacterFiles).
+template <class Names>
+inline std::map<std::uint16_t, std::uint16_t> OwnFilesOfRows(const std::vector<CharacterRow>& rows, const Names& model_names) {
+    std::map<std::uint16_t, std::uint16_t> out;
+    for (const auto& row : rows) {
+        if (!row.picker || !row.has_number || !row.file || row.number > 0xFFFF || *row.file > 0xFFFF) continue;
+        bool there = false;
+        char name[96];
+        for (const char* v : {"child", "adult"}) {
+            std::snprintf(name, sizeof name, "player_%s_c%03u.player_%s.bfres.zs", v, static_cast<unsigned>(*row.file), v);
+            if (model_names.count(std::string(name)) != 0) there = true;
+        }
+        if (there) out.emplace(static_cast<std::uint16_t>(row.number), static_cast<std::uint16_t>(*row.file));
+    }
+    return out;
+}
+template <class Names>
+inline std::optional<std::map<std::uint16_t, std::uint16_t>> OwnFilesOrUnknown(std::string_view characters_json,
+                                                                               const Names& model_names) {
+    std::vector<CharacterRow> rows;
+    if (!detail::ReadRows(characters_json, rows)) return std::nullopt;
+    return OwnFilesOfRows(rows, model_names);
+}
+// The same map; a list that cannot be read is an empty one (no model of the mod is known).
+template <class Names>
+inline std::map<std::uint16_t, std::uint16_t> OwnFiles(std::string_view characters_json, const Names& model_names) {
+    return OwnFilesOrUnknown(characters_json, model_names).value_or(std::map<std::uint16_t, std::uint16_t>{});
 }
 
 // The rows the settings page can offer: the pickable characters whose model is installed (`files` nothing: unknown,
