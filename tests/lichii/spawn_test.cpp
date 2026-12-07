@@ -2984,3 +2984,67 @@ TEST_CASE("farore point: the owner's remove deletes the copy") {
     CHECK(removed);
     CHECK(Of<proto::ObjectSpawn>(send).empty());  // never sent back
 }
+
+// anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): our shots the others draw as a
+// stand-in are pose sources while they are on the list (newest first); another player's are pose targets of theirs.
+TEST_CASE("anim-sync-all P2: our hookshot tip is a pose source while it lives, newest first; a bomb never") {
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    CHECK(sync.PoseSources().empty());
+    now += 33 * kMs;
+    sync.Tick(kScene, 1, now, {Made(0x7200, 0.0f, "Shootable_Hook"), Made(0x7300, 1.0f, "Item_Bomb")}, none, send,
+              copies);
+    CHECK(sync.PoseSources() == std::vector<std::uint64_t>{0x7200});
+    now += 33 * kMs;
+    sync.Tick(kScene, 1, now,
+              {Made(0x7200, 2.0f, "Shootable_Hook"), Made(0x7300, 1.0f, "Item_Bomb"),
+               Made(0x7400, 0.5f, "Weapon_Boomerang")},
+              none, send, copies);
+    CHECK(sync.PoseSources() == std::vector<std::uint64_t>{0x7400, 0x7200});  // the newest first (B2)
+    // The tip back in the hand (off the list): no longer a source.
+    for (int i = 0; i < 3; ++i) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {Made(0x7300, 1.0f, "Item_Bomb"), Made(0x7400, 0.5f, "Weapon_Boomerang")}, none,
+                  send, copies);
+    }
+    CHECK(sync.PoseSources() == std::vector<std::uint64_t>{0x7400});
+}
+
+TEST_CASE("anim-sync-all P2: another player's hook copy takes that player's poses, a bomb copy does not") {
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::map<std::uint64_t, std::uint64_t> live;
+    std::uint64_t now = 5'000'000;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    std::uint32_t n = 0;
+    for (const char* actor : {"Shootable_HookLong", "Item_Bomb"}) {
+        proto::ObjectSpawn spawn;
+        spawn.id = {proto::ObjectKind::made, 3, ++n};
+        spawn.actor = actor;
+        spawn.state.time = {4'990'000, 0};
+        spawn.state.position = proto::Vec3{10.0f, 1.0f, 2.0f};
+        spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+        sync.Receive(Wire(spawn, 3));
+    }
+    now += 33 * kMs;
+    copies.clear();
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    REQUIRE(copies.size() == 2);
+    std::map<std::uint64_t, std::uint8_t> pose_of;
+    for (const Copy& c : copies) {
+        CHECK(c.pose_of == (c.actor == "Shootable_HookLong" ? 3 : 0));
+        if (c.pose_of != 0) pose_of[c.key] = c.pose_of;
+        live[c.key] = 0x9000 + c.key;
+    }
+    const auto targets = CoopSpawn::PoseTargetsOf(pose_of, live);
+    REQUIRE(targets.size() == 1);
+    CHECK(targets[0].number == 3);
+    CHECK(targets[0].actor == live[targets[0].order]);
+    // Not made yet (no actor): no target.
+    CHECK(CoopSpawn::PoseTargetsOf(pose_of, {}).empty());
+}

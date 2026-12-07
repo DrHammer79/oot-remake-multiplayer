@@ -1402,3 +1402,79 @@ TEST_CASE("anim-sync-all: Link riding and his Epona stay in the stream's budget,
         CHECK(horse_sends > 0);
     }
 }
+
+// anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): our hookshot tip (its model is the
+// whole chain, 128 bones) goes as a pose of its own skeleton while it lives, by the same source list as the horse.
+TEST_CASE("anim-sync-all P2: our hookshot chain goes as a pose of its own skeleton while the tip lives, none after") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t player = 0x6e0000000, tip = 0x6f0000000;
+    MakeActor(g, player, "Player_Adult");
+    const std::uint64_t local = MakeActor(g, tip, kChainModel, kChainBones);
+    MakePlayerChain(g, player);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kChainBones, kChainModel);
+    g.Put(local + 127 * paddr::kLocalStride + 0x50, CoopPose::Vec3{0.0f, 0.0f, 0.35f});  // the tip's bone out
+
+    CoopPose::SetSources(CoopPose::SourceKind::shot, {tip});
+    std::set<std::uint16_t> sent;
+    bool out_far = false;
+    std::uint64_t now = 400'000;
+    for (int frame = 0; frame < 3 * 60; ++frame) {
+        now += 16;
+        CoopPose::OnCalcFrame(g, kMain, {}, now);
+        std::size_t bytes = 0;
+        for (const auto& m : CoopPose::TakeOutgoing(now * 1000, now)) {
+            bytes += CoopPose::WireBytes(m);
+            if (m.skeleton != id) continue;
+            for (const auto& b : m.bones) {
+                sent.insert(b.bone);
+                if (b.bone == 127 && b.translation && Near(CoopPose::UnpackUnit(*b.translation)[2], 0.35f, 1e-3f)) {
+                    out_far = true;
+                }
+            }
+        }
+        CHECK(bytes <= CoopPose::PlanFor(0).bytes);  // Link and the chain in one budget
+    }
+    CHECK(sent.size() == kChainBones);
+    CHECK(out_far);
+
+    // The tip back in the hand (off the list: no source): its poses stop.
+    CoopPose::SetSources(CoopPose::SourceKind::shot, {});
+    now += 100;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);
+    for (const auto& m : CoopPose::TakeOutgoing(now * 1000, now)) CHECK(m.skeleton != id);
+}
+
+TEST_CASE("anim-sync-all P2: their chain's poses go on their newest hook copy, which then plays no AS command") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t copy = 0x700000000;
+    const std::uint64_t local = MakeActor(g, copy, kChainModel, kChainBones);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kChainBones, kChainModel);
+    coop::protocol::PlayerPose m;
+    m.player_number = 3;
+    m.skeleton = id;
+    for (std::uint16_t i = 0; i < kChainBones; ++i) {
+        coop::protocol::PoseBone b;
+        b.bone = i;
+        b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+        b.translation = CoopPose::PackUnit({0.0f, i == 127 ? 0.5f : 0.0f, 0.0f});
+        b.scale = CoopPose::PackUnit({1.0f, 1.0f, 1.0f});
+        m.bones.push_back(b);
+    }
+    const std::uint64_t t0 = 500'000;
+    CHECK(!CoopPose::DrivesCopyActor(copy, t0));
+    CoopPose::Receive(m, t0);
+    const std::vector<CoopPose::CopyTarget> targets{{3, copy, 41}};
+    CoopPose::WriteCopies(g, targets, t0 + 200);
+    CHECK(Near(BoneY(g, local, 127), 0.5f, 1e-3f));
+    CHECK(CoopPose::DrivesCopyActor(copy, t0 + 200));
+    CHECK(CoopPose::DrivesCopy(3, id, t0 + 200));
+    // Its player stops sending (the tip gone): the copy plays its AS command again.
+    CoopPose::WriteCopies(g, targets, t0 + CoopPose::kFreshMs + 300);
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0 + CoopPose::kFreshMs + 300));
+}
