@@ -660,14 +660,47 @@ function Get-KitLocalBlocked([datetime]$Since, [string[]]$Exes) {
 # Row 508: the red line for player $Player's game ($Game, from $Exe) that closed right after its start, and why when
 # Defender says it blocked it. Written to the kit's logs\local-coop.log too (collect-logs takes logs\*.log).
 # $Log: the game's log to name (v4: the profile's run log), else the v3 game's beside $Exe (kit-paths.ps1 Get-KitV3GameLog).
-function Get-KitLocalClosedLine([int]$Player, $Game, [string]$Exe, [datetime]$Since, [string]$Log = '') {
+# $Layout: the caller's layout, v3 (Start-KitLocalCoop / Add-KitLocalCoop) or v4 (Start-KitLocalCoopV4 / Add-KitLocalCoopV4);
+# never guessed from $Exe's path (a v3 game 1 is the kit's own exe, not local-players\playerN).
+function Get-KitLocalClosedLine([int]$Player, $Game, [string]$Exe, [datetime]$Since, [string]$Log = '', [ValidateSet('', 'v3', 'v4')][string]$Layout = '') {
     $who = if ($Player -eq 1) { 'game 1 (the host)' } else { "game $Player" }
     $log = if ($Log) { $Log } else { Get-KitV3GameLog (Split-Path -Parent $Exe) }
     $lines = @("Local co-op: $who closed right after its start (exit code $(Get-KitLocalExitCode $Game)). Its log: $log. Run collect-logs.cmd and send the zip.")
     if (@(Get-KitLocalBlocked $Since @($Exe)).Count) {
-        $lines += "  Windows Security (Controlled folder access) blocked $who ($Exe). Allow it: Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access > add each player's longshot.exe, or move the kit to C:\Squadala."
+        # (B1: v3 runs game 1 from the kit's own exe and game N from local-players\playerN\longshot.exe, each an app of its
+        # own for Controlled folder access; Longshot 4 runs every player from the one game exe)
+        $add = switch ($Layout) {
+            'v3' { "add each player's $(Split-Path -Leaf $Exe) (game 1: the kit's game; games 2 and up: its local-players\playerN)" }
+            'v4' { "add $Exe (every player's game is this one exe)" }
+            default { "add $Exe" }
+        }
+        $lines += "  Windows Security (Controlled folder access) blocked $who ($Exe). Allow it: Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access > $add, or move the kit to C:\Squadala."
+    }
+    $gfx = Get-KitLocalGraphicsError $log
+    if ($gfx) {
+        $lines += "  Its log ends with a graphics error: '$gfx'. Each game needs its own graphics memory ($(Get-KitLocalGpuText)): try fewer players, or a lower resolution scale and DLSS off, and close other programs that use the GPU."
     }
     return $lines
+}
+
+# Row 508 (cause B2): the last line of a game's log ($Log) that says its graphics device or memory failed (Vulkan
+# errors, out of device/video memory, a lost device), cut to 200 characters; '' when none or unreadable.
+function Get-KitLocalGraphicsError([string]$Log) {
+    try {
+        if (-not $Log -or -not (Test-Path -LiteralPath $Log -PathType Leaf)) { return '' }
+        $hit = @(Get-Content -LiteralPath $Log -Tail 80 -ErrorAction Stop | Where-Object { $_ -match '(?i)VK_ERROR|vulkan\b.*\b(fail|error|lost)|out of (device |video |gpu |graphics )?memory|device[ _]?lost|DXGI_ERROR|failed to (create|allocate)\b.*\b(device|memory|image|buffer|swapchain)' }) | Select-Object -Last 1
+        if (-not $hit) { return '' }
+        $t = "$hit".Trim()
+        if ($t.Length -gt 200) { $t = $t.Substring(0, 200) + '...' }
+        return $t
+    } catch { return '' }
+}
+
+# Row 508 (cause B2): "<GPU> <N> GB" for each adapter (Get-KitGpuMemory, kit-paths.ps1), 'GPU memory unknown' when none.
+function Get-KitLocalGpuText {
+    $g = @(Get-KitGpuMemory | ForEach-Object { "$($_.Name) $($_.GB) GB" })
+    if ($g.Count) { return "GPU: $($g -join ', ')" }
+    return 'GPU memory unknown'
 }
 
 # Writes $Lines to the kit's logs\local-coop.log (the console lines of a local start that the zip must have).
@@ -866,6 +899,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
     $exes = @($Exe) + @($folders | ForEach-Object { Join-Path $_ (Split-Path -Leaf $Exe) })
+    Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
     $prot = Get-KitLocalProtected $Kit
     if ($prot) {
         Write-Host "Local co-op: Controlled folder access (Windows Security) protects $prot, where this kit is. If a game closes at once, allow each player's game there too: $(($exes | Select-Object -Skip 1) -join ', ')" -ForegroundColor Yellow
@@ -898,7 +932,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
             $tp = $p
             $why = Wait-KitLocalPastPrompts $g (Split-Path -Parent $exeN) $since $Pause -Tick { param($s) Write-Host "  still waiting for game $tp ($s s) ..." }.GetNewClosure()
             if ($why -ne 'exited') { continue }
-            $lines = @(Get-KitLocalClosedLine $p $g $exeN $since)
+            $lines = @(Get-KitLocalClosedLine $p $g $exeN $since -Layout v3)
             $said[$p] = $true
             if ($p -eq 1) {
                 $lines += 'Local co-op: no other game was started (they would join game 1, which closed).'
@@ -924,7 +958,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     foreach ($p in $closed) {
         if ($said[$p]) { continue }
         $i = [array]::IndexOf($who, $p)
-        $lines = @(Get-KitLocalClosedLine $p $games[$i] $exes[$p - 1] $began)
+        $lines = @(Get-KitLocalClosedLine $p $games[$i] $exes[$p - 1] $began -Layout v3)
         foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
         Write-KitLocalLog $Kit $lines
     }
@@ -997,6 +1031,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
+    Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $place = Get-KitLocalLayout $Players
@@ -1026,7 +1061,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     $placing = Set-KitLocalWindows $games 120 $place $who
     Write-Host "Local co-op: $($placing.Placed) of $Players windows placed."
     foreach ($p in @($placing.Closed)) {
-        $lines = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($who, $p)] $layouts[$p - 1].GameExe $began $layouts[$p - 1].RunLog)
+        $lines = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($who, $p)] $layouts[$p - 1].GameExe $began $layouts[$p - 1].RunLog -Layout v4)
         foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
         Write-KitLocalLog $Kit $lines
     }
@@ -1178,7 +1213,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             $said = @()
             foreach ($p in $gone) {
                 $lp = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install $p)
-                $cl = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($started, $p)] $lp.GameExe $began $lp.RunLog)
+                $cl = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($started, $p)] $lp.GameExe $began $lp.RunLog -Layout v4)
                 foreach ($l in $cl) { Write-Host $l }
                 $said += $cl
             }
@@ -1252,7 +1287,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
             if ($want.Count -and (Wait-KitLocalPastPrompts $host1 $game $hostSince $Pause) -eq 'exited') {
                 # (row 508: game 1 started again and closed during its wait: no host for the others, as 'lost')
                 $failed += $want; $want = @()
-                $closedLines = @(Get-KitLocalClosedLine 1 $host1 $Exe $hostSince)
+                $closedLines = @(Get-KitLocalClosedLine 1 $host1 $Exe $hostSince -Layout v3)
                 Write-KitLocalLog $Kit $closedLines
                 $problem = "$($closedLines -join ' ') No other game was started. Start Squadala.bat again (or Start Squadala Local Co-op.bat) to play."
                 Show-KitLocalProblem $Kit "Local co-op: game 1 closed after its restart. $problem"
@@ -1273,7 +1308,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         foreach ($p in $want) {
             $exeN = Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)
             if ($last -and (Wait-KitLocalPastPrompts $last.Game $last.Folder $last.Since $Pause) -eq 'exited') {
-                $cl = @(Get-KitLocalClosedLine $last.Player $last.Game $last.Exe $last.Since)
+                $cl = @(Get-KitLocalClosedLine $last.Player $last.Game $last.Exe $last.Since -Layout v3)
                 foreach ($l in $cl) { Write-Host $l }
                 Write-KitLocalLog $Kit $cl
                 $closedSaid += $last.Player
@@ -1308,7 +1343,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
             $said = @()
             foreach ($p in $gone) {
                 $i = [array]::IndexOf($started, $p)
-                $cl = @(Get-KitLocalClosedLine $p $games[$i] (Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)) $began)
+                $cl = @(Get-KitLocalClosedLine $p $games[$i] (Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)) $began -Layout v3)
                 foreach ($l in $cl) { Write-Host $l }
                 $said += $cl
             }
