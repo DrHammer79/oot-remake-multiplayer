@@ -246,7 +246,7 @@ function Read-KitLocalPlayers([string]$Kit, [int]$Seconds = 15, [scriptblock]$Re
         $n = [Math]::Max(2, (Get-KitLocalPlayersLast $Kit))
         $problems = @(Get-KitLocalProblems $Kit $n $Monitors)
         if ($problems) { return Invoke-KitLocalSetup $Kit $n $problems $Seconds $ReadKey $Monitors }
-        Write-Host "Starting the last setup: $(Get-KitLocalSetupSummary $Kit $Monitors). Next start: press S to change it."
+        Write-Host "Starting the last setup: $(Get-KitLocalSetupSummary $Kit). Next start: press S to change it."
         return $n
     }
     $n = if ($asked -match '^[2-4]$') { [int]$asked } else { 0 }
@@ -262,12 +262,32 @@ function Test-KitLocalSaved([string]$Kit) {
     return [bool]"$(Get-KitLocalIniValue $text 'local_layout')"
 }
 
-# The Problems of the saved plan for $Players games (Get-KitLocalPlan's; none when no layout is saved).
+# Is this a Longshot 4 kit (the 0.14 start, longshot-install.ps1 Get-SquadalaProgramSource: longshot4\Longshot.exe and its
+# squadala-program.json)? Longshot 4 has no split screen (Start-KitLocalSplit is the 0.13 game's, patch 0047's views).
+# (the same rule, read here: the hint at Start Squadala's start comes before longshot-install.ps1 is loaded)
+function Test-KitLocalV4([string]$Kit) {
+    if (-not $Kit) { return $false }
+    $dir = Join-Path $Kit 'longshot4'
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'Longshot.exe') -PathType Leaf)) { return $false }
+    try { return [bool]"$(([System.IO.File]::ReadAllText((Join-Path $dir 'squadala-program.json')) | ConvertFrom-Json).made_for)" } catch { return $false }
+}
+
+# The ONE plan a setup starts (the setup window's picture, its Problems, Get-KitLocalProblems, Get-KitLocalSetupSummary):
+# $Choice = @{ Players; Split; Layout; Monitors; Share; Fit } (Get-KitLocalSetupStart's or the window's). Split screen is
+# only on the 0.13 game (-V4: never): one game, full screen on player 1's monitor (Start-KitLocalSplit; the views are
+# the game's own), else $Choice.Players games by Get-KitLocalPlan. Returns @{ Split (what the start does); Plan }.
+function Get-KitLocalSetupPlan([object[]]$Monitors, [hashtable]$Choice, [switch]$V4) {
+    $split = [bool]$Choice.Split -and -not $V4
+    $planChoice = if ($split) { @{ Layout = 'monitors'; Monitors = @(@($Choice.Monitors) | Select-Object -First 1); Share = 'side'; Fit = 'fill' } } else { $Choice }
+    return @{ Split = $split; Plan = (Get-KitLocalPlan $Monitors $(if ($split) { 1 } else { [int]$Choice.Players }) $planChoice) }
+}
+
+# The Problems of the saved setup for $Players games (Get-KitLocalSetupPlan's: split- and v4-aware; none when no layout is saved).
 function Get-KitLocalProblems([string]$Kit, [int]$Players, [object[]]$Monitors = $null) {
-    $choice = Get-KitLocalChoice $Kit
-    if (-not $choice.Layout -or $Players -lt 2) { return @() }
+    if ($Players -lt 2 -or -not (Get-KitLocalChoice $Kit).Layout) { return @() }
     if (-not $Monitors) { $Monitors = Get-KitLocalMonitors }
-    return @((Get-KitLocalPlan $Monitors $Players $choice).Problems)
+    $c = Get-KitLocalSetupStart $Kit $Players
+    return @((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems)
 }
 
 # The words for each local_layout (the setup window's list, the hint's "last setup").
@@ -283,38 +303,65 @@ $script:KitLocalLayoutWords = [ordered]@{
 $script:KitLocalLayoutShort = @{ auto = 'auto'; monitors = 'own monitor each'; side = 'side by side'; stacked = 'top and bottom'
     quarters = 'quarters'; tile = 'shared monitor'; free = 'free windows' }
 
-# "2 players, own monitor each" (the saved setup, for the hint and the L line).
-function Get-KitLocalSetupSummary([string]$Kit, [object[]]$Monitors = $null) {
+# "2 players, own monitor each" (the saved setup, for the hint and the L line; split only where the start does it:
+# Get-KitLocalSetupStart's Split, never on Longshot 4).
+function Get-KitLocalSetupSummary([string]$Kit) {
     $c = Get-KitLocalSetupStart $Kit
     $how = if ($c.Split) { 'split screen' } else { $w = $script:KitLocalLayoutShort[$c.Layout]; if ($w) { $w } else { $c.Layout } }
     return "$($c.Players) players, $how"
 }
 
 # What the setup window starts with: the saved keys (Get-KitLocalChoice), the count $Players (0: the saved local_players,
-# else local-players.txt, else 2), local_split, layout auto when none is saved (phase 2's default). Looks: per player
-# @{ Name; Color } ('' = keep what that player's coop.ini has).
+# else local-players.txt, else 2), local_split (off on Longshot 4: V4, Test-KitLocalV4), layout auto when none is saved
+# (phase 2's default). Looks: per player @{ Name; Color } ('' = keep that player's own).
 function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
     $c = Get-KitLocalChoice $Kit
     if ($Players -lt 2 -or $Players -gt 4) { $Players = [Math]::Max(2, (Get-KitLocalPlayersLast $Kit)) }
     $looks = @(1..4 | ForEach-Object { @{ Name = ''; Color = '' } })
-    return @{ Players = $Players; Split = (Get-KitLocalSplitWanted $Kit); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
+    $v4 = Test-KitLocalV4 $Kit
+    return @{ Players = $Players; V4 = $v4; Split = ((Get-KitLocalSplitWanted $Kit) -and -not $v4); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
         Monitors = @($c.Monitors); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks }
 }
 
-# The window's Start: every key into the kit's coop-options.ini (local_players, local_split, local_layout,
-# local_monitors, local_share, local_fit). Names/colours go into each player's coop.ini at this start (Write-KitLocalPlayer
-# reads $script:KitLocalSetupLooks).
+# The window's Start: every key into the kit's coop-options.ini (local_players, local_split (not on Longshot 4: it has
+# no split screen, the key stays as it is), local_layout, local_monitors, local_share, local_fit). The looks, this start
+# ($script:KitLocalSetupLooks; '' = keep): player 1's colour is the kit's own color (the file the game's look row writes
+# for game 1, coop_title.cpp LookFile) and LICHII_COOP_COLOR (play.ps1 read it before; the start hands it to game 1);
+# player 1's name: Set-KitLocalPlayer1Name at the start; players 2-4: Write-KitLocalPlayer.
 function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     $file = Join-Path $Kit 'coop-options.ini'
     $text = ''
     try { $text = [System.IO.File]::ReadAllText($file) } catch { }
     $mon = @($Choice.Monitors | ForEach-Object { "$_".Trim() })
     while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
-    $set = @(@('local_players', "$($Choice.Players)"), @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })),
-        @('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
+    $set = @(, @('local_players', "$($Choice.Players)"))
+    if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
+    $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
+    $script:KitLocalSetupLooks = @($Choice.Looks)
+    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
+    if ($c1) { $set += , @('color', $c1); $env:LICHII_COOP_COLOR = $c1 }
     foreach ($kv in $set) { $text = Set-KitLocalIniValue $text $kv[0] $kv[1] -Spaced }
     [System.IO.File]::WriteAllText($file, $text)
-    $script:KitLocalSetupLooks = @($Choice.Looks)
+}
+
+# Player $Player's look from the setup window at this start: @{ Name; Color } ('' = keep that player's own). A name the
+# game would not take (coop-ini.ps1 Test-CoopName) is kept as the player's own.
+function Get-KitLocalSetupLook([int]$Player) {
+    $want = $null
+    if ($script:KitLocalSetupLooks -and @($script:KitLocalSetupLooks).Count -ge $Player) { $want = @($script:KitLocalSetupLooks)[$Player - 1] }
+    $name = if ($want) { "$($want.Name)".Trim() } else { '' }
+    if ($name -and (Get-Command Test-CoopName -ErrorAction SilentlyContinue) -and -not (Test-CoopName $name)) { $name = '' }
+    return @{ Name = $name; Color = $(if ($want) { "$($want.Color)".Trim() } else { '' }) }
+}
+
+# Player 1's name from the setup window into game 1's own coop.ini ($CoopIni: v3 beside the game's exe, v4 profile 1's,
+# Get-KitV4Layout CoopIni), where the game reads its name (Options::Read). Nothing when the window left it empty.
+function Set-KitLocalPlayer1Name([string]$CoopIni) {
+    $name = (Get-KitLocalSetupLook 1).Name
+    if (-not $name -or -not $CoopIni) { return }
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($CoopIni) } catch { }
+    [System.IO.File]::WriteAllText($CoopIni, (Set-KitLocalIniValue $text 'name' $name -Spaced))
 }
 
 # The setup window for $Players games (0: the saved count), $Problems said at its top (why it opened). Start: the keys
@@ -499,12 +546,10 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     $before = ''
     try { $before = [System.IO.File]::ReadAllText($ini) } catch { }
     $name = Get-KitLocalIniValue $before 'name'
-    $want = $null
-    if ($script:KitLocalSetupLooks -and @($script:KitLocalSetupLooks).Count -ge $Player) { $want = @($script:KitLocalSetupLooks)[$Player - 1] }   # (the setup window's, this start)
-    if ($want -and "$($want.Name)".Trim()) { $name = "$($want.Name)".Trim() }
+    $want = Get-KitLocalSetupLook $Player   # (the setup window's, this start)
+    if ($want.Name) { $name = $want.Name }
     if (-not $name) { $name = "Player $Player" }
     $look = @(($before -split "`r?`n") | Where-Object { $_ -match '^\s*(color|look_[a-z_]+)\s*=' })
-    if ($want -and "$($want.Color)".Trim()) { $look = @($look | Where-Object { $_ -notmatch '^\s*color\s*=' }) + "color = $("$($want.Color)".Trim())" }
     $text = "# Local co-op (Start Squadala, scripts\local-coop.ps1): player $Player of this PC, written at each start.`r`n" +
         "server = 127.0.0.1`r`nport = $Port`r`nname = $name`r`npassword = $Password`r`n" + $(if ($look) { ($look -join "`r`n") + "`r`n" } else { '' })
     [System.IO.File]::WriteAllText($ini, $text)
@@ -518,6 +563,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     }
     if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_PAD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_PAD' "$Player" }
     if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD' 'off' }
+    # (the window's tunic: this game's look file, coop-player.ini over the kit's coop-options.ini; coop_title.cpp LookFile.
+    # coop.ini's color is read only by a game with neither file, never by a local co-op game.)
+    if ($want.Color) { $mine = Set-KitLocalIniValue $mine 'color' $want.Color -Spaced }
     [System.IO.File]::WriteAllText($own, $mine)
     [System.IO.File]::WriteAllText((Join-Path $Inst 'coop-kit.txt'), "$Kit`r`n")
     $key = Join-Path $Inst 'player-key.txt'
@@ -1264,7 +1312,8 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     $port = Get-KitLocalPort
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
-    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
+    Set-KitLocalPlayer1Name (Join-Path $game 'coop.ini')
     $split = Start-KitLocalSplit $Kit $Exe $Players
     if ($split) { return @($split) }
     $folders = @()
@@ -1412,7 +1461,8 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     $port = Get-KitLocalPort
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
-    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
+    Set-KitLocalPlayer1Name $l1.CoopIni
     $layouts = @($l1)
     for ($p = 2; $p -le $Players; $p++) {
         $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
