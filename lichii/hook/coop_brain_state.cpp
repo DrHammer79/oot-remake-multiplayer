@@ -6,6 +6,7 @@
 #include "coop_move_probe.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -285,7 +286,7 @@ std::optional<std::int32_t> Table::MoveOf(CoopPuppet::Guest& guest, std::uint64_
     return static_cast<std::int32_t>(move->current);
 }
 
-std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor) {
+std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot_index) {
     std::uint64_t components = 0;
     std::uint64_t target = 0;
     if (!guest.Read(actor + addr::kActorComponents, &components, sizeof components) || components == 0 ||
@@ -294,13 +295,65 @@ std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor) 
         target == ~std::uint64_t{0}) {
         return 0;
     }
-    static_assert(kRollTargetSlot < addr::kTargetSlotCount);
-    const std::uint64_t slot = target + addr::kTargetSlots + kRollTargetSlot * addr::kTargetSlotSize;
+    if (slot_index >= addr::kTargetSlotCount) {
+        return 0;
+    }
+    const std::uint64_t slot = target + addr::kTargetSlots + slot_index * addr::kTargetSlotSize;
     std::uint32_t flags = 0;
     if (!guest.Read(slot + addr::kTargetSlotFlags, &flags, sizeof flags) || (flags & addr::kTargetHasPos) == 0) {
         return 0;  // (no place set in it: nothing to send, and nothing of ours to replace)
     }
     return slot + addr::kTargetSlotPos;
+}
+
+void Table::Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e) {
+    for (const AimSlot& row : kAimSlots) {
+        if (row.actor != e.member.name) {
+            continue;
+        }
+        std::array<std::int32_t, 3> want{};
+        bool all = true;
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            const BrainValue* v = ValueOf(e.in, row.keys[i]);
+            all = all && v != nullptr;
+            want[i] = v != nullptr ? v->value : 0;
+        }
+        if (!all) {
+            continue;  // (the owner's slot holds no place: nothing to aim at)
+        }
+        const std::uint64_t at = TargetPosAt(guest, actor, row.slot);
+        std::array<std::int32_t, 3> have{};
+        const bool placed = at != 0 && guest.Read(at, have.data(), sizeof have);
+        // N1/N2 proof: one line per new place of the owner's (each aim it sets), with what our slot held then.
+        const auto said = e.aim_said.find(row.slot);
+        const bool fresh = said == e.aim_said.end() || said->second != want;
+        const char* outcome = nullptr;
+        if (!placed) {
+            counts_.aims_unplaced += fresh ? 1 : 0;
+            outcome = "ours: no place: not written (it aims as its own)";
+        } else if (have == want) {
+            outcome = "ours: the same";
+        } else if (guest.Write(at, want.data(), sizeof want)) {
+            ++counts_.aims;
+            outcome = "written";
+        } else {
+            ++counts_.refused;
+            outcome = "write failed";
+        }
+        if (fresh) {
+            e.aim_said[row.slot] = want;
+            if (e.aim_notes < 120 || e.aim_notes % 50 == 0) {
+                const auto f = [](std::int32_t bits) { return static_cast<double>(std::bit_cast<float>(bits)); };
+                char text[256];
+                std::snprintf(text, sizeof text,
+                              ": aim slot %u: owner (%.1f, %.1f, %.1f), ours before (%.1f, %.1f, %.1f): %s", row.slot,
+                              f(want[0]), f(want[1]), f(want[2]), placed ? f(have[0]) : 0.0, placed ? f(have[1]) : 0.0,
+                              placed ? f(have[2]) : 0.0, outcome);
+                Note(e.member.name + text);
+            }
+            ++e.aim_notes;
+        }
+    }
 }
 
 bool Table::Find(CoopPuppet::Guest& guest, Entry& e) {
@@ -382,11 +435,11 @@ std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entr
             continue;
         }
         if (IsTarget(s.key.kind)) {
-            // Row 361: one axis of the place in its Target slot, as float bits.
-            const std::uint64_t at = TargetPosAt(guest, e.member.actor);
-            const std::uint64_t axis = s.key.kind == Kind::target_x ? 0 : s.key.kind == Kind::target_y ? 1 : 2;
+            // Row 361 / SH2: one axis of the place in its row's Target slot (kAimSlots), as float bits.
+            const auto aim = AimAxisOf(e.member.name, s.key.id);
+            const std::uint64_t at = aim ? TargetPosAt(guest, e.member.actor, aim->slot) : 0;
             std::int32_t bits = 0;
-            if (at != 0 && guest.Read(at + axis * sizeof bits, &bits, sizeof bits)) {
+            if (at != 0 && guest.Read(at + aim->axis * sizeof bits, &bits, sizeof bits)) {
                 out.values.push_back({s.key.id, bits});
             }
             continue;
@@ -523,6 +576,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             if (!Find(guest, e)) {
                 continue;
             }
+            Aim(guest, actor, e);  // SH2: no call, before the put-back's
             if (e.todo.empty()) {
                 const std::optional<BrainState> ours = ReadValues(guest, e);
                 if (!ours) {
@@ -608,9 +662,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     ++v;
                     continue;
                 }
-                const std::uint64_t at = TargetPosAt(guest, actor);
-                const std::uint64_t axis = key->kind == Kind::target_x ? 0 : key->kind == Kind::target_y ? 1 : 2;
-                if (at != 0 && guest.Write(at + axis * sizeof v->value, &v->value, sizeof v->value)) {
+                const auto aim = AimAxisOf(e.member.name, key->id);
+                const std::uint64_t at = aim ? TargetPosAt(guest, actor, aim->slot) : 0;
+                if (at != 0 && guest.Write(at + aim->axis * sizeof v->value, &v->value, sizeof v->value)) {
                     ++counts_.put;
                     ++counts_.targets;
                     ++e.put;
