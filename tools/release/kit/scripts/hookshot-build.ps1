@@ -223,6 +223,11 @@ if (-not $Out) {
     if ($last -and (Test-Path -LiteralPath $last -PathType Container)) { $Out = $last }
 }
 $Out = [System.IO.Path]::GetFullPath($Out)
+# Row 505 case 4: a folder given on the command line (or typed) on a drive that is gone now ends here in plain words,
+# before any work (a remembered one is checked where it is read: Get-KitHookshotGame).
+foreach ($given in @($PSBoundParameters['Out'], $Tools, $Work, $Game, $Exefs, $Longshot)) {
+    if ($given -and -not (Test-KitPathDrive $given)) { Fail "That drive is not there now: $given. Plug it in or give another folder." }
+}
 # What the game in $Out is made from: the tools' stamp, and the mods' code patches it is built with (patches 0034/0035:
 # Get-KitExefsStampLine; nothing more without code mods). The tools folder keeps $stamp.
 # Co-op's own Characters tab's code patch first, in the pack folder the build reads the mods from (in without the
