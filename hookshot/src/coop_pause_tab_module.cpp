@@ -2346,9 +2346,6 @@ std::atomic<bool> g_players_to_main{false};   // the run is F1's (Multiplayer, m
 // The page the F1 run ends on (a CoopPauseMenu::Page; -1 its main view): the play-test bridge's `menu open PAGE` in free
 // play (OpenMultiplayerOn, C #145). Only F1's run reads it. Not g_players_page (the Players view's list page, :92).
 std::atomic<int> g_run_page{-1};
-// A page below a Settings and look row's page (G2b: Co-op settings' six groups, set-you .. set-game) that F1's run ends
-// on: FollowMenu goes there natively once the row's page is open (CoopPause::NativeGo, as the row's own press would).
-std::atomic<int> g_menu_go{-1};
 std::array<std::uint64_t, 4> g_game_tabs{};
 std::array<float, 4> g_game_tabs_x{};
 std::array<std::uint64_t, 4> g_game_words{};   // each game tab's T_Text_00: its drawn width says whether the tab shows a word
@@ -4319,24 +4316,12 @@ void ActCell(int cell) {
 // Settings and look: co-op's menu shows the view's page (CoopPause::OpenNative, no overlay) while the view shows, and
 // shuts with it; then Link wears the look chosen (as the overlay's menu does when it closes). On the pad's thread, no
 // lock of ours held (co-op's menu takes its own).
-static void FollowMenuGo() {
-    const int go = g_menu_go.exchange(-1);
-    if (go < 0) return;
-    CoopPause::NativeGo(static_cast<CoopPauseMenu::Page>(go));
-    LOG_INFO(Core, "coop: pause tab: settings and look: on its {} page",
-             CoopPauseMenu::PageWord(static_cast<CoopPauseMenu::Page>(go)));
-}
-
 void FollowMenu(bool shown) {
     const int want = shown && ViewShown() == View::kMenu ? g_menu_tab.load() : -1;
     const int open = g_menu_open.load();
-    if (want == open) {
-        if (want >= 0) FollowMenuGo();   // (the row's page already open: F1's run asked a page below it)
-        return;
-    }
+    if (want == open) return;
     g_menu_open = want;
     if (want < 0) {
-        g_menu_go = -1;
         CoopPause::CloseNative();
         CoopLook::ApplyOnUnpause();
         g_menu_list = false;
@@ -4351,34 +4336,17 @@ void FollowMenu(bool shown) {
         g_menu_top = 0;
         if (g_menu_host_rules.exchange(false)) CoopPause::NativeSelectHostRules();   // (the list keeps it shown)
         LOG_INFO(Core, "coop: pause tab: settings and look: {} on the list", kMenuTabNames[static_cast<std::size_t>(want)]);
-        FollowMenuGo();
     }
     g_live_poke = true;
 }
 
 // Where F1's run ends (kShowPlayers): its main view, or (page >= 0, the bridge's `menu open PAGE`: OpenMultiplayerOn)
 // that page's view, set as the Multiplayer tab's own row for it sets it (RunRow: kViewJoin, kViewHost, kViewLan,
-// kViewMenu and kViewLocal), Settings and look on the page's row of kMenuTabNames (MenuTabPage); a Co-op settings group
-// (G2b, design-menu-ux 3.1) on the Co-op settings row and then that group's page (FollowMenu's NativeGo).
+// kViewMenu and kViewLocal), Settings and look on the page's row of kMenuTabNames (MenuTabPage).
 void ShowRunPage(int page) {
     using P = CoopPauseMenu::Page;
     const char* said = "main";
-    g_menu_go = -1;
     switch (page < 0 ? P::kMain : static_cast<P>(page)) {
-    case P::kSetYou:
-    case P::kSetVoice:
-    case P::kSetControls:
-    case P::kSetMap:
-    case P::kSetHosting:
-    case P::kSetGame:
-        for (int tab = 0; tab < kMenuTabs; ++tab) {
-            if (MenuTabPage(tab) != P::kSettings) continue;
-            g_menu_tab = tab, g_menu_list = false, g_menu_top = 0, g_menu_focus_reset = true;
-        }
-        g_menu_go = page;
-        said = CoopPauseMenu::PageWord(static_cast<P>(page));
-        SetView(View::kMenu);
-        break;
     case P::kJoin: SetView(View::kJoin), said = "Join"; break;
     case P::kHost: SetView(View::kHost), said = "Host"; break;
     case P::kFind:
@@ -4398,15 +4366,7 @@ void ShowRunPage(int page) {
         }
         SetView(View::kMenu);
         break;
-    default:
-        // (G2b's Your game / Invite / Game rules pages and those below them: the - menu's Multiplayer tab has no view
-        // of them yet, its main view instead; said so the step's log names the page it could not show)
-        if (page >= 0 && static_cast<P>(page) != P::kMain) {
-            LOG_INFO(Core, "coop: pause tab: F1: no - menu view of the {} page: its main view",
-                     CoopPauseMenu::PageWord(static_cast<P>(page)));
-        }
-        SetView(View::kMain);
-        break;
+    default: SetView(View::kMain); break;
     }
     LOG_INFO(Core, "coop: pause tab: F1: the Multiplayer tab's {} view, after {} Minus press(es) and {} tap(s)", said,
              g_players_run.presses(), g_players_run.taps());

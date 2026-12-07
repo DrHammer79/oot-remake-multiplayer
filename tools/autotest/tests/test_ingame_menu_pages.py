@@ -31,15 +31,10 @@ def read(rel):
         return f.read()
 
 
-def no_comments(src):
-    """C++ source without its // comments (an enum's or a list's notes are not entries)."""
-    return re.sub(r"//[^\n]*", "", src)
-
-
 def header_list(name):
     m = re.search(r"%s\{(.*?)\};" % name, read("lichii/hook/coop_testinput.h"), re.S)
     assert m, "no %s{...} in coop_testinput.h" % name
-    return re.findall(r'"([^"]+)"', no_comments(m.group(1)))
+    return re.findall(r'"([^"]+)"', m.group(1))
 
 
 class MenuPages(unittest.TestCase):
@@ -115,18 +110,6 @@ class PageShown(unittest.TestCase):
         self.assertIsNone(T.page_shown(st({"open": True, "tab": "lobby", "view": "main"})))   # (not Multiplayer)
         self.assertEqual(T.MINUS_OPEN_FRAMES, 300)   # (F1's run: kMostMs 8000 at 30 fps, and 2 s over)
 
-    def test_minus_pages_are_the_fakes_and_the_modules(self):
-        import test_menu_pages as T
-        from fakes import menu_pages as F   # (ingame/fakes)
-        self.assertEqual(sorted(T.MINUS_PAGES), sorted(F.MINUS_VIEW))
-        self.assertTrue(set(T.MINUS_PAGES) <= set(hookshot.MENU_PAGES))
-        src = read("hookshot/src/coop_pause_tab_module.cpp")
-        run = src[src.index("void ShowRunPage(int page) {"):]
-        run = run[:run.index("\n}\n")]
-        for p in T.MINUS_MENU_PAGES[4:]:   # (the groups: Co-op settings, then the page)
-            enum = "".join(w.capitalize() for w in p.split("-"))
-            self.assertIn("case P::k%s:" % enum, run, "ShowRunPage has no %r" % p)
-
     def test_minus_frames_cite_the_module(self):
         src = read("hookshot/src/coop_players_open.h")
         self.assertIn("inline constexpr std::uint64_t kMostMs = 8000;", src)
@@ -140,22 +123,10 @@ class MenuWords(unittest.TestCase):
         self.assertIs(test_menu_pages.PAGES, hookshot.MENU_PAGES)
 
     def test_every_page_of_the_tab_has_an_open_step(self):
-        """kMenuPages is every page PageWord names that Menu::Open opens on its own. Words may have '-' (G2b's
-        your-game, set-you, ...); the enum's // notes are not pages; a page whose Menu::Open case only breaks (but
-        main) is reached by a row alone (the question page: Ask), so no step opens it."""
-        menu = read("hookshot/src/coop_pause_menu.cpp")
-        words = dict(re.findall(r'case Page::(k\w+): return "([\w-]+)";', menu))
+        pages = re.findall(r'case Page::k\w+: return "(\w+)";', read("hookshot/src/coop_pause_menu.cpp"))
         enum = re.search(r"enum class Page \{([^}]*)\}", read("hookshot/src/coop_pause_menu.h")).group(1)
-        self.assertEqual(sorted(words), sorted(e.strip() for e in no_comments(enum).split(",") if e.strip()))
-        start = menu.index("void Menu::Open(Page page) {")
-        body = menu[start:menu.index("\n}\n", start)]
-        row_only = set(re.findall(r"case Page::(k\w+): break;", body)) - {"kMain"}
-        self.assertEqual(sorted(w for p, w in words.items() if p not in row_only), sorted(header_list("kMenuPages")))
-
-    def test_the_parsers_take_words_with_a_dash(self):
-        self.assertIn("set-you", header_list("kMenuPages"))
-        self.assertEqual(hookshot.parse("menu open Set-You\n")[-1].name, "open set-you")
-        self.assertEqual(no_comments('"a", // "b"\n "c"'), '"a", \n "c"')
+        self.assertEqual(len(pages), len([e for e in enum.split(",") if e.strip()]))   # (PageWord names every page)
+        self.assertEqual(sorted(pages), sorted(header_list("kMenuPages")))
 
     def test_the_module_opens_every_page(self):
         src = read("hookshot/src/coop_pause.cpp")

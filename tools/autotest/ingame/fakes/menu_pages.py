@@ -28,10 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from hookshot import MENU_PAGES as PAGES   # noqa: E402  (coop_testinput.h kMenuPages, the runner's checked copy)
 
 MINUS_VIEW = {"main": "main", "join": "join", "host": "host", "find": "lan",
-              "customize": "menu", "settings": "menu", "commands": "menu", "local": "menu",
-              # (G2b: Co-op settings' groups, on Settings and look natively: ShowRunPage + FollowMenu's NativeGo)
-              "set-you": "menu", "set-voice": "menu", "set-controls": "menu", "set-map": "menu", "set-hosting": "menu",
-              "set-game": "menu"}
+              "customize": "menu", "settings": "menu", "commands": "menu", "local": "menu"}
 
 
 MAP_PANES = 6   # (the game's six Map content panes, coop_pause_tab_module.cpp kMapContent; as map_back_295.py)
@@ -45,8 +42,6 @@ def setup(game):
 
 
 def _show_minus(game, shown):
-    if shown not in MINUS_VIEW:   # (G2b's Your game / Invite / Game rules pages: no - menu view, its main view)
-        shown = "main"
     game.mp_minus, game.mp_minus_at = (MINUS_VIEW[shown], shown), game.frame
 
 
