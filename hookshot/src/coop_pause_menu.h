@@ -25,7 +25,10 @@
 namespace CoopPauseMenu {
 
 enum class Input { kUp, kDown, kLeft, kRight, kDecide, kBack, kPaste, kErase };
-enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize, kFind };   // (kFind: the Join page's Find a game)
+enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize, kFind,
+                  // design-menu-ux 3.1 (G2b): the tree's new pages
+                  kYourGame, kInvite, kConnection, kRules, kQuestion,
+                  kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame };   // (kFind: the Join page's Find a game)
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -122,7 +125,9 @@ struct Request {
                       // Seed gate (docs/seed-gate.md, SetSeedOffer): kSeedYes: the offer's Yes (build the host's seed,
                       // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
                       // (the game closes).
-                      kSeedYes, kSeedNo, kSeedOk };
+                      kSeedYes, kSeedNo, kSeedOk,
+                      kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab
+                      kResync };    // (G2b) a guest's Resync from host
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -377,6 +382,9 @@ public:
     View view() const;
     // Co-op settings' first host row (Game): where the pause tab's Host settings row opens the page (0 elsewhere).
     std::size_t HostRulesRow() const;
+    // The page a row of this page opens, as it would show (read only: nothing changes, nothing is asked); an empty
+    // View for a row that opens no page. The native tab previews a button's page with it (design-menu-ux 3.2).
+    View Child(std::size_t row) const;
 
 private:
     enum class Act {
@@ -393,7 +401,10 @@ private:
         kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart,
-        kSeedYes, kSeedNo, kSeedOk
+        kSeedYes, kSeedNo, kSeedOk,
+        kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
+        kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -405,6 +416,13 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
+    void YourGameLines(std::vector<Line>& out, bool host) const;
+    const char* QuestionTitle() const;
+    void Ask(Act act);   // a question page (No, stay / Yes) before `act`
+    static Page SettingsGroup(Act act);   // the Settings group page a Settings row is on
+    static std::optional<Page> Opens(Act act);   // the page a row opens
+    bool PasteText(std::string_view text);
     bool Selectable(const Line& line) const;
     void Go(Page page, Act select = Act::kNone);
     void Clamp();
@@ -428,7 +446,11 @@ private:
                                    // it holds an invite code or an address line (a pad has no Ctrl+V)
     bool drop_open_paste_ = false;  // a key was typed before that clipboard came (on Linux it can come late): unused
     bool replace_typed_ = false;   // the Join field was opened with a code in it: a typed character starts a new one
-    bool confirm_leave_ = false;   // Stop hosting / Leave was pressed once: the next press does it
+    bool confirm_restart_ = false;   // row 446: Start the games restarts this game: the next press does it
+    Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
+    Page question_from_ = Page::kMain;   // and No goes back here
+    Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
+    bool paste_join_ = false;   // Paste code and join: the paste that comes joins at once
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
@@ -490,3 +512,4 @@ private:
 };
 
 }  // namespace CoopPauseMenu
+
