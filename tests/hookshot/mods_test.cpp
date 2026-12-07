@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "coop/protocol/mod_world.hpp"
 #include "mod_temp.h"
 #include "coop_mod_api.h"
 #include "coop_mod_json.h"
@@ -192,6 +193,54 @@ TEST_CASE("mods: mod.json is read strictly and says why it is refused") {
         CHECK_FALSE(ParseManifest(bad, "f", &why));
         CHECK(why.rfind("mod.json: ", 0) == 0);
     }
+}
+
+TEST_CASE("mods: a randomizer seed's mod.json is read, its id is the folder's (row 519)") {
+    // OOTRR 0.9 writes this mod.json into every seed (lane2-A mods/randomizer-Q97QWUMD, ls-owner0140 lane1-A).
+    // Its "<namespace>/" id was refused ("mod.json: "id" must be ... a-z", player log 513 :334-339), so the whole
+    // manifest was dropped (version "0" shown) and the Mods tab showed the seed with a problem.
+    std::string why;
+    const auto seed = ParseManifest(R"({
+  "id": "local/randomizer-jqt2yxct",
+  "name": "randomizer-JQT2YXCT",
+  "version": "0.9.0",
+  "details": "OOTRR randomizer seed JQT2YXCT, built with OOTRR 0.9.0."
+})", "randomizer-JQT2YXCT", &why);
+    REQUIRE(seed);
+    CHECK(seed->id == "randomizer-jqt2yxct");
+    CHECK(seed->name == "randomizer-JQT2YXCT");
+    CHECK(seed->version == "0.9.0");
+    CHECK(seed->share == Share::Everyone);
+    CHECK(seed->code.empty());
+    CHECK_FALSE(seed->file_select);
+    // Upper case in the id (the design's reading of the same refusal) is read as lower case.
+    const auto upper = ParseManifest(R"({"id": "randomizer-JZ8LS6WM", "version": "0.9.0"})", "randomizer-JZ8LS6WM", &why);
+    REQUIRE(upper);
+    CHECK(upper->id == "randomizer-jz8ls6wm");
+    // A preset seed: OOTRR's id says "full-open", the folder "full_open"; the seed gate matches the id to the
+    // folder name (coop_seed_gate.cpp), so the folder's id is kept.
+    const auto preset = ParseManifest(R"({"id": "local/randomizer-q9xqvnjr-full-open-e0f7040b", "version": "0.9.0"})",
+                                      "randomizer-Q9XQVNJR-full_open-e0f7040b", &why);
+    REQUIRE(preset);
+    CHECK(preset->id == "randomizer-q9xqvnjr-full_open-e0f7040b");
+    CHECK(coop::protocol::is_seed_id(preset->id));
+    // Any mod: "<namespace>/<id>" gives <id>, A-Z as a-z; what is left must still be a valid id.
+    const auto spaced = ParseManifest(R"({"id": "Someone/Cool.Mod"})", "folder", &why);
+    REQUIRE(spaced);
+    CHECK(spaced->id == "cool.mod");
+    for (const char* bad : {R"({"id": "local/"})", R"({"id": "a/Bad Id"})", R"({"id": "x/-y"})"}) {
+        INFO(bad);
+        CHECK_FALSE(ParseManifest(bad, "f", &why));
+    }
+
+    // In a mods folder: the seed row has no problem and keeps the seed id.
+    TempMods t("coop-mods-seed-json-test");
+    t.Json("randomizer-JQT2YXCT", R"({"id": "local/randomizer-jqt2yxct", "name": "randomizer-JQT2YXCT", "version": "0.9.0"})");
+    const auto mods = Scan(t.root);
+    REQUIRE(mods.size() == 1);
+    CHECK(mods[0].problem.empty());
+    CHECK(mods[0].manifest.id == "randomizer-jqt2yxct");
+    CHECK(mods[0].manifest.version == "0.9.0");
 }
 
 TEST_CASE("mods: a text's length is counted in characters, not in bytes") {
