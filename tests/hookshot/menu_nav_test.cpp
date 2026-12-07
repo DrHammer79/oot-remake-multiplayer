@@ -85,26 +85,52 @@ TEST_CASE("menu nav: a mask of lines, as the - page keeps them") {
     CHECK(StepMask(0, 0, 1) == 0);
 }
 
-TEST_CASE("menu nav: the typing keys go round on a press, stop at the ends when held, the letter wheel always goes round") {
-    int key = 3;   // (4 keys: Letter 0, Delete 1, Cancel 2, OK 3)
-    std::size_t letter = 0;
-    CHECK_FALSE(TypingKeysStep(1, 0, true, 4, 0, 26, &key, &letter));   // (held Down at the last key: stays)
-    CHECK(key == 3);
-    CHECK(TypingKeysStep(1, 0, false, 4, 0, 26, &key, &letter));        // (a fresh Down: round to the first)
-    CHECK(key == 0);
-    CHECK_FALSE(TypingKeysStep(-1, 0, true, 4, 0, 26, &key, &letter));  // (held Up at the first: stays)
-    CHECK(TypingKeysStep(-1, 0, false, 4, 0, 26, &key, &letter));       // (a fresh Up: round to the last)
-    CHECK(key == 3);
-    CHECK(TypingKeysStep(-1, 0, true, 4, 0, 26, &key, &letter));        // (held, not at the end: moves)
-    CHECK(key == 2);
-    key = 0;
-    CHECK(TypingKeysStep(0, -1, true, 4, 0, 26, &key, &letter));        // (the letter wheel, held: round)
-    CHECK(letter == 25);
-    CHECK(TypingKeysStep(0, 1, true, 4, 0, 26, &key, &letter));
-    CHECK(letter == 0);
-    key = 1;
-    CHECK_FALSE(TypingKeysStep(0, 1, false, 4, 0, 26, &key, &letter));  // (Left/Right off the Letter key: nothing)
-    CHECK(letter == 0);
+TEST_CASE("menu nav: letter rows go round on a fresh Up/Down, stop when held, the letter goes round in its row (G4)") {
+    const KeyRows k = MakeKeyRows("abcdefghijklmnopqrstuvwxyz0123456789-_");
+    REQUIRE(k.rows.size() == 5u);
+    CHECK(k.rows[0] == "abcdefg");
+    CHECK(k.rows[3] == "vwxyz-_");               // (the signs after z while the row fits)
+    CHECK(k.rows[4] == "0123456789");
+    CHECK_FALSE(k.caps);
+    int row = 4;
+    std::size_t col = 0;
+    CHECK_FALSE(KeyRowsStep(1, 0, true, k, &row, &col));   // (held Down at the last row: stays)
+    CHECK(row == 4);
+    CHECK(KeyRowsStep(1, 0, false, k, &row, &col));        // (a fresh Down: round to the first)
+    CHECK(row == 0);
+    CHECK_FALSE(KeyRowsStep(-1, 0, true, k, &row, &col));  // (held Up at the first: stays)
+    CHECK(KeyRowsStep(-1, 0, false, k, &row, &col));       // (a fresh Up: round to the last)
+    CHECK(row == 4);
+    CHECK(KeyRowsStep(-1, 0, true, k, &row, &col));        // (held, not at the end: moves)
+    CHECK(row == 3);
+    col = 6;
+    CHECK(KeyRowsStep(-1, 0, false, k, &row, &col));       // (the letter's place kept)
+    CHECK(row == 2);
+    CHECK(col == 6);
+    CHECK(KeyRowsStep(0, 1, true, k, &row, &col));         // (the letter, held: round in its row)
+    CHECK(col == 0);
+    CHECK(KeyRowsStep(0, -1, true, k, &row, &col));
+    CHECK(col == 6);
+    CHECK(KeyAt(k, row, col, false) == 'u');
+    CHECK(KeyRowText(k, 0, 3, false) == "a b c [d] e f g");
+    CHECK(KeyRowText(k, 0, -1, false) == "a b c d e f g");
+    // A shorter row: the letter's place is its last.
+    const KeyRows d = MakeKeyRows("abcxyz.");
+    REQUIRE(d.rows.size() == 2u);
+    CHECK(d.rows[1] == "xyz.");
+    row = 1, col = 3;
+    CHECK(KeyRowsStep(-1, 0, false, d, &row, &col));
+    CHECK(row == 0);
+    CHECK(KeyAt(d, row, col, false) == 'c');
+    // Capitals: X on a small letter whose capital the field takes; a capital alone is a sign of its own.
+    const KeyRows c = MakeKeyRows("abAB Q");
+    CHECK(c.caps);
+    CHECK(KeyAt(c, 0, 1, true) == 'B');
+    CHECK(KeyAt(c, 0, 1, false) == 'b');
+    REQUIRE(c.rows.size() == 3u);
+    CHECK(c.rows[1] == "Q");
+    CHECK(KeyRowText(c, 2, 0, false) == "[Space]");
+    CHECK(KeyAt(c, 9, 0, false) == 0);           // (no such row)
 }
 
 TEST_CASE("menu nav: another's list read at its page's refresh, trusted only while no move went to it since") {

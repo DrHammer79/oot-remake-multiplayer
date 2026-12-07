@@ -921,7 +921,7 @@ TEST_CASE("coop i18n (help-lines): every row's help on the - page has a line in 
     CHECK(std::string(CoopPauseTab::RowHelp(CoopPauseTab::RowAction::kNone)).empty());
     for (int tab = 0; tab < 5; ++tab) helps.push_back(CoopPauseTab::MenuTabHelp(tab));
     helps.push_back(CoopPauseTab::kGameHelp);
-    helps.push_back(CoopPauseTab::kTypingHelp);
+    // (kTypingHelp: the letter rows' keys, design-menu-ux G4: English for now, we add no zh strings)
     for (const std::string& en : helps) {
         if (en.empty()) continue;
         for (const CoopI18n::Lang* lang : {hans, hant}) {

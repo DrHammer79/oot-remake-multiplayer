@@ -141,13 +141,14 @@ std::atomic<int> g_strip_state{0};            // row 199: the tab strip's state 
 std::atomic<std::uint64_t> g_strip_seen_ms{0};   // and when (GameMenuUp)
 std::atomic<std::uint64_t> g_strip_seen_present{0};   // and at which present (CoopFresh::Presents, MenuUpFrom)
 // Co-op's menu types into its row (a name, a port, the relay): the list's rows are the typing keys then, as for the
-// page's own fields (TypingLines): the key picked, Letter's letter (its place in kMenuLetters) and the rows shown
-// (empty while it does not type). g_mutex.
+// page's own fields (TypingLines): the letter row picked, the letter in it, capitals (X) and the rows shown (empty
+// while it does not type). g_mutex.
 int g_menu_key = 0;
 std::size_t g_menu_letter = 0;
+bool g_menu_caps = false;
 std::vector<ListLine> g_menu_typing_lines;
 // (the letters Letter offers on co-op's menu's rows; the menu itself takes only those its row allows, Menu::Char)
-constexpr std::string_view kMenuLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.: ";
+constexpr std::string_view kMenuLetters = CoopPauseTab::kMenuTypingLetters;
 bool g_menu_typed_last = false;
 std::uint64_t g_menu_pad_last = 0;
 // The Mods tab's list on the - page as MinusWords read it (its view built at the page's refresh, not at each pad read),
@@ -1152,7 +1153,8 @@ SessionView ViewNow(View view) {
     {
         std::lock_guard lock(g_mutex);   // (the page's typing: the list's rows are its keys while a field is typed into)
         if (const int t = g_page.Typing(); t >= 0) {
-            v.typing_lines = TypingLines(t, g_page.Field(t), g_page.TypingLetter());
+            v.typing_lines = TypingLines(t, g_page.Field(t), g_page.TypingRows(), g_page.TypingKey(),
+                                         g_page.TypingColumn(), g_page.TypingCaps());
             v.typing_key = g_page.TypingKey();
         } else if (!g_menu_typing_lines.empty()) {   // (co-op's menu types into its row: Settings and look)
             v.typing_lines = g_menu_typing_lines;
@@ -5233,8 +5235,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 float x = 0, y = 0;
                 bool left = false;
                 if (ReadCursor(&x, &y, &left)) {
-                    const int cell = CellAt(ReadCellBoxes(), x, y);   // (the list's row under the header: a key)
-                    const int key = cell >= 0 && cell < kTypeKeys ? cell : -1;
+                    const int cell = CellAt(ReadCellBoxes(), x, y);   // (the list's row under the header: a letter row)
+                    const int key = cell >= 0 && cell < static_cast<int>(g_page.TypingRows().rows.size()) ? cell : -1;
                     if (left && !g_kb_held) g_kb_press = key;
                     if (!left && g_kb_held && key >= 0 && g_kb_press == key) {
                         g_page.PressKey(key);
@@ -5308,19 +5310,21 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_key_end_ms = now, g_typing_end_ms = now;
                     in &= ~(kPadA | kPadB | kPadPlus);
                 }
-                if (!g_menu_typed_last && menu_typing) g_menu_key = 0, g_menu_letter = 0, g_menu_keys_repeat.Forget(in);
+                if (!g_menu_typed_last && menu_typing) {
+                    g_menu_key = 0, g_menu_letter = 0, g_menu_caps = false, g_menu_keys_repeat.Forget(in);
+                }
                 g_menu_typed_last = menu_typing;
                 const std::uint64_t mdown = in & ~g_menu_pad_last;
                 g_menu_pad_last = in;
                 if (menu_typing) {
-                    const std::size_t nl = kMenuLetters.size();
-                    const auto press = [&](int key) {
-                        g_menu_key = key;
-                        switch (static_cast<TypeKey>(key)) {
-                        case TypeKey::kLetter: menu_chars.push_back(static_cast<unsigned char>(kMenuLetters[g_menu_letter % nl])); break;
-                        case TypeKey::kDelete: menu_keys.push_back(0x08); break;
-                        case TypeKey::kCancel: menu_keys.push_back(0x1B); break;
-                        case TypeKey::kOk: menu_keys.push_back(0x0D); break;
+                    // (the letter rows of every letter co-op's menu offers; the menu takes only those its row allows)
+                    static const CoopMenuNav::KeyRows kMenuKeys = CoopMenuNav::MakeKeyRows(kMenuLetters);
+                    const int nrows = static_cast<int>(kMenuKeys.rows.size());
+                    const auto press = [&](int row) {   // (A on a letter row: its letter typed)
+                        g_menu_key = row;
+                        CoopMenuNav::KeyRowsStep(0, 0, false, kMenuKeys, &g_menu_key, &g_menu_letter);
+                        if (const char c = CoopMenuNav::KeyAt(kMenuKeys, g_menu_key, g_menu_letter, g_menu_caps); c != 0) {
+                            menu_chars.push_back(static_cast<unsigned char>(c));
                         }
                         g_page.Sound(CoopMenuNav::kSoundDecide);
                     };
@@ -5328,43 +5332,37 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     bool left = false;
                     if (ReadCursor(&x, &y, &left)) {   // (a click on a key's row presses it, as on the page's fields)
                         const int cell = CellAt(ReadCellBoxes(), x, y);
-                        const int key = cell >= 0 && cell < kTypeKeys ? cell : -1;
+                        const int key = cell >= 0 && cell < nrows ? cell : -1;
                         if (left && !g_kb_held) g_kb_press = key;
                         if (!left && g_kb_held && key >= 0 && g_kb_press == key) press(key), g_kb_click_ms = now;
                         g_kb_held = left;
                     }
                     std::uint64_t d = mdown;
                     if (g_kb_held || now - g_kb_click_ms < 400) d &= ~kPadA;
-                    // (one cursor model, coop_menu_nav.h, as the - page's keys: up and down the key, round on a fresh press
-                    // only; Left and Right Letter's letter round kMenuLetters, held too; a held direction repeats)
+                    // (one cursor model, coop_menu_nav.h, as the - page's keys: up and down the letter row, round on a
+                    // fresh press only; Left and Right the letter in it, round held too; a held direction repeats)
                     constexpr std::uint64_t kKeyDirs = kPadUp | kPadDown | kPadLeft | kPadRight | kPadStickUp |
                                                        kPadStickDown | kPadStickLeft | kPadStickRight;
                     std::uint64_t held_again = 0;
                     const std::uint64_t dirs = g_menu_keys_repeat.Presses(in, now, kKeyDirs, &held_again) & kKeyDirs;
                     const int dr = (dirs & (kPadDown | kPadStickDown)) != 0 ? 1 : (dirs & (kPadUp | kPadStickUp)) != 0 ? -1 : 0;
                     const int dc = (dirs & (kPadRight | kPadStickRight)) != 0 ? 1 : (dirs & (kPadLeft | kPadStickLeft)) != 0 ? -1 : 0;
-                    if (CoopMenuNav::TypingKeysStep(dr, dc, (held_again & (kPadUp | kPadDown | kPadStickUp | kPadStickDown)) != 0,
-                                                    kTypeKeys, static_cast<int>(TypeKey::kLetter), nl, &g_menu_key,
-                                                    &g_menu_letter)) {
+                    if (CoopMenuNav::KeyRowsStep(dr, dc, (held_again & (kPadUp | kPadDown | kPadStickUp | kPadStickDown)) != 0,
+                                                 kMenuKeys, &g_menu_key, &g_menu_letter)) {
                         g_page.Sound(CoopMenuNav::kSoundMove);
                     }
                     if ((d & kPadA) != 0) press(g_menu_key);
                     if ((d & kPadB) != 0) menu_keys.push_back(0x1B);
                     if ((d & kPadY) != 0) menu_keys.push_back(0x08);
+                    if ((d & kPadX) != 0 && kMenuKeys.caps) g_menu_caps = !g_menu_caps, g_page.Sound(CoopMenuNav::kSoundMove);
                     if ((d & kPadPlus) != 0) menu_keys.push_back(0x0D);
                     const bool sel_ok = mv.selected >= 0 && static_cast<std::size_t>(mv.selected) < mv.rows.size();
-                    std::vector<ListLine> lines(kListRows);
+                    std::vector<ListLine> lines = KeyLines(kMenuKeys, g_menu_key, g_menu_letter, g_menu_caps);
                     lines[0] = {sel_ok ? mv.rows[static_cast<std::size_t>(mv.selected)].name : std::string("Type"),
                                 sel_ok ? mv.rows[static_cast<std::size_t>(mv.selected)].value : std::string()};
                     // (the field's text is the player's own, a letter is not the table's word; a mod setting's caption is the mod's)
                     lines[0].own_value = true;
                     lines[0].own_name = sel_ok && mv.rows[static_cast<std::size_t>(mv.selected)].own_name;
-                    lines[1] = {"Letter", std::string(1, kMenuLetters[g_menu_letter % nl] == ' ' ? '_' : kMenuLetters[g_menu_letter % nl])};
-                    lines[1].own_value = true;
-                    lines[1].arrows = true;
-                    lines[2] = {"Delete", ""};
-                    lines[3] = {"OK", ""};
-                    lines[4] = {"Cancel", ""};
                     const auto same = [](const std::vector<ListLine>& a, const std::vector<ListLine>& b) {
                         if (a.size() != b.size()) return false;
                         for (std::size_t i = 0; i < a.size(); ++i) {
