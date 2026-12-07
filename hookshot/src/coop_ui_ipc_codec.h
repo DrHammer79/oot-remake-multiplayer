@@ -29,6 +29,7 @@
 
 #include "coop_mods_edits.h"
 #include "hos_coop_menu.h"
+#include "hos_coop_menu_picture.h"
 
 namespace CoopUiIpc {
 
@@ -36,6 +37,7 @@ inline constexpr int kVersion = 1;
 inline constexpr std::size_t kMaxFrame = 60000;   // (ipc sends at most 65,536 bytes a send: ipc.md limits)
 inline constexpr std::size_t kMaxOutbox = 256;    // frames waiting to be written
 inline constexpr int kTickMs = 33;                // the server's wait: page checks at most 30 a second
+inline constexpr std::uint64_t kPictureMs = 100;  // a changed `picture` at most 10 a second (design 1.2 budgets)
 
 // ---- framing ----
 
@@ -86,6 +88,20 @@ std::optional<int> InputEvent(std::string_view ev);
 // The `page` message for a tab's page (strings copied at once, as hos_coop_menu.h asks).
 std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page);
 
+// The `picture` message's body for a tab's picture (hos_coop_menu_picture.h): `live` and its shapes, each
+// [rgba, outline, x0, y0, x1, y1, ...]; at most HOS_COOP_MENU_MAX_SHAPES, 3 to HOS_COOP_MENU_SHAPE_POINTS points each
+// (a shape with fewer points is left out). `filled` false: no picture (the mod hides its square).
+std::string PictureBody(int tab, bool filled, const HosCoopMenuPicture& picture);
+
+// What the window asks before the module's own restart (row 0072, `want restart`).
+struct RestartAsk {
+    // true: the module restarts through the kit's start file (hos_coop_restart.h KIT_SPAWN / KIT_EXIT) on `restart yes`;
+    // false: this game is not the kit's (started by hand, local co-op on one PC): Longshot's own restart, which the mod
+    // asks of Longshot Builder (modsHost.restartToApply), as v3's Hookshot restarted such a game itself.
+    bool kit = false;
+    std::string text;   // the question, in the player's language ("Restart the game now?")
+};
+
 // The frames waiting to be written, oldest first. Full: the oldest `page` (or `picture`) is dropped, never an answer.
 class Outbox {
 public:
@@ -119,6 +135,22 @@ struct MenuCalls {
     // dropped), mods_r / mods_changed handed back. Unset: no edits go out. now_ms: a steady clock (the 5 s answer limit).
     CoopModsEdits::Edits* mods = nullptr;
     std::function<std::uint64_t()> now_ms;
+    // hos_coop_menu_picture (patch 0019): the tab's picture beside its page, `window`/`aspect` set from the window's
+    // last `rect` (all 0 while it sent none or its picture's place is not open: the flat picture). 1: filled.
+    std::function<int(int tab, HosCoopMenuPicture* out)> picture;
+    // `want restart`'s words and kind (row 0072), asked when the module wants it.
+    std::function<RestartAsk()> restart_ask;
+    // The window's answer to `want restart`: true = restart now (the module through the kit's start file).
+    std::function<void(bool yes)> restart;
+};
+
+// The live picture's place as the window said it last (`rect`): fractions of the game's picture (y down) and its
+// width over its height.
+struct Rect {
+    int tab = -1;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    float aspect = 0;
+    bool open = false;
 };
 
 // One connection's state: built when the mod connects, dropped (Close) when it goes.
@@ -131,6 +163,8 @@ public:
     // The server's tick (every kTickMs while connected): the shown tab's page when it changed, tab names when they
     // changed, and what the module wants of the window. Nothing before `hello`.
     void Tick();
+    // The same at a given time (ms, any steady clock): the picture's 10-a-second budget counts by it (tests).
+    void Tick(std::uint64_t now_ms);
     // The connection went: the shown tab is hidden as the menu closing did (HOS_COOP_MENU_HIDE).
     void Close();
 
@@ -139,10 +173,12 @@ public:
     bool greeted() const { return greeted_; }
     int version() const { return version_; }
     bool caps_mods() const { return caps_mods_; }   // the window's hello had caps "mods": it can edit the mods list
+    const Rect& rect() const { return rect_; }
 
 private:
     void SendTabs(bool force, const char* type);
     void SendPage(int tab, bool force);
+    void SendPicture(int tab, std::uint64_t now_ms);
     void Show(int tab);
     void Hide(int tab);
 
@@ -156,6 +192,11 @@ private:
     std::vector<std::string> tabs_;
     std::string last_page_;   // the last page sent for shown_ (its JSON without rev)
     std::uint64_t rev_ = 0;
+    Rect rect_;
+    std::string last_picture_;   // the last picture sent for shown_ (its body without rev; "": none sent)
+    std::uint64_t picture_ms_ = 0;
+    bool picture_sent_ = false;   // (picture_ms_ holds a time)
+    std::uint64_t picture_rev_ = 0;
 };
 
 }  // namespace CoopUiIpc

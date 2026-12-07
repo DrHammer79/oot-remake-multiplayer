@@ -1308,10 +1308,19 @@ TEST_CASE("pause tab: chat-box-340 5/5: the Chat view, quick messages a row, the
     for (int r = 0; r < kQuickChats; ++r) CHECK(ActionFor(View::kChat, r, out) == RowAction::kNone);
     CHECK(ActionFor(View::kChat, kRows - 1, out) == RowAction::kBack);
     // The chat list on the right, as the Players view's (times, newest page).
-    cv.chat = {"12:03 Saria: hi", "12:04 dauro: Hi!"};
+    CoopChatHistory::Msg hi, back;
+    hi.speaker = "Saria", hi.text = "hi", hi.time = "12:03", hi.came_ms = 1000, hi.tint = 2;
+    back.speaker = "You", back.text = "Hi!", back.time = "12:04", back.came_ms = 200000, back.self = true, back.tint = 1;
+    cv.chat = {hi, back};
+    cv.s.chat_seen_ms = 0;
     const std::vector<ListLine> d = DetailLines(View::kChat, cv);
-    CHECK(d[1].name == "12:03 Saria: hi");
-    CHECK(d[2].name == "12:04 dauro: Hi!");
+    REQUIRE(d.size() == 8);
+    CHECK(d[4].name == "Saria");   // (bottom-anchored: the newest on the last row; the New row above Saria's line)
+    CHECK(d[3].name == "New");
+    CHECK(d[5].name == "hi");
+    CHECK(d[6].name == "You");
+    CHECK(d[6].value == "12:04");
+    CHECK(d[7].name == "Hi!");
     for (const ListLine& l : DetailLines(View::kChat, ov)) CHECK(l.name.empty());
     // Every row fits its button.
     for (const std::string& r : RowTexts(View::kChat, cv)) CHECK(r.size() <= kRowChars);
@@ -3547,7 +3556,7 @@ TEST_CASE("pause tab (row 339b, 2b): the Host and Join views show the status car
         }
     }
     // The card shows behind them (the list's panel, 2a): lines are there.
-    CHECK(ListCardShown(DetailLines(View::kJoin, SessionView{}), false, false));
+    CHECK(ListCardShown(DetailLines(View::kJoin, SessionView{}), false));
 }
 
 TEST_CASE("pause tab (tabs-overhaul-01110 step 2): native mode leaves the Map's R / ZR and L from Multiplayer to the game's sequence") {
@@ -3826,50 +3835,74 @@ TEST_CASE("pause tab: the frames given back to the game after the list show only
     for (int r = 0; r < kRows; ++r) CHECK(GivenBackShown(true, r, now.row));
 }
 
-TEST_CASE("pause tab: the Players view's list is the session's chat, paged with ZL and ZR (row 282)") {
+TEST_CASE("pause tab: design-menu-ux G1: the Players view's list is the chat, bottom-anchored, names in colour, ZL / ZR each way") {
+    using CoopChatHistory::Msg;
+    const auto said = [](const std::string& who, const std::string& text, std::uint64_t came, std::uint8_t tint) {
+        Msg m;
+        m.speaker = who, m.text = text, m.time = "12:03", m.came_ms = came, m.tint = tint;
+        return m;
+    };
     SessionView out;   // (not in a session: nothing on the list)
-    out.chat = {"Saria: hi"};
+    out.chat = {said("Saria", "hi", 1000, 2)};
     for (const ListLine& l : DetailLines(View::kPlayers, out)) CHECK(l.name.empty());
     SessionView pv;
     pv.s.in_one = true;
+    pv.s.chat_seen_ms = ~std::uint64_t{0};   // (all seen: no New row)
     std::vector<ListLine> d = DetailLines(View::kPlayers, pv);
-    REQUIRE(d.size() == static_cast<std::size_t>(kListRows));
-    CHECK(d[0].name == "Chat");
+    REQUIRE(d.size() == 8);   // (the foot and 7 rows: a pack with 8 list panes)
+    CHECK(d[0].name.empty());
     CHECK_FALSE(d[0].paged);
-    CHECK(d[0].act == RowAction::kNone);
-    CHECK(d[1].name == "No chat yet");
-    // One page: the heading alone, the lines as said (never looked up: a player called "Back" stays "Back").
-    pv.chat = {"Saria: hello", "Mido joined", "Back: Back"};
+    CHECK(d[1].name == "No messages yet. Say hi!");   // (the list's note: the game's message box)
+    CHECK(d[1].note);
+    CHECK(NoteLine(d) == 1);
+    // A message: its name row in the speaker's colour with the time dim at the right, then its words, at the foot;
+    // as said (never looked up: a player called "Back" stays "Back").
+    pv.chat = {said("Back", "Back", 1000, 3), {}};
+    pv.chat[1].notice = true, pv.chat[1].text = "Mido joined the game", pv.chat[1].came_ms = 2000;
     d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat");
-    CHECK(d[1].name == "Saria: hello");
-    CHECK(d[2].name == "Mido joined");
-    CHECK(d[3].name == "Back: Back");
-    CHECK(d[4].name.empty());
-    CHECK(d[1].own_name);
-    CHECK(d[1].value.empty());   // (no value box: the line has the whole row)
-    // Fifteen lines: three pages, on the newest; its heading pages (the game's ZL and ZR beside it) and its A goes older.
+    CHECK(d[5].name == "Back");
+    CHECK(d[5].tint == 3);
+    CHECK(d[5].value == "12:03");
+    CHECK(d[5].value_tint == CoopMenuTint::kDim);
+    CHECK(d[6].name == "Back");
+    CHECK(d[6].tint == CoopMenuTint::kNone);
+    CHECK(d[6].value.empty());   // (no value box: the words have the whole row)
+    CHECK(d[7].name == "Mido joined the game");
+    CHECK(d[7].tint == CoopMenuTint::kDim);
+    CHECK(d[1].name.empty());
+    CHECK(d[5].own_name);
+    CHECK(d[0].keys == 0);
+    CHECK(ListCardShown(d, false));   // (on the list's card)
+    // Twenty messages: the newest at the foot, ZL (older) only; scrolled back, ZR too; at the oldest, ZR only.
     pv.chat.clear();
-    for (int i = 0; i < 15; ++i) pv.chat.push_back("P" + std::to_string(i) + ": line " + std::to_string(i));
+    for (int i = 0; i < 20; ++i) pv.chat.push_back(said("P" + std::to_string(i), "line " + std::to_string(i), 1000u + 600000u * static_cast<unsigned>(i), 2));
     d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat  Page 3/3");
+    CHECK(d[7].name == "line 19");
+    CHECK(d[6].name == "P19");
     CHECK(d[0].paged);
-    CHECK(d[0].act == RowAction::kChatPage);
-    CHECK(d[1].name == "P12: line 12");
-    CHECK(d[3].name == "P14: line 14");
-    CHECK(d[4].name.empty());
-    pv.s.chat_page = 0;
+    CHECK(d[0].keys == 1);
+    CHECK(d[0].name.empty());
+    pv.s.chat_place = CoopChatHistory::Page({}, 40, 7, -1);
     d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat  Page 1/3");
-    CHECK(d[1].name == "P0: line 0");
-    CHECK(d[6].name == "P5: line 5");
-    // A long line: on over the next rows, each within the row.
-    pv.s.chat_page = -1;
-    pv.chat = {"Saria: " + std::string(30, 'a') + " " + std::string(30, 'b') + " " + std::string(30, 'c')};
+    CHECK(d[7].name == "P16");   // (a view of 7 rows older)
+    CHECK(d[0].keys == 3);
+    pv.s.chat_place = {100, 40};
     d = DetailLines(View::kPlayers, pv);
-    CHECK(d[1].name == "Saria: " + std::string(30, 'a'));
-    CHECK(d[2].name == "  " + std::string(30, 'b'));
-    CHECK(d[3].name == "  " + std::string(30, 'c'));
+    CHECK(d[1].name == "P0");
+    CHECK(d[0].keys == 2);
+    // A pack with 7 list panes: 6 rows.
+    pv.s.chat_place = {}, pv.s.chat_rows = 6;
+    d = DetailLines(View::kPlayers, pv);
+    REQUIRE(d.size() == 7);
+    CHECK(d[6].name == "line 19");
+    // A long line: on over the next rows, each within the row, no indent marks.
+    pv.s.chat_rows = 7;
+    pv.chat = {said("Saria", std::string(30, 'a') + " " + std::string(30, 'b') + " " + std::string(30, 'c'), 1000, 2)};
+    d = DetailLines(View::kPlayers, pv);
+    CHECK(d[4].name == "Saria");
+    CHECK(d[5].name == std::string(30, 'a'));
+    CHECK(d[6].name == std::string(30, 'b'));
+    CHECK(d[7].name == std::string(30, 'c'));
     for (const ListLine& l : d) CHECK(l.name.size() <= kListLineChars);
     CHECK(std::string(RowHelp(RowAction::kChatPage)).size() > 3);
     CHECK(std::string(ActionWords(RowAction::kChatPage)).size() > 3);
@@ -4145,23 +4178,22 @@ TEST_CASE("pause tab: the list's lines move up one place and the heading's pane 
     CHECK_FALSE(FootHeadingPlaces(same, all).ok);
 }
 
-TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {
+TEST_CASE("pause tab: the list's card shows while any line shows (the chat's too), not behind the note box (row 339b)") {
     SessionView v;
     v.lan_list = {{"Mido's game", "1/4"}};
     v.s.lan_listed = 1;
     const std::vector<ListLine> lines = ListLines(v);
-    CHECK(ListCardShown(lines, false, false));
-    CHECK_FALSE(ListCardShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
-    CHECK_FALSE(ListCardShown(lines, false, true));    // (an empty list: the game's message box alone)
+    CHECK(ListCardShown(lines, false));
+    CHECK_FALSE(ListCardShown(lines, true));    // (an empty list: the game's message box alone)
     std::vector<ListLine> none(kListRows);             // (nothing shown: no card on the bare backdrop)
-    CHECK_FALSE(ListCardShown(none, false, false));
-    CHECK_FALSE(ListCardShown({}, false, false));
+    CHECK_FALSE(ListCardShown(none, false));
+    CHECK_FALSE(ListCardShown({}, false));
     std::vector<ListLine> later(kListRows);            // (a line under an unset heading still has its card)
     later[3].name = "Saria";
-    CHECK(ListCardShown(later, false, false));
+    CHECK(ListCardShown(later, false));
     SessionView d;   // (the Session view's details)
     d.s.in_one = true, d.s.hosting = true;
-    CHECK(ListCardShown(DetailLines(View::kSession, d), false, false));
+    CHECK(ListCardShown(DetailLines(View::kSession, d), false));
 }
 
 TEST_CASE("pause tab: Find a game in a session shows its card with one line, and its row a help (rc17 shot 365-lobby-find)") {
@@ -4179,12 +4211,12 @@ TEST_CASE("pause tab: Find a game in a session shows its card with one line, and
     CHECK(lines[1].name.size() <= kListLineChars);
     for (std::size_t i = 2; i < lines.size(); ++i) CHECK(lines[i].name.empty());
     CHECK(NoteLine(lines) == -1);
-    CHECK(ListCardShown(lines, false, false));   // (the page's parchment card, as the other co-op pages)
+    CHECK(ListCardShown(lines, false));   // (the page's parchment card, as the other co-op pages)
     v.s.in_one = false, v.s.by_launcher = true;  // (co-op that came with the game's start)
     lines = ListLines(v);
     CHECK(lines[1].name == kFindLauncherLine);
     CHECK(lines[1].name.size() <= kListLineChars);
-    CHECK(ListCardShown(lines, false, false));
+    CHECK(ListCardShown(lines, false));
     // (games heard before the session are no cells: nothing to pick, count, click or join from inside it)
     for (const bool launcher : {false, true}) {
         SessionView w = v;
@@ -4238,9 +4270,9 @@ TEST_CASE("pause tab: an empty list's note is the one line the game's message bo
     lines = ListLines(v);
     CHECK_FALSE(lines[1].note);
     CHECK(NoteLine(lines) == -1);
-    SessionView pv;               // (the chat page's lines are chat-box-340's (B #184 03:01): never the box)
+    SessionView pv;               // (design-menu-ux 3.3 / review C4: the empty chat is a NOTE in the game's message box)
     pv.s.in_one = true;
-    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == -1);
+    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == 1);
     // (a note beside another shown line, or one A acts on: a line, never the box)
     std::vector<ListLine> two(kListRows);
     two[1].name = "Looking for games...", two[1].note = true;
