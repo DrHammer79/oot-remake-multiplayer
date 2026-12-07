@@ -159,7 +159,7 @@ inline constexpr std::int32_t kMaxAsSlots = 8;  // slots synced from slot 0
 inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // Looks G3 (review-looks-0130): the equip call writes OUR save in one place. For boots (kind 9) its
 // f_7101013f20, after the piece is made, gets the global GameData manager's `PlayerStatus` struct (0x060890b0)
-// member 0x8fc90019, the saved Bool 0x68a52a09 (GameDataList: default true, SaveFileIndex 0), and sets it to
+// member 0x8fc90019, the saved Bool 0x68a50809 (GameDataList: default true, SaveFileIndex 0), and sets it to
 // true when it is false: whoever wears the boots, a puppet too. Its only reader is the armor take-off's
 // f_71002147a0 (via kUnequipArmor), which then switches the belt materials Mt_Belt_C / Mt_Belt_A. No other kind,
 // and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
@@ -170,7 +170,10 @@ inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // is queued, and the saved copy (+0x17, the byte the save takes: docs/flags.md "Functions") and the save-file mask
 // are never touched. Their boots are worn whatever our flag is.
 inline constexpr std::uint32_t kBootsKind = 9;
-inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
+// Row 529: 0.13.0-0.13.7 had 0x68a52a09 here, a hash in NO GameDataList (base game, OoT Character Select, every
+// Randomizer seed), so BootsLiveByte never found it and no co-op copy wore boots. Checked against the lists
+// themselves: PlayerStatus (0x060890b0) member 0x8fc90019 names Bool 0x68a50809 in each of them.
+inline constexpr std::uint32_t kBootsWriteFlag = 0x68a50809;
 inline constexpr std::uint64_t kActorParts = 0x270;
 // [parts + 0x50]: the actor's physics (0: no body). The engine's setter main+0xc6fd60 tests it to choose between the
 // body and the pending transform (kActorPositionRequest).
