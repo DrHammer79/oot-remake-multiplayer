@@ -237,6 +237,10 @@ try {
     Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard'
     $lsText = Read-File (Join-Path $scripts 'local-setup.ps1')
     Check ($lsText.Contains('$f.AcceptButton = $go') -and $lsText.Contains('$f.CancelButton = $alone') -and $lsText.Contains('$f.TopMost = $true; $f.Activate(); $f.TopMost = $false')) 'phase 2: the window: Enter = Start, Esc = Start alone, opens in front'
+    $mkText = Read-File (Join-Path $release 'make_kit_hookshot.ps1')
+    $kitList = if ($mkText -match '(?s)\$KitScripts = @\((.*?)\)\r?\n') { $Matches[1] } else { '' }
+    $notShipped = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | ForEach-Object { [regex]::Matches((Read-File $_.FullName), '\$PSScriptRoot\s+''([\w.-]+\.ps1)''') | ForEach-Object { $_.Groups[1].Value } } | Sort-Object -Unique | Where-Object { -not $kitList.Contains("'$_'") -and -not $mkText.Contains("scripts\$_") })
+    Check ($kitList.Contains("'local-setup.ps1'") -and $notShipped.Count -eq 0) "phase 2: the kit ships every script a kit script loads from its own folder, local-setup.ps1 too (missing: $($notShipped -join ', '))"
     $script:setupGive = 'throw'
     if (Test-KitLocalConsole) {
         Write-File $pressedFile "2`r`n"
