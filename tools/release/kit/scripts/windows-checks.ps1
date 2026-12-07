@@ -138,8 +138,7 @@ function Get-WcProtectedFolder([string]$Kit) {
     $folders = @($extra)
     foreach ($f in 'Documents', 'Desktop', 'Pictures', 'Videos', 'Music', 'Favorites') {
         $folders += Join-Path $env:USERPROFILE $f
-        # (row 505: OneDrive can sit on a drive that is gone now; this file runs alone, without kit-paths.ps1's Join-Path)
-        if ($env:OneDrive) { $folders += ($env:OneDrive.TrimEnd('\') + '\' + $f) }
+        if ($env:OneDrive) { $folders += Join-Path $env:OneDrive $f }
     }
     if ($env:PUBLIC) { foreach ($f in 'Documents', 'Desktop', 'Pictures', 'Videos', 'Music') { $folders += Join-Path $env:PUBLIC $f } }
     foreach ($f in $folders) {

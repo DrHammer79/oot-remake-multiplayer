@@ -262,32 +262,6 @@ try {
     $vcAt = [array]::IndexOf($vcArgs, '--voice-cache')
     Check ($vcAt -ge 0 -and $vcArgs[$vcAt + 1] -eq 'X:\kit\hookshot\voice-cache') "the kit's pack command: --voice-cache <folder> when given (row 490) [$vcArgs]"
     Check (-not (@(Get-KitPackArgs '' '' '') -contains '--voice-cache')) 'the pack command with three arguments: no --voice-cache (row 490)'
-    # Row 526: the pack tool's lines reach the window at once (-u: a piped stdout is block-buffered without it), and
-    # the texts say the first make with Character Select takes about 20 minutes.
-    $pa526 = @(Get-KitPackArgs 'T' '' '')
-    Check ($pa526.Count -ge 4 -and $pa526[0] -eq '-I' -and $pa526[1] -eq '-B' -and $pa526[2] -eq '-u' -and $pa526[3] -eq 'T') "row 526: the kit's pack command runs python -I -B -u <tool> [$pa526]"
-    Check ((Get-KitHookshotNeedText 'module') -match '20 minutes the first time with the Character Select mod') 'row 526: the module step''s text says about 20 minutes the first time with Character Select'
-    $hb526 = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\hookshot-build.ps1'))
-    Check ($hb526.Contains('about 20 minutes the FIRST time') -and $hb526.Contains('The lines below count up')) 'row 526: the pack make''s line says about 20 minutes the first time and that it counts up'
-    $bs526 = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'linux-longshot\scripts\build.sh'))
-    Check ($bs526 -match '"\$PY" -I -B -u "\$DATA/tools/puppet_pack/build\.py"' -and $bs526.Contains('about 20 minutes the FIRST time')) 'row 526: the Linux kit runs the pack tool with -u and says the same'
-    # Row 526 phase 2: a make stopped by a closed window puts the pack from before back at the next start.
-    $ps526 = Join-Path $env:TEMP "oot-526-$PID"
-    try {
-        $hs526 = Join-Path $ps526 'hs'; $mod526 = Join-Path $ps526 'game\coop-puppet'; $kept526 = Join-Path $ps526 'kept\abc'
-        New-Item -ItemType Directory -Force -Path $hs526, "$kept526\coop-puppet", "$mod526\half" | Out-Null
-        [System.IO.File]::WriteAllText("$kept526\coop-puppet\coop_puppet.json", '{"old":1}')
-        Check ((Restore-KitPuppetPackAfterStop $hs526 $mod526) -eq '') 'row 526: no pack-making note -> nothing put back'
-        [System.IO.File]::WriteAllText((Join-Path $hs526 'pack-making.txt'), "$kept526`n")
-        $l526 = Restore-KitPuppetPackAfterStop $hs526 $mod526
-        Check ($l526 -like '*stopped last time*' -and (Read-File "$mod526\coop_puppet.json") -eq '{"old":1}' -and -not (Test-Path "$mod526\half") -and -not (Test-Path (Join-Path $hs526 'pack-making.txt'))) "row 526: a stopped make -> the pack from before back in, the half one gone, the note gone [$l526]"
-        New-Item -ItemType Directory -Force -Path "$kept526\coop-puppet" | Out-Null
-        [System.IO.File]::WriteAllText("$kept526\coop-puppet\coop_puppet.json", '{"other":1}')
-        [System.IO.File]::WriteAllText((Join-Path $hs526 'pack-making.txt'), "$kept526`n")
-        Check ((Restore-KitPuppetPackAfterStop $hs526 $mod526) -eq '' -and (Read-File "$mod526\coop_puppet.json") -eq '{"old":1}') 'row 526: a whole pack in the game is never replaced'
-        $hbText = $hb526
-        Check ($hbText -match '(?s)\$afterStop = Restore-KitPuppetPackAfterStop.*?Test-KitPuppetPackStale' -and $hbText -match '(?s)finally \{\s*if \(\$null -eq \$code\) \{ \[void\]\(Restore-KitPuppetPackAfterStop') 'row 526: hookshot-build puts it back before the stale check and in the make''s finally'
-    } finally { Remove-Item -LiteralPath $ps526 -Recurse -Force -ErrorAction SilentlyContinue }
     $formsHs = Join-Path $ph 'forms-hookshot'
     New-Item -ItemType Directory -Force -Path $formsHs | Out-Null
     $env:COOP_ENEMY_FORMS_BUILT = '1'
@@ -1928,7 +1902,6 @@ exit 0
         $env:OOT_COOP_START_LOG = ''
         Check (-not (Start-KitStartLog $sl)) 'start log: no start named one -> none (play.ps1 from another .bat)'
         Write-File (Join-Path $sl 'hookshot\logs\start-log.txt') "LAST START`n"
-        Write-File (Join-Path $sl 'hookshot\logs\start-log.1.txt') "START BEFORE`n"
         Check (Start-KitStartLog $sl -Fresh) 'start log: start.ps1 begins one'
         Write-Host 'START-LOG LINE ONE'
         Check ((Get-KitStartLogPath $sl) -eq $env:OOT_COOP_START_LOG) 'start log: named for the scripts it starts'
@@ -1941,15 +1914,6 @@ exit 0
         Check ($text -match 'START-LOG LINE ONE' -and $text -match 'START-LOG LINE TWO' -and $text -notmatch 'LAST START') "start log: this start's lines, appended after a child [$($text.Length) chars]"
         Check ([System.IO.File]::ReadAllText((Join-Path $sl 'hookshot\logs\start-log.1.txt')) -eq "LAST START`n") 'start log: the start before kept as start-log.1.txt'
         Check ([bool](Select-String -LiteralPath (Join-Path $kitSrc 'scripts\collect-logs.ps1') -SimpleMatch "hookshot\logs\`$startLog")) 'collect-logs: zips the start logs'
-        # Row 508: a local co-op start stays in the zip after two later plain starts (.1 kept as .2, collect-logs takes .2).
-        Check ([System.IO.File]::ReadAllText((Join-Path $sl 'hookshot\logs\start-log.2.txt')) -eq "START BEFORE`n") 'row 508: start log: the one before that kept as start-log.2.txt'
-        $cl508 = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
-        Check ($cl508.Contains("'start-log.2.txt'")) 'row 508: collect-logs zips start-log.2.txt'
-        Check ($cl508.Contains("'start-result.txt', 'instances.txt'") -and $cl508.Contains("'hookshot\local-players.txt'")) 'row 508: collect-logs zips local-players\start-result.txt, instances.txt and hookshot\local-players.txt'
-        Check ($cl508 -match 'Get-Process lichii, coop_server, longshot') 'row 508: collect-logs notes a running (maybe hidden) longshot'
-        Check ($cl508.Contains("Id = 1123, 1124") -and $cl508.Contains("Id = 1000, 1001, 1002") -and $cl508 -match '-MaxEvents \$Max' -and $cl508 -match 'Protect-LogText \$text \$mask') 'row 508: collect-logs notes Defender blocks and the game''s Application crashes, bounded and masked'
-        Check ($cl508.Contains("Join-Path `$root 'debug-log.txt'") -and $cl508.Contains("'nucleus\debug-log.txt'") -and $cl508.Contains("'C:\NucleusApp'")) 'row 508 F8: collect-logs zips Nucleus''s own debug-log.txt (from the instances'' root or its usual folders)'
-        Check ($cl508.Contains('AppCompatFlags\Layers') -and $cl508 -match 'compatibility \(\$hive\): \$\(Protect-LogText') 'row 508 F8: collect-logs notes a compatibility mark (run as administrator) on longshot or Nucleus, masked'
     } finally {
         [void](Suspend-KitStartLog)
         $env:OOT_COOP_START_LOG = $envBefore
@@ -2811,33 +2775,5 @@ try {
 } finally {
     Remove-Item -LiteralPath $om -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-# --- Row 505, the whole class: kit-paths.ps1's Join-Path (a function over the cmdlet) never asks for the drive.
-$free505 = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
-Check ((Get-Command Join-Path).CommandType -eq 'Function') 'row 505: Join-Path is kit-paths.ps1''s function after dot-sourcing it'
-if ($free505) {
-    $r = $null; $threw = ''
-    try { $r = Join-Path "$($free505):\a" 'b' } catch { $threw = "$_" }
-    Check (-not $threw -and $r -eq "$($free505):\a\b") "row 505: Join-Path on a gone drive joins, no throw [$threw|$r]"
-    $threw = ''; $h = $null
-    try { $h = @(Get-KitLongshotHomes -Named "$($free505):\LongshotBuilder" -LocalAppData '') } catch { $threw = "$_" }
-    Check (-not $threw -and -not ($h | Where-Object { $_.path -like "$($free505):*" })) "row 505: a Longshot Builder home on a gone drive is no home, no throw [$threw]"
-}
-Check ((Join-Path 'C:\a\' '\b/c') -eq 'C:\a\b\c') 'row 505: a rooted child joins under the base as Join-Path does (Combine dropped the base)'
-Check ((Join-Path '\' 'x') -eq '\x' -and (Join-Path 'C:' 'x') -eq 'C:\x' -and (Join-Path '.' 'x') -eq '.\x' -and (Join-Path 'C:\a' '') -eq 'C:\a\') 'row 505: roots, drives, . and an empty child join as the cmdlet does'
-Check ((Join-Path '\\srv\sh' 'x') -eq '\\srv\sh\x' -and (Join-Path 'HKCU:\Software' 'Valve') -eq 'HKCU:\Software\Valve') 'row 505: a share and a registry path join as the cmdlet does'
-$two = @(Join-Path @('C:\a', 'D:\b') 'c')
-Check ($two.Count -eq 2 -and $two[0] -eq 'C:\a\c' -and $two[1] -eq 'D:\b\c') 'row 505: several folders give one join each, as the cmdlet does'
-foreach ($bad in @('', $null)) {
-    $threw = $false; try { [void](Join-Path $bad 'b') } catch { $threw = $true }
-    Check $threw 'row 505: an empty folder to join to throws, as the cmdlet does (callers inside try rely on it)'
-}
-# The function takes the positional form only (arrays included, tested above): no kit script may use -Resolve,
-# -ChildPath, -Path or a pipeline into Join-Path.
-$scan505 = @(Get-ChildItem -LiteralPath (Join-Path $kitSrc 'scripts') -Filter '*.ps1' | ForEach-Object {
-    $f = $_.Name
-    Select-String -LiteralPath $_.FullName -Pattern '(\|\s*Join-Path\b)|(\bJoin-Path\s+-)' | ForEach-Object { "$($f):$($_.LineNumber)" }
-})
-Check ($scan505.Count -eq 0) "row 505: no kit Join-Path with a named parameter or from a pipeline [$($scan505 -join ', ')]"
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'

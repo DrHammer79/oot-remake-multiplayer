@@ -13,25 +13,12 @@ param(
     [switch]$Restart   # (row 446: game 1, started alone, is restarted first with its part's shape: local-coop.ps1 Restart-KitLocalHost)
 )
 $ErrorActionPreference = 'Continue'
-# Row 508: this runs hidden (the module starts it with no window), so its lines go to the kit's logs\local-coop-start.log
-# (collect-logs takes logs\*.log). Not logs\local-coop.log: Show-KitLocalProblem / Write-KitLocalLog append to that one,
-# and a transcript holding it open would make those writes fail.
-$transcript = $false
-try {
-    $tlog = Join-Path $Kit 'logs\local-coop-start.log'
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tlog) | Out-Null
-    Start-Transcript -LiteralPath $tlog -Append -Force -ErrorAction Stop | Out-Null
-    $transcript = $true
-} catch { }
 try {
     . (Join-Path $PSScriptRoot 'local-coop.ps1')
     $games = @(Add-KitLocalCoop $Kit $Exe $Players $Port $Password $HostPid $Result -Restart:$Restart)
     foreach ($g in $games) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $g.Id } catch { } }
-    $code = 0
+    exit 0
 } catch {
-    Write-Host "The launcher stopped: $($_.Exception.Message)"
     if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=`r`nrunning=`r`nfailed=`r`nproblem=The launcher stopped: $($_.Exception.Message)`r`n") } catch { } }
-    $code = 1
+    exit 1
 }
-if ($transcript) { try { Stop-Transcript | Out-Null } catch { } }
-exit $code

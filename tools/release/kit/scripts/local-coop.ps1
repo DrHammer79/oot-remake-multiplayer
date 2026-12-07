@@ -580,20 +580,14 @@ function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player) {
 }
 
 # Puts each game's window in its place once it shows ($Seconds at most for all), without activating any.
-# Returns @{ Placed = windows placed; Closed = the players (1..N, game i+1 = $Games[i]) whose game exited before its
-# window was placed }. Row 508: a game that closed is NOT a placed window (it was, and "3 of 3 windows placed" was said
-# while games 2 and 3 had died).
-function Set-KitLocalWindows($Games, [int]$Seconds = 120, [hashtable]$Layout = $null) {
-    $Games = @($Games)
-    $placed = @{}; $closed = @{}
-    $win = $true
-    try { Initialize-KitLocalWin32 } catch { $win = $false }
-    $rects = if ($Layout) { $Layout.Rects } elseif ($win) { Get-KitLocalRects (Get-KitLocalWorkArea) $Games.Count } else { @() }
+function Set-KitLocalWindows([System.Diagnostics.Process[]]$Games, [int]$Seconds = 120, [hashtable]$Layout = $null) {
+    try { Initialize-KitLocalWin32 } catch { return 0 }
+    $rects = if ($Layout) { $Layout.Rects } else { Get-KitLocalRects (Get-KitLocalWorkArea) $Games.Count }
+    $placed = @{}
     $until = (Get-Date).AddSeconds($Seconds)
-    while ($win -and ($placed.Count + $closed.Count) -lt $Games.Count -and (Get-Date) -lt $until) {
+    while ($placed.Count -lt $Games.Count -and (Get-Date) -lt $until) {
         for ($i = 0; $i -lt $Games.Count; $i++) {
-            if ($placed[$i] -or $closed[$i]) { continue }
-            if ($Games[$i].HasExited) { $closed[$i] = $true; continue }
+            if ($placed[$i] -or $Games[$i].HasExited) { if ($Games[$i].HasExited) { $placed[$i] = $true }; continue }
             $h = [KitLocalWin32]::MainWindow([uint32]$Games[$i].Id)
             if ($h -eq [IntPtr]::Zero) { continue }
             Set-KitLocalWindowPlace $h $rects[$i] ($i + 1)
@@ -601,85 +595,7 @@ function Set-KitLocalWindows($Games, [int]$Seconds = 120, [hashtable]$Layout = $
         }
         Start-Sleep -Milliseconds 500
     }
-    for ($i = 0; $i -lt $Games.Count; $i++) { if (-not $placed[$i] -and -not $closed[$i] -and $Games[$i].HasExited) { $closed[$i] = $true } }
-    return @{ Placed = $placed.Count; Closed = @($closed.Keys | ForEach-Object { $_ + 1 } | Sort-Object) }
-}
-
-# Row 508: the games of $Games (game i+1 = $Games[i]; $Who: their player numbers, else 1..N) that have exited, once
-# $Settle s have passed since $LastStart (a game that dies at its start does so within seconds). Returns player numbers.
-function Get-KitLocalClosed($Games, [datetime]$LastStart, [int]$Settle = 10, [int[]]$Who = $null) {
-    $Games = @($Games)
-    $wait = ($LastStart.AddSeconds($Settle) - (Get-Date)).TotalMilliseconds
-    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait) }
-    $out = @()
-    for ($i = 0; $i -lt $Games.Count; $i++) {
-        $gone = $false
-        try { $gone = [bool]$Games[$i].HasExited } catch { }
-        if ($gone) { $out += $(if ($Who) { $Who[$i] } else { $i + 1 }) }
-    }
-    return @($out)
-}
-
-# Row 508: a started game's exit code, or '?' when Windows did not keep it. (PowerShell 5.1: a Process from
-# Start-Process -PassThru has an empty ExitCode unless its Handle was taken while it ran: Start-KitLocalGame does.)
-function Get-KitLocalExitCode($Game) {
-    try { $c = $Game.ExitCode; if ($null -ne $c -and "$c" -ne '') { return "$c" } } catch { }
-    return '?'
-}
-
-# Starts one local game ($Launch: tests, a scriptblock taking the exe and the player, returning the process) and takes
-# its Handle at once so its exit code can be read after it exits (Get-KitLocalExitCode).
-function Start-KitLocalGame([string]$Exe, [int]$Player, [scriptblock]$Launch = $null) {
-    $g = if ($Launch) { & $Launch $Exe $Player } else { Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru -ErrorAction Stop }
-    if ($g) { try { $null = $g.Handle } catch { } }
-    return $g
-}
-
-# Row 508 (cause B1): Windows Security's Controlled folder access allows apps by their exe PATH; each extra local
-# game is its own longshot.exe (local-players\playerN), an app it does not know. The folder it protects that holds the
-# kit ($Kit), or '' (Controlled folder access off, not known, or the kit not in a protected folder): windows-checks.ps1
-# Get-WcProtectedFolder (its own checks do not run here: $k stays empty). $script:KitLocalProtectedOf: tests.
-$script:KitLocalProtectedOf = $null
-function Get-KitLocalProtected([string]$Kit) {
-    if ($script:KitLocalProtectedOf) { return "$(& $script:KitLocalProtectedOf $Kit)" }
-    $k = $null
-    try { . (Join-Path $PSScriptRoot 'windows-checks.ps1'); return "$(Get-WcProtectedFolder $Kit)" } catch { return '' }
-}
-
-# Row 508 (cause B1): the exes of $Exes that Defender's Controlled folder access blocked since $Since (events 1123
-# blocked / 1124 audited, Microsoft-Windows-Windows Defender/Operational). Bounded (20 events), never fails: @() when
-# the log cannot be read. $script:KitLocalBlockEvents: tests (a scriptblock taking $Since, returning message texts).
-$script:KitLocalBlockEvents = $null
-function Get-KitLocalBlocked([datetime]$Since, [string[]]$Exes) {
-    $texts = @()
-    try {
-        $texts = if ($script:KitLocalBlockEvents) { @(& $script:KitLocalBlockEvents $Since) } else {
-            @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1123, 1124; StartTime = $Since } -MaxEvents 20 -ErrorAction Stop | ForEach-Object { "$($_.Message)" })
-        }
-    } catch { return @() }
-    return @($Exes | Where-Object { $e = $_; @($texts | Where-Object { "$_".IndexOf($e, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count })
-}
-
-# Row 508: the red line for player $Player's game ($Game, from $Exe) that closed right after its start, and why when
-# Defender says it blocked it. Written to the kit's logs\local-coop.log too (collect-logs takes logs\*.log).
-function Get-KitLocalClosedLine([int]$Player, $Game, [string]$Exe, [datetime]$Since) {
-    $who = if ($Player -eq 1) { 'game 1 (the host)' } else { "game $Player" }
-    $log = Join-Path (Split-Path -Parent $Exe) 'logs\longshot_log.txt'
-    $lines = @("Local co-op: $who closed right after its start (exit code $(Get-KitLocalExitCode $Game)). Its log: $log. Run collect-logs.cmd and send the zip.")
-    if (@(Get-KitLocalBlocked $Since @($Exe)).Count) {
-        $lines += "  Windows Security (Controlled folder access) blocked $who ($Exe). Allow it: Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access > add each player's longshot.exe, or move the kit to C:\Squadala."
-    }
-    return $lines
-}
-
-# Writes $Lines to the kit's logs\local-coop.log (the console lines of a local start that the zip must have).
-function Write-KitLocalLog([string]$Kit, [string[]]$Lines) {
-    try {
-        $log = Join-Path $Kit 'logs\local-coop.log'
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
-        $t = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-        [System.IO.File]::AppendAllText($log, (($Lines | ForEach-Object { "$t $_" }) -join "`r`n") + "`r`n")
-    } catch { }
+    return $placed.Count
 }
 
 # The variables a game of this session starts with, set in this process for the next Start-Process ($Player 1: the
@@ -801,15 +717,11 @@ function Test-KitLocalPastPrompts([string]$Folder, [datetime]$Since) {
 # Before the next local game starts: at least $Pause s after $Game (in $Folder) started at $Since, and then until it is
 # past its prompts (Test-KitLocalPastPrompts), it exited, or $Cap s passed since its start (an older game build, a log
 # that cannot be read: the next game starts anyway). Returns why it went on: prompts, exited or cap.
-# $Tick (row 508): called with the whole seconds waited every $TickSeconds, so the start window never sits silent.
-function Wait-KitLocalPastPrompts($Game, [string]$Folder, [datetime]$Since, [int]$Pause = 12, [int]$Cap = 90, [int]$PollMs = 500,
-        [scriptblock]$Tick = $null, [int]$TickSeconds = 10) {
+function Wait-KitLocalPastPrompts($Game, [string]$Folder, [datetime]$Since, [int]$Pause = 12, [int]$Cap = 90, [int]$PollMs = 500) {
     $least = $Since.AddSeconds($Pause)
     $until = $Since.AddSeconds([math]::Max($Cap, $Pause))
-    $nextTick = $Since.AddSeconds($TickSeconds)
     while ($true) {
         $now = Get-Date
-        if ($Tick -and $now -ge $nextTick) { & $Tick ([int]($now - $Since).TotalSeconds); $nextTick = $now.AddSeconds($TickSeconds) }
         if ($now -ge $least) {
             if (Test-KitLocalPastPrompts $Folder $Since) { return 'prompts' }
             if ($Game -and $Game.HasExited) { return 'exited' }
@@ -820,15 +732,8 @@ function Wait-KitLocalPastPrompts($Game, [string]$Folder, [datetime]$Since, [int
 }
 
 # The whole start: $Players games of $Exe (the kit's built game). Returns the game processes (game 1 first); one game
-# when split screen is on (Start-KitLocalSplit), else one per player; @() when nothing (or game 1, the host) could start.
-# Row 508: it says what it does while it waits (keep this window open, game p of N started, the seconds waited), and a
-# game that closed right after its start is said in red (Get-KitLocalClosedLine) and listed in $script:KitLocalClosed
-# (play.ps1 then keeps the window open). Game 1 closing during its wait stops the start: no game joins a dead host.
-# $Launch: tests (Start-KitLocalGame's); $PlaceSeconds / $Settle: tests (Set-KitLocalWindows' wait, Get-KitLocalClosed's).
-$script:KitLocalClosed = @()
-function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pause = 12, [scriptblock]$Launch = $null,
-        [int]$PlaceSeconds = 120, [int]$Settle = 10) {
-    $script:KitLocalClosed = @()
+# when split screen is on (Start-KitLocalSplit), else one per player.
+function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pause = 12) {
     $game = Split-Path -Parent $Exe
     $root = Join-Path $game 'local-players'
     $running = @(Get-Process longshot -ErrorAction SilentlyContinue | Where-Object {
@@ -863,73 +768,27 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
-    $exes = @($Exe) + @($folders | ForEach-Object { Join-Path $_ (Split-Path -Leaf $Exe) })
-    $prot = Get-KitLocalProtected $Kit
-    if ($prot) {
-        Write-Host "Local co-op: Controlled folder access (Windows Security) protects $prot, where this kit is. If a game closes at once, allow each player's game there too: $(($exes | Select-Object -Skip 1) -join ', ')" -ForegroundColor Yellow
-    }
-    $began = Get-Date
-    Write-Host "Starting $Players games one after another (up to a minute each). KEEP THIS WINDOW OPEN until it says all games started." -ForegroundColor Yellow
-    $games = @(); $starts = @(); $who = @(); $said = @{}
-    $hostLost = $false
+    Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
+    $games = @()
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $layout = Get-KitLocalLayout $Players
     try {
         for ($p = 1; $p -le $Players; $p++) {
-            $exeN = $exes[$p - 1]
+            $exeN = if ($p -eq 1) { $Exe } else { Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe) }
             Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
             $since = Get-Date
-            $g = $null
-            try { $g = Start-KitLocalGame $exeN $p $Launch } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
-            if (-not $g) {
-                $said[$p] = $true
-                Write-KitLocalLog $Kit @("Local co-op: game $p did not start.")
-                if ($p -eq 1) { $hostLost = $true; break }
-                continue
-            }
-            $games += $g; $starts += $since; $who += $p
-            if ($p -ge $Players) { continue }
+            $g = Start-Process -FilePath $exeN -WorkingDirectory (Split-Path -Parent $exeN) -PassThru
+            $games += $g
             # (game 1 first: it hosts; the first player in hosts. Each next game only once this one is past its prompts:
             # the games share cache\prompts\, design-crash-0433)
-            Write-Host "Local co-op: game $p of $Players started; waiting for it before game $($p + 1) ..."
-            $tp = $p
-            $why = Wait-KitLocalPastPrompts $g (Split-Path -Parent $exeN) $since $Pause -Tick { param($s) Write-Host "  still waiting for game $tp ($s s) ..." }.GetNewClosure()
-            if ($why -ne 'exited') { continue }
-            $lines = @(Get-KitLocalClosedLine $p $g $exeN $since)
-            $said[$p] = $true
-            if ($p -eq 1) {
-                $lines += 'Local co-op: no other game was started (they would join game 1, which closed).'
-                $hostLost = $true
-            }
-            foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
-            Write-KitLocalLog $Kit $lines
-            if ($hostLost) { break }
+            if ($p -lt $Players) { [void](Wait-KitLocalPastPrompts $g (Split-Path -Parent $exeN) $since $Pause) }
         }
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    if ($hostLost) {
-        if (-not $said[1]) { Write-KitLocalLog $Kit @('Local co-op: game 1 (the host) did not start; no other game was started.') }
-        $script:KitLocalClosed = @(1)
-        return @()
-    }
-    Write-Host $(if ($games.Count -eq $Players) { "Local co-op: all $Players games started." } else { "Local co-op: $($games.Count) of $Players games started." })
-    Write-Host 'Local co-op: placing the windows (keep this window open) ...'
-    $placing = Set-KitLocalWindows $games $PlaceSeconds $layout
-    $closed = @(Get-KitLocalClosed $games $starts[-1] $Settle $who)
-    Write-Host "Local co-op: $($placing.Placed) of $Players windows placed."
-    foreach ($p in $closed) {
-        if ($said[$p]) { continue }
-        $i = [array]::IndexOf($who, $p)
-        $lines = @(Get-KitLocalClosedLine $p $games[$i] $exes[$p - 1] $began)
-        foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
-        Write-KitLocalLog $Kit $lines
-    }
-    $script:KitLocalClosed = @($closed + @($said.Keys) | Sort-Object -Unique)
-    if ($closed -notcontains 1) {
-        Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
-    }
+    $n = Set-KitLocalWindows $games 120 $layout
+    Write-Host "Local co-op: $n of $Players windows placed."
     return $games
 }
 
@@ -1028,11 +887,8 @@ function Show-KitLocalProblem([string]$Kit, [string]$Text) {
 # A game that runs already is left as it is (its player is in, or joins again from its own menu). $Result gets what
 # happened, for the game's page: started=2,3 / running=4 / failed=... / problem=<one line>. Returns the started games.
 # -Restart (row 446): game 1 is restarted first with its part's shape (Restart-KitLocalHost), then the others start.
-# Row 508: a game that closed right after its start (during the next one's wait, or $Settle s after the last start) moves
-# from started to failed, with Get-KitLocalClosedLine's line as the problem and in logs\local-coop.log; a restarted game 1
-# that closes during its wait starts nothing more (as 'lost'). $Launch: tests (Start-KitLocalGame's).
 function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result,
-        [switch]$Restart, [int]$Pause = 12, [scriptblock]$Launch = $null, [int]$Settle = 10, [int]$PlaceSeconds = 120) {
+        [switch]$Restart, [int]$Pause = 12) {
     $game = Split-Path -Parent $Exe
     $Players = [math]::Max(2, [math]::Min(4, $Players))
     $running = @(Get-KitLocalRunning $game)
@@ -1070,16 +926,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
             $host1 = $r.Game
             # (game 1 first: it hosts; the others keep trying until it is up. They start once it is past its prompts: the
             # games share cache\prompts\, design-crash-0433)
-            $hostSince = if ($r.Since) { $r.Since } else { Get-Date }
-            if ($want.Count -and (Wait-KitLocalPastPrompts $host1 $game $hostSince $Pause) -eq 'exited') {
-                # (row 508: game 1 started again and closed during its wait: no host for the others, as 'lost')
-                $failed += $want; $want = @()
-                $closedLines = @(Get-KitLocalClosedLine 1 $host1 $Exe $hostSince)
-                Write-KitLocalLog $Kit $closedLines
-                $problem = "$($closedLines -join ' ') No other game was started. Start Squadala.bat again (or Start Squadala Local Co-op.bat) to play."
-                Show-KitLocalProblem $Kit "Local co-op: game 1 closed after its restart. $problem"
-                $host1 = $null
-            }
+            if ($want.Count) { [void](Wait-KitLocalPastPrompts $host1 $game $(if ($r.Since) { $r.Since } else { Get-Date }) $Pause) }
         } elseif ($r.State -eq 'lost') {
             # (game 1 closed and did not start again: no host for the others, so none is started; nobody's page is left
             # to say it, so the player is told on the screen and in the kit's log)
@@ -1088,60 +935,24 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
             Show-KitLocalProblem $Kit "Local co-op: game 1 closed to restart and did not start again. $problem"
         } elseif ($r.Why) { $problem = $r.Why }
     }
-    $began = Get-Date
-    $closedSaid = @()   # (row 508: the players whose game closed right after its start, said already)
     try {
         $last = $null   # (the game started before: the next one waits until it is past its prompts, design-crash-0433)
         foreach ($p in $want) {
             $exeN = Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)
-            if ($last -and (Wait-KitLocalPastPrompts $last.Game $last.Folder $last.Since $Pause) -eq 'exited') {
-                $cl = @(Get-KitLocalClosedLine $last.Player $last.Game $last.Exe $last.Since)
-                foreach ($l in $cl) { Write-Host $l }
-                Write-KitLocalLog $Kit $cl
-                $closedSaid += $last.Player
-                if (-not $problem) { $problem = $cl -join ' ' }
-            }
+            if ($last) { [void](Wait-KitLocalPastPrompts $last.Game $last.Folder $last.Since $Pause) }
             Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN))
             $g = $null
             $since = Get-Date
-            try { $g = Start-KitLocalGame $exeN $p $Launch } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
-            if ($g) { $started += $p; $games += $g; $last = @{ Game = $g; Folder = (Split-Path -Parent $exeN); Since = $since; Player = $p; Exe = $exeN } } else { $failed += $p }
+            try { $g = Start-Process -FilePath $exeN -WorkingDirectory (Split-Path -Parent $exeN) -PassThru -ErrorAction Stop } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
+            if ($g) { $started += $p; $games += $g; $last = @{ Game = $g; Folder = (Split-Path -Parent $exeN); Since = $since } } else { $failed += $p }
         }
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    # (row 508: games that closed during the next one's wait are not 'started')
-    if ($closedSaid) {
-        $keep = @(); $keepG = @()
-        for ($i = 0; $i -lt $started.Count; $i++) { if ($closedSaid -notcontains $started[$i]) { $keep += $started[$i]; $keepG += $games[$i] } }
-        $failed = @($failed + $closedSaid | Sort-Object -Unique); $started = $keep; $games = $keepG
-    }
     if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first, then a game that did not start, then the RAM)
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()   # (one line of the result file)
-    $runningNow = @($running | Where-Object { $_ -le $Players }) -join ','
-    # (written right after the starts, as before row 508: the page waits for it, kAnswerMs; the settle below must not delay it)
-    if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=$($started -join ',')`r`nrunning=$runningNow`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n") } catch { } }
-    # (row 508: a game that died at its start is not 'started': re-checked $Settle s after the last start; one that closed
-    # now is moved to failed in a rewritten result, and said on the screen and in logs\local-coop.log: the page may have
-    # read the first answer already)
-    if ($games.Count) {
-        $gone = @(Get-KitLocalClosed $games $last.Since $Settle $started)
-        if ($gone) {
-            $said = @()
-            foreach ($p in $gone) {
-                $i = [array]::IndexOf($started, $p)
-                $cl = @(Get-KitLocalClosedLine $p $games[$i] (Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)) $began)
-                foreach ($l in $cl) { Write-Host $l }
-                $said += $cl
-            }
-            $keep = @(); $keepG = @()
-            for ($i = 0; $i -lt $started.Count; $i++) { if ($gone -notcontains $started[$i]) { $keep += $started[$i]; $keepG += $games[$i] } }
-            $failed = @($failed + $gone | Sort-Object -Unique); $started = $keep; $games = $keepG
-            $problem = (($said -join ' ') -replace '[\r\n]+', ' ').Trim()
-            if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=$($started -join ',')`r`nrunning=$runningNow`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n") } catch { } }
-            Show-KitLocalProblem $Kit $problem
-        }
-    }
+    $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
+    if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
     # The windows: every game of the session in its part of the screen (game 1 too when it is in a window). Game 1 started
     # alone keeps the picture's shape it started with (the game sets it at its start) unless it was restarted (-Restart,
     # row 446): kept, its picture fits its part with bars at two sides when the shapes differ.
@@ -1156,12 +967,12 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         $place = @(); $who = @()
         if ($host1) { $place += $host1; $who += 1 }
         for ($i = 0; $i -lt $games.Count; $i++) { $place += $games[$i]; $who += $started[$i] }
-        $until = (Get-Date).AddSeconds($PlaceSeconds)
-        $placed = @{}; $closed = @{}   # (row 508: a game that exited is not a placed window)
-        while (($placed.Count + $closed.Count) -lt $place.Count -and (Get-Date) -lt $until) {
+        $until = (Get-Date).AddSeconds(120)
+        $placed = @{}
+        while ($placed.Count -lt $place.Count -and (Get-Date) -lt $until) {
             for ($i = 0; $i -lt $place.Count; $i++) {
-                if ($placed[$i] -or $closed[$i]) { continue }
-                if ($place[$i].HasExited) { $closed[$i] = $true; continue }
+                if ($placed[$i]) { continue }
+                if ($place[$i].HasExited) { $placed[$i] = $true; continue }
                 $h = [KitLocalWin32]::MainWindow([uint32]$place[$i].Id)
                 if ($h -eq [IntPtr]::Zero) { continue }
                 Set-KitLocalWindowPlace $h $rects[$who[$i] - 1] $who[$i]
