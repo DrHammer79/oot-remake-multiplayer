@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1345,6 +1346,63 @@ TEST_CASE("anim-sync-all: a copy waits for every bone of its track (B3) or kCopy
     CoopPose::Receive(WholeHorse(4, 0.25f), now);
     CoopPose::WriteCopies(g, {{4, other, 1}}, now + 16);
     CHECK(CoopPose::DrivesCopy(4, id, now + 16));
+}
+
+TEST_CASE("anim-sync-all: a copy whose id has no track is logged unmatched with the sender's id, and counted (N5)") {
+    FakeGuest g;
+    const std::uint64_t player = 0x710000000, horse = 0x720000000, copy = 0x730000000;
+    MakeActor(g, player, "Player_Adult");
+    MakeActor(g, horse, kHorseModel, kHorseBones);
+    MakePlayerChain(g, player);
+    // The copy's skeleton has one bone fewer than the real Epona (another FMDL): another id.
+    const std::uint64_t copy_local = MakeActor(g, copy, kHorseModel, kHorseBones - 1);
+    std::vector<std::string> lines;
+    CoopPose::SetLog([&](const std::string& l) { lines.push_back(l); }, true);
+    const auto has = [&](std::string_view a, std::string_view b = {}) {
+        return std::count_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            return l.find(a) != std::string::npos && l.find(b) != std::string::npos;
+        });
+    };
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    const std::uint32_t copy_id = CoopPose::SkeletonId(kHorseBones - 1, kHorseModel);
+    REQUIRE(id != copy_id);
+    char hex[24], copy_hex[24];
+    std::snprintf(hex, sizeof(hex), "0x%x", id);
+    std::snprintf(copy_hex, sizeof(copy_hex), "0x%x", copy_id);
+
+    // Sender: the source's model + id, once.
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {horse});
+    std::uint64_t now = 7'000'000;
+    for (int frame = 0; frame < 3; ++frame, now += 16) CoopPose::OnCalcFrame(g, kMain, {}, now);
+    CHECK(has("source horse", std::string(kHorseModel) + " id " + hex) == 1);
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {});
+
+    // Receiver: P2's real Epona comes; the copy's id has no track: nothing written, logged once, counted.
+    const std::vector<CoopPose::CopyTarget> targets{{2, copy, 1}};
+    for (int frame = 0; frame < 3; ++frame, now += 16) {
+        CoopPose::Receive(WholeHorse(2, 0.25f), now);
+        CoopPose::WriteCopies(g, targets, now);
+    }
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, now));
+    CHECK(Near(BoneY(g, copy_local, 100), 0.0f));
+    CHECK(has(std::string("copy of P2: actor 0x730000000 model ") + std::string(kHorseModel) + " id " + copy_hex,
+              std::string("unmatched, no fresh track of it from P2; its fresh bodies: ") + hex + " (158 bones)") == 1);
+    now += 1000;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);  // the once-a-second debug line, after 3 unmatched frames
+    CHECK(has("no track 3") == 1);
+
+    // A copy of the real id: matched, logged once more, counted no more.
+    const std::uint64_t real = 0x740000000;
+    MakeActor(g, real, kHorseModel, kHorseBones);
+    for (int frame = 0; frame < 3; ++frame, now += 16) {
+        CoopPose::Receive(WholeHorse(2, 0.25f), now);
+        CoopPose::WriteCopies(g, {{2, real, 2}}, now);
+    }
+    CHECK(has("copy of P2: actor 0x740000000", std::string("id ") + hex + " (158 bones): matched") == 1);
+    now += 1000;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);
+    CHECK(has("no track 0") >= 1);
+    CoopPose::SetLog({}, false);
 }
 
 TEST_CASE("anim-sync-all: Link riding and his Epona stay in the stream's budget, his body keeps at least half") {
