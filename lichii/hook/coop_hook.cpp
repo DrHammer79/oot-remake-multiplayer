@@ -1866,6 +1866,9 @@ public:
                              ok ? "(written)" : "(could not write)");
                     continue;
                 }
+                if (w.room < 32) {
+                    CoopBossBeaten::TheGivenRooms().fetch_or(1u << w.room);  // fix-527-boss phase 1: the entry line
+                }
                 LOG_INFO(Core, "coop: boss: {} was beaten by the group, not in this game: {} {} {}", set->boss, w.name,
                          w.is_enum ? std::string("-> ") + set->step_name : std::string("= ") + std::to_string(w.value),
                          ok ? "(written)" : "(could not write)");
