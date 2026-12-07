@@ -24,8 +24,9 @@ import { ButtonPrompt, Canvas, Pressable, Text, Window, mount, screen, styles } 
 import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
-  CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba, shapePoints,
+  CAPS, CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba, shapePoints,
 } from "./proto.ts";
+import { handle } from "./mods.ts";
 import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
 
 const MOD_VERSION = "0.1.0";
@@ -105,7 +106,7 @@ function connectNext(): void {
       dropped();
     }
   });
-  send({ t: "hello", v: VERSION, mod: MOD_VERSION, lang: "", pid: ipc.pid });
+  send({ t: "hello", v: VERSION, mod: MOD_VERSION, lang: "", pid: ipc.pid, caps: CAPS });
   rectSent = "";
   if (win?.isOpen) {   // (a reconnect: the window still open)
     send({ t: "show", tab: state.tab });
@@ -167,6 +168,11 @@ function receive(m: FromModule): void {
         openWindow(state.tab, true);
       }
       break;
+    case "mods_set":
+    case "mods_move":
+      // (the Mods page's edits through mods-host, src/mods.ts; the answer whenever it settles, never dropped)
+      void handle(modsHost, m as unknown as Record<string, unknown>).then((r) => send(r));
+      return;
     default:
       break;
   }
@@ -397,5 +403,8 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
     </Pressable>
   );
 }
+
+// An edit made anywhere (v4's own Mods tab too): the module reads profile.json again.
+modsHost.profileChanged.on(() => send({ t: "mods_changed" }));
 
 connectNext();

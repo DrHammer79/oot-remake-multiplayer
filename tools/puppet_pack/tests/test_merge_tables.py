@@ -3732,5 +3732,88 @@ class MergeTexturesUnderContentsTest(MergeTexturesTest):
     SEED = "contents/0400486024DEC000/zz_OOTRR-test"
 
 
+class ProfileOrderTest(unittest.TestCase):
+    """--profile (Longshot v4, design-longshot4-p4 2.9 P-B): order and switches from <profile>/profile.json."""
+
+    setUp = MergeTablesTest.setUp
+    path = MergeTablesTest.path
+    put_table = MergeTablesTest.put_table
+    table = MergeTablesTest.table
+
+    def tearDown(self):
+        mt._profile["dir"] = None
+        mt._profile["store"] = set()
+        os.environ.pop(mt.STORE_ENV, None)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write_profile(self, mods, **extra):
+        import json
+        with open(os.path.join(self.dir, mt.PROFILE_LIST), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"v": 1, "name": "test", "mods": mods, **extra}, f)
+
+    def order(self):
+        mt._profile["dir"] = self.dir
+        return [n for n, _ in mt.load_order(self.mods)]
+
+    def test_the_list_s_order_then_unnamed_folders_by_name_off_ones_left_out(self):
+        for m in ("a", "b", "c", "d"):
+            self.put_table(m, {1: 1})
+        self.put_table("e", {1: 1})
+        open(self.path("e", "mod.toml"), "w").close()   # (a manifest mod the list does not name: off)
+        self.write_profile([{"id": "local/c", "path": "mods/c"}, {"id": "local/b", "path": "mods/b", "on": False},
+                            {"id": "local/a", "path": "mods/a", "on": True}, {"id": "local/a", "path": "mods/a",
+                                                                               "on": False}])
+        self.assertEqual(self.order(), ["c", "a", "d"])   # (the last one's file wins: lower in the list wins)
+        self.write_profile([{"id": "local/c", "path": "mods/c"}], mods_recorded=True)
+        self.assertEqual(self.order(), ["c"])             # (recorded: a folder it does not name was copied in since)
+
+    def test_a_file_that_is_not_a_list_reads_as_none(self):
+        self.put_table("b", {1: 1})
+        self.put_table("a", {1: 1})
+        with open(os.path.join(self.dir, mt.PROFILE_LIST), "w", encoding="utf-8") as f:
+            f.write('{"mods": [{"id": 3}]}')
+        self.assertEqual(self.order(), ["a", "b"])   # (as v4: emulator mods on, by the folders' names)
+
+    def test_the_merge_runs_on_the_profile_s_mods(self):
+        self.put_table("low", {1: 100})
+        self.put_table("high", {2: 5})
+        self.put_table("off", {3: 7})
+        self.write_profile([{"id": "local/low", "path": "mods/low"}, {"id": "local/off", "path": "mods/off", "on": False},
+                            {"id": "local/high", "path": "mods/high"}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertEqual(self.table("high").by_crc, {1: 100, 2: 5})   # (the winner gets the other's rows; off: none)
+
+    def test_a_downloaded_mod_that_wins_a_shared_table_is_not_merged(self):
+        store = os.path.join(self.dir, "store")
+        os.environ[mt.STORE_ENV] = store
+        pin = os.path.join(store, "@pin", "owner/x".encode().hex(), "1.0.0".encode().hex(), "abcd")
+        self.put_table("mine", {1: 100})
+        theirs = self.put_table("../store/@pin/" + "owner/x".encode().hex() + "/" + "1.0.0".encode().hex() + "/abcd",
+                                {2: 5})
+        theirs = os.path.normpath(theirs)
+        self.assertTrue(theirs.startswith(pin))
+        before = open(theirs, "rb").read()
+        self.write_profile([{"id": "local/mine", "path": "mods/mine"},
+                            {"id": "owner/x", "version": "1.0.0", "hash": "ABCD"}])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 1)
+        self.assertIn("owner/x is a downloaded mod and wins it: not merged; move a mod from your mods folder below it",
+                      out.getvalue())
+        self.assertEqual(open(theirs, "rb").read(), before)
+        self.assertEqual(self.table("mine").by_crc, {1: 100})
+        # (below a mod of the folder it does not win: merged as any)
+        self.write_profile([{"id": "owner/x", "version": "1.0.0", "hash": "ABCD"},
+                            {"id": "local/mine", "path": "mods/mine"}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertEqual(self.table("mine").by_crc, {1: 100, 2: 5})
+
+    def test_one_of_mods_or_profile(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            mt.main([])
+
+
 if __name__ == "__main__":
     unittest.main()

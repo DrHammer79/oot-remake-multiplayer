@@ -27,6 +27,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop_mods_edits.h"
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
 
@@ -130,6 +131,10 @@ struct MenuCalls {
     std::function<int()> wanted;   // once: each call says the next thing (hos_coop_menu_wanted)
     // The window's text field: the typed row's whole text (code points). false: that row is not being typed into.
     std::function<bool(int tab, int row, const std::vector<std::uint32_t>& text)> set_text;
+    // The Mods page's edits on v4 (coop_mods_edits.h, design-longshot4-p4 2.9 P-A): sent at each tick as answers (never
+    // dropped), mods_r / mods_changed handed back. Unset: no edits go out. now_ms: a steady clock (the 5 s answer limit).
+    CoopModsEdits::Edits* mods = nullptr;
+    std::function<std::uint64_t()> now_ms;
     // hos_coop_menu_picture (patch 0019): the tab's picture beside its page, `window`/`aspect` set from the window's
     // last `rect` (all 0 while it sent none or its picture's place is not open: the flat picture). 1: filled.
     std::function<int(int tab, HosCoopMenuPicture* out)> picture;
@@ -167,6 +172,7 @@ public:
     int shown() const { return shown_; }
     bool greeted() const { return greeted_; }
     int version() const { return version_; }
+    bool caps_mods() const { return caps_mods_; }   // the window's hello had caps "mods": it can edit the mods list
     const Rect& rect() const { return rect_; }
 
 private:
@@ -181,6 +187,7 @@ private:
     Outbox out_;
     bool greeted_ = false;
     int version_ = 0;
+    bool caps_mods_ = false;
     int shown_ = -1;
     std::vector<std::string> tabs_;
     std::string last_page_;   // the last page sent for shown_ (its JSON without rev)
