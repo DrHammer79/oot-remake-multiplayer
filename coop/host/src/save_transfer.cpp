@@ -563,6 +563,7 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
   SaveSlot slot = host_slot;
   const auto kept = kept_values(coop_dir);
   const auto extras = extra_own_values();
+  std::optional<std::string> trusted_text;
   for (auto& f : slot.files) {
     if (f.name != kSlotFiles[0]) continue;
     std::vector<OwnValue> own = kept ? kept->values : new_player_values(f.bytes);
@@ -588,12 +589,8 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
     if (own_kept != nullptr) *own_kept = kept ? n : -1;
     // Rows 239-241: the save put right (a pick with no model here -> Link) after our own values are in (3.5(3)).
     if (fix) fix(f.bytes);
-    if (!extras.empty()) {
-      // From now on the co-op slot descends from a write that put our own extras: the kept file vouches for them.
-      const std::string text = own_values_text(read_own_values(f.bytes), true);
-      write_file(coop_dir / std::string(kOwnValuesFile),
-                 std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
-    }
+    // (row 519 3.5: the kept file vouches for the extras only once every slot holds them: written after the slots)
+    if (!extras.empty()) trusted_text = own_values_text(read_own_values(f.bytes), true);
   }
   // The player's own settings, so the game does not start as on a new console.
   for (const char* name : {"option.sav", "account.sav"}) {
@@ -647,6 +644,13 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
     fs::remove_all(part, rec);
     if (!ok) return WriteResult::failed;
     if (had_old) fs::remove_all(old, rec);
+  }
+  // From now on every co-op slot descends from a write that put our own extras: the kept file vouches for them (head 2).
+  // Only now: a slot write that failed above puts the old slot back (the host's pick, from an older build), which a
+  // head-2 file would make trusted at the next join (review-fix-519-c1 CHANGE 1).
+  if (trusted_text) {
+    write_file(coop_dir / std::string(kOwnValuesFile),
+               std::span(reinterpret_cast<const std::uint8_t*>(trusted_text->data()), trusted_text->size()));
   }
   return WriteResult::written;
 }

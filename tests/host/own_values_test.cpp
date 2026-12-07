@@ -479,6 +479,28 @@ TEST_CASE("own values 519: an old slot with no solo save to read: Link (0), and 
   CHECK(RupeesIn(coop / "slot_00") == 50);
 }
 
+TEST_CASE("own values 519: a failed slot write leaves the kept file untrusted (the old slot is not vouched for)") {
+  TempDir base("coop-own-values-519-fail-test");
+  const fs::path own = base.path / "5a3c", coop = base.path / "5a3c-coop";
+  GameSaves(own, "slot_00", {.pick = 5}, -100);
+  GameSaves(coop, "slot_01", {.rupee = 50, .pick = 7}, 5);   // (an older build: the host's pick 7 in the co-op slot)
+  REQUIRE(save::keep_own_values(coop));   // (head 1)
+  Extras extras;
+  save::SaveSlot bad = Slot({.rupee = 5, .pick = 7});
+  bad.files.push_back({"not-a-slot-file.sav", Bytes(8, 1)});   // (a slot that cannot be written whole)
+  CHECK(save::write_coop_save(coop, bad, own) == save::WriteResult::failed);
+  CHECK(PickIn(coop / "slot_01") == 7);   // (the old slot is still there)
+  {
+    const auto kept = save::kept_values(coop);
+    REQUIRE(kept);
+    CHECK_FALSE(kept->trusted);
+  }
+  // The next join still takes the pick from the solo save, never the old slot's host pick.
+  REQUIRE(save::write_coop_save(coop, Slot({.rupee = 5, .pick = 7}), own) == save::WriteResult::written);
+  CHECK(PickIn(coop / "slot_00") == 5);
+  CHECK(save::kept_values(coop)->trusted);
+}
+
 TEST_CASE("own values 519: the save fix runs after our own values (a kept pick with no model is Link)") {
   Extras extras;
   TempDir base("coop-own-values-519-fix-test");
