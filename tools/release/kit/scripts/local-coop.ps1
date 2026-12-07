@@ -14,7 +14,7 @@
 #    keyboard. A player's own choice in Multiplayer > Settings > Controller stays (coop-player.ini).
 #  - Every game in a window, side by side (2: each the whole height of its half) or in quarters (3, 4) of the primary
 #    monitor, placed in physical pixels (DPI aware), each drawing a picture of its window's own shape and size
-#    (HOS_OUTPUT_RES / HOS_ASPECT, Hookshot patch 0047: no bars, no 16:9 band in a tall half); games 2..N open without
+#    (HOS_ASPECT + HOS_OUTPUT_RES on v3 / LONGSHOT_SET output_res on v4, patch 0047 / patch-v4 0029: no bars, no 16:9 band in a tall half); games 2..N open without
 #    taking the focus. While 2+ games run on this PC each holds itself to 60 at most (the module's local pace, patch
 #    0071; rows 436 + 83: no launcher code, LICHII_COOP_LOCAL_PACE=off keeps the player's own cap); a PC that cannot
 #    hold 60 in every window still gives the windows behind uneven leftovers: local_fps = 30 there. Discord's status
@@ -444,7 +444,9 @@ function Get-KitLocalOutputSize([string]$Folder) {
 # (its height only, 0 when none)
 function Get-KitLocalOutputHeight([string]$Folder) { return (Get-KitLocalOutputSize $Folder)[1] }
 
-# A game's run switches for its window's shape (Hookshot patch 0047): HOS_OUTPUT_RES the client area's size in physical
+# A game's run switches for its window's shape (Hookshot patch 0047, patch-v4 0029): HOS_OUTPUT_RES (a v3 game) and
+# OutputSet (a v4 game: LONGSHOT_SET's system/graphics:output_res, v4 has no HOS_OUTPUT_RES; Set-KitLocalEnvironment adds
+# it after Set-KitSessionLists, which builds LONGSHOT_SET again for each game) the client area's size in physical
 # pixels (a multiple of 8 each way; at most 5120 x 2880's pixels, the shape kept), HOS_ASPECT its shape (w:h, also when
 # the size is not taken), HOS_WINDOW_SIZE the client at 96 dpi (so the window opens at its size). @{} for no client
 # (Get-KitLocalClient @(0, 0)): the game's own picture.
@@ -464,7 +466,10 @@ function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0)) 
     $ow = [int]([math]::Floor($w * $k / 8) * 8); $oh = [int]([math]::Floor($h * $k / 8) * 8)
     if ($Dpi -le 0) { $Dpi = 96 }
     $out = @{ HOS_ASPECT = "$($Client[0]):$($Client[1])" }
-    if ($ow -ge 320 -and $oh -ge 360) { $out['HOS_OUTPUT_RES'] = "${ow}x${oh}" }
+    if ($ow -ge 320 -and $oh -ge 360) {
+        $out['HOS_OUTPUT_RES'] = "${ow}x${oh}"
+        $out['OutputSet'] = "system/graphics:output_res=${ow}x${oh}"
+    }
     $out['HOS_WINDOW_SIZE'] = "$([int][math]::Round($w * 96 / $Dpi))x$([int][math]::Round($h * 96 / $Dpi))"
     return $out
 }
@@ -684,9 +689,13 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     foreach ($k in $script:KitLocalRunKeys) {
         Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue
     }
-    foreach ($k in $Shape.Keys) { [Environment]::SetEnvironmentVariable($k, "$($Shape[$k])") }
+    foreach ($k in $Shape.Keys) {   # (OutputSet is no variable: LONGSHOT_SET's entry, below)
+        if ($k -ne 'OutputSet') { [Environment]::SetEnvironmentVariable($k, "$($Shape[$k])") }
+    }
     $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (every player, row 325)
     Set-KitSessionLists -Fov -ProfileDir $ProfileDir   # (v4: the same Field of view, and the title waits: 0048, 0028)
+    # (v4, patch-v4 0029: the window's output size for the run; with HOS_ASPECT the game takes its narrow shape)
+    if ($Shape['OutputSet']) { $env:LONGSHOT_SET = Add-KitEnvEntry $env:LONGSHOT_SET "$($Shape['OutputSet'])" }
     if ($Player -eq 1) {
         $env:OOT_COOP_LOCAL_HOST = "${Port}:$Password"
         $env:LICHII_COOP_PAD = '1'
@@ -1036,7 +1045,7 @@ function Get-KitLocalRunning([string]$Game) {
     return @($out | Sort-Object -Unique)
 }
 
-# Row 446: game 1 started alone keeps the picture shape it started with (the game reads HOS_ASPECT / HOS_OUTPUT_RES
+# Row 446: game 1 started alone keeps the picture shape it started with (the game reads HOS_ASPECT / its output size
 # once, at its start: Hookshot patch 0047), so in its half it showed bars while the games started here filled theirs.
 # With -Restart (the module asks it only after the player pressed Start twice: "Save first"), game 1 ($HostPid, the
 # exe $Exe) is closed as its window's close button does (WM_CLOSE: the game exits) and started again as

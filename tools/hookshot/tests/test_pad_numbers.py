@@ -10,6 +10,7 @@ game's pads are let go; a number this game gave alone is never given twice.
     python tools/hookshot/tests/test_pad_numbers.py
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,10 +21,18 @@ PATCHES = os.path.join(REPO, "hookshot", "patches")
 HEADER = "host/pad_numbers.h"
 
 
-def patch_text():
-    name = next(n for n in sorted(os.listdir(PATCHES)) if n.startswith("0050-"))
-    with open(os.path.join(PATCHES, name), encoding="utf-8") as f:
+PATCHES_V4 = os.path.join(REPO, "hookshot", "patches-v4")
+
+
+def patch_text(folder=PATCHES, prefix="0050-"):
+    name = next(n for n in sorted(os.listdir(folder)) if n.startswith(prefix))
+    with open(os.path.join(folder, name), encoding="utf-8") as f:
         return name, f.read()
+
+
+def v4_patch_text():
+    """patches-v4 0029 (design-longshot4-p4 G3): v3 0015 0016 0050 0047 re-based on Longshot v4"""
+    return patch_text(PATCHES_V4, "0029-")
 
 
 def new_file(text, path):
@@ -121,11 +130,30 @@ class PadNumbers(unittest.TestCase):
         self.assertIn("pad_number_take(slot)", text)   # (pad_sdl.c numbers each pad through it)
         self.assertIn("pad_number_drop(i)", text)      # (and lets it go when the pad goes)
 
+    def test_v4_header_is_v3s(self):
+        # (patch-v4 0029 carries pad_numbers.h as it is: one table layout for every game on the PC)
+        _, v3 = patch_text()
+        _, v4 = v4_patch_text()
+        self.assertEqual(new_file(v4, HEADER), new_file(v3, HEADER))
+        self.assertIn("pad_number_take(slot)", v4)
+        self.assertIn("pad_number_drop(i)", v4)
+        # (the module's functions are host_sym rows on v4, not exe exports: design-longshot4-p4 R1)
+        for name in ("hos_coop_input_select", "hos_coop_input_pad_name", "hos_coop_pad_info", "hos_coop_pad_read",
+                     "hos_coop_pad_take"):
+            row = r'^\+\s*\{"%s", \(void \*\)%s\},' % (name, name)
+            self.assertRegex(v4, re.compile(row, re.M), "host_sym row " + name)
+        self.assertNotIn("dllexport", "\n".join(l for l in v4.split("\n") if l.startswith("+")))
+
     def test_harness(self):
+        self._harness(patch_text()[1])
+
+    def test_harness_v4(self):
+        self._harness(v4_patch_text()[1])
+
+    def _harness(self, text):
         cc = compiler()
         if not cc:
             self.skipTest("no C compiler")
-        _, text = patch_text()
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "pad_numbers.h"), "w", encoding="utf-8") as f:
                 f.write(new_file(text, HEADER))
