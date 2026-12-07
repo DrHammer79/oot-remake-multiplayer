@@ -252,6 +252,111 @@ class Choose(unittest.TestCase):
         self.assertEqual(picks("Wait"), {"NV_Cow_Happy00", "NV_Cow_TalkPositive00"})
 
 
+class Stop(Exception):
+    pass
+
+
+class Seen(Files):
+    """A made-up game that records each read as Recording does (rel -> crc of the bytes, None when missing)."""
+
+    def __init__(self, src):
+        self.archives, self.streams, self.inputs = src.archives, src.streams, {}
+
+    def bars(self, rel):
+        got = super().bars(rel)
+        self.inputs[rel] = None if got is None else zlib.crc32(got)
+        return got
+
+    def stream(self, rel):
+        got = super().stream(rel)
+        self.inputs[rel] = None if got is None else zlib.crc32(got)
+        return got
+
+
+class Progress(unittest.TestCase):
+    """Row 526: the first voice make takes ~20 min; the window says so and counts up, and a stopped make carries on."""
+
+    def test_opening_line_and_a_count_per_archive_at_most_every_30_s(self):
+        lines, t = [], [0.0]
+
+        def clock():
+            t[0] += 31.0
+            return t[0]
+        voices.build(game(), CHARS, TABLE, log=lines.append, clock=clock)
+        self.assertTrue(lines[0].startswith("voices: making 6 voice sets for 4 characters from your own game."))
+        self.assertIn("about 20 minutes", lines[0])
+        counts = [x for x in lines if " done (" in x]
+        self.assertEqual([x.split(" done")[0] for x in counts], [f"voices: {n} of 6" for n in range(1, 6)])
+        self.assertIn("min left)", counts[0])
+        self.assertFalse(any("voice archives made" in x for x in lines))   # (row 489's line is replaced, not doubled)
+
+    def test_no_count_line_inside_30_s(self):
+        lines = []
+        voices.build(game(), CHARS, TABLE, log=lines.append, clock=lambda: 0.0)
+        self.assertFalse(any(" done (" in x for x in lines))
+
+    def test_a_stopped_make_carries_on_and_equals_an_uninterrupted_one(self):
+        import shutil
+        import tempfile
+        from puppet_pack import voice_cache as vc
+        whole_files = Seen(game())
+        whole = voices.build(whole_files, CHARS, TABLE, log=lambda *_: None)
+        tmp = tempfile.mkdtemp()
+        try:
+            class StopAfter2(vc.Partial):
+                saved = 0
+
+                def save(self, *a):
+                    super().save(*a)
+                    StopAfter2.saved += 1
+                    if StopAfter2.saved == 2:
+                        raise Stop()
+            first = Seen(game())
+            p1 = StopAfter2(tmp, CHARS, "src", "dict", "tag", inputs=lambda: dict(first.inputs), log=lambda *_: None)
+            with self.assertRaises(Stop):
+                voices.build(first, CHARS, TABLE, log=lambda *_: None, resume=p1)
+            again = Seen(game())
+            p2 = vc.Partial(tmp, CHARS, "src", "dict", "tag", inputs=lambda: dict(again.inputs), log=lambda *_: None)
+            self.assertEqual(p2.count(), 2)
+            loads = []
+            real_load = p2.load
+            p2.load = lambda *a: loads.append(real_load(*a)) or loads[-1]
+            lines = []
+            with mock.patch.object(bwav, "encode_adpcm", wraps=bwav.encode_adpcm) as enc:
+                out = voices.build(again, CHARS, TABLE, log=lines.append, resume=p2)
+            self.assertEqual(sum(x is not None for x in loads), 2)
+            self.assertIn("voices: 2 of 6 kept from the start that was stopped", lines)
+            self.assertLess(enc.call_count, 6)   # (two archives were read back, not encoded)
+            self.assertEqual(out["files"], whole["files"])
+            self.assertEqual(out["lists"], whole["lists"])
+            self.assertEqual(out["clips"], whole["clips"])
+            self.assertEqual(again.inputs, whole_files.inputs)   # (every game file is still read on a resume)
+            p2.discard()
+            self.assertFalse(os.path.exists(p2.dir))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_changed_game_files_make_everything_again(self):
+        import shutil
+        import tempfile
+        from puppet_pack import voice_cache as vc
+        tmp = tempfile.mkdtemp()
+        try:
+            first = Seen(game())
+            p1 = vc.Partial(tmp, CHARS, "src", "dict", "tag", inputs=lambda: dict(first.inputs), log=lambda *_: None)
+            voices.build(first, CHARS, TABLE, log=lambda *_: None, resume=p1)
+            self.assertEqual(p1.count(), 6)
+            again = Seen(game())
+            lines = []
+            p2 = vc.Partial(tmp, CHARS, "src", "dict", "tag",
+                            inputs=lambda: {k: (v or 0) + 1 for k, v in again.inputs.items()}, log=lines.append)
+            voices.build(again, CHARS, TABLE, log=lambda *_: None, resume=p2)
+            self.assertTrue(any("sound files changed" in x for x in lines))
+            self.assertFalse(os.path.exists(p2.dir))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Silent(unittest.TestCase):
     def test_every_one_of_links_clips_gets_silence(self):
         files = game()
