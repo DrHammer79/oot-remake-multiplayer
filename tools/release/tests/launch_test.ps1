@@ -2812,6 +2812,54 @@ try {
     Remove-Item -LiteralPath $om -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Original game on Longshot v4 (design-longshot4-p4 2.9 P-B): Sync-KitOriginalProfile, the profile.json twins of the
+# cases above. Every other byte of the file kept; ours never switched; the saved ids back on at OFF.
+$op = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-original-profile-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    $opProfile = Join-Path $op 'profile'
+    $opHome = Join-Path $op 'squadala'
+    New-Item -ItemType Directory -Force -Path $opProfile | Out-Null
+    $opFile = Join-Path $opProfile 'profile.json'
+    $opSaved = Join-Path $opHome 'coop-original.txt'
+    $opText = "{ ""v"": 1, ""name"": ""Main"",`n  ""mods"": [ { ""id"": ""local/coop-puppet"", ""path"": ""mods/coop-puppet"", ""on"": true },`n" +
+        "    { ""id"": ""local/grass"", ""path"": ""mods/grass"" , ""granted"": { ""on"": true } },`n" +
+        "    { ""id"": ""owner/code"", ""version"": ""1.0.0"", ""hash"": ""abcd"", ""on"": true },`n" +
+        "    { ""id"": ""local/off"", ""path"": ""mods/off"", ""on"": false } ],`n  ""other"": [1, 2] }`n"
+    Write-File $opFile $opText
+    Check ((Sync-KitOriginalProfile $opProfile $opHome $false) -eq '') 'original profile: off with nothing saved -> nothing'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $true
+    $after = Read-File $opFile
+    $wantOn = $opText.Replace("""local/grass"", ""path""", """local/grass"", ""on"": false, ""path""").Replace("""abcd"", ""on"": true", """abcd"", ""on"": false")
+    Check ($l -ne '' -and $after -ceq $wantOn) "original profile: on -> every mod but ours off, code and downloaded too, other bytes kept [$l]"
+    Check ((Read-File $opSaved) -ceq "# Original game: the mods that were on when it was switched on (Squadala puts them back)`nlocal/grass`nowner/code`n") 'original profile: on -> the on ids saved (ours left out)'
+    Check (-not (Test-Path ($opFile + '.bak'))) 'original profile: no .bak left after a write'
+    Check ((Sync-KitOriginalProfile $opProfile $opHome $true) -eq '' -and (Read-File $opSaved).Contains('local/grass')) 'original profile: on again -> nothing, the saved list kept'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $false
+    $wantOff = $opText.Replace("""local/grass"", ""path""", """local/grass"", ""on"": true, ""path""")
+    Check ($l -ne '' -and (Read-File $opFile) -ceq $wantOff -and -not (Test-Path $opSaved)) "original profile: off -> the saved ids back on, the file removed [$l]"
+    # a saved id no longer in the list: left out, the rest back
+    Write-File $opFile $opText
+    [void](Sync-KitOriginalProfile $opProfile $opHome $true)
+    Add-Content -LiteralPath $opSaved -Value 'local/gone' -Encoding ASCII
+    [void](Sync-KitOriginalProfile $opProfile $opHome $false)
+    Check (-not (Test-Path $opSaved) -and (Read-File $opFile).Contains("""abcd"", ""on"": true")) 'original profile: a saved id no longer installed is left out'
+    # the edit lock held (Longshot editing the list): nothing written, the next start tries again
+    $held = [System.IO.File]::Open((Join-Path $opProfile '.longshot-edit.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+    try {
+        $held.Lock(0, [long]::MaxValue)
+        $script:KitProfileLockWaitMs = 200
+        $before = Read-File $opFile
+        $l = Sync-KitOriginalProfile $opProfile $opHome $true
+        Check ($l -match 'being changed' -and (Read-File $opFile) -ceq $before -and -not (Test-Path $opSaved)) "original profile: lock held -> nothing written [$l]"
+    } finally { $held.Dispose(); $script:KitProfileLockWaitMs = 2000 }
+    # not a list: nothing written
+    Write-File $opFile '{"mods": [{"id": 3}]}'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $true
+    Check ($l -match 'cannot be read' -and (Read-File $opFile) -ceq '{"mods": [{"id": 3}]}') "original profile: not a list -> untouched [$l]"
+} finally {
+    Remove-Item -LiteralPath $op -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # --- Row 505, the whole class: kit-paths.ps1's Join-Path (a function over the cmdlet) never asks for the drive.
 $free505 = [char[]](68..90) | Where-Object { -not (Get-PSDrive -Name "$_" -PSProvider FileSystem -ErrorAction SilentlyContinue) } | Select-Object -First 1
 Check ((Get-Command Join-Path).CommandType -eq 'Function') 'row 505: Join-Path is kit-paths.ps1''s function after dot-sourcing it'
