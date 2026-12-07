@@ -55,6 +55,7 @@ Prints what it did, one line each. Exit 0 also when there is nothing to do; 1 wh
 import argparse
 import glob
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -170,9 +171,101 @@ def read_list(root):
     return read_list_default(root)[0]
 
 
+# Longshot v4 (--profile, design-longshot4-p4 2.9 P-B): the profile's profile.json "mods" is the only list, its order
+# and switches; mods = <profile>/mods. Set by main for the run.
+PROFILE_LIST = "profile.json"
+PROFILE_RECORDED = "mods_recorded"   # loader/list.rs RECORDED: a folder the list does not name was copied in since: off
+STORE_ENV = "LONGSHOT_MOD_STORE"     # the builder's mod store (loader/mod.rs: a source mod's folder is its pin there)
+_profile = {"dir": None, "store": set()}
+
+
+def read_profile(profile_dir):
+    """profile.json's list by v4's rules (game/crates/api/src/loader/list.rs head): one JSON object, "mods" an array of
+    objects with one string "id" and an optional bool "on" (none: on); an id twice: its first entry counts. Returns
+    ([{id, path, on, version, hash}] in array order, recorded); ([], False) when the file is missing or not a list."""
+    try:
+        with open(os.path.join(profile_dir, PROFILE_LIST), "rb") as f:
+            text = f.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], False
+    try:
+        top = json.loads(text[1:] if text.startswith("\ufeff") else text)
+    except ValueError:
+        return [], False
+    mods = top.get("mods", []) if isinstance(top, dict) else None
+    if not isinstance(mods, list):
+        return [], False
+    out, seen = [], set()
+    for e in mods:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not isinstance(e.get("on", True), bool):
+            return [], False
+        if e["id"] in seen:
+            continue
+        seen.add(e["id"])
+        path = e.get("path")
+        out.append({"id": e["id"], "path": path if isinstance(path, str) else None, "on": e.get("on", True),
+                    "version": e.get("version"), "hash": e.get("hash")})
+    return out, top.get(PROFILE_RECORDED) is True
+
+
+def _pin_dir(store, entry):
+    """A source mod's folder in the mod store (game/crates/code-mods lib.rs pin_dir: @pin/<hex id>/<hex version>/<hash>)."""
+    v, h = entry.get("version"), entry.get("hash")
+    if not (store and isinstance(v, str) and isinstance(h, str)):
+        return None
+    hx = lambda s: s.encode("utf-8").hex()
+    d = os.path.join(store, "@pin", hx(entry["id"]), hx(v), h.lower())
+    return d if os.path.isdir(d) else None
+
+
+def profile_order(root, profile_dir):
+    """The mods that are on, as v4's loader orders them (loader/mod.rs read_state): the list's entries in its order, then
+    the folders it does not name by name (on unless the list has "mods_recorded" or the folder has a mod.toml); the
+    last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
+    names it, and is marked read-only (_profile["store"]). [(name, path)]."""
+    entries, recorded = read_profile(profile_dir)
+    folders = find_mods(root)
+    named, order = set(), []
+    store = os.environ.get(STORE_ENV, "")
+    _profile["store"] = set()
+    for e in entries:
+        p = e["path"]
+        if p is not None:
+            rel = p.replace("\\", "/")
+            folder = rel[5:] if rel.lower().startswith("mods/") else None
+            if folder is not None:
+                named.add(fold(folder))
+            if e["on"] and folder and folder in folders:
+                order.append((folder, folders[folder]))
+            continue
+        d = _pin_dir(store, e) if e["on"] else None
+        if d and (os.path.isdir(os.path.join(d, "romfs")) or os.path.isdir(os.path.join(d, "exefs"))):
+            order.append((e["id"], d))
+            _profile["store"].add(e["id"])
+    for name in sorted(folders, key=lambda n: n.lower()):
+        if fold(name) in named or recorded or os.path.isfile(os.path.join(folders[name], "mod.toml")):
+            continue
+        order.append((name, folders[name]))
+    return order
+
+
+def store_winners(root, order):
+    """Shared tables (two or more mods ship them) a source mod wins: the tool cannot merge into the mod store (read-only),
+    so it says which and merges nothing. ["<table>: <mod>"]."""
+    have = {}
+    for n, p in order:
+        for t in list(tables_of(p)) + list(gamedata_of(p)):
+            have.setdefault(t, []).append(n)
+    return [f"{t}: {mods[-1]}" for t, mods in sorted(have.items())
+            if len(mods) > 1 and mods[-1] in _profile["store"]]
+
+
 def load_order(root):
     """The mods that are on, in the order Longshot indexes them (the last one's file wins). A mod the list does not
-    name keeps Longshot's own place, or is off with the list's "default off" line."""
+    name keeps Longshot's own place, or is off with the list's "default off" line. With --profile (Longshot v4): the
+    profile's profile.json (profile_order)."""
+    if _profile["dir"] is not None:
+        return profile_order(root, _profile["dir"])
     rows, default_off = read_list_default(root)
     rank = {fold(n): (-1 if off else len(rows) - i) for i, (n, off) in enumerate(rows)}
     unnamed = -1 if default_off else 0
@@ -2943,12 +3036,19 @@ def undo(root, say=print):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--mods", required=True)
+    ap.add_argument("--mods", default="")
+    ap.add_argument("--profile", default="",
+                    help="Longshot v4: the profile folder; mods = <profile>/mods, order and switches from its profile.json")
     ap.add_argument("--romfs", default="")
     ap.add_argument("--undo", action="store_true")
     ap.add_argument("--in-game", action="store_true",
                     help="run by the game itself (host/mods.c, patch 0011): menu files kept aside stay aside")
     a = ap.parse_args(argv)
+    if bool(a.mods) == bool(a.profile):
+        ap.error("one of --mods or --profile")
+    _profile["dir"] = a.profile or None
+    if a.profile:
+        a.mods = os.path.join(a.profile, "mods")
     if not os.path.isdir(a.mods):
         return 0
     lock = merge_lock(a.mods)
@@ -2967,6 +3067,13 @@ def _main(a):
     if a.undo:
         undo(a.mods)
         return 0
+    if _profile["dir"] is not None:
+        won = store_winners(a.mods, load_order(a.mods))
+        for line in won:
+            t, mod = line.split(": ", 1)
+            print(f"{t}: {mod} is a downloaded mod and wins it: not merged; move a mod from your mods folder below it")
+        if won:
+            return 1
     try:
         rows_failed, fit = merge_rows(a.mods, a.romfs)
         for k, n in merge_gamedata(a.mods, a.romfs).items():
