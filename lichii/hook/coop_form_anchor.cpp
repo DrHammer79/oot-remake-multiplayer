@@ -499,7 +499,9 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     CoopCharColours::HideGear(GameOf(guest), link_, gear_);
     if (!std::exchange(hidden_, true)) {
         // (design-forms-control-452 P1: the owner's play proves the Anchor ran by this line and its "off" twin.)
-        say_("anchor: on (" + std::to_string(entities_.Kept()) + " entity bodies off the Character layer, move state " +
+        say_("anchor: on (" + std::to_string(entities_.Kept()) + " entity bodies off the " +
+             ((entities_.Bit() & addr::kPlayerBit) != 0 ? "Character and Player layers" : "Character layer") +
+             ", move state " +
              (state_.Ours() ? "Free" : "Free asked next") + ", " + std::to_string(no_hit_.Count()) +
              " sensors and " + std::to_string(EntityNoHitCount()) + " entity bodies no-hit; model-visible bits " +
              Hex(body_.Ours()) + " off, " + std::to_string(gear_.size()) + " gear pieces hidden)");
@@ -806,19 +808,28 @@ void Anchor::FormOnPlayerLayer(CoopPuppet::Guest& guest, const std::vector<Entit
         return;
     }
     if (switch_body_ == 0) {
+        // The first Character body whose mask has the switch's layer (SmallObject), else the first Character body.
+        const EntityOff::Body* pick = nullptr;
         for (const auto& b : form_bodies) {
             const auto layer = settled_layer(b.body);
             if (layer && *layer == addr::kLayerCharacter) {
-                switch_body_ = b.body;
-                switch_was_ = *layer;
-                switch_wait_ = 1;
-                CoopPuppet::Call c;
-                c.function = main_ + addr::kBodyLayerSetter;
-                c.x[0] = b.body;
-                c.x[1] = addr::kEntityLayerPlayer;
-                calls_.push_back(c);
-                return;
+                const bool small = (b.mask & addr::kSmallObjectBit) != 0;
+                if (pick == nullptr || ((pick->mask & addr::kSmallObjectBit) == 0 && small)) {
+                    pick = &b;
+                }
             }
+        }
+        if (pick != nullptr) {
+            switch_body_ = pick->body;
+            switch_was_ = addr::kLayerCharacter;
+            switch_wait_ = 1;
+            switch_small_ = (pick->mask & addr::kSmallObjectBit) != 0;
+            CoopPuppet::Call c;
+            c.function = main_ + addr::kBodyLayerSetter;
+            c.x[0] = pick->body;
+            c.x[1] = addr::kEntityLayerPlayer;
+            calls_.push_back(c);
+            return;
         }
         if (!form_bodies.empty()) {
             switch_wait_ = -1;
@@ -830,7 +841,9 @@ void Anchor::FormOnPlayerLayer(CoopPuppet::Guest& guest, const std::vector<Entit
     if (now && *now == addr::kEntityLayerPlayer) {
         switch_wait_ = -1;
         say_("anchor: form body " + Hex(switch_body_) + " on entity layer Player (was " + std::to_string(switch_was_) +
-             "): floor switches see the form");
+             "): floor switches see the form" +
+             (switch_small_ ? std::string()
+                            : std::string(" (its mask has no SmallObject bit: a switch may not see it)")));
     } else if (switch_wait_++ >= addr::kReadBackFrames) {
         switch_wait_ = -1;
         say_("anchor: form body " + Hex(switch_body_) + " still on entity layer " +
