@@ -198,6 +198,7 @@
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_seat_links.h"
 #include "hos_coop_pads.h"
+#include "coop_host_sym.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
 #include "hos_coop_pane_body.h"
@@ -2619,15 +2620,9 @@ bool KeysTaken() {
 // keep their own pads either way (the choice stays in the exe). An exe without patch 0015: every pad counts.
 void UseInputSelect() {
     CoopInput::Exports e;
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
-    e.select = reinterpret_cast<decltype(e.select)>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_input_select")));
-    e.pad_name =
-        reinterpret_cast<decltype(e.pad_name)>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_input_pad_name")));
-#else
-    e.select = reinterpret_cast<decltype(e.select)>(dlsym(RTLD_DEFAULT, "hos_coop_input_select"));
-    e.pad_name = reinterpret_cast<decltype(e.pad_name)>(dlsym(RTLD_DEFAULT, "hos_coop_input_pad_name"));
-#endif
+    // (host_sym first, the exe after: coop_host_sym.h)
+    e.select = reinterpret_cast<decltype(e.select)>(CoopHostSym::Find("hos_coop_input_select"));
+    e.pad_name = reinterpret_cast<decltype(e.pad_name)>(CoopHostSym::Find("hos_coop_input_pad_name"));
     CoopInput::Bind(e);
     std::vector<std::string> warnings;
     const auto s = CoopInput::FromValues(Env("LICHII_COOP_PAD"), Env("LICHII_COOP_KEYBOARD"), &warnings);
@@ -2664,6 +2659,7 @@ bool Start(const HosCoopApi* api) {
         return false;
     }
     g_api = api;
+    CoopHostSym::Bind(api);   // (design-longshot4-p4 R1: the host's functions by name, before any finder below)
     g_build = api->main_build_id != nullptr ? api->main_build_id : "";
     if (!BuildSupported(g_build)) {
         LOG_WARNING(Core, "coop: {}", CoopGameBuild::LogRefusal(g_build));
@@ -4927,12 +4923,7 @@ void DressCharacters(void* ctx) {
 // An exe without them: CoopLocal says NotSupported. LICHII_COOP_LOCAL=<pad slot> starts a second player on that pad
 // at the first frame in play, without the menu (tests).
 void UseLocalPads() {
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
-    const auto find = [exe](const char* name) { return reinterpret_cast<void*>(GetProcAddress(exe, name)); };
-#else
-    const auto find = [](const char* name) { return dlsym(RTLD_DEFAULT, name); };
-#endif
+    const auto find = [](const char* name) { return CoopHostSym::Find(name); };   // (host_sym, then the exe)
     const auto info = reinterpret_cast<hos_coop_pad_info_fn>(find(HOS_COOP_PAD_INFO));
     const auto take = reinterpret_cast<hos_coop_pad_take_fn>(find(HOS_COOP_PAD_TAKE));
     CoopLocalGame::Deps deps;
@@ -4985,18 +4976,11 @@ extern "C" {
 // re-mount of it; with them a guest switches to the co-op folder when it joins (CoopSave, save::folder_choice).
 // An exe without patch 0008: CoopSave as on a fixed folder (LICHII_COOP_HOST_SAVE, else the player's own).
 void UseSaveSwitch() {
-#ifdef _WIN32
-    const HMODULE exe = GetModuleHandleW(nullptr);
+    // (v4: patch-v4 0022's host_sym rows; v3: the exe's exports. coop_host_sym.h)
     using RootFn = int (*)(char*, size_t);
     using RemountFn = int (*)(const char*);
-    const auto root = reinterpret_cast<RootFn>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_fs_save_root")));
-    const auto remount = reinterpret_cast<RemountFn>(reinterpret_cast<void*>(GetProcAddress(exe, "hos_coop_fs_save_remount")));
-#else
-    using RootFn = int (*)(char*, size_t);
-    using RemountFn = int (*)(const char*);
-    const auto root = reinterpret_cast<RootFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_root"));
-    const auto remount = reinterpret_cast<RemountFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_remount"));
-#endif
+    const auto root = reinterpret_cast<RootFn>(CoopHostSym::Find("hos_coop_fs_save_root"));
+    const auto remount = reinterpret_cast<RemountFn>(CoopHostSym::Find("hos_coop_fs_save_remount"));
     if (!root || !remount) {
         LOG_INFO(Core, "coop: save: this Hookshot has no save-folder switch (patch 0008): the host's save goes only to "
                        "a game started with LICHII_COOP_HOST_SAVE=1");
@@ -5037,12 +5021,7 @@ unsigned SlotOpenedNative(char* out, size_t cap, int* write) {
 // newest file on disk). An exe without it: the newest slot, as before.
 void UseSlotOpens() {
     using OpenedFn = unsigned (*)(char*, size_t, int*);
-#ifdef _WIN32
-    const auto opened = reinterpret_cast<OpenedFn>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(nullptr), "hos_coop_fs_save_slot_opened")));
-#else
-    const auto opened = reinterpret_cast<OpenedFn>(dlsym(RTLD_DEFAULT, "hos_coop_fs_save_slot_opened"));
-#endif
+    const auto opened = reinterpret_cast<OpenedFn>(CoopHostSym::Find("hos_coop_fs_save_slot_opened"));   // (host_sym, then the exe)
     if (!opened) {
         LOG_INFO(Core, "coop: save: this Hookshot does not say which save slot the game opens (patch 0025): the host "
                        "sends its newest slot");
