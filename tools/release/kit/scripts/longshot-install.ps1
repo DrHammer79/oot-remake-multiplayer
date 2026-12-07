@@ -39,24 +39,98 @@ function Get-SquadalaSha256([string]$Path) { return (Get-FileHash -LiteralPath $
 
 # Our program into <home>\longshot-<tag>\Longshot.exe: written beside as Longshot.exe.new, checked, then moved over (a
 # program that is whole stays until the new one is). Same bytes already there: nothing written. Returns its SHA-256.
-function Install-SquadalaProgram([string]$From, [string]$VersionDir) {
+# Phase I4 (design 4.4 "Squadala updates", "Repair"):
+#   $Known: install.json as the last start left it. When its record of the installed program and of the kit's program
+#     (size + time, Get-SquadalaProgramRecord) still matches both files, nothing is hashed (a start in seconds); any
+#     difference falls back to the SHA-256 compare.
+#   A program that changes keeps the old one as Longshot.exe.previous until the new game folder is built
+#     (Complete-SquadalaProgram removes it after a good build); $script:SquadalaProgramChanged says it changed.
+#   -Force (Start Squadala.bat -Repair): no fast check: the installed program's SHA-256 is compared with the kit's,
+#     and one that differs (damaged, changed by hand) is written again.
+$script:SquadalaProgramChanged = $false
+function Install-SquadalaProgram([string]$From, [string]$VersionDir, $Known = $null, [switch]$Force) {
+    $script:SquadalaProgramChanged = $false
     New-Item -ItemType Directory -Force -Path $VersionDir | Out-Null
     $to = Join-Path $VersionDir 'Longshot.exe'
+    if (-not $Force -and $Known -and $Known.program_sha256 -and (Test-Path -LiteralPath $to -PathType Leaf)) {
+        $now = Get-SquadalaProgramRecord $From $to
+        $same = $true
+        foreach ($k in $now.Keys) { if ("$($Known.$k)" -ne "$($now[$k])") { $same = $false } }
+        if ($same) { return [string]$Known.program_sha256 }
+    }
     $want = Get-SquadalaSha256 $From
     if ((Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -eq (Get-Item -LiteralPath $From).Length -and
         (Get-SquadalaSha256 $to) -eq $want) { return $want }
     $new = "$to.new"
     Copy-Item -LiteralPath $From -Destination $new -Force
     if ((Get-SquadalaSha256 $new) -ne $want) { Remove-Item -LiteralPath $new -Force; throw "The copy of Squadala's Longshot.exe is damaged ($new)." }
+    if (Test-Path -LiteralPath $to -PathType Leaf) {
+        $old = Get-SquadalaSha256 $to
+        if ($old -ne $want) {
+            # (the old program stays beside until the new game is built; an older .previous is the same kind of file)
+            Move-Item -LiteralPath $to -Destination "$to.previous" -Force
+            $script:SquadalaProgramChanged = $true
+        }
+    } else { $script:SquadalaProgramChanged = $true }
     Move-Item -LiteralPath $new -Destination $to -Force
     return $want
+}
+
+# Size and time of the kit's program ($From) and the installed one ($To), as install.json keeps them (the fast check).
+function Get-SquadalaProgramRecord([string]$From, [string]$To) {
+    $f = Get-Item -LiteralPath $From; $t = Get-Item -LiteralPath $To
+    return [ordered]@{
+        program_size = [long]$t.Length; program_time = [long]$t.LastWriteTimeUtc.Ticks
+        source_size = [long]$f.Length; source_time = [long]$f.LastWriteTimeUtc.Ticks
+    }
+}
+
+# After a good build: the program before an update (Longshot.exe.previous) is not needed any more. True when one went.
+function Complete-SquadalaProgram([string]$VersionDir) {
+    $prev = Join-Path $VersionDir 'Longshot.exe.previous'
+    if (-not (Test-Path -LiteralPath $prev)) { return $false }
+    try { Remove-Item -LiteralPath $prev -Force -ErrorAction Stop; return $true } catch { return $false }
+}
+
+# The kit's version (VERSION.txt's first word that is one, '' for a test build) and its co-op module's SHA-256: what
+# install.json keeps, so a start from another kit says "Updating Squadala" and what changes.
+function Get-SquadalaKitStamp([string]$Kit) {
+    $ver = ''
+    $vf = Join-Path $Kit 'VERSION.txt'
+    if (Test-Path -LiteralPath $vf) {
+        $m = [regex]::Match(([System.IO.File]::ReadAllText($vf)), 'v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?')
+        if ($m.Success) { $ver = $m.Value.TrimStart('v') }
+    }
+    $dll = Join-Path $Kit 'hookshot\hookshot_coop.dll'
+    $mod = if (Test-Path -LiteralPath $dll) { Get-SquadalaSha256 $dll } else { '' }
+    return [pscustomobject]@{ Version = $ver; Module = $mod }
+}
+
+# The line a start from another kit says (OWNER LOOK; design 4.4 "Squadala updates"), '' when nothing changed.
+function Get-SquadalaUpdateWords($Was, $Stamp, [bool]$ProgramChanged) {
+    if (-not $Was) { return '' }
+    $from = if ($Was.kit_version) { [string]$Was.kit_version } else { 'an older version' }
+    $to = if ($Stamp.Version) { $Stamp.Version } else { 'a test build' }
+    if ($ProgramChanged) {
+        return "Updating Squadala ($from -> $to): its game program changed, so the changed parts of the game are built again (about 3 minutes). Your saves are kept."
+    }
+    if ("$($Was.module_sha256)" -ne $Stamp.Module -or "$($Was.kit_version)" -ne $Stamp.Version) {
+        return "Updating Squadala ($from -> $to): co-op files only, seconds. Your saves are kept."
+    }
+    return ''
 }
 
 # The Squadala profile (<home>\profile): made once from the player's profile $From ($null: none, a fresh profile).
 # profile.json {v, name, game, upscalers, language, copy_of}; saves\, settings\, longshot_env.txt copied once; never
 # mods\ or trust.json (design 7, Q2: the kit's own tested mods only). An existing Squadala profile is left as it is
 # (its saves are the player's from then on; nothing is synced back). Returns $true when it was made now.
-function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string[]]$Upscalers) {
+# Phase I4: $V3Game, the 0.13 kit's own game folder (kit-paths.ps1 Get-KitHookshotGame): its save slots come first
+# (design 4.4 "Coming from 0.13.6"), the Longshot profile's saves only when it has none. A saves\ folder already in
+# $Dir (kept by "Uninstall Squadala.bat") is the player's Squadala saves: left as it is, nothing copied over it.
+# $script:SquadalaSavesFrom says where the saves came from: 'v3', 'longshot', 'kept' or ''.
+$script:SquadalaSavesFrom = ''
+function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string[]]$Upscalers, [string]$V3Game = '') {
+    $script:SquadalaSavesFrom = ''
     $file = Join-Path $Dir 'profile.json'
     if (Test-Path -LiteralPath $file) { return $false }
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -67,10 +141,17 @@ function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string
     if ($ups.Count) { $p.upscalers = $ups }
     if ($theirs -and $theirs.language) { $p.language = [string]$theirs.language }
     if ($From) { $p.copy_of = (Split-Path -Leaf $From) }
+    $saves = Join-Path $Dir 'saves'
+    if (Test-Path -LiteralPath $saves -PathType Container) { $script:SquadalaSavesFrom = 'kept' }
+    elseif ($V3Game -and (Copy-SquadalaV3Saves $V3Game (Join-Path $saves 'save'))) { $script:SquadalaSavesFrom = 'v3' }
     if ($From) {
         foreach ($sub in 'saves', 'settings') {
+            if ($sub -eq 'saves' -and $script:SquadalaSavesFrom) { continue }
             $src = Join-Path $From $sub
-            if (Test-Path -LiteralPath $src -PathType Container) { Copy-Item -LiteralPath $src -Destination (Join-Path $Dir $sub) -Recurse -Force }
+            if (Test-Path -LiteralPath $src -PathType Container) {
+                Copy-Item -LiteralPath $src -Destination (Join-Path $Dir $sub) -Recurse -Force
+                if ($sub -eq 'saves') { $script:SquadalaSavesFrom = 'longshot' }
+            }
         }
         $envFile = Join-Path $From 'longshot_env.txt'
         if (Test-Path -LiteralPath $envFile -PathType Leaf) { Copy-Item -LiteralPath $envFile -Destination (Join-Path $Dir 'longshot_env.txt') -Force }
@@ -80,6 +161,30 @@ function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string
     [System.IO.File]::WriteAllText($tmp, (([pscustomobject]$p) | ConvertTo-Json -Depth 4) + "`n", (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $file -Force
     return $true
+}
+
+# The save slots of the 0.13 kit's game (<image dir>\user\save\<account>\slot_NN, account.sav, option.sav; kit-paths.ps1
+# Copy-KitLongshotSaves reads the same files) into a v4 profile's saves\save\<account>\ (the same account folder: its one
+# user id is a constant, kit-paths.ps1 Copy-KitLongshotSaves; v4 keeps it there, p1-longshot4.md:84). The co-op guest
+# folders (<account>-coop) are not copied. Returns the number of slots copied (0: none, nothing written).
+function Copy-SquadalaV3Saves([string]$V3Game, [string]$ToSaveDir) {
+    $image = if (Get-Command Get-KitLongshotImageDir -ErrorAction SilentlyContinue) { Get-KitLongshotImageDir $V3Game } else { '' }
+    if (-not $image) { return 0 }
+    $from = Join-Path $image 'user\save'
+    if (-not (Test-Path -LiteralPath $from -PathType Container)) { return 0 }
+    $n = 0
+    foreach ($acct in @(Get-ChildItem -LiteralPath $from -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-coop' })) {
+        $files = @(Get-ChildItem -LiteralPath $acct.FullName -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'slot_*' -or $_.Name -in @('account.sav', 'option.sav') })
+        if (-not @($files | Where-Object { $_.Name -like 'slot_*' }).Count) { continue }
+        $to = Join-Path $ToSaveDir $acct.Name
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        foreach ($f in $files) {
+            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $to $f.Name) -Recurse -Force
+            if ($f.Name -like 'slot_*') { $n++ }
+        }
+    }
+    return $n
 }
 
 # The co-op module's one home, <version>\squadala\ (patch-v4 0027: two folders above the game program, whichever
@@ -197,7 +302,10 @@ function Set-SquadalaShortcut([string]$Kit) {
 
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
 # player's cache, play. Returns the exit code for start.ps1.
-function Invoke-SquadalaV4Start([string]$Kit, $Source) {
+# -Repair (Start Squadala.bat -Repair, design 4.4 "Repair"): our program written again from the kit and, after the
+# build, the builder's own `verify --profile <ours> --repair` (build.md: every file the build put in the game folder
+# checked, a damaged one put back).
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -233,8 +341,13 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
 
     $versionDir = Join-Path $sq "longshot-$tag"
     Write-Host $(if ($base) { 'Making Squadala from your Longshot...' } else { 'Setting up Squadala...' }) -NoNewline
-    $sha = Install-SquadalaProgram $Source.Exe $versionDir
+    $sha = Install-SquadalaProgram $Source.Exe $versionDir $(if ($was -and "$($was.version_dir)" -eq $versionDir) { $was } else { $null }) -Force:$Repair
+    $changed = $script:SquadalaProgramChanged
     Write-Host ' done'
+    $stamp = Get-SquadalaKitStamp $Kit
+    $words = Get-SquadalaUpdateWords $was $stamp ($changed -and [bool]$was)
+    if ($words) { Write-Host $words }
+    if ($Repair) { Write-Host 'Repair: Squadala''s game program was checked against this kit (and written again if it differed); the game folder is checked after the build.' }
     [void](Install-SquadalaModule $Kit $versionDir)
     $profileDir = Join-Path $sq 'profile'
     $game = ''
@@ -246,16 +359,28 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
         Write-Host 'Squadala needs your game file (the .nup) to build the game. Start Squadala again and drag it into the window.' -ForegroundColor Yellow
         return 1
     }
-    $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $(if ($base) { $base.Upscalers } else { @() })
-    if ($made -and $base -and $base.Profile) { Write-Host "Your Longshot saves and settings were copied once (from $($base.Profile)). Squadala keeps its own from now on." }
+    $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' }
+    $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $(if ($base) { $base.Upscalers } else { @() }) $v3Game
+    if ($made) {
+        switch ($script:SquadalaSavesFrom) {
+            'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder is left as it is.' }
+            'kept' { Write-Host 'Your Squadala saves kept by the last uninstall are used again.' }
+            'longshot' { Write-Host "Your Longshot saves were copied once (from $($base.Profile)). Squadala keeps its own from now on." }
+        }
+        if ($base -and $base.Profile) { Write-Host "Your Longshot settings were copied once (from $($base.Profile))." }
+    }
     $cache = if ($base) { $base.Cache } else { Join-Path (Get-LongshotLocalAppData) 'Longshot\cache\longshot-builder' }
     $from = if ($base) { $base.Version } elseif ($asked) { $asked } else { '' }
-    Write-SquadalaInstallJson $sq @{
+    $record = @{
         v = 1; kit = $Kit; version_dir = $versionDir; program_sha256 = $sha; made_for = $Source.MadeFor; base = 'kit'
         longshot_from = $from; longshot_none = (-not $base); longshot_tag = $(if ($base) { $base.Tag } else { '' })
         longshot_sha256 = $(if ($base) { $base.Sha256 } else { '' }); cache = $cache
         profile_from = $(if ($base) { $base.Profile } else { '' }); game = $game
+        kit_version = $stamp.Version; module_sha256 = $stamp.Module
+        v3_cache_removed = [bool]($was -and $was.v3_cache_removed)
     }
+    # (the fast check's sizes and times only once the game is built with this program: a build cut off checks again)
+    Write-SquadalaInstallJson $sq $record
     Set-SquadalaShortcut $Kit
 
     $exe = Join-Path $versionDir 'Longshot.exe'
@@ -271,7 +396,20 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }
-    if ($code -ne 0) { Write-Host "The game build did not finish (code $code). Longshot's window said why; its log is build.log in $cache\work." -ForegroundColor Yellow; return 1 }
+    if ($code -ne 0) {
+        Write-Host "The game build did not finish (code $code). Longshot's window said why; its log is build.log in $cache\work." -ForegroundColor Yellow
+        if (Test-Path -LiteralPath "$exe.previous") { Write-Host 'Squadala''s program from before this update is kept beside it until the new game is built.' }
+        return 1
+    }
+    if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
+    $r = Get-SquadalaProgramRecord $Source.Exe $exe
+    foreach ($k in $r.Keys) { $record[$k] = $r[$k] }
+    Write-SquadalaInstallJson $sq $record
+    if ($Repair) {
+        $vc = Invoke-SquadalaBuilder $exe @('verify', '--profile', $profileDir, '--repair', '--output', 'user') $cache 'Checking the game folder'
+        if ($vc -ne 0) { Write-Host "The game folder check did not finish (code $vc). Start Squadala.bat -Repair tries again." -ForegroundColor Yellow; return 1 }
+        Write-Host 'Repair: the game folder was checked (a damaged file was put back).'
+    }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
     $players = 0
@@ -282,6 +420,27 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source) {
         return $(if ($games.Count) { 0 } else { 1 })
     }
     Write-Host 'Starting Squadala. Host and Join are in the game''s menu.'
-    [void](Start-KitV4Play (Get-KitV4Layout $v4 $profileDir -Fresh))
+    $proc = Start-KitV4Play (Get-KitV4Layout $v4 $profileDir -Fresh)
+    if (-not $record.v3_cache_removed) {
+        $said = Remove-SquadalaV3Cache $proc
+        if ($null -ne $said) {
+            if ($said) { Write-Host $said }
+            $record.v3_cache_removed = $true
+            Write-SquadalaInstallJson $sq $record
+        }
+    }
     return 0
+}
+
+# Coming from 0.13 (design 4.4): the 0.13 kits' game copies (kit-paths.ps1 Get-KitV3CacheRoot) are removed only after
+# the first good v4 start: the game program the builder started ($Proc's longshot-game.exe) came up. Its size is said.
+# Returns the line to say ('' when there was none), or $null when the game did not come up (asked again next start).
+function Remove-SquadalaV3Cache($Proc) {
+    $root = if (Get-Command Get-KitV3CacheRoot -ErrorAction SilentlyContinue) { Get-KitV3CacheRoot } else { '' }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return '' }
+    if (-not $Proc -or -not (Get-KitV4GameProcess $Proc 90)) { return $null }
+    $bytes = [long](Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $root) { return $null }
+    return ('The 0.13 game copies Squadala no longer needs were removed ({0:N1} GB freed: {1}).' -f ($bytes / 1GB), $root)
 }

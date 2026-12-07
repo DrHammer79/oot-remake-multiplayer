@@ -598,17 +598,33 @@ function Update-KitStartLinks([string]$KitDir) {
     return $lines
 }
 
-# A co-op kit folder: an emulator kit (emulator\) or a Hookshot-only kit (make_kit_hookshot.ps1: hookshot\PIN and its launcher).
+# A Squadala kit on Longshot 4 (0.14.0 on, design-longshot4-install): it carries Squadala's program and what it is made
+# from (longshot4\squadala-program.json, make_kit_hookshot.ps1 -Longshot4Program) or the release's download list
+# (scripts\squadala-builders.json, -Builders). Its game is the Longshot 4 install in the player's Squadala home, never
+# a game of the kit's own (hookshot\PIN goes with phase I6).
+function Test-KitV4Kit([string]$Dir) {
+    foreach ($f in 'longshot4\squadala-program.json', 'scripts\squadala-builders.json') {
+        if (Test-Path -LiteralPath (Join-Path $Dir $f) -PathType Leaf) { return $true }
+    }
+    return $false
+}
+
+# A co-op kit folder: an emulator kit (emulator\), a Hookshot-only kit (make_kit_hookshot.ps1: hookshot\PIN and its
+# launcher) or a Longshot 4 kit (Test-KitV4Kit and its launcher).
 function Test-KitFolder([string]$Dir) {
     if (Test-Path -LiteralPath (Join-Path $Dir 'emulator')) { return $true }
-    return (Test-Path -LiteralPath (Join-Path $Dir 'hookshot\PIN')) -and [bool](Get-KitStartFile $Dir)
+    return ((Test-Path -LiteralPath (Join-Path $Dir 'hookshot\PIN')) -or (Test-KitV4Kit $Dir)) -and [bool](Get-KitStartFile $Dir)
 }
 
 # Why an unpacked release must not be installed, or ''. An emulator kit: its emulator (Test-KitEmulator).
-# A Hookshot-only kit: the co-op module, the Hookshot pin, the launcher and its script.
+# A Hookshot-only kit: the co-op module (the kit's copy; the start puts it in the module home, <version>\squadala\ on
+# Longshot 4), the Hookshot pin (a Longshot 4 kit: what its program is made from instead), the launcher and its script.
 function Test-KitNewKit([string]$Dir) {
     if (Test-Path -LiteralPath (Join-Path $Dir 'emulator')) { return (Test-KitEmulator (Join-Path $Dir 'emulator\lichii.exe')) }
-    foreach ($f in 'hookshot\hookshot_coop.dll', 'hookshot\PIN', 'scripts\start.ps1') {
+    $need = @('hookshot\hookshot_coop.dll', 'scripts\start.ps1')
+    if (-not (Test-KitV4Kit $Dir)) { $need += 'hookshot\PIN' }
+    elseif (-not (Test-Path -LiteralPath (Join-Path $Dir 'scripts\longshot-install.ps1'))) { $need += 'scripts\longshot-install.ps1' }
+    foreach ($f in $need) {
         if (-not (Test-Path -LiteralPath (Join-Path $Dir $f))) { return "it has no $f" }
     }
     if (-not (Get-KitStartFile $Dir)) { return 'it has no Start Squadala.bat' }
@@ -915,7 +931,16 @@ function Test-KitComplete([string]$Dir) {
 # How the co-op game changes from kit $A to kit $B: 'same' (only co-op itself: seconds on the next start), 'patches'
 # (its co-op patches: the next start updates the game, a few minutes) or 'pin' (another Longshot release or commit:
 # built again, 15 to 45 minutes; the start asks first). An emulator kit on either side has no such game: 'same'.
+# Longshot 4 kits (Test-KitV4Kit): 'longshot4' (a 0.13 kit to a Longshot 4 one: the next start sets Squadala up beside
+# the player's Longshot), 'program' (another Squadala program: the changed parts built again) or 'same' (module only).
 function Get-KitGameChange([string]$A, [string]$B) {
+    if (Test-KitV4Kit $B) {
+        if (-not (Test-KitV4Kit $A)) { return $(if (Test-Path -LiteralPath (Join-Path $A 'emulator')) { 'same' } else { 'longshot4' }) }
+        $prog = { param($k) (@('longshot4\squadala-program.json', 'longshot4\Longshot.exe', 'scripts\squadala-builders.json') |
+            ForEach-Object { Join-Path $k $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ',' }
+        return $(if ((& $prog $A) -eq (& $prog $B)) { 'same' } else { 'program' })
+    }
     $pin = { param($k) (@('PIN', 'TOOLS.txt') | ForEach-Object { @(Get-Content -LiteralPath (Join-Path $k "hookshot\$_") -ErrorAction SilentlyContinue) } |
         Where-Object { $_ -match '^\s*(release|commit)\s*=' } | ForEach-Object { $_.Trim() }) -join "`n" }
     $patches = { param($k) (@(Get-ChildItem -LiteralPath (Join-Path $k 'hookshot\patches') -Filter '*.patch' -File -ErrorAction SilentlyContinue |
@@ -931,6 +956,8 @@ function Get-KitGameChangeText([string]$Change, [string]$To) {
     switch ($Change) {
         'pin' { "The co-op game is built again for $To on the next start (Longshot changed between these versions: 15 to 45 minutes; it asks first). Your saves are kept." }
         'patches' { "The next start updates the co-op game for $To (a few minutes). Your saves are kept." }
+        'longshot4' { "From $To Squadala runs on Longshot 4: the next start sets it up beside your Longshot (about 3 minutes when Longshot 4 is built on this PC, else about 10). Your saves are copied over once; your 0.13 game folder is left as it is." }
+        'program' { "The next start builds the changed parts of the game for $To (about 3 minutes). Your saves are kept." }
         default { 'The co-op game stays as it is (only the co-op part changes, seconds on the next start).' }
     }
 }
@@ -1297,8 +1324,14 @@ function Disable-KitQuickEdit {
 # Velvet's kit (2026-11-19) played on with no OOTRR, the randomizer broken, after an Update.bat that "worked".
 # A kit with no Longshot game or no hookshot-build.ps1 has nothing to repair. Returns the repair's exit code (0: fine or
 # nothing to do); never throws.
+# A Longshot 4 kit (Test-KitV4Kit) has no game of its own: its start puts the module in and builds (seconds when only
+# co-op changed), so nothing runs here (its hookshot-build.ps1 would build a 0.13 game).
 function Invoke-KitGameRepair([string]$KitDir) {
     try {
+        if (Test-KitV4Kit $KitDir) {
+            Write-Host 'Start Squadala.bat puts the new co-op files into your Squadala game when it starts next (seconds when only co-op changed).'
+            return 0
+        }
         $build = Join-Path $KitDir 'scripts\hookshot-build.ps1'
         if (-not (Test-Path -LiteralPath (Join-Path $KitDir 'hookshot\PIN')) -or -not (Test-Path -LiteralPath $build)) { return 0 }
         if (-not (Select-String -LiteralPath $build -SimpleMatch '[switch]$Repair' -Quiet)) { return 0 }   # (an older kit's script)
