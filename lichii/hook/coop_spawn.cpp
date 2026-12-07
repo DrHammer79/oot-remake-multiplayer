@@ -226,6 +226,31 @@ void Sync::Receive(const proto::Message& message) {
     }
 }
 
+std::vector<std::uint64_t> Sync::PoseSources() const {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> ours;  // made_at, address
+    for (const auto& [address, m] : mine_) {
+        if (m.missed == 0 && !StandIn(m.name).empty()) {
+            ours.emplace_back(m.made_at, address);
+        }
+    }
+    std::sort(ours.begin(), ours.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::uint64_t> out;
+    out.reserve(ours.size());
+    for (const auto& o : ours) out.push_back(o.second);
+    return out;
+}
+
+std::vector<CoopPose::CopyTarget> PoseTargetsOf(const std::map<std::uint64_t, std::uint8_t>& pose_of,
+                                                const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::vector<CoopPose::CopyTarget> out;
+    for (const auto& [key, number] : pose_of) {
+        const auto it = live.find(key);
+        if (number == 0 || it == live.end() || it->second == 0) continue;
+        out.push_back(CoopPose::CopyTarget{number, it->second, key});
+    }
+    return out;
+}
+
 std::vector<Vec3> Sync::OwnLures() const {
     std::vector<Vec3> out;
     for (const auto& [address, m] : mine_) {
@@ -826,6 +851,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         Copy c;
         c.key = r.key;
         c.actor = r.actor;
+        // anim-sync-all P2: another player's shot shown as its stand-in (the hookshot tip draws the whole chain) takes
+        // its owner's poses of that skeleton; a held copy (the bomb stand-in) keeps its AS command.
+        if (!r.held && !StandIn(r.actor).empty()) c.pose_of = r.player;
         // #239: as late as its sender's puppet (that player's show delay; 100 ms on a LAN, as before).
         const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
         const std::uint64_t held_behind = std::max(CoopProjectiles::kHeldBehindUs, CoopShowDelay::Us(r.player));
@@ -1340,6 +1368,10 @@ void Director::Say(const std::string& text) const {
 void Director::SetInput(std::uint64_t main_base, std::vector<Copy> copies) {
     std::lock_guard lock(mutex_);
     next_base_ = main_base;
+    pose_of_.clear();
+    for (const Copy& c : copies) {
+        if (c.pose_of != 0) pose_of_[c.key] = c.pose_of;
+    }
     next_ = std::move(copies);
     // Row 392: the time these places are for (the present's readings' game frame), as the objects' Mover's wishes.
     next_ms_ = CoopFrameClock::PresentAgeUs() != 0 ? CoopFrameClock::PresentAtMs()
@@ -1463,6 +1495,11 @@ std::optional<CoopPuppet::Call> Director::NextDoomed(CoopPuppet::Guest& guest, s
 std::map<std::uint64_t, std::uint64_t> Director::Live() const {
     std::lock_guard lock(mutex_);
     return live_;
+}
+
+std::vector<CoopPose::CopyTarget> Director::PoseTargets() const {
+    std::lock_guard lock(mutex_);
+    return PoseTargetsOf(pose_of_, live_);
 }
 
 std::vector<std::uint64_t> Director::TakeReflected() {
@@ -2636,6 +2673,7 @@ public:
                 sync_.Reset();
                 CoopShotReflect::TheQueue().Reset();
                 CoopProjectiles::TheLures().Set({});
+                CoopPose::SetSources(CoopPose::SourceKind::shot, {});  // anim-sync-all P2
                 TheDirector().SetInput(0, {});
                 active_ = false;
             }
@@ -2724,6 +2762,9 @@ public:
                      f.velocity[1], f.velocity[2]);
         }
         CoopProjectiles::TheLures().Set(sync_.OwnLures());  // issue 151, for the objects sync
+        // anim-sync-all P2: our shots the others draw as stand-ins (hookshot chain, boomerang) go as poses of their
+        // own skeleton while they are on the list (a skeleton with no moving bone sends nothing).
+        CoopPose::SetSources(CoopPose::SourceKind::shot, sync_.PoseSources());
         if (const auto anchor = CoopDbno::Body::Anchor()) {
             // Issue 337: the game's own CrawlAnchor at our downed child (coop_dbno_body.h), ours only.
             Copy a;
