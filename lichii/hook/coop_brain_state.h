@@ -17,7 +17,9 @@
 // - the owner's game reads the keys of kKeys its boss has, each frame, and sends them in the boss's samples
 //   (OBJECT_SAMPLE component 25 `brain`, coop::protocol::KeyedValues, owner 0; the server keeps them for
 //   HANDOVER_STATE);
-// - a copy keeps the owner's last values and changes nothing in its own game (its place and verbs are the owner's);
+// - a copy keeps the owner's last values, and a carried s32/bool key its own AI writes is put back to the owner's
+//   value through the game's setters once it has differed kCopyBackFrames frames (CopyPlan; its place and verbs are
+//   the owner's);
 // - a game made the owner puts those values into its own blackboard first, through the game's own setters, called
 //   by our caller on the game's calc thread before the boss table's caller (kBrainState < kBossTable), so its brain
 //   decides from where the old owner's stood. Until they are in, it sends them on unchanged, never its stale own.
@@ -40,6 +42,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_caller_orders.h"
+#include "coop_every.h"
 #include "coop_move_state.h"
 #include "coop_puppet.h"
 
@@ -243,11 +246,18 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsFirstAttackExeced", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsSlamCleared", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsSpinCleared", Kind::boolean),
-    // Bongo Bongo: the attack he is forced to next and with which hand.
+    // Bongo Bongo: the attack he is forced to next and with which hand; the order each hand got last
+    // (design-boss-sync-adult2 P1): LeftHandState / RightHandState are written only by his LandBattle actionseq
+    // ([53]-[58], [67], [70], [78], [81], all ExecuteBlackboardSetS32 ExecuteOnce=True), each right after his own
+    // OneShotBongoBongoMessageSend of that order to the hand, and no Leave resets them: a game made his owner goes on
+    // with the hands' old orders (a hand down stays down). Not carried (P0's fight line logs them): IsWeakpointEnable,
+    // IsForceModelVisible (every writer ExecuteOnce=False, the copy's own roots).
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_ForceAttackCommand", Kind::s32),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceRightHand", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceLeftHand", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceWait", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHandState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_RightHandState", Kind::s32),
     // Ganon: his sequence, the final rush's hits, each weak point's life and whether it is broken, his charge.
     MakeKey("Enemy_DungeonBoss_Ganon", "CurrentSequenceType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_FinalRushCurrentHitNum", Kind::s32),
@@ -283,8 +293,55 @@ constexpr bool KeysFit() {
 }
 static_assert(KeysFit());
 
+// design-boss-sync-adult2 P0: keys only WATCHED, for the fight line (Table::TakeFightLines): read in each game, never
+// sent, never put in or back. They are the keys the design found not to be rows (a writer with ExecuteOnce=False the
+// copy runs itself, a one-shot request, a root the copy runs per game) or rows of a later phase, so two players' logs
+// show whether a copy's own value drifts from its owner's (tools/boss_keys_diff.py). Writers named in
+// coord reports/design-boss-sync-adult2.md 'r3 answers' C1.
+inline constexpr std::array kWatchKeys{
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceModelVisible", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand_ActionState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_IsHideModel", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_IsInvincibleEnable", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_RightHand_ActionState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsHideModel", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsInvincibleEnable", Kind::boolean),
+    // (P2's rows, watched until then: the element streak and the last element.)
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PrevElement", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityMaxNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_MoveDir", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_CurrentTargetPosIndex", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PreTargetPosIndex", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_AttackChainedNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledAttackElementFire", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledAttackElementIce", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsTargetUnderField", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledMoveRushAttack", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsGuardBreakDamageRequest", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganondorf_IsRequestFallBrokenFloor", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganondorf_IsRequestFallAllBrokenFloor", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsRequestedMiddleDemo", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsStartMiddleDemoStartAction", Kind::boolean),
+};
+
+// A watched key is a blackboard s32 or bool and never one of its actor's rows (a row is logged as a row).
+constexpr bool WatchFits() {
+    for (const Key&amp; w : kWatchKeys) {
+        if (w.kind != Kind::s32 &amp;&amp; w.kind != Kind::boolean) return false;
+        for (const Key&amp; k : kKeys) {
+            if (k.boss == w.boss &amp;&amp; k.id == w.id) return false;
+        }
+    }
+    return true;
+}
+static_assert(WatchFits());
+
 // The keys of one actor, in id order, the wire's: its blackboard keys of kKeys and kCctMoveKey.
 std::vector<Key> KeysOf(std::string_view boss);
+// design-boss-sync-adult2 P0: the keys of kWatchKeys of one actor (its fight line's watched keys).
+std::vector<Key> WatchKeysOf(std::string_view boss);
 
 // The planner, without game memory (tested): which of the old owner's values a game made the owner puts in, in
 // order. Only keys of this boss, each once; a value our game already has is left alone (`ours`: what our blackboard
@@ -330,6 +387,16 @@ inline constexpr std::uint64_t kCopyBackFrames = 6;
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
 
+// design-boss-sync-adult2 P0: one boss's fight line, every kFightLineUs while it is walked (owner and copy alike):
+// "<actor> <owner|copy> p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>..."
+// rows: its carried keys (kKeys, CCT move state, target axes) as its game holds them now; watch: its kWatchKeys;
+// back: per row, how often its copy's own write was put back (CopyPlan) since it was first walked. "-": none. Two
+// players' lines diff with tools/boss_keys_diff.py; a row put back more than once a second leaves kKeys (SH1).
+inline constexpr std::uint64_t kFightLineUs = 2'000'000;
+std::string FightLine(const Member& m, std::span<const Key> keys, const BrainState& values,
+                      std::span<const Key> watch, const BrainState& watched,
+                      const std::map<std::uint32_t, std::uint64_t>& back);
+
 class Table {
 public:
     static constexpr int kCallerOrder = CoopCallerOrders::kBrainState;
@@ -362,6 +429,10 @@ public:
 
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
+    // design-boss-sync-adult2 P0: the fight lines made since the last call (FightLine), logged apart from the notes.
+    std::vector<std::string> TakeFightLines();
+    // The steady clock the fight lines are timed by (tests: their own).
+    void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
     // may go on with a move chosen from the stale ones (CoopBossNative::Table::StateChanged).
     std::vector<std::uint64_t> TakeChanged();
@@ -397,6 +468,10 @@ private:
         // write: the lock may be over) drops the refused entry, so a lock held only for a while is not kept for good.
         std::map<std::uint32_t, std::int32_t> left_own;
         bool copy_said = false;          // its first put-back's note
+        // design-boss-sync-adult2 P0: its watched keys (WatchKeysOf), found in `blackboard` as `slots` are, and how
+        // often each row's copy write was put back (by key id), for its fight line.
+        std::vector<Slot> watch;
+        std::map<std::uint32_t, std::uint64_t> back_by_key;
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
@@ -406,6 +481,9 @@ private:
     // The index of the move state the actor's CCT is in (nothing: no CCT, or a link of its chain is not there).
     static std::optional<std::int32_t> MoveOf(CoopPuppet::Guest& guest, std::uint64_t actor);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e);
+    static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e, std::span<const Slot> slots);
+    // design-boss-sync-adult2 P0: the entry's fight line, when its blackboard holds a row or a watched key.
+    void FightLineOf(CoopPuppet::Guest& guest, Entry& e);
     // Row 361: where the actor's Target slot kRollTargetSlot holds its place (0: no component, or no place in it).
     static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor);
 
@@ -413,6 +491,9 @@ private:
     std::map<std::uint64_t, Entry> entries_;  // by actor
     Counts counts_{};
     std::vector<std::string> notes_;
+    std::vector<std::string> fight_lines_;           // (TakeFightLines)
+    CoopEvery::Every fight_every_{kFightLineUs};     // design-boss-sync-adult2 P0
+    std::uint64_t (*clock_)() = CoopEvery::NowUs;
     std::vector<std::uint64_t> changed_;  // (TakeChanged)
     std::uint64_t main_base_ = 0;
     std::uint64_t block_ = 0;

@@ -3373,6 +3373,9 @@ public:
                 for (const std::string& note : board.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
                 }
+                for (const std::string& line : board.TakeFightLines()) {  // design-boss-sync-adult2 P0
+                    LOG_INFO(Core, "coop: bosses: fight: {}", line);
+                }
                 // Row 149: a boss resumed on a hand-over whose move state then differed chooses again.
                 for (const std::uint64_t changed : board.TakeChanged()) {
                     bosses.StateChanged(changed);
