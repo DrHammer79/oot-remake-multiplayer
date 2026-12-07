@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 #include <utility>
 
@@ -513,8 +514,43 @@ bool copy_dir_whole(const fs::path& from, const fs::path& to, std::string* error
   return true;
 }
 
+namespace {
+
+std::mutex g_extras_mutex;
+std::vector<std::uint32_t> g_extras;  // (g_extras_mutex) set_extra_own_values
+
+// An extra value's place: an inline Int/Enum/UInt, else a Bool.
+std::optional<SaveValueAt> extra_value_at(std::span<const std::uint8_t> progress, std::uint32_t hash) {
+  if (auto at = save_value_at(progress, hash)) return at;
+  return save_value_at(progress, hash, kSaveTypeBool);
+}
+
+bool is_extra(std::span<const std::uint32_t> extras, std::uint32_t hash) {
+  return std::find(extras.begin(), extras.end(), hash) != extras.end();
+}
+
+// The item values only (no extra hash among them).
+std::vector<OwnValue> item_values(std::span<const OwnValue> own, std::span<const std::uint32_t> extras) {
+  std::vector<OwnValue> out;
+  for (const auto& v : own) {
+    if (!is_extra(extras, v.hash)) out.push_back(v);
+  }
+  return out;
+}
+
+// The extras a progress.sav holds inline, in `extras` order.
+std::vector<OwnValue> read_extra_values(std::span<const std::uint8_t> progress, std::span<const std::uint32_t> extras) {
+  std::vector<OwnValue> out;
+  for (const auto hash : extras) {
+    if (const auto at = extra_value_at(progress, hash)) out.push_back({hash, get_u32(progress, at->offset)});
+  }
+  return out;
+}
+
+}  // namespace
+
 WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir,
-                            int* own_kept) {
+                            int* own_kept, const std::function<void(std::vector<std::uint8_t>&)>& fix) {
   if (own_kept != nullptr) *own_kept = -1;
   if (!is_coop_dir(coop_dir) || is_coop_dir(own_dir) || host_slot.files.empty()) return WriteResult::not_coop;
   std::error_code ec;
@@ -525,11 +561,39 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
   // Row 328: none kept yet (the first join here): a new player's values, never the host's wallet, bags and bottles.
   keep_own_values(coop_dir);
   SaveSlot slot = host_slot;
-  const auto kept = kept_own_values(coop_dir);
+  const auto kept = kept_values(coop_dir);
+  const auto extras = extra_own_values();
   for (auto& f : slot.files) {
     if (f.name != kSlotFiles[0]) continue;
-    const int n = put_own_values(f.bytes, kept ? *kept : new_player_values(f.bytes));
+    std::vector<OwnValue> own = kept ? kept->values : new_player_values(f.bytes);
+    if (!extras.empty()) {
+      // Row 519 (3.5): Character Select's saved values (the pick, its options) are each player's own too. From the
+      // kept file when it vouches for them (head 2); else (a first join here, or a slot from before this fix, which
+      // holds the host's) from our own solo save; neither has the pick: Link (0), never the host's pick.
+      own = item_values(own, extras);
+      std::vector<OwnValue> mine;
+      if (kept && kept->trusted) {
+        for (const auto& v : kept->values) {
+          if (is_extra(extras, v.hash)) mine.push_back(v);
+        }
+      } else if (const auto solo = newest_slot(own_dir)) {
+        if (const auto bytes = read_file(*solo / std::string(kSlotFiles[0]))) mine = read_extra_values(*bytes, extras);
+      }
+      static const std::uint32_t pick = flag_hash("CharacterMenu_SelectedCharacter");
+      const bool has_pick = std::any_of(mine.begin(), mine.end(), [](const OwnValue& v) { return v.hash == pick; });
+      if (is_extra(extras, pick) && !has_pick) mine.push_back({pick, 0});
+      own.insert(own.end(), mine.begin(), mine.end());
+    }
+    const int n = put_own_values(f.bytes, own);
     if (own_kept != nullptr) *own_kept = kept ? n : -1;
+    // Rows 239-241: the save put right (a pick with no model here -> Link) after our own values are in (3.5(3)).
+    if (fix) fix(f.bytes);
+    if (!extras.empty()) {
+      // From now on the co-op slot descends from a write that put our own extras: the kept file vouches for them.
+      const std::string text = own_values_text(read_own_values(f.bytes), true);
+      write_file(coop_dir / std::string(kOwnValuesFile),
+                 std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    }
   }
   // The player's own settings, so the game does not start as on a new console.
   for (const char* name : {"option.sav", "account.sav"}) {
@@ -673,8 +737,28 @@ bool per_player_value(const ItemFlag& f) {
 }
 
 constexpr std::string_view kOwnValuesHead = "coop-own-values 1";
+// Row 519 (3.5): "the extras in this file, and in the co-op slot after it, are this player's" (a write_coop_save that
+// put our own extras wrote it). A head-1 file (every file before this fix, or one an older build rewrote) never vouches
+// for the slot's extras: they may be the host's.
+constexpr std::string_view kOwnValuesHead2 = "coop-own-values 2";
+
 
 }  // namespace
+
+void set_extra_own_values(std::vector<std::uint32_t> hashes) {
+  std::vector<std::uint32_t> out;
+  for (const auto h : hashes) {
+    if (h == 0 || find_item(h) != nullptr || is_extra(out, h)) continue;  // (an item value is row 249's already)
+    out.push_back(h);
+  }
+  std::lock_guard lock(g_extras_mutex);
+  g_extras = std::move(out);
+}
+
+std::vector<std::uint32_t> extra_own_values() {
+  std::lock_guard lock(g_extras_mutex);
+  return g_extras;
+}
 
 std::vector<OwnValue> read_own_values(std::span<const std::uint8_t> progress) {
   std::vector<OwnValue> out;
@@ -682,6 +766,8 @@ std::vector<OwnValue> read_own_values(std::span<const std::uint8_t> progress) {
     if (!per_player_value(f)) continue;
     if (const auto at = save_value_at(progress, f.hash)) out.push_back({f.hash, get_u32(progress, at->offset)});
   }
+  const auto extras = extra_own_values();
+  for (const auto& v : read_extra_values(progress, extras)) out.push_back(v);
   return out;
 }
 
@@ -721,8 +807,16 @@ const std::vector<OwnLimit>& own_limits() {
 
 int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> own) {
   static const std::uint32_t life_hash = flag_hash("PlayerStatus.Life");
+  const auto extras = extra_own_values();
   int n = 0;
   for (const auto& v : own) {
+    if (is_extra(extras, v.hash)) {  // (row 519 3.5: written where the host's save has it, as the type it has there)
+      const auto at = extra_value_at(progress, v.hash);
+      if (!at) continue;
+      for (std::size_t i = 0; i < 4; ++i) progress[at->offset + i] = static_cast<std::uint8_t>(v.value >> (8 * i));
+      ++n;
+      continue;
+    }
     const ItemFlag* f = find_item(v.hash);
     if (f == nullptr || !per_player_value(*f)) continue;  // (only per-player values, whatever the file says)
     const auto at = save_value_at(progress, v.hash);
@@ -771,8 +865,8 @@ std::vector<OwnValue> new_player_values(std::span<const std::uint8_t> progress) 
   return out;
 }
 
-std::string own_values_text(std::span<const OwnValue> own) {
-  std::string out(kOwnValuesHead);
+std::string own_values_text(std::span<const OwnValue> own, bool trusted) {
+  std::string out(trusted ? kOwnValuesHead2 : kOwnValuesHead);
   out += '\n';
   for (const auto& v : own) {
     char buf[16];
@@ -788,7 +882,14 @@ std::string own_values_text(std::span<const OwnValue> own) {
 }
 
 std::optional<std::vector<OwnValue>> parse_own_values(std::string_view text) {
-  std::vector<OwnValue> out;
+  auto kept = parse_kept_values(text);
+  if (!kept) return std::nullopt;
+  return std::move(kept->values);
+}
+
+std::optional<KeptValues> parse_kept_values(std::string_view text) {
+  KeptValues kept;
+  std::vector<OwnValue>& out = kept.values;
   bool head = false;
   while (!text.empty()) {
     const auto nl = text.find('\n');
@@ -797,7 +898,8 @@ std::optional<std::vector<OwnValue>> parse_own_values(std::string_view text) {
     if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
     if (line.empty()) continue;
     if (!head) {
-      if (line != kOwnValuesHead) return std::nullopt;
+      if (line != kOwnValuesHead && line != kOwnValuesHead2) return std::nullopt;
+      kept.trusted = line == kOwnValuesHead2;
       head = true;
       continue;
     }
@@ -816,7 +918,7 @@ std::optional<std::vector<OwnValue>> parse_own_values(std::string_view text) {
     out.push_back(o);
   }
   if (!head) return std::nullopt;
-  return out;
+  return kept;
 }
 
 bool keep_own_values(const fs::path& coop_dir) {
@@ -825,17 +927,29 @@ bool keep_own_values(const fs::path& coop_dir) {
   if (!slot) return false;
   const auto bytes = read_file(*slot / std::string(kSlotFiles[0]));
   if (!bytes) return false;
-  const auto own = read_own_values(*bytes);
-  if (own.empty()) return false;  // (not a save this build can read: what was kept stays)
-  const std::string text = own_values_text(own);
+  const auto extras = extra_own_values();
+  auto own = read_own_values(*bytes);
+  if (item_values(own, extras).empty()) return false;  // (not a save this build can read: what was kept stays)
+  // Row 519 (3.5): the slot's extras are this player's only when the file it replaces vouched for them (head 2: the
+  // slot descends from a write that put our own extras); else they may be the host's, and only the items are kept.
+  const auto old = kept_values(coop_dir);
+  const bool trusted = !extras.empty() && old && old->trusted;
+  if (!trusted) own = item_values(own, extras);
+  const std::string text = own_values_text(own, trusted);
   return write_file(coop_dir / std::string(kOwnValuesFile),
                     std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
 }
 
-std::optional<std::vector<OwnValue>> kept_own_values(const fs::path& coop_dir) {
+std::optional<KeptValues> kept_values(const fs::path& coop_dir) {
   const auto bytes = read_file(coop_dir / std::string(kOwnValuesFile));
   if (!bytes) return std::nullopt;
-  return parse_own_values(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+  return parse_kept_values(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+}
+
+std::optional<std::vector<OwnValue>> kept_own_values(const fs::path& coop_dir) {
+  auto kept = kept_values(coop_dir);
+  if (!kept) return std::nullopt;
+  return std::move(kept->values);
 }
 
 }  // namespace coop::host::save
