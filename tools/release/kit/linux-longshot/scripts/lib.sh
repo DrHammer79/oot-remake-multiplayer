@@ -301,3 +301,85 @@ kit_write_coop_kit_file() {   # $1: the kit folder; the homes on stdin (one a li
     done
     return 0
 }
+
+# --- The player's Longshot 4 (design-longshot4-install, phase I3) --------------------------------------------------
+# The Linux twin of kit-paths.ps1: every Linux kit script asks these functions where Longshot's things are, and no
+# script spells a path of Longshot's itself. Everything here only READS the player's Longshot.
+
+# json_str FILE KEY: the first string value of "KEY" in a JSON file (one key, no python3 needed). Fails when the file
+# or the key is not there.
+json_str() {
+    local v
+    [[ -f $1 ]] || return 1
+    v=$(tr '\r\n' '  ' <"$1" | grep -oE "\"$2\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\"" | head -n1)
+    [[ -n $v ]] || return 1
+    v=${v#*:}
+    v=${v#*\"}
+    printf '%s\n' "${v%\"}" | sed 's/\\\(["\\/]\)/\1/g'
+}
+
+# longshot_data_home: where a launcher installed for this user keeps versions/ and profiles/.
+longshot_data_home() {
+    local d=${XDG_DATA_HOME-}
+    [[ $d == /* ]] || d=$HOME/.local/share   # (the XDG rule: a relative or empty value is ignored)
+    printf '%s\n' "$d/longshot"
+}
+
+# longshot_program DIR: the program in a version folder or a standalone folder: the one longshot_release.json names,
+# else Longshot. Fails when there is none.
+longshot_program() {
+    local name
+    name=$(json_str "$1/longshot_release.json" program) && [[ $name != */* ]] || name=Longshot
+    [[ -f $1/$name ]] && printf '%s\n' "$1/$name"
+}
+
+# longshot_info PROGRAM: what the program says about itself ('info --output text': JSON, indented by two spaces a
+# level). Fails when it cannot be run or does not answer. The file is theirs: never made executable here.
+longshot_info() {
+    local out
+    local -a limit=()
+    [[ -x $1 ]] || return 1
+    command -v timeout >/dev/null 2>&1 && limit=(timeout 60)
+    out=$(${limit[@]+"${limit[@]}"} "$1" info --output text </dev/null 2>/dev/null) || return 1
+    [[ $out == *'"platform"'* ]] && printf '%s\n' "$out"
+}
+
+# longshot_info_get INFO KEY [OBJECT]: the string KEY of longshot_info's answer, at the top or inside OBJECT.
+longshot_info_get() {
+    printf '%s\n' "$1" | KEY=$2 OBJECT=${3-} awk '
+        BEGIN { key = ENVIRON["KEY"]; object = ENVIRON["OBJECT"]; pad = object == "" ? "  " : "    "; inside = object == "" }
+        { sub(/\r$/, "") }
+        object != "" && index($0, "  \"" object "\": {") == 1 { inside = 1; next }
+        object != "" && inside && /^  }/ { inside = 0 }
+        inside && index($0, pad "\"" key "\": \"") == 1 {
+            v = substr($0, length(pad key) + 6); sub(/",?$/, "", v); print v; found = 1; exit
+        }
+        END { exit !found }' | sed 's/\\\(["\\/]\)/\1/g'
+    return "${PIPESTATUS[1]}"
+}
+
+# longshot_instance DIR: the launcher-instance.json beside the program, when it is a format this kit reads (1).
+longshot_instance() {
+    local f=$1/launcher-instance.json format
+    [[ -f $f ]] || return 1
+    format=$(tr '\r\n' '  ' <"$f" | sed -n 's/.*"format"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+    [[ -z $format || $format == 1 ]] && printf '%s\n' "$f"
+}
+
+# longshot_cache DIR: the folder LONGSHOT_CACHE must name for the program in DIR (a wrong one builds from cold and
+# says nothing). In Longshot's order: launcher-instance.json's cache as written; a portable launcher's
+# Longshot/cache; a standalone folder's own cache/ with something in it; the per-user cache.
+longshot_cache() {
+    local dir=${1%/} f v x
+    if f=$(longshot_instance "$dir") && v=$(json_str "$f" cache) && [[ -n $v ]]; then
+        printf '%s\n' "$v"
+    elif [[ $dir == */Longshot/data/versions/* ]]; then
+        printf '%s\n' "${dir%/data/versions/*}/cache/longshot-builder"
+    elif [[ -d $dir/cache && -n $(ls -A "$dir/cache" 2>/dev/null) ]]; then
+        printf '%s\n' "$dir/cache"
+    else
+        x=${XDG_CACHE_HOME-}
+        [[ $x == /* ]] || x=$HOME/.cache
+        printf '%s\n' "$x/longshot/longshot-builder"
+    fi
+}
