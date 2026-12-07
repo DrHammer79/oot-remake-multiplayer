@@ -524,7 +524,8 @@ function Set-KitLocalWindowPlace([IntPtr]$Handle, [int[]]$Rect, [int]$Player) {
 }
 
 # Puts each game's window in its place once it shows ($Seconds at most for all), without activating any.
-function Set-KitLocalWindows([System.Diagnostics.Process[]]$Games, [int]$Seconds = 120, [hashtable]$Layout = $null) {
+# $Who: each game's player (its part of the screen), else game i is player i+1.
+function Set-KitLocalWindows([System.Diagnostics.Process[]]$Games, [int]$Seconds = 120, [hashtable]$Layout = $null, [int[]]$Who = $null) {
     try { Initialize-KitLocalWin32 } catch { return 0 }
     $rects = if ($Layout) { $Layout.Rects } else { Get-KitLocalRects (Get-KitLocalWorkArea) $Games.Count }
     $placed = @{}
@@ -534,7 +535,8 @@ function Set-KitLocalWindows([System.Diagnostics.Process[]]$Games, [int]$Seconds
             if ($placed[$i] -or $Games[$i].HasExited) { if ($Games[$i].HasExited) { $placed[$i] = $true }; continue }
             $h = [KitLocalWin32]::MainWindow([uint32]$Games[$i].Id)
             if ($h -eq [IntPtr]::Zero) { continue }
-            Set-KitLocalWindowPlace $h $rects[$i] ($i + 1)
+            $n = if ($Who) { $Who[$i] } else { $i + 1 }
+            Set-KitLocalWindowPlace $h $rects[$n - 1] $n
             $placed[$i] = $true
         }
         Start-Sleep -Milliseconds 500
@@ -892,6 +894,60 @@ function Show-KitLocalProblem([string]$Kit, [string]$Text) {
     } catch { }
 }
 
+# The v4 "Start the games" (Add-KitLocalCoop with game 1 a longshot-game.exe of a v4 install): every player is a profile
+# played by the same program and game folder (design section 3), so a running game is found by its builder's
+# --profile, not by its exe's folder. Players 2..$Players whose profile has no running builder are started with
+# Start-KitV4Play as Start-KitLocalCoopV4 starts them. -Restart (row 446) has no v4 counterpart yet: game 1 keeps its
+# shape and the result's problem line says so.
+function Get-KitV4LocalRunning($Install, [int]$Players, [object[]]$Builders = $null) {
+    if ($null -eq $Builders) {
+        $Builders = @(Get-CimInstance Win32_Process -Filter "Name = 'Longshot.exe'" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.CommandLine)" })
+    }
+    $out = @()
+    for ($p = 2; $p -le 4; $p++) {
+        $dir = [regex]::Escape((Get-KitV4ProfileDir $Install $p))
+        if (@($Builders | Where-Object { $_ -match "--profile\s+""?$dir""?(\s|$)" }).Count) { $out += $p }
+    }
+    return $out
+}
+function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart) {
+    $running = @(Get-KitV4LocalRunning $Install $Players)
+    $fps = Get-KitLocalFps $Kit
+    $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
+    $started = @(); $failed = @(); $games = @()
+    $problem = if ($Restart) { 'Game 1 keeps its picture shape (a restart is not there yet on Longshot 4).' } else { '' }
+    $place = Get-KitLocalLayout $Players
+    $saved = @{}
+    foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        for ($p = 2; $p -le $Players; $p++) {
+            if ($running -contains $p) { continue }
+            $g = $null
+            try {
+                $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
+                Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4
+                Set-KitLocalEnvironment $p $Port $Password $fps (Get-KitLocalPlayerShape $place $p $l1.GameDir)
+                $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps)
+                if ($b) { $g = Get-KitV4GameProcess $b 120 }
+            } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
+            if ($g) { $started += $p; $games += $g } else { $failed += $p }
+        }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    $problem = ($problem -replace '[\r\n]+', ' ').Trim()
+    $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
+    if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
+    # (game 1's window into player 1's part unless it fills the screen, as Add-KitLocalCoop does; then the started ones)
+    try {
+        Initialize-KitLocalWin32
+        $h = if ($HostPid -gt 0) { [KitLocalWin32]::MainWindow([uint32]$HostPid) } else { [IntPtr]::Zero }
+        if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalWindowPlace $h $place.Rects[0] 1 }
+    } catch { }
+    if ($games) { [void](Set-KitLocalWindows $games 120 $place $started) }
+    return $games
+}
+
 # Started from game 1 (its Local co-op page, Start the games / Start missing games: the module runs
 # local-coop-start.ps1): game 1 runs already and hosts the session on $Port with $Password; the games of players 2 to
 # $Players that do not run are started into it, as Start-KitLocalCoop starts them (the same folders, files, controllers,
@@ -901,6 +957,10 @@ function Show-KitLocalProblem([string]$Kit, [string]$Text) {
 # -Restart (row 446): game 1 is restarted first with its part's shape (Restart-KitLocalHost), then the others start.
 function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result,
         [switch]$Restart, [int]$Pause = 12) {
+    if ((Split-Path -Leaf $Exe) -ieq 'longshot-game.exe') {
+        $v4 = Get-KitV4Install
+        if ($v4) { return @(Add-KitLocalCoopV4 $Kit $v4 $Players $Port $Password $HostPid $Result -Restart:$Restart) }
+    }
     $game = Split-Path -Parent $Exe
     $Players = [math]::Max(2, [math]::Min(4, $Players))
     $running = @(Get-KitLocalRunning $game)

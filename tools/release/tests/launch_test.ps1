@@ -1890,7 +1890,7 @@ exit 0
         Check ($dn -contains '1.dmp' -and $dn -contains '1.outcome.txt' -and $dn.Count -eq 3) "crash files -WithDumps: a dump's .outcome.txt with it [$($dn -join ', ')]"
         Check (@(Get-KitGameCrashFiles '').Count -eq 0 -and @(Get-KitGameCrashFiles (Join-Path $lf 'gone')).Count -eq 0) 'crash files: no folder, none'
         $cl = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
-        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 3) 'collect-logs: crash files from the game, each Nucleus instance and each local-players\playerN'
+        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 4) 'collect-logs: crash files from the game, each Nucleus instance, each local-players\playerN and each v4 game folder'
     } finally {
         Remove-Item -LiteralPath $lf -Recurse -Force -ErrorAction SilentlyContinue
     }

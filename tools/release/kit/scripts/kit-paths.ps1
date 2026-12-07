@@ -1054,10 +1054,13 @@ function Sync-KitHookshotXess([string]$ExeDir, [bool]$Want, [string]$Python, [st
     return $lines + @($last | ForEach-Object { "    $_" }) + "  Intel XeSS: Intel's library could not be downloaded (exit $code; offline?). The game works without it; ""Intel XeSS.bat"" tries again, ""Intel XeSS.bat"" -NoXess turns it off."
 }
 
-# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null.
-function Get-KitHookshotExe([string]$Game) {
+# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null. -Old: also an older game's
+# hookshot.exe (start-checks.ps1 Get-KitGameQuarantined).
+function Get-KitHookshotExe([string]$Game, [switch]$Old) {
     if (-not $Game) { return $null }
-    foreach ($p in (Join-KitPath $Game 'bin\longshot.exe'), (Join-KitPath $Game 'longshot.exe')) {   # (Join-KitPath: row 505)
+    $names = @('bin\longshot.exe', 'longshot.exe')
+    if ($Old) { $names += @('bin\hookshot.exe', 'hookshot.exe') }
+    foreach ($p in @($names | ForEach-Object { Join-KitPath $Game $_ })) {   # (Join-KitPath: row 505)
         if (Test-Path -LiteralPath $p) { return $p }
     }
     return $null
@@ -1103,12 +1106,14 @@ function Get-KitHookshotLogDirs([string]$Exe) {
 
 # The game's log files (longshot_log*.txt, hookshot_log*.txt) for one game folder of Get-KitHookshotLogDirs: in it
 # (Longshot up to rc.3, 0.11.1's games) and in its logs\ (rc.4). Each as @{ File; Sub } with Sub '' or 'logs'.
-function Get-KitHookshotLogFiles([string]$Dir) {
+# -LongshotOnly: longshot_log*.txt only.
+function Get-KitHookshotLogFiles([string]$Dir, [switch]$LongshotOnly) {
     if (-not $Dir) { return @() }
+    $names = if ($LongshotOnly) { @('longshot_log*.txt') } else { @('longshot_log*.txt', 'hookshot_log*.txt') }
     foreach ($sub in '', 'logs') {
         $d = if ($sub) { Join-Path $Dir $sub } else { $Dir }
         if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
-        Get-ChildItem (Join-Path $d '*') -Include 'longshot_log*.txt', 'hookshot_log*.txt' -File -ErrorAction SilentlyContinue |
+        Get-ChildItem (Join-Path $d '*') -Include $names -File -ErrorAction SilentlyContinue |
             ForEach-Object { [pscustomobject]@{ File = $_; Sub = $sub } }
     }
 }
@@ -1133,12 +1138,15 @@ function Get-KitGameCrashFiles([string]$Dir, [switch]$WithDumps) {
                 ForEach-Object { [pscustomobject]@{ File = $_; Sub = $Sub; Binary = $Binary } }
         }
     }
-    & $take 'bug-reports\pending' @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
-    & $take 'bug-reports\coop-stuck' @('stuck-*.txt') $false
+    # (v4 keeps bug-reports in diagnostics\, appendix A2: both looked in)
+    foreach ($bugs in 'bug-reports', 'diagnostics\bug-reports') {
+        & $take "$bugs\pending" @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
+        & $take "$bugs\coop-stuck" @('stuck-*.txt') $false
+    }
     & $take 'cache' @('longshot_driver_faults.txt') $false
     & $take '' @('longshot_driver_faults.txt') $false
     if ($WithDumps) {
-        $dumps = @(& $take 'bug-reports\local-only' @('*.dmp') $true | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
+        $dumps = @(@('bug-reports', 'diagnostics\bug-reports') | ForEach-Object { & $take "$_\local-only" @('*.dmp') $true } | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
         foreach ($dmp in $dumps) {
             $dmp
             $outcome = Join-Path $dmp.File.DirectoryName ($dmp.File.BaseName + '.outcome.txt')
@@ -3980,7 +3988,7 @@ function Get-KitV4Layout($Install, [string]$Profile = '', [switch]$Fresh) {
     $ini = if (Test-Path -LiteralPath (Join-Path $profCoop 'coop.ini')) { Join-Path $profCoop 'coop.ini' } else { Join-Path $module 'coop.ini' }
     $l = [pscustomobject]@{
         Program = $Install.Program; Version = $Install.Version; Profile = $Profile; Cache = $Install.Cache
-        ModuleHome = $module; ProfileCoopDir = $profCoop; CoopIni = $ini
+        ModuleHome = $module; ProfileCoopDir = $profCoop; CoopIni = $ini; CoopPlayerIni = (Join-Path $profCoop 'coop-player.ini')
         GameDir = $game; Present = [bool]($info -and $info.build -and $info.build.present); UpToDate = [bool]($info -and $info.build -and $info.build.up_to_date)
         GameExe = $(if ($game) { Join-Path $game 'longshot-game.exe' } else { '' })
         LogDir = $logDir; Log = $(if ($logDir) { Join-Path $logDir 'longshot_log.txt' } else { '' })
@@ -4013,6 +4021,20 @@ function Get-KitV4LogFiles($Layout) {
 
 # The game's log files under a folder the kit's own logs\ holds (a player copied them there; collect-logs).
 function Get-KitCopiedGameLogs([string]$Dir) { Get-ChildItem -LiteralPath $Dir -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue }
+
+# The game log's file name, for the words the kit shows a player (v3 and v4 alike).
+function Get-KitGameLogName { return 'longshot_log.txt' }
+
+# A Nucleus instance's logs (Get-KitHookshotLogFiles) without those of a logs\ an older handler linked to the game's own
+# (that log is the kit's game's, zipped already).
+function Get-KitNucleusLogFiles([string]$Inst) {
+    $logs = @(Get-KitHookshotLogFiles $Inst)
+    $logsDir = Join-Path $Inst 'logs'
+    if ((Test-Path -LiteralPath $logsDir) -and ((Get-Item -LiteralPath $logsDir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $logs = @($logs | Where-Object { $_.Sub -ne 'logs' })
+    }
+    $logs
+}
 
 # Where a game folder keeps the crash records the crash window and coop_problem_ask read: v4 <game>\diagnostics\
 # bug-reports\pending, v3 <game>\bug-reports\pending.
