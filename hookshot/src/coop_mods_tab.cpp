@@ -334,13 +334,6 @@ void Tab::Say(std::string line) {
     note_ = std::move(line);
 }
 
-void Tab::Poll() {
-    if (src_.loader == nullptr) return;
-    std::string said;
-    for (const std::string& line : src_.loader->PollEdits()) said += (said.empty() ? "" : "\n") + line;
-    if (!said.empty()) Say(std::move(said));
-}
-
 void Tab::Show() {
     if (src_.loader != nullptr) src_.loader->Refresh();
     note_.clear();
