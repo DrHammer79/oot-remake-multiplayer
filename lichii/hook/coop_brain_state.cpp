@@ -168,6 +168,10 @@ void Table::Publish(std::span<const Member> members) {
             // owner's come.
             e.due = m.role == Role::owner && !e.in.values.empty();
             if (m.role == Role::owner) {
+                ++counts_.made_ours;  // fix-528 phase 1
+                if (e.due) {
+                    ++counts_.made_ours_state;
+                }
                 Note(m.name + ": blackboard: ours now: " +
                      (e.due ? "player " + std::to_string(e.member.owner) + "'s move state is put in first"
                             : std::string("no move state came from its old owner: our own stays")));

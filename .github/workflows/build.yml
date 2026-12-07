@@ -495,6 +495,10 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/update_test.ps1
       - name: Kit path check tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/paths_test.ps1
+      - name: Kit Longshot 4 install tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/longshot_install_test.ps1
+      - name: Kit v4 paths tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_paths_test.ps1
       - name: Kit v4 coop-kit.txt writer tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_home_test.ps1
       - name: Kit Nucleus handler refresh tests

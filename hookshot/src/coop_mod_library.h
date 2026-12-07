@@ -29,6 +29,7 @@ namespace CoopMods {
 inline constexpr int kApiVersion = 4;
 
 inline constexpr std::size_t kMaxId = 48;
+inline constexpr std::size_t kMaxManifestId = 128;  // mod.json's "id" as written, "<namespace>/" included
 inline constexpr std::size_t kMaxVersion = 32;
 inline constexpr std::size_t kMaxSettings = 32;       // per mod
 inline constexpr std::size_t kMaxSettingKey = 32;
@@ -86,6 +87,9 @@ struct Manifest {
 // An id made from any name: lower case, everything else '-', never empty.
 std::string IdFrom(std::string_view name);
 bool ValidId(std::string_view id);
+// mod.json's "id" as co-op uses it: the part after a "<namespace>/" (OOTRR writes "local/randomizer-<seed>"),
+// A-Z read as a-z; a randomizer seed's folder (its IdFrom is a seed id) keeps the folder's id. Not checked: ValidId.
+std::string ManifestId(std::string_view id, std::string_view folder_name);
 // A path that stays inside its folder: relative, no "..", no drive; '/' or '\' between the parts.
 bool SafeRelative(std::string_view path);
 // Whether `value` is one the setting can have.

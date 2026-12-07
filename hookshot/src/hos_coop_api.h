@@ -77,6 +77,10 @@ typedef struct HosCoopApi {
        (host/nn_vi.c hos_vi_coop_cap) until called again; 0 gives back the game's own cap. Only ever LOWERS the cap the
        Insert menu's row or HOS_FPS_MAX set (a 30 stays 30), applies at the next present and is never saved. 1. Any thread. */
     int (*frame_cap)(int fps);
+    /* Added with Longshot v4 (check size covers it; patch-v4 0022): a host function by name, NULL when this game has none
+       of that name. v4 exports no hos_coop_* names from the exe (its Linux link lists only its own), so the module asks
+       here first and the exe (GetProcAddress / dlsym) only when this is missing or says NULL. Any thread. */
+    void *(*host_sym)(const char *name);
 } HosCoopApi;
 
 /* The module's exports (extern "C"). */

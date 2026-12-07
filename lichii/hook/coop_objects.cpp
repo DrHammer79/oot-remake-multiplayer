@@ -2980,6 +2980,8 @@ public:
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
+        // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
+        sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         NoteBosses(seen, sync_.Owned(), *scene);
         const u8 self =
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
@@ -3131,6 +3133,12 @@ public:
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        {
+            EntryCounts counts = sync_.Entries();  // fix-527-boss phase 1: for coop_boss_game's entry line
+            counts.listed = sync_.EnemiesListed();
+            std::tie(counts.boss_listed, counts.boss_dead) = sync_.BossListed();  // fix-528 phase 1
+            PublishEntryCounts(counts);
+        }
         // Sync digest (coop_digest.h): what we hold of each shared object, every 2 s of server time, for
         // tools/autotest/compare_digest.py to compare with the other games' logs. The entries are built only
         // when a beat is due, not every frame.
