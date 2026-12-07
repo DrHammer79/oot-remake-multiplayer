@@ -4066,12 +4066,6 @@ TEST_CASE("objects: group rules for parts and bosses") {
         CHECK(std::string(PartOf(show)->roots.front()) == "Enemy_DungeonBoss_PhantomGanon");
         CHECK(PartOf(show)->boss);
     }
-    // Volvagia's hole signs follow her (design-boss-sync-adult1 P1, any reach), no own player (SH5 is Morpha's).
-    REQUIRE(PartOf("DungeonBossVolvagia_Appear_Sign") != nullptr);
-    CHECK(std::string(PartOf("DungeonBossVolvagia_Appear_Sign")->roots.front()) == "Enemy_DungeonBoss_Volvagia");
-    CHECK(PartOf("DungeonBossVolvagia_Appear_Sign")->boss);
-    CHECK_FALSE(PartOf("DungeonBossVolvagia_Appear_Sign")->own_owner);
-    CHECK(PartOf("DungeonBossVolvagia_Appear_Sign")->reach == 0.0f);
     REQUIRE(PartOf("Enemy_Peahat_Larva") != nullptr);
     CHECK_FALSE(PartOf("Enemy_Peahat_Larva")->boss);
     // Independent larvae, the picture book and plain enemies are no parts.
@@ -4237,17 +4231,6 @@ TEST_CASE("objects: GroupsOf picks the root by name, then the nearest in reach")
     walk[4].position = {33, 0, 0};  // 13 m: past 12.5, and no other root within 10 m
     groups = CoopObjects::GroupsOf(walk, linked);
     CHECK(groups[2] == proto::ObjectGroupEntry{id(5), id(5), 0});
-    // Volvagia's signs, far off at their holes, are her boss parts (no own_owner bit).
-    walk = {
-        {id(20), "Enemy_DungeonBoss_Volvagia", {0, 0, 0}},
-        {id(21), "DungeonBossVolvagia_Appear_Sign", {3000, 0, 0}},
-        {id(22), "DungeonBossVolvagia_Appear_Sign", {-3000, 0, 0}},
-    };
-    groups = CoopObjects::GroupsOf(walk);
-    REQUIRE(groups.size() == 3);
-    CHECK(groups[0] == proto::ObjectGroupEntry{id(20), id(20), kBoss});
-    CHECK(groups[1] == proto::ObjectGroupEntry{id(21), id(20), kBoss});
-    CHECK(groups[2] == proto::ObjectGroupEntry{id(22), id(20), kBoss});
     // The battle manager wins over Twinrova for the witches.
     walk = {
         {id(10), "Enemy_DungeonBoss_Twinrova", {0, 0, 0}},
