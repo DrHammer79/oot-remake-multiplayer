@@ -240,6 +240,8 @@ try {
         "gpu: $($_.Name), driver $($_.DriverVersion), $shows"
     }
 } catch {}
+# (row 508 B2: each game of a local co-op session needs its own graphics memory; Win32_VideoController stops at 4 GB)
+$about += Get-KitGpuMemory | ForEach-Object { "gpu memory: $($_.Name), $($_.GB) GB" }
 # For low frame rates (docs/setup.md, "Low frame rate"): the CPU, memory, battery and power plan.
 try { $about += Get-CimInstance Win32_Processor -ErrorAction Stop | ForEach-Object { "cpu: $($_.Name.Trim()), $($_.NumberOfCores) cores, $($_.NumberOfLogicalProcessors) threads" } } catch {}
 try { $about += Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | ForEach-Object { 'memory: {0:N1} GB' -f ($_.TotalPhysicalMemory / 1GB) } } catch {}
@@ -315,6 +317,9 @@ function Get-KitEventLines([hashtable]$Filter, [int]$Max, [string]$Must, [int]$L
 }
 $events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1123, 1124; StartTime = $weekAgo } 50 '' 12
 $events += Get-KitEventLines @{ LogName = 'Application'; Id = 1000, 1001, 1002; StartTime = $weekAgo } 200 '(?i)longshot' 20
+# (row 508 N0: Defender found / acted on Nucleus's StartGame.exe, the game or the kit: 1116 detected, 1117 action taken.
+# Nucleus's "Access is denied" before its handler runs is its StartGame.exe start refused. Other antiviruses log elsewhere.)
+$events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $weekAgo } 50 '(?i)startgame|nucleus|longshot|squadala|coop_server' 12
 [System.IO.File]::WriteAllLines((Join-Path $stage 'windows-events.txt'), [string[]]@($events | Select-Object -First 60))
 
 # A standard zip on every PC ('/' names, one entry per file; log-mask.ps1). Not tar.exe or

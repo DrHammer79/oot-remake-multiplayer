@@ -38,11 +38,15 @@ Each time:
 "Access is denied" (Nucleus says "failed setting up the handler ... Win32Exception ... Access is
 denied", or the handler's own message names these steps): Windows refused a link or the game's start.
 Nucleus needs one of these:
-1. Run NucleusCoop.exe as administrator.
-2. Windows Security > Virus & threat protection > Ransomware protection: allow NucleusCoop.exe and
+1. Your antivirus may block Nucleus's own helper utils\StartGame.exe, which makes the links (also
+   when Nucleus runs as administrator). Restore it from the antivirus's quarantine (Windows Security >
+   Virus & threat protection > Protection history) and add the Nucleus folder and the kit folder to
+   the antivirus's exclusions.
+2. Run NucleusCoop.exe as administrator.
+3. Windows Security > Virus & threat protection > Ransomware protection: allow NucleusCoop.exe and
    longshot.exe, or turn Controlled folder access off.
-3. Keep the kit and Nucleus on the same NTFS drive (not a USB stick or a FAT/exFAT drive).
-4. Delete C:\NucleusApp\content\OoTCoopLongshot (or C:\Nucleus\content\OoTCoopLongshot) and press
+4. Keep the kit and Nucleus on the same NTFS drive (not a USB stick or a FAT/exFAT drive).
+5. Delete C:\NucleusApp\content\OoTCoopLongshot (or C:\Nucleus\content\OoTCoopLongshot) and press
    Play again.
 Or use the kit's own Local co-op instead: Start Squadala Local Co-op.bat (no Nucleus needed). If it
 still fails, run collect-logs.cmd: the zip then has Nucleus's own debug-log.txt.

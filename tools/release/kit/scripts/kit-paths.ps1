@@ -4452,6 +4452,30 @@ $script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pip
 function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
 function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
 
+# Row 508 (cause B2): each graphics adapter's name and dedicated memory (VRAM) in GB, from the display class's
+# HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
+# throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
+$script:KitGpuMemoryOf = $null
+function Get-KitGpuMemory {
+    if ($script:KitGpuMemoryOf) { return @(& $script:KitGpuMemoryOf) }
+    $out = @()
+    try {
+        $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        # (SilentlyContinue: the class's Properties key refuses a plain user; Stop would end the whole list there)
+        foreach ($key in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+            $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            if (-not $p -or -not $p.DriverDesc) { continue }
+            $m = $p.'HardwareInformation.qwMemorySize'
+            if ($null -eq $m) { $m = $p.'HardwareInformation.MemorySize' }
+            if ($m -is [byte[]]) { $m = if ($m.Length -ge 8) { [BitConverter]::ToUInt64($m, 0) } elseif ($m.Length -ge 4) { [BitConverter]::ToUInt32($m, 0) } else { 0 } }
+            $gb = 0
+            try { $gb = [math]::Round([double]$m / 1GB, 1) } catch { }
+            if ($gb -gt 0) { $out += [pscustomobject]@{ Name = [string]$p.DriverDesc; GB = $gb } }
+        }
+    } catch { }
+    return @($out)
+}
+
 
 # ---- The start window's lines in a file (player report 266: what the start and the update said was not in the logs) ----
 # Start Squadala's window is copied into <kit>\hookshot\logs\start-log.txt (collect-logs.ps1 zips it, and the one

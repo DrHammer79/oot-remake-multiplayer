@@ -665,9 +665,36 @@ function Get-KitLocalClosedLine([int]$Player, $Game, [string]$Exe, [datetime]$Si
     $log = if ($Log) { $Log } else { Get-KitV3GameLog (Split-Path -Parent $Exe) }
     $lines = @("Local co-op: $who closed right after its start (exit code $(Get-KitLocalExitCode $Game)). Its log: $log. Run collect-logs.cmd and send the zip.")
     if (@(Get-KitLocalBlocked $Since @($Exe)).Count) {
-        $lines += "  Windows Security (Controlled folder access) blocked $who ($Exe). Allow it: Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access > add each player's longshot.exe, or move the kit to C:\Squadala."
+        # (B1: a v3 player N runs local-players\playerN\longshot.exe, an app of its own for Controlled folder access;
+        # Longshot 4 runs every player from the one game exe)
+        $add = if ($Exe -match '(?i)\\local-players\\player\d+\\') { "add each player's $(Split-Path -Leaf $Exe) (local-players\playerN)" } else { "add $Exe (every player's game is this one exe)" }
+        $lines += "  Windows Security (Controlled folder access) blocked $who ($Exe). Allow it: Windows Security > Virus & threat protection > Ransomware protection > Allow an app through Controlled folder access > $add, or move the kit to C:\Squadala."
+    }
+    $gfx = Get-KitLocalGraphicsError $log
+    if ($gfx) {
+        $lines += "  Its log ends with a graphics error: '$gfx'. Each game needs its own graphics memory ($(Get-KitLocalGpuText)): try fewer players, or a lower resolution scale and DLSS off, and close other programs that use the GPU."
     }
     return $lines
+}
+
+# Row 508 (cause B2): the last line of a game's log ($Log) that says its graphics device or memory failed (Vulkan
+# errors, out of device/video memory, a lost device), cut to 200 characters; '' when none or unreadable.
+function Get-KitLocalGraphicsError([string]$Log) {
+    try {
+        if (-not $Log -or -not (Test-Path -LiteralPath $Log -PathType Leaf)) { return '' }
+        $hit = @(Get-Content -LiteralPath $Log -Tail 80 -ErrorAction Stop | Where-Object { $_ -match '(?i)VK_ERROR|vulkan\b.*\b(fail|error|lost)|out of (device |video |gpu |graphics )?memory|device[ _]?lost|DXGI_ERROR|failed to (create|allocate)\b.*\b(device|memory|image|buffer|swapchain)' }) | Select-Object -Last 1
+        if (-not $hit) { return '' }
+        $t = "$hit".Trim()
+        if ($t.Length -gt 200) { $t = $t.Substring(0, 200) + '...' }
+        return $t
+    } catch { return '' }
+}
+
+# Row 508 (cause B2): "<GPU> <N> GB" for each adapter (Get-KitGpuMemory, kit-paths.ps1), 'GPU memory unknown' when none.
+function Get-KitLocalGpuText {
+    $g = @(Get-KitGpuMemory | ForEach-Object { "$($_.Name) $($_.GB) GB" })
+    if ($g.Count) { return "GPU: $($g -join ', ')" }
+    return 'GPU memory unknown'
 }
 
 # Writes $Lines to the kit's logs\local-coop.log (the console lines of a local start that the zip must have).
@@ -866,6 +893,7 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
     $exes = @($Exe) + @($folders | ForEach-Object { Join-Path $_ (Split-Path -Leaf $Exe) })
+    Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
     $prot = Get-KitLocalProtected $Kit
     if ($prot) {
         Write-Host "Local co-op: Controlled folder access (Windows Security) protects $prot, where this kit is. If a game closes at once, allow each player's game there too: $(($exes | Select-Object -Skip 1) -join ', ')" -ForegroundColor Yellow
@@ -997,6 +1025,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
+    Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $place = Get-KitLocalLayout $Players
