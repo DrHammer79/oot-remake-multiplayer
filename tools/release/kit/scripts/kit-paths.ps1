@@ -4090,6 +4090,18 @@ function Get-KitCrashPendingDir([string]$GameDir) {
     return (Join-Path $GameDir 'bug-reports\pending')
 }
 
+# A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
+function Add-KitEnvEntry([string]$List, [string]$Entry) {
+    $kept = @()
+    $key = ($Entry -split '=', 2)[0].Trim()
+    foreach ($e in @("$List" -split ',')) {
+        $t = $e.Trim()
+        if (-not $t -or $t -eq $Entry -or ($Entry -match '=' -and ($t -split '=', 2)[0].Trim() -eq $key)) { continue }
+        $kept += $t
+    }
+    return (@($kept) + $Entry) -join ','
+}
+
 # Starts one profile's game: Longshot.exe play --profile <p> [--set <mod id>:<key>=<value> ...] --output user, with
 # LONGSHOT_CACHE = the player's cache and its stderr (every game line: the builder's StderrTee, game_log.rs:1-9, :126)
 # in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
@@ -4099,6 +4111,14 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     $run = $Layout.RunLog
     $old = [System.IO.Path]::ChangeExtension($run, '.1.log')
     if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
+    # (play --set REPLACES LONGSHOT_SET, builder play.rs:810-816: the run values already in it (the kit's Skip title off and
+    # Field of view, the player's own) go into the --set list too, an entry of $Set winning per mod:key)
+    $Set = @($Set | Where-Object { $_ })
+    if ($Set.Count -and $env:LONGSHOT_SET) {
+        $list = $env:LONGSHOT_SET
+        foreach ($s in $Set) { $list = Add-KitEnvEntry $list $s }
+        $Set = @($list -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
     $a = @('play', '--profile', $Layout.Profile)
     foreach ($s in $Set) { $a += @('--set', $s) }
     $a += @('--output', 'user')
