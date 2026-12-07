@@ -37,6 +37,15 @@ Nothing to do: on every start the kit asks GitHub whether a new co-op version is
 
 `Update.bat` in the kit folder updates by hand (for example when the start said it could not reach GitHub). It is also attached to each release: dropped into an older emulator kit, it turns that kit into a Longshot kit. The emulator, `Host.bat`, `Join.bat` and the other old files go into the kit's `backup-<version>\` folder; your emulator files (`emulator\user`: its saves, keys and settings) stay where they are, and the window says you can delete that folder when you no longer need it. **To keep playing on the emulator**, keep your emulator kit (the last emulator release is the early test release of 2026-11-12 on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases)) as it is (do not put a newer `Update.bat` in it) and unzip the Longshot kit into a new folder.
 
+### From 0.14.0: Squadala on your Longshot 4
+
+From 0.14.0 Squadala sits beside your own Longshot 4 in its own folder, `%LOCALAPPDATA%\Squadala` (its program in `longshot-4.0.0\`, the co-op files in `longshot-4.0.0\squadala\`, its own profile with your saves in `profile\`). Your Longshot, its launcher and its saves are never changed.
+
+- **Updates** work as above. Most updates change only the co-op files: the next start says "Updating Squadala (... -> ...): co-op files only, seconds" and the game opens. An update with a new Squadala program says so and builds only the changed parts of the game (about 3 minutes); the program the game was last built with is kept as `Longshot.exe.previous` until the new game is built (only as a file for going back by hand; Squadala does not start it). Starting a newer kit after an older one (a second kit folder) updates the same way.
+- **Coming from 0.13**: the first 0.14 start copies the save slots of your kit's 0.13 game (`hookshot\game`) into Squadala once (before any Longshot profile's saves); that game folder is left as it is, so `Revert.bat` back to 0.13 still plays it.
+- **Repair**: `Start Squadala.bat -Repair` (in a terminal in the kit folder) writes Squadala's program again from the kit and, after the build, has Longshot check every file of the game folder and put back a damaged one.
+- **Uninstall**: `Uninstall Squadala.bat` asks first, then removes `%LOCALAPPDATA%\Squadala` and the desktop shortcut "Squadala". It asks whether to keep your saves (Enter keeps them: they stay in `%LOCALAPPDATA%\Squadala\profile\saves` and a later Squadala uses them again). Your Longshot and Longshot's build cache are not touched; delete the kit folder yourself.
+
 ## Going back to an older version
 
 If a new version gives you trouble, double-click `Revert.bat` in the kit folder: it puts back the version your kit had before its last update. Every update keeps the version it replaces in the kit's `previous\` folder (the last two; only the kit's own files, a few MB), and a kit updated by an older updater goes back from its `backup-<version>\` folder.
@@ -57,6 +66,7 @@ On Linux the same is `bash revert.sh` and `bash scripts/update.sh --version <tag
 | `README.txt` | The steps above, short |
 | `Update.bat` | Updates by hand (the start does it by itself) |
 | `Revert.bat` | Goes back to the version before the last update ([above](#going-back-to-an-older-version)); `previous\` holds the versions kept for it |
+| `Uninstall Squadala.bat` | From 0.14.0: removes Squadala's Longshot 4 install from this PC, asks whether to keep your saves ([above](#from-0140-squadala-on-your-longshot-4)) |
 | `coop-options.ini` | Co-op switches; the game's Co-op Settings write it too |
 | `NVIDIA DLSS.bat` | Builds the game again with NVIDIA DLSS ([below](#nvidia-dlss)) |
 | `AMD FSR 4.bat` | Builds the game again with AMD FSR 4 and its native AA ([below](#amd-fsr-4)) |

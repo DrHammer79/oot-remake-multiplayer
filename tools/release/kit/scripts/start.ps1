@@ -3,7 +3,7 @@
 # the kit when a new version is out, builds the Hookshot game from the player's own game the first time
 # (asks once for the game file) or brings it up to date, and starts it. Host and Join are in the game.
 #   -NoUpdate   skip the update check (as play.ps1)
-param([switch]$NoUpdate)
+param([switch]$NoUpdate, [switch]$Repair)
 $ErrorActionPreference = 'Stop'
 # QuickEdit off first: a click in this window would pause the start (issue #68; console-mode.ps1, never fails).
 $consoleMode = Join-Path $PSScriptRoot 'console-mode.ps1'
@@ -144,20 +144,11 @@ try {
     }
 } catch { }
 $env:OOT_COOP_KIT = $kit
-# 0.14.0 (design-longshot4-install I1): a kit carrying Squadala's Longshot 4 program goes onto the player's own Longshot
-# (longshot-install.ps1: own version folder + profile, built on their cache); any other kit starts as before.
-$v4 = $null
-foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f)) { . (Join-Path $PSScriptRoot $f) } }
-if (Get-Command Get-SquadalaProgramSource -ErrorAction SilentlyContinue) { $v4 = Get-SquadalaProgramSource $kit }
-if ($v4) {
-    . (Join-Path $PSScriptRoot 'coop-ini.ps1')
-    $code = 1
-    try { $code = Invoke-SquadalaV4Start $kit $v4 } catch { Write-Host "Squadala could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
-    $lock.ReleaseMutex()
-    exit $code
-}
+# 0.14.0 (design-longshot4-install I1, I4): play.ps1 checks for an update first (as every start), then a kit carrying
+# Squadala's Longshot 4 program goes onto the player's own Longshot (longshot-install.ps1); any other kit as before.
 $next = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'play.ps1'), '-Mode', 'choose', '-Hookshot')
 if ($NoUpdate) { $next += '-NoUpdate' }
+if ($Repair) { $next += '-Repair' }
 if ($restartOf -gt 0) { $next += @('-RestartOf', "$restartOf") }
 [void](Suspend-KitStartLog)   # (play.ps1 writes the file itself from here: one writer at a time)
 & $ps @next
