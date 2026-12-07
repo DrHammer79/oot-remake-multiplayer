@@ -18,6 +18,7 @@
 // beaten save's: no boss, the blue warp there. Pure: the hook reads and writes the flags.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -98,6 +99,14 @@ private:
     std::uint16_t seen_ = 0;
 };
 Record& TheRecord();
+
+// fix-527-boss phase 1: a bit per boss room (BeatenSet::room < 32) whose beaten set the hook wrote in our game
+// (coop_hook.cpp, "was beaten by the group, not in this game"); coop_boss_game clears its room's bit at a boss-room
+// entry and reads it for the entry line.
+inline std::atomic<std::uint32_t>& TheGivenRooms() {
+    static std::atomic<std::uint32_t> rooms{0};
+    return rooms;
+}
 
 // Row 159 (BOSS_ALIVE): on the host, after its own save load, what its game holds for each boss: `known` bit N
 // when boss N's quest reads, `alive` bit N when that step is before the boss's death (in its set's `below`).

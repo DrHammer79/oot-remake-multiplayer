@@ -461,19 +461,6 @@ bool RemountLocked(const fs::path& dir) {
 
 SaveFixFn g_save_fix;   // SetSaveFix (g_mutex)
 
-// Rows 239/240/241: the host's save put right before it is written, so the game never reads a pick it has no model for.
-save::SaveSlot FixedSlotLocked(const save::SaveSlot& slot) {
-    save::SaveSlot out = slot;
-    if (!g_save_fix) return out;
-    for (auto& f : out.files) {
-        if (f.name != "progress.sav") continue;
-        if (const std::string line = g_save_fix(f.bytes); !line.empty()) {
-            LOG_INFO(Core, "coop: save: the host's save: {}", line);
-        }
-    }
-    return out;
-}
-
 // Rows 239/240/241: every slot of the folder the game plays from, each time the title comes up (the player's own saves,
 // a save set switched to, a host's save written before this fix). Only a slot that changes is written, whole, through a
 // temporary file.
@@ -564,9 +551,23 @@ save::SaveSlot OwnGoldLocked(const save::SaveSlot& slot_in, bool& race_kept) {
 // `played_from`: the game already plays from `dir` (else Success is said once it is switched to: PendingFrame).
 save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in, bool played_from) {
     bool race_kept = false;
-    const save::SaveSlot slot = FixedSlotLocked(OwnGoldLocked(slot_in, race_kept));
+    // Rows 239-241: the save put right (FixSavePick) AFTER our own values are in (row 519 3.5(3): a kept pick with
+    // no model here is still Link), inside write_coop_save.
+    const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);
     int own_kept = -1;
-    const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), &own_kept);
+    const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), &own_kept, [](std::vector<std::uint8_t>& bytes) {
+        static bool said_inline = false;   // (row 519 3.5: once a run, how many of the list a real save holds inline)
+        if (const auto extras = save::extra_own_values(); !extras.empty() && !std::exchange(said_inline, true)) {
+            std::size_t inline_n = 0;
+            for (const auto h : extras) {
+                inline_n += save::save_value_at(bytes, h) || save::save_value_at(bytes, h, save::kSaveTypeBool);
+            }
+            LOG_INFO(Core, "coop: save: {} of Character Select's {} saved values are in the host's save as values of their own",
+                     inline_n, extras.size());
+        }
+        if (!g_save_fix) return;
+        if (const std::string line = g_save_fix(bytes); !line.empty()) LOG_INFO(Core, "coop: save: the host's save: {}", line);
+    });
     g_race_dir.clear();
     switch (result) {
     case save::WriteResult::written:
@@ -581,7 +582,8 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
             LOG_INFO(Core, "coop: save: no values of our own kept yet (a first join here): ours start as a new "
                            "player's (no rupees, no ammo, empty bottles, full life and magic), never the host's");
         } else {
-            LOG_INFO(Core, "coop: save: our own {} rupees/ammo/bottles/life/magic values kept in it", own_kept);
+            LOG_INFO(Core, "coop: save: our own {} rupees/ammo/bottles/life/magic{} values kept in it", own_kept,
+                     save::extra_own_values().empty() ? "" : "/Character Select");
         }
         if (played_from) Say(g_lines.on_ready(g_in_game));
         break;

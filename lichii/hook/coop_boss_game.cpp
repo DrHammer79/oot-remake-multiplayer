@@ -27,6 +27,7 @@
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
 #include "coop_objects.h"
+#include "coop_objects_sync.h"  // fix-527-boss phase 1: EntryCounts, TheOurRoom
 
 #include <atomic>
 #include <cmath>
@@ -87,6 +88,25 @@ std::string Env(const char* name) {
 #endif
 }
 
+std::uint64_t SteadyUs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+// fix-527-boss phase 1: the last move of our Link by the boss rules (the entry line's `moved in by`), set on the calc
+// thread (matrix) or the tick (scene change); steady clock.
+enum class MoveKind : int { none = 0, matrix = 1, scene = 2 };
+std::atomic<int> last_move_kind{0};
+std::atomic<std::uint64_t> last_move_us{0};
+void NoteMove(MoveKind kind) {
+    last_move_us.store(SteadyUs());
+    last_move_kind.store(static_cast<int>(kind));
+}
+// A move this long before the entry still counts as the one that brought our Link in.
+constexpr std::uint64_t kEntryMoveBeforeUs = 3'000'000;
+constexpr std::uint64_t kEntryLineAfterUs = 10'000'000;
+
 // The calc thread side: moves Link and skips the event when asked.
 class Mover {
 public:
@@ -128,6 +148,7 @@ public:
                     c.x[0] = m.actor;
                     c.x[1] = 0;
                     LOG_INFO(Core, "coop: boss: moved Link to {:.1f} {:.1f} {:.1f}", m.to.x, m.to.y, m.to.z);
+                    NoteMove(MoveKind::matrix);
                     return c;
                 }
             }
@@ -223,6 +244,19 @@ struct Glue {
     std::mutex searched_mutex;
     std::vector<std::string> searched;             // our boss intro/death read with no name (Sync's intro_here/beaten_here)
     std::vector<std::string> lines;                // chat lines (TakeLines)
+    // fix-527-boss phase 1: a boss-room entry waiting for its `entry:` line (kEntryLineAfterUs after it).
+    struct RoomEntry {
+        std::uint64_t at_us = 0;  // steady clock
+        std::string dungeon;
+        int room = -1;  // our room index at the entry (TheOurRoom; -1 not known)
+        int boss_room = -1;  // CoopBoss::Rooms() index (-1 not known)
+        std::string boss;
+        CoopObjects::EntryCounts before;
+        std::uint32_t scene_loads = 0;
+    };
+    std::optional<RoomEntry> entry;
+    std::optional<std::string> entry_scene;  // the last scene seen (scene loads during an entry's wait)
+    void EntryLine(const Local& local, std::uint64_t at_us);
 
     Glue() {
         on = Env("LICHII_COOP_BOSS") != "0";
@@ -244,6 +278,9 @@ struct Glue {
         const bool banc = SetScene(system, main, room.scene, room.start);
         LOG_INFO(Core, "coop: boss: asked the scene change to {} at {}: {}", room.scene, room.start,
                  banc ? "set" : "NOT set");
+        if (banc) {
+            NoteMove(MoveKind::scene);
+        }
         return banc;
     }
 
@@ -400,7 +437,33 @@ struct Glue {
                 continue;
             }
             LOG_INFO(Core, "coop: boss: {}", line);
+            if (line.rfind("in the boss room of ", 0) == 0) {
+                // fix-527-boss phase 1: count what leaves our game in the next 10 s (the entry line).
+                RoomEntry e;
+                e.at_us = steady_us;
+                e.dungeon = line.substr(std::string_view("in the boss room of ").size());
+                e.dungeon = e.dungeon.substr(0, e.dungeon.find_first_of(": ("));
+                e.room = CoopObjects::TheOurRoom().load();
+                if (const Room* room = scene ? RoomOfScene(*scene) : nullptr) {
+                    e.boss_room = static_cast<int>(room - CoopBoss::Rooms().data());
+                    e.boss = std::string(room->boss);
+                    if (e.boss_room >= 0 && e.boss_room < 32) {
+                        CoopBossBeaten::TheGivenRooms().fetch_and(~(1u << e.boss_room));
+                    }
+                }
+                e.before = CoopObjects::ReadEntryCounts();
+                entry = std::move(e);
+            }
         }
+        if (entry) {
+            if (scene && entry_scene && *scene != *entry_scene) {
+                ++entry->scene_loads;
+            }
+            if (steady_us - entry->at_us >= kEntryLineAfterUs) {
+                EntryLine(local, steady_us);
+            }
+        }
+        entry_scene = scene;
         {
             // Gohma's intro is no event the game asks by name (only the door's ShutIn is): the older rules' own
             // reading of our event in the boss room tells the area rules, guarded as a search's find.
@@ -463,6 +526,28 @@ struct Glue {
 };
 
 // Boss cutscenes (coop_boss_scenes.h). True when its rules are the ones in force.
+// fix-527-boss phase 1 (design-fix-527-boss section 3): once, 10 s after a boss-room entry, what left our game since.
+void Glue::EntryLine(const Local& local, std::uint64_t at_us) {
+    const RoomEntry& e = *entry;
+    const CoopObjects::EntryCounts now = CoopObjects::ReadEntryCounts();
+    const auto kind = static_cast<MoveKind>(last_move_kind.load());
+    const std::uint64_t moved_at = last_move_us.load();
+    const bool moved = kind != MoveKind::none && moved_at + kEntryMoveBeforeUs >= e.at_us && moved_at <= at_us;
+    const char* moved_by = !moved ? "not moved" : kind == MoveKind::matrix ? "matrix" : "scene change";
+    const bool given = e.boss_room >= 0 && e.boss_room < 32 &&
+                       (CoopBossBeaten::TheGivenRooms().load() & (1u << e.boss_room)) != 0;
+    const bool boss_here = !e.boss.empty() && local.boss_alive.value_or(false);
+    LOG_INFO(Core,
+             "coop: boss: entry: {} room {}: enemies listed before {} now {}; in 10 s: {} away (room change), {} left "
+             "for good told, {} gone by an owner's word, {} minions deleted, {} twin spawns deleted, scene loads {}, "
+             "moved in by {}, beaten set given {}, boss here {}",
+             e.dungeon, e.room, e.before.listed, now.listed, now.away - e.before.away,
+             now.left_told - e.before.left_told, now.gone_by_owner - e.before.gone_by_owner,
+             now.minions_deleted - e.before.minions_deleted, now.twins_deleted - e.before.twins_deleted,
+             e.scene_loads, moved_by, given ? "yes" : "no", boss_here ? e.boss : std::string("none"));
+    entry.reset();
+}
+
 bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, bool event,
                   coop::host::Session* session, std::uint64_t now_us) {
     auto& requests = CoopLiveEvents::TheGameRequests();

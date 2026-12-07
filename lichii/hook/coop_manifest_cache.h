@@ -4,7 +4,7 @@
 // The owner's kit's coop_puppet.json is 16 MB (the Character Select characters, their variants and sound lists).
 // CoopPuppetConfig read every mod's coop_puppet.json from disk at EVERY call (PackManifests, a byte-at-a-time
 // istreambuf_iterator copy), and the game's present thread asked every 600 frames: PickGuardFrame's
-// KnownCharacterFiles (HasPack: one whole read, PackCharacterFiles: a second, then a parse of all 16 MB) and, in a
+// KnownCharacterFiles (row 519 replaced it with OwnCharacterFiles, which reads no manifest; then HasPack: one whole read, PackCharacterFiles: a second, then a parse of all 16 MB) and, in a
 // session, the others' picks' CharacterFiles (a third). owner-rc8 game-out-A.txt: one "coop: frame: ... the slowest
 // 235.9-282.0 ms, site 2" line every other 5 s window, the guest's Presentation Thread holding its core ~240 ms
 // ("vcores: ... given by Presentation Thread ..., which held it 241.8 ms") and "vk: status: 600 frames, the slowest

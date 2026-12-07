@@ -90,7 +90,10 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # kit merged before re-merges once from its kept copies)
 # (3: row 346, the pack's pause-strip edit made on a nearer mod's copy too (a seed over Character Select): a kit merged
 # before served his strip without co-op's tabs and its stamp still held, so it re-merges once from its kept copies)
-MEMBERS_HEAD = "coop-members 3"
+# (4: row 519, an actor pack's .bgyml member both changed is merged field by field and Character Select's player-pack
+# files are kept over a seed's (merge_params, PLAYER_PACKS): a kit merged before served the winner's whole member, so it
+# re-merges once from its kept copies)
+MEMBERS_HEAD = "coop-members 4"
 # Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
 # (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
@@ -736,6 +739,72 @@ def merge_category(win, game, theirs):
     return byml.dumps(w, big=win[:2] == b"BY"), added
 
 
+_GONE = object()   # (merge_params: a key a copy does not have)
+
+
+def merge_params(game, winner, other):
+    """Row 519 (PLAYER_PACKS note): one BYML file both mods changed (`winner`, `other`: their bytes; `game`: the game's
+    own), merged field by field against the game's copy as changed_entries does for table rows: a field (a key of a
+    table, an item of lists of one length, at any depth) only `other` changed is taken from it, one only the winner
+    changed stays the winner's. Returns (bytes, [paths of fields both changed differently: the winner's kept]); the
+    winner's bytes as they are when nothing of `other` is taken. Raises byml.BymlError (or the parser's errors) for a
+    file that is not BYML."""
+    g, w, o = byml.loads(game), byml.loads(winner), byml.loads(other)
+    clash, took = [], []
+
+    def eq(a, b):
+        if a is _GONE or b is _GONE:
+            return a is b
+        return same(a, b)
+
+    def walk(gv, wv, ov, path):
+        if eq(ov, gv) or eq(wv, ov):
+            return wv
+        if eq(wv, gv):
+            took.append(path)
+            return ov
+        if all(isinstance(v, dict) for v in (gv, wv, ov)) and type(wv) is type(ov):
+            out = type(wv)()
+            for k in list(wv) + [k for k in ov if k not in wv]:
+                v = walk(gv.get(k, _GONE), wv.get(k, _GONE), ov.get(k, _GONE), f"{path}/{k}")
+                if v is not _GONE:
+                    out[k] = v
+            return out
+        if all(isinstance(v, list) for v in (gv, wv, ov)) and len(gv) == len(wv) == len(ov):
+            return [walk(gv[i], wv[i], ov[i], f"{path}/{i}") for i in range(len(wv))]
+        clash.append(path or "/")
+        return wv
+
+    merged = walk(g, w, o, "")
+    if not took:
+        return winner, clash
+    big = winner[:2] == b"BY"
+    version = struct.unpack_from(">H" if big else "<H", winner, 2)[0]
+    return byml.dumps(merged, version=version, big=big), clash
+
+
+def ships_snail_layout(root, codec, mod_path):
+    """Whether this mod is Character Select (PLAYER_PACKS note): one of its own layout archives
+    (romfs/UI/Layout2Archive/*.blarc.zs, read as the mod shipped it: original_of) holds his Customize layout
+    (SNAIL_LAYOUT). A seed whose Common this tool gave his layout is not: its own copy is the one read."""
+    folder = os.path.join(mod_path, "romfs", "UI", "Layout2Archive")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return False
+    for n in names:
+        if not n.endswith(".blarc.zs"):
+            continue
+        try:
+            with open(original_of(root, mod_path, f"UI/Layout2Archive/{n}"), "rb") as f:
+                members = sarc.read_entries(codec.unpack(f.read()))
+        except (OSError, ValueError, KeyError, IndexError, struct.error):   # (zs.ZsError is a ValueError)
+            continue
+        if any(m == SNAIL_LAYOUT for m, _ in members):
+            return True
+    return False
+
+
 def _members(data):
     """{name: [bytes, ...]} of a SARC (a name more than once kept in order), and its entries in order."""
     entries = sarc.read_entries(data)
@@ -752,7 +821,7 @@ def merge_members(root, romfs, say=print):
     pack's members (its texts, MenuOverlay_00, PlusMenu_00) were lost. The winner's copy gets every member the pack
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed stays the winner's and is named (a decision for the two mods: the pause header). Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 3` / `out <the file written>` / `in <the pack's
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 4` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
@@ -912,12 +981,32 @@ def add_snail_keys(entries):
     return out, changed
 
 
-def pack_edit(rel, name, theirs):
+def pack_edit(rel, name, theirs, ours=None):
     """The pack's own change of member `name` of archive `rel` made again on the winner's copies (theirs: {name:
-    [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). 0.11.9, lane R1: Character
+    [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). `ours`: the pack's own
+    copies of that member ([bytes], or None). 0.11.9, lane R1: Character
     Select and the pack both change MenuOverlay_00.buil (the - menu's strip); keeping his alone lost co-op's tabs. The
     pause menu's layouts get pause_menu's edits on his copy (his panes kept, ours added); a message file gets co-op's
-    labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot."""
+    labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot.
+    Row 511 G3 (ii): the real Player_Child pack's ActorParam (PACK_ARCHIVES) that a seed changed too (OOTRR writes Link's
+    packs): the pack's Components.LiftableRef goes on the winner's ActorParam, every key of his kept."""
+    if rel in PACK_ARCHIVES and name == player_actor_param(rel):
+        ref = liftable_ref_of((ours or [None])[0])
+        if ref is None:
+            return None   # (a pack without it: before row 419)
+        out = []
+        for d in theirs[name]:
+            doc = byml.loads(d)
+            if not isinstance(doc, dict):
+                raise ValueError(f"{name} is not a table")
+            comps = doc.get("Components")
+            if comps is None:
+                comps = doc["Components"] = {}
+            if not isinstance(comps, dict):
+                raise ValueError(f"{name}'s Components is not a table")
+            comps["LiftableRef"] = ref
+            out.append(byml.dumps(doc))
+        return out
     if rel == pause_menu.COMMON_ARCHIVE:
         if name == pause_menu.OVERLAY_LAYOUT:
             pages = theirs.get(pause_menu.PAGES_LAYOUT) or []
@@ -958,6 +1047,53 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
 PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+LIFT_NOTE = "other players cannot carry this Link"
+
+
+def player_actor_param(rel):
+    """The ActorParam member of a PACK_ARCHIVES pack (build.py actor_param_path)."""
+    actor = rel.rsplit("/", 1)[-1][:-len(ACTOR_PACK_TAIL)]
+    return f"Actor/{actor}.engine__actor__ActorParam.bgyml"
+
+
+def liftable_ref_of(data):
+    """The ActorParam's Components.LiftableRef (a str), or None (none, or not a byml table)."""
+    if data is None:
+        return None
+    try:
+        doc = byml.loads(data)
+    except Exception:   # (any parse error: no ref read)
+        return None
+    comps = doc.get("Components") if isinstance(doc, dict) else None
+    ref = comps.get("LiftableRef") if isinstance(comps, dict) else None
+    return ref if isinstance(ref, str) and ref else None
+
+
+def liftable_member(ref):
+    """`?Component/X.bgyml` or `Work/Component/X.gyml` -> the member path (build.py ref_to_member)."""
+    p = ref[1:] if ref.startswith("?") else ref
+    if p.startswith("Work/"):
+        p = p[5:]
+        if p.endswith(".gyml"):
+            p = p[:-5] + ".bgyml"
+    return p
+
+
+def player_liftable(codec, path, rel):
+    """Row 511 G3 (i): whether the served PACK_ARCHIVES pack at `path` gives Link his Liftable: True (its ActorParam has
+    a LiftableRef and the member it names is in the pack), False (not), None (no ActorParam member of that name, or
+    not readable: no check). husky 0.13.4: a seed's Player_Child was served without it and every carry of that Link
+    failed (design-fix-511 E1 cause 2)."""
+    try:
+        with open(path, "rb") as f:
+            members, _ = _members(codec.unpack(f.read()))
+    except Exception:   # (a file another tool is writing, a format this one does not read: no check)
+        return None
+    ap = members.get(player_actor_param(rel))
+    if not ap:
+        return None
+    ref = liftable_ref_of(ap[0])
+    return ref is not None and liftable_member(ref) in members
 # Two mods that change the same actor's pack (an archive of the actor's files: AI, parameters, physics). Longshot
 # serves the winner's whole pack, so the other mod's changed files in it were lost. With Character Select over an
 # OOTRR 0.9 seed: Player_Child and Player_Adult (the seed's Bunny Hood speed and boots change in Link's walk and boots
@@ -970,6 +1106,14 @@ PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
 # ootrr-seed-merge (0.13.0): OOTRR 0.9.0 writes Pack/Actor/Player_Child AND Player_Adult into every seed (quick
 # gear's boots-hop drop is always on: its qol.rs sets gear_cycle = true and stacks patch_boots_hop on both player
 # packs; its Difficulty page also writes Player_Base), so these merges run in every kit with Character Select.
+# Row 519 (design-fix-519 3.6, C5: proyectskye, a seed over Character Select and the pick went back to Link): a member
+# of an actor pack both mods changed is merged field by field when it is BYML (merge_params: a field only one changed is
+# that one's, so the seed's ConditionParam / ELinkParam / PlayerGameParam values and Character Select's controller,
+# animation and cloth refs are both kept). What is left (a field both changed differently, a member that is not BYML)
+# on Link's two player packs is Character Select's, whichever of the two wins: the picked model cannot be made without
+# his files, while the seed's part is one gameplay tweak. On every other actor pack the winner's stays, as before.
+# Character Select = the mod whose own layout archives ship his Customize layout (ships_snail_layout), never a name.
+PLAYER_PACKS = ("Pack/Actor/Player_Child.pack.zs", "Pack/Actor/Player_Adult.pack.zs")
 ACTOR_PACKS = ("Pack", "Actor")
 ACTOR_PACK_TAIL = ".pack.zs"
 ACTOR_PACKS_NOTE = "two mods that change one actor's pack"
@@ -1414,9 +1558,16 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp_path = orig_path + ".txt"
     old = read_text(stamp_path)
     head = f"{MEMBERS_HEAD}\nout {file_line(root, path)}\n{ins}"
+    lift_check = rel in PACK_ARCHIVES and pack_file is not None and player_liftable(codec, pack_file, rel) is True
     if stamp_holds(old, head):
-        say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start).")
-        return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
+        if lift_check and player_liftable(codec, path, rel) is False:
+            # Row 511 G3 (i): never the stamp alone: a pack merged before the ActorParam edit (pack_edit) left the
+            # winner's without the LiftableRef; merged again from the kept copy.
+            say(f"Actor packs: {win_name}'s {rel} has no LiftableRef though merged at an earlier start: merged again.")
+        else:
+            say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start)."
+                + (" Its Player_Child gives Link his Liftable (checked)." if lift_check else ""))
+            return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
         os.makedirs(os.path.dirname(orig_path), exist_ok=True)
@@ -1453,6 +1604,14 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     # The other mods, the one nearer the winner first (SHARED_NOTE), then the pack (under the mods the list names):
     # a member two of them changed is the nearer one's, as it was when that mod won the file.
     take, both, lengths, ontop, labels_kept, labelled = {}, [], [], [], [], []
+    fields_kept, charsel_kept = [], []   # (row 519: actor-pack members merged field by field; his kept on Link's packs)
+    names_of = {p: n for n, p in others}
+    charsel = {}   # (mod path -> ships_snail_layout, asked once)
+
+    def is_charsel(mod_path):
+        if mod_path not in charsel:
+            charsel[mod_path] = ships_snail_layout(root, codec, mod_path)
+        return charsel[mod_path]
     for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
             [(pack_path, pack_file)] if pack_file else []):
         if file in english:   # (its size table sized its English copy, not this one: no length of it)
@@ -1487,7 +1646,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 # was kept: Character Select's - menu strip without co-op's tabs, even after the kit's start.
                 made = None
                 try:
-                    made = pack_edit(rel, name, {**games, **theirs, **take})
+                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas)
                 except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                     say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -1504,12 +1663,40 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 made = None
                 if mod_path == pack_path:   # (the pack's change made again on the winner's: both kept)
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs})
+                        made = pack_edit(rel, name, {**games, **theirs}, datas)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
                     take[name] = made
                     ontop.append(name)
+                elif is_actor_pack(rel) and mod_path != pack_path:
+                    # Row 519 (PLAYER_PACKS note): field by field; what is left on Link's packs is Character Select's.
+                    mine, gone = theirs[name], games.get(name)
+                    his = rel in PLAYER_PACKS and is_charsel(mod_path) and not is_charsel(win_path)
+                    merged = None
+                    if len(mine) == 1 and len(datas) == 1 and gone is not None and len(gone) == 1:
+                        try:   # (his copy first when he is the other mod: his fields win where both changed one)
+                            merged, clash = (merge_params(gone[0], datas[0], mine[0]) if his
+                                             else merge_params(gone[0], mine[0], datas[0]))
+                        except (byml.BymlError, ValueError, KeyError, IndexError, TypeError, struct.error):
+                            merged = None
+                    if merged is not None and not clash:
+                        if merged != mine[0]:
+                            take[name] = [merged]
+                        fields_kept.append(name)
+                    elif rel in PLAYER_PACKS and (his or is_charsel(win_path)):
+                        if his:
+                            take[name] = [merged] if merged is not None else datas
+                        elif merged is not None and merged != mine[0]:
+                            take[name] = [merged]
+                        seed = names_of.get(mod_path, "the other mod") if not his else win_name
+                        charsel_kept.append((name, seed))
+                    elif merged is not None:   # (another actor pack: the fields of each, the winner's where both)
+                        if merged != mine[0]:
+                            take[name] = [merged]
+                        both.append(name)
+                    else:
+                        both.append(name)    # (both changed it: the winner's stays)
                 else:
                     both.append(name)    # (both changed it: the winner's stays)
     out, done = [], set()
@@ -1539,11 +1726,17 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp += prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
+    if lift_check and player_liftable(codec, path, rel) is False:
+        # Row 511 G3 (iii): still none after the merge (the edit raised, or the winner's ActorParam unreadable).
+        say(f"Actor packs: {win_name}'s Player_Child has no LiftableRef: {LIFT_NOTE} (every carry of it is refused).")
     lost = "other mod's change" if is_actor_pack(rel) else "co-op part"
     say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
         f"{', '.join(sorted(take)) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}."
         + (f" Both changed {', '.join(sorted(ontop))}: co-op's part made on {win_name}'s (both kept)."
            if ontop else "")
+        + "".join(f" Both changed {n}: the fields of each kept." for n in sorted(fields_kept))
+        + "".join(f" Both changed {n}: Character Select's kept so its characters can be shown ({seed}'s change of it"
+                  f" is missing)." for n, seed in sorted(charsel_kept))
         + (f" Both changed {', '.join(sorted(both))}: {win_name}'s kept (the {lost} of it is missing)." if both else "")
         + (f" More than one changed {', '.join(sorted(set(labelled)))}: the labels of each kept." if labelled else "")
         + (f" A label both changed, the nearer mod's kept: {', '.join(labels_kept)}." if labels_kept else "")
@@ -2280,7 +2473,79 @@ def merge_gamedata(root, romfs, say=print):
             if need:
                 key = "GameData/" + fname[:-3]
                 fit[key] = max(fit.get(key, 0), need)
+    write_charsel_values(root, romfs, codec, order, say)
     return fit
+
+
+# Row 519 (3.5): the saved values the Character Select mod ADDS to the game's list (his pick, his Customize options) are
+# each player's own in a co-op save (save_transfer.cpp set_extra_own_values). The module reads them from this file
+# beside the mods (CoopPuppetConfig ModRoots; a fixed floor when it is missing): `coop-charsel-values 1` + one
+# `0x<hash> <type>` line per value he adds (not in the game's list), inline types only (the save holds their value in
+# its table; strings and arrays are not each player's here). Hashes, not names: the module needs nothing else.
+CHARSEL_VALUES = "coop-charsel-values.txt"
+CHARSEL_VALUES_HEAD = "coop-charsel-values 1"
+CHARSEL_VALUE_TYPES = ("Bool", "Int", "Enum", "UInt")
+
+
+def gamedata_own_copy(root, mod_path, fname):
+    """The file to READ for a mod's own saved values list: its copy in GAMEDATA_KEEP when this tool merged others'
+    values into its list (the stamp names the file there now), else the file itself."""
+    path = os.path.join(mod_path, *GAMEDATA, fname)
+    kept = os.path.join(mod_path, GAMEDATA_KEEP, fname)
+    if os.path.isfile(kept) and os.path.isfile(path) and stamp_names(read_text(kept + ".txt"), file_line(root, path)):
+        return kept
+    return path
+
+
+def charsel_added_values(codec, own_raw, game_raw):
+    """[(hash, type)] of every inline value (CHARSEL_VALUE_TYPES) a mod's list adds to the game's, in list order."""
+    _, games = saved_of(codec.unpack(game_raw))
+    _, mine = saved_of(codec.unpack(own_raw))
+    out = []
+    for (kind, h), e in mine.items():
+        if kind in CHARSEL_VALUE_TYPES and h and (kind, h) not in games and isinstance(e, dict):
+            value = _whole(e.get("Hash"))
+            if value is not None:
+                out.append((value & 0xFFFFFFFF, kind))
+    return out
+
+
+def write_charsel_values(root, romfs, codec, order, say=print):
+    """CHARSEL_VALUES for the mods that are on: written whole (tmp + rename) when Character Select (ships_snail_layout)
+    has a saved values list and the game's own is there to tell his additions; removed when he is off or has none.
+    Left as it is when the game's list is missing (no --romfs). Never raises: the floor in the module covers a miss."""
+    path = os.path.join(root, CHARSEL_VALUES)
+    found = None
+    for name, p in order:
+        lists = gamedata_of(p)
+        if lists and ships_snail_layout(root, codec, p):
+            found = (name, p, lists)
+            break
+    try:
+        if found is None:
+            if os.path.isfile(path):
+                os.remove(path)
+            return
+        name, p, lists = found
+        values = []
+        for fname in lists:
+            game = os.path.join(romfs, "GameData", fname) if romfs else ""
+            if not os.path.isfile(game):
+                return
+            with open(gamedata_own_copy(root, p, fname), "rb") as f:
+                own_raw = f.read()
+            with open(game, "rb") as f:
+                game_raw = f.read()
+            values += [v for v in charsel_added_values(codec, own_raw, game_raw) if v not in values]
+        text = CHARSEL_VALUES_HEAD + "\n" + "".join(f"0x{h:x} {kind}\n" for h, kind in values)
+        if read_text(path) == text:
+            return
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+        say(f"Saved values: {name}'s {len(values)} added values are each player's own in a co-op save ({CHARSEL_VALUES}).")
+    except (OSError, ValueError, KeyError, IndexError, TypeError, MergeError) as e:
+        say(f"Saved values: {CHARSEL_VALUES} could not be written ({e}): the module keeps its fixed list.")
 
 
 # Two mods that both add saved values (the Character Select mod: the picked characters; an OOTRR 0.9 seed: its ice

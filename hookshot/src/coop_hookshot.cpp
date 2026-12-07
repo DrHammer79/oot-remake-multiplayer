@@ -126,6 +126,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_objects.h"
+#include "coop_brain_state.h"  // fix-528 phase 1: LogBossFight
 #include "coop_copy_gate.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
@@ -777,6 +778,49 @@ void LogBossNative() {
              g_plug_unread.load(), c.own_starts_held, c.own_start_reasks, c.own_start_holds_capped,
              c.own_start_holds_met, c.made_ours_own_other, c.owner_repeats, c.owner_repeat_left, c.early_asks_learnt,
              c.heal_asks, c.heal_given_up);
+}
+
+// fix-528 phase 1 (design-fix-528 section 3): beside the counts line, every 10 s while a room-table boss is on our
+// walk and once at its death, what its fight did here: owner changes (total; the reasons are on the server's line),
+// our stuns said / made ours after our hit (the counts above), our copy's stuns covered with no hand-over, the old
+// owner's move state when it was made ours, and its adds made / deleted (CoopObjects::EntryCounts).
+void LogBossFight() {
+    struct Start {
+        std::string boss;
+        CoopObjects::EntryCounts objects;
+        CoopBossNative::Counts native{};
+        CoopBrainState::Counts brain{};
+    };
+    static std::optional<Start> fight;
+    static bool ended = false;
+    static std::uint64_t said_ms = 0;
+    const CoopObjects::EntryCounts now = CoopObjects::ReadEntryCounts();
+    if (now.boss_listed.empty()) {
+        fight.reset();
+        ended = false;
+        return;
+    }
+    const std::uint64_t at = SteadyMs();
+    if (!fight || fight->boss != now.boss_listed) {
+        fight = Start{now.boss_listed, now, CoopBossNative::TheTable().Totals(), CoopBrainState::TheTable().GetCounts()};
+        ended = false;
+        said_ms = at;
+        return;
+    }
+    if (ended || (!now.boss_dead && at - said_ms < 10'000)) {
+        return;
+    }
+    said_ms = at;
+    ended = now.boss_dead;
+    const CoopBossNative::Counts native = CoopBossNative::TheTable().Totals();
+    const CoopBrainState::Counts brain = CoopBrainState::TheTable().GetCounts();
+    LOG_INFO(Core, "coop: bosses: fight: {} owner changes {}; our stuns said {}, made ours after {}, covered with no "
+                   "hand-over {}; move state came {} of {} made ours; adds made {} deleted {}{}",
+             fight->boss, now.boss_owner_changes - fight->objects.boss_owner_changes,
+             native.copy_own_stuns - fight->native.copy_own_stuns, native.made_ours_late - fight->native.made_ours_late,
+             now.stuns_covered - fight->objects.stuns_covered, brain.made_ours_state - fight->brain.made_ours_state,
+             brain.made_ours - fight->brain.made_ours, now.minions_made - fight->objects.minions_made,
+             now.minions_deleted - fight->objects.minions_deleted, ended ? " (its death)" : "");
 }
 
 // ---- Name tags on the game's own balloons (coop_native_tags.h, B3 of reports/ui-audit-01112.md), at the frame hook.
@@ -3008,6 +3052,7 @@ void Frame(void* ctx, int site) {
         NativeStep(ctx);            // chat in the game's own message window and banner (coop_native_ui.h)
         NativeTags(ctx);            // the name tags on the game's balloons (coop_native_tags.h)
         LogBossNative();
+        LogBossFight();  // fix-528 phase 1
         LogBossOrders();
         LogBossShooter();
         ShooterProbe();
@@ -3984,14 +4029,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their
         // fight brain verb (coop_form_copies_game.h). Our own form has no AI (row 342 P-AI): nothing to refuse.
+        // Row 523 (design-fix-523 3.4): the verb the BSA is in, or nothing when it was not read (a failed read is not
+        // a brain start: 0 would let a held copy's own set run).
         std::int32_t brain_was = 0;
-        CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const bool was_read =
+            CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const std::optional<std::int32_t> now = was_read ? std::optional<std::int32_t>(brain_was) : std::nullopt;
         if (CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
             x[0] = 0;
             return 1;
         }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
-                                                    t_own_call)) {
+                                                    t_own_call, now)) {
             return 0;
         }
         x[0] = 0;

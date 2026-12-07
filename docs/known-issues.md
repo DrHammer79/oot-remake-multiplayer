@@ -1,8 +1,8 @@
-# Known issues in the newest release (0.13.6)
+# Known issues in the newest release (0.13.7)
 
 This is an early test release. Everything under "Works" was seen in our two-game tests: two copies of the game on one PC talking through the server, driven by the [autotest](../tools/autotest) scripts or played by hand, with the logs and screenshots of both games read afterwards. Testers play the releases on separate PCs, over a LAN and the internet. Please report what you see ([setup.md, Reporting a problem](setup.md#reporting-a-problem)); every open problem is on the [issues page](https://github.com/daurosk/oot-remake-multiplayer/issues).
 
-**Every player needs the same protocol.** 0.13.6, 0.13.5, 0.13.4, 0.13.3 and 0.13.2 are protocol 20 and play together (update together all the same: each fix is on each player's own PC); they do not play with 0.13.1 or 0.13.0 (both protocol 19), so update together. Each refuses every other protocol at join (and it refuses them), with the note to run `Update.bat`, so update together. 0.12.0 is protocol 18, 0.11.12 is protocol 16, 0.11.6 to 0.11.11 are protocol 15, 0.11.5 is 14 and 0.11.0 to 0.11.4 are 12. A 0.10.1 or newer kit offers the update when you start it. A kit from before 0.10.1 cannot: download `Update.bat` from the release page into the kit folder and double-click it. `Revert.bat` goes back to the version you had before.
+**Every player needs the same protocol.** 0.13.7, 0.13.6, 0.13.5, 0.13.4, 0.13.3 and 0.13.2 are protocol 20 and play together (update together all the same: each fix is on each player's own PC); they do not play with 0.13.1 or 0.13.0 (both protocol 19), so update together. Each refuses every other protocol at join (and it refuses them), with the note to run `Update.bat`, so update together. 0.12.0 is protocol 18, 0.11.12 is protocol 16, 0.11.6 to 0.11.11 are protocol 15, 0.11.5 is 14 and 0.11.0 to 0.11.4 are 12. A 0.10.1 or newer kit offers the update when you start it. A kit from before 0.10.1 cannot: download `Update.bat` from the release page into the kit folder and double-click it. `Revert.bat` goes back to the version you had before.
 
 **The game runs on Longshot v3.2.0** (Team MagicBean's recompilation; its changes are being merged into [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot)). There is no emulator in this release: emulator players keep the last emulator release (the early test release of 2026-11-12 on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases)), which cannot join a Longshot game. The first start builds the game from your own copy (10 to 45 minutes); later updates put the new co-op into it in a few minutes, or build it again when Longshot or our game patches move (0.11.12 builds it again, once, for Longshot v3.1.1). If Longshot's server cannot be reached, the build takes the same files from our [mirror](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/longshot-mirror-v3.1.1), each checked by its SHA-256.
 
@@ -41,6 +41,19 @@ This is an early test release. Everything under "Works" was seen in our two-game
 - **Mods that sort before the co-op files** (fixed for 0.11.3): a randomizer seed from OOTRR's website, or another mod with its own game tables whose folder name sorts before the co-op files, no longer crashes the game 1 s into the start, and the other players show as usual.
 - **Joining by address** (new in 0.11.2, from bmitch87's PR #230): IP address, Port and Password rows in Join, and a Port row when you host.
 - **Chinese** (new in 0.11.2, from cirnoice9's PR #231): the co-op tabs in Simplified and Traditional Chinese when the game is set to Chinese.
+
+## New in 0.13.7
+
+In 0.13.7 (protocol 20: it plays with 0.13.2 to 0.13.6; same Longshot v3.2.0 and the same game patches as 0.13.6, so the game is not built again; the puppet pack tool changed, so the update makes the puppet pack again).
+
+- **Healing in co-op** (rows 520, 522 and 527): 0.13.6's fix did not reach every game. Another player's Link also held the game's player number and the place healing is sent to, so a heart, fairy or heart container could heal no one. Now only your own Link holds them, read from your Link each frame. This fix is confirmed by our tests, not yet in a played game: if hearts still do not heal you, send `/bugreport` from both PCs.
+- **Boss rooms** (rows 527 and 528): when two players entered a boss room, the room's enemies were taken as gone and vanished; now they stay. A stun of Gohma by the player who does not own her was refused; now it counts.
+- **Carrying a player** (rows 507 and 511): a carried player snapped back to the pick-up spot when let go; now they land where they were thrown or put down. An adult Link can throw a child player.
+- **The map shook with two players** (row 521): the other player's Link also set the dungeon room the map shows. Now only your own Link sets it.
+- **A crash with enemy flocks** (rows 523 and 524): a copy of an enemy the other player owns (a Guay flock) could restart its brain in a state the game never built and crash the game; now the copy runs its own start and then follows the other player's again.
+- **Character Select with a randomizer seed** (row 519): another model could not be picked (it went back to Link). The pick on the Customize screen is now the player's, and the seed's mod data is read.
+- **The kit** (rows 505, 508 and 526): the build stopped on a drive letter that no longer exists (now such folders are skipped); Start Squadala.bat could hang while making the puppet pack with Character Select (the pack tool now shows its progress and resumes); local co-op start says what it is doing and when a game closed at its start.
+- **Still open**: equipment that does not change in the pause menu, the D-pad shortcuts and Sheik's overworld scenes with two players (row 522), the other players' footsteps not heard (row 510; 0.13.7 logs them for the next report): send `/bugreport` from both PCs if you see them.
 
 ## New in 0.13.6
 

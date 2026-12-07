@@ -1449,6 +1449,7 @@ void Sync::Reset() {
     dead_.clear();
     order_.clear();
     owners_.clear();
+    lost_ours_.clear();  // fix-527-boss K4
     present_sent_.clear();
     present_at_ = 0;
     present_once_ = false;
@@ -1575,6 +1576,27 @@ std::uint8_t Sync::MinionOwner(std::string_view maker, const proto::Vec3& at) co
         }
     }
     return owner;
+}
+
+bool Sync::MinionMakerJustLost(std::string_view maker, const proto::Vec3& at) const {
+    const Object* nearest = nullptr;
+    float best = kMinionReachM;
+    for (const auto& [address, o] : objects_) {  // (the same maker MinionOwner picks)
+        if (o.name != maker) {
+            continue;
+        }
+        const float d = Distance(o.position, at);
+        const auto own = owners_.find(o.id);
+        if (d <= best && own != owners_.end() && own->second.player != 0) {
+            best = d;
+            nearest = &o;
+        }
+    }
+    if (nearest == nullptr) {
+        return false;
+    }
+    const auto lost = lost_ours_.find(nearest->id);
+    return lost != lost_ours_.end() && lost->second + 1 == walk_;
 }
 
 std::uint8_t Sync::RollerFor(std::uint8_t self, const proto::Vec3& at, std::uint64_t now_us) const {
@@ -1939,6 +1961,26 @@ bool Sync::LeavesForGood(std::uint8_t self, const proto::ObjectId& id, std::stri
     return owner != owners_.end() && owner->second.player == self;
 }
 
+bool Sync::DeletedAtOurChange(std::uint64_t deleted_at) const {
+    const std::uint64_t lo = deleted_at > kLeftEventBeforeUs ? deleted_at - kLeftEventBeforeUs : 0;
+    const std::uint64_t hi = deleted_at + kDeleteBurstUs;
+    // (a) an event our game plays (in_event_: ours or another player's played here) at any time in [lo, hi].
+    if (in_event_ && event_since_ <= hi) {
+        return true;
+    }
+    if (event_end_ != 0 && event_end_ >= lo) {
+        // The last event ended at or after lo. With none running now its start is event_since_; with one running
+        // now, the ended one ran before it (its end at most the decision time, within a walk of hi).
+        if (in_event_ || event_since_ <= hi) {
+            return true;
+        }
+    }
+    // (b) our room index changed within kDeleteBurstUs of the delete, before or after it.
+    return std::any_of(room_changes_.begin(), room_changes_.end(), [deleted_at](std::uint64_t at) {
+        return at + kDeleteBurstUs >= deleted_at && at <= deleted_at + kDeleteBurstUs;
+    });
+}
+
 void Sync::Stepped(std::uint64_t address, std::int32_t amount, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it != objects_.end() && amount > 0) {
@@ -2295,6 +2337,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         scene_ = keep;
         scene_since_ = now_us;
     }
+    ++walk_;  // fix-527-boss K4 (MinionMakerJustLost)
 
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
@@ -2964,7 +3007,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // (a split enemy off the walk at life 0 is judged again when its brood dies: split)
             // (skulltula-0118: a taken Gold Skulltula is never away: Flush says it dead)
             away_.push_back({o.id, o.address, now_us + kAwayKeepUs, o.name, o.position, now_us,
-                             SplitsAtZero(o.name) && o.life && *o.life <= 0, false});
+                             SplitsAtZero(o.name) && o.life && *o.life <= 0, false, false});
+            ++entry_counts_.away;  // fix-527-boss phase 1
             it = objects_.erase(it);
             continue;
         }
@@ -3230,8 +3274,22 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             notes_.emplace_back("split here: shared " + s->name);
         } else if (const std::string_view maker = MinionMaker(s->name);
                    !maker.empty() && MinionOwner(maker, s->position) != 0) {
-            if (MinionOwner(maker, s->position) == self) {
+            // fix-527-boss K4 (2): an add another game announced, being made here and not yet bound, is that game's
+            // copy whoever owns the boss now: never shared again under our id (asked before the owner test, so a
+            // boss that just became ours does not share the old owner's add a second time).
+            const bool announced = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
+                const Decided& d = e.second;
+                return d.address == 0 && !d.removed && d.name == s->name && now_us - d.got_us < kCreateWaitUs &&
+                       Distance(d.position, s->position) < kClaimDistance;
+            });
+            if (announced) {
+                continue;
+            }
+            // fix-527-boss K4 (1): ours when our boss made it, or when it is first seen in the one walk right after
+            // that boss stopped being ours (laid as ours before the hand-over; the new owner's copy never made it).
+            if (MinionOwner(maker, s->position) == self || MinionMakerJustLost(maker, s->position)) {
                 // Our boss made it: share it (the others make it from this).
+                ++entry_counts_.minions_made;  // fix-528 phase 1
                 o.id = {proto::ObjectKind::made, self, ++made_counter_};
                 owners_[o.id] = {self, 0};
                 proto::ObjectSpawn spawn;
@@ -3240,31 +3298,25 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 spawn.state = StateOf(o, now_us);
                 send.emplace_back(std::move(spawn));
             } else {
-                // Another game's boss: ours is a copy's own spawn (deleted),
-                // unless it is the owner's being made here, not yet bound.
-                const bool waiting = std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
-                    const Decided& d = e.second;
-                    return d.address == 0 && !d.removed && d.name == s->name &&
-                           now_us - d.got_us < kCreateWaitUs && Distance(d.position, s->position) < kClaimDistance;
-                });
-                if (!waiting) {
-                    if (!refused_.contains(s->address)) {
-                        ++refused_count_;
-                        // Row 231: a copy's boss that remakes what we delete, again and again (Meg's decoys: a
-                        // copy's Meg may make them anew when hers are gone), is still refused: matching ours by
-                        // order again would bring back row 231's different layouts and show the owner's beside
-                        // ours. The loop is logged once a scene per name, for the run to show whether it happens.
-                        auto& times = minion_refusals_[s->name];
-                        times.push_back(now_us);
-                        while (!times.empty() && now_us - times.front() > kMinionLoopUs) times.pop_front();
-                        if (times.size() > kMinionLoopMax && minion_loop_.insert(s->name).second) {
-                            notes_.emplace_back("minions: our copy of " + std::string(maker) + " made " +
-                                                std::to_string(times.size()) + " " + s->name +
-                                                " within 3 s (a loop): still deleted, the owner's kept");
-                        }
+                // Another game's boss: ours is a copy's own spawn (deleted); the owner's being made here, not yet
+                // bound, was let through above (announced).
+                if (!refused_.contains(s->address)) {
+                    ++refused_count_;
+                    ++entry_counts_.minions_deleted;  // fix-527-boss phase 1
+                    // Row 231: a copy's boss that remakes what we delete, again and again (Meg's decoys: a
+                    // copy's Meg may make them anew when hers are gone), is still refused: matching ours by
+                    // order again would bring back row 231's different layouts and show the owner's beside
+                    // ours. The loop is logged once a scene per name, for the run to show whether it happens.
+                    auto& times = minion_refusals_[s->name];
+                    times.push_back(now_us);
+                    while (!times.empty() && now_us - times.front() > kMinionLoopUs) times.pop_front();
+                    if (times.size() > kMinionLoopMax && minion_loop_.insert(s->name).second) {
+                        notes_.emplace_back("minions: our copy of " + std::string(maker) + " made " +
+                                            std::to_string(times.size()) + " " + s->name +
+                                            " within 3 s (a loop): still deleted, the owner's kept");
                     }
-                    refused.insert(s->address);
                 }
+                refused.insert(s->address);
                 continue;
             }
         } else if (IsHatchling(s->name) && Hatch(self, *s, send)) {
@@ -3300,6 +3352,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (SpawnTwin(self, *s, now_us)) {
                 if (!refused_.contains(s->address)) {
                     ++refused_count_;
+                    ++entry_counts_.twins_deleted;  // fix-527-boss phase 1
                     notes_.emplace_back("spawned here too, another player's spawn is the one: ours deleted: " +
                                         s->name);
                 }
@@ -3742,6 +3795,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         owners_.erase(a.id);
         away_said_.erase(a.id);  // log-spam-0140: away again later is said again
+        if (a.deleted) {
+            // fix-527-boss K2: our game deleted it at our room change / in an event: not ours to hold any more, and
+            // its new owner's OBJECT_SPAWN may make the encounter copy here when we come back (no still_ours_).
+            notes_.emplace_back("gone " + a.name + ": deleted by our game at our room change / in our event, " +
+                                std::to_string(kAwayKeepUs / 1'000'000) + " s off our walk: left");
+            return true;
+        }
         notes_.emplace_back("gone " + a.name + ": off our walk " + std::to_string(kAwayKeepUs / 1'000'000) +
                             " s with no delete request: left");
         still_ours_.push_back(a);  // (our game still has it: no encounter copy of it meanwhile)
@@ -3767,7 +3827,20 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 return at + kDeleteBurstUs >= l.deleted_at && at <= l.deleted_at + kDeleteBurstUs;
             }));
         const auto owner = owners_.find(l.id);
-        if (burst < kDeleteBurst && owner != owners_.end() && owner->second.player == self) {
+        // fix-527-boss K2: a delete at our room change or in an event our game plays is the door's / the event's,
+        // not the enemy leaving for good: no `gone` (it is away: the owner kept or handed on, never deleted there).
+        const bool our_change = burst < kDeleteBurst && DeletedAtOurChange(l.deleted_at);
+        if (our_change) {
+            notes_.emplace_back("gone " + l.name + ": deleted at our room change / in our event: left");
+            // Away, as one off our walk at a room change: still listed with its owner for kAwayKeepUs (an event
+            // running keeps it longer), then left (no remove: the server keeps or hands on its owner).
+            if (owner != owners_.end()) {
+                away_.push_back(
+                    {l.id, l.address, now_us + kAwayKeepUs, l.name, l.position, l.deleted_at, false, false, true});
+                ++entry_counts_.away;
+            }
+            return true;
+        } else if (burst < kDeleteBurst && owner != owners_.end() && owner->second.player == self) {
             proto::ObjectRemove r;
             r.id = l.id;
             r.epoch = owner->second.epoch;
@@ -3775,6 +3848,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.position = l.position;
             send.emplace_back(r);
             notes_.emplace_back("gone " + l.name + ": our game deleted it with no death read: gone for the others too");
+            ++entry_counts_.left_told;  // fix-527-boss phase 1
         } else if (burst >= kDeleteBurst) {
             notes_.emplace_back("gone " + l.name + ": deleted with " + std::to_string(burst) +
                                 " others (the scene going): left");
@@ -3782,6 +3856,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         owners_.erase(l.id);
         return true;
     });
+
+    // fix-528 phase 1: a boss copy's own stun past its bound (BossStunPasses false) with the boss still a copy: the
+    // owner's animation covers it and no hand-over came (counted once per stun).
+    for (auto& [address, o] : objects_) {
+        const auto own = owners_.find(o.id);
+        if (o.stun_at != 0 && o.stun_covered_at != o.stun_at && IsBossOrPart(o.name) && own != owners_.end() &&
+            own->second.player != 0 && own->second.player != self && !BossStunPasses(o.stun_at, now_us)) {
+            o.stun_covered_at = o.stun_at;
+            ++entry_counts_.stuns_covered;
+        }
+    }
 
     std::vector<proto::ObjectPresence> present;
     present.reserve(objects_.size() + away_.size());
@@ -4537,6 +4622,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->place_seen.reset();
                     notes_.emplace_back("gone in its owner's game (deleted there, no death): ours goes too: " +
                                         o->name);
+                    ++entry_counts_.gone_by_owner;  // fix-527-boss phase 1
                     if (had != owners_.end()) {
                         owners_.erase(had);
                     }
@@ -4628,6 +4714,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (o == nullptr) {
                 continue;
             }
+            if (before != 0 && owner->owner != 0 && IsBoss(o->name)) {
+                ++entry_counts_.boss_owner_changes;  // fix-528 phase 1
+            }
             // Another owner: its samples alone place the enemy from now on,
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
@@ -4672,6 +4761,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // No longer ours: a hurt we were giving it as the owner is
                 // the new owner's to give.
                 o->late_left = 0;
+                // fix-527-boss K4: an add it laid as ours may be first seen in the next walk (MinionMakerJustLost).
+                std::erase_if(lost_ours_, [this](const auto& e) { return e.second + 1 < walk_; });
+                lost_ours_[owner->id] = walk_;
             }
         } else if (const auto* sample = std::get_if<proto::ObjectSample>(&m)) {
             if (const auto h = held_.find(sample->id); h != held_.end()) {
