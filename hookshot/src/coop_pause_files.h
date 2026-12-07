@@ -34,8 +34,12 @@ bool WriteText(const std::filesystem::path& p, const std::string& text);
 // server\coop_server.exe and start-server.cmd (the kit's hookshot\game\). On Linux:
 // server/coop_server and coop-options.ini (the Linux kit's data/, its game in data/game/).
 std::optional<std::filesystem::path> FindKit();
-// coop.ini beside longshot.exe.
+// The coop.ini this game reads and writes: on v4 the bridge's choice (patches-v4 0028: the profile's
+// <profile>/squadala/coop.ini when it has one, else <version>/squadala/coop.ini), on v3 beside longshot.exe.
 std::filesystem::path CoopIni();
+// Longshot's bug-reports folder for this game (CoopProblemAsk::ReportsFolder: v4 <game folder>/diagnostics/bug-reports,
+// v3 beside longshot.exe).
+std::filesystem::path BugReports();
 
 // The co-op name never names the player (coop_name_privacy.h): once a run, a
 // coop.ini with no name gets a random one ("Goron-4821"), and a saved name that

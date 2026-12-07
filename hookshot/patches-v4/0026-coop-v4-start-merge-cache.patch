@@ -1,6 +1,6 @@
 coop: v4 boot call before the mods list is read (start merge, Original game) and shared cache writes (v3 0073 re-based)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0025. Apply with: git apply hookshot/patches-v4/0026-coop-v4-start-merge-cache.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0025 (incl. 0017, 0022, 0024). Apply with: git apply hookshot/patches-v4/0026-coop-v4-start-merge-cache.patch
 
 For oot-remake-multiplayer (reports/design-longshot4-p4.md 2.9, G7, P-B and P-C).
 - host/coop_bridge.c hos_coop_boot: once the module's exports are found, the optional export hos_coop_before_mods is
@@ -263,10 +263,10 @@ index a0e0a4e21..eb8d0eb7c 100644
  
  pub(crate) const GAME_TABLE: &str = "System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs";
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index a4505c3b1..b0339afd9 100644
+index 7298ba89e..186907aa3 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
-@@ -304,6 +304,10 @@ unsafe extern "C" {
+@@ -320,6 +320,10 @@ unsafe extern "C" {
      pub fn hos_zs_content_size(path: *const c_char) -> u64;
      /// host/zs.c: `n` bytes written as a zstd frame of raw blocks beside `path`, then moved over it: 1, or 0.
      pub fn hos_zs_write(path: *const c_char, data: *const u8, n: usize) -> c_int;
@@ -321,42 +321,62 @@ index f9b818d03..44997aec2 100644
  #[must_use]
  pub fn save_root() -> Option<String> {
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 867ee9a0f..b9fdf31c0 100644
+index 3fcd6cba7..d186181d0 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -260,6 +260,27 @@ void hos_coop_boot(void) {
-         goto off;
-     }
-     hos_log("coop: module found (%s): it starts at the first frame hook", path);
+@@ -303,6 +303,47 @@ void hos_coop_boot(void) {
+     coop_frame = (hos_coop_frame_fn)coop_sym(m, "hos_coop_frame");
+     coop_hold = (hos_coop_hold_fn)coop_sym(m, "hos_coop_hold");
+     coop_stop = (hos_coop_stop_fn)coop_sym(m, "hos_coop_stop");
 +    /* (oot-remake-multiplayer, patches-v4 0026) The module's optional boot call, once, here: before game_init's scan reads
 +       the profile's mods list (hos_main.c), at every start (the kit's, Longshot.exe by hand, v4's own Restart). It runs the
-+       start merge and Original game's list (hookshot/src/coop_start_merge.h). Counted in for the close wait (R2) by hand:
-+       enter() admits calls only once the module is on (state 2, the first frame hook), and no close can stop it before.
-+       An older module without the export: nothing. */
++       start merge and Original game's list (hookshot/src/coop_start_merge.h), given the game program's own folder and the
++       profile folder (UTF-8). Only for a module with every export (the same test as below). Counted in for the close wait
++       (R2) by hand: enter() admits calls only once the module is on (state 2, the first frame hook), and no close can
++       stop it before. An older module without the export: nothing. */
 +    typedef void (*before_mods_fn)(const char *game_dir_utf8, const char *profile_dir_utf8);
 +    const before_mods_fn before_mods = (before_mods_fn)coop_sym(m, "hos_coop_before_mods");
-+    if (before_mods) {
-+        char profile[COOP_PATH_MAX] = "";   /* (UTF-8; "" when LONGSHOT_PROFILE is unset or does not fit) */
++    if (before_mods && coop_start && coop_frame && coop_hold && coop_stop) {
++        char bm_game[COOP_PATH_MAX] = "", bm_profile[COOP_PATH_MAX] = "";   /* ("" when unknown or too long) */
 +#ifdef _WIN32
-+        const wchar_t *wprofile = _wgetenv(L"LONGSHOT_PROFILE");
-+        if (wprofile && !WideCharToMultiByte(CP_UTF8, 0, wprofile, -1, profile, sizeof profile, NULL, NULL)) profile[0] = 0;
++        wchar_t bm_exe[MAX_PATH];
++        const DWORD bm_n = GetModuleFileNameW(NULL, bm_exe, MAX_PATH);
++        wchar_t *bm_slash = bm_n && bm_n < MAX_PATH ? wcsrchr(bm_exe, L'\\') : NULL;
++        if (bm_slash) {
++            *bm_slash = 0;
++            if (!WideCharToMultiByte(CP_UTF8, 0, bm_exe, -1, bm_game, sizeof bm_game, NULL, NULL)) bm_game[0] = 0;
++        }
++        const wchar_t *bm_wprofile = _wgetenv(L"LONGSHOT_PROFILE");
++        if (bm_wprofile && !WideCharToMultiByte(CP_UTF8, 0, bm_wprofile, -1, bm_profile, sizeof bm_profile, NULL, NULL))
++            bm_profile[0] = 0;
 +#else
-+        const char *cprofile = getenv("LONGSHOT_PROFILE");
-+        if (cprofile && (size_t)snprintf(profile, sizeof profile, "%s", cprofile) >= sizeof profile) profile[0] = 0;
++        const ssize_t bm_n = readlink("/proc/self/exe", bm_game, sizeof bm_game - 1);
++        char *bm_slash = NULL;
++        if (bm_n > 0) {
++            bm_game[bm_n] = 0;
++            bm_slash = strrchr(bm_game, '/');
++        }
++        if (bm_slash) *bm_slash = 0;
++        else bm_game[0] = 0;
++        const char *bm_cprofile = getenv("LONGSHOT_PROFILE");
++        if (bm_cprofile && (size_t)snprintf(bm_profile, sizeof bm_profile, "%s", bm_cprofile) >= sizeof bm_profile)
++            bm_profile[0] = 0;
 +#endif
-+        __atomic_add_fetch(&inflight, 1, __ATOMIC_ACQ_REL);
-+        before_mods(game_dir, profile);
-+        __atomic_sub_fetch(&inflight, 1, __ATOMIC_ACQ_REL);
-+        hos_log("coop: the module's boot call ran (start merge, Original game's list: its lines follow at its start)");
++        if (bm_game[0]) {
++            __atomic_add_fetch(&inflight, 1, __ATOMIC_ACQ_REL);
++            before_mods(bm_game, bm_profile);
++            __atomic_sub_fetch(&inflight, 1, __ATOMIC_ACQ_REL);
++            hos_log("coop: the module's boot call ran (start merge, Original game's list: its lines follow at its start)");
++        }
 +    }
-     return;
- off:
-     __atomic_store_n(&state, 3, __ATOMIC_RELEASE);
+     if (!coop_start || !coop_frame || !coop_hold || !coop_stop) {
+         hos_log("coop: %s lacks an export: co-op off", path);
+         goto off;
 diff --git a/host/game_host.h b/host/game_host.h
-index 38bc9f520..6592df766 100644
+index 4cbf002f3..9efd3b03e 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -313,6 +313,10 @@ uint8_t *hos_zs_read(const char *path, size_t *n, size_t limit);
+@@ -325,6 +325,10 @@ uint8_t *hos_zs_read(const char *path, size_t *n, size_t limit);
  uint64_t hos_zs_content_size(const char *path);
  /* host/zs.c: `n` bytes written as a zstd frame of raw blocks beside `path`, then moved over it: 1, or 0. */
  int hos_zs_write(const char *path, const uint8_t *data, size_t n);

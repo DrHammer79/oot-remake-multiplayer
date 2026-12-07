@@ -1872,6 +1872,9 @@ public:
                              ok ? "(written)" : "(could not write)");
                     continue;
                 }
+                if (w.room < 32) {
+                    CoopBossBeaten::TheGivenRooms().fetch_or(1u << w.room);  // fix-527-boss phase 1: the entry line
+                }
                 LOG_INFO(Core, "coop: boss: {} was beaten by the group, not in this game: {} {} {}", set->boss, w.name,
                          w.is_enum ? std::string("-> ") + set->step_name : std::string("= ") + std::to_string(w.value),
                          ok ? "(written)" : "(could not write)");
@@ -4459,13 +4462,15 @@ void SaveCharAges(const CoopCharAges::Stored& s) {
 // waits on g_char_ages_mutex (held over a file write) nor reads a file.
 struct CharAgesView {
     CoopCharAges::Stored stored;
+    CoopCharAges::Chosen chosen;   // (the ages picked on his page this run: wanted as they are, row 519 3.2)
     std::optional<std::map<std::uint16_t, std::uint16_t>> files;
 };
 std::mutex g_char_view_mutex;
 CharAgesView g_char_view;   // (g_char_view_mutex)
-void PublishCharAges(const CoopCharAges::Stored& stored) {
+void PublishCharAges(const CoopCharAges::Stored& stored, const CoopCharAges::Chosen& chosen) {
     std::lock_guard lock(g_char_view_mutex);
     g_char_view.stored = stored;
+    g_char_view.chosen = chosen;
 }
 void PublishCharFiles(const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
     std::lock_guard lock(g_char_view_mutex);
@@ -4536,21 +4541,23 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
     in.title = CoopSave::TitleUp();
     CoopCharAges::Step step;
     CoopCharAges::Stored stored;
+    CoopCharAges::Chosen chosen;
     static bool published = false;
     {   // (the file is written under the lock too: the menu's SetOn and SetPick write it from another thread)
         std::lock_guard lock(g_char_ages_mutex);
         step = CharAges().Frame(in, files);
         stored = CharAges().stored();
+        chosen = CharAges().chosen();
         if (step.stored_changed) SaveCharAges(stored);
     }
-    if (step.stored_changed || !std::exchange(published, true)) PublishCharAges(stored);
+    if (step.stored_changed || !std::exchange(published, true)) PublishCharAges(stored, chosen);
     {   // The save load's hold: stopped by his page or swap (the player picks), a pick learnt, or another pick wanted
         // for the age now (an age change); said once.
         std::optional<CoopCharAges::LoadHold::Summary> said;
         {
             std::lock_guard lock(g_char_hold_mutex);
             if (step.stored_changed) g_char_hold.Stop();
-            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy || in.screen_open);
+            g_char_hold.Follow(stored, in.childhood, files, in.page_open || in.swap_busy || in.screen_open, chosen);
             g_char_hold.Expire(CharNowMs());
             g_char_held.store(g_char_hold.held(), std::memory_order_relaxed);
             said = g_char_hold.TakeSummary();
@@ -4568,6 +4575,13 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
                  step.after_screen ? " (the pick changed just after Character Select's Customize screen was left: "
                                      "the player's choice)"
                                    : "");
+    }
+    if (step.kept_as_link) {   // (row 519 3.2: C1's proof line; a pick from the save or the per-age store only)
+        const bool pack = CoopPuppetConfig::HasPack();
+        LOG_INFO(Core, "coop: characters: pick {} kept as Link: its model is not in this PC's puppet pack ({})",
+                 *step.kept_as_link,
+                 pack ? "the pack's character map, " + std::to_string(files ? files->size() : 0) + " characters"
+                      : std::string("no pack: Character Select's NPC model files are not here"));
     }
     if (step.write && coop::host::GameFlags::set_int(memory, kPickHash, *step.write)) {
         {
@@ -4590,7 +4604,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
                            "wanted {}",
                      *link, in.childhood.value_or(true) ? "child" : "adult",
                      flags.get_int_live(kPickHash).value_or(-1),
-                     CoopCharAges::Wanted(stored, in.childhood, files).value_or(-1));
+                     CoopCharAges::Wanted(stored, in.childhood, files, chosen).value_or(-1));
         }
     }
 }
@@ -4726,7 +4740,7 @@ void StuckLoadFrame(Core::System& system) {
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
                         "Longshot's 'fs: ... not found' lines above name the missing files",
                         watch.LoadMs() / 1000);
-        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::CoopIni().parent_path(), record, line + "\n");
+        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::BugReports(), record, line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
                     kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record + ")"
                          : std::string("its record could not be written"));
@@ -4999,23 +5013,27 @@ Stored Current() {
 }
 void SetOn(bool on) {
     Stored now;
+    Chosen chosen;
     {
         std::lock_guard lock(CoopHook::g_char_ages_mutex);
         CoopHook::CharAges().SetOn(on);
         now = CoopHook::CharAges().stored();
+        chosen = CoopHook::CharAges().chosen();
         CoopHook::SaveCharAges(now);
     }
-    CoopHook::PublishCharAges(now);
+    CoopHook::PublishCharAges(now, chosen);
 }
 void SetPick(bool child, std::int32_t n) {
     Stored now;
+    Chosen chosen;
     {
         std::lock_guard lock(CoopHook::g_char_ages_mutex);
         CoopHook::CharAges().SetPick(child, n);
         now = CoopHook::CharAges().stored();
+        chosen = CoopHook::CharAges().chosen();
         CoopHook::SaveCharAges(now);
     }
-    CoopHook::PublishCharAges(now);
+    CoopHook::PublishCharAges(now, chosen);
 }
 
 // Wrap 6 (the save is in; the area load that makes the player comes after): the pick for the save's age, in place.
@@ -5025,7 +5043,7 @@ void AtSaveLoaded(coop::host::WritableGameMemory& memory) {
     coop::host::GameFlags flags(memory);
     const auto childhood = flags.get_bool(CoopHook::kChildhoodHash);
     const auto live = flags.get_int_live(CoopHook::kPickHash);
-    const auto want = Wanted(view.stored, childhood, view.files);
+    const auto want = Wanted(view.stored, childhood, view.files, view.chosen);
     std::optional<std::int32_t> write;
     {
         std::lock_guard lock(CoopHook::g_char_hold_mutex);
@@ -5059,7 +5077,7 @@ void AtFlagsApplied(coop::host::WritableGameMemory& memory) {
     bool first = false;
     {
         std::lock_guard lock(CoopHook::g_char_hold_mutex);
-        CoopHook::g_char_hold.Follow(view.stored, childhood, view.files, page.page_open || page.swap_busy);
+        CoopHook::g_char_hold.Follow(view.stored, childhood, view.files, page.page_open || page.swap_busy, view.chosen);
         write = CoopHook::g_char_hold.Applied(live, CoopHook::CharNowMs());
         CoopHook::g_char_held.store(CoopHook::g_char_hold.held(), std::memory_order_relaxed);
         first = write && CoopHook::g_char_hold.put_backs() == 1;   // (once per hold: each load says its first)
