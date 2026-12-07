@@ -27,7 +27,7 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 Longshot v4.0.0 (`b518d140c`, `hookshot/PIN-v4`) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
 v4 is a fork builder made that way from v4.0.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
-`hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0016: `0001` the bridge (`host/coop_bridge.c`
+`hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0018: `0001` the bridge (`host/coop_bridge.c`
 loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
 from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
 guards, `0006` player slot (v3 0078+0080), `0007` clean stop on v4's close path, `0008` player input (v3 0017),
@@ -37,7 +37,13 @@ guards, `0006` player slot (v3 0078+0080), `0007` clean stop on v4's close path,
 game function runs inside `hos_coop_wrap_<id>`, which asks the module before it (phase 0, may skip it) and after it
 (phase 1), as v3's lift did), `0015` world hooks (v3 0003 0007 0029 0074 0060 0062 0063 0079, the lift's C hooks:
 16 sites `coop.world/actor/node/gauge/prompt/guide/screens.*`; a v3 `Lifter.after` is an `after` site, a goto out of
-one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_bridge.c`). `0016` player setup slots (rows 522 + 527: `coop.playerLifeSlot`/`coop.playerIdSlot`, two `replace` sites in the Player's setup `f_82e8e640` = main+`0x2e6e860`/`0x2e6e868`; another player's Player, by 0006's test, loads the slot's own value, so only our Link's setup writes the life receiver M+`0x468` and the player id M+`0x480`). v3 0077 (draw slot guard,
+one a `jump` site, a `Lifter.unless` a `replace` site; handlers in `host/coop_bridge.c`). `0016` player setup slots (rows 522 + 527: `coop.playerLifeSlot`/`coop.playerIdSlot`, two `replace` sites in the Player's setup `f_82e8e640` = main+`0x2e6e860`/`0x2e6e868`; another player's Player, by 0006's test, loads the slot's own value, so only our Link's setup writes the life receiver M+`0x468` and the player id M+`0x480`). `0017` native screens
+(v3 0004 0030 0018, `host/coop_screens.c`: the title's three sites `coop.title.setup/step/gone` to the module's
+`hos_coop_title` and player 1's pad to `hos_coop_pad` first in `npad_states`; game-core's `menu.update` (`menus.rs`)
+hands every menu screen to `hos_coop_game_screen` before the screen's own update, its mouse counts co-op's fifth pause
+tab (`hos_coop_game_pause_page`) and neither points nor clicks while `hos_coop_menu_mouse_held`; its screen tracker runs on
+Linux too and fills `hos_coop_menu_state` / `hos_coop_hud_refresh`, exported from the game by name, Linux by the
+builder's `--export-dynamic-symbol` for those two names only). v3 0077 (draw slot guard,
 row 502) and 0061 (drawn write-back, row 379) are not in the series: their v4 checks come later. `0018` (P3 group G2,
 v3 0019 + 0072's host parts): `camera.view` (`game-core` `debug::free_view`) asks the module's `hos_coop_view` first
 for camera zero's gameplay view (the Customize page's camera around your own Link, spectating while down, a form's
