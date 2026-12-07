@@ -512,7 +512,9 @@ function Get-KitSteamLists {
         if ($env:OOT_COOP_SHORTCUT_DIRS -or $env:OOT_COOP_DESKTOP) { return @() }
         try { $steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamPath } catch { return @() }
     }
-    if (-not $steam -or -not (Test-Path -LiteralPath (Join-Path $steam 'userdata'))) { return @() }
+    # (row 505: a Steam folder on a drive that is gone now is no Steam; this file runs alone, without kit-paths.ps1)
+    if (-not $steam -or ($steam -match '^([A-Za-z]):' -and -not (Get-PSDrive -Name $Matches[1] -PSProvider FileSystem -ErrorAction SilentlyContinue))) { return @() }
+    if (-not (Test-Path -LiteralPath (Join-Path $steam 'userdata'))) { return @() }
     return @(Get-ChildItem -LiteralPath (Join-Path $steam 'userdata') -Directory -ErrorAction SilentlyContinue |
         ForEach-Object { Join-Path $_.FullName 'config\shortcuts.vdf' } | Where-Object { Test-Path -LiteralPath $_ })
 }

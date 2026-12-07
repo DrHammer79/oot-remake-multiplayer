@@ -1,6 +1,6 @@
 # Zips what is needed to see what went wrong: the emulator logs, coop.ini, the server
-# logs, VERSION.txt, each game's crash records (bug-reports) and a short note about this PC.
-# Crash dumps (the emulator's, Longshot's bug-reports\local-only\*.dmp) only with -WithCrashDumps
+# logs, VERSION.txt, each game's crash records (kit-paths.ps1 Get-KitGameCrashFiles) and a short note about this PC.
+# Crash dumps (the emulator's, Longshot's minidumps *.dmp) only with -WithCrashDumps
 # (they are memory images and cannot be masked).
 # Every text file is masked in the copy (log-mask.ps1): IP addresses become their kind
 # (<lan-1>, <public-1>, ...), MAC addresses <mac>, the Windows user name <user>, the PC
@@ -67,9 +67,12 @@ foreach ($wcLog in @((Join-Path $kit 'logs\windows-checks.txt'), $(if ($env:LOCA
 }
 $picked += @((Join-Path $kit 'VERSION.txt'), 'VERSION.txt')
 $picked += @((Join-Path $kit 'coop-options.ini'), 'coop-options.ini')
+# The last local co-op answer (how many players; local-coop.ps1). Only when there is one: a solo kit has none.
+$lpAnswer = Join-Path $kit 'hookshot\local-players.txt'
+if (Test-Path -LiteralPath $lpAnswer) { $picked += @($lpAnswer, 'local-players.txt') }
 # What Start Squadala's window and the update said, this start and the one before (kit-paths.ps1 Start-KitStartLog,
 # update.ps1 Start-KitUpdateLog; player report 266: a message on the start window was not in the zip).
-foreach ($startLog in 'start-log.txt', 'start-log.1.txt') {
+foreach ($startLog in 'start-log.txt', 'start-log.1.txt', 'start-log.2.txt') {
     $startPath = Join-Path $kit "hookshot\logs\$startLog"
     if (Test-Path -LiteralPath $startPath) { $picked += @($startPath, $startLog) }
 }
@@ -83,11 +86,11 @@ if ($hasEmulator) {
 $hsGame = Get-KitHookshotGame $kit
 # The start's game first, then the other places a kit's game can be (Get-KitLogGameExes): the first with a log.
 $hsExes = @(Get-KitLogGameExes $kit)
-$hsExe = $hsExes | Where-Object { @(Get-KitHookshotLogDirs $_ | ForEach-Object { Get-KitHookshotLogFiles $_ } | Where-Object { $_.File.Name -like 'longshot_log*.txt' }).Count } | Select-Object -First 1
+$hsExe = $hsExes | Where-Object { @(Get-KitHookshotLogDirs $_ | ForEach-Object { Get-KitHookshotLogFiles $_ -LongshotOnly }).Count } | Select-Object -First 1
 if (-not $hsExe) { $hsExe = $hsExes | Select-Object -First 1 }
 $gameLogs = 0
 # Logs a player copied into the kit's logs folder (what to do when the game is not found, below).
-$copied = @(Get-ChildItem (Join-Path $kit 'logs') -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue)
+$copied = @(Get-KitCopiedGameLogs (Join-Path $kit 'logs'))
 $gameLogs += $copied.Count
 $picked += $copied | ForEach-Object { @($_.FullName, "hookshot\copied\$($_.Name)") }
 if ($hsExe) {
@@ -124,12 +127,8 @@ foreach ($hsExe2 in $hsExes) {
 if (-not $nucInst) { $nucInst = @(Get-ChildItem 'C:\Nucleus\content\OoTCoopLongshot' -Directory -Filter 'Instance*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
 foreach ($inst in @($nucInst | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique)) {
     $to = "nucleus\$(Split-Path -Leaf $inst)"
-    $logs = @(Get-KitHookshotLogFiles $inst)
     # (an instance made by an older handler has logs\ linked to the game's own: that log is the kit's, zipped above)
-    $logsDir = Join-Path $inst 'logs'
-    if ((Test-Path -LiteralPath $logsDir) -and ((Get-Item -LiteralPath $logsDir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-        $logs = @($logs | Where-Object { $_.Sub -ne 'logs' })
-    }
+    $logs = @(Get-KitNucleusLogFiles $inst)
     $gameLogs += $logs.Count
     $picked += $logs | ForEach-Object { @($_.File.FullName, $(if ($_.Sub) { "$to\$($_.Sub)\$($_.File.Name)" } else { "$to\$($_.File.Name)" })) }
     foreach ($f in 'coop.ini', 'coop-options.ini', 'coop-player.ini') {
@@ -137,10 +136,27 @@ foreach ($inst in @($nucInst | Where-Object { $_ -and (Test-Path -LiteralPath $_
     }
     $picked += @(Get-GameCrashPicks $inst $to)
 }
+# Row 508 F8: Nucleus's own debug-log.txt (in its folder, <root>\content\OoTCoopLongshot\InstanceN up three; the
+# instances' roots, else its usual folders): the one file that says which step of its set-up got "Access is denied".
+$nucRoots = @($nucInst | Where-Object { $_ } | ForEach-Object { Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $_)) }) +
+    @('C:\NucleusApp', 'C:\Nucleus', 'C:\Nucleus Coop')
+$nucN = 0
+foreach ($root in @($nucRoots | Where-Object { $_ } | Select-Object -Unique)) {
+    $dl = Join-Path $root 'debug-log.txt'
+    if (Test-Path -LiteralPath $dl -PathType Leaf) {
+        $nucN++
+        $picked += @($dl, $(if ($nucN -eq 1) { 'nucleus\debug-log.txt' } else { "nucleus\debug-log-$nucN.txt" }))
+    }
+}
 # Local co-op (Start Squadala with 2 to 4 players on this PC, scripts\local-coop.ps1): games 2 to 4 run from
 # <game>\local-players\playerN, each with its own logs and coop.ini / coop-player.ini (game 1 is the kit's own game, above).
 foreach ($hsExe2 in $hsExes) {
     foreach ($d in (Get-KitHookshotLogDirs $hsExe2)) {
+        # (row 508: what the in-game Start answered its page, and the session's games)
+        foreach ($f in 'start-result.txt', 'instances.txt') {
+            $lp = Join-Path $d "local-players\$f"
+            if (Test-Path -LiteralPath $lp) { $picked += @($lp, "local-players\$f") }
+        }
         foreach ($inst in @(Get-ChildItem (Join-Path $d 'local-players') -Directory -Filter 'player*' -ErrorAction SilentlyContinue)) {
             $to = "local-players\$($inst.Name)"
             $logs = @(Get-KitHookshotLogFiles $inst.FullName)
@@ -153,14 +169,39 @@ foreach ($hsExe2 in $hsExes) {
         }
     }
 }
+# Longshot 4 (longshot-install.ps1: install.json in the Squadala home; design-longshot4-install appendix A2): each
+# profile's run log (its game's whole output, squadala-run.log and the one before), coop.ini and coop-player.ini, and
+# once per game folder the folder's rotated logs and crash records (every profile plays the same game folder).
+$v4 = Get-KitV4Install
+$v4Where = @()
+if ($v4) {
+    $v4Games = @{}
+    foreach ($lay in @(Get-KitV4Layouts $v4)) {
+        $to = "longshot4\$(Split-Path -Leaf $lay.Profile)"
+        $gameTo = ''
+        if ($lay.GameDir -and -not $v4Games.ContainsKey($lay.GameDir.ToLowerInvariant())) {
+            $v4Games[$lay.GameDir.ToLowerInvariant()] = $true
+            $gameTo = "longshot4\game-$(Split-Path -Leaf $lay.GameDir)"
+            $v4Where += @($lay.LogDir)
+            $picked += @(Get-GameCrashPicks $lay.GameDir $gameTo)
+        }
+        $v4Where += @($lay.Profile)
+        foreach ($f in @(Get-KitV4LogFiles $lay)) {
+            if ($f.Sub -eq 'game' -and -not $gameTo) { continue }
+            $gameLogs++
+            $picked += @($f.File.FullName, $(if ($f.Sub -eq 'game') { "$gameTo\$($f.File.Name)" } else { "$to\$($f.File.Name)" }))
+        }
+        foreach ($ini in $lay.CoopIni, $lay.CoopPlayerIni) { $picked += @($ini, "$to\$(Split-Path -Leaf $ini)") }
+    }
+}
 $logHelp = @()
-if ($gameLogs -eq 0 -and ($hsExe -or -not $hasEmulator)) {
+if ($gameLogs -eq 0 -and ($hsExe -or $v4 -or -not $hasEmulator)) {
     # The log we need most: say where it is and how to add it.
-    $where = if ($hsExe) { (@(Get-KitHookshotLogDirs $hsExe | ForEach-Object { $_; Join-Path $_ 'logs' }) -join ' or ') } else { $hsGame }
-    $logHelp += "The game's log (longshot_log.txt) is not in this zip: none in $where."
-    $logHelp += $(if ($hsExe) { '  Start the game once (it writes the log when it starts), close it, then run collect-logs.cmd again.' }
+    $where = if ($v4Where) { $v4Where -join ' or ' } elseif ($hsExe) { (@(Get-KitHookshotLogDirs $hsExe | ForEach-Object { $_; Join-Path $_ 'logs' }) -join ' or ') } else { $hsGame }
+    $logHelp += "The game's log ($(Get-KitGameLogName)) is not in this zip: none in $where."
+    $logHelp += $(if ($hsExe -or $v4) { '  Start the game once (it writes the log when it starts), close it, then run collect-logs.cmd again.' }
         else { '  The game was not found. Its log is in the co-op game''s folder, in its logs folder or beside longshot.exe (normally hookshot\game in this kit).' })
-    $logHelp += "  Found it somewhere else? Copy longshot_log.txt into $(Join-Path $kit 'logs') and run collect-logs.cmd again,"
+    $logHelp += "  Found it somewhere else? Copy $(Get-KitGameLogName) into $(Join-Path $kit 'logs') and run collect-logs.cmd again,"
     $logHelp += '  or send it with this zip.'
 }
 $picked += Get-ChildItem (Join-Path $kit 'hookshot') -Filter '*.log' -File -ErrorAction SilentlyContinue | ForEach-Object { @($_.FullName, "hookshot\build\$($_.Name)") }
@@ -245,8 +286,36 @@ try {
     $about += Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
         Where-Object { $_.IPAddress -notlike '169.254.*' } | ForEach-Object { "ip: $(Protect-LogText $_.IPAddress $mask) ($(Protect-LogText $_.InterfaceAlias $mask))" }
 } catch {}
-$about += Get-Process lichii, coop_server -ErrorAction SilentlyContinue | ForEach-Object { "running: $($_.ProcessName) $(Protect-LogText $_.Path $mask)" }
+$about += Get-Process lichii, coop_server, longshot -ErrorAction SilentlyContinue | ForEach-Object { "running: $($_.ProcessName) $(Protect-LogText "$($_.Path)" $mask)" }
+# Row 508 F8 (N5): the game or Nucleus marked "run as administrator" (or another compatibility mode) in Windows'
+# compatibility settings: one line each, none when nothing is marked.
+foreach ($hive in 'HKCU', 'HKLM') {
+    try {
+        $layers = Get-ItemProperty -LiteralPath "$($hive):\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers" -ErrorAction Stop
+        foreach ($p in $layers.PSObject.Properties) {
+            if ($p.Name -match '(?i)\\(longshot[^\\]*|NucleusCoop)\.exe$') { $about += "compatibility ($hive): $(Protect-LogText $p.Name $mask) = $($p.Value)" }
+        }
+    } catch {}
+}
 [System.IO.File]::WriteAllLines((Join-Path $stage 'about-this-pc.txt'), [string[]]$about)
+
+# Row 508: what Windows logged about the game in the last 7 days: Controlled folder access blocks (Defender 1123
+# blocked / 1124 audited: the app and the file) and the game's crashes / hangs (Application 1000 / 1001 / 1002 naming
+# longshot.exe). Bounded (MaxEvents), never stops the zip; every line masked (they hold user paths).
+Write-Host 'Noting what Windows logged about the game (blocked files, crashes)...'
+$events = @()
+$weekAgo = (Get-Date).AddDays(-7)
+function Get-KitEventLines([hashtable]$Filter, [int]$Max, [string]$Must, [int]$Lines) {
+    try {
+        Get-WinEvent -FilterHashtable $Filter -MaxEvents $Max -ErrorAction Stop | Where-Object { -not $Must -or "$($_.Message)" -match $Must } | ForEach-Object {
+            $text = @("$($_.Message)" -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First $Lines) -join ' | '
+            "$($_.TimeCreated.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC event $($_.Id): $(Protect-LogText $text $mask)"
+        }
+    } catch { "($($Filter.LogName): $(Protect-LogText "$($_.Exception.Message)" $mask))" }
+}
+$events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1123, 1124; StartTime = $weekAgo } 50 '' 12
+$events += Get-KitEventLines @{ LogName = 'Application'; Id = 1000, 1001, 1002; StartTime = $weekAgo } 200 '(?i)longshot' 20
+[System.IO.File]::WriteAllLines((Join-Path $stage 'windows-events.txt'), [string[]]@($events | Select-Object -First 60))
 
 # A standard zip on every PC ('/' names, one entry per file; log-mask.ps1). Not tar.exe or
 # Compress-Archive: a player's PC without tar.exe got Compress-Archive's '\' names.

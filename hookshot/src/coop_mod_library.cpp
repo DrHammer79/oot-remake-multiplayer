@@ -15,6 +15,7 @@
 
 #include <monocypher.h>
 
+#include "coop/protocol/mod_world.hpp"
 #include "coop_mod_json.h"
 #include "coop_i18n.h"
 #include "hos_coop_mods.h"
@@ -461,6 +462,27 @@ bool ValidValue(const Setting& setting, std::string_view value) {
     return false;
 }
 
+std::string ManifestId(std::string_view id, std::string_view folder_name) {
+    // A randomizer seed is known by its folder: the seed gate matches the host's seed id to the
+    // folder name (coop_seed_gate.cpp, Lower(folder) == Lower(seed.id)), and OOTRR's own id spells
+    // a preset's '_' as '-' ("local/randomizer-q9xqvnjr-full-open-..." in "randomizer-Q9XQVNJR-full_open-...").
+    const std::string plain = IdFrom(folder_name);
+    if (coop::protocol::is_seed_id(plain)) {
+        return plain;
+    }
+    // "<namespace>/<id>" (OOTRR writes "local/randomizer-<seed>"): the id is the part after the last '/'.
+    if (const auto slash = id.rfind('/'); slash != std::string_view::npos) {
+        id.remove_prefix(slash + 1);
+    }
+    std::string out(id);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
 Manifest PlainManifest(std::string_view folder_name) {
     Manifest m;
     m.id = IdFrom(folder_name);
@@ -492,10 +514,14 @@ std::optional<Manifest> ParseManifest(std::string_view text, std::string_view fo
     const Field f{*doc, why};
     std::string share = "everyone";
     double api = 0;
-    if (!f.Text("id", kMaxId, m.id) || !f.TextIn("name", 64, m.name) || !f.Text("version", kMaxVersion, m.version) ||
+    std::string id;
+    if (!f.Text("id", kMaxManifestId, id) || !f.TextIn("name", 64, m.name) || !f.Text("version", kMaxVersion, m.version) ||
         !f.TextIn("author", 64, m.author) || !f.TextIn("description", 512, m.description) ||
         !f.Text("coop", 16, share) || !f.Number("api", api) || !f.Flag("file_select", m.file_select)) {
         return fail();
+    }
+    if (!id.empty()) {
+        m.id = ManifestId(id, folder_name);
     }
     if (!ValidId(m.id)) {
         why = "\"id\" must be 1 to 48 of a-z, 0-9, '.', '_' and '-', starting with a letter or a digit";

@@ -1072,27 +1072,13 @@ TEST_CASE("coop i18n (own text): the details list and the browser's list keep a 
     CHECK(lines[1].own_name);
 }
 
-TEST_CASE("coop i18n (own text): the Lobby tab's players, hosts and public games are shown as they are") {
+TEST_CASE("coop i18n (own text): the Lobby tab's players and hosts are shown as they are") {
     const Hans hans;
     CoopLobbyTab::Tab t;
     t.Show();
-    CoopLobbyTab::Lobby l;
-    l.games = {CoopLobbyTab::PublicGame{"link", "Link", "Public game, Players 1/8", true, true}};
-    t.Set(l);
-    CoopPauseMenu::View v = t.view();
-    bool flagged = false;
-    for (const CoopPauseMenu::Row& r : v.rows) {
-        if (r.name == "Link") flagged = r.own_name;
-    }
-    CHECK(flagged);
-    CoopPauseTab::MenuList list = CoopPauseTab::MenuLines(v, 0, 0, false, 8);
-    bool seen = false;
-    for (const CoopPauseTab::ListLine& line : list.lines) {
-        CHECK(line.name != "林克");
-        seen = seen || line.name == "Link";
-    }
-    CHECK(seen);
-
+    CoopPauseMenu::View v;
+    CoopPauseTab::MenuList list;
+    // (design-menu-ux G2: out of a game the Lobby is one note; Join a game on the Multiplayer tab lists public games)
     CoopLobbyTab::Lobby in;
     in.connected = true;
     in.max_players = 4;
@@ -1102,7 +1088,13 @@ TEST_CASE("coop i18n (own text): the Lobby tab's players, hosts and public games
     other.number = 2, other.name = "On";
     in.players = {me, other};
     t.Set(in);
+    t.Press(CoopPauseMenu::Input::kDecide);   // (the top page's Players button: the Players page)
     v = t.view();
+    bool flagged = false;
+    for (const CoopPauseMenu::Row& r : v.rows) {
+        if (r.name.rfind("Link", 0) == 0) flagged = r.own_name;
+    }
+    CHECK(flagged);
     list = CoopPauseTab::MenuLines(v, 0, 0, false, 8);
     bool named = false;
     for (const CoopPauseTab::ListLine& line : list.lines) {

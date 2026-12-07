@@ -760,9 +760,20 @@ function Test-KitPathDrive([string]$Path) {
     if ($Path -notmatch '^([A-Za-z]):') { return $true }
     return [bool](Get-PSDrive -Name $Matches[1] -PSProvider FileSystem -ErrorAction SilentlyContinue)
 }
-# $Base\$Child as Join-Path makes it, without asking for the drive (never throws).
+# $Base\$Child exactly as Join-Path makes it, without asking for the drive: a gone drive never throws. A rooted $Child
+# is joined under $Base as Join-Path does ([IO.Path]::Combine would drop $Base); / becomes \. An empty $Base throws as
+# Join-Path does (callers inside try rely on that); '\' is not empty (Join-Path '\' 'x' = \x).
 function Join-KitPath([string]$Base, [string]$Child) {
-    try { return [System.IO.Path]::Combine($Base, $Child) } catch { return ($Base.TrimEnd('\') + '\' + $Child.TrimStart('\')) }
+    if (-not $Base) { throw "Join-KitPath: the folder to join to is empty" }
+    return ($Base.TrimEnd('\', '/') + '\' + "$Child".TrimStart('\', '/')) -replace '/', '\'
+}
+# Row 505 (whole class): in every script that dot-sources this file, Join-Path is this function (a function shadows the
+# cmdlet of the same name), so no kit join asks for the drive of a remembered, given or found folder on an unplugged
+# drive. Kit calls are the two-argument positional form only (launch_test.ps1 scans for -Resolve, -ChildPath,
+# pipelines and arrays); -Path still takes several folders as the cmdlet does (one join each).
+function Join-Path([string[]]$Path, [string]$ChildPath) {
+    if ($null -eq $Path -or $Path.Count -eq 0) { throw "Join-Path: the folder to join to is empty" }
+    foreach ($p in $Path) { Join-KitPath $p $ChildPath }
 }
 # The full -Out game folder hookshot\game-folder.txt names when its drive is not there now (Get-KitHookshotGame then
 # uses the kit's own folder), else ''.
@@ -1054,10 +1065,13 @@ function Sync-KitHookshotXess([string]$ExeDir, [bool]$Want, [string]$Python, [st
     return $lines + @($last | ForEach-Object { "    $_" }) + "  Intel XeSS: Intel's library could not be downloaded (exit $code; offline?). The game works without it; ""Intel XeSS.bat"" tries again, ""Intel XeSS.bat"" -NoXess turns it off."
 }
 
-# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null.
-function Get-KitHookshotExe([string]$Game) {
+# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null. -Old: also an older game's
+# hookshot.exe (start-checks.ps1 Get-KitGameQuarantined).
+function Get-KitHookshotExe([string]$Game, [switch]$Old) {
     if (-not $Game) { return $null }
-    foreach ($p in (Join-KitPath $Game 'bin\longshot.exe'), (Join-KitPath $Game 'longshot.exe')) {   # (Join-KitPath: row 505)
+    $names = @('bin\longshot.exe', 'longshot.exe')
+    if ($Old) { $names += @('bin\hookshot.exe', 'hookshot.exe') }
+    foreach ($p in @($names | ForEach-Object { Join-KitPath $Game $_ })) {   # (Join-KitPath: row 505)
         if (Test-Path -LiteralPath $p) { return $p }
     }
     return $null
@@ -1103,12 +1117,14 @@ function Get-KitHookshotLogDirs([string]$Exe) {
 
 # The game's log files (longshot_log*.txt, hookshot_log*.txt) for one game folder of Get-KitHookshotLogDirs: in it
 # (Longshot up to rc.3, 0.11.1's games) and in its logs\ (rc.4). Each as @{ File; Sub } with Sub '' or 'logs'.
-function Get-KitHookshotLogFiles([string]$Dir) {
+# -LongshotOnly: longshot_log*.txt only.
+function Get-KitHookshotLogFiles([string]$Dir, [switch]$LongshotOnly) {
     if (-not $Dir) { return @() }
+    $names = if ($LongshotOnly) { @('longshot_log*.txt') } else { @('longshot_log*.txt', 'hookshot_log*.txt') }
     foreach ($sub in '', 'logs') {
         $d = if ($sub) { Join-Path $Dir $sub } else { $Dir }
         if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
-        Get-ChildItem (Join-Path $d '*') -Include 'longshot_log*.txt', 'hookshot_log*.txt' -File -ErrorAction SilentlyContinue |
+        Get-ChildItem (Join-Path $d '*') -Include $names -File -ErrorAction SilentlyContinue |
             ForEach-Object { [pscustomobject]@{ File = $_; Sub = $sub } }
     }
 }
@@ -1133,12 +1149,15 @@ function Get-KitGameCrashFiles([string]$Dir, [switch]$WithDumps) {
                 ForEach-Object { [pscustomobject]@{ File = $_; Sub = $Sub; Binary = $Binary } }
         }
     }
-    & $take 'bug-reports\pending' @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
-    & $take 'bug-reports\coop-stuck' @('stuck-*.txt') $false
+    # (v4 keeps bug-reports in diagnostics\, appendix A2: both looked in)
+    foreach ($bugs in 'bug-reports', 'diagnostics\bug-reports') {
+        & $take "$bugs\pending" @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
+        & $take "$bugs\coop-stuck" @('stuck-*.txt') $false
+    }
     & $take 'cache' @('longshot_driver_faults.txt') $false
     & $take '' @('longshot_driver_faults.txt') $false
     if ($WithDumps) {
-        $dumps = @(& $take 'bug-reports\local-only' @('*.dmp') $true | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
+        $dumps = @(@('bug-reports', 'diagnostics\bug-reports') | ForEach-Object { & $take "$_\local-only" @('*.dmp') $true } | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
         foreach ($dmp in $dumps) {
             $dmp
             $outcome = Join-Path $dmp.File.DirectoryName ($dmp.File.BaseName + '.outcome.txt')
@@ -3265,6 +3284,26 @@ function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2) {
     return $dir
 }
 
+# Row 526: a pack make that was stopped (the window closed during the ~20 min first voice make, a kill) never reached
+# its own put-back, so the game was left with no pack. hookshot-build.ps1 names the pack it moved aside in
+# $Hs\pack-making.txt until the make ends; when that note is there and $Mod has no whole pack (no coop_puppet.json),
+# the pack from before goes back in. Returns the line to show, or ''. Never throws.
+function Restore-KitPuppetPackAfterStop([string]$Hs, [string]$Mod) {
+    $note = Join-Path $Hs 'pack-making.txt'
+    try {
+        if (-not (Test-Path -LiteralPath $note)) { return '' }
+        $kept = "$(Get-Content -LiteralPath $note -TotalCount 1)".Trim()
+        Remove-Item -LiteralPath $note -Force -ErrorAction SilentlyContinue
+        if (-not $kept -or (Test-Path -LiteralPath (Join-Path $Mod 'coop_puppet.json'))) { return '' }
+        $from = Join-Path $kept 'coop-puppet'
+        if (-not (Test-Path -LiteralPath (Join-Path $from 'coop_puppet.json'))) { return '' }
+        if (Test-Path -LiteralPath $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction Stop }
+        if (-not (Move-KitFolder $from $Mod)) { return '' }
+        Remove-Item -LiteralPath $kept -Recurse -Force -ErrorAction SilentlyContinue
+        return '  The puppet pack''s make was stopped last time: the pack from before is back in (the voices made so far are kept and carry on).'
+    } catch { return '' }
+}
+
 # The pack kept for what $Mod's pack would be made for now (this pack tool, Character Select's characters as
 # Get-KitCharacterSelectSeen finds them), moved back into $Mod. A pack there (made for something else) is kept first.
 # The line to show, or '' when none was kept (the pack is made then). Its size tables get this time as their date:
@@ -3332,7 +3371,7 @@ function Get-KitHookshotNeedText([string]$Need, [string]$Game = '', [bool]$HsOnl
         'mods' { 'A mod''s code patches changed (a mod with an exefs folder put in, changed or taken out, or switched on the Mods tab): the co-op game is built again with them, about 5 to 25 minutes (the PC stays usable). This build is kept, and so is the one before it: switching that mod back later takes seconds.' }
         'unfinished' { 'The last build of the co-op game was stopped before it finished (its window was closed), so the game would start with half of its files and could show only a black screen. It is finished now (about 5 to 45 minutes; the PC stays usable).' }
         'variant' { 'The co-op game was built before with the mods'' code patches as they are now (a mod with an exefs folder switched back on the Mods tab): that build is put back (seconds, no build).' }
-        'module' { 'Putting the updated co-op and the puppet pack into the co-op game (seconds to a minute).' }
+        'module' { 'Putting the updated co-op and the puppet pack into the co-op game (seconds to a minute; when the puppet pack must be made, a few minutes, and about 20 minutes the first time with the Character Select mod).' }
         'quarantine' { Get-KitHookshotQuarantineText }
         'mixed' { if ($HsOnly) { Get-KitGameMixedText @(Get-KitGameBuildMismatch $Game) 'Start Squadala.bat asks whether to build the game again, and does it on yes' } else { Get-KitGameMixedText @(Get-KitGameBuildMismatch $Game) } }
         'held' { Get-KitHoldGameText $Kit $Game }
@@ -3523,6 +3562,7 @@ function Get-KitLongshotHomes([string]$Named = '', [string]$LocalAppData = $env:
     $homes = @()
     foreach ($h in @($Named, $env:LONGSHOT_SETUP_BASE, $(if ($LocalAppData) { Join-Path $LocalAppData 'LongshotBuilder' }))) {
         if (-not $h) { continue }
+        if (-not (Test-KitPathDrive $h)) { continue }   # row 505: a home on a drive that is gone now is not there
         $full = [System.IO.Path]::GetFullPath($h).TrimEnd('\')
         if ($seen -contains $full.ToLowerInvariant()) { continue }
         $seen += $full.ToLowerInvariant()
@@ -3802,7 +3842,7 @@ function Get-KitFormsPackArgs([string]$HookshotDir) {
 # $VoiceCache (row 490): the kit's voice cache folder (hookshot\voice-cache, outside every MANIFEST so an update keeps it);
 # the Character Select voices made once are put back from it instead of made again (~20 min). Empty: no cache (lanes).
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '') {
-    $a = @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
+    $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
     return $a
 }
@@ -3905,6 +3945,218 @@ function Invoke-KitDiscordStatus([string]$Kit, [string]$ExeDir) {
     return $out
 }
 
+# ---- v4 kit paths: ONE layout source (design-longshot4-install section 3, appendix A2/A3; phase I1b) ----
+# Every kit script takes a Longshot 4 place from here; no other script joins a v4 path itself (the guard test,
+# tools/release/tests/kit_v4_paths_test.ps1). The game folder is not a fixed name on v4 (builds\default, or
+# builds\<stamp> with accepted code mods): it is asked of the builder, Longshot.exe info --profile <p> --output json ->
+# build.folder / present / up_to_date (v4: docs/dev/reference/build.md:476-490). Asked once per start and profile,
+# again after a build (-Fresh). The v3 functions above stay only for the kit's v3 start until phase I6 removes it
+# (DESIGN ANSWER Coordinator #276, 01:42 UTC 12-07).
+
+# Squadala home (longshot-find.ps1 Get-SquadalaHome: SQUADALA_HOME, else %LOCALAPPDATA%\Squadala).
+function Get-KitV4Home {
+    if (Get-Command Get-SquadalaHome -ErrorAction SilentlyContinue) { return (Get-SquadalaHome) }
+    if ($env:SQUADALA_HOME) { return $env:SQUADALA_HOME }
+    return (Join-Path $env:LOCALAPPDATA 'Squadala')
+}
+
+# Every v4 module home on this PC (fix-519 3.3 item 2: Write-KitCoopKitFile writes coop-kit.txt in each): the
+# install's own (<version>\squadala, Get-KitV4Install) and each <Squadala home>\longshot-<version>\squadala that exists
+# (one per Longshot version the player had). $SqHome: default Get-KitV4Home.
+function Get-KitV4ModuleHomes([string]$SqHome = '') {
+    if (-not $SqHome) { $SqHome = Get-KitV4Home }
+    if (-not $SqHome -or -not (Test-Path -LiteralPath $SqHome -PathType Container)) { return @() }
+    $out = @()
+    $inst = Get-KitV4Install $SqHome
+    if ($inst) { $out += (Join-Path $inst.Version 'squadala') }
+    $out += @(Get-ChildItem -LiteralPath $SqHome -Directory -Filter 'longshot-*' -ErrorAction SilentlyContinue |
+        Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'squadala' })
+    @($out | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
+# What longshot-install.ps1 made (install.json): @{ Home; Version; Program; Cache; Kit } or $null (no v4 install:
+# the v3 start's places then).
+function Get-KitV4Install([string]$SqHome = '') {
+    if (-not $SqHome) { $SqHome = Get-KitV4Home }
+    $j = $null
+    try { $j = Get-Content -LiteralPath (Join-Path $SqHome 'install.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    if (-not $j -or -not $j.version_dir) { return $null }
+    $exe = Join-Path ([string]$j.version_dir) 'Longshot.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
+    return [pscustomobject]@{ Home = $SqHome; Version = [string]$j.version_dir; Program = $exe; Cache = [string]$j.cache; Kit = [string]$j.kit }
+}
+
+# Player N's profile (local co-op, design section 3: game 2 is a second PROFILE played by the same program and game
+# folder): 1 <home>\profile, 2 profileB, 3 profileC, 4 profileD.
+function Get-KitV4ProfileDir($Install, [int]$Player = 1) {
+    if ($Player -le 1) { return (Join-Path $Install.Home 'profile') }
+    return (Join-Path $Install.Home ('profile' + [char](64 + $Player)))
+}
+
+# The builder's answer for one profile (tests: $script:KitV4InfoRun, a scriptblock (exe, profile, cache) -> JSON text).
+$script:KitV4InfoRun = $null
+function Invoke-KitV4Info([string]$Exe, [string]$Profile, [string]$Cache) {
+    $text = ''
+    if ($script:KitV4InfoRun) { $text = [string](& $script:KitV4InfoRun $Exe $Profile $Cache) }
+    else {
+        $had = $env:LONGSHOT_CACHE
+        try {
+            if ($Cache) { $env:LONGSHOT_CACHE = $Cache }
+            $text = (& $Exe info --profile $Profile --output json 2>$null | Out-String)
+        } catch { $text = '' } finally { $env:LONGSHOT_CACHE = $had }
+    }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+
+# The v4 places of one profile (appendix A2): Program, Version, Profile, Cache, ModuleHome (<version>\squadala, patch-v4
+# 0027), CoopIni (the profile's squadala\coop.ini when it has one, else the module home's: appendix A3 (5)),
+# ProfileCoopDir (<profile>\squadala), GameDir/Present/UpToDate (info's build), GameExe (<game>\longshot-game.exe),
+# LogDir (<game>\diagnostics\logs when <game>\data\image.bin, else <game>\logs), Log, BugReports, BugPending,
+# Settings (<profile>\settings\settings.toml: read only, the kit never writes it), Saves, RunLog (<profile>\squadala-run.log,
+# this profile's game's stderr: the folder log is rotated at every start of any game in it, game_log.rs:184-200).
+$script:KitV4Layouts = @{}
+function Get-KitV4Layout($Install, [string]$Profile = '', [switch]$Fresh) {
+    if (-not $Install) { return $null }
+    if (-not $Profile) { $Profile = Get-KitV4ProfileDir $Install 1 }
+    $key = "$($Install.Program)|$Profile"
+    if (-not $Fresh -and $script:KitV4Layouts.ContainsKey($key)) { return $script:KitV4Layouts[$key] }
+    $info = Invoke-KitV4Info $Install.Program $Profile $Install.Cache
+    $game = ''
+    if ($info -and $info.build -and $info.build.folder) { $game = [string]$info.build.folder }
+    $logDir = ''; $bug = ''
+    if ($game) {
+        $diag = Join-Path $game 'diagnostics'
+        $logDir = if (Test-Path -LiteralPath (Join-Path $game 'data\image.bin')) { Join-Path $diag 'logs' } else { Join-Path $game 'logs' }
+        $bug = Join-Path $diag 'bug-reports'
+    }
+    $profCoop = Join-Path $Profile 'squadala'
+    $module = Join-Path $Install.Version 'squadala'
+    $ini = if (Test-Path -LiteralPath (Join-Path $profCoop 'coop.ini')) { Join-Path $profCoop 'coop.ini' } else { Join-Path $module 'coop.ini' }
+    $l = [pscustomobject]@{
+        Program = $Install.Program; Version = $Install.Version; Profile = $Profile; Cache = $Install.Cache
+        ModuleHome = $module; ProfileCoopDir = $profCoop; CoopIni = $ini; CoopPlayerIni = (Join-Path $profCoop 'coop-player.ini')
+        GameDir = $game; Present = [bool]($info -and $info.build -and $info.build.present); UpToDate = [bool]($info -and $info.build -and $info.build.up_to_date)
+        GameExe = $(if ($game) { Join-Path $game 'longshot-game.exe' } else { '' })
+        LogDir = $logDir; Log = $(if ($logDir) { Join-Path $logDir 'longshot_log.txt' } else { '' })
+        BugReports = $bug; BugPending = $(if ($bug) { Join-Path $bug 'pending' } else { '' })
+        Settings = (Join-Path $Profile 'settings\settings.toml'); Saves = (Join-Path $Profile 'saves\save')
+        RunLog = (Join-Path $Profile 'squadala-run.log')
+    }
+    $script:KitV4Layouts[$key] = $l
+    return $l
+}
+
+# Every Squadala profile that exists (profile.json), player 1 first, as layouts.
+function Get-KitV4Layouts($Install, [switch]$Fresh) {
+    if (-not $Install) { return @() }
+    foreach ($p in 1..4) {
+        $dir = Get-KitV4ProfileDir $Install $p
+        if (Test-Path -LiteralPath (Join-Path $dir 'profile.json')) { Get-KitV4Layout $Install $dir -Fresh:$Fresh }
+    }
+}
+
+# One profile's logs: its run logs (squadala-run*.log) and the game folder's rotated set (longshot_log*.txt), each as
+# @{ File; Sub } like Get-KitHookshotLogFiles (Sub 'run' or 'game').
+function Get-KitV4LogFiles($Layout) {
+    if (-not $Layout) { return }
+    Get-ChildItem -LiteralPath $Layout.Profile -Filter 'squadala-run*.log' -File -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ File = $_; Sub = 'run' } }
+    if ($Layout.LogDir) {
+        Get-ChildItem -LiteralPath $Layout.LogDir -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ File = $_; Sub = 'game' } }
+    }
+}
+
+# The game's log files under a folder the kit's own logs\ holds (a player copied them there; collect-logs).
+function Get-KitCopiedGameLogs([string]$Dir) { Get-ChildItem -LiteralPath $Dir -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue }
+
+# The game log's file name, for the words the kit shows a player (v3 and v4 alike).
+function Get-KitGameLogName { return 'longshot_log.txt' }
+
+# A Nucleus instance's logs (Get-KitHookshotLogFiles) without those of a logs\ an older handler linked to the game's own
+# (that log is the kit's game's, zipped already).
+function Get-KitNucleusLogFiles([string]$Inst) {
+    $logs = @(Get-KitHookshotLogFiles $Inst)
+    $logsDir = Join-Path $Inst 'logs'
+    if ((Test-Path -LiteralPath $logsDir) -and ((Get-Item -LiteralPath $logsDir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $logs = @($logs | Where-Object { $_.Sub -ne 'logs' })
+    }
+    $logs
+}
+
+# Where a game folder keeps the crash records the crash window and coop_problem_ask read: v4 <game>\diagnostics\
+# bug-reports\pending, v3 <game>\bug-reports\pending.
+function Get-KitCrashPendingDir([string]$GameDir) {
+    $v4 = Join-Path $GameDir 'diagnostics\bug-reports\pending'
+    if (Test-Path -LiteralPath (Join-Path $GameDir 'diagnostics')) { return $v4 }
+    return (Join-Path $GameDir 'bug-reports\pending')
+}
+
+# A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
+function Add-KitEnvEntry([string]$List, [string]$Entry) {
+    $kept = @()
+    $key = ($Entry -split '=', 2)[0].Trim()
+    foreach ($e in @("$List" -split ',')) {
+        $t = $e.Trim()
+        if (-not $t -or $t -eq $Entry -or ($Entry -match '=' -and ($t -split '=', 2)[0].Trim() -eq $key)) { continue }
+        $kept += $t
+    }
+    return (@($kept) + $Entry) -join ','
+}
+
+# Starts one profile's game: Longshot.exe play --profile <p> [--set <mod id>:<key>=<value> ...] --output user, with
+# LONGSHOT_CACHE = the player's cache and its stderr (every game line: the builder's StderrTee, game_log.rs:1-9, :126)
+# in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
+# $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
+$script:KitV4PlayRun = $null
+function Start-KitV4Play($Layout, [string[]]$Set = @()) {
+    $run = $Layout.RunLog
+    $old = [System.IO.Path]::ChangeExtension($run, '.1.log')
+    if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
+    # (play --set REPLACES LONGSHOT_SET, builder play.rs:810-816: the run values already in it (the kit's Skip title off and
+    # Field of view, the player's own) go into the --set list too, an entry of $Set winning per mod:key)
+    $Set = @($Set | Where-Object { $_ })
+    if ($Set.Count -and $env:LONGSHOT_SET) {
+        $list = $env:LONGSHOT_SET
+        foreach ($s in $Set) { $list = Add-KitEnvEntry $list $s }
+        $Set = @($list -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $a = @('play', '--profile', $Layout.Profile)
+    foreach ($s in $Set) { $a += @('--set', $s) }
+    $a += @('--output', 'user')
+    if ($script:KitV4PlayRun) { return (& $script:KitV4PlayRun $Layout.Program $a $run) }
+    $had = $env:LONGSHOT_CACHE
+    try {
+        if ($Layout.Cache) { $env:LONGSHOT_CACHE = $Layout.Cache }
+        return (Start-Process -FilePath $Layout.Program -ArgumentList (ConvertTo-KitArgLine $a) -WorkingDirectory $Layout.Version -RedirectStandardError $run -PassThru)
+    } finally { $env:LONGSHOT_CACHE = $had }
+}
+
+# The game program a builder process started (longshot-game.exe, its child), waited for up to $Seconds; $null if none.
+function Get-KitV4GameProcess($Builder, [int]$Seconds = 120) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        $c = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue)
+        if ($c) { try { return (Get-Process -Id $c[0].ProcessId -ErrorAction Stop) } catch { } }
+        if ($Builder.HasExited -or (Get-Date) -ge $until) { return $null }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# Games (longshot-game.exe) running from $GameDir.
+function Get-KitV4RunningGames([string]$GameDir) {
+    if (-not $GameDir) { return @() }
+    @(Get-Process longshot-game -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(($GameDir.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
+}
+
+# ---- v3 places local-coop.ps1 still needs for the v3 start (until I6) ----
+$script:KitLocalDirsNotLinked = @('user', 'logs', 'local-players', 'nucleus-players', 'bug-reports', 'playtest')
+# The small files a game writes in place (not through a .tmp moved over them): each game its own copy, made once.
+# (as tools/nucleus/OoTCoop.js Game.FileSymlinkCopyInstead)
+$script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pipeline_states.bin', 'longshot_compute_variants.bin',
+    'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
+function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
+function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
+
+
 # ---- The start window's lines in a file (player report 266: what the start and the update said was not in the logs) ----
 # Start Squadala's window is copied into <kit>\hookshot\logs\start-log.txt (collect-logs.ps1 zips it, and the one
 # before as start-log.1.txt): a transcript of this PowerShell, started fresh by start.ps1 and appended to by the
@@ -3923,7 +4175,10 @@ function Start-KitStartLog([string]$Kit, [switch]$Fresh) {
             $log = Get-KitStartLogPath $Kit
             $dir = Split-Path -Parent $log
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $dir 'start-log.1.txt') -Force -ErrorAction Stop }
+            # (row 508: .1 kept as .2, so a local co-op start is still in the zip after two later plain starts)
+            $one = Join-Path $dir 'start-log.1.txt'
+            if (Test-Path -LiteralPath $one) { try { Move-Item -LiteralPath $one -Destination (Join-Path $dir 'start-log.2.txt') -Force -ErrorAction Stop } catch { } }
+            if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination $one -Force -ErrorAction Stop }
         } elseif ($env:OOT_COOP_START_LOG) {
             $log = $env:OOT_COOP_START_LOG
         } else {

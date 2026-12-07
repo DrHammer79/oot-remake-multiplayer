@@ -3467,8 +3467,119 @@ TEST_CASE("review-geno-0119-3: a stun right after a boss turn still hands the bo
   h.run(kSecond);
   h.receive(2, Damage{0, placed(7), 2, 0, 0, {}, {}}, kChannelOwnership);  // a stun back 1 s after a stunner's
   h.run(250'000);
-  CHECK(messages_to<HandoverAsk>(h, 1).empty());  // the hitter cooldown holds (no bounce)
+  // fix-528 phase 2: a stun is held only stun_handover_cooldown_us (1 s) after a change of owner now (the 8 s hitter
+  // cooldown is for life hits); the client side keeps it from bouncing (no own stun while the owner's boss is in one).
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 2, 2}});
+  CHECK(h.session.stats().boss_to_hitter == 2);
+}
+
+// fix-528 phase 2 (G1, design-fix-528): a stun by the player who does not own the boss is not held by the life-hit
+// holds (boss_hitter_cooldown_us 8 s, boss_owner_hit_hold_us 6 s): only by stun_handover_cooldown_us (1 s) since
+// her last change of owner. A life hit keeps both holds. A turn's ask still pending is re-aimed at the stunner.
+TEST_CASE("fix-528: a boss stun 3 s after a stun hand-over hands her to the stunner, 0.5 s after: not yet") {
+  OwnerHarness h;
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 4);
+  h.stand(2, 6);
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.clear();
+  h.run(500'000);
+  h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);  // 0.5 s after the change
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  h.run(2'500'000);
+  h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);  // 3 s after
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+  CHECK(h.session.stats().boss_to_hitter == 2);
+}
+
+TEST_CASE("fix-528: a boss stun 2 s after the owner's own hit hands her over, a life hit does not") {
+  {
+    OwnerHarness h;  // the defaults: a life hit never hands a boss over
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 12)}, kChannelObjectSamples);
+    h.stand(1, 4);
+    h.stand(2, 6);
+    h.run(2 * kSecond);
+    h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // the owner's own hit
+    h.clear();
+    h.run(2 * kSecond);
+    h.receive(2, Damage{0, placed(7), 0, 1, 1, {}, {}}, kChannelOwnership);  // a life hit: stays
+    CHECK(h.asks() == 0);
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // the eye stun
+    CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {
+    OwnerHarness h(hit_handover_config());  // a build that hands a boss over on a life hit: both holds as before
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 12)}, kChannelObjectSamples);
+    h.stand(1, 4);
+    h.stand(2, 6);
+    h.run(2 * kSecond);
+    h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);
+    h.clear();
+    h.run(2 * kSecond);
+    h.receive(2, Damage{0, placed(7), 0, 1, 1, {}, {}}, kChannelOwnership);
+    CHECK(h.asks() == 0);  // the owner hit it 2 s ago (boss_owner_hit_hold_us)
+  }
+}
+
+TEST_CASE("fix-528: a stun while a boss turn is asked: the answer hands her to the stunner, one change") {
+  TurnHarness h;
+  h.join(3, "Saria");
+  h.receive(3, turns_present("Field", {placed(7)}), kChannelOwnership);
+  h.stand(1, 4);
+  h.stand(2, 6);
+  h.stand(3, 8);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, false)}, kChannelObjectSamples);
+  h.clear();
+  h.run(20 * kSecond);
+  attack_ends(h, 1, 0, 11);
+  h.run(250'000);
+  const auto turn = messages_to<HandoverAsk>(h, 1);
+  REQUIRE(turn.size() == 1);  // the turn, to the next player
+  const std::uint8_t stunner = turn[0].to_player == 2 ? 3 : 2;
+  h.receive(stunner, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  CHECK(messages_to<HandoverAsk>(h, 1).size() == 1);  // no second ask: the pending one is re-aimed
+  h.receive(1, HandoverState{0, placed(7), 0, attack_state(11, false)}, kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(stunner, 1));
   CHECK(h.session.stats().boss_to_hitter == 1);
+}
+
+TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish, changes nothing, and the fight line") {
+  std::vector<std::string> lines;
+  SessionConfig config;
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  OwnerHarness h(config);
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 12)}, kChannelObjectSamples);
+  h.stand(1, 4);
+  h.stand(2, 6);
+  h.stand(3, 8);
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.receive(3, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a non-turn ask pending: kept
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.clear();
+  h.run(2 * kSecond);
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 0)}, kChannelObjectSamples);  // her finish
+  h.receive(3, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  h.run(kSecond);
+  const auto fight = std::find_if(lines.begin(), lines.end(),
+                                  [](const std::string& l) { return l.rfind("boss fight: ", 0) == 0; });
+  REQUIRE(fight != lines.end());
+  CHECK(fight->find("owner changes 1 (turn 0, stun 1, finder 0, unready 0, other 0)") != std::string::npos);
+  CHECK(fight->find("stuns asked 3 given 1, refused: cooldown 0, owner hit 0, ask pending 1, stunner unfit 0, "
+                    "finish 1 (its end)") != std::string::npos);
 }
 
 // ai-turns: a plain enemy takes turns only of a kind its owner's game lists (object_presence::takes_turns), at most

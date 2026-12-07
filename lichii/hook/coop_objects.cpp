@@ -2980,6 +2980,8 @@ public:
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
+        // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
+        sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         NoteBosses(seen, sync_.Owned(), *scene);
         const u8 self =
             session->with_client([](coop::net::Client& c) { return c.player_number(); });
@@ -3131,6 +3133,12 @@ public:
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        {
+            EntryCounts counts = sync_.Entries();  // fix-527-boss phase 1: for coop_boss_game's entry line
+            counts.listed = sync_.EnemiesListed();
+            std::tie(counts.boss_listed, counts.boss_dead) = sync_.BossListed();  // fix-528 phase 1
+            PublishEntryCounts(counts);
+        }
         // Sync digest (coop_digest.h): what we hold of each shared object, every 2 s of server time, for
         // tools/autotest/compare_digest.py to compare with the other games' logs. The entries are built only
         // when a beat is due, not every frame.
@@ -8481,20 +8489,52 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
 // Now it is open only until the take; while the Lifter holds us it is clear, as a held Cucco's is. After a drop the
 // Lifter no longer holds, so it opens again for the retries. It writes only that bit, only when it differs; each
 // change said once, with the Liftable's own state. No Liftable (an older pack, a skin's own player pack): nothing.
+// Row 511 G1 (c): whether our current Link has a Liftable, as LiftGateStep last read it (-1 not read yet, 0 no, 1 yes).
+namespace {
+std::atomic<int> g_our_liftable{-1};
+}  // namespace
+
+std::optional<bool> OurLinkHasLiftable() {
+    const int v = g_our_liftable.load(std::memory_order_relaxed);
+    if (v < 0) return std::nullopt;
+    return v != 0;
+}
+
 void LiftGateStep(CoopPuppet::Guest& guest) {
     constexpr u64 kComponents = 0x270, kLiftable = 0x2c0, kFlags = 0x276;
     constexpr std::uint16_t kTakeBit = 1u << 2;
     static int said = -1;  // the bit as last said: -1 nothing yet
     static u64 said_link = 0;
+    static u64 none_said_link = 0;  // row 511: the Link whose missing Liftable was said
     const auto link = OurLinkActor();
     if (!link) return;
     u64 table = 0, liftable = 0;
     std::uint16_t flags = 0;
     if (!guest.Read(*link + kComponents, &table, sizeof table) || table == 0 ||
-        !guest.Read(table + kLiftable, &liftable, sizeof liftable) || liftable == 0 ||
-        !guest.Read(liftable + kFlags, &flags, sizeof flags)) {
+        !guest.Read(table + kLiftable, &liftable, sizeof liftable)) {
+        return;  // (not read: what was known stays)
+    }
+    // Row 511 G1 (c): read, with or without a Liftable: a lift of our Link is refused at once without one (husky
+    // 0.13.4 log.2: 6 of 6 carries never taken, 0 Liftable lines in all 5 logs; a seed's Player_Child pack served).
+    g_our_liftable.store(liftable != 0 ? 1 : 0, std::memory_order_relaxed);
+    if (liftable == 0) {
+        // review-fix-511 CHANGES 2: only a young Link is ever lifted (Victim: not_young first), and Player_Adult has
+        // no Liftable by design: said for Player_Child only (actor +0x260 -> its name, as the puppet's NameFits).
+        constexpr u64 kActorName = 0x260;
+        u64 text = 0;
+        char name[13] = {};
+        const bool child = guest.Read(*link + kActorName, &text, sizeof text) && text != 0 &&
+                           guest.Read(text, name, sizeof name) && std::memcmp(name, "Player_Child", 13) == 0;
+        if (child && none_said_link != *link) {
+            none_said_link = *link;
+            LOG_INFO(Core, "coop: lift: our Link (at {:#x}) has no Liftable (its Player pack has no LiftableRef: a "
+                           "mod's Player_Child pack): other players cannot carry it, every lift is refused",
+                     *link);
+        }
         return;
     }
+    none_said_link = 0;
+    if (!guest.Read(liftable + kFlags, &flags, sizeof flags)) return;
     const bool holds = CoopPuppet::OurLinkLifterHeld();
     const bool want = CoopLiftPlayer::LiftGateOpen(CoopLiftPlayerGame::OurInputOff(), holds);
     const auto next = static_cast<std::uint16_t>(want ? (flags | kTakeBit) : (flags & ~kTakeBit));

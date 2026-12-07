@@ -1033,7 +1033,7 @@ bool g_ask_focused = false;                // (g_mutex) OK has the title's curso
 constexpr std::uint64_t kAskQuietMs = 700;   // presses this soon after it came up are the ones that brought the title
 
 std::filesystem::path AskFolder() {
-    return CoopIni().parent_path();   // (the game folder: Longshot's bug-reports beside longshot.exe)
+    return CoopFiles::BugReports();   // (Longshot's bug-reports: v4 diagnostics/bug-reports, v3 beside longshot.exe)
 }
 
 void LookForAsk() {

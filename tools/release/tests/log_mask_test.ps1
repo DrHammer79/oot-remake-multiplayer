@@ -151,7 +151,7 @@ try {
     if ($made.Count -eq 1) {
         $names = Get-ZipNames $made[0].FullName
         Test-ZipNames $names @('about-this-pc.txt', 'VERSION.txt', 'coop-options.ini', 'server/coop_server.log', 'hookshot/build/build.log',
-            'hookshot/longshot_log.txt', 'hookshot/coop.ini') 'collect-logs zip'
+            'hookshot/longshot_log.txt', 'hookshot/coop.ini', 'windows-events.txt') 'collect-logs zip'
         $z = [System.IO.Compression.ZipFile]::OpenRead($made[0].FullName)
         try {
             $r = New-Object System.IO.StreamReader($z.GetEntry('hookshot/longshot_log.txt').Open())
