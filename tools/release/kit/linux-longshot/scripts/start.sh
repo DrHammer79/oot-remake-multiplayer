@@ -4,6 +4,8 @@
 #   2. offers a new co-op version when there is one (data/coop-options.ini auto_update: ask, yes, no)
 #   3. builds the game once from your game file (scripts/build.sh), or brings it up to date
 #   4. starts the game; Host and Join are in its menu (the Multiplayer tab)
+# A kit with scripts/squadala-builders.json does 3 on the player's Longshot 4 instead (scripts/longshot-install.sh):
+# Squadala's own program and profile, built on their builder cache; their Longshot is only read.
 #
 #   bash start-squadala.sh                     all of the above
 #   bash start-squadala.sh --game FILE.nup     the game file, no question (also --exefs, --rebuild, --jobs N)
@@ -49,7 +51,7 @@ while (($#)); do
             [[ -n $pr_py ]] || fail 'Problem reports need Python 3 (python3), which this PC does not have.'
             case ${2-} in send | nosend | on | off) ;; *) fail 'Use: --problem-reports send, nosend, on or off' ;; esac
             exec "$pr_py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" "$2" ;;
-        -h | --help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "Unknown option: $1 (bash start-squadala.sh --help lists them)" ;;
     esac
     shift
@@ -105,9 +107,17 @@ if command -v flock >/dev/null 2>&1; then
 fi
 kit_game_running && fail 'The game of this kit is running already. Switch to its window (or close it first).'
 
+v4=0
+if [[ -f $KIT/scripts/squadala-builders.json && -f $KIT/scripts/longshot-install.sh ]]; then
+    . "$KIT/scripts/longshot-find.sh"
+    . "$KIT/scripts/longshot-install.sh"
+    squadala_builders "$KIT/scripts/squadala-builders.json" && v4=1
+fi
+
 # --pack (boredhermit: "it can't build the puppet independently anymore"): the pack made again, nothing else. Its stamp
 # goes, so build.sh makes it whatever it was; the game's own build steps are skipped as on any start (nothing changed).
 if ((pack_only)); then
+    ((!v4)) || fail 'This kit does not make the puppet pack on Longshot 4 yet.'
     [[ -n $(kit_game_exe) ]] || fail 'The game is not built yet: start start-squadala.sh (it builds the game and makes the puppet pack).'
     rm -f "$GAME/mods/contents/0400486024DEC000/coop-puppet/.coop-stamp" "$DATA/pack-asked.txt"   # (and asks again)
     OOT_COOP_PACK_FRESH=1 bash "$KIT/scripts/build.sh" "${build_args[@]}"   # (made, never put back from data/pack-variants)
@@ -147,6 +157,126 @@ if ((!no_update)) && [[ $mode != no ]] && [[ -z ${OOT_COOP_NO_UPDATE-} ]]; then
     esac
 fi
 
+# --- shared by both ways to the game ------------------------------------------------------------
+# A menu entry once (Steam Deck: Steam's "Add a Non-Steam Game" lists it), for this kit. $1: its icon.
+kit_menu_entry() {
+    local apps entry q
+    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    entry=$apps/oot-coop.desktop
+    # (written again when it starts another kit or still has its name up to v0.11.3, "OoT Co-op")
+    if [[ -d $(dirname "$apps") && -z ${OOT_COOP_NO_SHORTCUT-} ]] &&
+        { ! grep -qF -- "$KIT/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null; }; then
+        mkdir -p "$apps"
+        # (the desktop entry spec: inside "...", \ " ` $ are escaped with a backslash)
+        q=${KIT//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
+        {
+            echo '[Desktop Entry]'
+            echo 'Type=Application'
+            echo 'Name=Squadala'
+            echo 'Comment=Ocarina of Time co-op on Longshot: host or join in the game'
+            echo "Exec=bash \"$q/start-squadala.sh\""
+            echo "Path=$KIT"
+            [[ -f $1 ]] && echo "Icon=$1"
+            echo "StartupWMClass=squadala"
+            echo 'Terminal=false'
+            echo 'Categories=Game;'
+        } >"$entry"
+        say "A menu entry 'Squadala' was added (Steam Deck: add it to Steam with 'Add a Non-Steam Game')."
+    fi
+}
+
+# (as Longshot's own builder/linux/longshot-launch: nothing of a launcher's environment goes in; its
+# own update check is off, the kit's updater brings Longshot up to date with co-op)
+kit_clean_env() {
+    local v
+    while IFS='=' read -r v _; do
+        case $v in LONGSHOT_* | PYTHON* | APPDIR | APPIMAGE | ARGV0 | OWD | LD_LIBRARY_PATH) unset "$v" ;; esac
+    done < <(env)
+}
+
+# the window: title "Squadala! v<release>" (VERSION.txt's release, as the Windows module's
+# coop_window_brand.cpp; letters, digits and . - + _ only, else "Squadala!" alone), its class (the menu
+# entry's StartupWMClass) and our logo as the icon longshot.png (Longshot reads these)
+kit_window_env() {
+    local title release
+    title='Squadala!'
+    release=$(kit_version)
+    if [[ -n $release && ${#release} -le 32 && $release =~ ^[A-Za-z0-9.+_-]+$ ]]; then
+        [[ $release == [0-9]* ]] && release="v$release"
+        title="Squadala! $release"
+    fi
+    export HOS_WINDOW_TITLE=$title HOS_WM_CLASS=squadala
+}
+
+# Not exec'd: once the game closes (a crash too), its problems are sent when the player said yes (problem_report.py
+# after-game-bg starts it on its own and returns at once; nothing waits for the upload).
+# 9>&-: the game and everything after it get no copy of the start lock's file (fd 9): a background report still running
+# after a restart from the game's menu would hold the lock, and the start after it would say "starting already".
+# kit_run_game COMMAND...: runs the game and ends this script with it.
+kit_run_game() {
+    local code
+    code=0
+    # (the game's output log, appended each start: over 20 MB it becomes game-output.1.log, so --logs stays quick)
+    if [[ -f $LOGS/game-output.log ]] && (($(stat -c %s -- "$LOGS/game-output.log" 2>/dev/null || echo 0) > 20971520)); then
+        mv -f -- "$LOGS/game-output.log" "$LOGS/game-output.1.log" 2>/dev/null || true
+    fi
+    if kit_tty; then
+        # Row 433: from a terminal the game logs to the terminal alone (Longshot writes logs/longshot_log.txt only when its
+        # stderr goes nowhere: host/hos_main.c, a tty is the console), so --logs found no game log. The same lines into
+        # data/logs/game-output.log too, as without a terminal. tee -i: Ctrl+C stops the game, not the copy of its last lines;
+        # warn-nopipe: a log that cannot be written (a full disk) never stops the game's own output.
+        if [[ -w $LOGS ]] && tee --output-error=warn-nopipe </dev/null >/dev/null 2>&1; then
+            say "--- $(date '+%Y-%m-%d %H:%M:%S') the game, from a terminal" >>"$LOGS/game-output.log"
+            "$@" > >(exec 9>&-; tee -i --output-error=warn-nopipe -a "$LOGS/game-output.log") 2>&1 9>&- || code=$?
+            wait "$!" 2>/dev/null || true   # (the copy's last lines before the problem report and the exit)
+        else
+            "$@" 9>&- || code=$?
+        fi
+    else
+        "$@" >>"$LOGS/game-output.log" 2>&1 9>&- || code=$?
+    fi
+    if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
+        "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" after-game-bg >/dev/null 2>&1 9>&- || true
+    fi
+    if ((code == restart_code)); then
+        say "The game's menu asked for a restart: start-squadala.sh starts again${restart_args[*]:+ (${restart_args[*]})}."
+        # (the lock let go and its file closed, so the start below takes it anew as at any start)
+        if command -v flock >/dev/null 2>&1; then flock -u 9 2>/dev/null || true; fi
+        exec 9>&-
+        cd "$KIT"
+        exec bash "$KIT/start-squadala.sh" "${restart_args[@]}"
+    fi
+    exit "$code"
+}
+
+# --- 3 and 4 on the player's Longshot 4 ----------------------------------------------------------
+if ((v4)); then
+    kit_clean_env
+    install_args=()
+    for ((i = 0; i < ${#build_args[@]}; i++)); do
+        case ${build_args[i]} in
+            --game) install_args+=(--game "${build_args[i + 1]}"); i=$((i + 1)) ;;
+            --rebuild) install_args+=(--repair) ;;
+            --exefs | --jobs) i=$((i + 1)) ;;
+            --check-only) exit 0 ;;
+            *) warn "${build_args[i]} does nothing on Longshot 4." ;;
+        esac
+    done
+    squadala_install "$KIT" ${install_args[@]+"${install_args[@]}"} || fail 'The game is not ready (said why above).'
+    kit_menu_entry "$DATA/squadala-icon.png"
+    py=$(command -v python3 || true)
+    if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
+        "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" at-start || true
+    fi
+    step 'Starting the game: Host or Join in its menu (Multiplayer)'
+    export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA LONGSHOT_CACHE=$SQUADALA_CACHE
+    kit_window_env
+    kit_steam_input_hint
+    export OOT_COOP_KIT_START=1 OOT_COOP_RESTART_LOOP=1
+    cd "${SQUADALA_PROGRAM%/*}"
+    kit_run_game "$SQUADALA_PROGRAM" play --profile "$SQUADALA_PROFILE" --output user
+fi
+
 # --- 3: the game, built once --------------------------------------------------------------------
 if [[ -z $(kit_game_exe) ]] && kit_tty; then
     say ''
@@ -156,30 +286,7 @@ fi
 bash "$KIT/scripts/build.sh" "${build_args[@]}"
 for a in "${build_args[@]}"; do [[ $a == --check-only ]] && exit 0; done
 exe=$(kit_game_exe) || fail 'The game is not built (said why above).'
-
-# A menu entry once (Steam Deck: Steam's "Add a Non-Steam Game" lists it), for this kit.
-apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
-entry=$apps/oot-coop.desktop
-# (written again when it starts another kit or still has its name up to v0.11.3, "OoT Co-op")
-if [[ -d $(dirname "$apps") && -z ${OOT_COOP_NO_SHORTCUT-} ]] &&
-    { ! grep -qF -- "$KIT/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null; }; then
-    mkdir -p "$apps"
-    # (the desktop entry spec: inside "...", \ " ` $ are escaped with a backslash)
-    q=${KIT//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
-    {
-        echo '[Desktop Entry]'
-        echo 'Type=Application'
-        echo 'Name=Squadala'
-        echo 'Comment=Ocarina of Time co-op on Longshot: host or join in the game'
-        echo "Exec=bash \"$q/start-squadala.sh\""
-        echo "Path=$KIT"
-        [[ -f $GAME/longshot.png ]] && echo "Icon=$GAME/longshot.png"
-        echo "StartupWMClass=squadala"
-        echo 'Terminal=false'
-        echo 'Categories=Game;'
-    } >"$entry"
-    say "A menu entry 'Squadala' was added (Steam Deck: add it to Steam with 'Add a Non-Steam Game')."
-fi
+kit_menu_entry "$GAME/longshot.png"
 
 # --- 4: the game --------------------------------------------------------------------------------
 # Your own Link's tunic files on every start, as on Windows (kit-paths.ps1 Set-KitSelfTunic -Painted;
@@ -240,60 +347,12 @@ if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
     "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" at-start || true
 fi
 step 'Starting the game: Host or Join in its menu (Multiplayer)'
-# (as Longshot's own builder/linux/longshot-launch: nothing of a launcher's environment goes in; its
-# own update check is off, the kit's updater brings Longshot up to date with co-op)
-while IFS='=' read -r v _; do
-    case $v in LONGSHOT_* | PYTHON* | APPDIR | APPIMAGE | ARGV0 | OWD | LD_LIBRARY_PATH) unset "$v" ;; esac
-done < <(env)
+kit_clean_env
 export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA
-# the window: title "Squadala! v<release>" (VERSION.txt's release, as the Windows module's
-# coop_window_brand.cpp; letters, digits and . - + _ only, else "Squadala!" alone), its class (the menu
-# entry's StartupWMClass) and our logo as the icon longshot.png (Longshot reads these)
-title='Squadala!'
-release=$(kit_version)
-if [[ -n $release && ${#release} -le 32 && $release =~ ^[A-Za-z0-9.+_-]+$ ]]; then
-    [[ $release == [0-9]* ]] && release="v$release"
-    title="Squadala! $release"
-fi
-export HOS_WINDOW_TITLE=$title HOS_WM_CLASS=squadala
+kit_window_env
 [[ -f $DATA/squadala-icon.png ]] && cp -f -- "$DATA/squadala-icon.png" "$GAME/longshot.png" 2>/dev/null || true
 kit_steam_input_hint   # (player report 202: a Steam Controller outside Steam; a warning only)
 export OOT_COOP_KIT_START=1   # the marker the co-op module looks for (a game started by hand says to use start-squadala.sh)
 export OOT_COOP_RESTART_LOOP=1   # (the game's menu Restart exits with restart_code: this script starts itself again)
 cd "$GAME"
-# Not exec'd: once the game closes (a crash too), its problems are sent when the player said yes (problem_report.py
-# after-game-bg starts it on its own and returns at once; nothing waits for the upload).
-# 9>&-: the game and everything after it get no copy of the start lock's file (fd 9): a background report still running
-# after a restart from the game's menu would hold the lock, and the start after it would say "starting already".
-code=0
-# (the game's output log, appended each start: over 20 MB it becomes game-output.1.log, so --logs stays quick)
-if [[ -f $LOGS/game-output.log ]] && (($(stat -c %s -- "$LOGS/game-output.log" 2>/dev/null || echo 0) > 20971520)); then
-    mv -f -- "$LOGS/game-output.log" "$LOGS/game-output.1.log" 2>/dev/null || true
-fi
-if kit_tty; then
-    # Row 433: from a terminal the game logs to the terminal alone (Longshot writes logs/longshot_log.txt only when its
-    # stderr goes nowhere: host/hos_main.c, a tty is the console), so --logs found no game log. The same lines into
-    # data/logs/game-output.log too, as without a terminal. tee -i: Ctrl+C stops the game, not the copy of its last lines;
-    # warn-nopipe: a log that cannot be written (a full disk) never stops the game's own output.
-    if [[ -w $LOGS ]] && tee --output-error=warn-nopipe </dev/null >/dev/null 2>&1; then
-        say "--- $(date '+%Y-%m-%d %H:%M:%S') the game, from a terminal" >>"$LOGS/game-output.log"
-        ./longshot > >(exec 9>&-; tee -i --output-error=warn-nopipe -a "$LOGS/game-output.log") 2>&1 9>&- || code=$?
-        wait "$!" 2>/dev/null || true   # (the copy's last lines before the problem report and the exit)
-    else
-        ./longshot 9>&- || code=$?
-    fi
-else
-    ./longshot >>"$LOGS/game-output.log" 2>&1 9>&- || code=$?
-fi
-if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
-    "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" after-game-bg >/dev/null 2>&1 9>&- || true
-fi
-if ((code == restart_code)); then
-    say "The game's menu asked for a restart: start-squadala.sh starts again${restart_args[*]:+ (${restart_args[*]})}."
-    # (the lock let go and its file closed, so the start below takes it anew as at any start)
-    if command -v flock >/dev/null 2>&1; then flock -u 9 2>/dev/null || true; fi
-    exec 9>&-
-    cd "$KIT"
-    exec bash "$KIT/start-squadala.sh" "${restart_args[@]}"
-fi
-exit "$code"
+kit_run_game ./longshot
