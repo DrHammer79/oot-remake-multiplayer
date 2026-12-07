@@ -548,6 +548,28 @@ TEST_CASE("event result: nothing is set while an event of ours runs") {
     CHECK(s.Applied().contains(kLadder));
 }
 
+TEST_CASE("event result: issue 194: an event of ours longer than kTryMs does not end the try, its clock waits too") {
+    // A door or an item cutscene starting just after the decision: the try's 3 s ran out behind it and the timed lifts
+    // never rose here ("not set here").
+    Cave cave;
+    cave.asker.Build(cave.g);
+    cave.g.Put<std::uint64_t>(kMain + CoopLiveEvents::addr::kEventStatePtr, 0x40000);
+    CoopEventResult::Setter s(cave.Finder());
+    s.Visit(kDeku);
+    REQUIRE(s.Want(kLadder, kDeku));
+    std::uint64_t now = 1000;
+    cave.Frame(s, now += 16);  // the try begins (malloc + its first frame), no event yet
+    cave.g.Put<std::uint64_t>(0x40000 + CoopLiveEvents::addr::kEventSession, 0x50000);
+    const int before = cave.executes;
+    for (int f = 0; f < 400; ++f) cave.Frame(s, now += 16);  // 6.4 s, twice kTryMs
+    CHECK(cave.executes == before);
+    CHECK_FALSE(Noted(s.TakeNotes(), "not set here"));
+    cave.g.Put<std::uint64_t>(0x40000 + CoopLiveEvents::addr::kEventSession, 0);  // it ended
+    for (int f = 0; f < 20; ++f) cave.Frame(s, now += 16);
+    CHECK(s.Applied().contains(kLadder));
+    CHECK(Noted(s.TakeNotes(), "behind an event of ours"));
+}
+
 TEST_CASE("event result: a wanted event is dropped once our game played it or we left its scene") {
     Cave cave;
     cave.asker.Build(cave.g);
