@@ -342,6 +342,38 @@ try {
     Check (-not ($lcText -match "KitLocalKeys \+ @\('OOT_COOP_LOCAL_HOST'.*\{ \`$saved")) 'the starts put back every variable of KitLocalRunKeys (one list)'
     foreach ($k in 'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'HOS_FULLSCREEN', 'OOT_COOP_LOCAL_HOST') { Check ($script:KitLocalRunKeys -contains $k) "the starts put back $k" }
 
+    # --- Longshot v4 (design-longshot4-ui 0048 + 0028): LONGSHOT_SET's Field of view, Skip title screen off for the run ---
+    Check ($script:KitLocalRunKeys -contains 'LONGSHOT_SET') 'v4: the starts put back LONGSHOT_SET'
+    Check (-not ($script:KitLocalRunKeys -contains 'HOS_SYSTEM_MODS_OFF')) 'v4 0028: no system mod turned off (Skip opening stays the player''s)'
+    Check ((Add-KitEnvEntry '' 'skip-title') -eq 'skip-title') 'v4: a list with one entry'
+    Check ((Add-KitEnvEntry 'discord, skip-title' 'skip-title') -eq 'discord,skip-title') 'v4: an entry already there is not doubled, the player''s kept'
+    Check ((Add-KitEnvEntry 'system/fov:field_of_view=90,system/cheats:debug_tools=1' 'system/fov:field_of_view=150') -eq 'system/cheats:debug_tools=1,system/fov:field_of_view=150') 'v4: a LONGSHOT_SET entry for the same mod:key is replaced, the others kept'
+    $prof = Join-Path $root 'v4-profile'
+    Check ((Get-KitLocalFovRunSet '') -eq 'system/fov:field_of_view=150') 'v4 0048: no profile (system mods at their defaults): Field of view 150'
+    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: no settings.toml yet: Field of view 150'
+    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`nfield_of_view = 120`n"
+    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: a field_of_view under another mod''s table is not the Field of view'
+    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`n`r`n[`"system/fov`"]`r`nfield_of_view = 120`r`n[lines]`npad_a = `"1,2`"`n"
+    Check ((Get-KitLocalFovRunSet $prof) -eq '') 'v4 0048: the player chose 120%: no LONGSHOT_SET entry (their choice wins)'
+    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 100 # kept`n"
+    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: the row''s own 100%: Field of view 150'
+    $was = $script:KitLocalListsAtLoad
+    $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=1' }
+    Set-KitLocalEnvironment 2 27561 'pw' 0
+    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0,system/fov:field_of_view=150') "v4 0048 + 0028: a game of the session starts with Skip title screen off and the Field of view entry, the player's other entries kept ($env:LONGSHOT_SET)"
+    Check (-not $env:HOS_SYSTEM_MODS_OFF) 'v4 0028: no system mod turned off'
+    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 130`n"
+    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
+    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0') "v4 0048: game 1 whose player chose 130%: no Field of view entry, Skip title screen still off ($env:LONGSHOT_SET)"
+    $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $null }
+    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
+    Check ($env:LONGSHOT_SET -eq 'system/skip-title:skip_title_screen=0') "v4 0028: no entries of the player's: Skip title screen off alone ($env:LONGSHOT_SET)"
+    $script:KitLocalListsAtLoad = $was
+    foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    $playText = Read-File (Join-Path $scripts 'play.ps1')
+    Check ($playText -match "if \(\`$Mode -in 'host', 'join', 'change'\) \{[^}]*Set-KitSessionLists") 'v4 0028: play.ps1''s Host and Join starts turn Skip title screen off for the run'
+    Check ($lcText -match '(?s)LICHII_COOP_LOCAL_SPLIT = "\$Players".{0,400}Set-KitSessionLists -Fov') 'v4: split screen''s game starts with the same two lists'
+
     # --- The session's port and password ---
     $p = Get-KitLocalPort
     Check ($p -ge 27560 -and $p -lt 27600) "port: a free one from 27560 ($p)"

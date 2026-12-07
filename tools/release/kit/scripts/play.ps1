@@ -689,6 +689,10 @@ if ($Hookshot) {
         }
         exit 0
     }
+    if ($Mode -in 'host', 'join', 'change') {   # (a session from this start: Longshot v4's Skip title screen waits, 0028)
+        . (Join-Path $PSScriptRoot 'local-coop.ps1')
+        Set-KitSessionLists
+    }
     $game = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
     if ($game) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $game.Id } catch { } }   # (sending on: after it closes)
     Write-Host "Game started. Its log (longshot_log.txt in the game's logs folder) says 'coop: module loaded', then 'coop: connected'."
