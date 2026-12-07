@@ -1386,6 +1386,115 @@ TEST_CASE("objects: delete events: an enemy of ours the game deleted with no dea
     CHECK_FALSE(Listed(step, id));
 }
 
+// fix-527-boss K2: our game's own delete of an enemy we own, near our Link, at our room change or in an event our
+// game plays, is the door's / the event's: no `gone` (the friend still in that room keeps it); it stays listed as
+// away. A plain delete (a Leever sinking) is still gone for everyone.
+namespace {
+constexpr std::uint64_t kK2Base = 5'000 * kMs;  // a clock well past 0 (the event window looks 2 s back)
+
+// Our Keese, owned (epoch 3), deleted by our game: off the walk at kK2Base (its deleted_at).
+proto::ObjectId K2Deleted(Sync& sync) {
+    sync.SetDeleteEvents(true);
+    sync.SetPlayer(proto::Vec3{3.0f, 0.0f, 0.0f});
+    Tick(sync, kK2Base - 40 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Keese")});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1, 3);
+    Tick(sync, kK2Base - 30 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Keese")});
+    sync.GameDeleted(0x100, kK2Base - 20 * kMs);
+    Tick(sync, kK2Base, {});
+    REQUIRE(sync.LeftCount() == 1);
+    return id;
+}
+
+// The presence lists sent while it is away (from the walk after the decision to its kAwayKeepUs): at least one (the
+// 2 s beat), each listing it.
+bool K2StillListed(Sync& sync, const proto::ObjectId& id) {
+    std::size_t lists = 0;
+    for (std::uint64_t t = kK2Base + Sync::kLeftWaitUs + 100 * kMs; t < kK2Base + Sync::kLeftWaitUs + Sync::kAwayKeepUs;
+         t += 100 * kMs) {
+        const Step step = Tick(sync, t, {});
+        for (const auto& p : All<proto::ObjectPresent>(step)) {
+            ++lists;
+            if (std::none_of(p.objects.begin(), p.objects.end(), [&id](const auto& o) { return o.id == id; })) {
+                return false;
+            }
+        }
+    }
+    return lists > 0;
+}
+}  // namespace
+
+TEST_CASE("objects: fix-527-boss K2: a delete 0.5 s before our room change tells no gone, it stays listed") {
+    Sync sync;
+    sync.SetOurRoom(3, kK2Base - 1'000 * kMs);
+    const proto::ObjectId id = K2Deleted(sync);
+    sync.SetOurRoom(4, kK2Base + 500 * kMs);  // the door's room change comes after the delete
+    const Step step = Tick(sync, kK2Base + Sync::kLeftWaitUs, {});
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    CHECK(sync.LeftCount() == 0);
+    CHECK(sync.AwayCount() == 1);
+    CHECK(K2StillListed(sync, id));
+    CHECK(sync.Entries().away == 1);
+    CHECK(sync.Entries().left_told == 0);
+}
+
+TEST_CASE("objects: fix-527-boss K2: a delete 0.5 s after our room change tells no gone") {
+    Sync sync;
+    sync.SetOurRoom(3, kK2Base - 2'000 * kMs);
+    sync.SetOurRoom(4, kK2Base - 500 * kMs);
+    const proto::ObjectId id = K2Deleted(sync);
+    const Step step = Tick(sync, kK2Base + Sync::kLeftWaitUs, {});
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    CHECK(sync.AwayCount() == 1);
+    CHECK(K2StillListed(sync, id));
+}
+
+TEST_CASE("objects: fix-527-boss K2: a delete 1 s after our event ended tells no gone, 3 s after: gone") {
+    {
+        Sync sync;
+        sync.SetEvent(true, kK2Base - 3'000 * kMs, false);  // another player's event played here counts too
+        sync.SetEvent(false, kK2Base - 1'000 * kMs);
+        K2Deleted(sync);
+        CHECK(All<proto::ObjectRemove>(Tick(sync, kK2Base + Sync::kLeftWaitUs, {})).empty());
+        CHECK(sync.AwayCount() == 1);
+    }
+    {
+        Sync sync;
+        sync.SetEvent(true, kK2Base - 4'000 * kMs);
+        sync.SetEvent(false, kK2Base - 3'000 * kMs);
+        K2Deleted(sync);
+        CHECK(All<proto::ObjectRemove>(Tick(sync, kK2Base + Sync::kLeftWaitUs, {})).size() == 1);
+    }
+    {
+        Sync sync;  // an event beginning 0.5 s after the delete (the door's)
+        K2Deleted(sync);
+        sync.SetEvent(true, kK2Base + 500 * kMs);
+        CHECK(All<proto::ObjectRemove>(Tick(sync, kK2Base + Sync::kLeftWaitUs, {})).empty());
+    }
+}
+
+TEST_CASE("objects: fix-527-boss K2: a plain delete (no event, room the same or not known) is gone as before") {
+    for (const int before : {3, -1}) {
+        Sync sync;
+        sync.SetOurRoom(before, kK2Base - 1'000 * kMs);
+        const proto::ObjectId id = K2Deleted(sync);
+        sync.SetOurRoom(before == -1 ? 4 : 3, kK2Base + 500 * kMs);  // unknown -> known, or the same room: no change
+        const auto removes = All<proto::ObjectRemove>(Tick(sync, kK2Base + Sync::kLeftWaitUs, {}));
+        REQUIRE(removes.size() == 1);
+        CHECK(removes[0].id == id);
+        CHECK(removes[0].reason == proto::RemoveReason::gone);
+        CHECK(sync.AwayCount() == 0);
+        CHECK(sync.Entries().left_told == 1);
+    }
+    {
+        Sync sync;  // a room change 1.5 s before the delete is not the door's
+        sync.SetOurRoom(3, kK2Base - 3'000 * kMs);
+        sync.SetOurRoom(4, kK2Base - 1'500 * kMs);
+        K2Deleted(sync);
+        CHECK(All<proto::ObjectRemove>(Tick(sync, kK2Base + Sync::kLeftWaitUs, {})).size() == 1);
+    }
+}
+
 // skulltula-0118 follow-up (review-geno): a director's copy of another game's
 // late enemy (here a Wolfos only the host's game made: a late encounter) that the server
 // handed to us (its maker's one left) and that our game then deletes with no
@@ -9515,12 +9624,86 @@ TEST_CASE("objects: Meg's decoys come from her owner's game only, a copy's own a
     CHECK(*b.IdOf(0x211) == seat_right.id);
     CHECK(*b.IdOf(0x221) == seat_left.id);
     CHECK(b.Removes().empty());
+    // (fix-527-boss K4: an add first seen in the one walk right after the turn was laid as A's and is still shared;
+    // one walk later A's copy's own new ones are deleted.)
+    Tick(a, at, {meg_a, Enemy(0x110, ~0ULL, 1, 3.0f, decoy), Enemy(0x111, ~0ULL, 1, -3.0f, decoy),
+                 Enemy(0x112, ~0ULL, 1, 6.0f, decoy)},
+         1);
+    at += 100 * kMs;
     Tick(a, at, {meg_a, Enemy(0x110, ~0ULL, 1, 3.0f, decoy), Enemy(0x111, ~0ULL, 1, -3.0f, decoy),
                  Enemy(0x112, ~0ULL, 1, 6.0f, decoy), Enemy(0x130, ~0ULL, 1, 12.0f, decoy)},
          1);
     CHECK(a.IdOf(0x110));
     CHECK_FALSE(a.IdOf(0x130));
     CHECK(a.Removes() == std::vector<std::uint64_t>{0x130});
+}
+
+// fix-527-boss K4: who keeps a boss's add is judged at the walk that first sees it. An add laid while the boss was
+// ours and first seen in the ONE walk right after the owner news is ours (the new owner's copy never made it); a
+// copy's own add later is refused as before (row 231); an add another game announced is never shared again by a game
+// that just became the owner; no boss near: as before.
+TEST_CASE("objects: fix-527-boss K4: an add seen one walk after the boss's hand-over is shared, a later one refused") {
+    const std::string gohma = "Enemy_DungeonBoss_Gohma";
+    const std::string egg = "Enemy_DungeonBoss_Gohma_Egg";
+    Sync a;
+    const Seen boss = Enemy(0x100, 0x77, 16, 0.0f, gohma);
+    Tick(a, 0, {boss}, 1);
+    const proto::ObjectId boss_id = *a.IdOf(0x100);
+    Own(a, boss_id, 1);
+    Tick(a, 50 * kMs, {boss}, 1);
+    // Her attack ends with the egg laid as ours; the turn to player 2 is Applied in the same walk.
+    Own(a, boss_id, 2, 1);
+    Tick(a, 100 * kMs, {boss}, 1);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(a, 150 * kMs, {boss, Enemy(0x110, ~0ULL, 1, 3.0f, egg)}, 1));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].actor == egg);
+    CHECK(spawns[0].id.kind == proto::ObjectKind::made);
+    CHECK(spawns[0].id.maker == 1);
+    CHECK(a.IdOf(0x110));
+    CHECK(a.Removes().empty());
+    // A copy's own egg 1.5 s after the hand-over: refused (deleted) as before.
+    Tick(a, 1'600 * kMs, {boss, Enemy(0x110, ~0ULL, 1, 3.0f, egg), Enemy(0x120, ~0ULL, 1, -3.0f, egg)}, 1);
+    CHECK_FALSE(a.IdOf(0x120));
+    CHECK(a.Removes() == std::vector<std::uint64_t>{0x120});
+    CHECK(a.Entries().minions_deleted == 1);
+}
+
+TEST_CASE("objects: fix-527-boss K4: an add another game announced is not shared again by the game that just became the owner") {
+    const std::string gohma = "Enemy_DungeonBoss_Gohma";
+    const std::string egg = "Enemy_DungeonBoss_Gohma_Egg";
+    // A (player 1) owned her and laid an egg: its spawn reaches B.
+    Sync a;
+    const Seen boss_a = Enemy(0x100, 0x77, 16, 0.0f, gohma);
+    Tick(a, 0, {boss_a}, 1);
+    const proto::ObjectId boss_id = *a.IdOf(0x100);
+    Own(a, boss_id, 1);
+    Tick(a, 50 * kMs, {boss_a}, 1);
+    const auto laid = All<proto::ObjectSpawn>(Tick(a, 100 * kMs, {boss_a, Enemy(0x110, ~0ULL, 1, 3.0f, egg)}, 1));
+    REQUIRE(laid.size() == 1);
+    // B: the boss turns to B in the same moment; A's egg is being made here, not yet bound.
+    Sync b;
+    const Seen boss_b = Enemy(0x200, 0x77, 16, 0.0f, gohma);
+    Tick(b, 0, {boss_b}, 2);
+    Own(b, boss_id, 1);
+    Tick(b, 50 * kMs, {boss_b}, 2);
+    b.Receive(laid[0]);
+    Own(b, boss_id, 2, 1);
+    Tick(b, 100 * kMs, {boss_b}, 2);
+    REQUIRE(b.Creates().size() == 1);
+    const auto shared = All<proto::ObjectSpawn>(Tick(b, 150 * kMs, {boss_b, Enemy(0x210, ~0ULL, 1, 3.0f, egg)}, 2));
+    CHECK(std::none_of(shared.begin(), shared.end(), [&egg](const proto::ObjectSpawn& s) { return s.actor == egg; }));
+    CHECK_FALSE(b.IdOf(0x210));  // (waits for its bind as A's copy)
+    CHECK(b.Removes().empty());
+}
+
+TEST_CASE("objects: fix-527-boss K4: an add with no boss near is as before") {
+    Sync a;
+    Tick(a, 0, {}, 1);
+    const auto spawns =
+        All<proto::ObjectSpawn>(Tick(a, 50 * kMs, {Enemy(0x110, ~0ULL, 1, 3.0f, "Enemy_DungeonBoss_Gohma_Egg")}, 1));
+    CHECK(a.Removes().empty());
+    CHECK(a.Entries().minions_deleted == 0);
+    (void)spawns;
 }
 
 TEST_CASE("row 222: a battle manager is flagged for the server's option C only by a game that does not share orders") {
