@@ -43,6 +43,7 @@
 #include "coop_runtime.h"
 #include "coop_settings.h"
 #include "coop_title.h"
+#include "coop_host_sym.h"
 #include "hos_coop_texture.h"
 
 #ifdef _WIN32
@@ -75,14 +76,7 @@ constexpr auto kStep = std::chrono::milliseconds(20);
 class GameTextures final : public CoopLookTunic::Textures {
 public:
     GameTextures() {
-#ifdef _WIN32
-        HMODULE exe = GetModuleHandleW(nullptr);
-        const auto look = [exe](const char* name) {
-            return exe != nullptr ? reinterpret_cast<void*>(GetProcAddress(exe, name)) : nullptr;
-        };
-#else
-        const auto look = [](const char* name) { return dlsym(RTLD_DEFAULT, name); };
-#endif
+        const auto look = [](const char* name) { return CoopHostSym::Find(name); };   // (host_sym, then the exe)
         list_ = reinterpret_cast<hos_coop_textures_fn>(look("hos_coop_textures"));
         override_ = reinterpret_cast<hos_coop_texture_override_fn>(look("hos_coop_texture_override"));
         if (list_ == nullptr || override_ == nullptr) {

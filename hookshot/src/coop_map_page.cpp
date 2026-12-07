@@ -21,6 +21,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "coop_host_sym.h"
 #include "coop_hook.h"        // CurrentMapView: the places in the shake line
 #include "coop_hud_layout.h"
 #include "coop_map_shake.h"   // row 521 phase 1
@@ -48,13 +49,8 @@ using MenuStateFn = int (*)(HosCoopMenuState*);
 
 // One of patch 0018's exports, by name in the exe: dllexport on Windows; on Linux the exe's link exports it by name
 // (patch 0001, as 0008's and 0015's) and dlsym finds it. Nothing in a Longshot without it.
-void* FindExport(const char* name) {
-#ifdef _WIN32
-    return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(nullptr), name));
-#else
-    return dlsym(RTLD_DEFAULT, name);
-#endif
-}
+// On Longshot v4 the bridge's HosCoopApi.host_sym answers first (coop_host_sym.h, design-longshot4-p4 R1).
+void* FindExport(const char* name) { return CoopHostSym::Find(name); }
 
 MenuStateFn FindMenuState() {
     static const MenuStateFn fn = [] {
