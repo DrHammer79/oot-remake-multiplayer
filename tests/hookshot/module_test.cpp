@@ -2858,8 +2858,8 @@ TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is t
     CHECK(forms.find("gauge.Hooked() && key_ != 0 && form_ != 0") != std::string::npos);
 }
 
-TEST_CASE("hookshot: patch-v4 0020 (design-longshot4-install I1): the module's one home is <version>/squadala, whichever builds/<name>/ plays") {
-    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0020-coop-v4-module-home.patch");
+TEST_CASE("hookshot: patch-v4 0027 (design-longshot4-install I1): the module's one home is <version>/squadala, whichever builds/<name>/ plays") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0027-coop-v4-module-home.patch");
     CHECK(NewFile(patch, "host/hos_coop_home.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_home.h"));
     char out[64];
     auto home = [&](const char* exe, std::size_t cap = sizeof out) {

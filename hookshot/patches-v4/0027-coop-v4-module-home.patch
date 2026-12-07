@@ -1,6 +1,6 @@
 coop: v4 the module's one home is <version>/squadala/ (design-longshot4-install section 3): the bridge loads hookshot_coop from two folders above the game program, whichever builds/<name>/ plays; api.game_dir names that home
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0020-coop-v4-module-home.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0027-coop-v4-module-home.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
 index 13b3f9999..29fd50635 100644
@@ -96,7 +96,7 @@ index 000000000..a78a2af90
 @@ -0,0 +1,43 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 +   The co-op module's one home on Longshot 4 (oot-remake-multiplayer, design-longshot4-install section 3). patches-v4
-+   0020 adds this file (Longshot's host/hos_coop_home.h is the same file) and host/coop_bridge.c hos_coop_boot calls it.
++   0027 adds this file (Longshot's host/hos_coop_home.h is the same file) and host/coop_bridge.c hos_coop_boot calls it.
 +
 +   The builder plays a profile's game from <version>/builds/<name>/ (docs/dev/reference/build.md "Play: the version
 +   folder and the profile"): builds/default, or builds/<stamp> for a profile with accepted code mods, a NEW folder the
