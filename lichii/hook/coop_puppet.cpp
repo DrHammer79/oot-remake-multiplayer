@@ -2105,7 +2105,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy). Here, in
             // the real Player's branch (it returns below: review-fix-511 CHANGES 1), shown and not parked.
             if (slot.number < kDonorBase && !slot.native_parked &&
-                slot.steps.Frame(slot.actor,
+                slot.steps_watch.Frame(slot.actor,
                                  t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
                 const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
                 Say(CoopPuppetSound::StepsLine(slot.number, user,
