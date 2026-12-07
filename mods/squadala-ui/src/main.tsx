@@ -10,20 +10,29 @@
 // Back: the engine closes a focused window on Esc and B. The mod then sends `input back`; when the module took it
 // (a page to go back to, a field's typing to end), the window opens again on the page it now shows; when not, it
 // stays closed and the tab is hidden, as Back with nowhere to go closed Hookshot's menu.
+// Picture (row 0019): a tab's flat picture is a Canvas square over the help card; a live one draws nothing there: the
+// window tells the module the game's picture right of it (`rect`), and the module turns the camera around Link there.
+// Wants (rows 0037, 0072): `longshot` opens Longshot's Insert menu (settingsHost.open); `restart` asks once more in the
+// window, then the module restarts through the kit (`how` kit) or Longshot's builder restarts the game (`how` longshot,
+// modsHost.restartToApply).
 import ipc from "longshot/ipc";
+import settingsHost from "longshot/settings-host";
+import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
 import { action } from "longshot/input";
-import { ButtonPrompt, Pressable, Text, Window, mount, styles } from "longshot/ui";
+import { ButtonPrompt, Canvas, Pressable, Text, Window, mount, screen, styles } from "longshot/ui";
 import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
-  CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame,
+  CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba, shapePoints,
 } from "./proto.ts";
-import type { FromModule, InputEv, Page, Row } from "./proto.ts";
+import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
 
 const MOD_VERSION = "0.1.0";
 const TITLE = "Squadala";
 const RETRY_SECONDS = 2;
+const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
+const CHROME = 8;           // (virtual px the window's border adds round its body)
 
 const s = styles({
   body: { flexDirection: "column", gap: 12, padding: 16, size: { width: 720 } },
@@ -37,6 +46,8 @@ const s = styles({
   helpTitle: { fontWeight: "bold" },
   gold: { color: "#e8c050" },
   prompts: { flexDirection: "row", gap: 16, alignItems: "center" },
+  picture: { size: { width: PICTURE_SIZE, height: PICTURE_SIZE }, alignSelf: "center" },
+  question: { flexDirection: "column", gap: 12, padding: 12 },
 });
 
 // ---- the link ----
@@ -47,8 +58,13 @@ interface State {
   tabs: string[];
   tab: number;
   pages: Map<number, Page>;
+  pictures: Map<number, Picture>;
+  /** The module's restart question (`want restart`), while the window asks it */
+  question: { text: string; how: "kit" | "longshot" } | null;
 }
-const state: State = { connected: false, mismatch: false, tabs: [], tab: 0, pages: new Map() };
+const state: State = {
+  connected: false, mismatch: false, tabs: [], tab: 0, pages: new Map(), pictures: new Map(), question: null,
+};
 
 let conn: ReturnType<typeof ipc.connect> | null = null;
 let tried = 0;          // the endpoint tried now (endpoints()'s index)
@@ -90,7 +106,11 @@ function connectNext(): void {
     }
   });
   send({ t: "hello", v: VERSION, mod: MOD_VERSION, lang: "", pid: ipc.pid });
-  if (win?.isOpen) send({ t: "show", tab: state.tab });   // (a reconnect: the window still open)
+  rectSent = "";
+  if (win?.isOpen) {   // (a reconnect: the window still open)
+    send({ t: "show", tab: state.tab });
+    sendRect();
+  }
 }
 
 function dropped(): void {
@@ -126,6 +146,9 @@ function receive(m: FromModule): void {
     case "page":
       state.pages.set(m.tab, m);
       break;
+    case "picture":
+      state.pictures.set(m.tab, m);
+      break;
     case "input_r": {
       const tab = backs.get(m.seq);
       if (tab !== undefined) {
@@ -138,7 +161,11 @@ function receive(m: FromModule): void {
     case "want":
       if (m.what === "open" && m.tab !== undefined) openWindow(m.tab, true);
       else if (m.what === "close") closeWindow(false);
-      // (longshot, restart: design-longshot4-ui group G2)
+      else if (m.what === "longshot") openLongshot();
+      else if (m.what === "restart") {
+        state.question = { text: m.text || "Restart the game now?", how: m.how === "kit" ? "kit" : "longshot" };
+        openWindow(state.tab, true);
+      }
       break;
     default:
       break;
@@ -151,6 +178,49 @@ function press(ev: InputEv, arg = 0, arg2 = 0): number {
   send({ t: "input", seq: n, tab: state.tab, ev, arg, arg2 });
   return n;
 }
+
+// ---- the wants ----
+
+/** Longshot's own Insert menu (row 0037: the pause tab's Longshot Settings), as its key opens it */
+function openLongshot(): void {
+  try {
+    settingsHost.open();
+  } catch (e) {
+    console.log(`squadala: Longshot's menu did not open: ${e}`);
+  }
+}
+
+/** The restart question answered (row 0072): yes restarts through the kit (the module) or Longshot's builder */
+function answer(yes: boolean): void {
+  const q = state.question;
+  state.question = null;
+  if (!q) return;
+  send({ t: "restart", answer: yes ? "yes" : "no" });
+  if (yes && q.how === "longshot") {
+    modsHost.restartToApply().catch((e: unknown) => console.log(`squadala: the restart was not taken: ${e}`));
+  }
+  render();
+}
+
+// ---- the live picture's place (row 0019) ----
+
+let bodyWidth = 0;    // (the window's body, virtual px, as laid out)
+let rectSent = "";    // (the last `rect`, to send only a change)
+
+function sendRect(): void {
+  const open = !!win?.isOpen && state.connected;
+  const r = open ? liveRect(bodyWidth + CHROME, screen()) : null;
+  const msg = r ? { t: "rect", tab: state.tab, ...r, open: true }
+    : { t: "rect", tab: state.tab, x0: 0, y0: 0, x1: 0, y1: 0, aspect: 0, open: false };
+  const key = JSON.stringify(msg);
+  if (key === rectSent) return;
+  rectSent = key;
+  send(msg);
+}
+
+every(1, () => {   // (no event says the game's window changed size: read it again)
+  if (win?.isOpen) sendRect();
+});
 
 // ---- the window ----
 
@@ -166,6 +236,7 @@ function openWindow(tab: number, focus: boolean): void {
   else if (!win.isOpen) win.open();
   if (changed) send({ t: "show", tab });
   render();
+  sendRect();
 }
 
 function closeWindow(hide: boolean): void {
@@ -175,6 +246,7 @@ function closeWindow(hide: boolean): void {
   win = null;
   closing = false;
   if (hide) send({ t: "hide", tab: state.tab });
+  sendRect();
 }
 
 /** The engine closed it (Esc, B, its close box, the Open Squadala key): the module's Back */
@@ -182,6 +254,12 @@ function onClosed(): void {
   if (closing) return;
   win?.unmount();
   win = null;
+  sendRect();
+  if (state.question) {   // (B or Esc on the question: not now, and the page stays)
+    answer(false);
+    openWindow(state.tab, true);
+    return;
+  }
   if (!state.connected) return;
   const n = press("back");
   backs.set(n, state.tab);
@@ -199,22 +277,62 @@ function render(): void {
 function Squadala(_: { v: number }): UiNode {
   return (
     <Window title={TITLE} dock="start" closeOn="open" onClose={onClosed}>
-      <Column style={s.body}>
+      <Column style={s.body} onLayout={(size) => {
+        if (size.width !== bodyWidth) {
+          bodyWidth = size.width;
+          sendRect();
+        }
+      }}>
         {!state.connected ? <Text style={s.note}>Connecting to co-op...</Text>
           : state.mismatch ? <Text style={s.note}>Squadala needs its matching game build.</Text>
+          : state.question ? <QuestionView text={state.question.text} />
           : <Tabs titles={state.tabs} selected={state.tab} onChange={(i) => openWindow(i, false)}>
-              {state.tabs.map((_, i) => (i === state.tab ? <PageView key={i} page={state.pages.get(i)} /> : <Column key={i} />))}
+              {state.tabs.map((_, i) => (i === state.tab
+                ? <PageView key={i} page={state.pages.get(i)} picture={state.pictures.get(i)} /> : <Column key={i} />))}
             </Tabs>}
       </Column>
     </Window>
   );
 }
 
-function PageView({ page }: { page: Page | undefined }): UiNode {
+/** The module's restart question (row 0072): Restart now (focused: the player asked twice already) or Not now */
+function QuestionView({ text }: { text: string }): UiNode {
+  return (
+    <Column style={s.question}>
+      <Text style={s.helpTitle}>{text}</Text>
+      <Pressable style={s.row} focusKey="restart:yes" autoFocus label="Restart now" onPress={() => answer(true)}>
+        <Text style={s.name}>Restart now</Text>
+      </Pressable>
+      <Pressable style={s.row} focusKey="restart:no" label="Not now" onPress={() => answer(false)}>
+        <Text style={s.name}>Not now</Text>
+      </Pressable>
+    </Column>
+  );
+}
+
+/** A tab's flat picture (row 0019): its shapes in a square, drawn in order; a live one shows the game beside the
+ *  window instead, so nothing is drawn here */
+function PictureView({ picture }: { picture: Picture | undefined }): UiNode {
+  if (!picture || picture.live || picture.shapes.length === 0) return null;
+  return (
+    <Canvas style={s.picture} onDraw={(d) => {
+      for (const shape of picture.shapes) {
+        const points = shapePoints(shape, PICTURE_SIZE);
+        if (!points) continue;
+        const color = rgba(shape[0]);
+        if (shape[1]) d.path({ points, closed: true, stroke: color, lineWidth: 2 });
+        else d.path({ points, closed: true, fill: color });
+      }
+    }} />
+  );
+}
+
+function PageView({ page, picture }: { page: Page | undefined; picture: Picture | undefined }): UiNode {
   if (!page) return <Text style={s.note}>...</Text>;
   return (
     <Column style={{ gap: 4 }}>
       {page.rows.map((r, i) => <RowView key={`${page.tab}:${i}`} row={r} index={i} page={page} />)}
+      <PictureView picture={picture} />
       {(page.help_title || page.help || page.hint || page.gold) ? (
         <Column style={s.help}>
           {page.help_title ? <Text style={s.helpTitle}>{page.help_title}</Text> : null}
