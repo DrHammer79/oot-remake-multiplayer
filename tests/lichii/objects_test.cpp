@@ -1438,6 +1438,27 @@ TEST_CASE("objects: fix-527-boss K2: a delete 0.5 s before our room change tells
     CHECK(sync.Entries().left_told == 0);
 }
 
+// Review review-fix-boss-0140 CHANGES 1: a K2 away entry is one our game deleted: at its end it is left with no
+// remove, and NOT kept in still_ours_ (meant for actors our game still holds: it would block the new owner's encounter
+// copy here for kStillOursUs).
+TEST_CASE("objects: fix-527-boss K2: an away entry our game deleted ends as left, not held in still_ours_") {
+    Sync sync;
+    sync.SetOurRoom(3, kK2Base - 1'000 * kMs);
+    K2Deleted(sync);
+    sync.SetOurRoom(4, kK2Base + 500 * kMs);
+    Tick(sync, kK2Base + Sync::kLeftWaitUs, {});
+    REQUIRE(sync.AwayCount() == 1);
+    (void)sync.TakeNotes();
+    const Step end = Tick(sync, kK2Base + Sync::kLeftWaitUs + Sync::kAwayKeepUs, {});
+    CHECK(sync.AwayCount() == 0);
+    CHECK(sync.StillOursCount() == 0);
+    CHECK(All<proto::ObjectRemove>(end).empty());
+    const auto notes = sync.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("deleted by our game at our room change / in our event") != std::string::npos;
+    }));
+}
+
 TEST_CASE("objects: fix-527-boss K2: a delete 0.5 s after our room change tells no gone") {
     Sync sync;
     sync.SetOurRoom(3, kK2Base - 2'000 * kMs);

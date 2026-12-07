@@ -3007,7 +3007,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // (a split enemy off the walk at life 0 is judged again when its brood dies: split)
             // (skulltula-0118: a taken Gold Skulltula is never away: Flush says it dead)
             away_.push_back({o.id, o.address, now_us + kAwayKeepUs, o.name, o.position, now_us,
-                             SplitsAtZero(o.name) && o.life && *o.life <= 0, false});
+                             SplitsAtZero(o.name) && o.life && *o.life <= 0, false, false});
             ++entry_counts_.away;  // fix-527-boss phase 1
             it = objects_.erase(it);
             continue;
@@ -3795,6 +3795,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         owners_.erase(a.id);
         away_said_.erase(a.id);  // log-spam-0140: away again later is said again
+        if (a.deleted) {
+            // fix-527-boss K2: our game deleted it at our room change / in an event: not ours to hold any more, and
+            // its new owner's OBJECT_SPAWN may make the encounter copy here when we come back (no still_ours_).
+            notes_.emplace_back("gone " + a.name + ": deleted by our game at our room change / in our event, " +
+                                std::to_string(kAwayKeepUs / 1'000'000) + " s off our walk: left");
+            return true;
+        }
         notes_.emplace_back("gone " + a.name + ": off our walk " + std::to_string(kAwayKeepUs / 1'000'000) +
                             " s with no delete request: left");
         still_ours_.push_back(a);  // (our game still has it: no encounter copy of it meanwhile)
@@ -3828,7 +3835,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Away, as one off our walk at a room change: still listed with its owner for kAwayKeepUs (an event
             // running keeps it longer), then left (no remove: the server keeps or hands on its owner).
             if (owner != owners_.end()) {
-                away_.push_back({l.id, l.address, now_us + kAwayKeepUs, l.name, l.position, l.deleted_at, false, false});
+                away_.push_back(
+                    {l.id, l.address, now_us + kAwayKeepUs, l.name, l.position, l.deleted_at, false, false, true});
                 ++entry_counts_.away;
             }
             return true;
