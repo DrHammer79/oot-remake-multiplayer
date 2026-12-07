@@ -615,7 +615,10 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     l.running = 1;
     m.SetLocal(l);
     m.Open(Page::kLocal);
-    CHECK(Names(m) == std::vector<std::string>{"Games on this PC", "Start the games"});
+    // (design-menu-ux appendix G3c: Start first and under the cursor, so A starts; the count one Down away)
+    CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC"});
+    CHECK(Selected(m) == "Start the games");
+    m.Press(Input::kDown);
     CHECK(Selected(m) == "Games on this PC");
     CHECK(SelectedValue(m) == "2");
     CHECK(m.view().help.find("How many games run on this PC") != std::string::npos);   // (the row's help, not the by-hand steps)
@@ -631,7 +634,8 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     m.Press(Input::kLeft);
     CHECK(SelectedValue(m) == "3");
     CHECK_FALSE(m.TakeRequest());   // (a count is not saved, nothing asked)
-    SelectRow(m, "Start the games");
+    m.Press(Input::kUp);   // (Up to Start: it starts the count just picked)
+    CHECK(Selected(m) == "Start the games");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
     REQUIRE(r);
@@ -641,18 +645,26 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     l.asked = 3;
     l.starting = true;
     m.SetLocal(l);
+    // (a fixed row stays under the cursor, dim, its help saying why: Selectable skips only notes and headings)
+    CHECK(Names(m)[0] == "Start the games");
+    CHECK(Selected(m) == "Start the games");
     CHECK(SelectedValue(m) == "Starting...");
     m.Press(Input::kDecide);
     CHECK_FALSE(m.TakeRequest());
+    m.Open(Page::kLocal);   // (opened again while starting: the same first row)
+    CHECK(Selected(m) == "Start the games");
+    CHECK(SelectedValue(m) == "Starting...");
     // fewer than asked started (or one closed later): Start missing games, into the same session
     l.starting = false;
     l.running = 2;
     l.joined = 2;
     l.note = "Did not start: player 3.";
     m.SetLocal(l);
-    CHECK(Names(m) == std::vector<std::string>{"Games on this PC", "Start missing games", "Players in: 2 of 3",
+    CHECK(Names(m) == std::vector<std::string>{"Start missing games", "Games on this PC", "Players in: 2 of 3",
                                                "Closing this game ends the session.", "Did not start: player 3."});
     CHECK(Selected(m) == "Start missing games");   // (the same row kept under the cursor)
+    m.Open(Page::kLocal);   // (opened again: Start missing games first and under the cursor)
+    CHECK(Selected(m) == "Start missing games");
     CHECK(SelectedValue(m) == "2 of 3");
     m.Press(Input::kDecide);
     r = m.TakeRequest();
@@ -667,7 +679,7 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     SelectRow(m, "Games on this PC");
     m.Press(Input::kRight);
     CHECK(SelectedValue(m) == "4");
-    CHECK(Names(m)[1] == "Start missing games");
+    CHECK(Names(m)[0] == "Start missing games");
     // every row of the page fits a native list line
     for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
 }

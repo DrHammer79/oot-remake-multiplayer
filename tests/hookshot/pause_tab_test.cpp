@@ -4696,6 +4696,10 @@ TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button un
     const MenuList lin = MenuLines(offered.view(), -1, 0, true, kMenuMost);
     CHECK(TreeLineNames(lin) == lnames);
     REQUIRE(lin.picked >= 0);
+    // (design-menu-ux appendix G3c: Start the games is the preview's first row and the entered page's picked row)
+    REQUIRE_FALSE(lnames.empty());
+    CHECK(lnames[0] == "Start the games");
+    CHECK(lin.lines[static_cast<std::size_t>(lin.picked + 1)].name == "Start the games");
     CHECK(lin.selectable[static_cast<std::size_t>(lin.picked + 1)]);
     for (int j = 0; j < lin.picked; ++j) CHECK_FALSE(lin.selectable[static_cast<std::size_t>(j + 1)]);
 }
