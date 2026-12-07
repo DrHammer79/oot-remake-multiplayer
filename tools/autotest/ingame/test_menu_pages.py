@@ -33,6 +33,13 @@ PRESS = 8             # a press held 8 frames (as test_key_items / test_map_arro
 B_WAIT = 30           # after each B: the view or the strip's slide (kTapGapMs 400 is 12 frames)
 MOST_B = 3            # Settings and look / Join / Host / the browser -> main -> shut (BackOf goes to main)
 MINUS_VIEW_PAGE = {"main": "main", "join": "join", "host": "host", "lan": "find"}   # (view "menu": menu.coop.page)
+# The pages the - menu's Multiplayer tab shows in free play (coop_pause_tab_module.cpp ShowRunPage): its own views above,
+# and Settings and look's (view "menu", co-op's page natively): its rows' pages and Co-op settings' six groups (G2b,
+# design-menu-ux 3.1: the Co-op settings row, then the group's page). G2b's Your game / Invite / Game rules pages and
+# those below them have no - menu view yet (ShowRunPage: its main view): the free-play step opens only these.
+MINUS_MENU_PAGES = ("customize", "settings", "commands", "local",
+                    "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game")
+MINUS_PAGES = tuple(p for p in PAGES if p in tuple(MINUS_VIEW_PAGE.values()) + MINUS_MENU_PAGES)   # (PAGES' order)
 # B #171 (gate-host170-182cd53b-2 07:28, row170-host-page-B.png = the Map tab, Kakariko's map): menu.minus said the
 # Multiplayer tab (the game's tab index, CoopPauseTab MinusTab) while co-op's page still slid in over the Map page, whose
 # content showed; the shot came at present 7980, game-out-B.txt.2:4325, before 'the Map page's content under the - menu's
@@ -120,9 +127,10 @@ def close_menu(pair, x):
                max_frames=OPEN_FRAMES)
 
 
-@pytest.mark.budget(300)   # (8 pages x (the - menu's run <= 10 s + 3 B) in free play)
+@pytest.mark.budget(600)   # (18 pages x (the - menu's run <= 10 s + 3 B) in free play)
 @pytest.mark.row("B #138 bridge: every page of the Multiplayer tab opens on its own (menu open main, host, join, "
-                 "local, settings, commands, customize, find), in the home F1's rule names (C #145)")
+                 "local, settings, commands, customize, find; G2b's Co-op settings groups set-you .. set-game), in the home "
+                 "F1's rule names (C #145)")
 def test_every_page_opens_on_its_own(pair):
     with pair.setup():
         for x in ("A", "B"):
@@ -130,7 +138,7 @@ def test_every_page_opens_on_its_own(pair):
             assert not page_shown(pair.state(x)), "%s: co-op's page shows before the test" % x
     done = False
     try:
-        for page in PAGES:
+        for page in MINUS_PAGES:   # (free play: the pages the - menu shows)
             home, _ = open_page(pair, "B", page)       # (B: the game regress-lan251 shoots)
             assert home == "minus", "B: %s in free play showed in %s, not the - menu (one home)" % (page, home)
             assert not page_shown(pair.state("A")), "A's menu opened with B's %s" % page
