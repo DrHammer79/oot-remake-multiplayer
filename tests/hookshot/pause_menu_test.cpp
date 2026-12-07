@@ -37,7 +37,29 @@ std::string SelectedValue(const Menu& m) {
     return v.selected >= 0 ? v.rows[static_cast<std::size_t>(v.selected)].value : std::string();
 }
 
+bool IsSettingsPage(Page p) {
+    switch (p) {
+    case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
+    case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
+    case Page::kDifficulty:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool Has(const Menu& m, const std::string& name);
+
+// design-menu-ux 3.1: Settings is six group pages and the game's rules are their own page (Host / Your game > Game
+// rules): a row asked for on Settings is found on the group page that holds it.
 void SelectRow(Menu& m, const std::string& name) {
+    if (!Has(m, name) && IsSettingsPage(m.page())) {
+        for (const Page p : {Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap, Page::kSetHosting,
+                             Page::kSetGame, Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty}) {
+            m.Open(p);
+            if (Has(m, name)) break;
+        }
+    }
     for (int i = 0; i < 40 && Selected(m) != name; ++i) {
         m.Press(Input::kDown);
     }
@@ -47,6 +69,12 @@ void SelectRow(Menu& m, const std::string& name) {
 bool Has(const Menu& m, const std::string& name) {
     const auto names = Names(m);
     return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+int Index(const Menu& m, const std::string& name) {
+    const auto names = Names(m);
+    const auto it = std::find(names.begin(), names.end(), name);
+    return it == names.end() ? -1 : static_cast<int>(it - names.begin());
 }
 
 Session Hosting(int players, std::string code = "ABCDE-FGHJK") {
@@ -78,14 +106,14 @@ TEST_CASE("pause tab: the row kinds are hos_coop_menu.h's numbers") {
     CHECK(static_cast<int>(RowKind::kNote) == HOS_COOP_MENU_NOTE);
 }
 
-TEST_CASE("pause tab: the first page is Host, Join, Local co-op, Settings and Commands, Back there closes the menu") {
+TEST_CASE("pause tab: the first page is Host, Join, Local co-op, Customize Link and Settings, Back there closes the menu") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     CHECK(m.page() == Page::kMain);
-    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Local co-op", "Settings", "Customize Link", "Commands"});
+    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Local co-op", "Customize Link", "Settings"});
     CHECK(Selected(m) == "Host a game");
     m.Press(Input::kUp);   // round the ends
-    CHECK(Selected(m) == "Commands");
+    CHECK(Selected(m) == "Settings");
     m.Press(Input::kDown);
     CHECK(Selected(m) == "Host a game");
     const View v = m.view();
@@ -97,11 +125,15 @@ TEST_CASE("pause tab: the first page is Host, Join, Local co-op, Settings and Co
     CHECK_FALSE(m.TakeRequest().has_value());
 }
 
-TEST_CASE("pause tab: Host hosts in one press, then the page shows the code, the players and Stop") {
+TEST_CASE("pause tab: Host a game opens its page, Start hosting hosts, then Your game has Copy invite code first") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Press(Input::kDecide);
+    m.Press(Input::kDecide);   // Host a game: its page (design-menu-ux 3.1), nothing started yet
     CHECK(m.page() == Page::kHost);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Who can join", "Players", "Approve joins", "Game rules"});
+    CHECK(Selected(m) == "Start hosting");
+    m.Press(Input::kDecide);
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kHost);
@@ -109,69 +141,64 @@ TEST_CASE("pause tab: Host hosts in one press, then the page shows the code, the
     starting.state = State::kStarting;
     starting.hosting = true;
     m.SetSession(starting);
-    CHECK(m.view().gold == "Starting your game...");
+    CHECK(m.view().rows[0].kind == RowKind::kNote);   // "Starting..." first, the rows under it
     m.SetSession(Hosting(1));
-    CHECK(Names(m) == std::vector<std::string>{"Code", "Paste answer code (or Ctrl+V)",
-                                               "Same network", "VPN", "Port", "Game", "Stop hosting"});
-    // Ctrl+V (or Shift+Insert) on the Host page is Paste answer code, wherever the cursor is.
-    CHECK(m.Press(Input::kPaste));
-    const auto paste = m.TakeRequest();
-    REQUIRE(paste.has_value());
-    CHECK(paste->kind == Request::Kind::kPasteAnswer);
-    View v = m.view();
-    CHECK(v.hint == "ABCDE-FGHJK");
-    CHECK(v.gold == "Hosting: waiting for friends");
-    // (the code is the Code row's value, as on the title; the help is the row's: no status line saying it again)
-    CHECK(v.rows[0].value == "ABCDE-FGHJK");
-    CHECK(v.help.find("ABCDE-FGHJK") == std::string::npos);
-    m.SetSession(Hosting(3));
-    CHECK(m.view().gold == "Hosting: 3 players");
+    CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Who can join", "Game rules", "Connection",
+                                               "Stop hosting"});
+    CHECK(Selected(m) == "Copy invite code");
+    CHECK(m.view().rows[0].value == "ABCDE-FGHJK");
+    CHECK(m.view().rows[1].value == "1 of 4");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kCopyInvite);
-    m.Press(Input::kDown);
+    // Players opens the Lobby tab (the module shows it)
+    SelectRow(m, "Players");
     m.Press(Input::kDecide);
-    CHECK(m.TakeRequest()->kind == Request::Kind::kPasteAnswer);
-    m.Press(Input::kDown);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kOpenLobby);
+    // Connection: the advanced rows, B back to Your game on the Connection row
+    SelectRow(m, "Connection");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kConnection);
+    CHECK(Has(m, "Port"));
+    CHECK(Has(m, "Paste answer code"));
+    SelectRow(m, "Copy address: network");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kCopyLan);
-    m.Press(Input::kDown);
+    SelectRow(m, "Copy address: VPN");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kCopyVpn);
-    // Port row, then Stop hosting
-    m.Press(Input::kDown);
-    REQUIRE(Selected(m) == "Port");
-    m.Press(Input::kDown);
-    REQUIRE(Selected(m) == "Game");
-    m.Press(Input::kDown);
-    REQUIRE(Selected(m) == "Stop hosting");
+    SelectRow(m, "Paste answer code");
     m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kPasteAnswer);
+    CHECK(m.Press(Input::kBack));
+    CHECK(Selected(m) == "Connection");
+    // Stop hosting asks first, No under the cursor; B is No
+    SelectRow(m, "Stop hosting");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kQuestion);
+    CHECK(Names(m) == std::vector<std::string>{"Stop hosting?", "Everyone in your game is sent back to their own game.",
+                                               "No, stay", "Yes"});
+    CHECK(m.view().rows[0].kind == RowKind::kHeading);
+    CHECK(m.view().rows[1].kind == RowKind::kNote);
+    CHECK(Selected(m) == "No, stay");
     CHECK_FALSE(m.TakeRequest().has_value());
-    CHECK(m.view().rows[6].value == "Press again to confirm");   // (Stop hosting is after the Game row)
-    m.Press(Input::kUp);   // anything else: not confirmed
-    m.Press(Input::kDown);
-    CHECK(m.view().rows[6].value == "Stop");
+    m.Press(Input::kBack);
+    CHECK(m.page() != Page::kQuestion);
+    CHECK(Selected(m) == "Stop hosting");
+    CHECK_FALSE(m.TakeRequest().has_value());
     m.Press(Input::kDecide);
+    m.Press(Input::kDecide);   // No, stay
+    CHECK(Selected(m) == "Stop hosting");
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDecide);
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kLeave);
-    // the first page says it is hosting, and Join waits
-    m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
-    CHECK(Selected(m) == "Host a game");
+    // while hosting the first page shows Your game and Invite a friend in rows 1 and 2
+    m.SetSession(Hosting(3));
+    CHECK(Names(m) == std::vector<std::string>{"Your game", "Invite a friend", "Local co-op", "Customize Link", "Settings"});
     CHECK(m.view().rows[0].value == "Hosting");
-    CHECK(m.view().rows[1].fixed);
-    m.Press(Input::kDown);
-    const std::string hover = m.view().help;   // what selecting the dim row shows already
-    m.Press(Input::kDecide);   // a fixed row says why, and does nothing else
-    CHECK(m.page() == Page::kMain);
-    CHECK_FALSE(m.TakeRequest().has_value());
-    CHECK(m.view().help.find("stop yours first") != std::string::npos);
-    CHECK(m.view().help.rfind("Not now.", 0) == 0);   // the press is seen: the help changes
-    CHECK(m.view().help != hover);
-    m.Press(Input::kUp);
-    m.Press(Input::kDown);
-    m.Click(1, 0);   // a click on it: the same answer
-    CHECK(m.page() == Page::kMain);
-    CHECK(m.view().help.rfind("Not now.", 0) == 0);
 }
 
 TEST_CASE("pause tab: the host's player count goes round 2 to 16 and is saved") {
@@ -179,8 +206,8 @@ TEST_CASE("pause tab: the host's player count goes round 2 to 16 and is saved") 
     CoopTitleMenu::Options o;
     o.max_players = 4;
     m.Show(o);
-    m.Open(Page::kHost);
-    REQUIRE(m.TakeRequest()->kind == Request::Kind::kHost);
+    m.Open(Page::kHost);   // (its page: Start hosting hosts)
+    CHECK_FALSE(m.TakeRequest().has_value());
     m.SetSession(Session{});   // (it did not start: the Start row and the count)
     SelectRow(m, "Players");
     m.Press(Input::kLeft);
@@ -193,32 +220,31 @@ TEST_CASE("pause tab: the host's player count goes round 2 to 16 and is saved") 
     CHECK(m.options().max_players == 2);
 }
 
-TEST_CASE("pause tab: Host page: Private game is the default, Public game offers a ready room name, is remembered, "
-          "and while hosting public no row holds an address") {
+TEST_CASE("pause tab: Host page: Friends with the code is the default, Anyone (public list) offers a ready room name, "
+          "is remembered, and while hosting public no row holds an address") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kHost);
-    REQUIRE(m.TakeRequest()->kind == Request::Kind::kHost);
-    m.SetSession(Session{});   // (stopped: the Start row and the choices)
-    SelectRow(m, "Game");
-    CHECK(m.view().help.find("Private game") != std::string::npos);
-    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    SelectRow(m, "Who can join");
+    CHECK(SelectedValue(m) == "Friends with the code");
+    m.Press(Input::kRight);
     CHECK(m.options().public_game);
+    CHECK(SelectedValue(m) == "Anyone (public list)");
     CHECK_FALSE(m.options().relay_room.empty());   // a ready name, as forest-4821
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
-    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Game", "Room name", "Players", "Difficulty", "Port"});
-    CHECK(m.view().help.find("no password") != std::string::npos);
+    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Who can join", "Room name", "Players", "Approve joins",
+                                               "Game rules"});
     Session s = Hosting(1, "");
     s.public_game = true;
     m.SetSession(s);
-    // (its room as a note first, as on the title's Host page: no status line saying it again)
-    const std::vector<std::string> pub = Names(m);
-    REQUIRE(pub.size() == 4);
-    CHECK(pub[0] == "Room  " + m.options().relay_room);
-    CHECK(std::vector<std::string>(pub.begin() + 1, pub.end()) == std::vector<std::string>{"Port", "Game", "Stop hosting"});
-    // Switched to private while hosting public: it says plainly it applies at the next Host.
-    SelectRow(m, "Game");
-    m.Press(Input::kDecide);
+    // Invite a friend while hosting public: the code only, no address row
+    m.Open(Page::kInvite);
+    CHECK_FALSE(Has(m, "Copy network address"));
+    // Switched back while hosting public: it says plainly it applies at the next Host.
+    m.Open(Page::kWhoCanJoin);   // (Your game > Who can join)
+    SelectRow(m, "Who can join");
+    m.Press(Input::kLeft);
     CHECK_FALSE(m.options().public_game);
     CHECK(m.view().help.find("next Host") != std::string::npos);
 }
@@ -231,10 +257,12 @@ TEST_CASE("pause tab: Join: a room name or an address, its port and the password
     SelectRow(m, "Join a game");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kJoin);
-    CHECK(Names(m) == std::vector<std::string>{"Browse games", "Room or address", "Port", "Password", "Join"});
+    // design-menu-ux 3.1: Paste code and join first, Type a room or address, the games found, List options
+    CHECK(Names(m) == std::vector<std::string>{"Paste code and join", "Type a room or address", "Asking the relay...", "List options"});
+    CHECK(Selected(m) == "Paste code and join");
     CHECK(m.view().rows[1].value == "Type");
-    CHECK(m.view().rows[2].value == "27510");
-    CHECK(m.view().rows[4].fixed);   // nothing to join yet
+    CHECK(m.view().rows[2].kind == RowKind::kNote);
+    CHECK_FALSE(Has(m, "Join"));   // (Port, Password and Join once a room or address is in)
     const auto type = [&](const std::string& row, const std::string& text) {
         SelectRow(m, row);
         m.Press(Input::kDecide);
@@ -245,9 +273,10 @@ TEST_CASE("pause tab: Join: a room name or an address, its port and the password
     };
     // A bare name (a room, or a PC on the home network): as typed; Join tries it as a PC first, then as a room
     // (CoopPause, CoopTitleMenu::BareJoinName)
-    type("Room or address", "forest-gang");
+    type("Type a room or address", "forest-gang");
     type("Password", "kokiri");
     CHECK(m.join_text() == "forest-gang kokiri");
+    CHECK(m.view().rows[2].value == "27510");
     CHECK(m.view().rows[3].value == "******");
     SelectRow(m, "Join");
     m.Press(Input::kDecide);
@@ -259,7 +288,7 @@ TEST_CASE("pause tab: Join: a room name or an address, its port and the password
     Menu d;
     d.Show(CoopTitleMenu::Options{});
     d.Open(Page::kJoin);
-    SelectRow(d, "Room or address");
+    SelectRow(d, "Type a room or address");
     d.Press(Input::kDecide);
     for (const char c : std::string("192.168.1.20")) d.Char(static_cast<unsigned char>(c));
     d.Press(Input::kDecide);
@@ -276,7 +305,7 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     CHECK(m.typing());
     auto r = m.TakeRequest();
@@ -289,7 +318,7 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     CHECK(m.view().rows[1].value == "ABCDE-FG...Z2-34567 (35)");   // (the code shown on its row)
     CHECK_FALSE(m.view().rows[4].fixed);
     // An address line: its address, port and password
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     m.Paste("25.1.2.3:27512 ABCDEF");
     CHECK_FALSE(m.typing());
@@ -298,7 +327,7 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     Menu t;
     t.Show(CoopTitleMenu::Options{});
     t.Open(Page::kJoin);
-    SelectRow(t, "Room or address");
+    SelectRow(t, "Type a room or address");
     t.Press(Input::kDecide);
     t.Paste("see you at eight, bring snacks");
     CHECK(t.typing());
@@ -312,14 +341,14 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     Menu k;
     k.Show(CoopTitleMenu::Options{});
     k.Open(Page::kJoin);
-    SelectRow(k, "Room or address");
+    SelectRow(k, "Type a room or address");
     k.Press(Input::kDecide);
     k.Char('1');
     k.Paste("ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567");   // (the clipboard asked on open, come late)
     CHECK(k.typing());
     k.Press(Input::kDecide);
     CHECK(k.join_text() == "1");
-    SelectRow(k, "Room or address");   // (a Ctrl+V while typing: the player's own paste, used)
+    SelectRow(k, "Type a room or address");   // (a Ctrl+V while typing: the player's own paste, used)
     k.Press(Input::kDecide);
     k.Char('2');
     k.Press(Input::kPaste);
@@ -330,7 +359,7 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     Menu b;
     b.Show(CoopTitleMenu::Options{});
     b.Open(Page::kJoin);
-    SelectRow(b, "Room or address");
+    SelectRow(b, "Type a room or address");
     b.Press(Input::kDecide);
     b.Press(Input::kBack);
     CHECK_FALSE(b.typing());
@@ -346,7 +375,8 @@ TEST_CASE("pause tab: Join offers the last game again first, one press") {
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
     m.SetRejoin("Saria", "ABCDE-FGHJK");
-    CHECK(Names(m) == std::vector<std::string>{"Join Saria again", "Browse games", "Room or address", "Port", "Password", "Join"});
+    CHECK(Names(m) == std::vector<std::string>{"Join Saria again", "Paste code and join", "Type a room or address",
+                                               "Asking the relay...", "List options"});
     CHECK(Selected(m) == "Join Saria again");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
@@ -356,23 +386,24 @@ TEST_CASE("pause tab: Join offers the last game again first, one press") {
     m.SetRejoin("", "ABCDE-FGHJK");
     CHECK(m.view().rows[0].name == "Join your friend again");
     m.SetRejoin("Saria", "");
-    CHECK(m.view().rows[0].name == "Browse games");
+    CHECK(m.view().rows[0].name == "Paste code and join");
 }
 
-TEST_CASE("pause tab: Browse games: a public game joins in one press with no password, a private one asks for it") {
+TEST_CASE("pause tab: Join a game: the games found are its rows, a public game joins in one press with no password, a "
+          "private one asks for it") {
     Menu m;
     CoopTitleMenu::Options o;
     o.relay = "relay.example.net:27530";
     m.Show(o);
     m.Open(Page::kJoin);
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
-    REQUIRE(m.page() == Page::kFind);
     CoopPauseMenu::Menu::Found pub{"forest-4821", "Public game, Players 1/8", "forest-4821", 0, true, "forest-4821",
                                    1, 8, true, true};
     CoopPauseMenu::Menu::Found priv{"kokiri (Saria)", "Needs the host's password, Players 1/4", "kokiri", 0, true,
                                     "Saria", 1, 4, true, false};
     m.SetFound({pub, priv}, "");
+    // design-menu-ux 3.1: Paste code and join / Type a room or address / the games / List options
+    CHECK(Names(m) == std::vector<std::string>{"Paste code and join", "Type a room or address", "forest-4821",
+                                               "kokiri (Saria)", "List options"});
     SelectRow(m, "forest-4821");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
@@ -381,27 +412,23 @@ TEST_CASE("pause tab: Browse games: a public game joins in one press with no pas
     CHECK(r->text == "forest-4821@relay.example.net:27530 " + coop::protocol::public_join_password("forest-4821"));
     // A private game: the Join page with the room typed and the password row chosen; nothing is tried.
     m.Open(Page::kJoin);
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
     m.SetFound({pub, priv}, "");
     SelectRow(m, "kokiri (Saria)");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kJoin);
     CHECK(Selected(m) == "Password");
+    CHECK(m.join_text() == "kokiri@relay.example.net:27530");
     CHECK_FALSE(m.TakeRequest().has_value());
     REQUIRE_FALSE(m.NoteLines().empty());
     CHECK(m.NoteLines()[0].find("needs the host's password") != std::string::npos);
 }
 
-TEST_CASE("pause tab: Find a game pages its games by kFindPerPage under a Page row, round both ways (row 264)") {
+TEST_CASE("pause tab: Join a game pages its games by kFindPerPage under a Page row, round both ways (row 264)") {
     Menu m;
     CoopTitleMenu::Options o;
     o.relay = "relay.example.net:27530";
     m.Show(o);
     m.Open(Page::kJoin);
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
-    REQUIRE(m.page() == Page::kFind);
     const auto nm = [](int i) { return std::string("room-") + (i < 10 ? "0" : "") + std::to_string(i); };
     const auto rooms = [&](int n) {
         std::vector<Menu::Found> out;
@@ -411,68 +438,67 @@ TEST_CASE("pause tab: Find a game pages its games by kFindPerPage under a Page r
         return out;
     };
     m.SetFound(rooms(kFindPerPage), "");   // (one page: no Page row)
-    std::vector<std::string> names = Names(m);
-    CHECK(std::find(names.begin(), names.end(), "Page") == names.end());
-    CHECK(names.size() == 5u + kFindPerPage);
+    CHECK(Index(m, "Page") == -1);
+    CHECK(Names(m).size() == 3u + kFindPerPage);
     m.SetFound(rooms(2 * kFindPerPage + 3), "");   // (three pages)
-    names = Names(m);
-    REQUIRE(names.size() == 6u + kFindPerPage);
-    CHECK(names[5] == "Page");   // (right under Refresh, before the games)
-    CHECK(m.view().rows[5].value == "1/3");
-    CHECK(m.view().rows[5].kind == CoopPauseMenu::RowKind::kChoice);
-    CHECK(names[6] == "room-00");
+    REQUIRE(Names(m).size() == 4u + kFindPerPage);
+    const int page = Index(m, "Page");
+    REQUIRE(page == 2);   // (right under Type a room or address, before the games)
+    const auto at = [&]() { return m.view().rows[static_cast<std::size_t>(page)].value; };
+    CHECK(at() == "1/3");
+    CHECK(m.view().rows[2].kind == CoopPauseMenu::RowKind::kChoice);
+    CHECK(Names(m)[3] == "room-00");
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(m.view().rows[5].value == "2/3");
+    CHECK(at() == "2/3");
     CHECK(Selected(m) == "Page");   // (the cursor stays on it)
-    CHECK(Names(m)[6] == nm(kFindPerPage));
+    CHECK(Names(m)[3] == nm(kFindPerPage));
     m.Press(Input::kDecide);   // (A: the page after)
-    CHECK(m.view().rows[5].value == "3/3");
-    CHECK(Names(m).size() == 6u + 3u);   // (the last page's three)
+    CHECK(at() == "3/3");
+    CHECK(Names(m).size() == 4u + 3u);   // (the last page's three)
     m.Press(Input::kRight);   // (round: the first)
-    CHECK(m.view().rows[5].value == "1/3");
+    CHECK(at() == "1/3");
     m.Press(Input::kLeft);    // (round: the last)
-    CHECK(m.view().rows[5].value == "3/3");
+    CHECK(at() == "3/3");
     // A game on the last page fills the Join page with its own room.
     SelectRow(m, nm(2 * kFindPerPage + 2));
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kJoin);
     CHECK(m.join_text() == nm(2 * kFindPerPage + 2) + "@relay.example.net:27530");
-    // Back on the list: it opens on its first page again; Sort starts it there too.
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
-    m.SetFound(rooms(2 * kFindPerPage + 3), "");
-    CHECK(m.view().rows[5].value == "1/3");
-    SelectRow(m, "Page");
-    m.Press(Input::kRight);
-    SelectRow(m, "Sort");
-    m.Press(Input::kRight);
-    CHECK(m.view().rows[5].value == "1/3");
 }
 
-TEST_CASE("pause tab: Find a game lists what is heard, searches the relay's rooms, and a pick fills the Join page") {
+TEST_CASE("pause tab: List options: which list, a search, what to show and the order, the Join page shows the games") {
     Menu m;
     CoopTitleMenu::Options o;
     o.relay = "relay.example.net:27530";
     m.Show(o);
     m.Open(Page::kJoin);
-    SelectRow(m, "Browse games");
+    SelectRow(m, "List options");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kFind);
     CHECK(m.find_online());
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "Asking the relay..."});
+    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh"});
+    CHECK(Selected(m) == "List");
     m.SetFound({{"kokiri (Saria)", "1/4", "kokiri", 0, true, "Saria", 1, 4, true, false},
                 {"forest (Mido)", "Full", "forest", 0, false, "Mido", 4, 4, true, false}}, "");
-    // (the most players first)
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "forest (Mido)", "kokiri (Saria)"});
-    CHECK(m.view().rows[5].fixed);   // (full: not joinable)
+    const auto games = [&]() {
+        Menu j = m;
+        j.Press(Input::kBack);   // (B: the Join page, on its List options row)
+        CHECK(j.page() == Page::kJoin);
+        CHECK(Selected(j) == "List options");
+        std::vector<std::string> out = Names(j);
+        out.erase(out.begin(), out.begin() + 2);   // (Paste code and join, Type a room or address)
+        out.pop_back();   // (List options)
+        return out;
+    };
+    CHECK(games() == std::vector<std::string>{"forest (Mido)", "kokiri (Saria)"});   // (the most players first)
     SelectRow(m, "Show");   // (only the ones this game can join)
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "kokiri (Saria)"});
+    CHECK(games() == std::vector<std::string>{"kokiri (Saria)"});
     m.Press(Input::kLeft);
     SelectRow(m, "Sort");   // (by name)
     m.Press(Input::kLeft);
-    CHECK(Names(m).at(5) == "forest (Mido)");
+    CHECK(games().at(0) == "forest (Mido)");
     m.Press(Input::kRight);
     // The search: only the rooms that hold it, any case
     SelectRow(m, "Search");
@@ -480,12 +506,12 @@ TEST_CASE("pause tab: Find a game lists what is heard, searches the relay's room
     REQUIRE(m.typing());
     for (const char c : std::string("MID")) m.Char(static_cast<unsigned char>(c));
     m.Press(Input::kDecide);
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "forest (Mido)"});
+    CHECK(games() == std::vector<std::string>{"forest (Mido)"});
     SelectRow(m, "Search");
     m.Press(Input::kDecide);
     for (const char c : std::string("xyz")) m.Char(static_cast<unsigned char>(c));
     m.Press(Input::kDecide);
-    CHECK(Names(m).back() == "None match the search or Show");
+    CHECK(games() == std::vector<std::string>{"None match the search or Show"});
     SelectRow(m, "Search");   // (Esc: as it was)
     m.Press(Input::kDecide);
     m.Press(Input::kErase);
@@ -496,29 +522,18 @@ TEST_CASE("pause tab: Find a game lists what is heard, searches the relay's room
     for (int i = 0; i < 6; ++i) m.Press(Input::kErase);
     m.Press(Input::kDecide);
     CHECK(m.find_search().empty());
-    // A room picked: the Join page with its name, through the relay, the password next
-    SelectRow(m, "kokiri (Saria)");
-    m.Press(Input::kDecide);
-    CHECK(m.page() == Page::kJoin);
-    CHECK(Selected(m) == "Password");
-    CHECK(m.join_text() == "kokiri@relay.example.net:27530");
-    // This network's games: an address and its port, Join next; B goes back to the Join page
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
+    // This network's games: an address and its port, Join next
     SelectRow(m, "List");
     m.Press(Input::kRight);
     CHECK_FALSE(m.find_online());
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "Looking for games..."});
+    CHECK(games() == std::vector<std::string>{"Looking for games..."});
     m.SetFound({{"Saria's game", "1/4", "192.168.1.20", 27511, true, "Saria", 1, 4, true, false}}, "");
+    m.Press(Input::kBack);
+    CHECK(SelectedValue(m) == "This network");
     SelectRow(m, "Saria's game");
     m.Press(Input::kDecide);
     CHECK(Selected(m) == "Join");
     CHECK(m.join_text() == "192.168.1.20:27511");
-    SelectRow(m, "Browse games");
-    m.Press(Input::kDecide);
-    m.Press(Input::kBack);
-    CHECK(m.page() == Page::kJoin);
-    CHECK(Selected(m) == "Browse games");
 }
 
 TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in offers the answer code") {
@@ -528,71 +543,68 @@ TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in
     m.Paste("ABCDE-FGHJK");
     m.Press(Input::kDecide);
     REQUIRE(m.TakeRequest()->kind == Request::Kind::kJoin);
+    Session joining;
+    joining.state = State::kJoining;
+    m.SetSession(joining);
+    CHECK(Names(m) == std::vector<std::string>{"Connecting...", "Leave the game"});   // (design 4.4: the note, Leave under it)
+    CHECK(Selected(m) == "Leave the game");
     Session wait;
     wait.state = State::kWaitHost;
     wait.code = "ANSWR-CODE1";
     wait.lines = {"Your friend's router blocks the way in."};
     m.SetSession(wait);
-    CHECK(Names(m) == std::vector<std::string>{"Copy your answer code", "Leave the game"});
-    CHECK(m.view().hint == "ANSWR-CODE1");
-    CHECK(m.view().gold == "Joining...");
+    CHECK(Names(m) == std::vector<std::string>{"Waiting for the host to let you in", "Copy your answer code", "Leave the game"});
+    CHECK(m.view().rows[0].kind == RowKind::kNote);
+    SelectRow(m, "Copy your answer code");
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kCopyAnswer);
     m.SetSession(Joined());
-    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Leave the game"});   // (the title: Back under them)
-    CHECK(m.view().gold == "In a friend's game");
+    CHECK(Names(m) == std::vector<std::string>{"In your friend's game", "Resync from host", "Auto-rejoin", "Leave the game"});
+    CHECK(Selected(m) == "Resync from host");
     m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kResync);
+    SelectRow(m, "Leave the game");
+    m.Press(Input::kDecide);   // a question first, No under the cursor
+    CHECK(m.page() == Page::kQuestion);
+    CHECK(m.view().rows[0].name == "Leave the game?");
+    CHECK(Selected(m) == "No, stay");
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDown);
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kLeave);
-    m.Press(Input::kBack);
-    CHECK(m.view().rows[1].value == "Joined");
-    CHECK(m.view().rows[0].fixed);   // Host waits until the guest leaves
+    // the first page: Your game and Invite a friend; a guest's Invite has no host-only row (design 4.4)
+    CHECK(m.page() == Page::kMain);
+    CHECK(m.view().rows[0].name == "Your game");
+    CHECK(m.view().rows[0].value == "Joined");
+    m.Open(Page::kInvite);
+    CHECK_FALSE(Has(m, "Copy invite code"));
 }
 
-TEST_CASE("pause tab: co-op that came with the game's start is shown, not started or stopped here") {
+TEST_CASE("pause tab: co-op that came with the game's start: Your game works as a guest's, Host and Join say why not") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     Session s;
     s.by_launcher = true;
     s.state = State::kJoined;   // (the harness's and Join.bat's: connected from the start)
-    m.SetSession(s);
-    // Host and Join are not dim: a press opens their page, which says what is on (the owner, 2026-11-19: "Clicking
-    // on Host Game or Join Game doesn't do anything" with co-op from the game's start)
-    CHECK_FALSE(m.view().rows[0].fixed);
-    CHECK_FALSE(m.view().rows[1].fixed);
-    CHECK(m.view().rows[0].value == "Co-op is on");
-    CHECK(m.view().rows[1].value == "Co-op is on");
-    CHECK(m.view().gold == "Co-op is on");
-    CHECK(m.view().help.find("Host.bat") != std::string::npos);
     s.players = 3;
     m.SetSession(s);
-    CHECK(m.view().gold == "Co-op is on: 3 players");
+    CHECK(Names(m) == std::vector<std::string>{"Your game", "Invite a friend", "Local co-op", "Customize Link", "Settings"});
     m.Press(Input::kDecide);
-    CHECK(m.page() == Page::kHost);
-    CHECK_FALSE(m.TakeRequest().has_value());   // nothing is started
-    const std::vector<std::string> launcher{"Co-op is on: 3 players",
-                                            "Co-op started with the game: Host.bat, Join.bat or coop.ini.",
-                                            "Who is in the game: the Lobby tab.",
-                                            "To host or join another game, start the game again."};
+    CHECK(m.page() == Page::kYourGame);
+    CHECK(Has(m, "Leave the game"));   // (design 4.4: Your game works as a guest's)
+    CHECK_FALSE(m.TakeRequest().has_value());
+    // Host and Join (only by Open: F-keys, the title): one NOTE, nothing to press, nothing started
+    const std::vector<std::string> launcher{"This game was started in co-op. Restart the game to change it."};
+    m.Open(Page::kHost);
     CHECK(Names(m) == launcher);
-    CHECK(m.view().selected == -1);   // notes only: nothing to press
-    CHECK(m.view().help.find("Host.bat") != std::string::npos);
+    CHECK(m.view().selected == -1);
     m.Press(Input::kDecide);
-    m.Click(0, 0);
-    CHECK(m.page() == Page::kHost);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Open(Page::kJoin);
+    CHECK(Names(m) == launcher);
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
-    CHECK(Selected(m) == "Host a game");
-    m.Press(Input::kDown);
-    m.Click(1, 0);   // a click opens Join's page the same way
-    CHECK(m.page() == Page::kJoin);
-    CHECK(Names(m) == launcher);
-    CHECK_FALSE(m.TakeRequest().has_value());
-    m.Press(Input::kBack);
-    SelectRow(m, "Settings");   // the settings still open
-    m.Press(Input::kDecide);
-    CHECK(m.page() == Page::kSettings);
 }
 
 TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start hosts them and starts the others") {
@@ -774,6 +786,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     o.chat_key = "Y";
     Menu m;
     m.Show(o);
+    m.Open(Page::kSetControls);   // (design-menu-ux 3.1: Settings > Controls > Commands)
     SelectRow(m, "Commands");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kCommands);
@@ -820,32 +833,34 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     o.name = "Saria";
     m.Show(o);
     m.Open(Page::kSettings);
-    CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
-                                               "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World never pauses", "PvP",
-                                               "Wait for the party", "Down but not out", "Difficulty",
-                                               "Proximity voice chat", "Chat key", "Show players on map", "Names on map", "New Game+",
-                                               "Saves", "Original game"});   // (no patch 0015: no input rows)
+    // design-menu-ux 3.1: six group pages
+    CHECK(Names(m) == std::vector<std::string>{"You", "Voice", "Controls", "Map", "Hosting", "Game"});
+    CHECK(Selected(m) == "You");
+    m.Open(Page::kSetHosting);
+    CHECK(Names(m) == std::vector<std::string>{"Players when you host", "Port when you host", "Relay", "Room name",
+                                               "List my room", "Password on this network"});
     View v = m.view();
+    CHECK(v.rows[1].value == "27510");
+    CHECK(v.rows[2].value == "Squadala relay");   // (the relay: the built-in one)
+    CHECK(v.rows[3].value == "None");   // (no room name)
+    CHECK_FALSE(v.rows[4].on);   // (List my room: off unless turned on)
+    CHECK(v.rows[5].value == "Not needed");   // (the password on this network: not needed unless chosen, row 251)
+    m.Open(Page::kSetGame);
+    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "New Game+", "Saves", "Original game"});
+    CHECK_FALSE(m.view().rows[0].on);   // (Auto-rejoin: off unless turned on)
+    m.Open(Page::kSetVoice);
+    CHECK(Names(m) == std::vector<std::string>{"Proximity voice chat"});   // (off: no Voice mode row)
+    CHECK(m.view().rows[0].kind == RowKind::kToggle);
+    CHECK_FALSE(m.view().rows[0].on);
+    m.Open(Page::kSetMap);
+    CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map"});
+    m.Open(Page::kSetControls);
+    CHECK(Names(m) == std::vector<std::string>{"Commands"});   // (no patch 0015: no input rows)
+    m.Open(Page::kSetYou);
+    CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Chat key"});
+    v = m.view();
     CHECK(v.rows[0].value == "Saria");
     CHECK(v.rows[1].value == "By player number");
-    CHECK(v.rows[3].value == "27510");
-    CHECK(v.rows[4].value == "Squadala relay");   // (the relay: the built-in one)
-    CHECK(v.rows[5].value == "None");   // (no room name)
-    CHECK_FALSE(v.rows[6].on);   // (List my room: off unless turned on)
-    CHECK_FALSE(v.rows[7].on);   // (Auto-rejoin too)
-    CHECK(v.rows[8].value == "Not needed");   // (the password on this network: not needed unless chosen, row 251)
-    CHECK(v.rows[9].value == "Private game");   // (the host rows: what the next Host uses)
-    CHECK_FALSE(v.rows[10].on);   // (Approve joins: off unless turned on)
-    CHECK(v.rows[11].value == "Shared");   // (Gold Skulltulas: shared unless chosen)
-    CHECK_FALSE(v.rows[12].on);   // (Race mode: off unless chosen)
-    CHECK(v.rows[13].on);         // (Shared floor switches: on unless turned off)
-    CHECK(v.rows[14].on);         // (World never pauses: on unless turned off, row 299, owner 2026-11-29)
-    CHECK(v.rows[15].on);         // (PvP: on unless turned off, row 309)
-    CHECK(v.rows[16].on);         // (Wait for the party: on unless turned off, row 298, owner 2026-11-29)
-    CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
-    CHECK(v.rows[19].kind == RowKind::kToggle);
-    CHECK_FALSE(v.rows[19].on);   // turned off above
     // the name, typed
     m.Press(Input::kDecide);
     CHECK(m.typing());
@@ -862,7 +877,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     m.Press(Input::kBack);
     CHECK(m.options().name == "Saria!");
     CHECK_FALSE(m.TakeRequest().has_value());
-    CHECK(m.page() == Page::kSettings);
+    CHECK(m.page() == Page::kSetYou);
     // Link's look: each change asks for it
     m.Press(Input::kDown);
     m.Press(Input::kRight);
@@ -917,12 +932,12 @@ TEST_CASE("pause tab: Settings: players on the map and their names, on unless tu
     CoopTitleMenu::Options o;
     o.voice = false;   // (no Voice mode row: the row numbers below)
     m.Show(o);
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetMap);
     View v = m.view();
-    REQUIRE(v.rows.size() == 26);   // (the port, relay, room, network password, host rows and chat key rows before them, New Game+, Saves and Original game after)
-    CHECK(v.rows[21].kind == RowKind::kToggle);
-    CHECK(v.rows[21].on);
-    CHECK(v.rows[22].on);
+    REQUIRE(v.rows.size() == 2);   // (Settings > Map)
+    CHECK(v.rows[0].kind == RowKind::kToggle);
+    CHECK(v.rows[0].on);
+    CHECK(v.rows[1].on);
     SelectRow(m, "Show players on map");
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().map_players);
@@ -977,7 +992,7 @@ TEST_CASE("pause tab: a name the server would refuse is not kept") {
     CoopTitleMenu::Options o;
     o.name = "Saria";
     m.Show(o);
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetYou);
     m.Press(Input::kDecide);
     for (int i = 0; i < 5; ++i) {
         m.Press(Input::kErase);
@@ -996,15 +1011,16 @@ TEST_CASE("pause tab: a name the server would refuse is not kept") {
 TEST_CASE("pause tab: the mouse selects a row and clicks a value's halves") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kSettings);
-    m.Select(19);
+    m.Open(Page::kSetVoice);
+    m.Select(0);
     CHECK(Selected(m) == "Proximity voice chat");
-    m.Click(19, 1);   // the On half
+    m.Click(0, 1);   // the On half
     CHECK(m.options().voice);
-    m.Click(19, -1);
+    m.Click(0, -1);
     CHECK_FALSE(m.options().voice);
-    m.Click(14, 0);   // the name: selected only
-    CHECK_FALSE(m.options().voice);
+    m.Open(Page::kSetYou);
+    m.Click(1, 0);   // the name of a choice: selected only
+    CHECK(Selected(m) == "Link's look");
     m.Click(0, 0);   // an action: as A
     CHECK(m.typing());
     m.Select(2);     // no selecting away while typing
@@ -1015,12 +1031,13 @@ TEST_CASE("pause tab: the mouse selects a row and clicks a value's halves") {
     CHECK(Selected(m) == "Your name");
 }
 
-TEST_CASE("pause tab: the title's rows open their page, Host hosts at once") {
+TEST_CASE("pause tab: the title's rows open their page, Start hosting under the cursor") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kHost);
     CHECK(m.page() == Page::kHost);
-    CHECK(m.TakeRequest()->kind == Request::Kind::kHost);
+    CHECK(Selected(m) == "Start hosting");
+    CHECK_FALSE(m.TakeRequest().has_value());
     m.SetSession(Hosting(1));
     m.Open(Page::kHost);   // hosting already: the page only
     CHECK(m.page() == Page::kHost);
@@ -1029,7 +1046,7 @@ TEST_CASE("pause tab: the title's rows open their page, Host hosts at once") {
     CHECK(m.page() == Page::kSettings);
     m.Open(Page::kMain);
     CHECK(m.page() == Page::kMain);
-    CHECK(Selected(m) == "Host a game");
+    CHECK(Selected(m) == "Your game");   // (hosting: row 1 is Your game)
 }
 
 TEST_CASE("pause tab: hiding it ends the typing and drops a half-typed name, the page stays") {
@@ -1037,7 +1054,7 @@ TEST_CASE("pause tab: hiding it ends the typing and drops a half-typed name, the
     CoopTitleMenu::Options o;
     o.name = "Saria";
     m.Show(o);
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetYou);
     m.Press(Input::kDecide);
     m.Char('x');
     m.Hide();
@@ -1045,7 +1062,7 @@ TEST_CASE("pause tab: hiding it ends the typing and drops a half-typed name, the
     CHECK(m.options().name == "Saria");
     CHECK_FALSE(m.Char('y'));   // no field
     m.Show(o);
-    CHECK(m.page() == Page::kSettings);
+    CHECK(m.page() == Page::kSetYou);
 }
 
 TEST_CASE("pause tab: a session that changes keeps the same row selected") {
@@ -1087,17 +1104,11 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     CoopTitleMenu::Options o;
     o.voice = false;   // (no Voice mode row: the row list below)
     m.Show(o);
-    m.Open(Page::kSettings);
-    SelectRow(m, "Chat key");
+    m.Open(Page::kSetControls);
+    SelectRow(m, "Commands");
     m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");
-    CHECK(Selected(m) == "Chat key");   // (the rows came under it: the same row stays chosen)
-    CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
-                                               "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World never pauses", "PvP",
-                                               "Wait for the party", "Down but not out", "Difficulty",
-                                               "Proximity voice chat", "Chat key", "Controller",
-                                               "Keyboard and mouse", "Show players on map", "Names on map",
-                                               "New Game+", "Saves", "Original game"});
+    CHECK(Selected(m) == "Commands");   // (the rows came above it: the same row stays chosen)
+    CHECK(Names(m) == std::vector<std::string>{"Controller", "Keyboard and mouse", "Commands"});   // (Settings > Controls)
     SelectRow(m, "Controller");
     View v = m.view();
     CHECK(v.rows[static_cast<std::size_t>(v.selected)].value == "all");
@@ -1122,7 +1133,7 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     CHECK(r->kind == Request::Kind::kKeyboard);
     // gone again (the module found no patch 0015): the selection stays on a row there is
     m.SetInputRows({}, {});
-    CHECK(Names(m).size() == 26);   // (with the port, the relay and room rows, the network password, the host rows, two map rows, New Game+, Saves and Original game)
+    CHECK(Names(m) == std::vector<std::string>{"Commands"});
     CHECK_FALSE(Selected(m).empty());
 }
 
@@ -1165,7 +1176,7 @@ TEST_CASE("pause tab: Settings: the Microphone row, Default and the microphones 
     CoopTitleMenu::Options o;
     o.voice = true;
     m.Show(o);
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetVoice);
     auto names = Names(m);
     CHECK(std::find(names.begin(), names.end(), "Microphone") == names.end());   // no list: this game cannot choose
     m.SetMicrophones(std::vector<std::string>{"Headset Microphone (USB)", "Webcam"});
@@ -1232,7 +1243,7 @@ TEST_CASE("pause tab: Join accepts manual IP address and port, with default port
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
 
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     CHECK(m.view().confirm == "Type");
     m.Press(Input::kDecide);
     CHECK(m.typing());
@@ -1274,7 +1285,7 @@ TEST_CASE("pause tab: Join accepts manual IP address and port, with default port
     CHECK(m.join_text() == "192.168.1.50:28005");
 
     // Invalid IP or out-of-range port shows a clear note and keeps the prior value.
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     m.Char(' ');
     m.Char('!');
@@ -1306,7 +1317,7 @@ TEST_CASE("pause tab: Join accepts manual IP address and port, with default port
     CHECK(m.join_text() == "25.1.2.3:29000 ABCDEF");
 
     // Typing host:port in IP address splits both cleanly.
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     for (int i = 0; i < 8; ++i) {
         m.Press(Input::kErase);
@@ -1324,7 +1335,7 @@ TEST_CASE("pause tab: Join's Password row: typed or pasted, shown as stars, sent
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     for (const char c : std::string("192.168.1.50:28000")) {
         m.Char(static_cast<unsigned char>(c));
@@ -1402,20 +1413,13 @@ TEST_CASE("pause tab: Host Port and Settings Port when you host validate, save, 
     CHECK_FALSE(m.TakeRequest().has_value());
 
     // Host page while stopped saves without starting host; while hosting, changing port restarts hosting.
-    m.Open(Page::kHost);
-    REQUIRE(m.TakeRequest()->kind == Request::Kind::kHost);
+    m.Open(Page::kHost);   // (its page: Start hosting hosts)
+    CHECK_FALSE(m.TakeRequest().has_value());
     m.SetSession(Session{});
-    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Game", "Players", "Difficulty", "Port"});
-    SelectRow(m, "Port");
-    m.Press(Input::kDecide);
-    for (const char c : std::string("28600")) {
-        m.Char(static_cast<unsigned char>(c));
-    }
-    m.Press(Input::kDecide);
-    CHECK(m.options().host_port == 28600);
-    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    CHECK_FALSE(Has(m, "Port"));   // (design-menu-ux 3.1: the port is on Connection and Settings > Hosting)
 
     m.SetSession(Hosting(1));
+    m.Open(Page::kConnection);
     SelectRow(m, "Port");
     m.Press(Input::kDecide);
     for (const char c : std::string("28700")) {
@@ -1441,7 +1445,7 @@ TEST_CASE("pause tab: q and e type into the code and the password, the page stay
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
-    SelectRow(m, "Room or address");
+    SelectRow(m, "Type a room or address");
     m.Press(Input::kDecide);
     CHECK(m.typing());
     for (const char c : std::string("queue")) {
@@ -1456,7 +1460,7 @@ TEST_CASE("pause tab: q and e type into the code and the password, the page stay
     Menu p;
     p.Show(CoopTitleMenu::Options{});
     p.Open(Page::kJoin);
-    SelectRow(p, "Room or address");
+    SelectRow(p, "Type a room or address");
     p.Press(Input::kDecide);
     for (const char c : std::string("10.0.0.2:28000")) {
         p.Char(static_cast<unsigned char>(c));
@@ -1480,7 +1484,7 @@ TEST_CASE("pause tab: every first-page row has a value and the page arrow") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     const View v = m.view();
-    REQUIRE(v.rows.size() == 6);
+    REQUIRE(v.rows.size() == 5);
     for (const Row& r : v.rows) {
         CHECK_FALSE(r.value.empty());
         CHECK(r.right);
@@ -1494,7 +1498,7 @@ TEST_CASE("pause tab: a long name is cut on the Settings row so the page arrow k
     CoopTitleMenu::Options o;
     o.name = "AVeryLongPlayerName";
     m.Show(o);
-    CHECK(m.view().rows[3].value == "AVeryLong...");
+    CHECK(m.view().rows[4].value == "AVeryLong...");
 }
 
 TEST_CASE("pause tab: the Settings row's name is cut on a character, not in the middle of one") {
@@ -1502,7 +1506,7 @@ TEST_CASE("pause tab: the Settings row's name is cut on a character, not in the 
     CoopTitleMenu::Options o;
     o.name = "Ab\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";   // 2 + 8 two-byte letters: byte 9 is mid-letter
     m.Show(o);
-    const std::string v = m.view().rows[3].value;
+    const std::string v = m.view().rows[4].value;
     CHECK(v == "Ab\xC3\xA9\xC3\xA9\xC3\xA9...");   // (byte 9 is inside the fourth letter: the cut steps back to its start)
 }
 
@@ -1626,15 +1630,15 @@ const Row* RowNamed(const View& v, const std::string& name) {
 TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, off unless turned on, each saved") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetHosting);
     const auto names = Names(m);
     const auto room = std::find(names.begin(), names.end(), "Room name");
     REQUIRE(room != names.end());
-    REQUIRE(room + 2 < names.end());
+    REQUIRE(room + 1 < names.end());
     CHECK(room[1] == "List my room");   // (next to the room it lists)
-    CHECK(room[2] == "Auto-rejoin");
-    const View v = m.view();
     for (const char* name : {"List my room", "Auto-rejoin"}) {
+        if (std::string(name) == "Auto-rejoin") m.Open(Page::kSetGame);   // (Settings > Game)
+        const View v = m.view();
         const Row* r = RowNamed(v, name);
         REQUIRE(r != nullptr);
         CHECK(r->kind == RowKind::kToggle);
@@ -1666,8 +1670,9 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
     o.auto_rejoin = true;
     Menu n;
     n.Show(o);
-    n.Open(Page::kSettings);
+    n.Open(Page::kSetHosting);
     CHECK(RowNamed(n.view(), "List my room")->on);
+    n.Open(Page::kSetGame);
     CHECK(RowNamed(n.view(), "Auto-rejoin")->on);
     std::string coop_ini, options_ini;
     n.options().Write(coop_ini, options_ini);
@@ -1683,7 +1688,7 @@ TEST_CASE("pause tab: Host: the Code row says Starting... until there is a code,
     Session s = Hosting(1, "");
     s.code_done = false;
     m.SetSession(s);
-    CHECK(m.view().rows[0].name == "Code");
+    CHECK(m.view().rows[0].name == "Copy invite code");   // (Your game: the code's row first)
     CHECK(m.view().rows[0].value == "Starting...");
     s.code_done = true;
     m.SetSession(s);
@@ -1705,30 +1710,29 @@ TEST_CASE("pause tab: Host: the Code row says Starting... until there is a code,
 TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups of five, A again hides it") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kHost);
-    REQUIRE(m.TakeRequest()->kind == Request::Kind::kHost);
+    m.Open(Page::kHost);   // (its page: Start hosting hosts)
+    CHECK_FALSE(m.TakeRequest().has_value());
     Session s = Hosting(1);
     m.SetSession(s);   // (no password: no row)
-    CHECK(Names(m) == std::vector<std::string>{"Code", "Paste answer code (or Ctrl+V)",
-                                               "Same network", "VPN", "Port", "Game", "Stop hosting"});
+    m.Open(Page::kWhoCanJoin);   // (design-menu-ux 3.1: Your game > Who can join)
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins"});
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Code", "Paste answer code (or Ctrl+V)",
-                                               "Same network", "VPN", "Join password", "Change join password",
-                                               "Port", "Game", "Stop hosting"});
+    // design-menu-ux 3.1: Join password (A shows or hides it; shown: Change join password under it)
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
     SelectRow(m, "Join password");
     CHECK(SelectedValue(m) == "Hidden");
     CHECK(m.view().confirm == "Choose");
     CHECK(Fits(*RowNamed(m.view(), "Join password")));
-    CHECK(Fits(*RowNamed(m.view(), "Change join password")));
     m.Press(Input::kDecide);   // shown: ten a line, in fives
     CHECK_FALSE(m.TakeRequest().has_value());
     View v = m.view();
-    CHECK(v.rows[4].name == "Join password");
-    CHECK(v.rows[4].value == "abcde fghij");
-    CHECK(v.rows[5].name.empty());
-    CHECK(v.rows[5].value == "klmno pqrst");
-    CHECK(v.rows[6].name == "Change join password");
+    CHECK(v.rows[2].name == "Join password");
+    CHECK(v.rows[2].value == "abcde fghij");
+    CHECK(v.rows[3].name.empty());
+    CHECK(v.rows[3].value == "klmno pqrst");
+    CHECK(v.rows[4].name == "Change join password");
+    CHECK(Fits(v.rows[4]));
     CHECK(Selected(m) == "Join password");
     m.Press(Input::kDown);   // A on its second line hides it too, back on the first
     CHECK(SelectedValue(m) == "klmno pqrst");
@@ -1740,13 +1744,13 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     m.SetSession(s);
     m.Press(Input::kDecide);
     v = m.view();
-    CHECK(v.rows[4].value == "xxxxx xxxxx");
-    CHECK(v.rows[6].value == "xxxxx xxxxx...");
-    CHECK(v.rows[7].name == "Change join password");
-    for (std::size_t i = 4; i <= 7; ++i) CHECK(Fits(v.rows[i]));
+    CHECK(v.rows[2].value == "xxxxx xxxxx");
+    CHECK(v.rows[4].value == "xxxxx xxxxx...");
+    CHECK(v.rows[5].name == "Change join password");
+    for (std::size_t i = 2; i <= 5; ++i) CHECK(Fits(v.rows[i]));
     // Another page, or the menu closed: hidden again
     m.Press(Input::kBack);
-    m.Open(Page::kHost);
+    m.Open(Page::kWhoCanJoin);
     CHECK(RowNamed(m.view(), "Join password")->value == "Hidden");
     SelectRow(m, "Join password");
     m.Press(Input::kDecide);
@@ -1776,6 +1780,9 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     Session s = Hosting(1);
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
+    m.Open(Page::kWhoCanJoin);
+    SelectRow(m, "Join password");
+    m.Press(Input::kDecide);   // (shown: Change join password under it)
     SelectRow(m, "Change join password");
     CHECK(SelectedValue(m) == "Type");
     CHECK(m.view().confirm == "Type");
@@ -1841,56 +1848,43 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     CHECK_FALSE(m.TakeRequest().has_value());
 }
 
-TEST_CASE("pause tab: Host: the player asking to join is let in or refused from the page, the oldest first") {
+TEST_CASE("pause tab: Your game: who asks to join is one row, first, to the Lobby's Let in page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kHost);
-    m.TakeRequest();
     Session s = Hosting(1);
     m.SetSession(s);
-    CHECK(Selected(m) == "Code");
+    m.Open(Page::kYourGame);
+    CHECK(Selected(m) == "Copy invite code");
     s.asking = {"Saria"};
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Let in Saria", "Refuse Saria", "Code",
-                                               "Paste answer code (or Ctrl+V)", "Same network", "VPN", "Port",
-                                               "Game", "Stop hosting"});
-    CHECK(Selected(m) == "Code");   // (the rows came above it: the same row stays chosen)
+    CHECK(Names(m) == std::vector<std::string>{"Saria asks to join", "Copy invite code", "Players", "Who can join",
+                                               "Game rules", "Connection", "Stop hosting"});
     CHECK(Fits(m.view().rows[0]));
-    CHECK(Fits(m.view().rows[1]));
-    SelectRow(m, "Let in Saria");
+    SelectRow(m, "Saria asks to join");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kAllow);
-    CHECK(r->text == "Saria");
-    SelectRow(m, "Refuse Saria");
-    m.Press(Input::kDecide);
-    r = m.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kDeny);
-    CHECK(r->text == "Saria");
-    // More than one: the oldest, and how many more
+    CHECK(r->kind == Request::Kind::kOpenLobby);
+    CHECK(r->text == "let-in");
+    // More than one: how many
     s.asking = {"Saria", "Mido", "Darunia"};
     m.SetSession(s);
-    const View v = m.view();
-    CHECK(v.rows[0].name == "Let in Saria");
-    CHECK(v.rows[1].name == "Refuse Saria");
-    CHECK(v.rows[2].name == "+2 more ask");
-    CHECK(v.rows[2].kind == RowKind::kNote);
-    // Nobody asks any more: the rows go
+    CHECK(m.view().rows[0].name == "3 ask to join");
+    CHECK(m.view().rows.size() <= 7u);
+    // Nobody asks any more: the row goes
     s.asking.clear();
     m.SetSession(s);
-    CHECK(Names(m).front() == "Code");
+    CHECK(Names(m).front() == "Copy invite code");
     // Not while the server starts
     Session starting;
     starting.state = State::kStarting;
     starting.hosting = true;
     starting.asking = {"Saria"};
     m.SetSession(starting);
-    CHECK(RowNamed(m.view(), "Let in Saria") == nullptr);
+    CHECK(RowNamed(m.view(), "Saria asks to join") == nullptr);
 }
 
-TEST_CASE("pause tab: Browse games: Refresh asks for the list again and empties it meanwhile") {
+TEST_CASE("pause tab: List options: Refresh asks for the list again and empties it meanwhile") {
     Menu m;
     CoopTitleMenu::Options o;
     o.relay = "relay.example.net:27530";
@@ -1898,7 +1892,7 @@ TEST_CASE("pause tab: Browse games: Refresh asks for the list again and empties 
     m.Open(Page::kFind);
     REQUIRE(m.page() == Page::kFind);
     m.SetFound({{"kokiri (Saria)", "1/4", "kokiri", 0, true, "Saria", 1, 4, true, false}}, "");
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "kokiri (Saria)"});
+    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh"});
     SelectRow(m, "Refresh");
     CHECK(SelectedValue(m) == "Ask again");
     CHECK(m.view().confirm == "Choose");
@@ -1907,18 +1901,23 @@ TEST_CASE("pause tab: Browse games: Refresh asks for the list again and empties 
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kRefreshFound);
-    CHECK(Names(m) == std::vector<std::string>{"List", "Search", "Show", "Sort", "Refresh", "Asking the relay..."});
     CHECK(Selected(m) == "Refresh");
+    m.Press(Input::kBack);
+    CHECK(Has(m, "Asking the relay..."));
+    CHECK_FALSE(Has(m, "kokiri (Saria)"));
     m.SetFound({{"kokiri (Saria)", "1/4", "kokiri", 0, true, "Saria", 1, 4, true, false}}, "");
-    CHECK(Names(m).back() == "kokiri (Saria)");
+    CHECK(Has(m, "kokiri (Saria)"));
     // This network's list: its own words
+    SelectRow(m, "List options");
+    m.Press(Input::kDecide);
     SelectRow(m, "List");
     m.Press(Input::kRight);
     SelectRow(m, "Refresh");
     CHECK(m.view().help.find("listens again") != std::string::npos);
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kRefreshFound);
-    CHECK(Names(m).back() == "Looking for games...");
+    m.Press(Input::kBack);
+    CHECK(Has(m, "Looking for games..."));
 }
 
 TEST_CASE("pause tab: Customize Link with a Character Select character picked says Link's colours wait for Link") {
@@ -1968,7 +1967,7 @@ TEST_CASE("pause tab: with Character Select's code in the game, Link's colours h
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // The Settings page has no tunic row of its own then.
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetYou);
     CHECK(RowNamed(m.view(), "Link's look") == nullptr);
     CHECK(RowNamed(m.view(), "Your name") != nullptr);
     // Without his code: our page is the home, as before.
@@ -1981,7 +1980,7 @@ TEST_CASE("pause tab: with Character Select's code in the game, Link's colours h
 TEST_CASE("pause tab: Settings: A, Left and Right on Original game (d501ce95: A did nothing on Original)") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kSettings);
+    m.Open(Page::kSetGame);
     REQUIRE(RowNamed(m.view(), "Original game") != nullptr);
     CHECK(RowNamed(m.view(), "Original game")->kind == RowKind::kToggle);
     CHECK_FALSE(RowNamed(m.view(), "Original game")->on);   // (off unless turned on)
@@ -2094,7 +2093,7 @@ TEST_CASE("pause tab: the title's Join opens on one list of both kinds, Enter a 
     m.SetTitle(false);
     m.Open(Page::kJoin);
     CHECK(m.page() == Page::kJoin);
-    CHECK(Names(m)[0] == "Browse games");
+    CHECK(Names(m)[0] == "Paste code and join");
 }
 
 TEST_CASE("pause tab: a title row's game name gives way, never its players, kind or words (title-join-shots)") {
@@ -2208,19 +2207,22 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
 TEST_CASE("pause tab: Co-op settings' host rows, not in a session: what the next Host uses, each saved") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kSettings);
-    CHECK(m.HostRulesRow() == 9);   // (Game: the Host view's Host settings opens the page there)
-    SelectRow(m, "Game");
-    m.Press(Input::kDecide);
+    // design-menu-ux 3.1: Who can join and Approve joins on Host a game, the rules on its Game rules page
+    m.Open(Page::kHost);
+    SelectRow(m, "Who can join");
+    m.Press(Input::kRight);
     CHECK(m.options().public_game);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
-    m.Press(Input::kDecide);
+    m.Press(Input::kLeft);
     CHECK_FALSE(m.options().public_game);
     (void)m.TakeRequest();
     SelectRow(m, "Approve joins");
     m.Press(Input::kDecide);
     CHECK(m.options().approve_joins);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    SelectRow(m, "Game rules");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kRules);
     // Row 63: Gold Skulltulas, Shared or Not shared, the next Host's (both menus: this model is the overlay's and the
     // game's Co-op settings page's).
     SelectRow(m, "Gold Skulltulas");
@@ -2239,6 +2241,7 @@ TEST_CASE("pause tab: Co-op settings' host rows, not in a session: what the next
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);   // (no session: no chat line, the next Host's)
     CHECK(RowNamed(m.view(), "PvP")->on);
     // Down but not out: the session's rules, so dimmed until one runs; a press says why and asks nothing.
+    m.Open(Page::kDownButNotOut);   // (Game rules > Down but not out)
     SelectRow(m, "Down but not out");
     CHECK(RowNamed(m.view(), "Down but not out")->fixed);
     m.Press(Input::kDecide);
@@ -2259,7 +2262,7 @@ TEST_CASE("pause tab: Co-op settings' host rows while hosting: the rules in forc
     s.dbno = true;
     s.dbno_bleed_s = 45, s.dbno_revive_tenths = 50, s.dbno_revive_life = 12;
     m.SetSession(s);
-    m.Open(Page::kSettings);
+    m.Open(Page::kDownButNotOut);   // (design-menu-ux 3.1: Your game > Game rules > Down but not out)
     View v = m.view();
     REQUIRE(RowNamed(v, "Bleed-out time") != nullptr);
     CHECK(RowNamed(v, "Bleed-out time")->value == "45 s");
@@ -2313,14 +2316,19 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     s.rules = true;
     s.pvp = true;   // (the host turned it on: shown, not our file's off)
     m.SetSession(s);
-    m.Open(Page::kSettings);
-    const View v = m.view();
-    for (const char* name : {"PvP", "Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"}) {
-        REQUIRE(RowNamed(v, name) != nullptr);
-        CHECK(RowNamed(v, name)->fixed);
+    m.Open(Page::kRules);   // (design-menu-ux 3.1: Your game > Game rules)
+    REQUIRE(RowNamed(m.view(), "PvP") != nullptr);
+    CHECK(RowNamed(m.view(), "PvP")->fixed);
+    CHECK(RowNamed(m.view(), "PvP")->on);
+    m.Open(Page::kDownButNotOut);
+    for (const char* name : {"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"}) {
+        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        CHECK(RowNamed(m.view(), name)->fixed);
     }
-    // The game's kind, the approval and the Gold Skulltulas: our own next Host's, still ours to change.
-    for (const char* name : {"Game", "Approve joins", "Gold Skulltulas"}) {
+    m.Open(Page::kSharedItems);
+    const View v = m.view();
+    // The Gold Skulltulas: our own next Host's, still ours to change.
+    for (const char* name : {"Gold Skulltulas"}) {
         REQUIRE(RowNamed(v, name) != nullptr);
         CHECK_FALSE(RowNamed(v, name)->fixed);
         SelectRow(m, name);
@@ -2330,12 +2338,9 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
         REQUIRE(r.has_value());
         CHECK(r->kind == Request::Kind::kSave);
     }
-    CHECK(m.options().public_game);
-    CHECK(m.options().approve_joins);
     CHECK(m.options().gold_own);
     SelectRow(m, "Gold Skulltulas");
     CHECK(m.view().help.find("This game: Shared.") != std::string::npos);   // (the session's, from the host)
-    CHECK(RowNamed(v, "PvP")->on);
     for (const char* name : {"PvP", "Down but not out", "Revive hold"}) {
         SelectRow(m, name);
         for (const Input in : {Input::kDecide, Input::kLeft, Input::kRight}) {
@@ -2384,11 +2389,9 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     m.Show(CoopTitleMenu::Options{});
     m.SetSession(Hosting(2));
     m.SetDifficulty(st, 2);
-    m.Open(Page::kSettings);
-    const auto names = Names(m);
-    const auto pw = std::find(names.begin(), names.end(), "Password on this network");
-    REQUIRE(pw != names.end());
-    CHECK(std::find(pw, names.end(), "Difficulty") != names.end());   // (among the host's rows, after the network password)
+    m.Open(Page::kRules);   // (design-menu-ux 3.1: Game rules > Difficulty, its own page)
+    CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
+    m.Open(Page::kDifficulty);
     REQUIRE(RowNamed(m.view(), "Difficulty") != nullptr);
     CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
     CHECK(RowNamed(m.view(), "Difficulty")->kind == RowKind::kChoice);
@@ -2451,7 +2454,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     g.Show(CoopTitleMenu::Options{});
     g.SetSession(Joined());
     g.SetDifficulty(guest, 2);
-    g.Open(Page::kSettings);
+    g.Open(Page::kDifficulty);
     REQUIRE(RowNamed(g.view(), "Difficulty") != nullptr);
     CHECK(RowNamed(g.view(), "Difficulty")->fixed);
     CHECK(RowNamed(g.view(), "Difficulty")->value == "Custom");
@@ -2466,7 +2469,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     // Solo (co-op idle): the next lobby's choice (Host settings is the lobby-creation step): Automatic until picked.
     Menu s;
     s.Show(CoopTitleMenu::Options{});
-    s.Open(Page::kSettings);
+    s.Open(Page::kDifficulty);
     REQUIRE(RowNamed(s.view(), "Difficulty") != nullptr);
     CHECK_FALSE(RowNamed(s.view(), "Difficulty")->fixed);
     CHECK(RowNamed(s.view(), "Difficulty")->value == "Automatic");
@@ -2497,6 +2500,7 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
         st.next.preset = Preset::hard;
         m.SetDifficulty(st, 1);
         m.Open(Page::kHost);
+        if (!title) m.Open(Page::kDifficulty);   // (the pause menu: Host a game > Game rules > Difficulty)
         const auto names = Names(m);
         const auto diff = std::find(names.begin(), names.end(), "Difficulty");
         REQUIRE(diff != names.end());
@@ -2806,9 +2810,9 @@ TEST_CASE("pause tab: Settings: Skip title screen on, two lines say Host and Joi
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kSettings);
     const auto plain = Names(m);
-    SelectRow(m, "Players when you host");
+    SelectRow(m, "Hosting");
     m.SetSkipTitle(true);
-    CHECK(Selected(m) == "Players when you host");   // the cursor stays
+    CHECK(Selected(m) == "Hosting");   // the cursor stays
     auto names = Names(m);
     REQUIRE(names.size() == plain.size() + 2);
     CHECK(names[0] == CoopPauseMenu::kSkipTitleNotes[0]);
@@ -2817,7 +2821,7 @@ TEST_CASE("pause tab: Settings: Skip title screen on, two lines say Host and Joi
     for (const char* line : CoopPauseMenu::kSkipTitleNotes) CHECK(std::string(line).size() <= CoopPauseMenu::kTitleRowBytes);
     m.SetSkipTitle(false);
     CHECK(Names(m) == plain);
-    CHECK(Selected(m) == "Players when you host");
+    CHECK(Selected(m) == "Hosting");
     m.SetSkipTitle(true);
     m.Open(Page::kMain);
     for (const auto& n : Names(m)) CHECK(n != CoopPauseMenu::kSkipTitleNotes[0]);   // (the Settings page only)
@@ -2953,4 +2957,229 @@ TEST_CASE("pause tab: seed gate: off the title the rows' values and the longer h
     v = title.view();
     CHECK(v.rows[2].value.empty());
     CHECK(v.help.empty());
+}
+
+// ---- design-menu-ux G2: the tree's pages, per state ----
+
+namespace {
+
+Session StateOf(State st, bool host) {
+    Session s;
+    s.state = st;
+    s.hosting = host;
+    s.players = st == State::kOff || st == State::kFailed ? 0 : 2;
+    if (host && st == State::kHosting) {
+        s.code = "ABCDE-FGHJK";
+        s.code_done = true;
+    }
+    if (st == State::kWaitHost) s.code = "ANSWR-CODE1";
+    return s;
+}
+
+// Every page a player can reach in this state, opened as its rows would open it.
+std::vector<Page> Reachable(bool in_game) {
+    std::vector<Page> out{Page::kMain, Page::kLocal, Page::kSettings, Page::kSetYou, Page::kSetVoice,
+                          Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands,
+                          Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty};
+    if (in_game) {
+        for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection, Page::kWhoCanJoin}) out.push_back(p);
+    } else {
+        for (const Page p : {Page::kHost, Page::kJoin, Page::kFind}) out.push_back(p);
+    }
+    return out;
+}
+
+int Actions(const View& v) {
+    int n = 0;
+    for (const auto& r : v.rows) n += r.kind == RowKind::kAction ? 1 : 0;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("pause tab: G2: the first page's rows and first row per state, Your game's first row") {
+    struct Case {
+        const char* what;
+        Session s;
+        std::vector<std::string> main;
+        std::string your_first;   // (Your game's first selectable row; "" not in a game)
+    };
+    Session asking = StateOf(State::kHosting, true);
+    asking.asking = {"Saria"};
+    Session launcher = StateOf(State::kJoined, false);
+    launcher.by_launcher = true;
+    Session failed = StateOf(State::kFailed, false);
+    failed.lines = {"The host did not answer."};
+    const std::vector<std::string> off{"Host a game", "Join a game", "Local co-op", "Customize Link", "Settings"};
+    const std::vector<std::string> in{"Your game", "Invite a friend", "Local co-op", "Customize Link", "Settings"};
+    const std::vector<Case> cases{
+        {"solo", Session{}, off, ""},
+        {"failed", failed, off, ""},
+        {"hosting", StateOf(State::kHosting, true), in, "Copy invite code"},
+        {"asking", asking, in, "Saria asks to join"},
+        {"starting", StateOf(State::kStarting, true), in, "Copy invite code"},
+        {"connecting", StateOf(State::kJoining, false), in, "Leave the game"},
+        {"waiting", StateOf(State::kWaitHost, false), in, "Copy your answer code"},
+        {"guest", StateOf(State::kJoined, false), in, "Resync from host"},
+        {"by_launcher", launcher, in, "Resync from host"},
+    };
+    for (const Case& c : cases) {
+        INFO(c.what);
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        m.SetSession(c.s);
+        CHECK(Names(m) == c.main);
+        CHECK(Selected(m) == c.main[0]);   // (opening the tab: the cursor on row 1)
+        if (c.your_first.empty()) continue;
+        m.Press(Input::kDecide);
+        CHECK(m.page() == Page::kYourGame);
+        CHECK(Selected(m) == c.your_first);
+    }
+    // Turned away: the reason as a note at the top of Join a game, the rows under it
+    Menu t;
+    t.Show(CoopTitleMenu::Options{});
+    t.SetSession(failed);
+    t.SetNote({"Turned away: the host's game is full."});
+    t.Open(Page::kJoin);
+    t.SetNote({"Turned away: the host's game is full."});
+    CHECK(t.view().rows[0].kind == RowKind::kNote);
+    CHECK(t.view().rows[0].name.rfind("Turned away", 0) == 0);
+    CHECK(Selected(t) == "Paste code and join");
+}
+
+TEST_CASE("pause tab: G2: B goes back one step from every page, to the first page, then closes") {
+    for (const bool in_game : {false, true}) {
+        for (const Page p : Reachable(in_game)) {
+            INFO(in_game, static_cast<int>(p));
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            if (in_game) m.SetSession(StateOf(State::kHosting, true));
+            m.Open(p);
+            CHECK(m.page() == p);
+            int steps = 0;
+            while (m.page() != Page::kMain && steps < 5) {
+                CHECK(m.BackTaken());
+                CHECK(m.Press(Input::kBack));
+                ++steps;
+            }
+            CHECK(m.page() == Page::kMain);
+            CHECK(steps <= 3);   // (at most three deep: Settings > Controls > Commands, Your game > Game rules > Shared items)
+            CHECK_FALSE(m.Press(Input::kBack));   // (the first page: Hookshot closes the menu)
+        }
+    }
+    // A question: B is No, back on the row that asked
+    Menu q;
+    q.Show(CoopTitleMenu::Options{});
+    q.SetSession(StateOf(State::kJoined, false));
+    q.Open(Page::kYourGame);
+    SelectRow(q, "Leave the game");
+    q.Press(Input::kDecide);
+    REQUIRE(q.page() == Page::kQuestion);
+    CHECK(Selected(q) == "No, stay");   // (No first)
+    CHECK(q.Press(Input::kBack));
+    CHECK(q.page() == Page::kYourGame);
+    CHECK(Selected(q) == "Leave the game");
+    CHECK_FALSE(q.TakeRequest().has_value());
+}
+
+TEST_CASE("pause tab: G2: no page over 7 rows except lists, the first pages at most 5 action rows, names at most 24 letters") {
+    const auto check_page = [](const Menu& m) {
+        const View v = m.view();
+        const bool list = m.page() == Page::kCommands || m.page() == Page::kJoin;   // (lists: pages of their own)
+        if (!list) CHECK(v.rows.size() <= 7u);
+        for (const auto& r : v.rows) {
+            if (r.kind == RowKind::kNote || r.kind == RowKind::kHeading || m.page() == Page::kCommands) continue;
+            INFO(r.name);
+            CHECK(r.name.size() <= 24u);
+        }
+    };
+    for (const bool in_game : {false, true}) {
+        for (const bool guest : {false, true}) {
+            if (guest && !in_game) continue;
+            for (const Page p : Reachable(in_game)) {
+                INFO(in_game, guest, static_cast<int>(p));
+                Menu m;
+                CoopTitleMenu::Options o;
+                o.voice = true;   // (the most rows Voice has)
+                m.Show(o);
+                if (in_game) m.SetSession(StateOf(guest ? State::kJoined : State::kHosting, !guest));
+                m.Open(p);
+                check_page(m);
+                if (p == Page::kMain) CHECK(Actions(m.view()) <= 5);
+            }
+        }
+    }
+}
+
+TEST_CASE("pause tab: G2: Child(row) shows the page the row opens, nothing asked") {
+    for (const bool in_game : {false, true}) {
+        for (const Page p : {Page::kMain, Page::kSettings, Page::kSetControls, Page::kYourGame, Page::kHost}) {
+            if ((p == Page::kYourGame) != in_game && p != Page::kMain && p != Page::kSettings && p != Page::kSetControls) continue;
+            if (p == Page::kHost && in_game) continue;
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            if (in_game) m.SetSession(StateOf(State::kHosting, true));
+            m.Open(p);
+            const std::size_t rows = m.view().rows.size();
+            for (std::size_t i = 0; i < rows; ++i) {
+                const View child = m.Child(i);
+                if (child.rows.empty()) continue;   // (the row opens no page)
+                INFO(in_game, static_cast<int>(p), i);
+                CHECK_FALSE(m.TakeRequest().has_value());
+                Menu go = m;
+                go.Select(i);
+                go.Press(Input::kDecide);
+                std::vector<std::string> want;
+                for (const auto& r : go.view().rows) want.push_back(r.name);
+                std::vector<std::string> got;
+                for (const auto& r : child.rows) got.push_back(r.name);
+                CHECK(got == want);
+            }
+        }
+    }
+}
+
+TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Shared items, Difficulty and Who can join pages") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    s.rules = true;
+    s.dbno = true;
+    s.password = "abcde";
+    m.SetSession(s);
+    m.Open(Page::kRules);
+    CHECK(Names(m) == std::vector<std::string>{"PvP", "Down but not out", "Difficulty", "Race mode", "Wait for the party",
+                                               "World never pauses", "Shared items"});
+    CHECK(RowNamed(m.view(), "Down but not out")->value == "On");
+    SelectRow(m, "Shared items");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kSharedItems);
+    CHECK(Names(m) == std::vector<std::string>{"Gold Skulltulas", "Shared floor switches"});
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kRules);
+    CHECK(Selected(m) == "Shared items");
+    SelectRow(m, "Down but not out");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kDownButNotOut);
+    CHECK(Names(m) == std::vector<std::string>{"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"});
+    m.Press(Input::kBack);
+    CHECK(Selected(m) == "Down but not out");
+    SelectRow(m, "Difficulty");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kDifficulty);
+    CHECK(Names(m).front() == "Difficulty");
+    m.Press(Input::kBack);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kYourGame);
+    CHECK(Selected(m) == "Game rules");
+    SelectRow(m, "Who can join");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kWhoCanJoin);
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
+    m.Press(Input::kBack);
+    CHECK(Selected(m) == "Who can join");
+    // the game ended under it: the first page
+    m.Open(Page::kWhoCanJoin);
+    m.SetSession(Session{});
+    CHECK(m.page() == Page::kMain);
 }
