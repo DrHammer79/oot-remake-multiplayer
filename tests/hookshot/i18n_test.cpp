@@ -786,13 +786,13 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         CoopPauseMenu::Menu m;
         m.Show(CoopTitleMenu::Options{});
         m.SetSession(ss);
-        m.Open(CoopPauseMenu::Page::kSettings);
+        m.Open(CoopPauseMenu::Page::kRules);   // (design-menu-ux 3.1: the host's rules are the Game rules page)
         const std::size_t rows = m.view().rows.size();
         for (std::size_t i = 0; i < rows; ++i) {
             m.Select(i);
             const CoopPauseMenu::View mv = m.view();
             const CoopPauseMenu::Row& r = mv.rows[i];
-            const bool host_row = r.name == "Game" || r.name == "Approve joins" || r.name == "PvP" ||
+            const bool host_row = r.name == "PvP" ||
                                   r.name == "Down but not out" || r.name == "Bleed-out time" ||
                                   r.name == "Revive hold" || r.name == "Revive hearts";
             if (!host_row) continue;   // (the other rows' words: the 0.11.7 and 0.11.8 cases above)

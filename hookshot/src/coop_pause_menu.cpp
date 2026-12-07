@@ -1149,12 +1149,8 @@ void Menu::RefreshFound() {
 }
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
-    out.push_back({Note(session_.players > 1 ? "Co-op is on: " + std::to_string(session_.players) + " players"
-                                             : std::string("Co-op is on")),
-                   Act::kNone, {}});
-    out.push_back({Note("Co-op started with the game: Host.bat, Join.bat or coop.ini."), Act::kNone, {}});
-    out.push_back({Note("Who is in the game: the Lobby tab."), Act::kNone, {}});
-    out.push_back({Note("To host or join another game, start the game again."), Act::kNone, {}});
+    // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's (the help: kByLauncher)
+    out.push_back({Note("This game was started in co-op. Restart the game to change it."), Act::kNone, {}});
 }
 
 bool Menu::Selectable(const Line& line) const {
@@ -1312,7 +1308,21 @@ void Menu::PrefillJoin(const std::string& room) {
 }
 
 void Menu::SetNote(std::vector<std::string> lines) {
+    // (a note can add or drop a row on the page, the Join page's "Turned away" one: the same row stays selected, and
+    // never a note)
+    const auto before = Lines();
+    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     note_ = std::move(lines);
+    if (act != Act::kNone) {
+        const auto after = Lines();
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i].act == act && Selectable(after[i])) {
+                selected_ = i;
+                break;
+            }
+        }
+    }
+    Clamp();
 }
 
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
@@ -1626,7 +1636,9 @@ void Menu::EndTyping(bool keep) {
             return;
         }
         if (options_.host_port != before) {
-            const bool hosting = page_ == Page::kHost && InSession() && !session_.by_launcher && session_.hosting;
+            // (the port's rows while hosting: Connection, as the Host page had it)
+            const bool hosting = (page_ == Page::kHost || page_ == Page::kConnection) && InSession() &&
+                                 !session_.by_launcher && session_.hosting;
             request_ = Request{hosting ? Request::Kind::kHost : Request::Kind::kSave, {}};
         }
     }
@@ -1837,9 +1849,9 @@ bool Menu::Press(Input input) {
             request_ = Request{Request::Kind::kPaste, {}};
             return true;
         }
-        if (page_ == Page::kHost && std::any_of(lines.begin(), lines.end(), [](const Line& l) {
-                return l.act == Act::kPasteAnswer;
-            })) {   // Ctrl+V on the Host page: the same as Paste answer code
+        if ((page_ == Page::kHost || page_ == Page::kYourGame || page_ == Page::kConnection) && session_.hosting &&
+            session_.state == State::kHosting && !session_.by_launcher) {
+            // Ctrl+V on Your game / Connection while hosting: the same as Connection's Paste answer code
             request_ = Request{Request::Kind::kPasteAnswer, {}};
             return true;
         }
@@ -1873,10 +1885,9 @@ void Menu::Decide(Act act) {
         // (the title's Host page opens on Start hosting: one A hosts with the choices as they are (Private, the
         // players from Co-op Settings), the most a host needs; the choices are one Up away. It opened on Who can join,
         // two Downs from hosting: the audit's item 16, as few steps as possible)
-        Go(Page::kHost, title_ && !InSession() && !session_.by_launcher ? Act::kStartHost : Act::kNone);
-        if (!InSession() && !title_) {   // (the title: its choices first, Start hosting hosts)   // one press hosts; the page then shows the code
-            request_ = Request{Request::Kind::kHost, {}};
-        }
+        // design-menu-ux 3.1: Host a game opens its page with Start hosting under the cursor; nothing starts until it
+        // is pressed (pause menu and title alike)
+        Go(Page::kHost, !InSession() && !session_.by_launcher ? Act::kStartHost : Act::kNone);
         break;
     case Act::kStartHost:
         if (options_.public_game && options_.relay_room.empty()) {   // (as kGameKind: a ready name)
@@ -3016,8 +3027,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                 out.push_back({NamedAction("Refuse ", who, "", "Refuse"), Act::kRefuse,
                                CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true});
                 if (session_.asking.size() > 1) {
-                    const std::size_t more = session_.asking.size() - 1;   // ("+1 more asks", "+2 more ask": design-menu-ux 4.4)
-                    out.push_back({Note("+" + std::to_string(more) + (more == 1 ? " more asks" : " more ask")), Act::kNone, {}});
+                    out.push_back({Note("+" + std::to_string(session_.asking.size() - 1) + " more ask"), Act::kNone, {}});   // (CoopI18n's pattern)
                 }
             }
         if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
@@ -3035,8 +3045,11 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
             if (!show_password_ && !typing_password) {
                 out.push_back({Action("Join password", Ph("Hidden")), Act::kShowPassword, kJoinPasswordHelp});
             } else {
-                out.push_back({Action("Join password", PasswordLines(session_.password).front()), Act::kShowPassword,
-                               kJoinPasswordHelp});
+                const std::vector<std::string> shown = PasswordLines(session_.password);
+                out.push_back({Action("Join password", shown.front()), Act::kShowPassword, kJoinPasswordHelp});
+                for (std::size_t i = 1; i < shown.size(); ++i) {   // (the rest of it, a row each: all of it readable)
+                    out.push_back({Action("", shown[i]), Act::kShowPassword, kJoinPasswordHelp});
+                }
                 out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
                                Act::kNewPassword,
                                "A new join password, typed on the keyboard; Enter gives it to your game. Players who "
