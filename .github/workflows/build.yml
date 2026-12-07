@@ -252,6 +252,8 @@ jobs:
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Split screen shapes on v4 (patches-v4 0029, from 0047) tests
         run: python tools/hookshot/tests/test_split_shapes_v4.py -v
+      - name: Hook site signature check tool (fix-title-step-sig) tests
+        run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
         run: python tools/hookshot/tests/test_native_guard.py -v
       - name: Native copies leave the action prompt to our Link (Longshot patch 0060, row 362) tests

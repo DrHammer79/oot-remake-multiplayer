@@ -694,7 +694,7 @@ index adf998f2a..415220ab9 100644
 +shape = "data"
 +thread = "serial"
 +args = ["x0:ptr:screen"]
-+signature = "3946a008 7100051f"   # (ldrb w8, [x0, #0x1a8]; cmp w8, #1)
++signature = "3946a008 7100051f 54000001/ff00001f d503237f fc1d0fe8 a9017bfd"   # (ldrb w8, [x0, #0x1a8]; cmp w8, #1; b.ne; pacibsp; str d8, [sp, #-0x30]!; stp x29, x30, [sp, #0x10]: the first two alone are in 4 functions)
 +offset = 0
 +at = "after"
 +builds.e0f3ccfa = { fn = "f_83426d70" }
