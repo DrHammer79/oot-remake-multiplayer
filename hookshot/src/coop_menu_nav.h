@@ -19,7 +19,10 @@
 #pragma once
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -97,23 +100,105 @@ bool CanStep(int at, int dir, int count, Pickable pickable) {
     return Step(at, dir, count, false, pickable) != at;
 }
 
-// The typing keys' cursor (the - page's and the + page's on-screen keys: `keys` keys up and down, the Letter key
-// `letter_key`'s letter Left and Right among `letters`): `dy` / `dx` one step (-1, 0, 1). A fresh press goes round the
-// keys, a held one (`dy_held`) stops at the ends, as every list; the letter wheel goes round held too (a value turned,
-// as the game's own number wheels). True when something moved (its sound then).
-inline bool TypingKeysStep(int dy, int dx, bool dy_held, int keys, int letter_key, std::size_t letters, int* key,
-                           std::size_t* letter) {
-    bool moved = false;
-    if (dy != 0 && keys > 0) {
-        const int to = *key + (dy < 0 ? -1 : 1);
-        if (to >= 0 && to < keys) {
-            *key = to, moved = true;
-        } else if (!dy_held && keys > 1) {
-            *key = (to % keys + keys) % keys, moved = true;
+// Typing with a pad: letter rows (design-menu-ux 3.2, G4; was one Letter row whose Left and Right walked the whole
+// alphabet, up to 19 steps a letter). The list's rows are the keys: `a b c d e f g` / `h..n` / `o..u` / `v w x y z`
+// with the field's other signs after them while the row fits, `0..9`, then the signs left over (a space last, on its
+// own: "Space"). Up and Down pick the row, Left and Right the letter in it (about 3 steps a letter). X switches
+// capitals where the field takes them (a password, co-op's menu's names): the small-letter rows show them then.
+inline constexpr std::size_t kKeyRowChars = 24;   // a row's words with the picked letter's brackets (kRowChars)
+inline constexpr int kKeyRowsMost = 6;            // the list's rows under the field's own (kCells)
+struct KeyRows {
+    std::vector<std::string> rows;   // each row's letters (small letters; capitals with X)
+    std::string set;                 // every letter the field takes from the pad
+    bool caps = false;               // X switches capitals: some small letter's capital is in `set` too
+};
+// A letter as a row shows it ("Space" for a space).
+inline std::string KeyWord(char c) { return c == ' ' ? std::string("Space") : std::string(1, c); }
+inline KeyRows MakeKeyRows(std::string_view letters) {
+    KeyRows k;
+    k.set.assign(letters.begin(), letters.end());
+    const auto has = [&](char c) { return letters.find(c) != std::string_view::npos; };
+    std::string alpha[4], digits, other;
+    bool space = false;
+    for (const char c : letters) {
+        if (c >= 'a' && c <= 'z') {
+            std::string& row = alpha[c <= 'g' ? 0 : c <= 'n' ? 1 : c <= 'u' ? 2 : 3];
+            if (row.find(c) == std::string::npos) row.push_back(c);
+            if (has(static_cast<char>(c - 'a' + 'A'))) k.caps = true;
+        } else if (c >= 'A' && c <= 'Z' && has(static_cast<char>(c - 'A' + 'a'))) {
+            // (reached by X on its small letter)
+        } else if (c >= '0' && c <= '9') {
+            if (digits.find(c) == std::string::npos) digits.push_back(c);
+        } else if (c == ' ') {
+            space = true;
+        } else if (other.find(c) == std::string::npos) {
+            other.push_back(c);   // (a sign, or a capital whose small letter the field does not take)
         }
     }
-    if (dx != 0 && *key == letter_key && letters > 0) {
-        *letter = (*letter % letters + (dx < 0 ? letters - 1 : 1)) % letters;
+    // (a row of single letters: its width with the picked one's brackets)
+    const auto fits = [](const std::string& row) { return row.size() * 2 - 1 + 2 <= kKeyRowChars; };
+    for (int i = 0; i < 4; ++i) {
+        if (alpha[i].empty()) continue;
+        if (i == 3 || (alpha[3].empty() && (i == 2 || (alpha[2].empty() && i == 1)))) {
+            while (!other.empty() && fits(alpha[i] + other.front())) alpha[i].push_back(other.front()), other.erase(0, 1);
+        }
+        k.rows.push_back(alpha[i]);
+    }
+    std::sort(digits.begin(), digits.end());   // (a password's set has 2..9 before 0 and 1)
+    if (!digits.empty()) k.rows.push_back(digits);
+    while (!other.empty()) {
+        std::string row;
+        while (!other.empty() && (row.empty() || fits(row + other.front()))) row.push_back(other.front()), other.erase(0, 1);
+        k.rows.push_back(row);
+    }
+    if (space) k.rows.emplace_back(1, ' ');
+    return k;
+}
+// The letter at `row`, `col` (`col` past the row's end: its last), a capital when `caps` and the field takes it.
+inline char KeyAt(const KeyRows& k, int row, std::size_t col, bool caps) {
+    if (row < 0 || static_cast<std::size_t>(row) >= k.rows.size() || k.rows[static_cast<std::size_t>(row)].empty()) return 0;
+    const std::string& r = k.rows[static_cast<std::size_t>(row)];
+    const char c = r[col < r.size() ? col : r.size() - 1];
+    if (caps && c >= 'a' && c <= 'z') {
+        const char up = static_cast<char>(c - 'a' + 'A');
+        if (k.set.find(up) != std::string::npos) return up;
+    }
+    return c;
+}
+// A row's words: its letters with a space between, the picked one (`picked` >= 0) in brackets: "a b c [d] e f g".
+inline std::string KeyRowText(const KeyRows& k, int row, int picked, bool caps) {
+    std::string out;
+    if (row < 0 || static_cast<std::size_t>(row) >= k.rows.size()) return out;
+    const std::size_t n = k.rows[static_cast<std::size_t>(row)].size();
+    const std::size_t at = picked < 0 ? n : std::min(static_cast<std::size_t>(picked), n - 1);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i > 0) out.push_back(' ');
+        const std::string w = KeyWord(KeyAt(k, row, i, caps));
+        out += i == at ? "[" + w + "]" : w;
+    }
+    return out;
+}
+// The letter rows' cursor: `dy` / `dx` one step (-1, 0, 1). Up and Down the row: a fresh press goes round the rows, a
+// held one (`dy_held`) stops at the ends, as every list; the letter keeps its place (the row's last when shorter).
+// Left and Right the letter in the row, round held too (a value turned, as the game's own number wheels). True when
+// something moved (its sound then).
+inline bool KeyRowsStep(int dy, int dx, bool dy_held, const KeyRows& k, int* row, std::size_t* col) {
+    const int rows = static_cast<int>(k.rows.size());
+    if (rows <= 0) return false;
+    bool moved = false;
+    if (*row < 0 || *row >= rows) *row = 0;
+    if (dy != 0) {
+        const int to = *row + (dy < 0 ? -1 : 1);
+        if (to >= 0 && to < rows) {
+            *row = to, moved = true;
+        } else if (!dy_held && rows > 1) {
+            *row = (to % rows + rows) % rows, moved = true;
+        }
+    }
+    const std::size_t n = k.rows[static_cast<std::size_t>(*row)].size();
+    if (*col >= n) *col = n - 1;
+    if (dx != 0 && n > 1) {
+        *col = (*col + (dx < 0 ? n - 1 : 1)) % n;
         moved = true;
     }
     return moved;
