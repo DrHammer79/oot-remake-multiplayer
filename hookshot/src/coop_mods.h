@@ -171,6 +171,8 @@ public:
     // v4: the same by profile id, with what to do once the window answered (ok: every switch made). Original game's
     // way back at a start (coop_start_merge.h): a saved mod the boot could not switch on itself. Sent as its own
     // request; `done` is called from Tick (no lock held).
+    // v4: a line for the page's next build (PollEdits gives it once), e.g. the boot's "Left as they were".
+    void AddPageLine(std::string line);
     void SetWhenWindowIds(std::vector<std::pair<std::string, bool>> ids_on, std::function<void(bool ok)> done);
     void Tick();
     bool V4() const { return v4_; }
@@ -215,6 +217,7 @@ private:
         std::uint64_t seq = 0;   // sent: its request
     };
     std::vector<WhenIds> when_ids_;                    // v4: SetWhenWindowIds's
+    std::vector<std::string> page_lines_;              // v4: AddPageLine's, until PollEdits
     mutable std::mutex mutex_;
     std::vector<Mod> mods_;
     State state_;

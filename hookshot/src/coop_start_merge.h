@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -93,6 +94,15 @@ Boot BootOriginal(const std::filesystem::path& profile, const std::filesystem::p
 // `why`: the file could not be written (nothing is asked then).
 bool SwitchOn(const std::filesystem::path& profile, const std::filesystem::path& home, CoopModsEdits::Edits& edits,
               std::string* why);
+
+// The kit for the merge (fix-519 3.3 (a)): <home>/coop-kit.txt, <game>/coop-kit.txt, then folders above the game; only a
+// folder holding tools/puppet_pack/merge_tables.py counts. (coop_start_merge_module.cpp)
+std::optional<std::filesystem::path> FindKit(const std::filesystem::path& game, const std::filesystem::path& home);
+// The boot call's log lines (the host's log is not up then): hos_coop_start writes them. (coop_start_merge_module.cpp)
+std::vector<std::string> TakeBootLog();
+
+// hos_coop_before_mods itself (the bridge's optional export, coop_start_merge_module.cpp) is declared extern "C" there:
+//   void hos_coop_before_mods(const char* game_dir_utf8, const char* profile_dir_utf8);
 
 // The pending boot outcome for the Loader (the Loader is made after the boot call): taken once.
 void SetPending(Boot boot, std::filesystem::path saved_file);

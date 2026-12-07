@@ -811,6 +811,8 @@ std::vector<std::string> Loader::PollEdits() {
     std::vector<std::string> problems;
     {
         const std::lock_guard lock(mutex_);
+        lines = std::move(page_lines_);
+        page_lines_.clear();
         const auto name_of = [&](const std::string& id) {
             for (const auto& [n, i] : ids_) {
                 if (i == id) {
@@ -863,6 +865,11 @@ void Loader::SetWhenWindow(std::vector<std::pair<std::string, bool>> names_on) {
     for (auto& n : names_on) {
         when_window_.push_back(std::move(n));
     }
+}
+
+void Loader::AddPageLine(std::string line) {
+    const std::lock_guard lock(mutex_);
+    page_lines_.push_back(std::move(line));
 }
 
 void Loader::SetWhenWindowIds(std::vector<std::pair<std::string, bool>> ids_on, std::function<void(bool ok)> done) {

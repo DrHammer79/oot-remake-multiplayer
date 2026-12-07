@@ -26,6 +26,7 @@
 #include "coop_mod_data.h"
 #include "coop_mod_share.h"
 #include "coop_mods_edits.h"
+#include "coop_start_merge.h"
 #include "coop_profile_mods.h"
 #include "coop_part_fallback.h"
 #include "coop_pause.h"
@@ -366,6 +367,32 @@ void Start() {
     }
     g_loader = std::make_unique<CoopMods::Loader>(ModsRoot(), std::move(hooks), std::move(v4));
     g_loader->Start();
+    if (g_loader->V4()) {
+        // Original game's way back (coop_start_merge.h): the saved mods the boot edit could not switch on itself go
+        // through the Squadala window once it can edit; their saved list goes once it answered ok.
+        CoopStartMerge::Boot boot;
+        std::filesystem::path saved;
+        if (CoopStartMerge::TakePending(&boot, &saved)) {
+            if (!boot.left_out.empty()) {
+                std::string names;
+                for (const auto& id : boot.left_out) names += (names.empty() ? "" : ", ") + id;
+                g_loader->AddPageLine("Left as they were: " + names + " (required / no longer installed)");
+            }
+            std::vector<std::pair<std::string, bool>> ids;
+            for (const auto& id : boot.when_window) ids.emplace_back(id, true);
+            const bool remove = boot.remove_saved_on_ok;
+            g_loader->SetWhenWindowIds(std::move(ids), [remove, saved](bool ok) {
+                if (!ok) {
+                    CoopRuntime::Log("coop: original game off: the window did not switch every saved mod on; the next "
+                                     "start tries again");
+                    return;
+                }
+                std::error_code ec;
+                if (remove) std::filesystem::remove(saved, ec);
+                CoopRuntime::Log("coop: original game off: the saved mods are on (Restart needed for those with code)");
+            });
+        }
+    }
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };
     rando.game_dir = CoopRuntime::GameDir();

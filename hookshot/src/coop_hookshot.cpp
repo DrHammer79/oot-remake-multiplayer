@@ -146,6 +146,8 @@
 #include "coop_frame_clock.h"
 #include "coop_frame_cost.h"
 #include "coop_original.h"
+#include "coop_profile_mods.h"
+#include "coop_start_merge.h"
 #include "coop/protocol/messages.hpp"
 #include "coop_runtime.h"
 #include "coop_pause_files.h"
@@ -2665,6 +2667,9 @@ bool Start(const HosCoopApi* api) {
         return false;
     }
     g_api = api;
+    for (const std::string& line : CoopStartMerge::TakeBootLog()) {   // (hos_coop_before_mods's, before the log was up)
+        CoopRuntime::Log(line);
+    }
     g_build = api->main_build_id != nullptr ? api->main_build_id : "";
     if (!BuildSupported(g_build)) {
         LOG_WARNING(Core, "coop: {}", CoopGameBuild::LogRefusal(g_build));
@@ -2689,7 +2694,8 @@ bool Start(const HosCoopApi* api) {
     // taken out by hand in coop-options.ini; report 266), for the next start: Longshot read the list before the module.
     const auto options = CoopTitle::KitOptionsFile();
     const bool original = options && CoopOriginal::OnIn(CoopTitle::ReadKitOptions());
-    if (options) {
+    const bool v4_profile = !Env(CoopProfileMods::kProfileEnv).empty();
+    if (options && !v4_profile) {   // (v4: profile.json, put in step by hos_coop_before_mods at boot, coop_start_merge.h)
         bool changed = false;
         std::string why;
         if (!CoopOriginal::Sync(CoopRuntime::GameDir() / "mods", original, changed, why)) {
