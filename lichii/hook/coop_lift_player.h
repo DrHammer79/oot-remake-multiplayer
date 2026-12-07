@@ -809,14 +809,11 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // no speed, arc or place for a throw. Its ONE flying place (the hands) only tells the thrown player's game that it was
 // a throw (not a set-down): there the carrier's real Player copy throws our real Link by the game's own throw, and
 // our Link flies by its own Fall (gravity, walls, ceilings, floor, water) until it lands (Victim).
-// Only a THROW is a throw: main verb 46 seen at any frame of this lift from the hold on, up to the landed place, with no
-// Put 49, sub LiftDrop 26, pick or carry seen after it (row 507 B, design-fix-507 3B: the latch threw_; last verb wins).
-// A set-down (Put 49) and a drop by a hit (sub LiftDrop 26) stay the game's own place, as before.
+// Only a THROW (main verb 46, seen at the let-go or within kThrowLatchUs after it) is a throw; a set-down (Put 49)
+// and a drop by a hit (sub LiftDrop 26) stay the game's own place, as before.
 // carry-fable S3: the throw's velocity is measured over at least this long after the let-go (two 60 fps frames).
 inline constexpr std::uint64_t kThrowMeasureUs = 30'000;
-// carry-smooth-0121 (a), the director's ThrowLeft only (Director: our Link's main verb said Throw on the copy's let-go
-// frame or this soon before it). The Lifter's throw no longer has a time window (row 507 B: the latch threw_).
-inline constexpr std::uint64_t kThrowLeftUs = 300'000;
+inline constexpr std::uint64_t kThrowLatchUs = 300'000;  // the throw verb seen this soon after the let-go still throws
 
 // Our Link's facing, flat (x, z) and of length 1, from its rotation (x, y, z, w): a Link faces its rotation's column 2
 // (coop_local_view.h: actor +0x328 "it faces column 2"). Nothing when it faces straight up or down or is not finite.
@@ -905,11 +902,7 @@ public:
     void SetOurLift(std::optional<OurLift> lift) { our_lift_ = lift; }
     void SetOurLinkLifts(bool lifts) { our_lift_ = std::nullopt; anim_lifts_ = lifts; }
     // lift-throw-0131: our Link throws now (main verb 46 Throw).
-    // Row 507 B (N1): `same_read`: from the same director read as SetOurLift's verb (tests: yes).
-    void SetOurThrow(bool throwing, bool same_read = true) {
-        throwing_ = throwing;
-        throw_same_read_ = same_read;
-    }
+    void SetOurThrow(bool throwing) { throwing_ = throwing; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
@@ -1082,7 +1075,6 @@ private:
             // Round 7: asked only once the game's Lifter holds THIS copy (when read); until then it waits.
             if (n >= kRiseFrames && c.number != 0) {
                 state_ = State::asking;
-                threw_ = false;  // row 507 B R3: a latch never crosses to another lift
                 who_ = c.number;
                 since_us_ = now_us;
                 last_ = c.game;
@@ -1096,20 +1088,6 @@ private:
 
     void Carry(const Vec3& our_link, const Vec3& at, std::optional<bool> held, std::uint64_t now_us, Out& out) {
         const Carried now{Flat(at, our_link), at[1] - our_link[1]};
-        // Row 507 B R1 (design-fix-507 3B): the throw latch, holding and flying. Throw 46: set. A Put 49 or sub
-        // LiftDrop 26 read with the throw word of the same read (N1): cleared (last release verb wins). Picking or
-        // carrying again: cleared (the game still or again holds: its throw did not let go), and flying, no late
-        // throw for this lift any more. No lift verb, or the verbs not read: kept (the latch). Before, the verb had
-        // to be read within 300 ms of the let-go: a 46 over before the measure frame (L1) or read late (L2)
-        // fell to the set-down path ("adult couldn't throw child", row 507).
-        if (throwing_) {
-            threw_ = true;
-        } else if (our_lift_ == OurLift::releasing) {
-            if (throw_same_read_) threw_ = false;
-        } else if (our_lift_ == OurLift::picking || our_lift_ == OurLift::carrying) {
-            threw_ = false;
-            if (state_ == State::flying) release_.reset();
-        }
         if (state_ == State::holding) {
             // Row 312 round 5: the carried place is taken once our Link carries it (sub Lift), not during the
             // pick-up, where the copy is still low in front (a set-down from there would never be lower by
@@ -1148,7 +1126,7 @@ private:
         // The thrown game's Link gets off its seat and is given that velocity once; its own fall flies it and ends
         // the lift at its own landing. Until then the places stay plain flying ones (still held there).
         // Our lift is over: the copy follows the thrown player's own samples again.
-        if (release_ && threw_) {  // row 507 B R2: the latch, up to the landed place (Drop clears it)
+        if (release_ && throwing_ && now_us - release_us_ <= kThrowLatchUs) {
             const std::uint64_t dt = now_us - release_us_;
             if (dt < kThrowMeasureUs) {
                 out.place = Place(proto::LiftPhase::flying, at);
@@ -1198,7 +1176,6 @@ private:
     }
 
     void Drop() {
-        threw_ = false;  // row 507 B R3
         if (who_ != 0 && !Blocked(who_)) blocked_.push_back(who_);
         lost_us_ = 0;
         state_ = State::idle;
@@ -1227,8 +1204,6 @@ private:
     std::optional<OurLift> our_lift_;
     bool anim_lifts_ = false;
     bool throwing_ = false;            // lift-throw-0131 (SetOurThrow)
-    bool throw_same_read_ = true;      // row 507 B N1: throwing_ from the same read as our_lift_
-    bool threw_ = false;               // row 507 B: the throw latch (Carry R1)
     std::optional<Vec3> release_;      // the let-go: the hands' place ...
     std::uint64_t release_us_ = 0;     // ... and when
     std::uint64_t lost_us_ = 0;        // row 402: since when the carried copy is missing (0: it is not)
@@ -1621,48 +1596,6 @@ struct Local {
     // (CoopEnemyFormsGame::OurFormOn): never lifted (busy).
     bool formed = false;
 };
-
-// Row 511 G1 (design-fix-511 E4): what this game has of ONE asking carrier, as the puppet director last saw it
-// (CoopPuppet::CarrierHere): no live real Player of theirs (only a look donor, or none: bodies held, its create
-// failed, not made yet), a real Player whose Lifter did not read, or a real Player with its Lifter (parked is fine).
-enum class CarrierHere : std::uint8_t { none = 0, no_lifter = 1, ready = 2 };
-
-// Row 511 G1: why our Link cannot be held in THIS carrier's hands here (none: it can). A yes is only given when the
-// hold can happen: else the carrier saw a 2 s carry that was never taken, and the copy snapped back to the pick-up
-// spot on our `freed` (tributoo log.3 67157-67292; velvet log.1 3802 bodies held, 4778-4931; husky log.2 6 of 6).
-enum class HoldBlock : std::uint8_t {
-    none,
-    native_off,         // real Players off here (row 438): other players are puppets, nothing holds our Link
-    bodies_held,        // no real Player of the carrier because the module holds player bodies (SetCreatesHeld)
-    no_carrier,         // no live real Player of the carrier here (only a look donor, or none yet)
-    carrier_no_lifter,  // its real Player's Lifter does not read
-    no_liftable,        // our Link has no Liftable (a mod's Player_Child pack without the LiftableRef)
-};
-
-// The rule. `seat`: the carry seat ride is on (needs neither the Lifter nor the Liftable). `liftable` unset: not read
-// yet (solo, tests): no check, as before.
-inline HoldBlock CanHold(bool native_on, CarrierHere carrier, bool bodies_held, std::optional<bool> liftable,
-                         bool seat) {
-    if (seat) return HoldBlock::none;
-    if (!native_on) return HoldBlock::native_off;
-    if (carrier == CarrierHere::none) return bodies_held ? HoldBlock::bodies_held : HoldBlock::no_carrier;
-    if (carrier == CarrierHere::no_lifter) return HoldBlock::carrier_no_lifter;
-    if (liftable.has_value() && !*liftable) return HoldBlock::no_liftable;
-    return HoldBlock::none;
-}
-
-inline const char* HoldBlockText(HoldBlock b) {
-    switch (b) {
-    case HoldBlock::none: return "can be held";
-    case HoldBlock::native_off:
-        return "other players are puppets here (real Players off: LICHII_COOP_NATIVE_PLAYER) and the carry seat is off";
-    case HoldBlock::bodies_held: return "our game holds player bodies (restart the game)";
-    case HoldBlock::no_carrier: return "our game has no real Player of the carrier";
-    case HoldBlock::carrier_no_lifter: return "the carrier's real Player here has no Lifter read";
-    case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child pack)";
-    }
-    return "?";
-}
 
 // carry-edge-0121: held (not thrown), our real Link must be in the carrier copy's hands: nothing of ours moves it
 // (row 419), so a hold the carrier copy's Lifter never took (no real Player copy of the carrier here, its Lifter not

@@ -114,7 +114,7 @@ index bce30d5b4..3e2b9d481 100644
 +
 +[[site]]
 +name = "coop.wrap.soundEmit"
-+doc = "v3 0014, wrap 24 (main+0x440630): xlink2's searchAndEmit, every named sound or effect the game starts on a user (48 callers: the AI node OneShotXLinkSearchAndEmit, the player's and the actors' own code). x0 the user, x1 the asset cell. The module keeps the names started on our own Link and the other games start them on its puppet (oot-remake-multiplayer's docs/puppet.md 'Link sounds'). Phase 0 skips it (answers 1, x0 = 0: the emit is not run, the caller gets the module's x0) while our player is an enemy form: our Link's own sounds are muted then (0.13.2 form sound, row 510); otherwise it reads only"
++doc = "v3 0014, wrap 24 (main+0x440630): xlink2's searchAndEmit, every named sound or effect the game starts on a user (48 callers: the AI node OneShotXLinkSearchAndEmit, the player's and the actors' own code). x0 the user, x1 the asset cell. The module keeps the names started on our own Link and the other games start them on its puppet (oot-remake-multiplayer's docs/puppet.md 'Link sounds'). Phase 0 reads only, never skips"
 +at = "wrap"
 +wrapper = "hos_coop_wrap_24"
 +shape = "event"

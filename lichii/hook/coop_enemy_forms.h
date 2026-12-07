@@ -912,18 +912,4 @@ inline bool LearnsNodeIn(std::optional<std::int32_t> brain) {
     return brain == kFightBrainVerb;
 }
 
-// Row 510 F2 (design-fix-510 'DESIGN 2026-12-06' C): no live form while our Link is gone (no game, or our Link not on
-// the actor list: a load, a death, a scene change while a form is on). NewFrame's two early exits cleared the form
-// body only, so OurFormOn / FormActor / FormLife and the emit wrap's form check (coop_hookshot) said "in a form" until
-// the next full frame with a Link: ~1 s of our Link's sounds answered as the form's after a load, the lift seeing a
-// form, PvP and enemy shots reading a stale body. `S`: the game glue's Shared (its atomics of these names).
-template <typename S>
-void ClearFormShared(S& s) {
-    s.form_live.store(false, std::memory_order_release);
-    s.form_bsa.store(0, std::memory_order_release);
-    s.form_actor.store(0, std::memory_order_release);
-    s.form_life.store(0, std::memory_order_release);
-    s.form_life_now.store(-1, std::memory_order_release);
-}
-
 }  // namespace CoopEnemyForms
