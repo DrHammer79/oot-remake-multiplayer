@@ -7146,13 +7146,13 @@ TEST_CASE("row 522: no write inside a load, a scene change or when our Link chan
     CoopPuppet::HealGuard guard;
     PlayerId(h, HealGame::kCopyActorId);
     const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
+    h.e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, 0xe1u);   // a second Link for the remake part
     h.e.g.writes.clear();
     for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "Field", true));
     for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, ""));
     for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, i % 2 ? "Field" : "Town"));
     guard.Forget();   // (a fresh count for the next part)
     // our Link changes inside the 3 frames (our own remake): the count starts anew
-    h.e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, 0xe1u);
     CHECK_FALSE(IdFrame(h, guard, theirs));
     CHECK_FALSE(IdFrame(h, guard, theirs));
     CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kOther));
