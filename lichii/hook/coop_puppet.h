@@ -1326,7 +1326,7 @@ private:
         CoopSnap::Meter meter;              // issue 194: its place read back, snaps logged
         bool meter_skip = false;            // the next read is still the parked spot
         Show shown = Show::show;            // the last `show` acted on
-        // the last show acted on for the "P n show -> hide" line, meter_skip, throw_left
+        // the last show acted on for the "P n show -> hide" line, meter_skip, release_left
         Show seen = Show::show;
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
@@ -1461,9 +1461,9 @@ private:
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
-        // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and its samples
-        // catch up (CoopLiftPlayer::ThrowLeft), not put back into the hands by the late samples.
-        CoopLiftPlayer::ThrowLeft throw_left;
+        // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
+        // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
+        CoopLiftPlayer::ReleaseLeft release_left;
         // lift-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
         // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
         CoopLiftPlayer::LetGo let_go;
@@ -1497,10 +1497,9 @@ private:
         bool throw_fly_moved = false;         // the move is taken (the block holds its direction)
         std::uint64_t throw_fly_work = 0;     // our Link's work the mover was last given for
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
-        // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
+        // player carries us (SeatRideCall).
         CoopLiftPlayer::SeatRide seat_ride;
         bool seat_said = false;
-        bool seat_velocity_owed = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)

@@ -107,6 +107,24 @@ TEST_CASE("snap: a warp (past kWarpM) is drawn at once and counted as a warp, no
     CHECK(m.NearSnaps() == 0);
 }
 
+TEST_CASE("interactions-smooth P1: EaseFrom draws from the game's place and eases to the target over its time") {
+    CoopSnap::Smoother s;
+    s.Set({0.0f, 0.0f, 0.0f});
+    s.EaseFrom({0.3f, 0.0f, 0.0f}, 200);  // a short gap (under kSnapM) is eased too, never one step
+    const CoopSnap::Vec3 target{0.0f, 0.0f, 0.0f};
+    auto d = s.Step(target, 1000);
+    CHECK(d[0] == doctest::Approx(0.3f));
+    d = s.Step(target, 1100);
+    CHECK(d[0] == doctest::Approx(0.15f));
+    d = s.Step(target, 1200);
+    CHECK(d[0] == doctest::Approx(0.0f));
+    // Far (under kWarpM): drawn from there too; past kWarpM: at once.
+    s.EaseFrom({3.0f, 0.0f, 0.0f}, 200);
+    CHECK(s.Step(target, 2000)[0] == doctest::Approx(3.0f));
+    s.EaseFrom({CoopSnap::kWarpM + 1.0f, 0.0f, 0.0f}, 200);
+    CHECK(s.Step(target, 3000)[0] == doctest::Approx(0.0f));
+}
+
 TEST_CASE("snap: the meter counts a near snap, and Set (a hide) starts again with no ease") {
     Meter m;
     m.Step({0, 0, 0});

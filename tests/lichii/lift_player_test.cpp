@@ -1604,12 +1604,18 @@ TEST_CASE("lift-throw-0131-2 / carry-fable S3: thrown, one flying place from the
     CHECK(out.thrown);
     CHECK(l.Held() == 0);
     CHECK(l.Now() == Lifter::State::idle);
-    // No more places for that lift, wherever the copy goes; it is not asked again while it flies.
+    // interactions-smooth P1: the same mark on the next kMarkRepeat-1 frames; then no more places for that lift,
+    // wherever the copy goes; it is not asked again while it flies.
     l.SetOurLift(OurLift::none);
     l.SetOurThrow(false);
     for (int i = 0; i < 30; ++i) {
         out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f * i, 1.0f, 0.0f})}, now += kFrame);
-        CHECK_FALSE(out.place);
+        CHECK(out.place.has_value() == (i < kMarkRepeat - 1));
+        if (out.place) {
+            CHECK(out.repeat);
+            CHECK(out.thrown);
+            CHECK(out.place->position == Vec3{0.0f, 1.2f, 0.0f});
+        }
         CHECK_FALSE(out.ask);
     }
 }
@@ -2398,7 +2404,8 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(fn.find("if (slot.native ||") != std::string::npos);  // a copy only, never a real Player
     CHECK(fn.find("CoopPose::FindPlayer(guest, input_.main_base)") != std::string::npos);  // our REAL Link rides
     CHECK(fn.find("c.function = input_.main_base + st::kRide;") != std::string::npos);
-    CHECK(fn.find("CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)") != std::string::npos);
+    // interactions-smooth P1 (r2 C2): no velocity call on the seat path any more (VelocityCallOk was its gate)
+    CHECK(fn.find("VelocityCallOk") == std::string::npos);
     CHECK(fn.find("kSetMatrix") == std::string::npos);  // no put of ours
     CHECK(seat::kRide == 0x2e9d5c0);
     CHECK(seat::kRideArgGot == 0x4c7e618);
@@ -2418,7 +2425,11 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(seat::SeatOfEnv("1") == 1);
     CHECK(seat::SeatOfEnv("0") == 0);
     // off: the call returns before any read, bind or ride call
-    const auto off = fn.find("if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;");
+    const auto off = fn.find("if (!seat_on && !slot.seat_ride.Bound()) return std::nullopt;");
+    // interactions-smooth P1 (r2 C2): the seat path gives no velocity call after the get-off (it never flew a Player).
+    CHECK(src.find("seat_velocity_owed") == std::string::npos);
+    CHECK(fn.find("kSlotSetLinearVelocity") == std::string::npos);
+    CHECK(fn.find("g_our_throw_velocity") == std::string::npos);
     REQUIRE(off != std::string::npos);
     CHECK(off < fn.find("CoopPose::FindPlayer(guest, input_.main_base)"));
     CHECK(off < fn.find("th::kBind"));
@@ -3085,13 +3096,13 @@ TEST_CASE("carry-edge-0121: Race mode shares no lift (LiftsShared)") {
 
 // carry-smooth-0121 (a): the copy our Link threw stays the game's own throw until it lands and its player's samples
 // (show-delay late: still in our hands at the let-go) catch up; never pulled back into the hands.
-TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands and its samples catch up (ThrowLeft)") {
+TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands and its samples catch up (ReleaseLeft)") {
     const Vec3 hands{0.0f, 1.0f, 0.0f};
     // The game flies it 0.1 m a frame for 20 frames to x = 2 m, then rests; the samples follow the same arc 12 frames
     // late (show delay + latency).
     auto game_at = [&](int f) { return Vec3{0.1f * static_cast<float>(std::min(f, 20)), f < 20 ? 1.0f : 0.0f, 0.0f}; };
     auto sample_at = [&](int f) { return f < 12 ? hands : game_at(f - 12); };
-    ThrowLeft t;
+    ReleaseLeft t;
     std::uint64_t now = 10'000;
     t.Start(game_at(0), now);
     REQUIRE(t.Active());
@@ -3099,26 +3110,27 @@ TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands
     int handed = -1;
     for (f = 1; f < 120; ++f) {
         now += 16;
-        if (!t.Frame(game_at(f), sample_at(f), now)) {
+        if (!t.Frame(game_at(f), sample_at(f), std::nullopt, now)) {
             handed = f;
             break;
         }
     }
     REQUIRE(handed > 0);
-    CHECK(t.Ended() == ThrowLeft::End::caught_up);
+    CHECK(t.Ended() == ReleaseLeft::End::caught_up);
+    CHECK_FALSE(ReleaseEases(t.Ended()));
     CHECK(handed >= 20 + kRestFrames);                                    // not before it landed and rested
     CHECK(Distance(sample_at(handed), game_at(handed)) <= kThrowHandM);  // the hand-over eases at most this far
     CHECK(t.Flown() == doctest::Approx(Distance(game_at(20), game_at(0))));
 }
 
-TEST_CASE("lift player: a thrown copy the game did not fly is handed back at once to its samples (ThrowLeft)") {
+TEST_CASE("lift player: a thrown copy the game did not fly is handed back at once to its samples (ReleaseLeft)") {
     const Vec3 hands{0.0f, 1.0f, 0.0f};
-    ThrowLeft t;
+    ReleaseLeft t;
     std::uint64_t now = 10'000;
     t.Start(hands, now);
     int f = 0;
-    while (t.Frame(hands, Vec3{0.5f * static_cast<float>(f), 1.0f, 0.0f}, now += 16)) ++f;
-    CHECK(t.Ended() == ThrowLeft::End::not_flown);
+    while (t.Frame(hands, Vec3{0.5f * static_cast<float>(f), 1.0f, 0.0f}, std::nullopt, now += 16)) ++f;
+    CHECK(t.Ended() == ReleaseLeft::End::not_flown);
     CHECK(f + 1 == kRestFrames);  // as soon as it reads at rest: no longer than before this window, ~8 frames
 }
 
@@ -3126,43 +3138,220 @@ TEST_CASE("lift player: a thrown copy whose samples land elsewhere, or never res
     const Vec3 hands{0.0f, 1.0f, 0.0f};
     const Vec3 landed{2.0f, 0.0f, 0.0f};
     {
-        // Landed by a wall on our screen, the samples 1.5 m away: kThrowRestWaitMs after the rest.
-        ThrowLeft t;
+        // interactions-smooth P1 (d): landed by a wall on our screen, the samples elsewhere and still moving, their
+        // speed not known: kHandBackWaitMs after the rest, eased (no sit then jump).
+        ReleaseLeft t;
         std::uint64_t now = 10'000;
         t.Start(hands, now);
-        t.Frame(landed, hands, now += 16);  // the throw's one big step
+        t.Frame(landed, hands, std::nullopt, now += 16);  // the throw's one big step
         std::uint64_t rested = 0;
         int frames = 1;
-        while (t.Frame(landed, Vec3{3.5f, 0.0f, 0.0f}, now += 16)) {
+        float x = 3.5f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, std::nullopt, now += 16)) {
             if (++frames == kRestFrames + 1) rested = now;  // (the frame it reads at rest)
         }
-        CHECK(t.Ended() == ThrowLeft::End::rest_wait);
-        CHECK(now - rested >= kThrowRestWaitMs);
-        CHECK(now - rested <= kThrowRestWaitMs + 16);
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(now - rested >= kHandBackWaitMs);
+        CHECK(now - rested <= kHandBackWaitMs + 16);
     }
     {
         // Never at rest (sliding down a slope): the time cap.
-        ThrowLeft t;
+        ReleaseLeft t;
         std::uint64_t now = 10'000;
         t.Start(hands, now);
         float x = 0.0f;
-        while (t.Frame(Vec3{x += 0.05f, 0.0f, 0.0f}, hands, now += 16)) {
+        while (t.Frame(Vec3{x += 0.05f, 0.0f, 0.0f}, hands, std::nullopt, now += 16)) {
         }
-        CHECK(t.Ended() == ThrowLeft::End::cap);
+        CHECK(t.Ended() == ReleaseLeft::End::cap);
         CHECK(now - 10'000 >= kThrowLeftMaxMs);
         CHECK(now - 10'000 <= kThrowLeftMaxMs + 16);
     }
     {
-        ThrowLeft t;
+        ReleaseLeft t;
         t.Start(hands, 10'000);
-        CHECK_FALSE(t.Frame(std::nullopt, hands, 10'016));
-        CHECK(t.Ended() == ThrowLeft::End::not_read);
+        CHECK_FALSE(t.Frame(std::nullopt, hands, std::nullopt, 10'016));
+        CHECK(t.Ended() == ReleaseLeft::End::not_read);
         CHECK_FALSE(t.Active());
-        ThrowLeft u;
+        ReleaseLeft u;
         u.Start(std::nullopt, 10'000);
         CHECK_FALSE(u.Active());
-        CHECK_FALSE(u.Frame(hands, hands, 10'016));
+        CHECK_FALSE(u.Frame(hands, hands, std::nullopt, 10'016));
     }
+}
+
+// interactions-smooth P1 (b)/(c): the copy is never held for samples that are out of the hands and at rest, or whose
+// flight is over; samples still in the hands never end it early (no pull back into the hands).
+TEST_CASE("interactions-smooth P1: ReleaseLeft hands back on the samples' rest or landing, eased, never to the hands") {
+    const Vec3 hands{0.0f, 1.0f, 0.0f};
+    const Vec3 landed{2.0f, 0.0f, 0.0f};
+    SUBCASE("(b) samples at rest out of the hands, 1.5 m off: at the copy's rest, eased") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        int frames = 1;
+        while (t.Frame(landed, Vec3{3.5f, 0.0f, 0.0f}, std::nullopt, now += 16)) ++frames;
+        CHECK(t.Ended() == ReleaseLeft::End::samples_rest);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(frames <= kRestFrames + 1);  // within a frame of the copy's rest (the samples read at rest too)
+    }
+    SUBCASE("(c) samples keep moving after landing (sliding), their up/down speed ~0: eased within 0.6 s") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        const std::uint64_t start = now;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, Vec3{3.0f, 0.1f, 0.0f}, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::samples_landed);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(now - start <= 600);
+    }
+    SUBCASE("samples still in the hands (late), at rest and level: not handed back to the hands until (d)") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        int frames = 1;
+        while (t.Frame(landed, hands, Vec3{0.0f, 0.0f, 0.0f}, now += 16)) ++frames;
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+        CHECK(frames > kRestFrames + 30);
+    }
+    SUBCASE("(c) needs the samples' speed: not known -> skipped") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, std::nullopt, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+    }
+    SUBCASE("mid-flight samples (falling fast) do not end it") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, Vec3{3.0f, -4.0f, 0.0f}, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+    }
+}
+
+namespace {
+// A carried copy at the hands, our Link facing +z.
+Lifter CarryingFacing(std::uint64_t& now, std::optional<Vec3> facing) {
+    Lifter l = Carrying(now);
+    l.SetOurFacing(facing);
+    return l;
+}
+}  // namespace
+
+TEST_CASE("interactions-smooth P1: the throw mark on the let-go frame, our facing x kMarkSpeed, 4 times, same lift") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{0.0f, 0.0f, 1.0f});
+    const std::uint16_t lift = l.Lift();
+    REQUIRE(lift != 0);
+    l.SetOurLift(OurLift::releasing);
+    l.SetOurThrow(true);
+    auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // The let-go frame itself: the mark (no 30 ms wait).
+    out = l.Frame(kLink, {LetGoCopy()}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.thrown);
+    CHECK_FALSE(out.repeat);
+    CHECK_FALSE(out.measured);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    CHECK(out.place->position == Vec3{0.0f, 1.2f, 0.0f});
+    CHECK(out.place->lift == lift);
+    REQUIRE(out.place->velocity);
+    CHECK(*out.place->velocity == Vec3{0.0f, 0.0f, kMarkSpeed});
+    CHECK(third_hold::ThrowVelocityUsable(*out.place->velocity));
+    CHECK(l.Held() == 0);
+    const proto::LiftPlace mark = *out.place;
+    int repeats = 0;
+    for (int i = 0; i < 10; ++i) {
+        out = l.Frame(kLink, {LetGoCopy(Vec3{0.0f, 1.0f, 0.3f * i})}, now += kFrame);
+        if (!out.place) continue;
+        ++repeats;
+        CHECK(out.repeat);
+        CHECK(out.place->position == mark.position);
+        CHECK(out.place->lift == lift);
+        CHECK(out.place->velocity == mark.velocity);
+    }
+    CHECK(repeats == kMarkRepeat - 1);
+}
+
+TEST_CASE("interactions-smooth P1: the mark on the late latch frame (46 read after the let-go), from the hands") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{1.0f, 0.0f, 0.0f});
+    l.SetOurLift(OurLift::none);
+    l.SetOurThrow(false);
+    auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK_FALSE(out.thrown);  // plain flying: still held on the thrown game
+    for (int i = 0; i < 2; ++i) {
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f * (i + 1), 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK_FALSE(out.thrown);
+    }
+    l.SetOurThrow(true);  // row 507: 46 read late
+    out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.3f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.thrown);
+    CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});
+    REQUIRE(out.place->velocity);
+    CHECK(*out.place->velocity == Vec3{kMarkSpeed, 0.0f, 0.0f});
+}
+
+TEST_CASE("interactions-smooth P1: no repeat of the mark once a new lift is asked") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{0.0f, 0.0f, 1.0f});
+    l.SetOurLift(OurLift::none);
+    l.SetOurThrow(true);
+    auto out = l.Frame(kLink, {LetGoCopy()}, now += kFrame);
+    REQUIRE(out.thrown);
+    const std::uint16_t old = out.place->lift;
+    // A new lift starts at once (another copy rises into the hands): its ask, and no old mark after it.
+    l.SetOurThrow(false);
+    l.SetOurLift(OurLift::picking);
+    bool asked = false;
+    int repeats_after_ask = 0;
+    for (int i = 0; i < 12; ++i) {
+        auto c = Copy(3, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 0.2f * static_cast<float>(i + 1), 0.0f});
+        c.held = true;
+        out = l.Frame(kLink, {c}, now += kFrame);
+        if (out.ask) {
+            asked = true;
+            CHECK(out.ask->lift != old);
+        }
+        if (out.place && out.place->lift == old && asked) ++repeats_after_ask;
+        if (asked) CHECK_FALSE(out.repeat);
+    }
+    CHECK(repeats_after_ask == 0);
+}
+
+TEST_CASE("interactions-smooth P1: the thrown game takes the first mark and ignores its repeats, ThrowVector heading") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{0.0f, 0.0f, kMarkSpeed});
+    REQUIRE(v.ThrowVelocity());
+    CHECK(*v.ThrowVelocity() == Vec3{0.0f, 0.0f, kMarkSpeed});
+    for (int i = 0; i < kMarkRepeat - 1; ++i) {
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {1, 2, 3}, 4, Vec3{kMarkSpeed, 0.0f, 0.0f}, {}},
+                now += kFrame);
+    }
+    CHECK(*v.ThrowVelocity() == Vec3{0.0f, 0.0f, kMarkSpeed});  // the first one kept
+    // The game's own vector keeps its sizes (forward 120 units, up 170); only the heading turns to the mark's.
+    const Vec3 game{120.0f, 170.0f, 0.0f};
+    const Vec3 thrown = third_hold::ThrowVector(game, Vec3{0.0f, 0.0f, kMarkSpeed});
+    CHECK(thrown[0] == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(thrown[1] == 170.0f);
+    CHECK(thrown[2] == doctest::Approx(120.0f));
 }
 
 TEST_CASE("carry-hold-rc13 (row 430): the carrier's Lifter waits while parked, settling or busy, no try spent") {
