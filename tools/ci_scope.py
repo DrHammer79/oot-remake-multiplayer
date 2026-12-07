@@ -48,10 +48,11 @@ SCOPED = (
 ALWAYS_FULL_REF = re.compile(r"^refs/(heads/(main|integrate-.*|release-.*)|tags/.*)$")
 # linux-longshot is skipped in the branch tier only when EVERY changed file is one it never reads (review-mod-153-2
 # 2026-11-28 00:23: it builds CMakeLists.txt, cmake/, coop/, server/, hookshot/, reads tools/release (make_kit_linux.sh,
-# linux_longshot_kit_test.sh, kit-paths.ps1, tests/fixtures), tools/puppet_pack, tools/hookshot and build.yml itself).
+# linux_longshot_kit_test.sh, linux_longshot_find_test.sh (it reads hookshot/PIN-v4), kit-paths.ps1, tests/fixtures),
+# tools/puppet_pack, tools/hookshot and build.yml itself).
 # The SCOPED python-only paths, plus: the Windows-only test scripts directly in tools/release/tests (*.ps1, none named by
-# make_kit_linux.sh, linux_longshot_kit_test.sh, host_compile_check.sh or kit_pack_check.py; fixtures/ excluded), and the
-# content guard workflow. Adding a path here needs that same check; any doubt = linux-longshot runs.
+# make_kit_linux.sh, linux_longshot_kit_test.sh, linux_longshot_find_test.sh, host_compile_check.sh or kit_pack_check.py;
+# fixtures/ excluded), and the content guard workflow. Adding a path here needs that same check; any doubt = linux-longshot runs.
 LONGSHOT_NEVER_READ_FILES = (".github/workflows/content-guard.yml",)
 LONGSHOT_NEVER_READ_DIR_EXT = (("tools/release/tests", ".ps1"),)
 BASE_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
