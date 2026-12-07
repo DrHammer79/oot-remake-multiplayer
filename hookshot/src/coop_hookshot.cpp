@@ -201,6 +201,7 @@
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_seat_links.h"
+#include "hos_coop_seat_bodies.h"
 #include "hos_coop_pads.h"
 #include "coop_host_sym.h"
 #include "hos_coop_save_load.h"
@@ -5155,6 +5156,12 @@ COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_links(void) {
 }
 static_assert(CoopNativeGuard::kSeatSlots == HOS_COOP_SEAT_SLOTS);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
+// Row 521 seat case (patch-v4 0030, hos_coop_seat_bodies.h): the seats' Links' rigid bodies, for Hookshot's
+// coop.areaOwnLink (the map, room and save areas see only our Link).
+COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_bodies(void) {
+    return CoopNativeGuard::SeatBodyWords();
+}
+static_assert(CoopNativeGuard::kSeatBodySlots == HOS_COOP_SEAT_BODY_SLOTS);
 // Row 312 (patch 0062, hos_coop_lift_prompt.h): the lift's mode word for Hookshot's action-prompt guard (no prompt
 // on a carried Link).
 COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_lift_prompt_word(void) {
