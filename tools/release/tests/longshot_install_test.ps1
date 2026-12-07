@@ -354,7 +354,9 @@ public static class FakeLongshot {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 # --- I6: the puppet pack beside the build (puppet-pack.ps1, design-longshot4-install phase I6; design-fix-526) ---------
-$packRoot = Join-Path $env:TEMP "oot-i6-pack-$PID"
+# (TEMP's long form: on a GitHub runner TEMP is 8.3 (C:\Users\RUNNER~1\...) while Get-ChildItem names folders long, so a
+# folder the kit finds would not equal one joined here; GetFullPath expands the 8.3 parts of a folder that exists)
+$packRoot = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "oot-i6-pack-$PID"
 try {
     # The pack's line every 10 s says about how long is left.
     Check ((Get-SquadalaPackLine 65 0 0 22) -eq '  Puppet pack... 1:05 so far, about 21 min left') "i6 line: before any tool line, the estimate less the time so far [$(Get-SquadalaPackLine 65 0 0 22)]"
