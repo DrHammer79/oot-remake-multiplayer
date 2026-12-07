@@ -18,12 +18,19 @@ export interface Page {
   help_title: string; help: string; hint: string; gold: string; change: string; confirm: string; back: string;
 }
 
+/** A tab's picture (hos_coop_menu_picture.h, row 0019): `live` 1 = the game shows through (the camera turns around
+ *  Link beside the window), else its shapes, each [0xRRGGBBAA, outline, x0, y0, x1, y1, ...] over a unit square (y down) */
+export interface Picture {
+  tab: number; rev: number; live: number; shapes: number[][];
+}
+
 /** What the module sends */
 export type FromModule =
   | { t: "hello_r"; v: number; module: string; tabs: string[]; title: string }
   | { t: "tabs"; tabs: string[] }
   | ({ t: "page" } & Page)
-  | { t: "want"; what: "open" | "close" | "longshot" | "restart"; tab?: number; text?: string }
+  | ({ t: "picture" } & Picture)
+  | { t: "want"; what: "open" | "close" | "longshot" | "restart"; tab?: number; text?: string; how?: "kit" | "longshot" }
   | { t: "input_r"; seq: number; taken: number }
   | { t: "pong"; n: number };
 
@@ -136,4 +143,32 @@ export function endpoints(pid: number): string[] {
  *  the middle when the page comes back. */
 export function choiceStep(index: number): "left" | "right" | null {
   return index < 1 ? "left" : index > 1 ? "right" : null;
+}
+
+/** A shape's colour as the Canvas takes it: 0xRRGGBBAA as "#rrggbbaa" */
+export function rgba(c: number): string {
+  return `#${((c >>> 0) + 0x100000000).toString(16).slice(1)}`;
+}
+
+/** A shape's points in a square of `size` px: [[x, y], ...]; null when it has fewer than 3 (or a point is no number) */
+export function shapePoints(shape: number[], size: number): number[][] | null {
+  const n = Math.floor((shape.length - 2) / 2);
+  if (n < 3) return null;
+  const pts: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const x = shape[2 + 2 * i], y = shape[3 + 2 * i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    pts.push([x * size, y * size]);
+  }
+  return pts;
+}
+
+/** The live picture's place (`rect`, row 0019): the game's picture right of a window docked at the start edge,
+ *  `windowWidth` virtual px wide, on a screen `screenWidth` x `screenHeight` px with `scale` px a virtual px. Fractions
+ *  of the picture (y down) and its width over its height; null before the screen is known. */
+export function liveRect(windowWidth: number, screen: { width: number; height: number; scale: number } | null):
+  { x0: number; y0: number; x1: number; y1: number; aspect: number } | null {
+  if (!screen || screen.width <= 0 || screen.height <= 0 || screen.scale <= 0 || !(windowWidth > 0)) return null;
+  const x0 = Math.min(0.9, (windowWidth * screen.scale) / screen.width);
+  return { x0: Math.round(x0 * 10000) / 10000, y0: 0, x1: 1, y1: 1, aspect: screen.width / screen.height };
 }

@@ -122,6 +122,35 @@ std::uint8_t DropVetoVote(const Read& read, std::uint64_t comp, std::uint64_t lo
     if (!read(actor + kActorTable, &table, sizeof table) || table == 0 || table == local_table) return 0;
     return CopyOf(table);
 }
+// Row 521 (design-fix-521 1d, map shake in dungeons): every real Player carries a room tracker (component
+// VolumeStatsUser; Player_Base/_Child/_Adult's VolumeStatsUserParam has IsSetDungeonRoomID: true) that writes ITS
+// actor's room into the game's ONE current dungeon room (system 31 +0x7e0, setter main+0x3281570) every frame. The
+// HUD's minimap floor (main+0x583500) and every room query read that room, so another player's copy (or a local seat's
+// Link) in another room dragged our floor, light and room actors to theirs. Only our Link may set it: the tracker's
+// byte +0x22 (IsSetDungeonRoomID) is cleared on every other player's Player, each Director pass (a re-made copy or a
+// component re-init has it back at 1). Addresses: build e0f3ccfa (main+).
+inline constexpr std::uint64_t kTableRoomTracker = 0x440;  // [table + 0x440] = the tracker (main+0x2c1dd6c)
+inline constexpr std::uint64_t kTrackerActor = 0x18;       // [tracker + 0x18] = its actor (main+0x2ec6190)
+inline constexpr std::uint64_t kTrackerSetsRoom = 0x22;    // byte: 1 = writes the room (main+0x2ec60d0 cmp #1)
+// Clears the room write of the Player whose component table is `table`. True only when the byte was 1 and 0 was
+// written. Nothing is written (false) for a table of 0 or our own Link's `local_table`, a tracker of 0, a tracker whose
+// actor's table is not `table` (not the layout read), a byte already 0 or any other value, or a failed read.
+// `read(address, out, size)` / `write(address, in, size)` reach guest memory. Any thread, nothing allocated.
+template <typename Read, typename Write>
+bool ClearSetsRoom(const Read& read, const Write& write, std::uint64_t table, std::uint64_t local_table) {
+    if (table == 0 || table == local_table) return false;
+    std::uint64_t tracker = 0;
+    if (!read(table + kTableRoomTracker, &tracker, sizeof tracker) || tracker == 0) return false;
+    std::uint64_t actor = 0;
+    std::uint64_t actor_table = 0;
+    if (!read(tracker + kTrackerActor, &actor, sizeof actor) || actor == 0) return false;
+    if (!read(actor + kActorTable, &actor_table, sizeof actor_table) || actor_table != table) return false;
+    std::uint8_t sets = 0;
+    if (!read(tracker + kTrackerSetsRoom, &sets, sizeof sets) || sets != 1) return false;
+    const std::uint8_t zero = 0;
+    return write(tracker + kTrackerSetsRoom, &zero, sizeof zero);
+}
+
 // One log line for a dropped vote: the first of each player's (since the last ClearAll), then every kRefusedEvery-th;
 // taken with the refusals (TakeRefusedLines). Any thread (the same short lock).
 void NoteVetoDropped(std::uint8_t number);

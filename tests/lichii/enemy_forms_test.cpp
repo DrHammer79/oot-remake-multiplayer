@@ -2,6 +2,8 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -2584,4 +2586,22 @@ TEST_CASE("fix-497 F4: Link downed while formed ends the form as link_dead, neve
     const auto out = s.Step(i, 20);
     CHECK(out.left == Leave::link_dead);
     CHECK_FALSE(out.want);
+}
+
+TEST_CASE("enemy forms: row 510 F2: a Link gone clears every 'in a form' value at once") {
+    // design-fix-510 C: NewFrame's early exits (no game, our Link not on the actor list) left form_live set, so our
+    // Link's sounds were answered as the form's for ~1 s after a load. The same fields as the game glue's Shared.
+    struct Fake {
+        std::atomic<bool> form_live{true};
+        std::atomic<std::uint64_t> form_bsa{0x1234};
+        std::atomic<std::uint64_t> form_actor{0x5678};
+        std::atomic<std::uint64_t> form_life{0x9abc};
+        std::atomic<std::int32_t> form_life_now{12};
+    } s;
+    CoopEnemyForms::ClearFormShared(s);
+    CHECK_FALSE(s.form_live.load());
+    CHECK(s.form_bsa.load() == 0);  // (the emit wrap's form check: no bsa matches 0)
+    CHECK(s.form_actor.load() == 0);
+    CHECK(s.form_life.load() == 0);
+    CHECK(s.form_life_now.load() == -1);
 }

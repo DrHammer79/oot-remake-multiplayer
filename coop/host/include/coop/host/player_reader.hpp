@@ -117,6 +117,9 @@ class PlayerReader {
   std::optional<protocol::Equipment> read_equipment();
   // The player actor's guest address, after the link choice and id test.
   std::optional<std::uint64_t> find_player_actor();
+  // Row 522 (reports/design-fix-522.md 4e), a log line only: the names in the EquipmentUser's armor links, what the
+  // game really draws on our Link ("'name' ..." per non-empty link, '?' for one not read; "" when none worn).
+  std::string read_armor_links_text();
 
  private:
   std::optional<std::uint64_t> game_ui();

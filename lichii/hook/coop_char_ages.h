@@ -17,8 +17,12 @@
 //
 // Rules, each frame with the values read (Picks::Frame):
 // - Off, no mod, the age unknown, or the title: nothing.
-// - Snail's page open or its swap in flight: a changed pick is the player's choice for the current age (stored, not
-//   written: his page writes it).
+// - Snail's page open or its swap in flight, or his Customize screen shown (found from its layout by co-op's pause
+//   tab, coop_pause_tab_module.cpp, so it does not rest on the CharacterMenu_IsPageOpen flag; row 519): a changed
+//   pick is the player's choice for the current age (stored, not written: his page writes it).
+// - Within kChoiceFrames after that screen was left: the FIRST change of the value that is not ours (his page's own
+//   swap write, which can land after the screen is gone) is the player's choice too; a second change in that window
+//   (a revert right after the page closed) is written over like any other.
 // - This age has no pick yet: the current pick becomes it (turning the feature on changes nothing on screen).
 // - Else the stored pick for this age is the one wanted (Link when its model is not installed; the stored pick is
 //   kept for when it is); when the mod's value differs, it is written, again at most every kRewriteFrames. The log
@@ -77,12 +81,14 @@ struct Input {
     bool page_open = false;            // his page is up (CharacterMenu_IsPageOpen)
     bool swap_busy = false;            // his page's camera, slide or field swap still running
     bool title = false;                // the title screen (the age read there is a stale save's)
+    bool screen_open = false;          // his Customize screen shows (co-op's pause tab finds it from its layout)
 };
 
 struct Step {
     std::optional<std::int32_t> write;  // store this in the mod's value now
     bool stored_changed = false;        // the picks changed: save them
     bool say = false;                   // log this write (the first of a run: a fight over the value is said once)
+    bool after_screen = false;          // stored_changed by the one change taken after his Customize screen was left
 };
 
 // A model is here (`files` nothing: unknown, so every pick counts as installed, as Pickable does).
@@ -102,6 +108,7 @@ inline std::optional<std::int32_t> Wanted(const Stored& s, std::optional<bool> c
 class Picks {
 public:
     static constexpr int kRewriteFrames = 30;
+    static constexpr int kChoiceFrames = 60;   // after his Customize screen was left: his swap's write still counts
 
     explicit Picks(Stored s = {}) : s_(s) {}
 
@@ -119,16 +126,37 @@ public:
     // `files` nothing: the models are unknown (NPC models there, no pack to name them): every pick counts as installed.
     Step Frame(const Input& in, const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
         Step out;
+        // His Customize screen: while it shows the window is full; it runs down once the screen is left.
+        const bool after_screen = !in.screen_open && choice_window_ > 0;
+        if (in.screen_open) {
+            choice_window_ = kChoiceFrames;
+            choice_taken_ = false;
+        } else if (choice_window_ > 0) {
+            --choice_window_;
+        }
         if (!s_.on || !in.pick || !in.childhood || in.title) {
             last_seen_.reset();
             return out;
         }
         std::optional<std::int32_t>& mine = *in.childhood ? s_.child : s_.adult;
-        if (in.page_open || in.swap_busy) {
-            if (last_seen_ && *in.pick != *last_seen_ && IsInstalled(*in.pick, files) && mine != *in.pick) {
-                mine = *in.pick;   // the player picked on his page: this age's character
+        const bool changed = last_seen_ && *in.pick != *last_seen_;
+        // The player's choice: stored for this age, not written (his page writes it).
+        const auto choose = [&] {
+            if (IsInstalled(*in.pick, files) && mine != *in.pick) {
+                mine = *in.pick;
                 out.stored_changed = true;
             }
+        };
+        if (in.page_open || in.swap_busy || in.screen_open) {
+            if (changed) choose();   // the player picked on his page: this age's character
+            last_seen_ = *in.pick;
+            wait_ = 0;
+            return out;
+        }
+        if (after_screen && changed && !choice_taken_ && (!mine || *in.pick != Want(*mine, files))) {
+            choice_taken_ = true;   // (only the first: a revert after it is written over)
+            choose();
+            out.after_screen = out.stored_changed;
             last_seen_ = *in.pick;
             wait_ = 0;
             return out;
@@ -139,7 +167,7 @@ public:
             out.stored_changed = true;
             return out;
         }
-        const std::int32_t want = IsInstalled(*mine, files) ? *mine : 0;
+        const std::int32_t want = Want(*mine, files);
         if (*in.pick == want) {
             wait_ = 0;
             said_ = -1;
@@ -159,8 +187,14 @@ public:
     void Wrote(std::int32_t value) { said_ = value; }
 
 private:
+    static std::int32_t Want(std::int32_t mine, const std::optional<std::map<std::uint16_t, std::uint16_t>>& files) {
+        return IsInstalled(mine, files) ? mine : 0;
+    }
+
     Stored s_;
     std::optional<std::int32_t> last_seen_;
+    int choice_window_ = 0;      // frames left after his Customize screen was left (kChoiceFrames)
+    bool choice_taken_ = false;  // that window's one change has been taken as the player's choice
     int wait_ = 0;
     std::int32_t said_ = -1;   // the value last written (taken) and logged, until the mod's value is the wanted one
 };

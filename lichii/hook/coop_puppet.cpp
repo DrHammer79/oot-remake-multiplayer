@@ -32,6 +32,7 @@
 
 #include "coop/host/as_vars.hpp"
 #include "coop/host/game_flags.hpp"
+#include "coop/host/player_reader.hpp"
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -62,6 +63,9 @@ std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_in_hands{};  // row 501 F3a: SetBombHolders' in_hands (by player)
 std::atomic<std::uint32_t> g_bomb_real{0};  // row 501 F3a: HoldsBombAsRealPlayer (bit = player)
 std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2: ObjectHoldReady (bit = player)
+// Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
+// real Player slot, cleared on its delete and with the director.
+std::array<std::atomic<std::uint8_t>, 32> g_carrier_here{};
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
@@ -181,6 +185,47 @@ std::string VecText(const Vec3& v) {
 
 bool Gone(std::uint32_t state) {
     return state >= 7 && state <= 11;  // as 0x37cca0
+}
+
+// Row 511 G4 (design-fix-511 E4): what the game's try step reads when a Lifter took nothing after its lift calls
+// (lift_gave_up): the Lifter's state +0x2b0, the target's Liftable (present; flags +0x276 bit 2 'offered'; its own
+// state +0x2c, valid: +0x28 bit 0), the link gate, and both actors' action verbs (main/sub). Before this the
+// gave-up line had none of it (husky 0.13.4 log.2: 6 x 'did not take' with no reason; the cause was no Liftable).
+std::string LiftTryText(Guest& guest, std::uint64_t carrier, std::uint64_t target, bool lifter_read,
+                        std::uint32_t lifter_state, bool gate) {
+    namespace bn = CoopBossNative::addr;
+    const auto verbs = [&](std::uint64_t actor) {
+        std::uint64_t t = 0, bsa = 0;
+        std::int32_t m = -1, s = -1;
+        if (actor != 0 && ReadValue(guest, actor + bn::kActorComponents, t) && t != 0 &&
+            ReadValue(guest, t + bn::kComponentBsa, bsa) && bsa != 0) {
+            ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), m);
+            ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), s);
+        }
+        return std::to_string(m) + "/" + std::to_string(s);
+    };
+    std::uint64_t table = 0, liftable = 0;
+    std::uint16_t flags = 0;
+    std::uint8_t valid = 0;
+    std::uint32_t state = 0;
+    const bool table_read = target != 0 && ReadValue(guest, target + bn::kActorComponents, table) && table != 0 &&
+                            ReadValue(guest, table + 0x2c0, liftable);
+    std::string liftable_text;
+    if (!table_read) {
+        liftable_text = "not read";
+    } else if (liftable == 0) {
+        liftable_text = "NONE (no LiftableRef in its pack: the try step needs one)";
+    } else {
+        const bool flags_read = ReadValue(guest, liftable + 0x276, flags);
+        const bool state_read = ReadValue(guest, liftable + 0x28, valid) && ReadValue(guest, liftable + 0x2c, state);
+        liftable_text = "at " + Hex(liftable) + " offered bit " +
+                        (!flags_read ? std::string("?") : (flags & 4u) != 0 ? std::string("SET") : std::string("clear")) +
+                        " state " +
+                        (!state_read ? std::string("?") : (valid & 1) != 0 ? std::to_string(state) : std::string("not set"));
+    }
+    return "(Lifter " + (lifter_read ? "state " + std::to_string(lifter_state) : std::string("not read")) +
+           "; target Liftable " + liftable_text + "; link gate " + (gate ? "ok" : "failed") + "; carrier verbs " +
+           verbs(carrier) + ", target verbs " + verbs(target) + ")";
 }
 
 // The actor's name (actor + 0x260 -> a C string, as coop_fairy.h's
@@ -709,6 +754,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
         pending_ = Pending::none;
     }
+    // Row 511 G1: a real Player slot no longer live (gone with a scene, its create undone, deleting) holds nothing:
+    // CarrierHere says none until its frame in Next stores it again. (Only real Player slots: a fairy director's
+    // slot numbers are players' too, and it has none.)
+    for (const Slot& slot : slots_) {
+        if (slot.native && slot.number < kDonorBase && slot.number < g_carrier_here.size() &&
+            (slot.phase != Phase::live || slot.actor == 0)) {
+            g_carrier_here[slot.number].store(0, std::memory_order_relaxed);
+        }
+    }
     {
         std::lock_guard lock(input_mutex_);
         input_ = next_input_;
@@ -878,6 +932,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
             if (slot.number < kDonorBase && PlayerOf(slot.number) < 32) {
                 g_hold_ready.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
+                if (slot.native) g_carrier_here[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);  // row 511
             }
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
             slot.object_actor = 0;
@@ -1100,6 +1155,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     // rc4 tour: a shown, dressed real Player IS their shown copy (LiveMask: the fairy, the name
                     // tag, the boxes), as a drawn puppet or donor is below; parked, their donor sets it instead.
                     // (LiveSeenActor stays the perception puppet's only: SeenPuppetActor is never a real Player.)
+                    // Row 521 (design-fix-521 1d): only our Link sets the game's current dungeon room (the HUD
+                    // minimap's floor, the room's light and room queries): clear the room write of every other
+                    // player's Player whose table the guard accepted (never our Link's: Set/SetSeat refuse it).
+                    const auto clear_sets_room = [&](std::uint64_t table, std::uint64_t local_table) {
+                        const auto write = [&guest](std::uint64_t a, const void* in, std::size_t size) {
+                            return guest.Write(a, in, size);
+                        };
+                        if (!CoopNativeGuard::ClearSetsRoom(read, write, table, local_table)) return;
+                        static int s_room_said = 0;  // first 4 a run, then silent
+                        if (s_room_said < 4 && log_) {
+                            ++s_room_said;
+                            log_("coop: map: P" + std::to_string(slot.number) + "'s Player " + Hex(slot.actor) +
+                                " no longer sets the game's dungeon room (only our Link does)");
+                        }
+                    };
                     const auto native_live = [&] {
                         if (input_.scene == slot.scene && slot.number < 32) live |= 1u << slot.number;
                     };
@@ -1118,7 +1188,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t unit = 0, local_unit = 0;
                         std::uint32_t id = 0, local_id = 0;
                         auto starter = CoopNativeGuard::Starter::none;
-                        if (CoopNativeGuard::Set(slot.number, table, local_table) && local_link != 0 &&
+                        const bool listed = CoopNativeGuard::Set(slot.number, table, local_table);
+                        if (listed) clear_sets_room(table, local_table);  // row 521
+                        if (listed && local_link != 0 &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorUnit, unit) &&
                             ReadValue(guest, slot.actor + CoopNativeGuard::kActorId, id) &&
                             ReadValue(guest, local_link + CoopNativeGuard::kActorUnit, local_unit) &&
@@ -1147,7 +1219,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t local_table = 0;
                         if (local_link != 0 && ReadValue(guest, local_link + addr::kActorParts, local_table) &&
                             local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
-                            CoopNativeGuard::SetSeat(slot.number, table, local_table);
+                            if (CoopNativeGuard::SetSeat(slot.number, table, local_table)) {
+                                clear_sets_room(table, local_table);  // row 521
+                            }
                         } else {
                             CoopNativeGuard::Clear(slot.number);
                         }
@@ -1454,6 +1528,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
+    KeepOurPlayerId(guest, now_ms);          // row 522: the game's "the player" id names our Link, not a copy
     Status(guest, now_ms);
 }
 
@@ -2036,6 +2111,27 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 } else {
                     g_hold_ready.fetch_or(bit, std::memory_order_relaxed);
                 }
+                // Row 511 G1: whether this real Player's Lifter reads (parked is fine: it waits for its unpark,
+                // CarrierReady): a lift of our Link by this player is answered yes only then (Victim::Ask).
+                namespace ba = CoopBossNative::addr;
+                std::uint64_t table = 0, lifter = 0;
+                const bool lifter_read = ReadValue(guest, slot.actor + ba::kActorComponents, table) && table != 0 &&
+                                         ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) &&
+                                         lifter != 0;
+                g_carrier_here[PlayerOf(slot.number)].store(
+                    static_cast<std::uint8_t>(lifter_read ? CoopLiftPlayer::CarrierHere::ready
+                                                          : CoopLiftPlayer::CarrierHere::no_lifter),
+                    std::memory_order_relaxed);
+            }
+            // Row 510 F3: does a walking real Player copy step on this game (no debug switch; once per copy). Here, in
+            // the real Player's branch (it returns below: review-fix-511 CHANGES 1), shown and not parked.
+            if (slot.number < kDonorBase && !slot.native_parked &&
+                slot.steps_watch.Frame(slot.actor,
+                                 t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
+                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                Say(CoopPuppetSound::StepsLine(slot.number, user,
+                                               user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
             }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
@@ -2430,17 +2526,23 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
 namespace {
 // Looks G3: where the live byte of our save's Bool that the game's boots equip sets when it is false is
 // (addr::kBootsWriteFlag). nullopt when it cannot be found (no manager yet): then no co-op boots.
-std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base) {
-    struct GuestMemory final : coop::host::GameMemory {
-        Guest& g;
-        std::uint64_t base;
-        GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
-        std::uint64_t main_base() const override { return base; }
-        bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
-            return g.Read(address, out.data(), out.size());
-        }
-    } memory(guest, main_base);
-    return coop::host::GameFlags(memory).bool_live_address(addr::kBootsWriteFlag);
+// The guest as the host library's read-only GameMemory (GameFlags, PlayerReader).
+struct GuestMemory final : coop::host::GameMemory {
+    Guest& g;
+    std::uint64_t base;
+    GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+    std::uint64_t main_base() const override { return base; }
+    bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+        return g.Read(address, out.data(), out.size());
+    }
+};
+// `why` (row 529, design-fix-522 4d): when not found, the reason for the log line (manager, Bool table, probe).
+std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base, std::string* why = nullptr) {
+    GuestMemory memory(guest, main_base);
+    coop::host::GameFlags flags(memory);
+    const std::optional<std::uint64_t> at = flags.bool_live_address(addr::kBootsWriteFlag);
+    if (!at && why != nullptr) *why = flags.bool_live_why(addr::kBootsWriteFlag);
+    return at;
 }
 
 // The state the equip call is given (issue 91, puppet-looks): 2 (worn put
@@ -2777,13 +2879,16 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         // boots, said once.
         std::uint64_t boots_live = 0;
         if (GearKind(i, *want) == addr::kBootsKind) {
-            const auto at = BootsLiveByte(guest, input_.main_base);
+            std::string why;
+            const auto at = BootsLiveByte(guest, input_.main_base, &why);
             std::uint8_t live = 0;
             if (!at || !ReadValue(guest, *at, live)) {
                 if (!slot.boots_held_said) {
                     slot.boots_held_said = true;
+                    if (why.empty()) why = "its live byte " + Hex(*at) + " unreadable";
                     Say("P" + std::to_string(slot.number) + " boots '" + *want + "' not worn yet: our save's Bool " +
-                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found");
+                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found (" + why +
+                        "; row 529)");
                 }
                 continue;
             }
@@ -2974,20 +3079,27 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
     // slot right before its store.
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     const auto dressed = [this](std::uint64_t actor) { return DressedByUs(actor); };
+    const bool dressed_link = link != 0 && DressedByUs(link);
     const std::optional<EquipSlotView> view =
-        link != 0 && !DressedByUs(link) ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
-    // G3: a value we wrote for a Link that is gone (no Link, another one, or its eu changed) is taken out at once.
-    if (equip_written_eu_ != 0 && (!view || link != equip_written_link_ || view->eu != equip_written_eu_)) {
+        link != 0 && !dressed_link ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
+    // G3: a value we wrote for a Link that is gone (no Link, another one, dressed, or its eu changed) is taken out at
+    // once. Row 522 C2: one unreadable frame of the same Link whose last readable eu is ours keeps it (no 3+ frame
+    // window with the slot empty, where the menu's wear-all 0xf201b0 returns at once).
+    if (EquipWrittenGone(link, dressed_link, view ? std::optional<std::uint64_t>(view->eu) : std::nullopt,
+                         equip_written_link_, equip_written_eu_, equip_view_link_, equip_view_eu_)) {
         if (ClearOurOldEquip(guest, input_.main_base, equip_written_eu_, equip_written_aux_)) {
             Say("our old Link's EquipmentUser " + Hex(equip_written_eu_) + " taken out of the game's equip slot (row 499)");
         }
         equip_written_link_ = equip_written_eu_ = equip_written_aux_ = 0;
     }
     if (!view) {
+        if (link == 0 || dressed_link || link != equip_view_link_) equip_view_link_ = equip_view_eu_ = 0;
         equip_guard_.Forget();
         equip_slot_ours_.store(-1, std::memory_order_relaxed);
         return;
     }
+    equip_view_link_ = link;
+    equip_view_eu_ = view->eu;
     equip_slot_ours_.store(view->cur == view->eu ? 1 : 0, std::memory_order_relaxed);
     if (view->cur != equip_slot_seen_) {
         equip_slot_seen_ = view->cur;
@@ -3042,59 +3154,62 @@ void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
     }
 }
 
+std::vector<Director::TheirActor> Director::OtherPlayersActors(std::uint64_t link) const {
+    // Every actor this Director shows for another player (copies, donors, parked PvP Players, any phase) and every
+    // local co-op player's Link (a seat's Link is another player's for every game-wide one-player slot, as 0078/0080
+    // and patches-v4 0006/0016). Never our own Link.
+    std::vector<TheirActor> out;
+    const auto add = [&](std::uint64_t actor, std::string who, bool player) {
+        if (actor != 0 && actor != link) out.push_back(TheirActor{actor, std::move(who), player});
+    };
+    for (const auto& slot : slots_) add(slot.actor, "P" + std::to_string(PlayerOf(slot.number)) + "'s copy", slot.native);
+    for (const auto& parked : live_pvp_parked_all_) {
+        for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player", true);
+    }
+    for (const auto& seat : CoopLocalGame::Seats()) {
+        add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link", true);
+    }
+    return out;
+}
+
 void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
-    // Row 504 (reports/design-fix-504.md section 3, review-504 conditions 1-4). Calc thread (NewFrame, the game's
-    // sead::MainThread, as row 499's write); one 4-byte store to M+0x468, re-read right before it.
+    // Row 504 (reports/design-fix-504.md section 3, review-504 conditions 1-4) + row 527 (design-fix-527 3a). Calc
+    // thread (NewFrame, the game's sead::MainThread, as row 499's write); one 4-byte store to M+0x468, re-read right
+    // before it.
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         heal_guard_.Forget();
         return;
     }
-    // Ours to take back: every actor this Director shows for another player (copies, donors, parked PvP Players,
-    // any phase) and every local co-op player's Link. Never our own Link.
+    // Row 527: the values compared and written are life receivers, [player+0x3e8] (main+0x2e6e860), read only from
+    // real Players (a copy's real Player, a parked PvP Player, a seat Link); never the +0x18 actor id (fix-526 F1).
     std::vector<std::uint64_t> copies;
     std::vector<std::string> whose;
-    const auto add = [&](std::uint64_t actor, std::string who) {
-        if (actor != 0 && actor != link) {
-            copies.push_back(actor);
-            whose.push_back(std::move(who));
-        }
-    };
-    for (const auto& slot : slots_) add(slot.actor, "P" + std::to_string(PlayerOf(slot.number)) + "'s copy");
-    for (const auto& parked : live_pvp_parked_all_) {
-        for (const auto& a : parked) add(a.load(std::memory_order_relaxed), "a parked PvP Player");
+    bool any_actor = false;
+    for (auto& t : OtherPlayersActors(link)) {
+        any_actor = true;
+        if (!t.player) continue;
+        copies.push_back(t.actor);
+        whose.push_back(std::move(t.who));
     }
-    for (const auto& seat : CoopLocalGame::Seats()) add(seat.actor, "local P" + std::to_string(seat.player + 1) + "'s Link");
     // review-504 s6 row504-far: kept for the whole co-op session (a far player's copy is deleted, often before our
     // Link changes scene), cleared when it ends; ~0 is ours to take back only once a copy was made in it.
     std::vector<std::uint32_t> ids;
     for (const std::uint64_t actor : copies) {
         std::uint32_t id = 0;
-        if (guest.Read(actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
+        if (guest.Read(actor + addr::kPlayerLifeReceiver, &id, sizeof id)) ids.push_back(id);
     }
-    heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !copies.empty(), ids);
-    // Row 526: the value written back is our Link's own M+0x468 as the game wrote it, never its +0x18 id (another
-    // id space: writing it sent every heal and heart container to no one or to another actor, 0.13.3-0.13.5).
-    {
-        const std::optional<EquipSlotView> slot = ReadEquipSlot(guest, input_.main_base, link);
-        std::uint64_t cell = 0, mgr = 0;
-        std::uint32_t cur = 0xffffffffu;
-        if (slot && guest.Read(input_.main_base + addr::kGameDataMgr, &cell, sizeof cell) && cell != 0 &&
-            guest.Read(cell, &mgr, sizeof mgr) && mgr != 0) {
-            guest.Read(mgr + addr::kMgrHealTarget, &cur, sizeof cur);
-        }
-        const std::uint32_t before = heal_own_.id;
-        heal_own_.Frame(link, slot ? slot->eu : 0, slot ? slot->cur : 0, equip_written_eu_, cur);
-        if (heal_own_.id != before && heal_own_.id != 0xffffffffu) {
-            Say("heal target: our Link's own GameData+0x468 is " + Hex(heal_own_.id) + " (the game's, learned; row 526)");
-        }
-    }
+    heal_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), any_actor, ids);
     const std::optional<HealTargetView> view = ReadHealTarget(guest, input_.main_base, link, copies,
-                                                              heal_session_.gone_ids, heal_session_.copy_seen,
-                                                              heal_own_.id);
+                                                              heal_session_.gone_ids, heal_session_.copy_seen);
     if (!view) {
         heal_guard_.Forget();
         return;
+    }
+    if (heal_link_said_ != link) {   // row 527 proof: our receiver is what the game writes solo (0x73/0x74-like)
+        heal_link_said_ = link;
+        Say("heal target: our Link's receiver " + Hex(view->ours) + " ([link+0x3e8], " + Hex(link) + "), slot " +
+            Hex(view->cur) + " (row 527)");
     }
     const auto say = [&](const std::string& text) {
         if (heal_said_ms_ != 0 && now_ms < heal_said_ms_ + 2000) {
@@ -3115,13 +3230,92 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
     if (!heal_seen_valid_ || view->cur != heal_seen_) {
         heal_seen_ = view->cur;
         heal_seen_valid_ = true;
-        say("heal target: GameData+0x468 = " + Hex(view->cur) + " (" + who + "; our Link " + Hex(view->ours) + " at " +
-            Hex(link) + ", +0x470 " + Hex(view->equip) + ")");
+        say("heal target: GameData+0x468 = " + Hex(view->cur) + " (" + who + "; own [link+0x3e8] " + Hex(view->ours) +
+            " at " + Hex(link) + ", +0x470 " + Hex(view->equip) + ")");
     }
     if (!heal_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
     heal_seen_ = view->ours;
-    say("heal target was " + who + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
-        " written back, heals and magic reach our Link again (row 504)");
+    say("heal target was " + who + " " + Hex(view->cur) + ": our Link's receiver, own [link+0x3e8] " +
+        Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
+}
+
+void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
+    // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
+    // re-read right before it; the same guards (3 steady frames, same known scene, no local event, our Link only).
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    if (link == 0 || DressedByUs(link)) {
+        id_guard_.Forget();
+        return;
+    }
+    const std::vector<TheirActor> theirs = OtherPlayersActors(link);
+    std::vector<std::uint64_t> actors;
+    std::vector<std::uint32_t> ids;
+    for (const auto& t : theirs) {
+        actors.push_back(t.actor);
+        std::uint32_t id = 0;
+        if (guest.Read(t.actor + addr::kActorLinkId, &id, sizeof id)) ids.push_back(id);
+    }
+    id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
+    const std::optional<HealTargetView> view =
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+    if (!view) {
+        id_guard_.Forget();
+        return;
+    }
+    std::string whose = view->kind == HealTargetKind::ours   ? "none"
+                        : view->kind == HealTargetKind::none ? "none"
+                        : view->kind == HealTargetKind::copy ? "a gone actor's"
+                                                             : "none of theirs";
+    for (const auto& t : theirs) {
+        if (view->kind == HealTargetKind::copy && t.actor == view->copy_actor) whose = t.who;
+    }
+    const auto say = [&](const std::string& text) {
+        if (id_said_ms_ != 0 && now_ms < id_said_ms_ + 2000) {
+            ++id_unsaid_;
+            return;
+        }
+        Say(text + (id_unsaid_ != 0 ? " (" + std::to_string(id_unsaid_) + " since the last line)" : ""));
+        id_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        id_unsaid_ = 0;
+    };
+    // The one line that tells design-fix-522's candidates apart in a player log: 'ours: no' at the time of a failed
+    // equip / Sheik trigger = C1.
+    if (!id_seen_valid_ || view->cur != id_seen_) {
+        id_seen_ = view->cur;
+        id_seen_valid_ = true;
+        say("player id slot: M+0x480 = " + Hex(view->cur) + " (ours: " +
+            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose + ")");
+    }
+    if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
+        id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
+        Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
+    }
+    SayOurWear(guest, now_ms, view->kind == HealTargetKind::ours);
+    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    id_seen_ = view->ours;
+    say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
+        " put back (row 522)");
+}
+
+void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
+    // Row 522 (reports/design-fix-522.md 4e), a log line only: at a change of what our Link really wears (its armor
+    // links) or of the pause menu's flags. Flag != worn = the wear did not happen (C1/C2); flag == worn while the
+    // player says "no change" = the look override (C4). Read at most every 250 ms.
+    if (wear_read_ms_ != 0 && now_ms < wear_read_ms_ + 250) return;
+    wear_read_ms_ = now_ms == 0 ? 1 : now_ms;
+    GuestMemory memory(guest, input_.main_base);
+    coop::host::PlayerReader reader(memory);
+    coop::host::GameFlags flags(memory);
+    const std::string links = reader.read_armor_links_text();
+    const std::string armor = flags.get_string64(addr::kEquipArmorFlag).value_or("?");
+    const std::string boots = flags.get_string64(addr::kEquipBootFlag).value_or("?");
+    const std::string text = links + "|" + armor + "|" + boots;
+    if (text == wear_said_) return;
+    wear_said_ = text;
+    const int equip = equip_slot_ours_.load(std::memory_order_relaxed);
+    Say("our Link wears " + (links.empty() ? std::string("nothing in its armor links") : links) +
+        " (flags: EquipArmor '" + armor + "' EquipBoot '" + boots + "'; M+0x470 ours: " +
+        (equip == 1 ? "yes" : equip == 0 ? "no" : "?") + "; M+0x480 ours: " + (id_ours ? "yes" : "no") + "; row 522)");
 }
 
 bool Director::GameReplaced(Slot& slot, std::size_t i, const std::string& made) {
@@ -4027,7 +4221,8 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
     if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
-    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+    // (release: OurLinkLiftRead takes the lift and the throw of one read)
+    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_release);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
     // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw (row 419: logged only; nothing of ours sends a speed).
     if (throws && !own_throw_said_ && own_lifter_ != 0) {
@@ -5176,7 +5371,8 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         return c;
     case CoopLiftPlayer::ThirdHold::Do::lift_gave_up:
         Say(who + "'s Lifter did not take " + whom + "'s donor after " + std::to_string(th::kLiftTries) +
-            " lift calls: it follows " + whom + "'s own places");
+            " lift calls: it follows " + whom + "'s own places " +
+            LiftTryText(guest, slot.actor, donor_actor, lifter_read, g.state, gate));
         return std::nullopt;
     case CoopLiftPlayer::ThirdHold::Do::gave_up:
         Say(who + "'s Lifter still holds " + whom + "'s donor after " +
@@ -5514,7 +5710,8 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
         return c;
     case CoopLiftPlayer::ThirdHold::Do::lift_gave_up:
         Say(who + "'s Lifter did not take " + what + " after " + std::to_string(th::kLiftTries) +
-            " lift calls: it follows its owner's places");
+            " lift calls: it follows its owner's places " +
+            LiftTryText(guest, slot.actor, actor, lifter_read, g.state, gate));
         return std::nullopt;
     case CoopLiftPlayer::ThirdHold::Do::gave_up:
         Say(who + "'s Lifter still holds " + what + " after " + std::to_string(CoopLiftPlayer::release::kTries) +
@@ -6047,11 +6244,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                     // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
-                    // kThrowLatchUs before it): the game's own throw flies the copy; left to it until it lands and its
+                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and its
                     // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
                     const std::uint64_t steady = SteadyMs();
                     if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
-                                                  CoopLiftPlayer::kThrowLatchUs / 1000) {
+                                                  CoopLiftPlayer::kThrowLeftUs / 1000) {
                         slot.throw_left.Start(game_read, now_ms);
                         if (slot.throw_left.Active()) {
                             Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
@@ -7987,6 +8184,7 @@ void WatchGamePlaces(bool on) {
         g_third_lifted.store(0);
         g_our_carrier.store(0);
         for (auto& h : g_third_held_by) h.store(0);
+        for (auto& h : g_carrier_here) h.store(0);  // row 511 G1
         for (auto& h : g_object_held) h.store(0);  // row 414 (g_object_native: each holder lets go, ObjectHoldCall)
         for (auto& h : g_bomb_held) h.store(0);    // row 414 step 2
         for (auto& h : g_bomb_in_hands) h.store(0);  // row 501 F3a
@@ -8024,6 +8222,25 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
 
 std::uint8_t GameHolds() {
     return g_game_holds.load();
+}
+
+OurLinkRead OurLinkLiftRead() {
+    // Row 507 B (review-design-0137-rr N1): the lift and the throw from ONE director read, so a Put/LiftDrop that
+    // clears the throw latch is never a 46 whose throw word went stale apart from its verb. A read that changed
+    // under us (the director stored a new one): taken again.
+    OurLinkRead r;
+    for (int tries = 0; tries < 3; ++tries) {
+        const std::uint64_t at = g_our_lift_ms.load(std::memory_order_acquire);
+        const int lift = g_our_lift.load(std::memory_order_relaxed);
+        const bool throws = g_our_throw.load(std::memory_order_relaxed);
+        if (g_our_lift_ms.load(std::memory_order_acquire) != at) continue;
+        const std::uint64_t now = SteadyMs();
+        if (lift < 0 || at == 0 || (now > at && now - at > kOurLiftStaleMs)) return OurLinkRead{};
+        r.lift = static_cast<CoopLiftPlayer::OurLift>(lift);
+        r.throws = throws;
+        return r;
+    }
+    return OurLinkRead{};  // (never settled: not read this frame)
 }
 
 bool OurLinkThrows() {
@@ -8078,6 +8295,11 @@ void SetCarrySeat(std::optional<std::int32_t> seat) {
 
 bool OurLinkLifterHeld() {
     return g_our_lifter_holds.load(std::memory_order_relaxed);
+}
+
+CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player) {
+    if (player >= g_carrier_here.size()) return CoopLiftPlayer::CarrierHere::none;
+    return static_cast<CoopLiftPlayer::CarrierHere>(g_carrier_here[player].load(std::memory_order_relaxed));
 }
 
 bool OurLinkHeldInHands() {
