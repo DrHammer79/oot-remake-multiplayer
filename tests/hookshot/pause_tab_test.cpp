@@ -4571,7 +4571,13 @@ TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button un
             REQUIRE_FALSE(child.rows.empty());   // (every button opens a page: its preview is never empty)
             const MenuList preview = MenuLines(child, -1, 0, false, kMenuMost);
             CHECK(preview.picked == -1);   // (a preview: nothing picked until the list has the pad)
-            CHECK(std::any_of(preview.selectable.begin(), preview.selectable.end(), [](bool on) { return on; }));
+            const bool pickable =
+                std::any_of(preview.selectable.begin(), preview.selectable.end(), [](bool on) { return on; });
+            // Local co-op off a PC that can start its games (LocalGames not offered): the page is the steps by hand, notes
+            // only (3.2: notes are never selectable), so A / Right leave the pad on the buttons (the pad test below).
+            // Every other button's page has a row to pick.
+            const bool notes_only = b.rows[static_cast<std::size_t>(k)] == "Local co-op";
+            CHECK(pickable == !notes_only);
             // A (or Right): the menu's row decided on its first page: the same page, the cursor on its first row
             CoopPauseMenu::Menu entered = m;
             entered.Select(static_cast<std::size_t>(row));
@@ -4579,8 +4585,12 @@ TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button un
             REQUIRE(entered.page() != CoopPauseMenu::Page::kMain);
             const MenuList in = MenuLines(entered.view(), -1, 0, true, kMenuMost);
             CHECK(TreeLineNames(in) == TreeLineNames(preview));
-            CHECK(in.picked >= 0);
-            CHECK(in.selectable[static_cast<std::size_t>(in.picked + 1)]);
+            if (notes_only) {
+                CHECK(in.picked == -1);
+            } else {
+                CHECK(in.picked >= 0);
+                CHECK(in.selectable[static_cast<std::size_t>(in.picked + 1)]);
+            }
             // B from that page: the first page again (the module gives the buttons the pad then: TreeFollow)
             entered.Press(CoopPauseMenu::Input::kBack);
             CHECK(entered.page() == CoopPauseMenu::Page::kMain);
@@ -4594,6 +4604,30 @@ TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button un
     REQUIRE_FALSE(yours.rows.empty());
     CHECK(yours.rows[0].name == "Saria asks to join");
     CHECK(yours.selected == 0);
+    // A PC that can start its games (LocalGames offered): Local co-op's page has rows to pick, Start the games among
+    // them, and A puts the cursor on its first pickable row
+    CoopPauseMenu::Menu offered = TreeMenu({});
+    CoopPauseMenu::LocalGames local;
+    local.offered = true;
+    offered.SetLocal(local);
+    const TreeButtons ob = TreeRows(offered.view());
+    REQUIRE(ob.rows[2] == "Local co-op");
+    const std::size_t local_row = static_cast<std::size_t>(ob.menu_row[2]);
+    const CoopPauseMenu::View lv = offered.Child(local_row);
+    CHECK(std::any_of(lv.rows.begin(), lv.rows.end(),
+                      [](const CoopPauseMenu::Row& r) { return r.name == "Start the games"; }));
+    const MenuList lp = MenuLines(lv, -1, 0, false, kMenuMost);
+    CHECK(lp.picked == -1);
+    CHECK(std::any_of(lp.selectable.begin(), lp.selectable.end(), [](bool on) { return on; }));
+    const std::vector<std::string> lnames = TreeLineNames(lp);
+    offered.Select(local_row);
+    offered.Press(CoopPauseMenu::Input::kDecide);
+    REQUIRE(offered.page() == CoopPauseMenu::Page::kLocal);
+    const MenuList lin = MenuLines(offered.view(), -1, 0, true, kMenuMost);
+    CHECK(TreeLineNames(lin) == lnames);
+    REQUIRE(lin.picked >= 0);
+    CHECK(lin.selectable[static_cast<std::size_t>(lin.picked + 1)]);
+    for (int j = 0; j < lin.picked; ++j) CHECK_FALSE(lin.selectable[static_cast<std::size_t>(j + 1)]);
 }
 
 TEST_CASE("pause tab (design-menu-ux G3a): Left in the list goes to the buttons only on a row Left does not change") {
@@ -4681,6 +4715,19 @@ TEST_CASE("pause tab (design-menu-ux G3a): the tree's pad: Right / A in, B one p
     p.OnPad(0, now + 4);
     now += 10;
     CHECK_FALSE(p.TakeMinusBack());
+    // A notes-only page (Local co-op without LocalGames offered): Right does nothing, A is the button's but the list
+    // does not take the pad (MinusDecide's MinusEnterList: nothing to pick), the buttons keep it
+    p.SetMinusRawBackKeeps(true);
+    p.SetMinusLines(0, true);
+    press(kPadDown), press(kPadDown);
+    REQUIRE(p.MinusRow() == 2);
+    press(kPadRight);
+    CHECK_FALSE(p.MinusInList());
+    press(kPadA);
+    CHECK(p.TakeMinusDecide() == 2);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.MinusRow() == 2);
 }
 
 TEST_CASE("pause tab (design-menu-ux G3a): Your game's Players row shows the Lobby tab as R would") {
