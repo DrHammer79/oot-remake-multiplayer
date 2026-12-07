@@ -17,7 +17,9 @@
 // - the owner's game reads the keys of kKeys its boss has, each frame, and sends them in the boss's samples
 //   (OBJECT_SAMPLE component 25 `brain`, coop::protocol::KeyedValues, owner 0; the server keeps them for
 //   HANDOVER_STATE);
-// - a copy keeps the owner's last values and changes nothing in its own game (its place and verbs are the owner's);
+// - a copy keeps the owner's last values, and a carried s32/bool key its own AI writes is put back to the owner's
+//   value through the game's setters once it has differed kCopyBackFrames frames (CopyPlan; its place and verbs are
+//   the owner's);
 // - a game made the owner puts those values into its own blackboard first, through the game's own setters, called
 //   by our caller on the game's calc thread before the boss table's caller (kBrainState < kBossTable), so its brain
 //   decides from where the old owner's stood. Until they are in, it sends them on unchanged, never its stale own.

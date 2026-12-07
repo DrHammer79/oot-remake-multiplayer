@@ -852,9 +852,10 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
             }
         }
         if (root != nullptr) {
-            out.push_back({m.id, root->id, part->boss || IsBossOrPart(m.name)
-                                               ? proto::object_group::boss
-                                               : std::uint8_t{0}});
+            const std::uint8_t flags =
+                static_cast<std::uint8_t>((part->boss || IsBossOrPart(m.name) ? proto::object_group::boss : 0u) |
+                                          (part->own_owner ? proto::object_group::own_owner : 0u));
+            out.push_back({m.id, root->id, flags});
         } else if (linked.contains(m.id) || IsBoss(m.name)) {
             // Linked before, its root gone or out of reach: once, on its own
             // again. A part never linked here sends nothing, so it cannot

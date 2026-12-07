@@ -710,6 +710,9 @@ struct GroupPart {
     std::vector<std::string_view> roots;
     float reach = 0.0f;
     bool boss = false;
+    // SH5 (design-boss-sync-adult1): its group entry carries object_group::own_owner, so the server gives the part a
+    // player of its own (part_owner) instead of its root's owner.
+    bool own_owner = false;
 };
 // The rule for a part, or null when `name` is no part.
 const GroupPart* PartOf(std::string_view name);
