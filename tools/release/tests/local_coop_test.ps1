@@ -328,9 +328,12 @@ try {
     Check ($env:HOS_WINDOW_NOACTIVATE -eq '1' -and -not $env:HOS_FPS_MAX) 'game 3: opens behind (its cap is in its own options file)'
     # (row 301: each game's window shape, Hookshot patch 0047's switches; none given: none set, none left from before)
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'game 3 with no shape: the game''s own picture'
-    Set-KitLocalEnvironment 2 27561 'pw' 0 @{ HOS_ASPECT = '1904:2048'; HOS_OUTPUT_RES = '1904x2048'; HOS_WINDOW_SIZE = '1269x1365' }
+    Set-KitLocalEnvironment 2 27561 'pw' 0 @{ HOS_ASPECT = '1904:2048'; HOS_OUTPUT_RES = '1904x2048'; HOS_WINDOW_SIZE = '1269x1365'; OutputSet = 'system/graphics:output_res=1904x2048' }
     Check ($env:HOS_ASPECT -eq '1904:2048' -and $env:HOS_OUTPUT_RES -eq '1904x2048' -and $env:HOS_WINDOW_SIZE -eq '1269x1365' -and $env:HOS_WINDOW_NOACTIVATE -eq '1') 'game 2: starts with its window''s shape and size'
+    # (patch-v4 0029: the v4 game's size is LONGSHOT_SET's output_res, beside the session's own entries; OutputSet is no variable)
+    Check ("$env:LONGSHOT_SET" -match '(^|,)system/graphics:output_res=1904x2048(,|$)' -and "$env:LONGSHOT_SET" -match 'skip_title_screen=0' -and -not $env:OutputSet) "v4 0029: game 2's LONGSHOT_SET holds its window's output_res next to the session's entries ($env:LONGSHOT_SET)"
     Set-KitLocalEnvironment 3 27561 'pw' 0
+    Check ("$env:LONGSHOT_SET" -notmatch 'output_res') "v4 0029: the next game does not keep the one before's output_res ($env:LONGSHOT_SET)"
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'the next game: the shape of the one before is not kept'
     # (row 325: every game of the session starts its Field of view at 150%, Hookshot patch 0048's HOS_FOV_DEFAULT)
     $fovs = @()
@@ -395,6 +398,7 @@ try {
     $c4 = Get-KitLocalClient $k4[0] $f144
     Check ($c4[0] -eq 1920 - $fw -and $c4[1] -eq 2100 - $fh) "row 301: the half's picture area is the window less its frame ($($c4 -join 'x'), frame $($f144 -join ','))"
     $sh = Get-KitLocalShapeEnv $c4 144
+    Check ($sh.OutputSet -eq "system/graphics:output_res=$($sh.HOS_OUTPUT_RES)") "v4 0029: the same size as LONGSHOT_SET's output_res ($($sh.OutputSet))"
     $ew = [int]([math]::Floor($c4[0] / 8) * 8); $eh = [int]([math]::Floor($c4[1] / 8) * 8)
     Check ($sh.HOS_ASPECT -eq "$($c4[0]):$($c4[1])" -and $sh.HOS_OUTPUT_RES -eq "${ew}x${eh}" -and $sh.HOS_WINDOW_SIZE -eq "$([int][math]::Round($c4[0] * 96 / 144))x$([int][math]::Round($c4[1] * 96 / 144))") "row 301: game switches for that half: shape, size (8-pixel steps), the window at 96 dpi ($($sh.HOS_ASPECT) $($sh.HOS_OUTPUT_RES) $($sh.HOS_WINDOW_SIZE))"
     Check ($c4[0] / $c4[1] -lt 1.0 -and $c4[0] / $c4[1] -gt 0.85) "row 301: a 4K half is about 8:9, narrower than 5:4 (Hookshot patch 0047 takes it: $([math]::Round($c4[0] / $c4[1], 4)))"
