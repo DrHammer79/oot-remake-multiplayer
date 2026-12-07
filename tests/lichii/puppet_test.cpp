@@ -313,6 +313,14 @@ TEST_CASE("puppet cave: co-op that already runs stops once when a code mod is fo
     CHECK_FALSE(CoopSites::MustStopForMod(false, false, "main+0x3c46280"));  // never started
 }
 
+TEST_CASE("row 529: the boots Bool is the one PlayerStatus names in the GameDataList") {
+    // PlayerStatus (0x060890b0) member 0x8fc90019 -> Bool 0x68a50809 in the base game's, OoT Character Select's
+    // and the Randomizer's GameDataList.Product.110 alike. 0x68a52a09 (0.13.0-0.13.7) is in none of them, so
+    // every co-op copy's boots were held back ("not worn yet ... is not found").
+    CHECK(addr::kBootsWriteFlag == 0x68a50809u);
+    CHECK(addr::kBootsWriteFlag != 0x68a52a09u);
+}
+
 TEST_CASE("puppet: a quaternion turns into the matrix the reader reads back") {
     const float s = std::sqrt(0.5f);
     for (const CoopPuppet::Quat q : {CoopPuppet::Quat{0, 0, 0, 1}, CoopPuppet::Quat{0, s, 0, s},
