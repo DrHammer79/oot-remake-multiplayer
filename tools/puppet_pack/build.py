@@ -696,9 +696,12 @@ def character_voices(characters, romfs, dicts, log=print, game=None, voice_cache
                     "files": {}, "clips": []}
         else:
             recording = voice_cache.Recording(romfs_files) if cache else None
+            # Row 526: each archive is kept as it is made, so a make stopped half way carries on at the next start.
+            partial = voice_cache.Partial(cache["dir"], names, cache["sources"], cache["dict_sha"], cache["compress"],
+                                          inputs=lambda: recording.inputs, log=log) if cache else None
             t0 = time.monotonic()
             try:
-                made = voices.build(recording or romfs_files, names, log=log)
+                made = voices.build(recording or romfs_files, names, log=log, resume=partial)
             except ImportError as e:   # no numpy: by design the pack is still made, characters silent (C2-1)
                 why, no_numpy = str(e), True
                 log(f"characters: no voices made ({e})")
@@ -712,7 +715,7 @@ def character_voices(characters, romfs, dicts, log=print, game=None, voice_cache
                 log(f"voices: made in {int(seconds // 60)} min {int(seconds % 60)} s")
                 if cache:   # (never kept when no voice was made: a later numpy install makes real voices)
                     cache.update(inputs=recording.inputs, lists=made["lists"], made=set(made["files"]),
-                                 seconds=seconds)
+                                 seconds=seconds, partial=partial)
             cache = cache if made else None
         files = dict(made["files"]) if made else {}
         if made:
@@ -3969,6 +3972,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                          cache["compress"], cache["inputs"], cache["lists"], written,
                                          cache["seconds"], log)
                 voiced["voice_cache"] = "stored" if kept else "failed"
+                if kept and cache.get("partial") is not None:   # (row 526: the stopped make's archives are in it now)
+                    cache["partial"].discard()
     tag_file = pvp_cursor_tags(romfs, dicts, table, [r["__RowId"] for r in new_ai], log)
     for path, new in ((ai_path, ai_new), (gai_path, gai_new), *((tag_file,) if tag_file else ()),
                       (rs_path, table.dumps())):
