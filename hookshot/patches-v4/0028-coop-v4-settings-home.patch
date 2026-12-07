@@ -81,7 +81,7 @@ index dfbb28db4..3338273a2 100644
      __atomic_store_n(&state, 3, __ATOMIC_RELEASE);
 diff --git a/host/hos_coop_ini.h b/host/hos_coop_ini.h
 new file mode 100644
-index 000000000..d565351b1
+index 000000000..b445a87dc
 --- /dev/null
 +++ b/host/hos_coop_ini.h
 @@ -0,0 +1,52 @@
@@ -112,6 +112,7 @@ index 000000000..d565351b1
 +static inline size_t hos_coop_ini_pick(const char *profile, const char *home, char sep, int (*exists)(const char *path),
 +                                       char *out, size_t cap) {
 +    if (cap) out[0] = 0;
++    if (!home || !*home) return 0;   /* (no module home: no co-op, whatever the profile has) */
 +    if (profile && *profile && exists) {
 +        size_t n = strlen(profile);
 +        while (n > 1 && (profile[n - 1] == '/' || profile[n - 1] == '\\')) --n;   /* (a trailing separator dropped) */
@@ -126,7 +127,6 @@ index 000000000..d565351b1
 +        }
 +        if (cap) out[0] = 0;
 +    }
-+    if (!home || !*home) return 0;
 +    const size_t h = strlen(home);
 +    const size_t len = h + 1 + sizeof HOS_COOP_INI_NAME - 1;
 +    if (len + 1 > cap) return 0;
