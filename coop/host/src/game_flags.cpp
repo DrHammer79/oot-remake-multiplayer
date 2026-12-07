@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 #include <span>
 
@@ -392,6 +393,39 @@ std::optional<std::uint64_t> GameFlags::bool_live_address(std::uint32_t hash) {
   const auto entries = read_ptr(memory_, *mgr + kBool.entries);
   if (!entries) return std::nullopt;
   return *entries + kBool.stride * *index + kBool.value;
+}
+
+std::string GameFlags::bool_live_why(std::uint32_t hash) {
+  const auto hex = [](std::uint64_t v) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%#llx", static_cast<unsigned long long>(v));
+    return std::string(b);
+  };
+  const auto mgr = manager(memory_);
+  if (!mgr) return "manager 0";
+  std::string out = "manager " + hex(*mgr);
+  const auto slots = read_ptr(memory_, *mgr + kBool.slots);
+  const auto cap = read_u32(memory_, *mgr + kBool.capacity);
+  const auto count = read_u32(memory_, *mgr + kBool.count);
+  out += ", Bool table cap " + (cap ? std::to_string(*cap) : std::string("?")) + " count " +
+         (count ? std::to_string(*count) : std::string("?")) + ", probe: ";
+  if (hash == 0) return out + "hash 0";
+  if (!slots || !cap || !count || *cap == 0) return out + "table unreadable or empty";
+  const std::uint32_t start = hash % *cap;
+  std::uint32_t i = start;
+  do {
+    const auto h = read_u32(memory_, *slots + 8ull * i);
+    if (!h) return out + "slot unreadable";
+    if (*h == 0) return out + "empty slot";
+    if (*h == hash) {
+      const auto index = read_u32(memory_, *slots + 8ull * i + 4);
+      if (!index || *index >= *count) return out + "index out of range";
+      const auto entries = read_ptr(memory_, *mgr + kBool.entries);
+      return out + (!entries || *entries == 0 ? "entries 0" : "found");
+    }
+    i = i + 1 >= *cap ? 0 : i + 1;
+  } while (i != start);
+  return out + "not in a full table";
 }
 
 std::optional<float> GameFlags::get_float(std::uint32_t hash) {

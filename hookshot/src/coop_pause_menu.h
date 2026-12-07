@@ -63,6 +63,8 @@ std::string MicWords(const std::string& chosen, const std::vector<std::string>& 
 std::string MicWords(const std::string& chosen, const std::vector<std::string>& listed, const std::string& status);
 // The most bytes one of the title's own buttons shows (CoopTitleNative::RowText cuts a longer row, "..." at its end).
 constexpr std::size_t kTitleRowBytes = 40;
+// design-longshot4-ui 0028: the Settings page's first lines while Longshot's Skip title screen is on (SetSkipTitle).
+inline constexpr const char* kSkipTitleNotes[] = {"Skip title screen is on.", "Host or Join: pause > Multiplayer."};
 // A game's name on a title row that has `rest` bytes after it ("1/4  Public", " asks for a password"), so the row's own
 // words are never the part cut: "room (host)" when it fits, else without " (host)", else the name cut, "..." at its end.
 std::string TitleGameName(const std::string& name, const std::string& host, std::size_t rest);
@@ -294,6 +296,9 @@ public:
     // (CoopVoice::Microphones). None: this game cannot choose one for the
     // voice (an older patch 0009), so the row is not shown.
     void SetMicrophones(std::optional<std::vector<std::string>> listed);
+    // design-longshot4-ui 0028: Longshot's Skip title screen is on (CoopLongshotSettings::kSkipTitleKey): the title's
+    // Host and Join are passed by at the start, so the Settings page says where they are (kSkipTitleNotes).
+    void SetSkipTitle(bool on);
     // Row 229: what the voice's microphone gives now (CoopVoice::MicStatus): the Microphone row's words after its
     // name ("(Off in Longshot)", MicStatusWords) and one sentence after the Proximity voice chat row's help
     // (MicStatusNote); both "" when it reaches the others or is not known yet.
@@ -442,6 +447,7 @@ private:
     void SeedOfferLines(std::vector<Line>& out) const;
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
+    bool skip_title_ = false;   // SetSkipTitle
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
     struct CharAges {   // SetCharacterAges
