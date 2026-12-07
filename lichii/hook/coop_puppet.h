@@ -678,18 +678,25 @@ struct HealSession {
 };
 // As EquipGuard (row 499 C1): a write only on the kFrames-th calc frame in a row with the same Link, the same copy's
 // id (or ~0, HealTargetView::take) in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
+// `through_event` (#346, M+0x480 only): our own event does not stop the count. The game's event nodes ask "is this
+// actor THE player" by M+0x480 (main+0x28d1904), so a copy's id there during our cutscene (the Deku Tree's Emerald
+// after the blue warp, an item get) is never matched and the event waits for good; waiting for the event's end was a
+// deadlock. Safe there: every Player's setup stores M+0x480 with no condition (main+0x2e6e86c), so a write during a
+// load is replaced by our next Link's own store. M+0x468 keeps the event gate: our setup writes it only when it is ~0
+// (main+0x2e6e854), so an id written there during a load would stay.
 struct HealGuard {
     static constexpr std::uint32_t kFrames = 3;
     std::uint64_t link = 0;
     std::uint32_t cur = 0;
     std::string scene;
     std::uint32_t frames = 0;
-    bool Step(std::uint64_t link_now, const HealTargetView& v, const std::string& scene_now, bool local_event) {
+    bool Step(std::uint64_t link_now, const HealTargetView& v, const std::string& scene_now, bool local_event,
+              bool through_event = false) {
         const bool same = link_now == link && v.cur == cur && scene_now == scene;
         link = link_now;
         cur = v.cur;
         scene = scene_now;
-        if (link_now == 0 || scene_now.empty() || local_event || !v.take) {
+        if (link_now == 0 || scene_now.empty() || (local_event && !through_event) || !v.take) {
             frames = 0;
             return false;
         }
