@@ -121,7 +121,7 @@ jobs:
         run: |
           set -eu
           "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"
-          "$W/bin/longshot-packager" tools install "$W/tools-win" --system windows-x64 --cache "$W/tools-cache" \
+          "$W/bin/longshot-packager" tools install "$W/tools-win" --lock "$W/longshot/tools.lock" --system windows-x64 --cache "$W/tools-cache" \
             --only llvm-mingw ffmpeg sdl headers
           d=$(dirname "$(find "$W/tools-win" -maxdepth 3 -type d -name llvm-mingw | head -1)")
           ls "$d"
