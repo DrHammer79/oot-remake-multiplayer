@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem NVIDIA DLSS and DLAA for the co-op game (NVIDIA RTX graphics cards). Longshot has DLSS only in a game built with
 rem NVIDIA's DLSS SDK, which nobody may pass on: this asks you to accept NVIDIA's license once, then builds the game
 rem again with the SDK it downloads (much shorter than the first build). Every later build of this kit keeps DLSS.

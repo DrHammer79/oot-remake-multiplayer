@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem "Uninstall Character Select.bat" takes Snail's mod (Character Select: the - menu's Characters page and its NPC characters) out of
 rem the game: the start that follows builds the game again without it. It stays out until "Reinstall Character Select.bat".
 rem Close the game first. Your saves, settings and character pick are kept. Then it runs "Start Squadala.bat".

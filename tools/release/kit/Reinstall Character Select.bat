@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem "Reinstall Character Select.bat" downloads Snail's mod (Character Select: the - menu's Characters page and its NPC characters) and
 rem makes it again, in place of the copy there (also a broken or half-made one). It asks whether to include the NPC
 rem characters: this is the way to get them later.
