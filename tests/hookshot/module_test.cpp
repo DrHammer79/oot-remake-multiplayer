@@ -2550,7 +2550,29 @@ TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's 
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
     CHECK(tab.find("if (g_players_to_main.load()) OpenLongshotMenu();") != std::string::npos);   // (old pack: as before)
     CHECK(tab.find("ShowRunPage(g_run_page.exchange(-1));") != std::string::npos);   // (F1: main, or a test's page)
-    CHECK(tab.find("default: SetView(View::kMain); break;") != std::string::npos);
+    // F1's run with no page, or a page the - menu has no view of (G2b's Your game / Invite / Game rules, dae2621f6), ends on
+    // the Multiplayer tab's main view: ShowRunPage's default branch logs the page it could not show and sets kMain, and
+    // nothing else; a Co-op settings group (set-you .. set-game) goes to Settings and look with FollowMenu's NativeGo.
+    const std::size_t run = tab.find("void ShowRunPage(int page) {");
+    REQUIRE(run != std::string::npos);
+    const std::size_t run_end = tab.find("\n}\n", run);
+    REQUIRE(run_end != std::string::npos);
+    const std::string run_body = tab.substr(run, run_end - run);
+    const std::size_t dflt = run_body.find("    default:");
+    REQUIRE(dflt != std::string::npos);
+    const std::size_t dflt_end = run_body.find("break;", dflt);
+    REQUIRE(dflt_end != std::string::npos);
+    const std::string dflt_body = run_body.substr(dflt, dflt_end - dflt);
+    CHECK(dflt_body.find("SetView(View::kMain);") != std::string::npos);
+    CHECK(dflt_body.find("SetView(View::k", dflt_body.find("SetView(View::kMain);") + 1) == std::string::npos);
+    CHECK(dflt_body.find("F1: no - menu view of the {} page: its main view") != std::string::npos);
+    CHECK(dflt_body.find("g_menu_go") == std::string::npos);   // (main: no group page after it)
+    const std::size_t groups = run_body.find("    case P::kSetYou:");
+    REQUIRE(groups != std::string::npos);
+    const std::string groups_body = run_body.substr(groups, run_body.find("break;", groups) - groups);
+    CHECK(groups_body.find("g_menu_go = page;") != std::string::npos);
+    CHECK(groups_body.find("SetView(View::kMenu);") != std::string::npos);
+    CHECK(run_body.find("g_menu_go = -1;") < groups);   // (every other page clears an older group)
     CHECK(tab.find("SetView(View::kPlayers);") != std::string::npos);                     // (F6)
 }
 
