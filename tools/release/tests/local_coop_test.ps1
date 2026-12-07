@@ -664,6 +664,8 @@ try {
     Check (([regex]::Matches($lc508, 'Start-KitLocalGame \$exeN \$p \$Launch')).Count -eq 2 -and $lc508.Contains('$null = $g.Handle')) 'row 508: condition 3: both launchers start games through Start-KitLocalGame (Handle taken)'
     # (Add-KitLocalCoop, the in-game page's launcher: condition 7)
     $res508 = Join-Path $game 'local-players\start-result.txt'
+    $global:told508 = @()
+    $script:KitLocalNotify = { param($t) $global:told508 += $t }   # (no message box in the test)
     $global:l508 = @(); $global:l508Dead = @(2)
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     $said = Read-File $res508
@@ -673,9 +675,36 @@ try {
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     $said = Read-File $res508
     Check ($said -match '(?m)^started=2\r?$' -and $said -match '(?m)^failed=3\r?$' -and $said -match 'game 3 closed right after') "row 508: Add-KitLocalCoop: the last game closed at its start: re-checked after the settle, moved to failed ($($said -replace '\r?\n', ' | '))"
+    Check ($global:told508.Count -eq 1 -and $global:told508[0] -match 'game 3 closed right after') 'row 508: Add-KitLocalCoop: a game found closed after the settle is told on the screen (the page may have its answer already)'
+    # (review-504 s12: the result is written right after the starts, BEFORE the settle: the page's 60 s answer is not
+    # delayed; a game closing during the settle rewrites it)
+    Remove-Item -LiteralPath $res508 -Force -ErrorAction SilentlyContinue
+    $global:snap508 = $null; $global:res508 = $res508
+    $realClosed = ${function:Get-KitLocalClosed}
+    $global:realClosed508 = $realClosed
+    ${function:Get-KitLocalClosed} = { param($Games, $LastStart, $Settle, $Who) $global:snap508 = Read-File $global:res508; & $global:realClosed508 $Games $LastStart $Settle $Who }
+    $global:l508 = @(); $global:told508 = @()
+    $launchLate = {
+        param($exe, $p)
+        $global:l508 += $p
+        Write-File (Join-Path (Split-Path -Parent $exe) 'logs\longshot_log.txt') "[0.1] prompts: xbox icons, 18 buttons`r`n"
+        $g = [pscustomobject]@{ Id = 0; ExitCode = 9 }
+        if ($p -eq 3) { $global:die508 = (Get-Date).AddMilliseconds(800); $g | Add-Member ScriptProperty HasExited { (Get-Date) -gt $global:die508 } }
+        else { $g | Add-Member NoteProperty HasExited $false }
+        $g
+    }
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launchLate -Settle 3 -PlaceSeconds 1 6>$null)
+    ${function:Get-KitLocalClosed} = $realClosed
+    $said = Read-File $res508
+    Check ($global:snap508 -match '(?m)^started=2,3\r?$' -and $global:snap508 -match '(?m)^failed=\r?$') "row 508 (review s12): start-result.txt is written before the settle wait ($($global:snap508 -replace '\r?\n', ' | '))"
+    Check ($said -match '(?m)^started=2\r?$' -and $said -match '(?m)^failed=3\r?$' -and $said -match '(?m)^problem=Local co-op: game 3 closed right after its start \(exit code 9\)') "row 508 (review s12): game 3 closed during the settle: the result rewritten ($($said -replace '\r?\n', ' | '))"
+    Check ($global:told508.Count -eq 1 -and $global:told508[0] -match 'game 3 closed') 'row 508 (review s12): and told on the screen (Show-KitLocalProblem)'
+    Check ((Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'game 3 closed right after its start \(exit code 9\)') 'row 508 (review s12): and in logs\local-coop.log'
+    $global:told508 = @()
     $global:l508 = @(); $global:l508Dead = @()
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     Check ((Read-File $res508) -match '(?m)^started=2,3\r?$' -and (Read-File $res508) -match '(?m)^failed=\r?$') 'row 508: Add-KitLocalCoop: both started and alive: started=2,3'
+    Check ($global:told508.Count -eq 0) 'row 508: Add-KitLocalCoop: nothing closed: nothing told'
     # (a restarted game 1 that closes during its wait: nothing more is started, the player is told)
     $global:told508 = @()
     $script:KitLocalNotify = { param($t) $global:told508 += $t }
