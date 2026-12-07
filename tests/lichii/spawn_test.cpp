@@ -2987,7 +2987,7 @@ TEST_CASE("farore point: the owner's remove deletes the copy") {
 
 // anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): our shots the others draw as a
 // stand-in are pose sources while they are on the list (newest first); another player's are pose targets of theirs.
-TEST_CASE("anim-sync-all P2: our hookshot tip is a pose source while it lives, newest first; a bomb never") {
+TEST_CASE("anim-sync-all P2: our hookshot tip is a pose source while it lives, newest first, a bomb never") {
     CoopSpawn::Sync sync;
     std::vector<proto::Message> send;
     std::vector<Copy> copies;
