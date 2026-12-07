@@ -7128,7 +7128,7 @@ bool IdFrame(HealGame& h, CoopPuppet::HealGuard& guard, const std::vector<std::u
         guard.Forget();
         return false;
     }
-    return guard.Step(link, *v, scene, local_event) && CoopPuppet::WriteHealTarget(h.e.g, *v);
+    return guard.Step(link, *v, scene, local_event, true) && CoopPuppet::WriteHealTarget(h.e.g, *v);   // as KeepOurPlayerId
 }
 }  // namespace
 
@@ -7149,14 +7149,13 @@ TEST_CASE("row 522: a copy's id in M+0x480, steady 3 frames, is replaced by our 
     CHECK(h.e.g.writes.empty());
 }
 
-TEST_CASE("row 522: no write inside a load, a scene change or when our Link changes within the 3 frames") {
+TEST_CASE("row 522: no write with an unknown scene, a scene change or when our Link changes within the 3 frames") {
     HealGame h;   // (2)
     CoopPuppet::HealGuard guard;
     PlayerId(h, HealGame::kCopyActorId);
     const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
     h.e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, 0xe1u);   // a second Link for the remake part
     h.e.g.writes.clear();
-    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "Field", true));
     for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, ""));
     for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, i % 2 ? "Field" : "Town"));
     guard.Forget();   // (a fresh count for the next part)
@@ -7189,6 +7188,63 @@ TEST_CASE("row 522: a local co-op seat Link's id is taken back (seat Links are a
         for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, session.gone_ids));
         CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, session.gone_ids));
         CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+}
+
+// #346 (the game stuck at the Kokiri Emerald after the blue warp): the reward scene is our own event and its nodes ask
+// "is this actor THE player" by M+0x480. A copy's (or a gone copy's) id there is taken back inside our event too; the
+// heal slot M+0x468 keeps waiting for the event's end (our setup writes it only when ~0).
+TEST_CASE("#346: inside our own event a copy's or a gone copy's id in M+0x480 is taken back, M+0x468 is not") {
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, HealGame::kCopyActorId);
+        const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "KokiriForest", true));
+        CHECK(IdFrame(h, guard, theirs, EquipGame::kLink, "KokiriForest", true));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {
+        CoopPuppet::HealSession session;   // the copy made at the warp's arrival, hidden and deleted in our event
+        session.Frame(true, true, {HealGame::kCopyActorId});
+        session.Frame(true, false, {});
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, HealGame::kCopyActorId);
+        for (int i = 0; i < 2; ++i)
+            CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "KokiriForest", true, session.gone_ids));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "KokiriForest", true, session.gone_ids));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {   // still the same guards inside the event: no Link, unknown scene, another Link within the 3 frames, other ids
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, HealGame::kCopyActorId);
+        const std::vector<std::uint64_t> theirs{EquipGame::kCopy};
+        h.e.g.Set<std::uint32_t>(EquipGame::kOther + addr::kActorLinkId, 0xe1u);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, 0, "KokiriForest", true));
+        for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "", true));
+        CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "KokiriForest", true));
+        CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kLink, "KokiriForest", true));
+        CHECK_FALSE(IdFrame(h, guard, theirs, EquipGame::kOther, "KokiriForest", true));
+        CHECK(h.e.g.writes.empty());
+        for (const std::uint32_t id : {HealGame::kOurActorId, 0xffffffffu, 0x12345u}) {   // ours, none, a stranger: left
+            HealGame s;
+            CoopPuppet::HealGuard g;
+            PlayerId(s, id);
+            s.e.g.writes.clear();
+            for (int i = 0; i < 8; ++i) CHECK_FALSE(IdFrame(s, g, theirs, EquipGame::kLink, "KokiriForest", true));
+            CHECK(s.e.g.writes.empty());
+        }
+    }
+    {   // M+0x468: the event still holds it (HealFrame passes no through_event, as KeepOurHealTarget)
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        h.Target(HealGame::kCopyId);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 6; ++i) CHECK_FALSE(HealFrame(h, guard, EquipGame::kLink, {}, "KokiriForest", true));
+        CHECK(h.e.g.writes.empty());
     }
 }
 
