@@ -144,6 +144,8 @@ TEST_CASE("native boss: a copy runs as before until the owner's state comes, the
     CHECK(c->x[2] == 1);
     CHECK_FALSE(t.Step(g, true, 0, kMain));
     CHECK(t.Totals().brain_applied == 1);
+    const std::int32_t took = 4;  // (the game took it; left at 0, row 523's zero rule would put it again)
+    g.Write(kBsa + addr::kBsaBrainVerb, &took, 4);
     // The same state again (each sample has it): nothing new.
     t.Receive(kActor, BossBsa{5, 4, std::nullopt, {}});
     CHECK_FALSE(t.Step(g, false, 0, kMain));
@@ -394,6 +396,8 @@ std::vector<std::uint64_t> BrainCalls(Table& t, FakeGuest& g) {
     for (auto c = t.Step(g, false, 0, kMain); c; c = t.Step(g, true, 0, kMain)) {
         REQUIRE(c->function == kMain + addr::kSetBrainVerb);
         verbs.push_back(c->x[1]);
+        const auto v = static_cast<std::int32_t>(c->x[1]);  // (the game takes it: row 523's zero rule sees no 0)
+        g.Write(kBsa + addr::kBsaBrainVerb, &v, 4);
     }
     return verbs;
 }
@@ -5053,4 +5057,273 @@ TEST_CASE("native boss: enemy-sync phase 2, a copy is held at the owner's state 
     t.Publish({baba});
     t.Receive(kActor, BossBsa{0, 3, std::nullopt, {}});
     CHECK(t.Totals().held_first == 1);
+}
+
+// Rows 523/524 (design-fix-523): a held copy's brain started again by its game, and an owner's entry made again.
+namespace {
+
+// One game frame: the calls the table makes (each one made), their brain verbs. `take`: the game takes a brain verb
+// set (the BSA is in it after the call); else it refuses (the BSA stays).
+std::vector<std::uint64_t> Frame523(Table& t, FakeGuest& g, bool take = true) {
+    std::vector<std::uint64_t> verbs;
+    for (auto c = t.Step(g, false, 0, kMain); c; c = t.Step(g, true, 0, kMain)) {
+        if (c->function == kMain + addr::kSetBrainVerb) {
+            verbs.push_back(c->x[1]);
+            if (take) {
+                const auto v = static_cast<std::int32_t>(c->x[1]);
+                g.Write(kBsa + addr::kBsaBrainVerb, &v, 4);
+            }
+        }
+    }
+    return verbs;
+}
+
+void SetVerb523(FakeGuest& g, std::int32_t verb) {
+    g.Write(kBsa + addr::kBsaBrainVerb, &verb, 4);
+}
+
+std::size_t NotesWith523(const std::vector<std::string>& notes, std::string_view what) {
+    return static_cast<std::size_t>(
+        std::count_if(notes.begin(), notes.end(), [&](const std::string& n) { return n.find(what) != n.npos; }));
+}
+
+// A copy held from the owner's state (brain 18), in it.
+void HeldCopy523(Table& t, FakeGuest& g) {
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    SetVerb523(g, 18);
+    t.Receive(kActor, BossBsa{3, 18, std::nullopt, {}});
+    CHECK(Frame523(t, g).empty());  // (the resync's 18: so already)
+}
+
+} // namespace
+
+TEST_CASE("native boss: row 523 a held copy's own brain start (verb 0) runs, then the owner's state again") {
+    Table t;
+    FakeGuest g;
+    HeldCopy523(t, g);
+    // Not a start: skipped as before (a read 18, and a failed read: nothing).
+    CHECK(t.OnBrainVerb(kBsa, 12, false, false, 18));
+    CHECK(t.OnBrainVerb(kBsa, 12, false, false));
+    CHECK(t.OnBrainVerb(kBsa, 12, false, false, std::nullopt));
+    CHECK(t.Totals().copy_own_start == 0);
+    // The game started its brain again (the flock re-formed): verb 0, the root's Enter set (1) runs.
+    SetVerb523(g, 0);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 1, false, false, 0));
+    CHECK(t.Totals().copy_own_start == 1);
+    SetVerb523(g, 1);  // (the game's set made)
+    // The next step takes the owner's state again: 18 put.
+    CHECK(Frame523(t, g) == std::vector<std::uint64_t>{18});
+    const auto notes = t.TakeNotes();
+    CHECK(NotesWith523(notes, "its own AI started again (brain 0)") == 1);
+    CHECK(NotesWith523(notes, "the copy takes the owner's state again") == 1);
+    // A second start of the same entry: runs, said once.
+    SetVerb523(g, 0);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 1, false, false, 0));
+    CHECK(t.Totals().copy_own_start == 2);
+    CHECK(NotesWith523(t.TakeNotes(), "its own AI started again") == 0);
+    // A failed read with the BSA at 0 is not a start: skipped as today.
+    CHECK(t.OnBrainVerb(kBsa, 1, false, false, std::nullopt));
+    CHECK(t.Totals().copy_own_start == 2);
+}
+
+TEST_CASE("native boss: row 523 a copy left in verb 0 gets the owner's verb on the 2nd frame in a row") {
+    Table t;
+    FakeGuest g;
+    HeldCopy523(t, g);
+    // 0 for one frame, then 18 again: nothing.
+    SetVerb523(g, 0);
+    CHECK(Frame523(t, g, false).empty());
+    SetVerb523(g, 18);
+    CHECK(Frame523(t, g, false).empty());
+    SetVerb523(g, 0);
+    CHECK(Frame523(t, g, false).empty());  // (1st frame: zero_steps 1 again, not 2)
+    CHECK(t.Totals().zero_fixes == 0);
+    // The 2nd frame in a row at 0: the owner's 18 is put.
+    CHECK(Frame523(t, g, false) == std::vector<std::uint64_t>{18});
+    CHECK(t.Totals().zero_fixes == 1);
+    CHECK(t.Totals().drift_fixes == 1);
+    // Steps within one frame count once (StepOne runs again after each call).
+    CHECK(t.Step(g, false, 0, kMain) == std::nullopt);
+    CHECK(t.Step(g, true, 0, kMain) == std::nullopt);
+    CHECK(t.Step(g, true, 0, kMain) == std::nullopt);
+    CHECK(t.Totals().zero_fixes == 1);
+    // The game refuses (stays 0): put at most kMaxDriftFixes times per owner state, then left.
+    for (int i = 0; i < 40; ++i) {
+        Frame523(t, g, false);
+    }
+    CHECK(t.Totals().drift_fixes == Table::kMaxDriftFixes);
+    CHECK(t.Totals().zero_fixes == Table::kMaxDriftFixes);
+    // The owner's next state: puts again.
+    t.Receive(kActor, BossBsa{4, 18, std::nullopt, {BossChange{4, BossBrain{18, false}}}});
+    CHECK(Frame523(t, g, false) == std::vector<std::uint64_t>{18});  // (its change, refused: 0 counted this frame)
+    CHECK(Frame523(t, g, false) == std::vector<std::uint64_t>{18});  // (2nd frame at 0: put)
+    CHECK(t.Totals().zero_fixes == Table::kMaxDriftFixes + 1);
+}
+
+TEST_CASE("native boss: row 523 no zero put for an owner's verb 0, a dying copy or a released entry") {
+    {
+        Table t;
+        FakeGuest g;
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::copy)});
+        t.Receive(kActor, BossBsa{3, 0, std::nullopt, {}});  // the owner's own verb is 0
+        for (int i = 0; i < 5; ++i) {
+            CHECK(Frame523(t, g).empty());
+        }
+        CHECK(t.Totals().zero_fixes == 0);
+    }
+    {
+        Table t;
+        FakeGuest g;
+        HeldCopy523(t, g);
+        t.SetDying({"Enemy_DungeonBoss_Gohma"});
+        SetVerb523(g, 0);
+        for (int i = 0; i < 5; ++i) {
+            Frame523(t, g);
+        }
+        CHECK(t.Totals().zero_fixes == 0);
+    }
+    {
+        Table t;
+        FakeGuest g;
+        HeldCopy523(t, g);
+        t.EndSession();
+        SetVerb523(g, 0);
+        for (int i = 0; i < 5; ++i) {
+            Frame523(t, g);
+        }
+        CHECK(t.Totals().zero_fixes == 0);
+    }
+}
+
+TEST_CASE("native boss: row 523 a copy's verb that is not the owner's is said once per verb") {
+    Table t;
+    FakeGuest g;
+    HeldCopy523(t, g);
+    CHECK(t.OnBrainVerb(kBsa, 12, false, false, 18));  // (one own set skipped)
+    t.TakeNotes();
+    SetVerb523(g, 0);
+    Frame523(t, g);
+    SetVerb523(g, 18);
+    Frame523(t, g);
+    SetVerb523(g, 0);
+    Frame523(t, g);
+    SetVerb523(g, 5);
+    Frame523(t, g);
+    Frame523(t, g);
+    const auto notes = t.TakeNotes();
+    CHECK(NotesWith523(notes, "a copy's brain verb is 0, the owner's 18 (own sets skipped 1, started 0)") == 1);
+    CHECK(NotesWith523(notes, "a copy's brain verb is 5, the owner's 18") == 1);
+}
+
+TEST_CASE("native boss: row 524 an owner's entry made again goes on above every seq it sent") {
+    FakeGuest g;
+    {
+        // A fresh table's first entry: seq 0 (its state now), its first change 1, as before.
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::owner)});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        CHECK(s->seq == 0);
+        t.OnBrainVerb(kBsa, 3, false, false);
+        s = t.OwnerState(kActor);
+        REQUIRE(s);
+        CHECK(s->seq == 1);
+        // Two more changes (seq 3), then off our list for a Publish and back: seq 4, nothing recent; next change 5.
+        t.OnBrainVerb(kBsa, 4, false, false);
+        t.OnBrainVerb(kBsa, 5, false, false);
+        t.Publish({});
+        t.Publish({Gohma(Role::owner)});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        s = t.OwnerState(kActor);
+        REQUIRE(s);
+        CHECK(s->seq == 4);
+        CHECK(s->recent.empty());
+        t.OnBrainVerb(kBsa, 6, false, false);
+        s = t.OwnerState(kActor);
+        REQUIRE(s);
+        CHECK(s->seq == 5);
+    }
+    {
+        // Made ours from a copy at seq 40, made again: 41.
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::copy)});
+        t.Receive(kActor, BossBsa{40, 0, std::nullopt, {}});
+        t.Publish({Gohma(Role::owner)});
+        t.Publish({});
+        t.Publish({Gohma(Role::owner)});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        const auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        CHECK(s->seq == 41);
+    }
+}
+
+TEST_CASE("native boss: row 524 a copy takes the owner's re-made entry's state and its next change") {
+    Table owner;
+    Table copy;
+    FakeGuest og;
+    FakeGuest cg;
+    owner.SetOn(true, true);
+    copy.SetOn(true, true);
+    owner.Publish({Gohma(Role::owner)});
+    copy.Publish({Gohma(Role::copy)});
+    CHECK_FALSE(owner.Step(og, false, 0, kMain));
+    for (std::int32_t v : {18, 12, 18}) {
+        owner.OnBrainVerb(kBsa, v, false, false);
+    }
+    copy.Receive(kActor, *owner.OwnerState(kActor));
+    CHECK(Frame523(copy, cg) == std::vector<std::uint64_t>{18});
+    SetVerb523(cg, 18);
+    // The flock leaves and re-forms on the owner's game: its entry is made again; the copy's lived through.
+    owner.Publish({});
+    owner.Publish({Gohma(Role::owner)});
+    const std::int32_t walk = 1;
+    og.Write(kBsa + addr::kBsaBrainVerb, &walk, 4);
+    CHECK_FALSE(owner.Step(og, false, 0, kMain));
+    copy.Receive(kActor, *owner.OwnerState(kActor));
+    CHECK(Frame523(copy, cg) == std::vector<std::uint64_t>{1});  // its state now (seq 4), not dropped
+    CHECK(copy.Totals().resyncs == 1);
+    CHECK(NotesWith523(copy.TakeNotes(), "started again from the owner's state (seq 4)") == 1);
+    SetVerb523(cg, 1);
+    owner.OnBrainVerb(kBsa, 18, false, false);  // seq 5: joins in order
+    copy.Receive(kActor, *owner.OwnerState(kActor));
+    CHECK(Frame523(copy, cg) == std::vector<std::uint64_t>{18});
+    CHECK(copy.Totals().resyncs == 1);
+    CHECK(copy.Totals().seq_restarts == 0);
+}
+
+TEST_CASE("native boss: row 524 an owner whose seq went back for good is taken after kSeqBackStates states") {
+    Table t;
+    FakeGuest g;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, WithRecent(1, 9));
+    Frame523(t, g);
+    // One late state (8) between newer ones: dropped, its count starts over.
+    t.Receive(kActor, WithRecent(8, 8));
+    t.Receive(kActor, WithRecent(9, 10));
+    CHECK(Frame523(t, g) == std::vector<std::uint64_t>{110});
+    // The owner's game started again (seq from 1): 29 lower states dropped, the 30th taken as a first.
+    for (int i = 1; i < Table::kSeqBackStates; ++i) {
+        t.Receive(kActor, WithRecent(1, 1));
+        CHECK(Frame523(t, g).empty());
+    }
+    CHECK(t.Totals().seq_restarts == 0);
+    t.Receive(kActor, WithRecent(1, 1));
+    CHECK(t.Totals().seq_restarts == 1);
+    CHECK(Frame523(t, g) == std::vector<std::uint64_t>{101});
+    CHECK(NotesWith523(t.TakeNotes(), "the owner's seq started again (10 -> 1)") == 1);
+    // Its next change joins in order.
+    t.Receive(kActor, WithRecent(1, 2));
+    CHECK(Frame523(t, g) == std::vector<std::uint64_t>{102});
+    // The same seq again is not a lower one.
+    for (int i = 0; i < 2 * Table::kSeqBackStates; ++i) {
+        t.Receive(kActor, WithRecent(1, 2));
+    }
+    CHECK(t.Totals().seq_restarts == 1);
 }

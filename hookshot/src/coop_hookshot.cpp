@@ -77,6 +77,7 @@
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
 #include "coop_shooter_probe.h"
+#include "coop_discord_rpc.h"
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_carried_pose.h"
@@ -138,6 +139,7 @@
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
 #include "coop_pose.h"
+#include "coop_chat_history.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
 #include "coop_pack_notice.h"
@@ -152,6 +154,7 @@
 #include "coop_svc.h"
 #include "coop_time.h"
 #include "coop_ui_ipc.h"
+#include "coop_ui_restart.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -1982,6 +1985,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     if (n.talk_page && n.talk.showing() && now >= n.talk.until() && !n.talk_feed.Busy(now)) {
         if (auto page = n.talk_feed.Next(now)) {   // the next line straight away: only the texts change
             if (n.talk.Show(game, n.ring, *page, now)) {
+                CoopChatHistory::Saw(page->came_ms);   // (seen: no "New" for it in the chat list, design-menu-ux G1)
                 n.talk_page = std::move(page);
                 return;
             }
@@ -1993,6 +1997,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     std::optional<CoopNativeUi::Shown> page = n.talk_feed.Next(now);
     if (!page) return;
     if (n.talk.Show(game, n.ring, *page, now)) {
+        CoopChatHistory::Saw(page->came_ms);   // (seen: no "New" for it in the chat list, design-menu-ux G1)
         static bool said = false;
         if (!std::exchange(said, true)) LOG_INFO(Core, "coop: native ui: first chat line shown in the chat window");
         n.talk_page = std::move(page);
@@ -2155,6 +2160,7 @@ void NativeStep(void* ctx) {
             CutTalk(game, now);
             g_native.talk_feed.Again(last, now);
             g_native.missed = 0;   // (seen now)
+            CoopChatHistory::Saw(now);
             LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
         }
     }
@@ -3981,14 +3987,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342 P3: the others' forms' copies' own brain changes are refused while in their
         // fight brain verb (coop_form_copies_game.h). Our own form has no AI (row 342 P-AI): nothing to refuse.
+        // Row 523 (design-fix-523 3.4): the verb the BSA is in, or nothing when it was not read (a failed read is not
+        // a brain start: 0 would let a held copy's own set run).
         std::int32_t brain_was = 0;
-        CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const bool was_read =
+            CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        const std::optional<std::int32_t> now = was_read ? std::optional<std::int32_t>(brain_was) : std::nullopt;
         if (CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
             x[0] = 0;
             return 1;
         }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
-                                                    t_own_call)) {
+                                                    t_own_call, now)) {
             return 0;
         }
         x[0] = 0;
@@ -5022,6 +5032,12 @@ void UseSlotOpens() {
 }
 
 static void StartUiWindow();   // (below the menu exports it serves)
+// The Discord status's second line for the module's own sender (coop_discord_rpc.h, Longshot 4), on its thread:
+// "Co-op: N players" in a session, "Solo" with co-op idle (the same line v3's host asks hos_coop_discord_state for).
+static std::string DiscordLine() {
+    const CoopLobby::Seen seen = CoopLobby::Now();
+    return CoopLobbyTab::DiscordState(seen.connected, seen.players.size());
+}
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
     static CoopBoundary::Site site{"hos_coop_start"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
@@ -5031,6 +5047,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
         CoopSave::SetSaveRequests(true);   // (RequestHostAutoSave, on the calc thread's call site)
         CoopHookshot::UseLocalPads();
         StartUiWindow();
+        CoopDiscordRpc::Start(&DiscordLine);   // (Longshot 4: Squadala!'s Discord status, design-longshot4-install I5)
         return 1;
     });
 }
@@ -5097,6 +5114,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
         CoopUiIpc::StopServer();   // (joined first: its thread calls the menu exports)
+        CoopDiscordRpc::Stop();    // (joined: its thread asks the lobby for the line)
         CoopHookshot::Stop();
     });
 }
@@ -5382,7 +5400,33 @@ static void StartUiWindow() {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
     };
+    // Row 0019: the picture beside the page (the Customize page's Link), its live place the window's `rect`.
+    menu.picture = [](int tab, HosCoopMenuPicture* out) { return hos_coop_menu_picture(tab, out); };
+    // Row 0072: the Mods tab's Reset game. The window asks once more, then the module restarts through the kit's start
+    // file (coop_ui_restart.h); a game the kit did not start gets Longshot's own restart, asked by the window.
+    menu.restart_ask = [] {
+        CoopUiIpc::RestartAsk ask;
+        ask.kit = CoopUiRestart::Kit();
+        ask.text = CoopI18n::Tr("Restart the game now?");
+        return ask;
+    };
+    menu.restart = [](bool yes) {
+        static CoopBoundary::Site site{"coop_ui_restart"};
+        CoopExportGuard::Guard(site, 0, [&]() -> int {
+            if (!yes) {
+                LOG_INFO(Core, "restart: the Squadala window's question answered no");
+                return 0;
+            }
+            return CoopUiRestart::Restart([](const char* line) { LOG_INFO(Core, "{}", line); }) ? 1 : 0;
+        });
+    };
     CoopUiIpc::StartServer(std::move(menu));
+}
+// The host's clean close with an exit code (Longshot v4's hos_quit, patches-v4 0018), for the module's own restart
+// through the kit's start file (coop_ui_restart.h, row 0072). An optional export: the bridge calls it once, after
+// hos_coop_start; a host without it (v3's Hookshot) never does, and the restart is Hookshot's own there.
+COOP_HOOKSHOT_EXPORT void hos_coop_set_quit(void (*quit)(int code)) {
+    CoopUiRestart::SetQuit(quit);
 }
 // The player camera's angles (hos_coop_turn.h, patch 0040): turned with the Customize page's orbit, so the game's
 // own collision places the eye.

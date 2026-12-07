@@ -1,6 +1,6 @@
 coop: v4 host save (v3 0008 0025) and HosCoopApi.host_sym (design-longshot4-p4 G1, R1)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
+Base: Longshot v4.0.0 + patches-v4 0001-0021. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
 
 - host/hos_coop_api.h: one new last member, host_sym(name): a host function by name (the module checks size covers it).
   v4 exports no hos_coop_* names from the exe (the Linux link lists only its own), so the module asks here first and
@@ -15,19 +15,19 @@ Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/pat
   hos_saves_profile. Not exported: rows of host_sym (host/hos_coop_fs.h).
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..4ab7b8e72 100644
+index 0da714164..cd0e111fa 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -9,6 +9,7 @@
-    waits for them. Without the module (no file, refused, or co-op off in its settings) every site answers at once. */
- #include "hos.h"
+@@ -11,6 +11,7 @@
  #include "hos_coop_api.h"
+ #include "control.h"          /* (co-op patch 0019: the settings, as the control bridge lists them) */
+ #include "../game/game.h"     /* (co-op patch 0019: game_control_setting_row, a cut key's whole row) */
 +#include "hos_coop_fs.h"   /* (patch-v4 0022: the host save rows of host_sym) */
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -115,6 +116,22 @@ static int bridge_frame_cap(int fps) {
-     return 1;
+@@ -164,6 +165,22 @@ static int bridge_setting_set(const char *key, int value, HosCoopSetting *out) {
+     return r;
  }
  
 +/* (patch-v4 0022, design-longshot4-p4 R1) The host functions the module finds by name: v3's exe exports
@@ -49,9 +49,9 @@ index 13b3f9999..4ab7b8e72 100644
  /* The module's stop, once (2 -> 3 first, so no frame calls in after it): v4's close tail (host/hos_close.c
     hos_close_finish, every close: the window's, the control bridge's quit, hos_quit) calls it before the mods' network
     link closes, since the close ends in ExitProcess, which runs no atexit of the game's (so the server heard no leave and
-@@ -227,6 +244,7 @@ static void start(void) {
-        checks both and goes without) */
-     api.setting = NULL, api.setting_set = NULL;
+@@ -274,6 +291,7 @@ static void start(void) {
+     api.scratch = bridge_scratch;
+     api.setting = bridge_setting, api.setting_set = bridge_setting_set;   /* (co-op patch 0019) */
      api.frame_cap = bridge_frame_cap;
 +    api.host_sym = bridge_host_sym;
      if (!coop_start(&api)) {
