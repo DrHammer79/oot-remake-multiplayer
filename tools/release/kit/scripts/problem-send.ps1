@@ -201,12 +201,12 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
     $s
 }
 
-# Longshot's crash records (<game>\bug-reports\pending\crash-<UTC>.txt, as coop_problem_ask.h reads them; not the
+# Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; not the
 # "unclean-" ones) that no report had yet, oldest first, at most 3.
 function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known) {
     $found = @()
     foreach ($d in $GameDirs) {
-        $p = Join-Path $d 'bug-reports\pending'
+        $p = Get-KitCrashPendingDir $d
         $found += @(Get-ChildItem -LiteralPath $p -Filter 'crash-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^crash-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
     }
@@ -300,7 +300,7 @@ function Test-ProblemSendZip([string]$Zip, [string]$UserName = $env:USERNAME, [s
     ''
 }
 
-# The crash records a sent zip held ($Zip.crashes), added to their game's bug-reports\coop-sent.txt: the game's title then
+# The crash records a sent zip held ($Zip.crashes), added to coop-sent.txt beside their pending folder: the game's title then
 # does not ask the player to send that crash with /bugreport (hookshot/src/coop_problem_ask.h: we have it already).
 function Add-ProblemSentCrashes([string]$Zip) {
     $list = "$Zip.crashes"
@@ -436,7 +436,12 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
     if (-not $lock) { return $null }
     try {
         if ($null -eq $Logs) { $Logs = @(Get-ProblemLogs $Kit) }
-        if ($null -eq $GameDirs) { $GameDirs = @(Get-KitLogGameExes $Kit | ForEach-Object { Get-KitHookshotLogDirs $_ } | Select-Object -Unique) }
+        if ($null -eq $GameDirs) {
+            $GameDirs = @(Get-KitLogGameExes $Kit | ForEach-Object { Get-KitHookshotLogDirs $_ })
+            $v4 = Get-KitV4Install
+            if ($v4) { $GameDirs += @(Get-KitV4Layouts $v4 | ForEach-Object { $_.GameDir } | Where-Object { $_ }) }
+            $GameDirs = @($GameDirs | Select-Object -Unique)
+        }
         $rf = Get-ProblemStateFile $Kit
         $rs = Read-ProblemState $rf
         $sf = Get-ProblemSendStateFile $Kit

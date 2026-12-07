@@ -105,7 +105,7 @@ function Get-KitMissingRuntime([string]$Kit, [string]$System32 = "$env:SystemRoo
 # an antivirus took them. Said, not rebuilt (a rebuild is 45 minutes and would be taken again).
 function Get-KitGameQuarantined([string]$Game) {
     if (-not (Test-Path -LiteralPath (Join-Path $Game 'coop-built-from.txt'))) { return '' }
-    $exe = @((Join-Path $Game 'bin\longshot.exe'), (Join-Path $Game 'longshot.exe'), (Join-Path $Game 'bin\hookshot.exe'), (Join-Path $Game 'hookshot.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $exe = Get-KitHookshotExe $Game -Old
     if (-not $exe) { return 'longshot.exe' }
     if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'hookshot_coop.dll'))) { return 'hookshot_coop.dll' }
     return ''
