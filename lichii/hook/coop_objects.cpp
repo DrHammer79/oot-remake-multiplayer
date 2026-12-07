@@ -154,6 +154,7 @@
 #include "coop_platform_carry.h"
 #include "coop_room_objects.h"
 #include "coop_switch_share.h"
+#include "coop_live_events.h"
 #include "coop_logic_probe.h"
 #include "coop_logic_set.h"  // row 362: kInputType
 #include "coop_move_probe.h"
@@ -4093,6 +4094,7 @@ public:
         std::array<float, 3> position{};
     };
     std::vector<ShareSwitch> share_switches_;  // this walk's switches that have a SwitchPlugs line by name
+    std::vector<std::array<float, 3>> share_askers_;  // issue 194: this walk's event askers (IsRoomAsker), their places
     CoopPlatforms::PlatformSync platforms_;
     std::vector<CoopPlatforms::PlatformSync::Driver> platform_drivers_;
     // #196: each wave/rotate GroundControl actor's node (coop_platforms.h, GroundNode), by actor address. Checked on
@@ -4638,6 +4640,26 @@ private:
     // g3-objects: a line with guard flags (a plug that also raises our event asker) is armed only once all of them
     // are on in our game (its asker can no longer fire: the hold gives the result, no replay). A load guard is read
     // here too; the Sharer keeps its value at the room's load (Seen::load_on).
+    // Issue 194: an event asker of this walk stands at a place of one of 'asks' ('+'-joined) in 'scene'.
+    bool AskerHere(const std::string& scene, std::string_view asks) const {
+        for (const CoopLiveEvents::Place& p : CoopLiveEvents::Places()) {
+            if (p.scene != scene) continue;
+            bool named = false;
+            for (std::string_view rest = asks; !rest.empty() && !named;) {
+                const std::size_t cut = rest.find('+');
+                named = rest.substr(0, cut) == p.event;
+                rest = cut == std::string_view::npos ? std::string_view() : rest.substr(cut + 1);
+            }
+            if (!named) continue;
+            constexpr float kNear2 = CoopLiveEvents::kAskerNearM * CoopLiveEvents::kAskerNearM;
+            for (const auto& at : share_askers_) {
+                const float dx = at[0] - p.x, dy = at[1] - p.y, dz = at[2] - p.z;
+                if (dx * dx + dy * dy + dz * dz <= kNear2) return true;
+            }
+        }
+        return false;
+    }
+
     void SwitchShare(Core::System& system, Reader& r, const std::string& scene, u64 server_now_us,
                      std::vector<coop::protocol::Message>& send) {
         std::vector<CoopSwitchShare::Seen> seen;
@@ -4647,12 +4669,15 @@ private:
                 CoopSwitchShare::Seen v;
                 v.line = line;
                 v.address = s.address;
+                bool load_guarded = false;
                 for (const CoopRoomObjects::GuardFlag& guard : CoopRoomObjects::GuardFlags(*line)) {
+                    load_guarded = load_guarded || guard.at_load;
                     if (!memory) memory.emplace(system.ApplicationMemory(), main_);
                     if (!coop::host::GameFlags(*memory).get_bool(coop::host::flag_hash(guard.flag)).value_or(false)) {
                         (guard.at_load ? v.load_on : v.armed) = false;
                     }
                 }
+                if (load_guarded && !line->asks.empty()) v.asker_here = AskerHere(scene, line->asks);  // issue 194
                 const std::uint32_t key = CoopSwitchShare::PlugKey(line->plug) ^ 7u;
                 if (const auto plugs = CoopLogicProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, s.address)) {
                     for (const CoopLogicProbe::Plug& p : *plugs) {
@@ -5430,6 +5455,7 @@ private:
         ride_lifts_.clear();  // jabu-lifts (#65)
         stand_switches_.clear();  // ai-switches
         share_switches_.clear();  // room-objects
+        share_askers_.clear();    // issue 194: the room's event askers, for a load-guarded switch line
         platform_drivers_.clear();
         scrubs_seen_.clear();  // issue 149
         own_mobs_.clear();
@@ -5844,6 +5870,11 @@ private:
                     d.position[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
                 }
                 platform_drivers_.push_back(std::move(d));
+            }
+            if (switch_share_mode_ != 0 && IsRoomAsker(known.first)) {  // issue 194: is our asker still here
+                std::array<float, 3> at{};
+                for (std::size_t i = 0; i < 3; ++i) at[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
+                share_askers_.push_back(at);
             }
             if (switch_share_mode_ != 0 && CoopRoomObjects::SharedSwitchName(known.first)) {
                 ShareSwitch s;  // room-objects: a timed switch some room object reads

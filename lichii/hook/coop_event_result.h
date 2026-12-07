@@ -296,6 +296,7 @@ private:
         std::string scene;
         std::optional<std::array<float, 3>> link;
         std::uint64_t until_ms = 0;  // 0: not begun
+        std::uint64_t waited_from_ms = 0;  // issue 194: an event of ours holds the set since then (0: none)
         std::uint64_t asker = 0;     // our asker, once found
         std::size_t output = 0;      // the output being set
         int ones = 0;                // frames it read 1 in a row
