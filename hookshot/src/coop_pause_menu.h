@@ -28,7 +28,10 @@ enum class Input { kUp, kDown, kLeft, kRight, kDecide, kBack, kPaste, kErase };
 enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize, kFind,
                   // design-menu-ux 3.1 (G2b): the tree's new pages
                   kYourGame, kInvite, kConnection, kRules, kQuestion,
-                  kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame };   // (kFind: the Join page's Find a game)
+                  kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
+                  // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
+                  // out, Shared items, Difficulty
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty };   // (kFind: the Join page's Find a game)
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -126,7 +129,8 @@ struct Request {
                       // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
                       // (the game closes).
                       kSeedYes, kSeedNo, kSeedOk,
-                      kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab
+                      kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
+                                    // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync };    // (G2b) a guest's Resync from host
     Kind kind = Kind::kHost;
     std::string text;
@@ -404,7 +408,8 @@ private:
         kSeedYes, kSeedNo, kSeedOk,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
-        kYes, kNo, kPasteJoin, kOpenLobby, kResync
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync,
+        kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -418,6 +423,7 @@ private:
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
     void YourGameLines(std::vector<Line>& out, bool host) const;
+    void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
     const char* QuestionTitle() const;
     void Ask(Act act);   // a question page (No, stay / Yes) before `act`
     static Page SettingsGroup(Act act);   // the Settings group page a Settings row is on

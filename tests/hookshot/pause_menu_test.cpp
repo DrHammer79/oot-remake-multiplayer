@@ -40,7 +40,8 @@ std::string SelectedValue(const Menu& m) {
 bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
-    case Page::kSetHosting: case Page::kSetGame: case Page::kRules:
+    case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
+    case Page::kDifficulty:
         return true;
     default:
         return false;
@@ -54,7 +55,7 @@ bool Has(const Menu& m, const std::string& name);
 void SelectRow(Menu& m, const std::string& name) {
     if (!Has(m, name) && IsSettingsPage(m.page())) {
         for (const Page p : {Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap, Page::kSetHosting,
-                             Page::kSetGame, Page::kRules}) {
+                             Page::kSetGame, Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty}) {
             m.Open(p);
             if (Has(m, name)) break;
         }
@@ -241,7 +242,7 @@ TEST_CASE("pause tab: Host page: Friends with the code is the default, Anyone (p
     m.Open(Page::kInvite);
     CHECK_FALSE(Has(m, "Copy network address"));
     // Switched back while hosting public: it says plainly it applies at the next Host.
-    m.Open(Page::kYourGame);
+    m.Open(Page::kWhoCanJoin);   // (Your game > Who can join)
     SelectRow(m, "Who can join");
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().public_game);
@@ -1713,13 +1714,12 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     CHECK_FALSE(m.TakeRequest().has_value());
     Session s = Hosting(1);
     m.SetSession(s);   // (no password: no row)
-    CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Who can join", "Game rules", "Connection",
-                                               "Stop hosting"});
+    m.Open(Page::kWhoCanJoin);   // (design-menu-ux 3.1: Your game > Who can join)
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins"});
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
     // design-menu-ux 3.1: Join password (A shows or hides it; shown: Change join password under it)
-    CHECK(Names(m) == std::vector<std::string>{"Copy invite code", "Players", "Join password", "Who can join",
-                                               "Game rules", "Connection", "Stop hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
     SelectRow(m, "Join password");
     CHECK(SelectedValue(m) == "Hidden");
     CHECK(m.view().confirm == "Choose");
@@ -1750,7 +1750,7 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     for (std::size_t i = 2; i <= 5; ++i) CHECK(Fits(v.rows[i]));
     // Another page, or the menu closed: hidden again
     m.Press(Input::kBack);
-    m.Open(Page::kHost);
+    m.Open(Page::kWhoCanJoin);
     CHECK(RowNamed(m.view(), "Join password")->value == "Hidden");
     SelectRow(m, "Join password");
     m.Press(Input::kDecide);
@@ -1780,6 +1780,7 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     Session s = Hosting(1);
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
+    m.Open(Page::kWhoCanJoin);
     SelectRow(m, "Join password");
     m.Press(Input::kDecide);   // (shown: Change join password under it)
     SelectRow(m, "Change join password");
@@ -1847,42 +1848,30 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     CHECK_FALSE(m.TakeRequest().has_value());
 }
 
-TEST_CASE("pause tab: Host: the player asking to join is let in or refused from the page, the oldest first") {
+TEST_CASE("pause tab: Your game: who asks to join is one row, first, to the Lobby's Let in page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.Open(Page::kHost);
-    m.TakeRequest();
     Session s = Hosting(1);
     m.SetSession(s);
+    m.Open(Page::kYourGame);
     CHECK(Selected(m) == "Copy invite code");
     s.asking = {"Saria"};
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Let in Saria", "Refuse Saria", "Copy invite code", "Players",
-                                               "Who can join", "Game rules", "Connection", "Stop hosting"});
-    CHECK(Selected(m) == "Copy invite code");   // (the rows came above it: the same row stays chosen)
+    CHECK(Names(m) == std::vector<std::string>{"Saria asks to join", "Copy invite code", "Players", "Who can join",
+                                               "Game rules", "Connection", "Stop hosting"});
     CHECK(Fits(m.view().rows[0]));
-    CHECK(Fits(m.view().rows[1]));
-    SelectRow(m, "Let in Saria");
+    SelectRow(m, "Saria asks to join");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kAllow);
-    CHECK(r->text == "Saria");
-    SelectRow(m, "Refuse Saria");
-    m.Press(Input::kDecide);
-    r = m.TakeRequest();
-    REQUIRE(r.has_value());
-    CHECK(r->kind == Request::Kind::kDeny);
-    CHECK(r->text == "Saria");
-    // More than one: the oldest, and how many more
+    CHECK(r->kind == Request::Kind::kOpenLobby);
+    CHECK(r->text == "let-in");
+    // More than one: how many
     s.asking = {"Saria", "Mido", "Darunia"};
     m.SetSession(s);
-    const View v = m.view();
-    CHECK(v.rows[0].name == "Let in Saria");
-    CHECK(v.rows[1].name == "Refuse Saria");
-    CHECK(v.rows[2].name == "+2 more ask");
-    CHECK(v.rows[2].kind == RowKind::kNote);
-    // Nobody asks any more: the rows go
+    CHECK(m.view().rows[0].name == "3 ask to join");
+    CHECK(m.view().rows.size() <= 7u);
+    // Nobody asks any more: the row goes
     s.asking.clear();
     m.SetSession(s);
     CHECK(Names(m).front() == "Copy invite code");
@@ -1892,7 +1881,7 @@ TEST_CASE("pause tab: Host: the player asking to join is let in or refused from 
     starting.hosting = true;
     starting.asking = {"Saria"};
     m.SetSession(starting);
-    CHECK(RowNamed(m.view(), "Let in Saria") == nullptr);
+    CHECK(RowNamed(m.view(), "Saria asks to join") == nullptr);
 }
 
 TEST_CASE("pause tab: List options: Refresh asks for the list again and empties it meanwhile") {
@@ -2252,6 +2241,7 @@ TEST_CASE("pause tab: Co-op settings' host rows, not in a session: what the next
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);   // (no session: no chat line, the next Host's)
     CHECK(RowNamed(m.view(), "PvP")->on);
     // Down but not out: the session's rules, so dimmed until one runs; a press says why and asks nothing.
+    m.Open(Page::kDownButNotOut);   // (Game rules > Down but not out)
     SelectRow(m, "Down but not out");
     CHECK(RowNamed(m.view(), "Down but not out")->fixed);
     m.Press(Input::kDecide);
@@ -2272,7 +2262,7 @@ TEST_CASE("pause tab: Co-op settings' host rows while hosting: the rules in forc
     s.dbno = true;
     s.dbno_bleed_s = 45, s.dbno_revive_tenths = 50, s.dbno_revive_life = 12;
     m.SetSession(s);
-    m.Open(Page::kRules);   // (design-menu-ux 3.1: Your game > Game rules)
+    m.Open(Page::kDownButNotOut);   // (design-menu-ux 3.1: Your game > Game rules > Down but not out)
     View v = m.view();
     REQUIRE(RowNamed(v, "Bleed-out time") != nullptr);
     CHECK(RowNamed(v, "Bleed-out time")->value == "45 s");
@@ -2327,11 +2317,16 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     s.pvp = true;   // (the host turned it on: shown, not our file's off)
     m.SetSession(s);
     m.Open(Page::kRules);   // (design-menu-ux 3.1: Your game > Game rules)
-    const View v = m.view();
-    for (const char* name : {"PvP", "Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"}) {
-        REQUIRE(RowNamed(v, name) != nullptr);
-        CHECK(RowNamed(v, name)->fixed);
+    REQUIRE(RowNamed(m.view(), "PvP") != nullptr);
+    CHECK(RowNamed(m.view(), "PvP")->fixed);
+    CHECK(RowNamed(m.view(), "PvP")->on);
+    m.Open(Page::kDownButNotOut);
+    for (const char* name : {"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"}) {
+        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        CHECK(RowNamed(m.view(), name)->fixed);
     }
+    m.Open(Page::kSharedItems);
+    const View v = m.view();
     // The Gold Skulltulas: our own next Host's, still ours to change.
     for (const char* name : {"Gold Skulltulas"}) {
         REQUIRE(RowNamed(v, name) != nullptr);
@@ -2346,7 +2341,6 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     CHECK(m.options().gold_own);
     SelectRow(m, "Gold Skulltulas");
     CHECK(m.view().help.find("This game: Shared.") != std::string::npos);   // (the session's, from the host)
-    CHECK(RowNamed(v, "PvP")->on);
     for (const char* name : {"PvP", "Down but not out", "Revive hold"}) {
         SelectRow(m, name);
         for (const Input in : {Input::kDecide, Input::kLeft, Input::kRight}) {
@@ -2395,8 +2389,9 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     m.Show(CoopTitleMenu::Options{});
     m.SetSession(Hosting(2));
     m.SetDifficulty(st, 2);
-    m.Open(Page::kRules);   // (design-menu-ux 3.1: Game rules, Difficulty last)
-    CHECK(Names(m).back() == "Difficulty");
+    m.Open(Page::kRules);   // (design-menu-ux 3.1: Game rules > Difficulty, its own page)
+    CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
+    m.Open(Page::kDifficulty);
     REQUIRE(RowNamed(m.view(), "Difficulty") != nullptr);
     CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
     CHECK(RowNamed(m.view(), "Difficulty")->kind == RowKind::kChoice);
@@ -2459,7 +2454,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     g.Show(CoopTitleMenu::Options{});
     g.SetSession(Joined());
     g.SetDifficulty(guest, 2);
-    g.Open(Page::kRules);
+    g.Open(Page::kDifficulty);
     REQUIRE(RowNamed(g.view(), "Difficulty") != nullptr);
     CHECK(RowNamed(g.view(), "Difficulty")->fixed);
     CHECK(RowNamed(g.view(), "Difficulty")->value == "Custom");
@@ -2474,7 +2469,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     // Solo (co-op idle): the next lobby's choice (Host settings is the lobby-creation step): Automatic until picked.
     Menu s;
     s.Show(CoopTitleMenu::Options{});
-    s.Open(Page::kRules);
+    s.Open(Page::kDifficulty);
     REQUIRE(RowNamed(s.view(), "Difficulty") != nullptr);
     CHECK_FALSE(RowNamed(s.view(), "Difficulty")->fixed);
     CHECK(RowNamed(s.view(), "Difficulty")->value == "Automatic");
@@ -2505,7 +2500,7 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
         st.next.preset = Preset::hard;
         m.SetDifficulty(st, 1);
         m.Open(Page::kHost);
-        if (!title) m.Open(Page::kRules);   // (the pause menu: Host a game > Game rules, before Start hosting)
+        if (!title) m.Open(Page::kDifficulty);   // (the pause menu: Host a game > Game rules > Difficulty)
         const auto names = Names(m);
         const auto diff = std::find(names.begin(), names.end(), "Difficulty");
         REQUIRE(diff != names.end());
@@ -2960,9 +2955,10 @@ Session StateOf(State st, bool host) {
 // Every page a player can reach in this state, opened as its rows would open it.
 std::vector<Page> Reachable(bool in_game) {
     std::vector<Page> out{Page::kMain, Page::kLocal, Page::kSettings, Page::kSetYou, Page::kSetVoice,
-                          Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands};
+                          Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands,
+                          Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty};
     if (in_game) {
-        for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection}) out.push_back(p);
+        for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection, Page::kWhoCanJoin}) out.push_back(p);
     } else {
         for (const Page p : {Page::kHost, Page::kJoin, Page::kFind}) out.push_back(p);
     }
@@ -2996,7 +2992,7 @@ TEST_CASE("pause tab: G2: the first page's rows and first row per state, Your ga
         {"solo", Session{}, off, ""},
         {"failed", failed, off, ""},
         {"hosting", StateOf(State::kHosting, true), in, "Copy invite code"},
-        {"asking", asking, in, "Let in Saria"},
+        {"asking", asking, in, "Saria asks to join"},
         {"starting", StateOf(State::kStarting, true), in, "Copy invite code"},
         {"connecting", StateOf(State::kJoining, false), in, "Leave the game"},
         {"waiting", StateOf(State::kWaitHost, false), in, "Copy your answer code"},
@@ -3043,7 +3039,7 @@ TEST_CASE("pause tab: G2: B goes back one step from every page, to the first pag
                 ++steps;
             }
             CHECK(m.page() == Page::kMain);
-            CHECK(steps <= 3);   // (at most three deep: Settings > Controls > Commands)
+            CHECK(steps <= 3);   // (at most three deep: Settings > Controls > Commands, Your game > Game rules > Shared items)
             CHECK_FALSE(m.Press(Input::kBack));   // (the first page: Hookshot closes the menu)
         }
     }
@@ -3117,4 +3113,49 @@ TEST_CASE("pause tab: G2: Child(row) shows the page the row opens, nothing asked
             }
         }
     }
+}
+
+TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Shared items, Difficulty and Who can join pages") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    s.rules = true;
+    s.dbno = true;
+    s.password = "abcde";
+    m.SetSession(s);
+    m.Open(Page::kRules);
+    CHECK(Names(m) == std::vector<std::string>{"PvP", "Down but not out", "Difficulty", "Race mode", "Wait for the party",
+                                               "World never pauses", "Shared items"});
+    CHECK(RowNamed(m.view(), "Down but not out")->value == "On");
+    SelectRow(m, "Shared items");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kSharedItems);
+    CHECK(Names(m) == std::vector<std::string>{"Gold Skulltulas", "Shared floor switches"});
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kRules);
+    CHECK(Selected(m) == "Shared items");
+    SelectRow(m, "Down but not out");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kDownButNotOut);
+    CHECK(Names(m) == std::vector<std::string>{"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts"});
+    m.Press(Input::kBack);
+    CHECK(Selected(m) == "Down but not out");
+    SelectRow(m, "Difficulty");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kDifficulty);
+    CHECK(Names(m).front() == "Difficulty");
+    m.Press(Input::kBack);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kYourGame);
+    CHECK(Selected(m) == "Game rules");
+    SelectRow(m, "Who can join");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kWhoCanJoin);
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
+    m.Press(Input::kBack);
+    CHECK(Selected(m) == "Who can join");
+    // the game ended under it: the first page
+    m.Open(Page::kWhoCanJoin);
+    m.SetSession(Session{});
+    CHECK(m.page() == Page::kMain);
 }

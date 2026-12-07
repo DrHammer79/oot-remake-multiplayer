@@ -363,6 +363,10 @@ const char* PageWord(Page page) {
     case Page::kSetMap: return "set-map";
     case Page::kSetHosting: return "set-hosting";
     case Page::kSetGame: return "set-game";
+    case Page::kWhoCanJoin: return "who-can-join";
+    case Page::kDownButNotOut: return "down-but-not-out";
+    case Page::kSharedItems: return "shared-items";
+    case Page::kDifficulty: return "difficulty";
     }
     return "unknown";
 }
@@ -874,6 +878,9 @@ std::vector<Menu::Line> Menu::Lines() const {
     case Page::kYourGame:
         YourGameLines(out, host || (session_.by_launcher && session_.hosting));
         break;
+    case Page::kWhoCanJoin:
+        WhoCanJoinLines(out);
+        break;
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
         if (hosting) {
@@ -906,10 +913,43 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Action("Relay", options_.relay.empty() ? Ph("None") : options_.relay, true), Act::kRelay,
                        "The relay your next game uses: Settings > Hosting changes it."});
         break;
-    case Page::kRules: {
-        HostRuleLines(out, guest);
-        std::erase_if(out, [](const Line& l) { return l.act == Act::kGameKind || l.act == Act::kApproveJoins; });
-        DifficultyLines(out);
+    case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: {
+        // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
+        // the design's order; Down but not out, Shared items and Difficulty are its child pages
+        std::vector<Line> all;
+        HostRuleLines(all, guest);
+        const auto take = [&](std::initializer_list<Act> acts) {   // (in the order given)
+            for (const Act act : acts) {
+                for (const Line& l : all) {
+                    if (l.act == act) out.push_back(l);
+                }
+            }
+        };
+        if (page_ == Page::kDownButNotOut) {
+            take({Act::kDbno, Act::kDbnoTime, Act::kDbnoHold, Act::kDbnoHearts});
+            break;
+        }
+        if (page_ == Page::kSharedItems) {
+            take({Act::kGoldSkulltulas, Act::kFloorSwitches});
+            break;
+        }
+        std::vector<Line> difficulty;
+        DifficultyLines(difficulty);
+        if (page_ == Page::kDifficulty) {
+            out = std::move(difficulty);
+            break;
+        }
+        take({Act::kPvp});
+        const auto dbno = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kDbno; });
+        out.push_back({PageRow("Down but not out", dbno != all.end() && dbno->row.on ? "On" : "Off"),
+                       Act::kOpenDownButNotOut,
+                       "A downed player waits for a revive instead of falling: on or off, the bleed-out time, the "
+                       "revive hold and the hearts a revive gives."});
+        out.push_back({PageRow("Difficulty", difficulty.empty() ? std::string() : difficulty.front().row.value),
+                       Act::kOpenDifficulty, "How tough the enemies are: Automatic, Easy, Normal, Hard or Custom."});
+        take({Act::kRace, Act::kPartyWait, Act::kPauseWorld});
+        out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
+                       "What the players share: Gold Skulltulas and floor switches."});
         break;
     }
     case Page::kQuestion: {
@@ -1136,7 +1176,8 @@ bool Menu::BackLeaves() const {
     case Page::kCommands:
     case Page::kYourGame: case Page::kInvite: case Page::kConnection: case Page::kRules: case Page::kQuestion:
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
-    case Page::kSetGame: return true;
+    case Page::kSetGame:
+    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: return true;
     }
     return true;
 }
@@ -1249,6 +1290,10 @@ void Menu::Open(Page page) {
     case Page::kSetMap: Open(Page::kSettings); Decide(Act::kOpenSetMap); return;
     case Page::kSetHosting: Open(Page::kSettings); Decide(Act::kOpenSetHosting); return;
     case Page::kSetGame: Open(Page::kSettings); Decide(Act::kOpenSetGame); return;
+    case Page::kWhoCanJoin: Open(Page::kYourGame); Decide(Act::kOpenWhoCanJoin); return;
+    case Page::kDownButNotOut: Open(Page::kRules); Decide(Act::kOpenDownButNotOut); return;
+    case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
+    case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
@@ -1287,7 +1332,7 @@ void Menu::SetSession(Session session) {
     }
     Clamp();
     const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
-                              page_ == Page::kQuestion;
+                              page_ == Page::kQuestion || (page_ == Page::kWhoCanJoin && !session_.hosting);
     if (in_game_page && !InSession()) {   // (the game ended under it: back to the top page, button 1; design 4.4)
         question_act_ = Act::kNone;
         Go(Page::kMain);
@@ -1830,6 +1875,10 @@ bool Menu::Press(Input input) {
         case Page::kSetMap: Go(Page::kSettings, Act::kOpenSetMap); break;
         case Page::kSetHosting: Go(Page::kSettings, Act::kOpenSetHosting); break;
         case Page::kSetGame: Go(Page::kSettings, Act::kOpenSetGame); break;
+        case Page::kWhoCanJoin: Go(Page::kYourGame, Act::kOpenWhoCanJoin); break;
+        case Page::kDownButNotOut: Go(Page::kRules, Act::kOpenDownButNotOut); break;
+        case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
+        case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
@@ -1978,6 +2027,11 @@ void Menu::Decide(Act act) {
     case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
     case Act::kOpenSetGame: Go(Page::kSetGame); break;
     case Act::kOpenLobby: request_ = Request{Request::Kind::kOpenLobby, {}}; break;
+    case Act::kOpenLetIn: request_ = Request{Request::Kind::kOpenLobby, "let-in"}; break;   // (the Lobby's Let in page)
+    case Act::kOpenWhoCanJoin: Go(Page::kWhoCanJoin); break;
+    case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
+    case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
+    case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
@@ -2789,6 +2843,10 @@ View Menu::view() const {
     case Page::kSetMap: v.help_title = CoopI18n::Tr("Map"); break;
     case Page::kSetHosting: v.help_title = CoopI18n::Tr("Hosting"); break;
     case Page::kSetGame: v.help_title = CoopI18n::Tr("Game"); break;
+    case Page::kWhoCanJoin: v.help_title = CoopI18n::Tr("Who can join"); break;
+    case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
+    case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
+    case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:
@@ -3018,28 +3076,19 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         }
 }
 
-void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
-    if (host) {
-            if (session_.state == State::kHosting && !session_.asking.empty()) {
-                const std::string& who = session_.asking.front();
-                out.push_back({NamedAction("Let in ", who, "", "Allow"), Act::kLetIn,
-                               CoopI18n::TrAround("", who, " asks to join your game. Lets them in, as /allow in the chat does."), true});
-                out.push_back({NamedAction("Refuse ", who, "", "Refuse"), Act::kRefuse,
-                               CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true});
-                if (session_.asking.size() > 1) {
-                    out.push_back({Note("+" + std::to_string(session_.asking.size() - 1) + " more ask"), Act::kNone, {}});   // (CoopI18n's pattern)
-                }
-            }
-        if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
-        out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
-                              !session_.public_game && session_.code.empty()),
-                       Act::kCopyInvite,
-                       session_.public_game ? "Your public game's room name: friends find it in Join a game."
-                                            : "Puts the invite code on the clipboard. Share it in DMs only (it contains your "
-                                              "internet address); your friend pastes it in Join a game."});
-        out.push_back({PageRow("Players", std::to_string(session_.players > 0 ? session_.players : 1) + " of " +
-                                              std::to_string(options_.max_players)),
-                       Act::kOpenLobby, "Who is in your game: the Lobby tab."});
+// design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join (hosting): Who can join, Approve joins, the
+// join password (A shows or hides it) and Change join password.
+void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
+        out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
+                       Act::kGameKind,
+                       options_.public_game == session_.public_game
+                           ? std::string(session_.public_game ? kPublicHelp : kPrivateHelp)
+                           : std::string("Applies at your next Host: stop hosting, then start again.")});
+    std::vector<Line> rules;
+    HostRuleLines(rules, false);
+    for (const Line& l : rules) {
+        if (l.act == Act::kApproveJoins) out.push_back(l);
+    }
         if (!session_.public_game && session_.state == State::kHosting && !session_.password.empty()) {
             const bool typing_password = typing_ && typing_act_ == Act::kNewPassword;
             if (!show_password_ && !typing_password) {
@@ -3056,11 +3105,29 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                                "join from now on need it; players already in stay. No spaces, at most 128 characters."});
             }
         }
-        out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
-                       Act::kGameKind,
-                       options_.public_game == session_.public_game
-                           ? std::string(session_.public_game ? kPublicHelp : kPrivateHelp)
-                           : std::string("Applies at your next Host: stop hosting, then start again.")});
+}
+
+void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
+    if (host) {
+            if (session_.state == State::kHosting && !session_.asking.empty()) {
+                // design-menu-ux 3.1 (DESIGN QUESTION 12-07): one row, first, to the Lobby's Let in page
+                const std::size_t n = session_.asking.size();
+                out.push_back({n == 1 ? NamedAction("", session_.asking.front(), " asks to join", "Let in")
+                                      : Action(std::to_string(n) + " ask to join", "Let in"),
+                               Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
+            }
+        if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
+        out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
+                              !session_.public_game && session_.code.empty()),
+                       Act::kCopyInvite,
+                       session_.public_game ? "Your public game's room name: friends find it in Join a game."
+                                            : "Puts the invite code on the clipboard. Share it in DMs only (it contains your "
+                                              "internet address); your friend pastes it in Join a game."});
+        out.push_back({PageRow("Players", std::to_string(session_.players > 0 ? session_.players : 1) + " of " +
+                                              std::to_string(options_.max_players)),
+                       Act::kOpenLobby, "Who is in your game: the Lobby tab."});
+        out.push_back({PageRow("Who can join", options_.public_game ? "Anyone" : "Friends"), Act::kOpenWhoCanJoin,
+                       "Who can join, approving joins, and the join password."});
         out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The rules of this game, yours to change."});
         out.push_back({PageRow("Connection", ""), Act::kOpenConnection,
                        "Port, addresses for your network or a VPN, an answer code, the relay."});
@@ -3134,6 +3201,10 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenSetMap: return Page::kSetMap;
     case Act::kOpenSetHosting: return Page::kSetHosting;
     case Act::kOpenSetGame: return Page::kSetGame;
+    case Act::kOpenWhoCanJoin: return Page::kWhoCanJoin;
+    case Act::kOpenDownButNotOut: return Page::kDownButNotOut;
+    case Act::kOpenSharedItems: return Page::kSharedItems;
+    case Act::kOpenDifficulty: return Page::kDifficulty;
     default: return std::nullopt;
     }
 }
