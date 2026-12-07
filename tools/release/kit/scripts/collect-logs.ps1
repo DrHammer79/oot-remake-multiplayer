@@ -140,6 +140,18 @@ foreach ($inst in @($nucInst | Where-Object { $_ -and (Test-Path -LiteralPath $_
     }
     $picked += @(Get-GameCrashPicks $inst $to)
 }
+# Row 508 F8: Nucleus's own debug-log.txt (in its folder, <root>\content\OoTCoopLongshot\InstanceN up three; the
+# instances' roots, else its usual folders): the one file that says which step of its set-up got "Access is denied".
+$nucRoots = @($nucInst | Where-Object { $_ } | ForEach-Object { Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $_)) }) +
+    @('C:\NucleusApp', 'C:\Nucleus', 'C:\Nucleus Coop')
+$nucN = 0
+foreach ($root in @($nucRoots | Where-Object { $_ } | Select-Object -Unique)) {
+    $dl = Join-Path $root 'debug-log.txt'
+    if (Test-Path -LiteralPath $dl -PathType Leaf) {
+        $nucN++
+        $picked += @($dl, $(if ($nucN -eq 1) { 'nucleus\debug-log.txt' } else { "nucleus\debug-log-$nucN.txt" }))
+    }
+}
 # Local co-op (Start Squadala with 2 to 4 players on this PC, scripts\local-coop.ps1): games 2 to 4 run from
 # <game>\local-players\playerN, each with its own logs and coop.ini / coop-player.ini (game 1 is the kit's own game, above).
 foreach ($hsExe2 in $hsExes) {
@@ -254,6 +266,16 @@ try {
         Where-Object { $_.IPAddress -notlike '169.254.*' } | ForEach-Object { "ip: $(Protect-LogText $_.IPAddress $mask) ($(Protect-LogText $_.InterfaceAlias $mask))" }
 } catch {}
 $about += Get-Process lichii, coop_server, longshot -ErrorAction SilentlyContinue | ForEach-Object { "running: $($_.ProcessName) $(Protect-LogText "$($_.Path)" $mask)" }
+# Row 508 F8 (N5): the game or Nucleus marked "run as administrator" (or another compatibility mode) in Windows'
+# compatibility settings: one line each, none when nothing is marked.
+foreach ($hive in 'HKCU', 'HKLM') {
+    try {
+        $layers = Get-ItemProperty -LiteralPath "$($hive):\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers" -ErrorAction Stop
+        foreach ($p in $layers.PSObject.Properties) {
+            if ($p.Name -match '(?i)\\(longshot[^\\]*|NucleusCoop)\.exe$') { $about += "compatibility ($hive): $(Protect-LogText $p.Name $mask) = $($p.Value)" }
+        }
+    } catch {}
+}
 [System.IO.File]::WriteAllLines((Join-Path $stage 'about-this-pc.txt'), [string[]]$about)
 
 # Row 508: what Windows logged about the game in the last 7 days: Controlled folder access blocks (Defender 1123
