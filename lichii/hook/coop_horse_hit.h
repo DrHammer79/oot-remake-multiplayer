@@ -86,12 +86,15 @@ enum class Why : std::uint8_t {
 
 // The message for one caught hit (`ride_flags`: the owner's last PLAYER_RIDE flags, 0 when stale), or why not. The
 // record goes as DAMAGE's protocol 14 tail: the attacker pointer (words 0, 1) and the present word zeroed.
-inline std::pair<Why, std::optional<proto::HorseHit>> Make(const Caught& c, std::uint8_t self, std::uint8_t ride_flags,
-                                                           bool pvp_on, std::uint32_t seq) {
-    if (self == 0 || c.owner == 0 || c.owner > proto::kMaxPlayers || c.owner == self) return {Why::no_player, {}};
-    if (!c.ours) return {Why::not_ours, {}};
-    if ((ride_flags & (proto::kRideRiding | proto::kRideFree)) == 0) return {Why::not_out, {}};
-    if ((ride_flags & proto::kRideRiding) != 0 && !pvp_on) return {Why::ridden_pvp, {}};
+using Made = std::pair<Why, std::optional<proto::HorseHit>>;
+
+inline Made Make(const Caught& c, std::uint8_t self, std::uint8_t ride_flags, bool pvp_on, std::uint32_t seq) {
+    if (self == 0 || c.owner == 0 || c.owner > proto::kMaxPlayers || c.owner == self) {
+        return Made(Why::no_player, std::nullopt);
+    }
+    if (!c.ours) return Made(Why::not_ours, std::nullopt);
+    if ((ride_flags & (proto::kRideRiding | proto::kRideFree)) == 0) return Made(Why::not_out, std::nullopt);
+    if ((ride_flags & proto::kRideRiding) != 0 && !pvp_on) return Made(Why::ridden_pvp, std::nullopt);
     proto::HorseHit m;
     m.player_number = proto::kPlayerSelf;  // the server writes ours (Client::send refuses our own number)
     m.owner = c.owner;
@@ -103,10 +106,10 @@ inline std::pair<Why, std::optional<proto::HorseHit>> Make(const Caught& c, std:
     m.record[kWordPresent] = 0;
     const auto at = PlaceAt(c.record, kWordPlace);
     const auto from = PlaceAt(c.record, kWordFrom);
-    if (!Finite3(at) || !Finite3(from)) return {Why::no_place, {}};
+    if (!Finite3(at) || !Finite3(from)) return Made(Why::no_place, std::nullopt);
     m.at = {at[0], at[1], at[2]};
     m.from = {from[0], from[1], from[2]};
-    return {Why::sent, m};
+    return Made(Why::sent, m);
 }
 
 // One message per attack (the PvP copies' SwingOnce rule, coop_pvp_native.h): a record with the attack id of the
