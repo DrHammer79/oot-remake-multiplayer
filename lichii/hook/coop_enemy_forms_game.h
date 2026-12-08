@@ -219,6 +219,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
 // form actor's name. False: not a kind (nothing changes). A form already on stays what it is until it ends; a kind
 // the installed pack has no actor for is refused at the next start (NoStart::not_in_pack), as the default is.
 bool ChooseKind(std::string_view actor) noexcept;
+// Heroes vs Villains (docs/heroes-villains.md; any thread): start the form of `enemy` (a kKinds `enemy` name) as the
+// forms button would, the kill gate skipped. False: not a kind, or a form is already on (nothing changes). The
+// Session's own start rules still apply (event, menu, downed, carried ...: it refuses with its line).
+bool StartFor(std::string_view enemy) noexcept;
+// End the form that is on, as the forms button would (nothing while none is on).
+void EndForm() noexcept;
+// The live form's life ran out (its death plays; any thread).
+bool OurFormDied() noexcept;
 // The chosen kind's form actor (row 0, the Stalchild, until ChooseKind picks another).
 std::string_view ChosenKind() noexcept;
 
