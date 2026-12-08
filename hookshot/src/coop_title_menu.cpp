@@ -375,7 +375,7 @@ std::string LocalFitWord(const std::optional<std::string>& v) {
 
 }  // namespace
 
-Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
+Options Options::Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4) {
     Options o;
     if (const auto v = IniGet(coop_ini, "name"); v && NameOk(*v)) {
         o.name = std::string(Trim(*v));
@@ -411,7 +411,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
     o.local_layout = LocalLayoutWord(IniGet(options_ini, "local_layout"));
     o.local_fit = LocalFitWord(IniGet(options_ini, "local_fit"));
-    o.local_split = LowerWord(IniGet(options_ini, "local_split").value_or(std::string())) == "on";
+    o.local_split = !longshot4 && LowerWord(IniGet(options_ini, "local_split").value_or(std::string())) == "on";
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
     o.race = On(IniGet(options_ini, "race"));
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
@@ -513,7 +513,8 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = chat_key == "T" ? IniUnset(o, "LICHII_COOP_CHAT_KEY") : IniSet(o, "LICHII_COOP_CHAT_KEY", chat_key, false);
     o = show_players ? IniSet(o, "LICHII_COOP_SHOW_PLAYERS", "1", false) : IniUnset(o, "LICHII_COOP_SHOW_PLAYERS");
     o = IniSet(o, "pvp", pvp ? "on" : "off", true);
-    // (Local co-op's rows: written once a row changed them; else the line stays as the player wrote it)
+    // (Local co-op's rows: written once a row changed them; else the line stays as the player wrote it. Only from this
+    // menu's own change: WriteChanges)
     if (!local_layout.empty() && LocalLayoutWord(IniGet(o, "local_layout")) != local_layout) {
         o = IniSet(o, "local_layout", local_layout, true);
     }
@@ -558,6 +559,41 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = map_players ? IniUnset(o, "LICHII_COOP_MAP") : IniSet(o, "LICHII_COOP_MAP", "0", false);
     o = IniUnset(o, "LICHII_COOP_HUD_SIZE");   // (0.11.8's "Player list" size, removed: a kit's old line goes)
     o = map_names ? IniUnset(o, "LICHII_COOP_MAP_NAMES") : IniSet(o, "LICHII_COOP_MAP_NAMES", "0", false);
+    options_ini = std::move(o);
+}
+
+void Options::WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const {
+    // Both written over the file as it is now: a line differs only where a setting of this menu differs from base.
+    std::string base_coop = coop_ini, base_options = options_ini, coop = coop_ini, mine = options_ini;
+    base.Write(base_coop, base_options);
+    Write(coop, mine);
+    coop_ini = std::move(coop);
+    std::vector<std::string> keys;
+    for (const std::string* text : {&base_options, &mine}) {
+        bool crlf = false;
+        for (const auto& line : Lines(*text, crlf)) {
+            const std::string_view t = Trim(line);
+            const auto eq = t.find('=');
+            if (t.empty() || t.front() == '#' || t.front() == ';' || t.front() == '[' || eq == std::string_view::npos) continue;
+            const std::string key(Trim(t.substr(0, eq)));
+            if (!key.empty() && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+        }
+    }
+    std::string o = options_ini;
+    for (const auto& key : keys) {
+        const auto was = IniGet(base_options, key);
+        const auto now = IniGet(mine, key);
+        if (was == now) continue;   // (not changed by this menu: the file's line stays, whoever wrote it)
+        if (!now) {
+            o = IniUnset(o, key);
+            continue;
+        }
+        bool crlf = false, spaced = true;   // (the line as Write puts it: "key = value" or "key=value")
+        for (const auto& line : Lines(mine, crlf)) {
+            if (ActiveValue(line, key)) spaced = Trim(line).substr(key.size()).front() != '=';
+        }
+        o = IniSet(o, key, *now, spaced);
+    }
     options_ini = std::move(o);
 }
 
