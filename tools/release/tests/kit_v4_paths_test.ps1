@@ -167,6 +167,32 @@ try {
     Check (((Get-KitV4LocalSet 2 0) -join ' ') -notmatch 'frame_rate_cap') 'local set: no cap'
     $cmds = @("Longshot.exe play --profile $p1 --output user", "Longshot.exe play --profile `"$(Get-KitV4ProfileDir $inst 3)`" --set a=b --output user")
     Check ((@(Get-KitV4LocalRunning $inst 4 $cmds) -join ',') -eq '3') 'running: profileC found, profile is not profileB'
+
+    # --- row 446 on v4: game 1 closed and played again with player 1's host variables; kept when the close is not taken
+    $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
+    $lr = @{ GameExe = $ping; GameDir = (Split-Path -Parent $ping); Profile = (Join-Path $tmp 'mirror\profile'); RunLog = 'run.log' }
+    $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $env:OOT_COOP_LOCAL_HOST = $null
+    $script:seen = ''
+    $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:seen = $env:OOT_COOP_LOCAL_HOST; 'new game' }
+    Check ($r.State -eq 'restarted' -and $r.Game -eq 'new game' -and $script:seen -eq '50123:pw' -and -not $env:OOT_COOP_LOCAL_HOST) 'restart v4: closed, played again as the host, variables put back'
+    $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -Close { param($g) $false } -Launch { 'never' }
+    Check ($r.State -eq 'kept' -and -not $old.HasExited) 'restart v4: a close not taken keeps the game'
+    $old.Kill()
+    $r = Restart-KitLocalHostV4 @{ GameExe = (Join-Path $tmp 'other.exe') } $PID 1 'pw' 0 @{} -Close { $true } -Launch { 'never' }
+    Check ($r.State -eq 'kept') 'restart v4: another program''s process is not closed'
+    # (the profile's lock still held, as a builder with its crash window open holds it: nothing started, 'lost')
+    New-Item -ItemType Directory -Force -Path $lr.Profile | Out-Null
+    $lk = [System.IO.File]::Open((Join-Path $lr.Profile '.longshot.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+    try {
+        $lk.Lock(0, [long]::MaxValue)
+        $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+        $script:launched = $false
+        $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:launched = $true; 'new game' }
+        Check ($r.State -eq 'lost' -and -not $script:launched -and $r.Why -match 'still holds its profile') 'restart v4: a profile still held starts no second builder'
+    } finally { $lk.Dispose() }
+    Check (-not (Test-KitV4ProfileHeld $lr.Profile)) 'profile lock: let go is not held'
 } finally {
     $script:KitV4InfoRun = $null
     $script:KitV4PlayRun = $null
