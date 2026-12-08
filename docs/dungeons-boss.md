@@ -1187,6 +1187,7 @@ perception ids):
 | Ganondorf | the same `Ganondorf_Common_` keys, his own `ShootLioghtBallIndex`, `FinalPhaseAttackActionNum`, `UseForceSpecialAttack`, `IsFinalPhaseStart`, `IsUnlockedBasicAttack` |
 | Morpha | `CheapCount`, `NextTentacleAttack`, `NowTentacleAttack`, `IsHalfPhase`, `IsHalfPhaseStart`, `IsHalfPhaseStartExecuted`, `IsFirstAttackExeced`, `IsSlamCleared`, `IsSpinCleared` |
 | Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait`, `LeftHandState`, `RightHandState` (the order each hand got last; design-boss-sync-adult2 P1) |
+| Twinrova | `Twinrova_SameElementBulletContinuityNum`, `Twinrova_PrevElement` (her element streak: shots of one element in a row and the last element; design-boss-sync-adult2 P2) |
 | Ganon | `CurrentSequenceType`, `FinalRushCurrentHitNum`, `LifeAtChanceWaitStart`, the three weak points' life and broken flags, `IsForbidChargeAttack`, `CanRushAttack` |
 | Barinade | `CurrentFormType`, `CurrentJellyfishActionType`, `IsBeamAttackAfterChanceTime`, `IsKnockBackAfterChanceTime` (not `RemainArmCount`: no AI writer, the game's own arm code counts it in every game) |
 
@@ -1266,7 +1267,7 @@ Solo or co-op idle: no boss is listed, nothing is read or written.
 watched key in its blackboard logs one line, owner and copy alike: `coop: bosses: fight: <actor> <owner|copy>
 p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>...`. `rows` are its carried keys as its
 game holds them now, `watch` the keys of `kWatchKeys` (read only, never sent or put back: Bongo Bongo's weak point and
-model, his hands' action state, Twinrova's element streak, moves and utility keys, Ganondorf's floor requests, Ganon's
+model, his hands' action state, Twinrova's moves and utility keys, Ganondorf's floor requests, Ganon's
 middle demo), `back` how often each row was put back on this copy since it was first walked. Diff two players' logs
 with `tools/boss_keys_diff.py <log A> <log B>`: keys that differ and each row's put-back rate; a row put back more
 than once a second in a fight leaves the carried keys. Tested in `brain_state_test.cpp` (design-boss-sync-adult2).

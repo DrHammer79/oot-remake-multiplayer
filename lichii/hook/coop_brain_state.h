@@ -25,7 +25,7 @@
 //   decides from where the old owner's stood. Until they are in, it sends them on unchanged, never its stale own.
 // Generic: a key is an actor's name and a blackboard key's name, and goes on the wire as the hash of the key's
 // name, so any actor can be listed in kKeys. Listed now: every boss with such state (Twinrova's battle state is
-// carried as orders, coop_boss_orders.h).
+// carried as orders, coop_boss_orders.h; her element streak as rows).
 #pragma once
 
 #include <array>
@@ -314,6 +314,14 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceWait", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHandState", Kind::s32),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_RightHandState", Kind::s32),
+    // Twinrova: her element streak, how many shots in a row were of one element and which element the last was
+    // (design-boss-sync-adult2 P2). Written only by her rangedattack module, per shot: PrevElement [13]/[14],
+    // SameElementBulletContinuityNum [15]/[18]/[22]/[23] (all ExecuteBlackboardSetS32 ExecuteOnce=True, chosen by the
+    // selectors [17]/[19] from the count), and no Leave resets them: a game made her owner goes on with the old owner's
+    // streak (she switches element after as many shots as before the turn). Not carried (P0's fight line logs them):
+    // MaxNum, MoveDir and the target place indexes (effect unproven), the EO=False and utility-root keys.
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PrevElement", Kind::s32),
     // Ganon: his sequence, the final rush's hits, each weak point's life and whether it is broken, his charge.
     MakeKey("Enemy_DungeonBoss_Ganon", "CurrentSequenceType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_FinalRushCurrentHitNum", Kind::s32),
@@ -365,9 +373,6 @@ inline constexpr std::array kWatchKeys{
     MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_RightHand_ActionState", Kind::s32),
     MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsHideModel", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsInvincibleEnable", Kind::boolean),
-    // (P2's rows, watched until then: the element streak and the last element.)
-    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityNum", Kind::s32),
-    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PrevElement", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityMaxNum", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_MoveDir", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_CurrentTargetPosIndex", Kind::s32),
