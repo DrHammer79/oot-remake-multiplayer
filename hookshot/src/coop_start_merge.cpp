@@ -127,6 +127,10 @@ fs::path SavedHome(const fs::path& profile) {
     return profile / "squadala";
 }
 
+fs::path OutFile(const fs::path& home, const fs::path& profile) {
+    return (profile.empty() ? home : SavedHome(profile)) / kOutFile;
+}
+
 bool KeptByOriginal(const CoopProfileMods::Entry& e) {
     return IsOwn(e) || e.id.rfind("system/", 0) == 0;
 }

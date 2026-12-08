@@ -115,9 +115,11 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
     const fs::path home = Home(game);
     std::error_code ec;
     fs::create_directories(home, ec);
-    const fs::path out = home / kOutFile;
     fs::path profile = profile_given;
     if (profile.empty()) profile = PathOf(Env(CoopProfileMods::kProfileEnv));
+    // (the profile's own: two games of one install starting together never open the same out file)
+    const fs::path out = OutFile(home, profile);
+    fs::create_directories(out.parent_path(), ec);
     if (profile.empty()) {
         std::ofstream(out, std::ios::binary | std::ios::trunc) << "no profile\n";
         Say("coop: start: no profile (LONGSHOT_PROFILE unset): no boot read, Original game fix-up or merge");
