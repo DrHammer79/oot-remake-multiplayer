@@ -42,6 +42,8 @@ void more_of(const std::string& v, HvSettings& s) {
     const std::size_t comma = std::min(v.find(',', from), v.size());
     const std::string word = v.substr(from, comma - from);
     if (word == "navi") s.navi_look = true;
+    if (word == "area") s.round_area = true;
+    if (word == "swap") s.swap_sides = true;
     from = comma + 1;
   }
 }
@@ -51,6 +53,8 @@ std::string more_text(const HvSettings& s) {
     if (say) out += (out.empty() ? "" : ",") + std::string(w);
   };
   word(s.navi_look, "navi");
+  word(s.round_area, "area");
+  word(s.swap_sides, "swap");
   return out;
 }
 std::string malice_text(const HvSettings& s) {

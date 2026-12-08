@@ -549,7 +549,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help});
 }
 
-constexpr int kHvPages = 7;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
+constexpr int kHvPages = 8;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
 
 namespace {
 // The Preset row: Casual (the defaults), Hunt (free play, tougher Villains), Match (rounds). A preset sets every
@@ -669,7 +669,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How long a Villain's spirit waits to hop to the next Hero again (0 to 30 seconds).");
         return;
     }
-    if (page == 4) {   // Ambush protection: how fair a take is to the Heroes
+    if (page == 5) {   // Ambush protection: how fair a take is to the Heroes
         toggle("Ambush protection", s.ambush, Act::kHvAmbush,
                "On: no take of an enemy that is fighting or watching a Hero. Off: such an enemy may be taken.");
         if (s.ambush) {
@@ -688,7 +688,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How long a Hero just back up is safe from Villain hits and counts as weak (0 to 10 seconds).");
         return;
     }
-    if (page == 5) {   // Malice: what a Villain spends to raise an enemy
+    if (page == 6) {   // Malice: what a Villain spends to raise an enemy
         toggle("Malice spawns", s.malice, Act::kHvMalice,
                "On: a Villain earns Malice and spends it to raise one more enemy of a kind in the room.");
         if (!s.malice) return;
@@ -716,7 +716,16 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         }
         return;
     }
-    if (page == 3) {   // what the sides can do to, and see of, each other
+    if (page == 3) {   // more of how a round goes
+        toggle("Infection", s.infection, Act::kHvInfection,
+               "Rounds: a Hero taken out joins the Villains until the round ends. With none left, the Villains win.");
+        toggle("Bound to one area", s.round_area, Act::kHvArea,
+               "Rounds: bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
+        toggle("Swap sides", s.swap_sides, Act::kHvSwap,
+               "Rounds: after a round with a winner, others get to be the Villains (not with Host assigns).");
+        return;
+    }
+    if (page == 4) {   // what the sides can do to, and see of, each other
         choice("Spirit look", s.navi_look ? "Navi" : "Fairy", Act::kHvLook,
                "What a Villain with no enemy looks like: a healing fairy, or their Navi in a Villain colour.");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
@@ -745,8 +754,6 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
            "has lost every life.");
     choice("Round length", std::to_string(s.round_min) + " min", Act::kHvRoundMin,
            "How long a round lasts (2 to 60 minutes).");
-    toggle("Infection", s.infection, Act::kHvInfection,
-           "A Hero taken out joins the Villains until the round ends. With no Heroes left, the Villains win.");
     if (InSession() && session_.hosting) {   // (the host only: as /round start and /round stop)
         out.push_back({Action(session_.round_running ? "Stop round" : "Start round", ""), Act::kHvRoundGo,
                        session_.round_running ? "Ends the round now, with no winner (as /round stop)."
@@ -2514,6 +2521,8 @@ void Menu::Decide(Act act) {
         break;
     case Act::kHvPreset:
     case Act::kHvLook:
+    case Act::kHvArea:
+    case Act::kHvSwap:
     case Act::kHvVillains:
     case Act::kHvLives:
     case Act::kHvRespawns:
@@ -2714,7 +2723,7 @@ void Menu::Change(Act act, int step) {
         options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kHv: case Act::kHvLook: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
+    case Act::kHv: case Act::kHvArea: case Act::kHvSwap: case Act::kHvLook: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
@@ -2746,6 +2755,8 @@ void Menu::Change(Act act, int step) {
                                                                   : coop::protocol::RoundGoal::survive;
             break;
         case Act::kHvLook: flip(s.navi_look); break;
+        case Act::kHvArea: flip(s.round_area); break;
+        case Act::kHvSwap: flip(s.swap_sides); break;
         case Act::kHvPreset: {
             const int at = HvPresetOf(s);   // (Custom: Right and A to Casual, Left to Match)
             s = HvPreset(at < 0 ? (step < 0 ? 2 : 0) : (at + (step < 0 ? 2 : 1)) % 3, s);

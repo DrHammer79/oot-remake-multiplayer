@@ -664,3 +664,38 @@ TEST_CASE("heroes villains: the hv_more words") {
   s.navi_look = true;
   CHECK(hv_settings_of(hv_wire_entries(s)) == s);
 }
+
+TEST_CASE("heroes villains: a round bound to an area, a Hero away too long is out, and the sides swap after it") {
+  HvSettings s = on();
+  s.rounds = true;
+  s.round_area = true;
+  s.swap_sides = true;
+  HeroesVillains hv = with(3, s);
+  hv.pick(2, 1, 0);
+  for (std::uint8_t p = 1; p <= 3; ++p) hv.place(p, "FireTemple");
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r, "FireTemple"));
+  CHECK(hv.area() == "FireTemple");
+  hv.place(1, "HyruleField");
+  hv.tick(kS);
+  hv.place(1, "FireTemple");  // back in time: the clock starts again
+  hv.tick(20 * kS);
+  hv.place(1, "HyruleField");
+  hv.tick(21 * kS);
+  hv.tick(40 * kS);
+  hv.place(3, "HyruleField");
+  hv.tick(41 * kS);
+  hv.tick(52 * kS);  // 1 is out, 3 still has time
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.tick(72 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);  // both Heroes are out: the Villains win
+  CHECK(hv.area().empty());
+  CHECK(hv.side(1) == HvSide::villain);  // never one, the lowest number first
+  CHECK(hv.side(2) == HvSide::hero);
+  CHECK(hv.side(3) == HvSide::hero);
+  REQUIRE(hv.round_from(true, 1, 80 * kS, r, "FireTemple"));
+  hv.round_from(true, 0, 81 * kS, r);  // stopped, no winner: no swap
+  CHECK(hv.side(1) == HvSide::villain);
+
+  CHECK(hv_settings_of(hv_wire_entries(s)) == s);
+}

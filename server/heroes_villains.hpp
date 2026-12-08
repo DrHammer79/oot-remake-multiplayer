@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct HvTarget {
   std::optional<double> hero_m;  // metres from it to the nearest Hero there (none known: nothing)
   std::optional<double> shielded_m;  // the same to the nearest shielded Hero (shielded())
   bool engaged = false;  // by the host's Ambush protection rules (Session::on_possess_ask)
+  bool outside = false;  // not in the running round's area
 };
 
 class HeroesVillains {
@@ -45,6 +47,7 @@ class HeroesVillains {
   static constexpr std::uint64_t kRoundTellUs = 10'000'000;  // ROUND_STATE every 10 s while a round runs
   static constexpr std::uint64_t kLeaveHitUs = 3'000'000;    // no leave this soon after a hit on the enemy
   static constexpr std::uint64_t kLeftDeathUs = 10'000'000;  // a left enemy that dies this soon costs the life
+  static constexpr std::uint64_t kAwayUs = 30'000'000;       // a Hero this long outside the round's area is out of it
   static constexpr double kShieldTakeM = 6.0;  // no take this near a shielded Hero, whatever the host's metres
 
   bool on() const { return settings_.on; }
@@ -94,7 +97,12 @@ class HeroesVillains {
   HvResult gone(std::uint8_t player, std::uint64_t now_us);
 
   // ROUND_STATE from a player: the host's start (1) or stop (0); false: dropped.
-  bool round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r);
+  // `scene`: the host's, which a round with "area" is bound to.
+  bool round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r, const std::string& scene = {});
+  // The scene a player's game is in.
+  void place(std::uint8_t player, const std::string& scene);
+  // The running round's scene; empty: anywhere.
+  const std::string& area() const { return area_; }
   HvResult tick(std::uint64_t now_us);
 
   // PVP_STRIKE / PVP_HIT between two players: dropped when false (mode on only; off, the Session's PvP rules).
@@ -128,6 +136,9 @@ class HeroesVillains {
     double malice = 0;             // points at malice_at; time adds to it
     std::uint64_t malice_at = 0;
     std::optional<std::uint64_t> hurt_at;  // the last hit that earned Malice
+    std::string scene;
+    std::optional<std::uint64_t> away_since;  // a Hero outside the round's area
+    bool forfeit = false;                     // stayed away: out of this round
   };
 
   protocol::SideState side_state() const;
@@ -135,6 +146,9 @@ class HeroesVillains {
   void tell_sides(HvResult& r) const;
   void tell_round(HvResult& r, std::uint64_t now_us);
   void refill();
+  // Swap sides: the round's number of Villain places goes to who was a Villain least recently.
+  bool swap_sides(std::uint64_t now_us);
+  std::string area_;
   double malice_points(const Player& p, std::uint64_t now_us) const;
   void add_malice(Player& p, double points, std::uint64_t now_us);  // (0: only settles the time passed)
   void start_malice(Player& p, std::uint64_t now_us) const;

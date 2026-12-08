@@ -880,7 +880,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* round = std::get_if<RoundState>(&message)) {
     HvResult r;
-    if (!hv_.round_from(host_ && *host_ == id, static_cast<std::uint8_t>(round->phase), now_us, r)) ++stats_.hv_dropped;
+    if (!hv_.round_from(host_ && *host_ == id, static_cast<std::uint8_t>(round->phase), now_us, r, c.scene)) ++stats_.hv_dropped;
     hv_send(r);
     return;
   }
@@ -1920,6 +1920,7 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   if (c.scene == scene) return true;
   const std::set<ObjectId> present = std::exchange(c.present, {});
   const std::string left = std::exchange(c.scene, scene);
+  hv_.place(c.number, scene);
   c.position.reset();  // the old scene's place means nothing here
   c.replay_due = true;
   c.owners_told_at = now_us;
@@ -4768,6 +4769,7 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     const auto d = distance_to(c, o, now_us);  // no fresh place of the Villain or of the enemy: out of reach
     t.in_reach = o.scene == c.scene && d && *d <= kHvReachM;
     t.busy = busy(c) || (c.status & status::in_cutscene) != 0;
+    t.outside = !hv_.area().empty() && o.scene != hv_.area();
     // Its own game's BOSS_ROOM says it is in the room; elsewhere in the dungeon the normal rules hold.
     t.boss_room = !c.boss_room_scene.empty() && c.boss_room_scene == c.scene &&
                   now_us - c.boss_room_us < kBossRoomFreshUs;

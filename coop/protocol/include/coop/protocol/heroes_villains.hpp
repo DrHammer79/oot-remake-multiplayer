@@ -66,6 +66,8 @@ struct HvSettings {
   std::uint8_t malice_hit_pct = 25;          // 0 to 100 (% of a raise) for a hit on a Hero
   // The rest are words in one key, hv_more (comma separated; a word not known is skipped): other mods share the list.
   bool navi_look = false;                    // "navi": the spirit looks like the Villain's Navi, not a fairy
+  bool round_area = false;                   // "area": a round is bound to the scene the host starts it in
+  bool swap_sides = false;                   // "swap": after a round with a winner the sides change over
   bool operator==(const HvSettings&) const = default;
 };
 
