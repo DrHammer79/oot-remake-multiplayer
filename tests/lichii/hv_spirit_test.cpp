@@ -50,6 +50,15 @@ TEST_CASE("hv spirit: starts beside the nearest Hero, and not again when beside 
     CHECK(s.At() == 2);
 }
 
+TEST_CASE("hv spirit: alone in a boss room, a Hero just outside the door still moves it out") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 5.0f)};
+    sp::Spirit s;
+    CHECK(s.Step(At(0, heroes)).hop_to == 0);  // beside: nothing to move
+    auto in = At(100, heroes);
+    in.boss_room_alone = true;
+    CHECK(s.Step(in).hop_to == 2);
+}
+
 TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     std::vector<CoopDbno::Teammate> heroes{Hero(4, 2.0f), Hero(2, 50.0f), Hero(3, 60.0f)};
     heroes[2].state = CoopDbno::State::downed;  // a downed Hero is passed over
