@@ -258,6 +258,22 @@ TEST_CASE("heroes villains: no leave just after a hit, a left enemy's death cost
   CHECK(hv.check_take(2, kEnemy, "Enemy_Stalfos", t, 90 * kS) == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: a leave the game forces is taken at once, even just after a hit") {
+  constexpr std::uint64_t kS = 1'000'000;
+  HeroesVillains hv = with(2, on(1));
+  hv.pick(2, 1, 0);
+  hv.took(2, kEnemy, 1, 0);
+  hv.hit(2, 10 * kS);
+  PossessState m = from_game(PossessStatus::released);
+  m.reason = PossessReason::forced;
+  HvResult r;
+  CHECK(hv.from_owner(2, m, 11 * kS, r));
+  CHECK_FALSE(hv.possessing(2));
+  REQUIRE(r.unlock.size() == 1);
+  REQUIRE(all_of<PossessState>(r).size() == 1);
+  CHECK(all_of<PossessState>(r)[0].reason == PossessReason::forced);
+}
+
 TEST_CASE("heroes villains: a player joining mid-take is told who is in what") {
   HeroesVillains hv = with(2, on(1));
   hv.pick(2, 1, 0);
