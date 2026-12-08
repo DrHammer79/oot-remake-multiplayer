@@ -3505,7 +3505,30 @@ function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
 # kept there moves it back. The newest $Keep stay.
 function Get-KitPackKeepRoot([string]$Kit) { return (Join-Path $Kit 'hookshot\pack-variants') }
 
-function Get-KitPackKeepText([string]$Tool, [string]$Characters) { return "tool=$Tool`ncharacters=$Characters" }
+# Row 530: and whether it was made with co-op's own Characters tab (Get-KitPackNativeTab; '' for a pack that does not say).
+function Get-KitPackKeepText([string]$Tool, [string]$Characters, [string]$Tab = '') {
+    $t = "tool=$Tool`ncharacters=$Characters"
+    if ($Tab) { $t += "`ntab=$Tab" }
+    return $t
+}
+
+# Row 530: whether the pack was made for co-op's own Characters tab (build.py charsel_native_wanted, its manifest's
+# "charsel_native_wanted"): 'own' (made for it), 'his' (made for Character Select's own tab), '' when the pack does not
+# say (made before row 530: then only a pack that HAS the tab's files says 'own'; an empty list is also a tab that could
+# not be made, so it says nothing). $Json: coop_puppet.json read.
+function Get-KitPackNativeTab($Json) {
+    if ($null -eq $Json) { return '' }
+    if ($Json.PSObject.Properties['charsel_native_wanted']) { return $(if ($Json.charsel_native_wanted -eq $true) { 'own' } else { 'his' }) }
+    if ($Json.PSObject.Properties['charsel_native'] -and @($Json.charsel_native | Where-Object { $_ }).Count) { return 'own' }
+    return ''
+}
+
+# Row 530: the tab the pack at $Manifest would be made for now ('own' / 'his', Test-KitCharselNative), '' when the pack
+# is not in a mods folder (nothing to compare).
+function Get-KitWantedNativeTab([string]$Manifest) {
+    if ($null -eq (Get-KitCharacterSelectSeen $Manifest -Folder)) { return '' }
+    return $(if (Test-KitCharselNative $Manifest) { 'own' } else { 'his' })
+}
 
 # A folder moved, or copied and then removed where a move cannot (another drive). $true when done. $false, nothing
 # touched, when $To is there already: Move-Item / Copy-Item -Recurse would put $From INSIDE it (and the copy's clean-up
@@ -3554,7 +3577,7 @@ function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]
     if (-not (Test-Path -LiteralPath $manifest)) { return '' }
     try { $json = [System.IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop } catch { return '' }
     if (-not $json.tool_sha256 -or $json.sound -ne $true -or @(Get-KitPuppetPackGaps $manifest $json).Count) { return '' }
-    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json)
+    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json) (Get-KitPackNativeTab $json)
     $root = if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }
     $dir = Join-Path $root (Get-KitVariantKey $text)
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -3620,12 +3643,17 @@ function Get-KitPuppetPackKept([string]$Kit, [string]$Mod, [string]$ToolDir, [st
     $cs = Get-KitCharacterSelectSeen $manifest
     $tool = Get-PuppetToolHash $ToolDir
     if ($null -eq $cs -or -not $tool) { return '' }
-    $text = Get-KitPackKeepText $tool $cs
-    $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
-    $key = Join-Path $dir 'key.txt'
-    if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
-        -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
-    return $dir
+    # (row 530: the one kept for the tab it would be made for now; else one kept before packs said their tab, which
+    # Restore-KitPuppetPack checks with Get-PuppetPackHint once it is back)
+    $tab = Get-KitWantedNativeTab $manifest
+    foreach ($text in @($(if ($tab) { Get-KitPackKeepText $tool $cs $tab }), (Get-KitPackKeepText $tool $cs))) {
+        if (-not $text) { continue }
+        $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
+        $key = Join-Path $dir 'key.txt'
+        if ((Test-Path -LiteralPath $key) -and [System.IO.File]::ReadAllText($key) -eq $text -and
+            (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return $dir }
+    }
+    return ''
 }
 
 # A puppet pack to make (again) before the game starts: none there, or one Get-PuppetPackHint calls old (no sound,
@@ -3795,6 +3823,16 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
             if ($packedKey -ne $cs) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
+        }
+        # Row 530: the Characters tab the pack was made for is not the one wanted now. Character Select put in with only
+        # his default part (no NPC models: the characters key above stays '' both ways) brings his own tab and code, so
+        # the pack must leave co-op's own out (build.py charsel_native_wanted); a pack made before he came kept its tab's
+        # files (its saved values list adds his values too: merge_tables.py refused both lists, "room twice"). And the
+        # other way: he is gone or switched off, so co-op's own tab is wanted and the pack has none.
+        $packTab = Get-KitPackNativeTab $json
+        $wantTab = Get-KitWantedNativeTab $Manifest
+        if ($packTab -and $wantTab -and $packTab -ne $wantTab) {
+            return "Puppet pack: made $(if ($packTab -eq 'own') { "with co-op's own Characters tab while Character Select's own is in mods now" } else { "for Character Select's Characters tab, which is not in mods any more" }). $script:KitPackRemake"
         }
         # A pack made with lifting (0.13.0 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
         # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.

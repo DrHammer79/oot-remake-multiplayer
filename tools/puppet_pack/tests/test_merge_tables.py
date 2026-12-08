@@ -1717,12 +1717,59 @@ class MergeGameDataTest(unittest.TestCase):
         self.assertEqual(meta["SaveDataSize"], [byml.UInt(62), byml.UInt(9)])
         self.assertEqual(meta["SaveDirectory"], ["slot_%02d/progress.sav", "option.sav"])
 
-    def test_one_value_both_add_alike_is_refused(self):
-        # Each grew its layout for it (Character Select +8, the seed +16 for 900 and 901): summed, the list would get
-        # 124 where its values need 116, so the save's sizes and offsets would not match it.
+    def test_an_adder_whose_values_another_adds_alike_is_merged_once(self):
+        # Row 530 (was refused, PR #345's review): Character Select adds 900 (+8); the seed adds 900 alike and 901
+        # (+16). Character Select adds nothing the seed does not, so the seed's layout already has its room: 116, not
+        # the summed 124 (the save's sizes and offsets would not match that).
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
+                         ("Int", {"Hash": byml.UInt(901), "DefaultValue": 1}))
+        self.merge()
+        self.assertEqual(self.served(self.HAND), ({("Bool", 1): False, ("Bool", 2): True, ("Int", 3): 5,
+                                                   ("Int", 900): 0, ("Int", 901): 1}, 116))
+        self.assertIn(f"{self.CS} adds only values {self.HAND} adds alike: once", self.lines[-1])
+        self.assertEqual(read(os.path.join(self.mods, self.CS, "romfs", "GameData", GD)), self.cs_raw)
+
+    def test_two_adders_of_the_same_values_alike_give_one_room_in_either_order(self):
+        # Row 530: the co-op pack made before Character Select came (its own Characters tab: his values) beside his
+        # mod. "both add the Bool value 467009114: the save layout would get its room twice" -> his values missing.
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}))
+        self.merge()
+        want = ({("Bool", 1): False, ("Bool", 2): True, ("Int", 3): 5, ("Int", 900): 0}, 108)
+        self.assertEqual(self.served(self.HAND), want)
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {self.CS}\non {self.HAND}\n")   # the first row wins
+        self.merge()
+        self.assertEqual(self.served(self.CS), want)
+
+    def test_a_third_adder_alike_beside_character_select_and_a_seed_is_merged_once(self):
+        # Row 530 + 519: Character Select, a pack with his values (alike) and an OOTRR seed with its own: the seed's
+        # values and his, the room of each once.
+        twin = self.game_list()
+        twin["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        twin["MetaData"]["AllDataSaveSize"] = 108
+        self.put(os.path.join(self.mods, self.CS + " pack", "romfs", "GameData", GD), twin)
+        self.seed_adding(("Bool", {"Hash": byml.UInt(950), "DefaultValue": True}))
+        self.merge()
+        self.assertEqual(self.served(self.HAND), ({("Bool", 1): False, ("Bool", 2): True, ("Bool", 950): True,
+                                                   ("Int", 3): 5, ("Int", 900): 0}, 116))
+
+    def test_adders_that_share_a_value_and_each_add_their_own_are_still_refused(self):
+        # How much room the shared one took in each cannot be told from the layouts alone.
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        cs["Data"]["Int"].append({"Hash": byml.UInt(905), "DefaultValue": 0})
+        cs["MetaData"]["AllDataSaveSize"] = 116
+        self.cs_raw = self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
         self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
                          ("Int", {"Hash": byml.UInt(901), "DefaultValue": 1}))
         self.assert_refused("both add the Int value 900: the save layout would get its room twice")
+
+    def test_an_adder_alike_but_with_more_room_than_the_other_is_still_refused(self):
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
+                         meta=dict(self.game_list()["MetaData"], AllDataSaveSize=104))
+        # (the seed grew 4 for 900, Character Select 8: neither covers the other's room)
+        self.assertEqual(self.merge(), {})
+        self.assertIn("room twice", self.lines[-1])
 
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
