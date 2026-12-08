@@ -767,6 +767,18 @@ jobs:
             cmp -s "$f" "$kitdir/data/$f" || { echo "::error::the kit misses $f (or it differs)"; exit 1; }
           done
           echo "KIT=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)" >> "$GITHUB_ENV"
+      # (a Longshot 4 kit, with a stand-in builder list: its own static zstd is built and applies a delta)
+      - name: The Linux kit with a builder list carries a working zstd
+        run: |
+          set -eu
+          printf '{"platforms": {"linux-x64": {}}}\n' > "$RUNNER_TEMP/builders.json"
+          bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
+            --builders "$RUNNER_TEMP/builders.json" --out "$RUNNER_TEMP/kit4" --no-zip
+          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)/scripts/zstd
+          file "$z" | grep -q 'statically linked'
+          "$z" -q -f --long=31 --patch-from=hookshot/PIN-v4 THIRD_PARTY_NOTICES.md -o "$RUNNER_TEMP/d.zst"
+          "$z" -q -f -d --long=31 --patch-from=hookshot/PIN-v4 "$RUNNER_TEMP/d.zst" -o "$RUNNER_TEMP/d.out"
+          cmp "$RUNNER_TEMP/d.out" THIRD_PARTY_NOTICES.md
       # The kit's own puppet pack tool, run from the kit alone (python -I): every module build.py imports, every path a
       # module names (charsel/data, coopmenu/data, strings) and the data they read (as kit_pack_test.ps1 for Windows;
       # build.sh runs build.py from data/tools on the players' PCs).
