@@ -723,6 +723,12 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "Rounds: bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
         toggle("Swap sides", s.swap_sides, Act::kHvSwap,
                "Rounds: after a round with a winner, others get to be the Villains (not with Host assigns).");
+        toggle("Hearts for a banish", s.banish_hearts, Act::kHvHearts,
+               "Heroes near a beaten Villain's enemy get some hearts back.");
+        toggle("Round score", s.score, Act::kHvScore,
+               "At a round's end, who banished Villains and who was taken out.");
+        toggle("Banners and fanfares", s.fanfare, Act::kHvFanfare,
+               "The game's own banner and sound for a banish and a round's end.");
         return;
     }
     if (page == 4) {   // what the sides can do to, and see of, each other
@@ -2523,6 +2529,9 @@ void Menu::Decide(Act act) {
     case Act::kHvLook:
     case Act::kHvArea:
     case Act::kHvSwap:
+    case Act::kHvHearts:
+    case Act::kHvScore:
+    case Act::kHvFanfare:
     case Act::kHvVillains:
     case Act::kHvLives:
     case Act::kHvRespawns:
@@ -2723,7 +2732,7 @@ void Menu::Change(Act act, int step) {
         options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kHv: case Act::kHvArea: case Act::kHvSwap: case Act::kHvLook: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
+    case Act::kHv: case Act::kHvHearts: case Act::kHvScore: case Act::kHvFanfare: case Act::kHvArea: case Act::kHvSwap: case Act::kHvLook: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
@@ -2757,6 +2766,9 @@ void Menu::Change(Act act, int step) {
         case Act::kHvLook: flip(s.navi_look); break;
         case Act::kHvArea: flip(s.round_area); break;
         case Act::kHvSwap: flip(s.swap_sides); break;
+        case Act::kHvHearts: flip(s.banish_hearts); break;
+        case Act::kHvScore: flip(s.score); break;
+        case Act::kHvFanfare: flip(s.fanfare); break;
         case Act::kHvPreset: {
             const int at = HvPresetOf(s);   // (Custom: Right and A to Casual, Left to Match)
             s = HvPreset(at < 0 ? (step < 0 ? 2 : 0) : (at + (step < 0 ? 2 : 1)) % 3, s);

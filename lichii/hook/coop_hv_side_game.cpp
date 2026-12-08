@@ -154,6 +154,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     } else if (const auto* ps = std::get_if<proto::PossessState>(&event.message)) {
         std::lock_guard lock(g.mutex);
         g.book.OnPossess(*ps);
+    } else if (const auto* sc = std::get_if<proto::HvScore>(&event.message)) {
+        std::lock_guard lock(g.mutex);
+        for (auto& line : g.book.OnScore(*sc, [&](std::uint8_t n) { return NameOf(client, n); })) {
+            g.Line(std::move(line));
+        }
     } else if (const auto* r = std::get_if<proto::RoundState>(&event.message)) {
         std::lock_guard lock(g.mutex);
         const bool phase_change = r->phase != g.book.Round().phase;

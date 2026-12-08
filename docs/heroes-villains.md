@@ -321,6 +321,13 @@ setting:
 - **Swap sides** (rounds only, host option, off): when a round ends with a winner, the same number of Villain places
   goes to the players who were Villain least recently (never first; ties by player number), so two rounds make two
   halves. A switch asked for during the round is dropped. Not with Sides: Host assigns, and not after a stopped round.
+- **Hero rewards** (host options, each on, each its own switch; human 2026-12-08):
+  - **Hearts for a banish**: when the enemy a Villain is in dies, Heroes within 20 m of it get 3 hearts back, with the
+    game's own heart sound, each in their own game **[game, U22]**.
+  - **Round score**: the server counts who beat a Villain's enemy and how often each Hero was taken out, and sends
+    `HV_SCORE` after the round's end; the chat shows it under the winner.
+  - **Banners and fanfares**: the game's own banner and a sound of its own for a banish and for a round's end
+    **[game, U23]**. Off: the chat lines only.
 - **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
   Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
@@ -372,6 +379,9 @@ setting:
 | Spirit look | Fairy | Fairy / Navi |
 | Bound to one area (rounds) | off | on / off |
 | Swap sides (rounds) | off | on / off |
+| Hearts for a banish | on | on / off |
+| Round score | on | on / off |
+| Banners and fanfares | on | on / off |
 | Malice spawns | on | on / off |
 | Starting raises | 1 | 0 to 3 |
 | A raise by time | 120 s | 0 (off) to 600 s |
@@ -390,7 +400,8 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
 `hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
-words for the newer switches: `navi`, `area`, `swap`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+words for the newer switches: `navi`, `area`, `swap`, `norefill`, `noscore`,
+`nofanfare`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -404,7 +415,7 @@ Villains toggle. While Heroes vs Villains is on the page has eight pages of rows
 (Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
 lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
-Infection, Bound to one area, Swap sides; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
+Infection, Bound to one area, Swap sides, Hearts for a banish, Round score, Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 7 the Malice rows (only "Malice spawns" while it is
 off); page 8 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
@@ -438,7 +449,7 @@ not take part yet.
 
 ## Protocol
 
-Types **580 to 585 used, 586 to 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
+Types **580 to 585 and 588 used, 586, 587 and 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
 design, renumber if another branch takes them first). 584 is kept for a round score, if rounds come later.
 
 | Type | Name | Channel | Sent by | Body |
@@ -574,6 +585,10 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   starting each on another game's enemy actor (the sound and effect calls puppets already use).
 - **U21**: the Navi look: a puppet's body can be hidden while its Navi stays shown in the Villain colour, and Navi
   follows a flying, hidden Link closely enough to read as the spirit, on the others and on the Villain's own screen.
+- **U22**: giving a Hero hearts from the module (the game's own heart gain, as a picked-up heart does), and which of
+  the game's sounds goes with it.
+- **U23**: the game's own banner (`SimpleInfo_00`, the form unlock notice's feed) for a banish and a round's end, and a
+  fanfare that does not stop the area's music for long.
 - **U20**: a taken enemy can be held still for the wind-up (its AI and animation) and let go again, in the Villain's
   game and on the others.
 

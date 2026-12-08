@@ -3259,7 +3259,8 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides",
+                                               "Hearts for a banish", "Round score", "Banners and fanfares"});
     SelectRow(m, "Swap sides");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.swap_sides);

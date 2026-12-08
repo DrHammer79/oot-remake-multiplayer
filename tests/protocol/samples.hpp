@@ -206,6 +206,7 @@ inline std::vector<Message> every_message() {
     all.push_back(KillCredit{3, 1, "Enemy_Moblin"});
     all.push_back(SidePick{kHvSideOther});
     all.push_back(SideSet{3, 1});
+    all.push_back(HvScore{{{1, 2, 0}, {3, 0, 4}}});
     all.push_back(SideState{{SideEntry{1, HvSide::hero, SideReason::taken},
                              SideEntry{2, HvSide::villain, SideReason::taken}}});
     all.push_back(SideState{});
