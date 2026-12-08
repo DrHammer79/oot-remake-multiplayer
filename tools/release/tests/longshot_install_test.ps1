@@ -522,9 +522,39 @@ public static class FakeLongshot {
     Check ($n -eq 1 -and $cl.Count -eq 1 -and $cl[0] -ceq "7:mod|--profile|$p4|--output|json|enable|local/randomizer-ab" -and (Get-SquadalaModEntry $p4 'randomizer-QQ').On) "mod id: enable asks with the seed's mod.toml id and finds its entry on [$($cl -join ' / ')]"
     Set-P1Profile '{"id": "local/randomizer-ab", "on": false}'
     Check ((Test-KitModListOff $pm 'randomizer-QQ') -and $null -ne (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: an entry with only the mod.toml id (no path) is the seed''s, off'
+    # (review CHANGES round 4: Longshot's rule, loader/mod.rs read_state, as the module's TomlRows: only the first entry with
+    # the folder's exact id switches it; no such entry: a mod.toml folder is off (:1568), a plain one off once recorded (:1840))
     Set-P1Profile '{"id": "local/randomizer-QQ", "on": false}'
-    Check (-not (Test-KitModListOff $pm 'randomizer-QQ') -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: a local/<folder> entry is not a mod.toml seed''s'
+    Check ((Test-KitModListOff $pm 'randomizer-QQ') -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: a local/<folder> entry is not a mod.toml seed''s: no entry of its own -> off'
+    Set-P1Profile '{"id": "local/randomizer-QQ", "path": "mods/randomizer-QQ", "on": true}'
+    Check ((Test-KitModListOff $pm 'randomizer-QQ') -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: a stale local/<folder> entry with its path, on, is not the seed''s switch: off, no entry'
+    Set-P1Profile '{"id": "local/randomizer-QQ", "path": "mods/randomizer-QQ", "on": false}, {"id": "local/randomizer-ab", "on": true}'
+    Check (-not (Test-KitModListOff $pm 'randomizer-QQ') -and (Get-SquadalaModEntry $p4 'randomizer-QQ').On) 'mod id: the seed''s own id switches it on, not a stale entry before it'
+    Set-P1Profile '{"id": "local/randomizer-ab", "on": true}, {"id": "local/randomizer-ab", "on": false}'
+    Check (-not (Test-KitModListOff $pm 'randomizer-QQ')) 'mod id: an id twice: its first entry stands (mod.rs:1849)'
+    Set-P1Profile '{"id": "local/Randomizer-ab", "on": true}'
+    Check ((Test-KitModListOff $pm 'randomizer-QQ') -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: an id in another case is not the seed''s'
+    $pj4 = Join-Path $p4 'profile.json'
+    Write-File $pj4 '{"v": 1, "mods": []}'
+    Check (Test-KitModListOff $pm 'randomizer-QQ') 'mod id: a mod.toml seed with no entry is off in a list not recorded too (mod.rs:1568)'
+    Write-File $pj4 '{"v": 1, "mods": [{"id": 3}]}'
+    Check (Test-KitModListOff $pm 'randomizer-QQ') 'mod id: a list that cannot be read leaves a mod.toml seed off'
     Remove-Item -LiteralPath (Join-Path $pm 'randomizer-QQ') -Recurse -Force
+    # (a plain folder: its row is local/<folder>, on when the list does not name it until the list is recorded)
+    Write-File (Join-Path $pm 'plain-PP\x.txt') 'x'
+    Write-File $pj4 '{"v": 1, "mods": []}'
+    Check (-not (Test-KitModListOff $pm 'plain-PP')) 'plain folder: no entry in a list not recorded -> on'
+    Write-File $pj4 '{"v": 1, "mods": [{"id": 3}]}'
+    Check (-not (Test-KitModListOff $pm 'plain-PP')) 'plain folder: a list that cannot be read -> on'
+    Set-P1Profile ''
+    Check (Test-KitModListOff $pm 'plain-PP') 'plain folder: no entry in a recorded list -> off (mod.rs:1840)'
+    Write-File $pj4 '{"v": 1, "mods_recorded": false, "mods": []}'
+    Check (Test-KitModListOff $pm 'plain-PP') 'plain folder: "mods_recorded" present (any value) is recorded'
+    Write-File $pj4 '{"v": 1, "mods": [{"id": "local/plain-pp", "path": "mods/plain-PP", "on": false}, {"id": "local/other", "path": "mods/plain-PP", "on": false}]}'
+    Check (-not (Test-KitModListOff $pm 'plain-PP') -and $null -eq (Get-SquadalaModEntry $p4 'plain-PP')) 'plain folder: entries under another id (another case, or only its path) are not its switch'
+    Write-File $pj4 '{"v": 1, "mods_recorded": true, "mods": [{"id": "local/plain-PP", "on": true}]}'
+    Check (-not (Test-KitModListOff $pm 'plain-PP') -and (Get-SquadalaModEntry $p4 'plain-PP').On) 'plain folder: its own local/<folder> entry switches it (no path needed)'
+    Remove-Item -LiteralPath (Join-Path $pm 'plain-PP') -Recurse -Force
     # (j) review CHANGES 1: the seeds are compared with the size tables once the pack is in (its make switches it in after the
     # build began: FAKE_BUILD_TABLE puts its table in during the build) -> built again in this same start, before play
     Set-P1Profile '{"id": "local/randomizer-OR", "path": "mods/randomizer-OR", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
