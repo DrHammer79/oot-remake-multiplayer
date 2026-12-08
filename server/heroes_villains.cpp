@@ -220,6 +220,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   Player& p = it->second;
   const DbnoState before = p.dbno;
   p.dbno = state;
+  if (before != DbnoState::up && state == DbnoState::up) p.grace_until = now_us + kGraceUs;
   if (!on() || p.side != HvSide::hero || before == state) return r;
   if (state == DbnoState::spectating && p.hero_left != kHvUnlimited) {
     if (p.hero_left == 0) {
@@ -264,6 +265,7 @@ PossessReason HeroesVillains::check_take(std::uint8_t player, const ObjectId& id
   if (!t.in_reach) return PossessReason::range;
   if (t.busy) return PossessReason::event_or_boss_room;
   if (settings_.near_m > 0 && t.hero_m && *t.hero_m <= settings_.near_m) return PossessReason::near_hero;
+  if (t.shielded_m && *t.shielded_m <= std::max<double>(settings_.near_m, kShieldTakeM)) return PossessReason::near_hero;
   return PossessReason::none;
 }
 
@@ -272,6 +274,10 @@ HvResult HeroesVillains::took(std::uint8_t player, const ObjectId& id, std::uint
   Player& p = players_[player];
   p.taken = id;
   p.epoch = epoch;
+  p.hit_until = 0;
+  for (auto& [n, other] : players_) {
+    if (other.left == id) other.left.reset();  // someone's again
+  }
   r.out.push_back({0, PossessState{player, id, epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
   return r;
 }
@@ -290,6 +296,11 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
   if (!on() || it == players_.end() || !it->second.taken || *it->second.taken != m.id) return false;
   if (m.status != PossessStatus::released && m.status != PossessStatus::died) return false;
   Player& p = it->second;
+  // Its own press (reason none) just after a hit: it stays in. Told so, to that game alone.
+  if (m.status == PossessStatus::released && m.reason == PossessReason::none && now_us < p.hit_until) {
+    r.out.push_back({player, PossessState{player, m.id, p.epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
+    return true;
+  }
   PossessState out = m;
   out.player_number = player;
   out.epoch = p.epoch;
@@ -302,6 +313,8 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
     if (p.villain_left != kHvUnlimited && p.villain_left > 0) --p.villain_left;
   } else {
     out.killer = 0;
+    p.left = m.id;
+    p.left_at = now_us;
   }
   p.cooldown_until = std::max(p.cooldown_until, now_us + cooldown_s * kSecondUs);
   out.cooldown_tenths = cooldown_tenths(p, now_us);
@@ -423,13 +436,51 @@ HvResult HeroesVillains::tick(std::uint64_t now_us) {
   return r;
 }
 
-bool HeroesVillains::hit_allowed(std::uint8_t attacker, std::uint8_t victim) const {
+void HeroesVillains::status(std::uint8_t player, std::uint8_t bits, std::uint64_t now_us) {
+  auto it = players_.find(player);
+  if (it == players_.end()) return;
+  Player& p = it->second;
+  if ((p.status & protocol::status::dead) && !(bits & protocol::status::dead)) p.grace_until = now_us + kGraceUs;
+  p.status = bits;
+}
+
+bool HeroesVillains::shielded(std::uint8_t player, std::uint64_t now_us) const {
+  auto it = players_.find(player);
+  if (it == players_.end()) return false;
+  const Player& p = it->second;
+  return p.dbno != DbnoState::up || (p.status & protocol::status::away) != 0 || now_us < p.grace_until;
+}
+
+void HeroesVillains::hit(std::uint8_t player, std::uint64_t now_us) {
+  auto it = players_.find(player);
+  if (it != players_.end() && it->second.taken) it->second.hit_until = now_us + kLeaveHitUs;
+}
+
+HvResult HeroesVillains::removed(const ObjectId& id, std::uint64_t now_us) {
+  HvResult r;
+  bool spent = false;
+  for (auto& [n, p] : players_) {
+    if (p.left != id) continue;
+    p.left.reset();
+    if (!on() || now_us - p.left_at > kLeftDeathUs || p.villain_left == kHvUnlimited || p.villain_left == 0) continue;
+    --p.villain_left;
+    spent = true;
+  }
+  if (spent) {
+    tell_round(r, now_us);
+    check_end(now_us, r);
+  }
+  return r;
+}
+
+bool HeroesVillains::hit_allowed(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) const {
   if (!on()) return true;
   const HvSide a = side(attacker);
   const HvSide v = side(victim);
   if ((a == HvSide::villain && !possessing(attacker)) || (v == HvSide::villain && !possessing(victim))) {
     return false;  // a spirit gives and takes no hit
   }
+  if (a == HvSide::villain && v == HvSide::hero && shielded(victim, now_us)) return false;
   if (a != v) return true;
   return a == HvSide::hero && rules().friendly_fire;
 }

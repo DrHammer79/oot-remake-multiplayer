@@ -88,8 +88,12 @@ Output Spirit::Step(const Input& in) {
     }
     // The button. In an enemy: one press leaves it at once; held on, we then hop to the nearest Hero.
     if (pressed && in.formed) {
-        out.release = true;
-        hold_since_ = in.now_ms;
+        if (in.hit_at_ms && in.now_ms - *in.hit_at_ms < kLeaveHitMs) {
+            out.wait_ms = std::uint32_t(kLeaveHitMs - (in.now_ms - *in.hit_at_ms));
+        } else {
+            out.release = true;
+            hold_since_ = in.now_ms;
+        }
     }
     if (!in.button) {
         hold_since_.reset();

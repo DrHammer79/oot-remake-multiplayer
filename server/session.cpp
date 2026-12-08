@@ -856,7 +856,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     return;
   }
   if (std::holds_alternative<PvpHit>(message)) {
-    on_pvp_hit(id, c, message);
+    on_pvp_hit(id, c, message, now_us);
     return;
   }
   // Heroes vs Villains: none of these is relayed as sent; the server answers.
@@ -1369,10 +1369,10 @@ void Session::run_held_mod_data(std::uint64_t now_us) {
 
 // To the victim only, and only while PvP is on: a game with PvP off never
 // gets a hit, whatever an attacker's game believes.
-void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message) {
+void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
   const std::uint8_t victim = std::get<PvpHit>(message).victim;
   const auto target = connection_of(victim);
-  if (target && *target != id && !pvp_between(c.number, victim)) {
+  if (target && *target != id && !pvp_between(c.number, victim, now_us)) {
     if (hv_.on()) ++stats_.hv_hits_dropped;
     ++stats_.pvp_hits_dropped;
     return;
@@ -1381,6 +1381,7 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message) {
     ++stats_.pvp_hits_dropped;
     return;
   }
+  hv_.hit(victim, now_us);
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_hits_relayed;
   ++stats_.relayed;
@@ -1484,12 +1485,12 @@ void Session::on_pvp_strike(ConnectionId id, Connection& c, Message& message,
                             std::uint64_t now_us) {
   const auto target = connection_of(std::get<PvpStrike>(message).victim);
   const auto it = target ? connections_.find(*target) : connections_.end();
-  if (it != connections_.end() && *target != id && hv_.on() && !hv_.hit_allowed(c.number, it->second.number)) {
+  if (it != connections_.end() && *target != id && hv_.on() && !hv_.hit_allowed(c.number, it->second.number, now_us)) {
     ++stats_.hv_hits_dropped;
     ++stats_.pvp_strikes_dropped;
     return;
   }
-  if (!pvp_between(c.number, std::get<PvpStrike>(message).victim) || !c.pvp_native || it == connections_.end() ||
+  if (!pvp_between(c.number, std::get<PvpStrike>(message).victim, now_us) || !c.pvp_native || it == connections_.end() ||
       *target == id ||
       !it->second.pvp_native || it->second.scene.empty() ||
       !place_known_near(c, it->second.scene, now_us) || !set_sender(message, c.number)) {
@@ -1537,7 +1538,7 @@ void Session::on_horse_hit(ConnectionId id, Connection& c, Message& message, std
                    now_us - it->second.ride_us < kHorseRideFreshUs &&
                    (it->second.ride_flags & (kRideRiding | kRideFree)) != 0;
   const bool ridden = out && (it->second.ride_flags & kRideRiding) != 0;
-  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_between(c.number, it->second.number)) ||
+  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_between(c.number, it->second.number, now_us)) ||
       !set_sender(message, c.number)) {
     ++stats_.horse_hits_dropped;
     return;
@@ -1884,6 +1885,7 @@ void Session::on_status(Connection& c, std::uint8_t flags, std::uint64_t now_us)
   since(status::dead, c.dead_since);
   since(status::in_cutscene, c.cutscene_since);
   c.status = flags;
+  hv_.status(c.number, flags, now_us);
 }
 
 // PLAYER_SAMPLE and OBJECT_PRESENT each say the scene, from different threads
@@ -2154,6 +2156,9 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     note_hold(o, sample->state, now_us);
     note_attack(o, sample->epoch, sample->state, now_us);
     if (life_changed || says_fight) mark_fight(o, now_us);
+    if (o.possessed_by == id && life_changed && sample->state.life->life < o.last_state->life->life) {
+      hv_.hit(c.number, now_us);
+    }
     // The owner's own hit: its life fell with no DAMAGE from another player
     // just before (issue 150, boss_owner_hit_hold_us).
     if (life_changed && sample->state.life->life < o.last_state->life->life &&
@@ -2190,6 +2195,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
       remove.epoch = o.epoch;  // receivers drop older epochs
     }
     const std::string scene = o.scene;
+    if (remove.reason == RemoveReason::dead) hv_send(hv_.removed(oid, now_us));  // an enemy a Villain just left
     if (o.made) {
       forget(it);
     } else {
@@ -4701,8 +4707,8 @@ void Session::hv_send(const HvResult& r) {
   }
 }
 
-bool Session::pvp_between(std::uint8_t attacker, std::uint8_t victim) const {
-  return hv_.on() ? hv_.hit_allowed(attacker, victim) : pvp_;
+bool Session::pvp_between(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) const {
+  return hv_.on() ? hv_.hit_allowed(attacker, victim, now_us) : pvp_;
 }
 
 // POSSESS_ASK: the take rules (hv_) with what the server knows of the enemy; a take gives the Villain's game the
@@ -4725,6 +4731,7 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
       if (other.number == 0 || other.scene != o.scene || hv_.side(other.number) != protocol::HvSide::hero) continue;
       const auto far = distance_to(other, o, now_us);
       if (far && (!t.hero_m || *far < *t.hero_m)) t.hero_m = *far;
+      if (far && hv_.shielded(other.number, now_us) && (!t.shielded_m || *far < *t.shielded_m)) t.shielded_m = *far;
     }
   }
   const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);

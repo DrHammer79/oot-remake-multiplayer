@@ -103,6 +103,23 @@ TEST_CASE("hv spirit: one press leaves an enemy, held on it hops to the nearest 
     CHECK(step(2300, true, false).hop_to == 3);
 }
 
+TEST_CASE("hv spirit: no leave within 3 s of a hit on the enemy") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 30.0f)};
+    sp::Spirit s;
+    auto in = At(10000, heroes);
+    in.formed = true;
+    in.button = true;
+    in.hit_at_ms = 9000;
+    const auto out = s.Step(in);
+    CHECK_FALSE(out.release);
+    CHECK(out.wait_ms == 2000);
+    in.button = false;
+    s.Step(in);
+    in.now_ms = 12000;
+    in.button = true;
+    CHECK(s.Step(in).release);
+}
+
 TEST_CASE("hv spirit: a fall costs no life and goes back to a Hero") {
     const std::vector<CoopDbno::Teammate> heroes{Hero(2, 4.0f)};
     sp::Spirit s;
