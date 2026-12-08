@@ -619,5 +619,200 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
     $env:FAKE_PACK_SLEEP = ''; $env:FAKE_PACK_EXIT = ''
     Remove-Item -LiteralPath $packRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# --- 17. design-v4-kit-mods P4: Character Select on Longshot 4 (the 0.13 step on the profile's mods) ---------------------
+# A fake kit with Snail's pin (a release zip with his build-from-your-game tool), a fake Python (a small exe: writes its
+# arguments down; -c (the .nup reader) makes a RomFS, player.py --mod makes a file) and a fake .nup. Checks: placed in
+# <profile>\mods with the kit's stamp, its tool given the pack's Python and the RomFS taken out of the .nup (removed
+# after), the kit's folder listed for Enable-SquadalaMods (a hand copy never), the NPC answer kept, the build's undo and
+# confirm, Uninstall / Reinstall Character Select on the profile (character-select.ps1 on a v4 kit), the one-copy rule
+# reading profile.json, and the .nup reader on a real small .nup (with a Python that has zstandard).
+$nl = [string][char]10
+$csRoot = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "oot-p4-cs-$PID"
+$hadP4 = @{ H = $env:SQUADALA_HOME; O = $env:OOT_COOP_OFFLINE; L = $env:FAKE_PY_LOG; F = $env:FAKE_PY_FAIL }
+$realFetch = (Get-Item function:Invoke-KitFetch).ScriptBlock
+try {
+    Set-Item function:Invoke-KitFetch -Value { throw 'no network in this test' }   # (his LICENSE: optional)
+    $env:OOT_COOP_OFFLINE = '0'
+    $ck = Join-Path $csRoot 'kit'
+    $sqP4 = Join-Path $csRoot 'Squadala'
+    $env:SQUADALA_HOME = $sqP4
+    $profP4 = Join-Path $sqP4 'profile'
+    $modsP4 = Join-Path $profP4 'mods'
+    $csDirP4 = Join-Path $modsP4 'OoT Character Select'
+    $nupP4 = Join-Path $csRoot 'game\OoT.nup'
+    Write-File $nupP4 'NUP fake'
+    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": []}'
+    Write-File (Join-Path $ck 'tools\puppet_pack\nup.py') '# reader (the fake Python does not run it)'
+    $fakePyP4 = Join-Path $csRoot 'py\python.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakePyP4) | Out-Null
+    Add-Type -OutputAssembly $fakePyP4 -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
+using System; using System.IO;
+public static class FakePy { public static int Main(string[] a) {
+    string log = Environment.GetEnvironmentVariable("FAKE_PY_LOG");
+    string[] shown = new string[a.Length];
+    for (int i = 0; i < a.Length; i++) shown[i] = a[i].Contains("\n") ? "<code>" : a[i];
+    if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, string.Join("|", shown) + "\n");
+    if (Array.IndexOf(a, "-c") >= 0) {
+        if (Environment.GetEnvironmentVariable("FAKE_PY_FAIL") == "1") { Console.Error.WriteLine("nup.NupError: OoT.nup is damaged"); return 1; }
+        string o = a[a.Length - 1];
+        Directory.CreateDirectory(Path.Combine(o, "Pack"));
+        File.WriteAllText(Path.Combine(o, "Pack", "ZsDic.pack.zs"), "dict");
+        Console.WriteLine("1 files");
+        return 0;
+    }
+    int m = Array.IndexOf(a, "--mod");
+    if (m >= 0) { string d = Path.Combine(a[m + 1], "romfs", "Model"); Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "Made_By_Tool.bin"), "tool"); }
+    return 0;
+} }
+'@
+    $script:SquadalaPackPython = $fakePyP4
+    $pyLog = Join-Path $csRoot 'py.log'
+    $env:FAKE_PY_LOG = $pyLog
+    # His release zip: <release>/mods/OoT Character Select/{romfs,exefs} + build-from-your-game/player.py; his code
+    # patch as launch_test.ps1 makes it (one record in each customizer region, so the kit's strip accepts it).
+    $src = Join-Path $csRoot 'src'
+    $top = Join-Path $src 'CS-p4\mods\OoT Character Select'
+    Write-File (Join-Path $top 'romfs\Model\Player_Child_C000.Player_Child.bfres.zs') 'model'
+    Write-File (Join-Path $top 'romfs\UI\LayoutArchiveCategory.Product.100.byml.zs') 'ui'
+    Write-File (Join-Path $src 'CS-p4\build-from-your-game\player.py') '# his tool'
+    $ms = New-Object System.IO.MemoryStream
+    $put = { param([long]$At, [byte[]]$B)
+        $h = [byte[]]@((($At -shr 24) -band 255), (($At -shr 16) -band 255), (($At -shr 8) -band 255), ($At -band 255), (($B.Length -shr 8) -band 255), ($B.Length -band 255))
+        $ms.Write($h, 0, 6); $ms.Write($B, 0, $B.Length) }
+    $ms.Write([System.Text.Encoding]::ASCII.GetBytes('IPS32'), 0, 5)
+    & $put 0x00014910 ([System.Text.Encoding]::ASCII.GetBytes('keep p4'))
+    foreach ($g in $KitCharselCustomizer) { & $put ($g[1] - $KitCharselIpsShift) ([byte[]](1, 2, 3, 4)) }
+    $ms.Write([System.Text.Encoding]::ASCII.GetBytes('EEOF'), 0, 4)
+    New-Item -ItemType Directory -Force -Path (Join-Path $top 'exefs') | Out-Null
+    [System.IO.File]::WriteAllBytes((Join-Path $top 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips'), $ms.ToArray())
+    $zipP4 = Join-Path $csRoot 'CS-p4.zip'
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $zipP4 -C $src 'CS-p4'
+    $zshaP4 = (Get-FileHash -LiteralPath $zipP4 -Algorithm SHA256).Hash.ToLowerInvariant()
+    $dlP4 = Join-Path $ck 'hookshot\downloads'
+    Write-File (Join-Path $dlP4 'charsel-characters.json') '{"format": 1, "mod": "OoT Character Select", "characters": []}'
+    $oshaP4 = (Get-FileHash -LiteralPath (Join-Path $dlP4 'charsel-characters.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ((@('release=p4', 'url=https://example.invalid/cs', 'zip=CS-p4.zip', "zip_sha256=$zshaP4",
+        'zip_folder=CS-p4/mods/OoT Character Select', 'tool_folder=CS-p4/build-from-your-game', 'folder=OoT Character Select',
+        'overlay_url=https://example.invalid/characters.json', "overlay_sha256=$oshaP4") -join $nl) + $nl)
+    $putZip = { Copy-Item -LiteralPath $zipP4 -Destination (Join-Path $dlP4 'CS-p4.zip') -Force }
+    $stampP4 = { Read-KitFirstLine (Join-Path $csDirP4 'coop-charsel.txt') }
+    $romfsP4 = Join-Path $sqP4 'downloads\charsel-romfs'
+
+    # (a) before: only the pack is the kit's; no kit given lists the pack alone
+    Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet' -and (@(Get-SquadalaKitModFolders $sqP4 $profP4) -join '|') -eq 'coop-puppet') 'p4 kit mods: no Character Select folder yet -> the pack alone'
+    # (b) the start's step with the answer 'no' kept: the Characters page (ui part) placed in the profile's mods
+    Set-KitCharacterSelectChoice $ck 'no'
+    & $putZip
+    $csOut = @(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>&1)
+    $csRet = "$($csOut[-1])"
+    $csText = ($csOut | ForEach-Object { "$_" }) -join ' '
+    $pyCalls = @((Read-Text $pyLog) -split $nl | Where-Object { $_.Trim() })
+    Check ($csRet -eq $modsP4 -and (& $stampP4) -match '^p4 .* ui ' -and (Test-Path -LiteralPath (Join-Path $csDirP4 'romfs\Model\Made_By_Tool.bin'))) "p4 step: his mod in <profile>\mods with the kit's stamp (ui part), his tool's files in it [$csRet | $(& $stampP4)]"
+    Check ($pyCalls.Count -eq 2 -and $pyCalls[0] -eq "-I|-B|-u|-c|<code>|$(Join-Path $ck 'tools\puppet_pack')|$nupP4|$romfsP4" -and
+           $pyCalls[1] -match ('^-I\|-B\|-u\|.*player\.py\|--romfs\|' + [regex]::Escape($romfsP4) + '\|--mod\|.*\|--exclude\|')) "p4 tool: the pack's Python, the RomFS taken out of the .nup once, player.py --romfs on it [$($pyCalls -join ' / ')]"
+    Check (-not (Test-Path -LiteralPath $romfsP4) -and -not (Test-Path -LiteralPath "$romfsP4.part")) 'p4 tool: the RomFS taken out is removed after the step'
+    Check ((Get-KitCharacterSelectChoice $ck) -eq 'no' -and $csText -match 'Character Select p4 by Snail') "p4 answer: 'no' kept, the install said [$csText]"
+    Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 kit mods: the kit''s copy is listed for Enable-SquadalaMods (switched on before the build)'
+    # (c) the build failed: the folder goes back to what the game was built with (none); the answer stays
+    Complete-SquadalaCharacterSelect $ck $csRet 1 6>$null
+    Check (-not (Test-Path -LiteralPath $csDirP4) -and -not (Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.none')) -and (Get-KitCharacterSelectChoice $ck) -eq 'no') 'p4 build failed: undone, the answer kept'
+    # (d) the next start, built: confirmed (the kept state goes); another start's build (123) touches nothing
+    & $putZip
+    Remove-Item -LiteralPath $pyLog -Force -ErrorAction SilentlyContinue
+    $csRet = "$(@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>$null)[-1])"
+    Complete-SquadalaCharacterSelect $ck $csRet 123 6>$null
+    $kept123 = Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.none')
+    Complete-SquadalaCharacterSelect $ck $csRet 0 6>$null
+    Check ($kept123 -and (Test-Path -LiteralPath $csDirP4) -and -not (Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.none'))) 'p4 built: confirmed; code 123 left the undo state alone'
+    # (e) the start after: there already, no tool run, no RomFS taken out
+    Remove-Item -LiteralPath $pyLog -Force -ErrorAction SilentlyContinue
+    $csText = (@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>&1) | ForEach-Object { "$_" }) -join ' '
+    Check (-not (Test-Path -LiteralPath $pyLog) -and $csText -match '\(there already\)') "p4 next start: there already, nothing run [$csText]"
+    # (f) one copy: a hand copy switched off in profile.json is left; switched on it is set aside
+    $hand = Join-Path $modsP4 'My CS'
+    Write-File (Join-Path $hand 'romfs\Sequence\CharacterMenu.module.ainb') 'his page'
+    New-Item -ItemType Directory -Force -Path (Join-Path $hand 'exefs') | Out-Null
+    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": false}]}'
+    $offSeen = @(Get-KitCharacterSelectCopies $modsP4 'OoT Character Select' | Where-Object { $_.Dir -eq 'My CS' -and $_.Off }).Count
+    $rOff = Resolve-KitCharacterSelectCopies $ck $modsP4
+    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": true}]}'
+    $rOn = Resolve-KitCharacterSelectCopies $ck $modsP4
+    Check ($offSeen -eq 1 -and -not $rOff.Changed -and $rOn.Changed -and -not (Test-Path -LiteralPath $hand) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_My CS'))) 'p4 one copy: off in profile.json -> left; on -> set aside as _My CS'
+    Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 kit mods: a hand copy is never listed'
+    # (g) Uninstall / Reinstall Character Select.bat on a v4 kit: character-select.ps1 acts on Squadala's profile mods
+    $vk = Join-Path $csRoot 'kitv4'
+    foreach ($f in 'kit-paths.ps1', 'character-select.ps1', 'longshot-find.ps1', 'longshot-install.ps1', 'puppet-pack.ps1', 'coop-ini.ps1') {
+        if (Test-Path -LiteralPath (Join-Path $scripts $f)) { Write-File (Join-Path $vk "scripts\$f") ([System.IO.File]::ReadAllText((Join-Path $scripts $f))) }
+    }
+    Write-File (Join-Path $vk 'hookshot\CHARACTER-SELECT.txt') ([System.IO.File]::ReadAllText((Join-Path $ck 'hookshot\CHARACTER-SELECT.txt')))
+    Write-File (Join-Path $vk 'longshot4\Longshot.exe') 'program'
+    Write-File (Join-Path $vk 'longshot4\squadala-program.json') '{"made_for": "v4.0.0"}'
+    $psx = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $ErrorActionPreference = 'Continue'
+    $un = (& $psx -NoProfile -ExecutionPolicy Bypass -File (Join-Path $vk 'scripts\character-select.ps1') -Do uninstall 2>&1 | ForEach-Object { "$_" }) -join ' '
+    $unCode = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Check ($unCode -eq 0 -and (Get-KitCharacterSelectChoice $vk) -eq 'off') "p4 Uninstall on v4: the answer 'off' (the start takes it out of the profile) [$unCode $un]"
+    Write-File (Join-Path $vk 'hookshot\character-select-answer.txt') 'yes'
+    $ErrorActionPreference = 'Continue'
+    $re = (& $psx -NoProfile -ExecutionPolicy Bypass -File (Join-Path $vk 'scripts\character-select.ps1') -Do reinstall 2>&1 | ForEach-Object { "$_" }) -join ' '
+    $reCode = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Check ($reCode -eq 0 -and -not (Test-Path -LiteralPath $csDirP4) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.prev\coop-charsel.txt')) -and (Get-KitCharacterSelectChoice $vk) -eq 'ask') "p4 Reinstall on v4: the profile's copy set aside (kept until built), asked again [$reCode $re]"
+    # (h) the step's 'off' on the profile: taken out (kept for the undo), gone once built
+    Remove-Item -LiteralPath (Join-Path $modsP4 '_OoT Character Select.prev') -Recurse -Force
+    & $putZip
+    $csRet = "$(@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>$null)[-1])"
+    Complete-SquadalaCharacterSelect $ck $csRet 0 6>$null
+    Set-KitCharacterSelectChoice $ck 'off'
+    $csText = (@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>&1) | ForEach-Object { "$_" }) -join ' '
+    $offKept = Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.prev')
+    Complete-SquadalaCharacterSelect $ck $csRet 0 6>$null
+    Check ($offKept -and -not (Test-Path -LiteralPath $csDirP4) -and -not (Test-Path -LiteralPath (Join-Path $modsP4 '_OoT Character Select.prev')) -and $csText -match 'uninstalled now') "p4 off: taken out of the profile's mods, gone once built [$csText]"
+    # (i) the .nup cannot be read: one line naming why, nothing put in, nothing left of the RomFS
+    Set-KitCharacterSelectChoice $ck 'no'
+    & $putZip
+    $env:FAKE_PY_FAIL = '1'
+    $csText = (@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>&1) | ForEach-Object { "$_" }) -join ' '
+    $env:FAKE_PY_FAIL = ''
+    Check ($csText -match "Character Select was not installed: the game's files could not be taken out of .*OoT\.nup \(nup\.NupError: OoT\.nup is damaged\)" -and -not (Test-Path -LiteralPath $csDirP4) -and -not (Test-Path -LiteralPath $romfsP4)) "p4 .nup unreadable: said, nothing put in [$csText]"
+    # (j) a kit without the pin: no step, nothing returned (Complete then does nothing)
+    $noPin = Join-Path $csRoot 'kit-nopin'
+    New-Item -ItemType Directory -Force -Path $noPin | Out-Null
+    Check ("$(Invoke-SquadalaCharacterSelect $noPin $sqP4 $profP4 $nupP4 6>$null)" -eq '') 'p4: a kit without Character Select -> no step'
+
+    # (k) the .nup reader itself (kit-paths.ps1 KitNupRomfsCode) on a real small .nup: base + update laid over, every
+    # folder. Needs a Python with zstandard (TEST_PYTHON, else python on PATH); skipped without one.
+    $realPy = if ($env:TEST_PYTHON) { $env:TEST_PYTHON } else { (Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+    $ErrorActionPreference = 'Continue'
+    if ($realPy -and "$(& $realPy -c 'import zstandard; print(1)' 2>$null)".Trim() -ne '1') { $realPy = '' }
+    $ErrorActionPreference = 'Stop'
+    if (-not $realPy) { Write-Host 'skip p4 .nup reader: no python with zstandard on this PC' } else {
+        $rk = Join-Path $csRoot 'kit-real'
+        Write-File (Join-Path $rk 'tools\puppet_pack\nup.py') ([System.IO.File]::ReadAllText((Join-Path (Split-Path -Parent $release) 'puppet_pack\nup.py')))
+        $realNup = Join-Path $csRoot 'real.nup'
+        $mk = Join-Path $csRoot 'mk.py'
+        Write-File $mk @'
+import sys
+sys.path.insert(0, sys.argv[1])
+import nup
+base = {'Pack/ZsDic.pack.zs': (b'base dict', 0), 'Model/A.bfres.zs': (b'model a', 1), 'Model/Deep/B.txt': (b'deep b', 0)}
+upd = {'Pack/ZsDic.pack.zs': (b'update dict', 1), 'System/Resource/R.rsizetable.zs': (b'table', 0)}
+nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x0100F2C0115B6800, 0x110000, nup.KIND_UPDATE, upd)])
+'@
+        & $realPy -I -B $mk (Join-Path $rk 'tools\puppet_pack') $realNup
+        $rt = @{ Python = $realPy; Nup = $realNup; RomfsDir = (Join-Path $csRoot 'real-romfs'); Why = '' }
+        $got = Get-KitCharselRomfs $rk '' $rt 6>$null
+        $files = @(Get-ChildItem -LiteralPath $rt.RomfsDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($rt.RomfsDir.Length + 1) } | Sort-Object)
+        Check ($got -eq $rt.RomfsDir -and ($files -join '|') -eq 'Model\A.bfres.zs|Model\Deep\B.txt|Pack\ZsDic.pack.zs|System\Resource\R.rsizetable.zs' -and
+               (Read-Text (Join-Path $got 'Pack\ZsDic.pack.zs')) -eq 'update dict' -and (Read-Text (Join-Path $got 'Model\A.bfres.zs')) -eq 'model a') "p4 .nup reader: every file, the update over the base [$got | $($files -join '|') | $($rt.Why)]"
+    }
+} finally {
+    Set-Item function:Invoke-KitFetch -Value $realFetch
+    $script:SquadalaPackPython = ''
+    $env:SQUADALA_HOME = $hadP4.H; $env:OOT_COOP_OFFLINE = $hadP4.O; $env:FAKE_PY_LOG = $hadP4.L; $env:FAKE_PY_FAIL = $hadP4.F
+    Start-Sleep -Milliseconds 300
+    Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
