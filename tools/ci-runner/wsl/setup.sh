@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=2.338.2
 SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
-RUNNERS=${RUNNERS:-3}
+RUNNERS=${RUNNERS:-6}
+# One digit: register.sh and hooks/job-completed.sh match runner-[0-9].
+[[ "$RUNNERS" =~ ^[1-9]$ ]] || { echo "RUNNERS must be 1..9"; exit 1; }
 CI=/opt/squadala-ci
 U=squadala-ci
 HOSTNAME_CI=squadala-ci
@@ -72,7 +74,7 @@ for i in $(seq 1 "$RUNNERS"); do
     fi
     printf '%s\n' "LANG=C.UTF-8" "ACTIONS_RUNNER_HOOK_JOB_STARTED=$CI/hooks/job-started.sh" \
         "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$CI/hooks/job-completed.sh" "RUNNER_TOOL_CACHE=$CI/toolcache" \
-        "AGENT_TOOLSDIRECTORY=$CI/toolcache" "CCACHE_DIR=/var/cache/squadala-ccache" > "$d/.env"
+        "AGENT_TOOLSDIRECTORY=$CI/toolcache" "CCACHE_DIR=/var/cache/squadala-ccache" "SQUADALA_RUNNERS=$RUNNERS" > "$d/.env"
     echo "$PATHLINE" > "$d/.path"
 done
 

@@ -607,6 +607,14 @@ jobs:
         run: |
           { echo "CCACHE_DIR=/var/cache/squadala-ccache"; echo "CCACHE_MAXSIZE=20G"; } >> "$GITHUB_ENV"
           echo "runner $RUNNER_NAME: shared ccache /var/cache/squadala-ccache"
+      # The PC's threads shared between its runners, rounded up (SQUADALA_RUNNERS: each runner's .env, setup.sh).
+      - name: Parallel jobs on the WSL runners
+        if: runner.environment == 'self-hosted'
+        run: |
+          n=${SQUADALA_RUNNERS:-6}
+          j=$(( ($(nproc) + n - 1) / n ))
+          { echo "CMAKE_BUILD_PARALLEL_LEVEL=$j"; echo "CTEST_PARALLEL_LEVEL=$j"; } >> "$GITHUB_ENV"
+          echo "runner $RUNNER_NAME: $(nproc) threads / $n runners = $j parallel jobs"
       - name: Install ccache
         run: sudo apt-get install -y -q ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
       - name: ccache
@@ -651,7 +659,7 @@ jobs:
           -DFETCHCONTENT_SOURCE_DIR_DOCTEST="$GITHUB_WORKSPACE/.deps/doctest"
           -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$GITHUB_WORKSPACE/.deps/monocypher"
       - name: Build
-        run: cmake --build build --parallel 4
+        run: cmake --build build --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
       # The hook code (lichii/hook, hookshot/src) builds into the Hookshot module, and the
       # jobs that build that (windows, linux-longshot) run on main, integrate-*, tags and
       # pull requests only. This step is the one that compiles it on every other push, so a
@@ -668,7 +676,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_SOURCE_DIR_ENET="$GITHUB_WORKSPACE/.deps/enet" \
             -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$GITHUB_WORKSPACE/.deps/monocypher"
-          cmake --build build-hook --target hookshot_coop --parallel 4
+          cmake --build build-hook --target hookshot_coop --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
       - name: ccache stats
         run: ccache --show-stats
       - name: Test
