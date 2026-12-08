@@ -411,7 +411,7 @@ private:
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
         kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
-        kLocalGames, kLocalStart,
+        kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
         kSeedYes, kSeedNo, kSeedOk,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,

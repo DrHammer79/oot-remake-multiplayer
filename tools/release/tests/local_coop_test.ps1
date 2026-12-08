@@ -672,7 +672,7 @@ try {
     Check (($w.Rects[1] -join ',') -eq '960,0,960,1040' -and -not $w.Full[0] -and $w.Clients[0][0] -gt 0) 'layouts: -Work (the in-game test) is tiled as before'
     Check ((Get-KitV4LocalSet 1 0 -Full) -contains 'system/graphics:fullscreen_mode=1' -and -not ((Get-KitV4LocalSet 2 0) -match 'fullscreen_mode') -and (Get-KitV4LocalSet 1 0 -Full) -contains 'system/graphics:fullscreen=0') 'layouts: v4 full-screen slot runs Borderless and still starts windowed'
     $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
-    Check ($lcText.Contains("@('fullscreen_monitor_id', '')") -and ([regex]::Matches($lcText, 'Get-KitLocalLayout \$Players -Kit \$Kit')).Count -eq 4) 'layouts: v3 games 2..N full screen where their window is; every start reads the plan'
+    Check ($lcText.Contains("@('fullscreen_monitor_id', '')") -and ([regex]::Matches($lcText, 'Get-KitLocalLayout \$(Players|parts) -Kit \$Kit')).Count -eq 4) 'layouts: v3 games 2..N full screen where their window is; every start reads the plan'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_layout = monitors') 'coop-options.ini explains local_layout'
     # Review round 2: every start places through Set-KitLocalSlotWindow (v3 page games 2..N: full screen, free = no place);
     # the one Place call is inside Set-KitLocalWindowPlace (placed again when a DPI change moved the window).
@@ -680,6 +680,33 @@ try {
     Check ((Test-KitLocalRectIs @(100, 0, 1060, 1040) @(100, 0, 960, 1040)) -and -not (Test-KitLocalRectIs @(100, 0, 1540, 1560) @(100, 0, 960, 1040)) -and (Test-KitLocalRectIs $null @(0, 0, 1, 1))) 'layouts: a window moved by a DPI change is seen (placed again)'
     Check ($lcText -match "placed again \(monitor scale\)") 'layouts: the place line says placed again'
 
+
+    # The Local co-op page's Start / Place the windows: every running game goes where the plan says.
+    Check ((Get-KitLocalWindowMove $true $true $false $true) -eq 'keep' -and (Get-KitLocalWindowMove $false $false $true $true) -eq 'place' -and
+        (Get-KitLocalWindowMove $false $true $true $true) -eq 'keep' -and (Get-KitLocalWindowMove $false $true $false $true) -eq 'leave' -and
+        (Get-KitLocalWindowMove $false $true $true $false) -eq 'leave') 'running windows: free and right full screen are kept, wrong full screen leaves it first'
+    & {
+        # (made-up running games 2 to 4: player 3 is full screen where the plan wants a window; nothing is started)
+        $script:moved = @(); $script:left = @()
+        function Get-KitLocalRunningIds([string]$Game) { return @{ 2 = 22; 3 = 33; 4 = 44 } }
+        function Get-KitLocalWindowOf([int]$ProcessId) { return [IntPtr]$ProcessId }
+        function Get-KitLocalWindowState([IntPtr]$Handle) { return @{ Full = ($Handle -eq [IntPtr]33); Monitor = @(0, 0, 1920, 1080) } }
+        function Exit-KitLocalFullScreen([IntPtr]$Handle, [int]$Seconds = 5) { $script:left += [int]$Handle; return $true }
+        function Set-KitLocalSlotWindow([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [hashtable]$Layout) { $script:moved += "$Player=$([int]$Handle)" }
+        $r = Join-Path $root 'place-result.txt'
+        $ini = Join-Path $kit 'coop-options.ini'
+        $had = if (Test-Path -LiteralPath $ini) { [System.IO.File]::ReadAllText($ini) } else { $null }
+        [System.IO.File]::WriteAllText($ini, "local_layout = tile`n")
+        $games = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' 11 $r 6>$null)
+        Check ($games.Count -eq 0 -and ($script:moved -join ' ') -eq '1=11 2=22 3=33 4=44') "running windows: game 1 and every running game are placed ($($script:moved -join ' '))"
+        Check (($script:left -join ',') -eq '33') 'running windows: only the full-screen one leaves full screen'
+        # (nothing saved: the full-screen game stays as it is, the others are placed)
+        [System.IO.File]::WriteAllText($ini, '')
+        $script:moved = @(); $script:left = @()
+        $null = Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' 11 $r 6>$null
+        Check (-not $script:left -and ($script:moved -join ' ') -eq '1=11 2=22 4=44') "running windows: nothing saved, a full-screen game stays as it is ($($script:moved -join ' '))"
+        if ($null -eq $had) { Remove-Item -LiteralPath $ini } else { [System.IO.File]::WriteAllText($ini, $had) }
+    }
 
     # --- The start, the kit and collect-logs use it ---
     $play = Read-File (Join-Path $scripts 'play.ps1')
