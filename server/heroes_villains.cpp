@@ -151,6 +151,11 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
   if (!on()) return r;
   tell_sides(r);
   tell_round(r, now_us);
+  for (const auto& [n, other] : players_) {  // takes already running: who is in which enemy
+    if (!other.taken) continue;
+    r.out.push_back(
+        {player, PossessState{n, *other.taken, other.epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
+  }
   return r;
 }
 
