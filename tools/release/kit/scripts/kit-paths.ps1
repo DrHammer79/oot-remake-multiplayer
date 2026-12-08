@@ -4443,6 +4443,13 @@ function Get-KitV4Home {
     return (Join-Path $env:LOCALAPPDATA 'Squadala')
 }
 
+# The record files of the default build in the player's own Longshot version folder $VersionDir, in the builder's
+# order (game-files code_mods.rs BUILDS + DEFAULT_BUILD, folder.rs RECORD_FILES): read by longshot-find.ps1
+# Get-SquadalaBaseUpscalers (play.rs installed_upscalers).
+function Get-KitV4BaseBuildRecords([string]$VersionDir) {
+    return @('longshot_build.json', 'longshot_builder.json', 'longshot.json' | ForEach-Object { Join-Path $VersionDir "builds\default\$_" })
+}
+
 # Every v4 module home on this PC (fix-519 3.3 item 2: Write-KitCoopKitFile writes coop-kit.txt in each): the
 # install's own (<version>\squadala, Get-KitV4Install) and each <Squadala home>\longshot-<version>\squadala that exists
 # (one per Longshot version the player had). $SqHome: default Get-KitV4Home.
