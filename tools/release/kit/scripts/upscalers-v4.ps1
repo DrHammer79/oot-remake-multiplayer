@@ -108,22 +108,13 @@ function Get-SquadalaUpscalersAsked($Was) {
     return $h
 }
 
-# Sets (or with -Clear removes) $Name in install.json's upscalers_asked; nothing when there is no install.json.
-function Set-SquadalaUpscalerAsked([string]$SqHome, [string]$Name, [switch]$Clear) {
-    $was = Read-SquadalaInstallJson $SqHome
-    if (-not $was) { return }
-    $h = [ordered]@{}
-    foreach ($p in $was.PSObject.Properties) { $h[$p.Name] = $p.Value }
-    $asked = Get-SquadalaUpscalersAsked $was
-    if ($Clear) { $asked.Remove($Name) } else { $asked[$Name] = $true }
-    $h['upscalers_asked'] = $asked
-    Write-SquadalaInstallJson $SqHome $h
-}
-
 # The upscalers the player's own Longshot builds with ($Base: longshot-find.ps1 Read-LongshotInstall, its Upscalers
-# from Get-SquadalaBaseUpscalers), plus the answers of the 0.13 kit (hookshot\dlss.txt, fsr4.txt, xess.txt).
-function Get-SquadalaWantedUpscalers([string]$Kit, $Base) {
+# from Get-SquadalaBaseUpscalers), plus the answers of the 0.13 kit (hookshot\dlss.txt, fsr4.txt, xess.txt), plus the
+# profile's own upscalers ($ProfileDir): the builder leaves one out of a build whose license is not held at its pin
+# (build.rs:492-517 drops it from its clone only; profile.json keeps it), so it is asked again.
+function Get-SquadalaWantedUpscalers([string]$Kit, $Base, [string]$ProfileDir = '') {
     $out = @()
+    if ($ProfileDir) { $out += @(Get-SquadalaUpscalers $ProfileDir) }
     if ($Base) { $out += @($Base.Upscalers | ForEach-Object { ([string]$_).ToLowerInvariant() }) }
     foreach ($n in $script:SquadalaUpscalers.Keys) {
         if ($Kit -and (Test-Path -LiteralPath (Join-Path $Kit "hookshot\$n.txt") -PathType Leaf)) { $out += $n }
@@ -132,15 +123,15 @@ function Get-SquadalaWantedUpscalers([string]$Kit, $Base) {
 }
 
 # The start's one question per upscaler (design-v4-dlss P2 step 2): for each upscaler the player's Longshot builds
-# with that Squadala's profile does not have and that was never asked, Read-SquadalaLicenseYes once. Returns the
+# with that Squadala's profile does not have with its license held, and that was never asked, Read-SquadalaLicenseYes once. Returns the
 # arguments for THIS build (Get-SquadalaUpscalerArgs: the whole list, the yes vendors' licenses; none when no yes).
 # $Asked (Get-SquadalaUpscalersAsked) gets every upscaler someone answered for; a start nobody can type into asks
 # nothing and records nothing.
 function Get-SquadalaStartUpscalerArgs([string]$Kit, $Base, [string]$ProfileDir, [hashtable]$Asked) {
     $mine = @(Get-SquadalaUpscalers $ProfileDir)
     $yes = @()
-    foreach ($n in @(Get-SquadalaWantedUpscalers $Kit $Base)) {
-        if ($mine -contains $n -or $Asked[$n]) { continue }
+    foreach ($n in @(Get-SquadalaWantedUpscalers $Kit $Base $ProfileDir)) {
+        if (($mine -contains $n -and (Test-SquadalaLicenseHeld $ProfileDir $n)) -or $Asked[$n]) { continue }
         if (Read-SquadalaLicenseYes $n) { $yes += $n }
         if ($script:SquadalaLicenseAsked) { $Asked[$n] = $true }
     }

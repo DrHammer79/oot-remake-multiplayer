@@ -244,11 +244,12 @@ try {
     Set-Profile @('dlss') @{ nvidia = $d.dlss.Pin }
     $a = @(Get-SquadalaStartUpscalerArgs (Join-Path $tmp 'kit13') ([pscustomobject]@{ Upscalers = @('dlss') }) $prof $askedH)
     Check ($a.Count -eq 0 -and ($script:asks -join ',') -eq 'dlss,fsr4' -and $askedH.fsr4 -and -not $askedH.dlss) 'start: in the profile -> not asked; the 0.13 kit''s fsr4.txt asked, no -> no arguments'
+    # (dropped by the builder: profile.json keeps dlss with the old pin's license -> asked again, yes -> the same list + license)
+    Set-Profile @('dlss') @{ nvidia = 'oldpin' }
+    $askedH = @{}
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp $null $prof $askedH)
+    Check (($a -join ' ') -eq '--upscaler dlss --accept-licenses nvidia' -and ($script:asks -join ',') -eq 'dlss,fsr4,dlss' -and $askedH.dlss) 'start: in the profile with an old license -> asked again; yes -> --upscaler dlss --accept-licenses nvidia'
     $script:SquadalaLicenseAnswer = $null
-    Write-Text (Join-Path $sq 'install.json') '{"v":1,"upscalers_asked":{"dlss":true,"fsr4":true}}'
-    Set-SquadalaUpscalerAsked $sq 'dlss' -Clear
-    $ij = Read-SquadalaInstallJson $sq
-    Check (-not $ij.upscalers_asked.dlss -and $ij.upscalers_asked.fsr4 -and $ij.v -eq 1) 'install.json: one ask cleared, the rest kept'
 
     # --- P2: the fail lines from a --output json log (codes) as well as the text one
     $buildLog = Join-Path $cache 'work\w1\build.log'

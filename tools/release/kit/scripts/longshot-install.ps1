@@ -595,7 +595,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     # (design-v4-dlss P2: what the build.log says of the upscalers; dropped or license not accepted -> asked again)
-    if (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue) {
+    # (not on 123: another start holds the profile, the build.log is that one's or an older one)
+    if ($code -ne 123 -and (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue)) {
         $upEv = @(Get-SquadalaUpscalerEvents $cache)
         foreach ($e in $upEv) {
             Write-Host $e.Line -ForegroundColor Yellow
