@@ -141,6 +141,29 @@ try {
     $at = $inst4.IndexOf('Sync-KitV4OriginalGame $profileDir'); $bt = $inst4.IndexOf("@('build', '--profile'")
     Check ($at -gt 0 -and $bt -gt $at) "original game: longshot-install syncs before the build [$at < $bt]"
 
+    # --- the pack on and trusted through Longshot's own mod commands (C #37 v4-mod-on): enable for Longshot's own off
+    # ("copied") or no entry, never for the player's off; allow asked once per code hash
+    $po = Join-Path $tmp 'ownon'
+    New-Item -ItemType Directory -Force -Path (Join-Path $po 'mods\coop-puppet\exefs') | Out-Null
+    $script:modRuns = @()
+    $script:KitV4ModRun = { param($prog, $a) $script:modRuns += , ($a -join ' ')
+        if ($a -contains 'installed') { return @{ Code = 0; Out = '{"format": 1, "mods": [{"id": "local/coop-puppet", "code_hash": "sha256:aa", "trust": {"accepted": false, "asks": true}}]}' } }
+        if ($a -contains 'allow') { return @{ Code = 1; Out = '' } }
+        return @{ Code = 0; Out = '' } }
+    $pjo = Join-Path $po 'profile.json'
+    Write-Text $pjo '{"mods_recorded": 1, "mods": [ {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false, "copied": true} ]}'
+    $w1 = Enable-KitV4OwnMods 'L.exe' $po ''
+    Write-Text $pjo '{"mods_recorded": 1, "mods": []}'
+    $w2 = Enable-KitV4OwnMods 'L.exe' $po ''
+    Write-Text $pjo '{"mods_recorded": 1, "mods": [ {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false} ]}'
+    $w3 = Enable-KitV4OwnMods 'L.exe' $po ''
+    Check ($w1 -and $w2 -and -not $w3 -and ($script:modRuns -join '|') -eq "--profile $po mod enable local/coop-puppet|--profile $po mod enable local/coop-puppet" -and [System.IO.File]::ReadAllText($pjo).Contains('"on": false}')) "pack on: mod enable for copied-off and no entry, the player's off kept, profile.json not written [$($script:modRuns -join '|')]"
+    $script:modRuns = @()
+    $a1 = Request-KitV4PackAllow 'L.exe' $po ''
+    $a2 = Request-KitV4PackAllow 'L.exe' $po ''
+    Check ($a1 -like 'Not accepted*' -and -not $a2 -and @($script:modRuns | Where-Object { $_ -eq "--profile $po mod allow local/coop-puppet" }).Count -eq 1) "pack allow: asked once through mod allow, a No not asked again for the same code [$($script:modRuns -join '|')]"
+    $script:KitV4ModRun = $null
+
     # --- logs of a profile
     Write-Text (Join-Path $gameB 'logs\longshot_log.txt') 'x'
     Write-Text (Join-Path $gameB 'logs\longshot_log.1.txt') 'x'
@@ -170,6 +193,7 @@ try {
 } finally {
     $script:KitV4InfoRun = $null
     $script:KitV4PlayRun = $null
+    $script:KitV4ModRun = $null
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 

@@ -418,6 +418,10 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
     }
+    # (the pack came after the builder recorded the mods list, so Longshot lists it off: switched on through Longshot's own
+    # mod enable; kit-paths.ps1 Enable-KitV4OwnMods)
+    $ownOn = Enable-KitV4OwnMods $exe $profileDir $cache
+    if ($ownOn) { Write-Host $ownOn }
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }

@@ -2577,9 +2577,11 @@ function Test-KitOwnModName([string]$Name) {
     return $false
 }
 
-# profile.json's "mods" entries: each {Id, Path, On, IdAt, IdEnd, OnAt, OnEnd} with the character spans of its top-level
-# "id" value and "on" value (OnAt -1: none) in $Text; $null when the text is not a list (loader/list.rs's rules, loosely:
-# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on").
+# profile.json's "mods" entries: each {Id, Path, On, IdAt, IdEnd, OnAt, OnEnd, Copied, CopiedKeyAt, CopiedEnd, At, End}
+# with the character spans of its top-level "id" value, "on" value (OnAt -1: none), "copied" member (key to value end;
+# CopiedKeyAt -1: none; Copied: its value is true) and the entry itself in $Text; $null when the text is not a list (loader/list.rs's rules, loosely:
+# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on"). The "mods" array's
+# span (its '[' to past its ']') is left in $script:KitProfileModsSpan ($null: no "mods").
 function Get-KitProfileEntries([string]$Text) {
     $i = 0
     $n = $Text.Length
@@ -2614,6 +2616,7 @@ function Get-KitProfileEntries([string]$Text) {
         $k = & $skipWs ($k + 1)
         while ($k -lt $n -and $Text[$k] -ne '}') {
             if ($Text[$k] -ne '"') { return $null }
+            $ks = $k
             $ke = & $valueEnd $k
             try { $key = ConvertFrom-Json ($Text.Substring($k, $ke - $k)) } catch { return $null }
             $k = & $skipWs $ke
@@ -2621,7 +2624,7 @@ function Get-KitProfileEntries([string]$Text) {
             $vs = & $skipWs ($k + 1)
             $ve = & $valueEnd $vs
             if ($ve -lt 0) { return $null }
-            if (-not $m.ContainsKey($key)) { $m[$key] = @($vs, $ve) }
+            if (-not $m.ContainsKey($key)) { $m[$key] = @($vs, $ve, $ks) }
             $k = & $skipWs $ve
             if ($k -lt $n -and $Text[$k] -eq ',') { $k = & $skipWs ($k + 1) }
         }
@@ -2632,9 +2635,11 @@ function Get-KitProfileEntries([string]$Text) {
     try { [void](ConvertFrom-Json $Text.Substring($i)) } catch { return $null }
     $top = & $members $i
     if ($null -eq $top) { return $null }
+    $script:KitProfileModsSpan = $null
     if (-not $top.ContainsKey('mods')) { return ,@() }
     $k = $top['mods'][0]
     if ($Text[$k] -ne '[') { return $null }
+    $script:KitProfileModsSpan = @($top['mods'][0], $top['mods'][1])
     $out = New-Object System.Collections.Generic.List[object]
     $seen = @{}
     $k = & $skipWs ($k + 1)
@@ -2658,11 +2663,19 @@ function Get-KitProfileEntries([string]$Text) {
             $pt = $Text.Substring($e['path'][0], $e['path'][1] - $e['path'][0])
             if ($pt[0] -eq '"') { $path = ConvertFrom-Json $pt }
         }
+        $copied = $false
+        $cAt = -1; $cEnd = -1
+        if ($e.ContainsKey('copied')) {
+            $cAt = $e['copied'][2]; $cEnd = $e['copied'][1]
+            $copied = ($Text.Substring($e['copied'][0], $cEnd - $e['copied'][0]) -ceq 'true')
+        }
+        $entEnd = & $valueEnd $k
         if (-not $seen.ContainsKey($id)) {
             $seen[$id] = $true
-            $out.Add([pscustomobject]@{ Id = $id; Path = $path; On = $on; IdAt = $idSpan[0]; IdEnd = $idSpan[1]; OnAt = $onAt; OnEnd = $onEnd })
+            $out.Add([pscustomobject]@{ Id = $id; Path = $path; On = $on; IdAt = $idSpan[0]; IdEnd = $idSpan[1]; OnAt = $onAt; OnEnd = $onEnd
+                Copied = $copied; CopiedKeyAt = $cAt; CopiedEnd = $cEnd; At = $k; End = $entEnd })
         }
-        $k = & $skipWs (& $valueEnd $k)
+        $k = & $skipWs $entEnd
         if ($k -lt $n -and $Text[$k] -eq ',') { $k = & $skipWs ($k + 1) }
     }
     return ,$out.ToArray()
@@ -2791,6 +2804,64 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
     }
 }
 
+# Longshot 4's own mod commands for a profile (C #37 v4-mod-on: co-op's pack is switched and trusted through Longshot,
+# never by an edit of profile.json or trust.json): Longshot.exe --profile <dir> <arguments>, LONGSHOT_CACHE the
+# player's cache. @{ Code; Out } (stdout). $script:KitV4ModRun (tests): a scriptblock (program, arguments) -> the same.
+$script:KitV4ModRun = $null
+function Invoke-KitV4ModCommand([string]$Program, [string]$ProfileDir, [string]$Cache, [string[]]$Arguments) {
+    $a = @('--profile', $ProfileDir) + $Arguments
+    if ($script:KitV4ModRun) { return (& $script:KitV4ModRun $Program $a) }
+    $had = $env:LONGSHOT_CACHE
+    try {
+        if ($Cache) { $env:LONGSHOT_CACHE = $Cache }
+        $o = & $Program @a 2>$null
+        return @{ Code = $LASTEXITCODE; Out = (@($o) -join "`n") }
+    } finally { $env:LONGSHOT_CACHE = $had }
+}
+
+# The pack on (C #37 v4-mod-on). Longshot 4 lists a folder of mods\ that arrived after its list was recorded as off,
+# "copied": true (loader/list.rs RECORDED, COPIED): the first install made the puppet pack while the builder recorded
+# the list, so the pack started off and the title had no Multiplayer row. Longshot's own `mod enable` switches it on
+# (it records a folder the list lacks first; an emulator-layout folder waits for no acceptance: modtool service.rs
+# switch_allowed, emulator_folder) when profile.json (read only) has no entry for it, or one off with "copied" (never
+# switched by the player: a switch takes "copied" out). An entry the player switched off stays off. The line, or ''.
+function Enable-KitV4OwnMods([string]$Program, [string]$ProfileDir, [string]$Cache) {
+    if (-not $Program -or -not $ProfileDir) { return '' }
+    if (-not (Test-Path -LiteralPath (Join-Path $ProfileDir 'mods\coop-puppet') -PathType Container)) { return '' }
+    $entries = $null
+    try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText((Join-Path $ProfileDir 'profile.json'))) } catch { }
+    if ($null -eq $entries) { return '' }
+    $e = @($entries | Where-Object { "$($_.Path)" -ieq 'mods/coop-puppet' -or "$($_.Id)" -ieq 'local/coop-puppet' })[0]
+    if ($e -and ($e.On -or -not $e.Copied)) { return '' }
+    $r = Invoke-KitV4ModCommand $Program $ProfileDir $Cache @('mod', 'enable', 'local/coop-puppet')
+    if ($r.Code -eq 0) { return 'Co-op''s puppet pack is switched on in Longshot''s mods list.' }
+    return "Co-op's puppet pack could not be switched on (Longshot.exe mod enable: code $($r.Code)); the title may have no Multiplayer row."
+}
+
+# The pack's code patch (exefs: the Character Select tab) waits for the player's Accept on Longshot 4 (trust.json,
+# loader/trust.rs; the run log's "not applied: it waits for the player to accept it"). The kit asks through Longshot's
+# own window (Longshot.exe mod allow: only the player's Accept writes anything; C #37 option 1), once per code: the
+# code hash asked for is kept in <profile>\squadala\coop-allow-asked.txt, so a No is not asked again until the pack's
+# code changes (delete that file to be asked again). The line said, or ''.
+function Request-KitV4PackAllow([string]$Program, [string]$ProfileDir, [string]$Cache) {
+    if (-not $Program -or -not $ProfileDir) { return '' }
+    if (-not (Test-Path -LiteralPath (Join-Path $ProfileDir 'mods\coop-puppet\exefs') -PathType Container)) { return '' }
+    try {
+        $r = Invoke-KitV4ModCommand $Program $ProfileDir $Cache @('--output', 'json', 'mod', 'installed')
+        if ($r.Code -ne 0) { return '' }
+        $m = @((ConvertFrom-Json $r.Out).mods | Where-Object { $_.id -eq 'local/coop-puppet' })[0]
+        if (-not $m -or -not $m.trust -or $m.trust.asks -ne $true) { return '' }
+        $asked = Join-Path $ProfileDir 'squadala\coop-allow-asked.txt'
+        $hash = "$($m.code_hash)"
+        if ((Test-Path -LiteralPath $asked) -and ("$(Get-Content -LiteralPath $asked -Raw -ErrorAction SilentlyContinue)".Trim() -eq $hash)) { return '' }
+        [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $asked))
+        [System.IO.File]::WriteAllText($asked, $hash, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host 'Co-op''s puppet pack changes the game''s code for the Character Select tab. Longshot asks you to accept it once: a window opens.'
+        $a = Invoke-KitV4ModCommand $Program $ProfileDir $Cache @('mod', 'allow', 'local/coop-puppet')
+        if ($a.Code -eq 0) { return 'Accepted: the Character Select tab is on.' }
+        return 'Not accepted: the game starts without the Character Select tab. To be asked again, delete squadala\coop-allow-asked.txt in the profile folder.'
+    } catch { return '' }
+}
 # The Mods tab's list (<mods>\coop-mods.list, "coop-mods 1") names $Name (the path under mods with '/') off: the first
 # row for it, as the game reads it. No list, another version, or no row: on; no row in a list with the "default off"
 # line (Original game, hos_coop_mods.h): off.
@@ -4404,6 +4475,13 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     # (Original game: the profile's list in step before the builder reads it for its build and stamp)
     $orig = if ($Layout) { Sync-KitV4OriginalGame $Layout.Profile $Layout.ModuleHome } else { '' }
     if ($orig) { Write-Host $orig }
+    # (the pack on and its code patch accepted by the player once, through Longshot's own mod commands)
+    if ($Layout) {
+        $ownOn = Enable-KitV4OwnMods $Layout.Program $Layout.Profile $Layout.Cache
+        if ($ownOn) { Write-Host $ownOn }
+        $allow = Request-KitV4PackAllow $Layout.Program $Layout.Profile $Layout.Cache
+        if ($allow) { Write-Host $allow }
+    }
     $run = $Layout.RunLog
     $old = [System.IO.Path]::ChangeExtension($run, '.1.log')
     if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
