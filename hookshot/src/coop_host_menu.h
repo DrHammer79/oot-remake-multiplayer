@@ -72,10 +72,10 @@ struct Hooks {
 std::uint8_t HostMaxPlayers(std::uint8_t asked);
 
 // The server's start difficulty from HosCoopHostOptions::difficulty and its custom values (life, damage, enemies):
-// 0 or a code past custom automatic; custom values kept within the sliders' ends. (Declared with the protocol type
+// 0 or a code past custom is Normal, scaled; custom values kept within the sliders' ends. (Declared with the protocol type
 // incomplete: coop/protocol/difficulty.hpp's std::min would meet windows.h's macro in coop_hookshot.cpp.)
 coop::protocol::DifficultyChoice HostDifficulty(std::uint8_t code, std::uint16_t life, std::uint16_t damage,
-                                                std::uint16_t enemies);
+                                                std::uint16_t enemies, bool no_scale = false);
 
 class Menu {
 public:
@@ -115,6 +115,7 @@ private:
         // (HosCoopHostOptions::difficulty and its custom values, as given: the server's start choice, RunHost)
         std::uint8_t difficulty = 0;
         std::uint16_t difficulty_life = 100, difficulty_damage = 100, difficulty_enemies = 100;
+        bool difficulty_no_scale = false;
     };
     struct JoinJob {
         std::string name, password;

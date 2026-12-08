@@ -282,8 +282,8 @@ const std::vector<Command>& Commands() {
         // Difficulty (docs/play-online.md "Difficulty"; lichii/hook/coop_difficulty.cpp ParseCommand).
         {"/difficulty", "Says the difficulty in this game: enemies' life, the damage they deal and how many there are."},
         {"/difficulty hard",
-         "The host only: auto, easy, normal or hard, for everyone. Auto: more as more players join. The same as "
-         "Difficulty in Co-op settings while you host."},
+         "The host only: easy, normal or hard, for everyone; /difficulty scale on or off: whether it grows with the "
+         "players. The same as Difficulty in Co-op settings while you host."},
         {"/difficulty custom 150 125 200",
          "The host only: your own values in percent: life 25 to 500, damage 25 to 400, enemies 100 to 300, in steps "
          "of 25."},
@@ -322,21 +322,14 @@ std::vector<std::string> MicChoices(const std::vector<std::string>& listed, cons
 }
 
 int DifficultyIndex(const CoopDifficulty::Choice& choice) {
-    if (choice.auto_scale) {
-        return 0;
-    }
-    return 1 + std::clamp(static_cast<int>(choice.preset), 0, kDifficultyRows - 2);   // (easy 0 ... custom 3)
+    return std::clamp(static_cast<int>(choice.preset), 0, kDifficultyRows - 1);   // (easy 0 ... custom 3)
 }
 
-CoopDifficulty::Choice DifficultyAt(const CoopDifficulty::Choice& now, const CoopDifficulty::Values& in_force,
-                                    int index) {
+CoopDifficulty::Choice DifficultyAt(const CoopDifficulty::Choice& now, int index) {
     index = ((index % kDifficultyRows) + kDifficultyRows) % kDifficultyRows;
-    if (index == 0) {
-        return CoopDifficulty::WithAuto(now, true);
-    }
-    const auto preset = static_cast<CoopDifficulty::Preset>(index - 1);
+    const auto preset = static_cast<CoopDifficulty::Preset>(index);
     if (preset == CoopDifficulty::Preset::custom && DifficultyIndex(now) != index) {
-        return CoopDifficulty::WithSlider(now, in_force, CoopDifficulty::Slider::hp, 0);   // (custom: where it is now)
+        return CoopDifficulty::WithSlider(now, CoopDifficulty::Slider::hp, 0);   // (custom: from the level before)
     }
     return CoopDifficulty::WithPreset(now, preset);
 }
@@ -982,7 +975,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "A downed player waits for a revive instead of falling: on or off, the bleed-out time, the "
                        "revive hold and the hearts a revive gives."});
         out.push_back({PageRow("Difficulty", difficulty.empty() ? std::string() : difficulty.front().row.value),
-                       Act::kOpenDifficulty, "How tough the enemies are: Automatic, Easy, Normal, Hard or Custom."});
+                       Act::kOpenDifficulty, "How tough the enemies are: Easy, Normal, Hard or Custom, scaled with the players or not."});
         take({Act::kRace, Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
                        "What the players share: Gold Skulltulas and floor switches."});
@@ -2302,6 +2295,7 @@ void Menu::Decide(Act act) {
     case Act::kNgPlus:
     case Act::kSaveSet:
     case Act::kDifficulty:
+    case Act::kDifficultyScale:
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
     case Act::kDifficultyCount:
@@ -2546,6 +2540,7 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSaveSet, mp_saves_ ? "multiplayer" : "solo"};
         break;
     case Act::kDifficulty:
+    case Act::kDifficultyScale:
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
     case Act::kDifficultyCount: {   // (the host's: the server says it to everyone, the chat says it then; with no
@@ -2554,11 +2549,12 @@ void Menu::Change(Act act, int step) {
             break;
         }
         const CoopDifficulty::Choice now = DifficultyShown();
-        const CoopDifficulty::Values in_force = DifficultyValuesShown();
         const int way = step < 0 ? -1 : 1;
         const CoopDifficulty::Choice next =
-            act == Act::kDifficulty ? DifficultyAt(now, in_force, DifficultyIndex(now) + way)
-            : CoopDifficulty::WithSlider(now, in_force,
+            act == Act::kDifficulty ? DifficultyAt(now, DifficultyIndex(now) + way)
+            : act == Act::kDifficultyScale
+                ? CoopDifficulty::WithAuto(now, step > 0 ? true : step < 0 ? false : !now.auto_scale)
+            : CoopDifficulty::WithSlider(now,
                                          act == Act::kDifficultyLife     ? CoopDifficulty::Slider::hp
                                          : act == Act::kDifficultyDamage ? CoopDifficulty::Slider::damage
                                                                          : CoopDifficulty::Slider::count,
@@ -3059,10 +3055,9 @@ void Menu::SetDifficulty(const DifficultyState& state, int players) {
     // (the host's change stays shown until the server says it, or the session is no longer the host's)
     if (difficulty_wish_) {
         const CoopDifficulty::Choice& w = *difficulty_wish_;
-        const bool said = state.choice.auto_scale == w.auto_scale &&
-                          (w.auto_scale || (state.choice.preset == w.preset &&
-                                            (w.preset != CoopDifficulty::Preset::custom ||
-                                             state.values == coop::protocol::clamp_difficulty(w.custom))));
+        const bool said = state.choice.auto_scale == w.auto_scale && state.choice.preset == w.preset &&
+                          (w.preset != CoopDifficulty::Preset::custom ||
+                           state.choice.custom == coop::protocol::clamp_difficulty(w.custom));
         // (not in a session: the next lobby's, kept by the module at once; a host's wish is kept the same way, so
         // one that the session's end overtook is said there too)
         const bool lobby_said = !state.connected && state.next == w;
@@ -3090,9 +3085,9 @@ bool Menu::DifficultyEditable() const {
 
 // The Difficulty rows: the host's choice with its arrows (and Custom's three sliders), or the guest's, read only.
 void Menu::DifficultyLines(std::vector<Line>& out) const {
-    static const char* const kNames[kDifficultyRows] = {"Automatic", "Easy", "Normal", "Hard", "Custom"};
+    static const char* const kNames[kDifficultyRows] = {"Easy", "Normal", "Hard", "Custom"};
     if (!difficulty_.connected && InSession()) {   // (joining, or a server that says none: the game as it is)
-        Row r = Choice("Difficulty", "Normal");
+        Row r = Choice("Level", "Normal");
         r.left = r.right = false;
         r.fixed = true;
         out.push_back({r, Act::kDifficulty, "This game's server does not say a difficulty: enemies as in the game."});
@@ -3108,32 +3103,41 @@ void Menu::DifficultyLines(std::vector<Line>& out) const {
         const std::string first = CoopI18n::Tr(now);
         return first + (first == now ? ". " : "。") + CoopI18n::Tr(rest);
     };
-    Row r = Choice("Difficulty", kNames[DifficultyIndex(shown)]);
+    Row r = Choice("Level", kNames[DifficultyIndex(shown)]);
+    Row scale = Choice("Scale with players", shown.auto_scale ? "On" : "Off");
+    scale.on = shown.auto_scale;
+    const char* const scale_help =
+        "On: the level grows as more players join. Off: the level's own values, whoever joins or leaves.";
     if (!difficulty_.connected) {   // (no session: the lobby this player makes next starts with it)
         out.push_back({r, Act::kDifficulty,
                        help("For the game you host: everyone plays with it from the start, and the game lists show "
-                            "it. Automatic: more as more players join. Custom: your values on the rows below. "
-                            "Playing alone, enemies are as in the game.")});
+                            "it. Easy, Normal, Hard or Custom (your values on the rows below). Playing alone, "
+                            "enemies are as in the game.")});
     } else if (!difficulty_.can_edit) {
         r.left = r.right = false;
         r.fixed = true;
+        scale.left = scale.right = false;
+        scale.fixed = true;
         out.push_back({r, Act::kDifficulty, help("Only the host can change it.")});
+        out.push_back({scale, Act::kDifficultyScale, "Only the host can change it."});
         return;
     } else {
         out.push_back({r, Act::kDifficulty,
                        help("For everyone in your game: enemies' life, the damage they deal and how many there are. "
-                            "Automatic: more as more players join. Custom: your own values on the rows below. Also "
-                            "/difficulty in the chat.")});
+                            "Easy, Normal, Hard or Custom (your values on the rows below). Also /difficulty in the "
+                            "chat.")});
     }
-    if (shown.auto_scale || shown.preset != CoopDifficulty::Preset::custom) {
+    out.push_back({scale, Act::kDifficultyScale, scale_help});
+    if (shown.preset != CoopDifficulty::Preset::custom) {
         return;
     }
+    const CoopDifficulty::Values level = coop::protocol::level_difficulty(shown);   // (before the scaling)
     const auto percent = [](std::uint16_t v) { return std::to_string(v) + "%"; };
-    out.push_back({Choice("Enemy life", percent(values.hp_pct)), Act::kDifficultyLife,
+    out.push_back({Choice("Enemy life", percent(level.hp_pct)), Act::kDifficultyLife,
                    "How much life enemies and bosses have: 25% to 500% of the game's, in steps of 25."});
-    out.push_back({Choice("Enemy damage", percent(values.damage_pct)), Act::kDifficultyDamage,
+    out.push_back({Choice("Enemy damage", percent(level.damage_pct)), Act::kDifficultyDamage,
                    "How much damage enemies and bosses deal to players: 25% to 400% of the game's, in steps of 25."});
-    out.push_back({Choice("Enemies", percent(values.count_pct)), Act::kDifficultyCount,
+    out.push_back({Choice("Enemies", percent(level.count_pct)), Act::kDifficultyCount,
                    "How many enemies: 100% is the game's, 200% one more beside each, up to 300%, in steps of 25."});
 }
 

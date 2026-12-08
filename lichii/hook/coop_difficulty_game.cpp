@@ -99,7 +99,7 @@ proto::Difficulty Message(const Choice& choice) {
     proto::Difficulty m;
     m.auto_scale = choice.auto_scale;
     m.preset = choice.preset;
-    m.values = proto::clamp_difficulty(choice.custom);
+    m.custom = proto::clamp_difficulty(choice.custom);
     return m;
 }
 
@@ -191,9 +191,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.can_edit = client.is_host();
     g.state.choice.auto_scale = m->auto_scale;
     g.state.choice.preset = m->preset;
-    if (!m->auto_scale && m->preset == Preset::custom) {
-        g.state.choice.custom = m->values;  // the host's sliders
-    }
+    g.state.choice.custom = m->custom;  // the host's sliders
     g.state.values = m->values;
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
@@ -268,7 +266,7 @@ void Frame(coop::host::Session* session) {
         if (g.wish) {
             send = std::exchange(g.wish, std::nullopt);
             g.offered = true;  // the host chose here: the kept one is this one
-        } else if (OffersKept(g.state.can_edit, g.state.set_by, Kept(g), g.offered, g.state.choice.auto_scale)) {
+        } else if (OffersKept(g.state.can_edit, g.state.set_by, Kept(g), g.offered, g.state.choice)) {
             send = g.kept;
             g.offered = true;
         }
@@ -309,8 +307,8 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
             line = "Difficulty: " + Describe(now.choice, now.values, client.players().size());
             return;
         case Command::Kind::bad:
-            line = "difficulty: /difficulty auto, easy, normal or hard, or /difficulty custom <life> <damage> "
-                   "<enemies> (life 25-500, damage 25-400, enemies 100-300, steps of 25)";
+            line = "difficulty: /difficulty auto, easy, normal or hard, /difficulty scale on or off, or /difficulty "
+                   "custom <life> <damage> <enemies> (life 25-500, damage 25-400, enemies 100-300, steps of 25)";
             return;
         case Command::Kind::change:
             if (!client.is_host()) {

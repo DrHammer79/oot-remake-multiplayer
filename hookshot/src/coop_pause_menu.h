@@ -80,14 +80,13 @@ std::string TitleGameName(const std::string& name, const std::string& host, std:
 // that order (0-4), as the host's choice shows it, and the choice at one of them. Custom from another starts at the
 // values in force, so the sliders open where the game is.
 // (protocol types only here: coop_difficulty.h uses std::max, which a file with windows.h before this one breaks)
-constexpr int kDifficultyRows = 5;
+constexpr int kDifficultyRows = 4;   // the Level row: Easy, Normal, Hard, Custom
 // The Find a game page (Hookshot's menu, F1) lists this many games a page, under a "Page  < 2/3 >" row that Left and
 // Right (or A) turn, round (row 264, coop_list_pages.h: every game list pages; none runs on under the menu's scroll).
 // The title's own Join list pages on its buttons instead (CoopTitleNative::LookFor).
 inline constexpr int kFindPerPage = 8;
 int DifficultyIndex(const coop::protocol::DifficultyChoice& choice);
-coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now,
-                                              const coop::protocol::DifficultyValues& in_force, int index);
+coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now, int index);
 // The session's difficulty as CoopDifficulty::Get says it (its State, field for field).
 struct DifficultyState {
     bool connected = false;   // in a session, and the server has said its difficulty
@@ -420,7 +419,7 @@ private:
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kOriginal,
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
-        kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
+        kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
         kSeedYes, kSeedNo, kSeedOk,
