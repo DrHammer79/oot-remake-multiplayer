@@ -99,7 +99,7 @@ Each game's log `longshot_log.txt` (in the `logs` folder of its game folder) say
 
 [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) is a free Windows tool. It does what the section above does by hand, in one click, for 2 to 4 players: it starts one copy of the game per player and places the windows to fill the screen (or several screens). Player 1's game hosts on this PC, and the others join it. Longshot only.
 
-**Nucleus Co-op is for 0.13.x kits.** On 0.14.0 use `Start Squadala Local Co-op.bat` ([local-coop.md](local-coop.md#two-monitors): *Own monitor each*, chosen before the games open); it needs no Nucleus.
+**Nucleus Co-op is for 0.13.x kits.** On 0.14.0 use `Start Squadala Local Co-op.bat` ([local-coop.md](local-coop.md#two-monitors): *One monitor each*, chosen before the games open); it needs no Nucleus.
 
 Split screen is **experimental** in this release: each player runs a **full game**. Each copy takes about 10 GB of RAM, so 2 players need about 20 GB free and 4 need about 40 GB, and a strong graphics card, with its memory for each copy. Without Nucleus, `Start Squadala.bat` does the same from one kit ([above](#two-to-four-players-on-one-pc)); Nucleus adds friends on other PCs joining the same session. Native split screen (one game, one world, every player's view in it; [local-coop.md](local-coop.md)) comes in a later release.
 

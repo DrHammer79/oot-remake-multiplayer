@@ -300,7 +300,7 @@ function Get-KitLocalProblems([string]$Kit, [int]$Players, [object[]]$Monitors =
 # The words for each local_layout (the setup window's list, the hint's "last setup").
 $script:KitLocalLayoutWords = [ordered]@{
     auto = 'Auto: own monitor each if there are enough, else shared'
-    monitors = 'Full screen, one monitor each'
+    monitors = 'One monitor each (full screen or window per player)'
     side = 'Side by side (one monitor)'
     stacked = 'Top and bottom (one monitor)'
     quarters = 'Quarters (one monitor)'
@@ -327,7 +327,7 @@ function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
     $looks = @(1..4 | ForEach-Object { @{ Name = ''; Color = '' } })
     $v4 = Test-KitLocalV4 $Kit
     return @{ Players = $Players; V4 = $v4; Split = ((Get-KitLocalSplitWanted $Kit) -and -not $v4); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
-        Monitors = @($c.Monitors); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks
+        Monitors = @($c.Monitors); Full = @($c.Full); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks
         Pads = @($c.Pads) }
 }
 
@@ -350,6 +350,11 @@ function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     $set = @(, @('local_players', "$($Choice.Players)"))
     if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
     $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
+    if ($Choice.ContainsKey('Full')) {   # (local_full, positional as local_monitors; a caller without Full keeps the file's)
+        $fl = @($Choice.Full | ForEach-Object { "$_".Trim().ToLowerInvariant() })
+        while ($fl.Count -and -not $fl[-1]) { $fl = @($fl | Select-Object -First ($fl.Count - 1)) }
+        $set += , @('local_full', ($fl -join ','))
+    }
     if ($Choice.ContainsKey('Pads')) { $set += , @('local_pads', (@($Choice.Pads | Select-Object -First ([int]$Choice.Players) | ForEach-Object { "$_".Trim() }) -join ',')) }   # (local-pads.ps1)
     if ($c1) { $set += , @('color', $c1) }
     foreach ($kv in $set) { $text = Set-KitLocalIniValue $text $kv[0] $kv[1] -Spaced }
@@ -358,7 +363,7 @@ function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
 
 # ---- Named setups (design-local-display-361 row R4, issue #361: "Desk", "TV"...) ----
 # Up to $script:KitLocalPresetMax setups the setup window's "Save as" keeps in the kit's coop-options.ini, one line each:
-#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads=
+#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads= | full=window
 # (N = 1..3; the keys as Save-KitLocalSetup's local_* keys; a key it does not know is skipped, so a later kit may add one).
 # Nothing is written until a player presses Save as; the last setup (local_layout..., the hint's L) stays what Start
 # saves, as before. Looks (names, tunics) are not part of a setup: each player keeps their own.
@@ -378,6 +383,7 @@ function ConvertTo-KitLocalPresetLine([string]$Name, [hashtable]$Choice) {
     while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
     $parts = @((Get-KitLocalPresetName $Name), "players=$n", "split=$(if ($Choice.Split) { 'on' } else { 'off' })", "layout=$("$($Choice.Layout)".ToLowerInvariant())",
         "monitors=$($mon -join ',')", "share=$("$($Choice.Share)".ToLowerInvariant())", "fit=$("$($Choice.Fit)".ToLowerInvariant())")
+    if ($Choice.ContainsKey('Full')) { $fl = @(@($Choice.Full) | Select-Object -First $n | ForEach-Object { "$_".Trim().ToLowerInvariant() }); while ($fl.Count -and -not $fl[-1]) { $fl = @($fl | Select-Object -First ($fl.Count - 1)) }; $parts += "full=$($fl -join ',')" }
     if ($Choice.ContainsKey('Pads')) { $parts += "pads=$((@($Choice.Pads) | Select-Object -First $n | ForEach-Object { "$_".Trim() }) -join ',')" }
     return ($parts -join ' | ')
 }
@@ -398,6 +404,8 @@ function ConvertFrom-KitLocalPresetLine([string]$Line) {
     $mon = @(("$($kv['monitors'])" -split ',') | ForEach-Object { $_.Trim() })
     while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
     $c = @{ Players = [int]$kv['players']; Split = ("$($kv['split'])" -ieq 'on'); Layout = $layout; Monitors = $mon; Share = $share; Fit = $fit }
+    $c.Full = @(("$($kv['full'])" -split ',') | ForEach-Object { $v = $_.Trim().ToLowerInvariant(); if ($v -in @('full', 'window')) { $v } else { '' } })   # (none: auto, a setup saved before local_full)
+    while ($c.Full.Count -and -not $c.Full[-1]) { $c.Full = @($c.Full | Select-Object -First ($c.Full.Count - 1)) }
     if ($kv.ContainsKey('pads')) { $c.Pads = @(("$($kv['pads'])" -split ',') | ForEach-Object { $_.Trim() }) }
     return @{ Name = $name; Choice = $c }
 }
@@ -964,9 +972,13 @@ function Get-KitLocalChoice([string]$Kit) {
     if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
     $mon = @(("$(Get-KitLocalIniValue $text 'local_monitors')" -split ',') | ForEach-Object { $_.Trim() })   # (positional: '' = that player's monitor chosen for them)
         while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    # (local_full, positional like local_monitors: full | window | '' = auto; a word not known is said by Get-KitLocalPlan)
+    $full = @(("$(Get-KitLocalIniValue $text 'local_full')" -split ',') | ForEach-Object { $_.Trim().ToLowerInvariant() })
+    while ($full.Count -and -not $full[-1]) { $full = @($full | Select-Object -First ($full.Count - 1)) }
     return @{
         Layout = "$(Get-KitLocalIniValue $text 'local_layout')".ToLowerInvariant()
         Monitors = $mon
+        Full = $full
         Share = "$(Get-KitLocalIniValue $text 'local_share')".ToLowerInvariant()
         Fit = "$(Get-KitLocalIniValue $text 'local_fit')".ToLowerInvariant()
         Pads = @(("$(Get-KitLocalIniValue $text 'local_pads')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne $null })   # (positional, local-pads.ps1)
@@ -996,8 +1008,9 @@ function Get-KitLocalMonitorLabel($Monitor) {
 # pixels; $null: free); Full (the game's own full screen on its monitor); Dpi; Screen = the monitor's [x, y, w, h] };
 # Notes (said, the start goes on); Problems (said in yellow; phase 1 has no setup window: the start still goes on) }.
 # local_layout: tile (missing: as before), side, stacked, quarters (all on player 1's monitor, the primary unless
-# local_monitors says), monitors (own monitor each, full screen), auto (monitors when there are enough, else shared),
-# free (no place, no shape). local_monitors: each player's monitor by device name or number. local_share: how 2+
+# local_monitors says), monitors (own monitor each, full screen unless local_full says window), auto (monitors when
+# there are enough, else shared), free (no place, no shape). local_monitors: each player's monitor by device name or
+# number. local_full: each player's full | window | '' (auto) when alone on a monitor. local_share: how 2+
 # players on one monitor tile under monitors/auto (side). local_fit: fill (the window's own shape) or 16:9.
 function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice) {
     $notes = @(); $problems = @()
@@ -1017,6 +1030,13 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
     $primary = @($Monitors | Where-Object { $_.Primary })[0]
     if (-not $primary) { $primary = $Monitors[0] }
     $specs = @($Choice.Monitors)
+    # (local_full: each player's screen when alone on a monitor; '' = auto: full screen under monitors/auto, as before)
+    $specsFull = @($Choice.Full)
+    $want = @(for ($p = 1; $p -le $Players; $p++) {
+        $v = if ($specsFull.Count -ge $p) { "$($specsFull[$p - 1])".Trim().ToLowerInvariant() } else { '' }
+        if ($v -and $v -notin @('full', 'window')) { $notes += "local_full = $v for player $p is not known (full, window or empty): auto."; $v = '' }
+        $v
+    })
     $on = @()
     for ($p = 1; $p -le $Players; $p++) {
         $spec = if ($specs.Count -ge $p) { "$($specs[$p - 1])" } else { '' }
@@ -1041,20 +1061,25 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
         $ps = @($groups[$k]); $m = $on[$ps[0] - 1]
         $scr = @($m.Rect[0], $m.Rect[1], ($m.Rect[2] - $m.Rect[0]), ($m.Rect[3] - $m.Rect[1]))
         $wk = $m.Work
-        $full = $own -and $ps.Count -eq 1
+        $alone = $ps.Count -eq 1
         $rects = @()
         if ($layout -eq 'free') {
             $rects = New-Object object[] $ps.Count
-        } elseif ($full) {
-            $rects = @(, @($wk[0], $wk[1], ($wk[2] - $wk[0]), ($wk[3] - $wk[1])))
+        } elseif ($alone) {
+            $rects = @(, @($wk[0], $wk[1], ($wk[2] - $wk[0]), ($wk[3] - $wk[1])))   # (full screen or a window filling the work area)
         } else {
             $shape = if ($own) { $share } else { $layout }
             $g = Get-KitLocalGrid $wk $ps.Count $shape
             if ($g[2] -ne $shape) { $notes += "$(Get-KitLocalMonitorLabel $m): $($ps.Count) windows top and bottom would be too thin or too wide; they go $($words[$g[2]])." }
             $rects = Get-KitLocalRects $wk $ps.Count $shape
             if ($own) { $shared += "players $($ps -join ' and ') share $(Get-KitLocalMonitorLabel $m) $($words[$g[2]])" }
+            $fw = @($ps | Where-Object { $want[$_ - 1] -eq 'full' })   # (two games cannot both be full screen on one monitor: one Note per monitor)
+            if ($fw.Count -gt 1) { $notes += "Players $($fw -join ' and ') full screen: they share $(Get-KitLocalMonitorLabel $m); they stay windows there." }
+            elseif ($fw.Count -eq 1) { $notes += "Player $($fw[0]) full screen: shares $(Get-KitLocalMonitorLabel $m); stays a window there." }
         }
         for ($j = 0; $j -lt $ps.Count; $j++) {
+            $w = $want[$ps[$j] - 1]
+            $full = $layout -ne 'free' -and $alone -and (($w -eq 'full') -or ($w -eq '' -and $own))
             $slots[$ps[$j] - 1] = @{ Player = $ps[$j]; Monitor = $m.Index; Name = $m.Name; Rect = $rects[$j]; Full = $full; Dpi = $m.Dpi; Screen = $scr }
         }
     }
