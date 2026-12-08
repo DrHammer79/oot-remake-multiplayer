@@ -127,7 +127,8 @@ struct Request {
                       kDifficulty,     // kDifficulty: `text` the host's new choice (CoopDifficulty::FormatChoice)
                       kCharAges,       // kCharAges: "on", "off", "child=N" or "adult=N" (coop_char_ages.h)
                       // kLocalStart: `text` is how many games this PC runs (kLocalFewest to kLocalMost), this one
-                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones
+                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones;
+                      // "N 2,3": Place the windows' second press, confirming LocalGames::confirm (row R2)
                       kLocalStart,
                       // Seed gate (docs/seed-gate.md, SetSeedOffer): kSeedYes: the offer's Yes (build the host's seed,
                       // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
@@ -189,6 +190,8 @@ struct LocalGames {
                             // started with), with its part of the screen's shape; asks a second press
     std::string note;       // what the last start did ("" nothing yet)
     std::string problem;    // the launcher's one problem line ("" none): the Start row's help says it first
+    std::vector<int> confirm;   // row R2: the games the launcher's last answer asks to restart to fit their part
+                                // (restart=; "" none): Place the windows' next press restarts them
     bool operator==(const LocalGames&) const = default;
 };
 // The most games of one PC: a controller each and a quarter of the screen (the kit's scripts\local-coop.ps1).
@@ -288,6 +291,7 @@ public:
     // This PC's games (the Local co-op page's rows follow them).
     void SetLocal(LocalGames local);
     const LocalGames& local() const { return local_; }
+    bool local_reshape() const { return local_reshape_; }   // row R2: Place's next press confirms local().confirm
     int local_count() const { return local_count_; }
     // The answer to the last request, shown until the next press ("Settings
     // saved.", "Copy your friend's answer code first").
@@ -460,6 +464,10 @@ private:
     bool drop_open_paste_ = false;  // a key was typed before that clipboard came (on Linux it can come late): unused
     bool replace_typed_ = false;   // the Join field was opened with a code in it: a typed character starts a new one
     bool confirm_restart_ = false;   // row 446: Start the games restarts this game: the next press does it
+    // row R2: LocalGames::confirm stands: Place the windows' next press confirms it (kLocalStart's " 2,3"). Kept
+    // while the menu closes (the players save in the game); forgotten when the page is left with Back or its Games on
+    // this PC, Layout or Picture row changes (another plan: the kit asks again).
+    bool local_reshape_ = false;
     Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
     Page question_from_ = Page::kMain;   // and No goes back here
     Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
