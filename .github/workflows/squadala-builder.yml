@@ -9,7 +9,9 @@
 #   - on Windows: the kit's own zstd.exe (PIN-v4's zstd-windows-x64) and scripts/longshot-delta.ps1 turn the real stock
 #     program, made windowed as Longshot's fetch installs it, into ours (tools/release/tests/longshot_delta_test.ps1);
 #   - on Linux: the Linux kit's own fetch (scripts/longshot-install.sh) turns the real stock program into ours;
-#   - on a v* tag: the files uploaded to that tag's GitHub release (made by the coordinator; never published here).
+#   - on a v* tag: the files uploaded to that tag's GitHub release (made by the coordinator; never published here),
+#     only when that release has none: the kits carry the list of the files published with it, and a second build's
+#     bytes need not be the same, so a release's file is never replaced (a set that does not match its list fails).
 # It runs by hand (workflow_dispatch: the branch tier for a patches-v4/PIN-v4/kit change), on a push to a
 # squadala-builder/* branch, and on v* tags.
 name: Squadala builder
@@ -306,6 +308,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # (first: checkout empties the workspace)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: squadala-builder-*-x64
@@ -316,11 +320,22 @@ jobs:
         with:
           name: squadala-builders
           path: files
-      - name: Upload (the release must exist; a draft is fine)
+      - name: Upload if the release has no builder files (the release must exist; a draft is fine)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets > release-assets.json
+          if grep -q '"name":"squadala-builders.json"' release-assets.json; then
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern squadala-builders.json --dir released
+          fi
+          action=$(python3 -I tools/release/squadala_builder.py release-action --assets release-assets.json \
+            --list released/squadala-builders.json)
+          if [ "$action" = keep ]; then
+            echo "::notice::$GITHUB_REF_NAME already has its builder files (they match its list): nothing uploaded"
+            exit 0
+          fi
+          [ "$action" = upload ]
           ls -l files
           # A release that already has the list keeps its builder files: its kits carry that list (made before the tag,
           # by a run with version=<x.y.z>), and a program built again need not have the same SHA-256.
@@ -328,4 +343,5 @@ jobs:
             echo "::notice::$GITHUB_REF_NAME already has squadala-builders.json: its builder files are left as they are"
             exit 0
           fi
-          gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          # (no --clobber: a file that appeared meanwhile stops the upload)
+          gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY"
