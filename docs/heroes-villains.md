@@ -187,10 +187,12 @@ feeds them is MVP step 3.
 
 Name tags are the game's balloons, drawn over everything: no wall test, so every tag already shows through walls.
 - **Villains see Hero names** (on): off, a Villain's screen has no Hero name tags. The minimap's player marks stay.
-- **Show Villain names** (on): a Villain in an enemy is named over it, as any player. Off: a Hero sees neither that
-  Villain's tag nor its map mark, except while the Hero looks through the Lens of Truth (U17). Spirits are named and
-  Villains see each other either way.
-- Both are rules of each game (`CoopHvSide::TagShown`, `MapShown`); the server does not read them.
+- **Show Villain names** (After first hit): when a Hero sees who is in an enemy. **Always**: named over it from the
+  take, as any player. **After first hit**: once a hit has landed between that Villain and a Hero, either way, until
+  the Villain leaves the enemy. **Never**. Until then a Hero sees neither that Villain's tag nor its map mark, except
+  while the Hero looks through the Lens of Truth (U17). Spirits are named and Villains see each other either way.
+- Both are rules of each game (`CoopHvSide::TagShown`, `MapShown`); the server does not read them, it only says in
+  `POSSESS_STATE` that a hit has landed (`revealed`).
 
 ### Camera
 
@@ -322,7 +324,7 @@ setting:
 | Wait between hops | 3 s | 0 to 30 s |
 | No takes near a Hero | 6 m | 0 (off) to 30 m |
 | Villains see Hero names (through walls) | on | on / off |
-| Show Villain names | on | on / off |
+| Show Villain names | After first hit | Always / After first hit / Never |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
@@ -499,7 +501,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 - **U17**: our Lens of Truth, read from the sounds the game starts on our Link (`GlassTruth_On`, `_MP_On`, the `_Off`
   ones): which play when it is put on, taken off, when magic runs out and on a load; the log must show on and off in step
   with the screen.
-- **U18**: a Villain's name tag sits over the possessed enemy on a Hero's screen; with "Show Villain names" off it and
+- **U18**: a Villain's name tag sits over the possessed enemy on a Hero's screen; with "Show Villain names" on Never it and
   the map mark are gone, and come back with the Lens.
 
 ## Human answers (2026-12-08)
@@ -523,4 +525,4 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     was replaced: no takeover of an enemy that is in a fight or has noticed a player.
 16. The Lens of Truth shows possessed mobs.
 17. Villains see Heroes' name tags through walls (a host setting, on).
-18. "Show Villain names": a host setting, on.
+18. "Show Villain names": a host setting: Always, After first hit (the default) or Never.

@@ -81,20 +81,27 @@ std::string Clock(std::uint16_t seconds) {
 }
 
 bool MapShown(const proto::HvSettings& s, proto::HvSide viewer, proto::HvSide other, bool other_possessing,
-              bool viewer_lens) {
-    return !s.on || s.show_names || viewer_lens || viewer != proto::HvSide::hero || other != proto::HvSide::villain ||
+              bool viewer_lens, bool other_revealed) {
+    const bool named = s.show_names == proto::HvNames::always ||
+                       (s.show_names == proto::HvNames::after_hit && other_revealed);
+    return !s.on || named || viewer_lens || viewer != proto::HvSide::hero || other != proto::HvSide::villain ||
            !other_possessing;
 }
 
 bool TagShown(const proto::HvSettings& s, proto::HvSide viewer, proto::HvSide other, bool other_possessing,
-              bool viewer_lens) {
-    if (!MapShown(s, viewer, other, other_possessing, viewer_lens)) return false;
+              bool viewer_lens, bool other_revealed) {
+    if (!MapShown(s, viewer, other, other_possessing, viewer_lens, other_revealed)) return false;
     return !s.on || s.see_heroes || viewer != proto::HvSide::villain || other != proto::HvSide::hero;
 }
 
 void Book::OnPossess(const proto::PossessState& p) {
     if (!Valid(p.player_number) || p.status == proto::PossessStatus::refused) return;
     possessing_[p.player_number] = p.status == proto::PossessStatus::possessed;
+    revealed_[p.player_number] = p.revealed;
+}
+
+bool Book::Revealed(std::uint8_t player) const {
+    return Valid(player) && revealed_[player];
 }
 
 bool Book::Possessing(std::uint8_t player) const {
@@ -104,6 +111,7 @@ bool Book::Possessing(std::uint8_t player) const {
 void Book::Reset() {
     sides_.fill(proto::HvSide::hero);
     possessing_.fill(false);
+    revealed_.fill(false);
     told_ = false;
     round_ = {};
 }

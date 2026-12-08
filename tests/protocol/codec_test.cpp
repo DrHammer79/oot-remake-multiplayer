@@ -4152,6 +4152,9 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   st.killer = 2;  // itself
   CHECK(encode(Message{st}, out) == Error::bad_value);
   st.killer = 0;
+  st.revealed = true;  // revealed outside a possession
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st.revealed = false;
   st.status = static_cast<PossessStatus>(4);
   CHECK(encode(Message{st}, out) == Error::bad_value);
 
