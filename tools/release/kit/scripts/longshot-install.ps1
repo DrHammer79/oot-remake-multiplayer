@@ -435,7 +435,7 @@ function Remove-SquadalaModFolder([string]$Exe, [string]$ProfileDir, [string]$Ca
 # OOTRR (hookshot\OOTRR.txt) into <Squadala home>\tools\ootrr, where the module finds it (coop_rando.cpp FindOotrr);
 # another release than the one there before: the seeds this PC can make again go with Longshot's `mod remove` (the game
 # makes them again); seeds older than the other mods' size tables are built again in their own folders, from the
-# profile's game file. Runs before the build, while the game is closed.
+# profile's game file AFTER the build (Update-SquadalaRandoSeeds below). Runs before the build, while the game is closed.
 function Invoke-SquadalaRandoStep([string]$Kit, [string]$SqHome, [string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Game) {
     $o = Install-KitOotrr $Kit $SqHome
     foreach ($l in $o.Lines) { Write-Host "  $l" -ForegroundColor $(if ($o.Ok -or $o.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
@@ -445,7 +445,16 @@ function Invoke-SquadalaRandoStep([string]$Kit, [string]$SqHome, [string]$Exe, [
         $remove = { param([string]$Name) Remove-SquadalaModFolder $Exe $ProfileDir $Cache $Name }
         foreach ($l in @(Remove-KitRandoSeeds $SqHome $o.Release $o.Had $mods $remove)) { Write-Host "  $l" }
     }
-    foreach ($l in @(Update-KitRandoSeeds $SqHome (Join-Path $SqHome 'tools\ootrr\ootrr.exe') $mods $Game)) { Write-Host "  $l" }
+}
+
+# Seeds older than the other mods' size tables built again in their own folders (entry and switch kept), from the
+# profile's game file. Only once every size-table mod of this start is in place: the puppet pack made beside the build
+# is switched in after it (Wait-SquadalaPackMake; Get-KitOtherSizeTables skips mods\_coop-puppet.new), and the
+# Character Select step before it; compared earlier, a seed is built beside the old pack's table and the game aborts
+# while it loads it (review fix-v4-kit-mods-p3 CHANGES 1; 0.13: hookshot-build.ps1, the pack step, then this). The build
+# never reads the profile's mods (build.md "Excluded"), so this runs after it, before play, while the game is closed.
+function Update-SquadalaRandoSeeds([string]$SqHome, [string]$ProfileDir, [string]$Game) {
+    foreach ($l in @(Update-KitRandoSeeds $SqHome (Join-Path $SqHome 'tools\ootrr\ootrr.exe') (Join-Path $ProfileDir 'mods') $Game)) { Write-Host "  $l" }
 }
 
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
@@ -587,6 +596,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         if (Test-Path -LiteralPath "$exe.previous") { Write-Host 'Squadala''s program from before this update is kept beside it until the new game is built.' }
         return 1
     }
+    # (the pack and every other size-table mod in place now, the game not started: Update-SquadalaRandoSeeds above)
+    Update-SquadalaRandoSeeds $sq $profileDir $game
     if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
     $r = Get-SquadalaProgramRecord $Source.Exe $exe
     foreach ($k in $r.Keys) { $record[$k] = $r[$k] }

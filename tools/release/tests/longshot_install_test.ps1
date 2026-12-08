@@ -221,6 +221,9 @@ public static class FakeLongshot {
                 string pj = Path.Combine(prof, "profile.json");
                 File.WriteAllText(pj, File.ReadAllText(pj).Replace("\"mods\": []", "\"mods\": [{\"id\": \"local/coop-puppet\", \"on\": false, \"copied\": true}]"));
             }
+            // (FAKE_BUILD_TABLE: a size table that appears during the build, as the pack's when its make switches it in then)
+            string table = Environment.GetEnvironmentVariable("FAKE_BUILD_TABLE");
+            if (!string.IsNullOrEmpty(table)) { Directory.CreateDirectory(Path.GetDirectoryName(table)); File.WriteAllText(table, "t"); }
             string exit = Environment.GetEnvironmentVariable("FAKE_BUILD_EXIT");
             return string.IsNullOrEmpty(exit) ? 0 : int.Parse(exit);
         }
@@ -459,7 +462,7 @@ public static class FakeLongshot {
     $oSrc = Join-Path $root 'fake-ootrr'
     $fakeOotrr = Join-Path $oSrc 'OOTRR-0.9.0-windows-x64-portable\ootrr.exe'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeOotrr), (Join-Path $kit 'hookshot\downloads') | Out-Null
-    Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeOotrr -TypeDefinition 'public static class FakeOotrr { public static int Main(string[] a) { return (a.Length == 3 && a[0] == "shuffle") ? 0 : 2; } }'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeOotrr -TypeDefinition 'public static class FakeOotrr { public static int Main(string[] a) { if (a.Length == 3 && a[0] == "shuffle") { return 0; } if (a.Length >= 5 && a[0] == "build") { string d = System.IO.Path.Combine(a[3], a[4]); System.IO.Directory.CreateDirectory(d); System.IO.File.WriteAllText(System.IO.Path.Combine(d, "coop-seed.txt"), "built"); return 0; } return 2; } }'
     $oZip = Join-Path $kit 'hookshot\downloads\OOTRR-test.zip'
     & "$env:SystemRoot\System32\tar.exe" -a -c -f $oZip -C $oSrc 'OOTRR-0.9.0-windows-x64-portable'
     $oSha = (Get-FileHash -LiteralPath $oZip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -494,11 +497,25 @@ public static class FakeLongshot {
     Write-File (Join-Path $pm 'oot-remake-randomizer\randomizer-ZZ.ootrr') '{}'
     $zl = @(Remove-KitRandoSeeds 'unused' 'v1' 'v0' $pm { param([string]$Name) "refused: $Name is busy" })
     Check ($zl.Count -eq 1 -and $zl[0] -match 'randomizer-ZZ could not be removed for OOTRR v1 \(refused: randomizer-ZZ is busy\)') "p3 remove refused: said with Longshot's words [$($zl -join ' | ')]"
+    # (j) review CHANGES 1: the seeds are compared with the size tables once the pack is in (its make switches it in after the
+    # build began: FAKE_BUILD_TABLE puts its table in during the build) -> built again in this same start, before play
+    Set-P1Profile '{"id": "local/randomizer-OR", "path": "mods/randomizer-OR", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
+    Remove-Item -LiteralPath (Join-Path $pm 'randomizer-ZZ') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $pm 'oot-remake-randomizer\randomizer-ZZ.ootrr') -Force -ErrorAction SilentlyContinue
+    Write-File (Join-Path $pm 'randomizer-OR\coop-seed.txt') 'x'; Write-File (Join-Path $pm 'randomizer-OR\coop-rando.txt') 'default'
+    Write-File (Join-Path $pm 'oot-remake-randomizer\randomizer-OR.ootrr') '{}'
+    (Get-Item -LiteralPath (Join-Path $pm 'randomizer-OR\coop-seed.txt')).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
+    Check (@(Get-KitStaleRandoSeeds 'unused' $pm).Count -eq 0) 'p3 seed order: the seed is not stale before the build (no other size table yet)'
+    $env:FAKE_BUILD_TABLE = Join-Path $pm 'coop-puppet\romfs\System\Resource\ResourceSizeTable.Product.rsizetable.zs'
+    $r = Invoke-P1Start
+    $env:FAKE_BUILD_TABLE = ''
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'build,play') -and $r.Text -match 'randomizer: seed randomizer-OR built again for the new puppet pack' -and
+           (Test-Path -LiteralPath (Join-Path $pm 'randomizer-OR\coop-seed-tables.txt')) -and @(Get-KitStaleRandoSeeds 'unused' $pm).Count -eq 0) "p3 seed order: a pack table that came in during the build -> the seed built again this start, not stale after [$($r.Calls -join ',')] [$(($r.Text -split "`n" | Where-Object { $_ -match 'randomizer-OR' }) -join ' | ')]"
     Remove-Item -LiteralPath (Join-Path $kit 'hookshot\OOTRR.txt') -Force
 } finally {
     $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
-    $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''
+    $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''; $env:FAKE_BUILD_TABLE = ''
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
