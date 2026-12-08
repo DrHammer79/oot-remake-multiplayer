@@ -36,6 +36,7 @@ struct Glue {
     // this word, so the Life step read boss life and damage as 100% whatever the host's difficulty said.
     std::atomic<std::uint64_t> now{PackValues(Values{})};
     std::atomic<bool> told{false};  // (Navi) the server said the values (they hold New Game+ then)
+    std::atomic<bool> hit_cap{false};  // the session's choice has the per-hit cap (HitCap)
     std::optional<Choice> wish;     // Set -> Frame
     std::optional<Choice> kept;     // the file's, read once
     bool kept_read = false;
@@ -118,6 +119,10 @@ Values Now() {
     return g.told.load() ? v : proto::ngplus_difficulty(v, CoopNgPlus::Level());
 }
 
+std::int32_t HitCapNow(std::int32_t max_quarters) {
+    return TheGlue().hit_cap.load() ? HitCap(Choice{}, max_quarters) : 0;
+}
+
 bool Set(const Choice& choice) {
     Glue& g = TheGlue();
     {
@@ -163,6 +168,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.state = State{};
         g.now.store(PackValues(Values{}));
         g.told.store(false);
+        g.hit_cap.store(false);
         g.wish.reset();
         g.offered = false;
         return;
@@ -196,6 +202,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
     g.told.store(true);
+    g.hit_cap.store(HitCap(g.state.choice, 2) > 0);
     const std::size_t players = client.players().size();  // (this client included)
     if (changed) {
         g.Line("Difficulty: " + Describe(g.state.choice, m->values, players));

@@ -79,38 +79,38 @@ constexpr DifficultyValues preset_difficulty(DifficultyPreset preset) {
   return {100, 100, 100};
 }
 
-// The player-count factor: one player plays the level as it is, and each further
-// player adds 40 life, 20 damage and 25 enemies in percent, up to 300, 200
-// and 200 (reached with 6 players). All the enemies' life together then
-// grows about as fast as the number of swords: 1.75 times for 2 players,
-// 2.7 for 3, 3.85 for 4, and 6 times from 6 players on.
-// Bosses and mini-bosses (owner, 2026-11-14): each further player adds 100
-// life and 20 damage, with no cap but the most players (16: 1600 and 400),
-// so one boss lasts about as long for every number of swords.
-inline constexpr std::uint16_t kAutoHpStep = 40;
-inline constexpr std::uint16_t kAutoDamageStep = 20;
+// The player-count factor: one player plays the level as it is. The second
+// player adds 50 life and each further one 30, up to 300 (7 players). The
+// damage to a player grows much less: 5 for each further player, up to 125
+// (6 players), because a hit does not get weaker with more swords around.
+// Enemies grow by 25 for each further player, up to 200 (5 players).
+// Bosses and mini-bosses: each further player adds 100 life, with no cap but
+// the most players (16: 1600), so one boss lasts about as long for every
+// number of swords (owner, 2026-11-14). Their damage grows as the enemies'.
+inline constexpr std::uint16_t kAutoHpFirstStep = 50;
+inline constexpr std::uint16_t kAutoHpStep = 30;
+inline constexpr std::uint16_t kAutoDamageStep = 5;
 inline constexpr std::uint16_t kAutoCountStep = 25;
 inline constexpr std::uint16_t kAutoMaxHpPct = 300;
-inline constexpr std::uint16_t kAutoMaxDamagePct = 200;
+inline constexpr std::uint16_t kAutoMaxDamagePct = 125;
 inline constexpr std::uint16_t kAutoMaxCountPct = 200;
 inline constexpr std::uint16_t kAutoBossHpStep = 100;
-inline constexpr std::uint16_t kAutoBossDamageStep = 20;
 inline constexpr std::size_t kAutoBossMostExtra = 15;  // 16 players
 static_assert(100 + kAutoBossHpStep * kAutoBossMostExtra == kMaxBossHpPct);
-static_assert(100 + kAutoBossDamageStep * kAutoBossMostExtra == kMaxBossDamagePct);
 
 constexpr DifficultyValues auto_difficulty(std::size_t players) {
-  // More than 10 further players change nothing (every cap is reached by 5).
+  // More than 10 further players change nothing (every cap is reached by 6).
   const auto extra = static_cast<std::uint16_t>(std::min<std::size_t>(players > 0 ? players - 1 : 0, 10));
-  auto grown = [extra](std::uint16_t step, std::uint16_t most) {
-    return static_cast<std::uint16_t>(std::min<unsigned>(100u + step * extra, most));
+  auto grown = [extra](std::uint16_t first, std::uint16_t step, std::uint16_t most) {
+    const unsigned add = extra == 0 ? 0u : first + step * (extra - 1u);
+    return static_cast<std::uint16_t>(std::min<unsigned>(100u + add, most));
   };
   const auto boss_extra =
       static_cast<std::uint16_t>(std::min<std::size_t>(players > 0 ? players - 1 : 0, kAutoBossMostExtra));
-  return {grown(kAutoHpStep, kAutoMaxHpPct), grown(kAutoDamageStep, kAutoMaxDamagePct),
-          grown(kAutoCountStep, kAutoMaxCountPct),
-          static_cast<std::uint16_t>(100u + kAutoBossHpStep * boss_extra),
-          static_cast<std::uint16_t>(100u + kAutoBossDamageStep * boss_extra)};
+  const std::uint16_t damage = grown(kAutoDamageStep, kAutoDamageStep, kAutoMaxDamagePct);
+  return {grown(kAutoHpFirstStep, kAutoHpStep, kAutoMaxHpPct), damage,
+          grown(kAutoCountStep, kAutoCountStep, kAutoMaxCountPct),
+          static_cast<std::uint16_t>(100u + kAutoBossHpStep * boss_extra), damage};
 }
 
 // What a session's difficulty is set to: Normal, scaled with the players (the

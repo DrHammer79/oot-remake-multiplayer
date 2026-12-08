@@ -5520,7 +5520,7 @@ TEST_CASE("difficulty: automatic by the number of players until the host chooses
   h.clear();
   h.join(2, "Zelda");
   const Difficulty two{0, true, DifficultyPreset::normal, auto_difficulty(2)};
-  CHECK(two.values == DifficultyValues{140, 120, 125, 200, 120});
+  CHECK(two.values == DifficultyValues{150, 105, 125, 200, 105});
   CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});  // one more player
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});  // once, not twice
   h.clear();

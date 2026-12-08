@@ -292,6 +292,15 @@ std::int32_t LinkTakes(std::int32_t sum, std::uint16_t damage_pct, std::int32_t&
     return static_cast<std::int32_t>(std::min<std::int64_t>(total / 100, INT32_MAX));
 }
 
+std::int32_t HitCap(const Choice& choice, std::int32_t max_quarters) {
+    const bool asks_for_more = choice.preset == Preset::hard ||
+                               (choice.preset == Preset::custom && choice.custom.damage_pct > 100);
+    if (asks_for_more || max_quarters <= 0) {
+        return 0;
+    }
+    return std::max(max_quarters / 2, 1);
+}
+
 bool IsEnemy(std::string_view actor_name, bool enemy_shot) {
     return enemy_shot || actor_name.starts_with("Enemy_");
 }
