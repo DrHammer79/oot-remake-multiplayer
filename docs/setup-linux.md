@@ -60,7 +60,8 @@ building the older game described on the rest of this page. **Your Longshot is o
   built there is mostly reused.
 - Saves are copied once: from this kit's older game (`data/game`) when it has one, else from your Longshot profile.
   Both stay as they are.
-- `--rebuild` repairs: the program is written again and Longshot checks every file of the game folder.
+- `--rebuild` repairs: the game is built again where needed and Longshot checks every file of the game folder (a damaged
+  file is put back). The downloaded program is kept as long as it is whole.
   `--game <your .nup>` names the game file. `--dlss`, `--fsr4` and `--pack` do nothing there yet, so other players show
   as their names without a Link.
 - To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`

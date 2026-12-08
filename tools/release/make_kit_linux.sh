@@ -9,7 +9,8 @@
 #       --licenses build [--release v0.1.0-beta1] [--out dist] [--no-zip] [--builders squadala-builders.json]
 #
 # --builders: the squadala-builders.json of this release (CI's squadala-builder workflow): the kit then installs Squadala
-# onto the player's Longshot 4 (scripts/longshot-install.sh). None: the kit builds the game as before.
+# onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static zstd for its delta, built here from
+# PIN-v4's zstd-pack source (needs curl, make and a C compiler). None: the kit builds the game as before.
 # --licenses: the CMake build folder that fetched ENet and fmt (_deps/enet-src, _deps/fmt-src): their
 # licence texts go in data/licenses/.
 # Out: <out>/Squadala-<release>-linux/ and, unless --no-zip, <out>/Squadala-<release>-linux.zip and its .sha256 (the
@@ -22,7 +23,7 @@
 #   points the menu and Steam entries at start-squadala.sh), revert.sh (back to the version before the last update), uninstall-character-select.sh and reinstall-character-select.sh
 #   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs), README.txt, VERSION.txt, MANIFEST.txt
 #   scripts/      start.sh, build.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh,
-#                 apply_patch.py, coop.ini.template, squadala-builders.json (with --builders)
+#                 apply_patch.py, coop.ini.template, squadala-builders.json and zstd (with --builders)
 #   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
 set -euo pipefail
@@ -78,7 +79,22 @@ for f in uninstall-character-select.sh reinstall-character-select.sh; do text "$
 for f in start.sh build.sh update.sh collect-logs.sh lib.sh character-select.sh longshot-find.sh longshot-install.sh; do
     text "$src/scripts/$f" "$kit/scripts/$f"
 done
-[[ -z $builders ]] || text "$builders" "$kit/scripts/squadala-builders.json"
+if [[ -n $builders ]]; then
+    text "$builders" "$kit/scripts/squadala-builders.json"
+    # The zstd that applies the delta (as the Windows kit's scripts\zstd.exe): built static from PIN-v4's pinned source.
+    read -r zurl _ zsha < <(sed -n 's/^zstd-pack=//p' "$repo/hookshot/PIN-v4" | tr -d '\r') || true
+    [[ -n ${zsha:-} ]] || die 'hookshot/PIN-v4 has no zstd-pack=<url> sha256 <hex>'
+    ztmp=$(mktemp -d) || die 'mktemp failed'
+    curl -fsSL --retry 3 -o "$ztmp/zstd.tar.gz" "$zurl" || die "download of $zurl failed"
+    echo "$zsha  $ztmp/zstd.tar.gz" | sha256sum -c --quiet - || die "$zurl: SHA-256 differs from PIN-v4"
+    mkdir "$ztmp/src" && tar -xzf "$ztmp/zstd.tar.gz" -C "$ztmp/src" --strip-components=1
+    make -s -C "$ztmp/src/programs" -j4 zstd-release HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 LDFLAGS=-static >"$ztmp/make.log" 2>&1 ||
+        { tail -n 20 "$ztmp/make.log" >&2; die 'zstd did not build'; }
+    install -m 755 "$ztmp/src/programs/zstd" "$kit/scripts/zstd"
+    strip "$kit/scripts/zstd"
+    cp -- "$ztmp/src/LICENSE" "$kit/data/licenses/zstd-BSD.txt"
+    rm -rf "$ztmp"
+fi
 text "$repo/tools/release/kit/scripts/apply_patch.py" "$kit/scripts/apply_patch.py"
 text "$repo/tools/release/kit/scripts/discord_status.py" "$kit/scripts/discord_status.py"
 text "$src/scripts/problem_report.py" "$kit/scripts/problem_report.py"
