@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "coop/host/player_reader.hpp"
+#include "coop/presence/presence.hpp"
+#include "coop_show_delay.h"
 #include "coop_char_colours.h"
 #include "coop_look_share.h"
 #include "coop/net/client.hpp"
@@ -7281,4 +7283,59 @@ TEST_CASE("row 522 C2: G3 keeps the slot only for one unreadable frame of the sa
     // readable, same eu: nothing to clear; nothing written: nothing to clear
     CHECK_FALSE(CoopPuppet::EquipWrittenGone(kL, false, kEu, kL, kEu, kL, kEu));
     CHECK_FALSE(CoopPuppet::EquipWrittenGone(0, false, std::nullopt, 0, 0, 0, 0));
+}
+
+// fix-puppet-sounds-collect: CoopPuppet::Collect is called by the lift / ride / form / fairy / dbno / pvp glue beside
+// Publish each frame. It used to hand out (std::exchange) each player's received sounds, so a glue call before Publish
+// took a remote Link's sounds and they were never played. Collect only reads now; TakeSounds (Publish) hands them out.
+TEST_CASE("puppet sounds: Collect leaves them, TakeSounds hands each out once") {
+    namespace proto = coop::protocol;
+    constexpr std::uint8_t kSounding = 7;   // shown this frame
+    constexpr std::uint8_t kUnseen = 8;     // no pose: keeps its queue
+    coop::presence::Presence p;
+    proto::Welcome w;
+    w.player_number = 1;
+    p.on_welcome(w);
+    proto::PlayerJoined join;
+    join.player_number = kSounding;
+    join.nickname = "Seven";
+    REQUIRE(p.on_joined(join));
+    std::uint64_t now = 10'000'000;
+    std::uint32_t seq = 0;
+    for (int i = 0; i < 40; ++i, now += 50'000) {
+        proto::PlayerSample s;
+        s.player_number = kSounding;
+        s.time = {now - 10'000, ++seq};
+        s.position = proto::Vec3{static_cast<float>(i), 0.0f, 0.0f};
+        p.on_sample(s);
+        p.seen(kSounding, s.time.server_time_us, now);
+    }
+    CoopPuppet::QueueSound(kSounding, CoopLinkSound::Sound{"N_SE_SWORD", 1, false, false});
+    CoopPuppet::QueueSound(kUnseen, CoopLinkSound::Sound{"N_SE_JUMP", 1, false, false});
+    CoopPuppet::QueueSound(0, CoopLinkSound::Sound{"none", 1, false, false});   // no such player: dropped
+
+    // Every glue caller a frame: the same players, no sounds taken.
+    for (int caller = 0; caller < 3; ++caller) {
+        const auto seen = CoopPuppet::CollectFrom(p, now);
+        REQUIRE(seen.size() == 1);
+        CHECK(seen[0].number == kSounding);
+        CHECK(seen[0].sounds.empty());
+    }
+    // Publish: the sound, once.
+    auto remotes = CoopPuppet::CollectFrom(p, now);
+    CoopPuppet::TakeSounds(remotes);
+    REQUIRE(remotes.size() == 1);
+    REQUIRE(remotes[0].sounds.size() == 1);
+    CHECK(remotes[0].sounds[0].name == "N_SE_SWORD");
+    auto again = CoopPuppet::CollectFrom(p, now);
+    CoopPuppet::TakeSounds(again);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].sounds.empty());
+    // The player with no pose kept theirs until they are shown.
+    std::vector<CoopPuppet::Remote> later(1);
+    later[0].number = kUnseen;
+    CoopPuppet::TakeSounds(later);
+    REQUIRE(later[0].sounds.size() == 1);
+    CHECK(later[0].sounds[0].name == "N_SE_JUMP");
+    CoopShowDelay::Set(kSounding, 0);   // (the shown delay CollectFrom set, for the other tests)
 }

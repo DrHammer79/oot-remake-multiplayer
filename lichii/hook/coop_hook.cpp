@@ -3706,7 +3706,7 @@ private:
                          !reading->in_menu.value_or(false);   // (row 299: a menu with the world running sends none)
         here.now_us = now_us;
         // Row 176: who is in our scene now, so a held start whose starter is still here outlasts kHoldUs.
-        // Read from presence directly (CoopPuppet::Collect would take the puppets' sounds).
+        // Read from presence directly (only the scene is needed here).
         if (shared_joiner_.Waiting() != 0 && !here.scene.empty()) {
             session_->with_presence([&](coop::presence::Presence& p) {
                 for (const std::uint8_t n : p.players()) {
