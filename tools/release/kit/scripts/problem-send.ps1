@@ -158,7 +158,8 @@ function Enter-ProblemSendLock([int]$Seconds = 60, [string]$Which = 'reports') {
 }
 function Exit-ProblemSendLock($Lock) { if ($Lock) { try { $Lock.ReleaseMutex() } catch { }; $Lock.Dispose() } }
 
-# The question (owner, 0.11.9): Y is yes; N, Enter or no key in $Seconds is no; no console is no. $ReadKey: tests.
+# The question (owner, 0.11.9): Y is yes; N, Enter or no key in $Seconds is no. No console (input redirected): $null,
+# nothing is sent this time and the question stays unanswered (asked again at a start with a console). $ReadKey: tests.
 function Read-ProblemSendAnswer([int]$Seconds = $script:SendAskSeconds, [scriptblock]$ReadKey = $null, [string]$Url = '') {
     $q = 'Send automatic problem reports to the Squadala team? (y/n)'
     Write-Host ''
@@ -166,7 +167,7 @@ function Read-ProblemSendAnswer([int]$Seconds = $script:SendAskSeconds, [scriptb
     Write-Host '  Masked, only after a game with a problem. Turn off any time: scripts\problem-report.cmd off'
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
-    if ($redirected -and -not $ReadKey) { Write-Host "  n (no console: no)"; return $false }
+    if ($redirected -and -not $ReadKey) { Write-Host "  n (no console: not sent; asked again at a start with one)"; return $null }
     if (-not $ReadKey) { [void](Clear-KitKeysAhead) }   # (kit-paths.ps1: a local co-op digit is kept, row 302)
     $end = (Get-Date).AddSeconds($Seconds)
     $left = -1
@@ -475,7 +476,12 @@ if ($MyInvocation.InvocationName -eq '.') { return }   # (dot-sourced: the funct
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'log-mask.ps1')
 . (Join-Path $PSScriptRoot 'kit-paths.ps1')
+# Dot-sourcing a script binds ITS param() block in this scope: problem-report.ps1's own -Turn and -AtStart (defaults: none)
+# replaced this script's, so -AtStart (start.ps1 5b, hookshot-build.ps1) and send/nosend/off did nothing at all from
+# 0.11.9 on: no player was ever asked and nothing was ever sent (fix-auto-reports). This script's own are kept.
+$ownTurn = $Turn; $ownAtStart = [bool]$AtStart
 . (Join-Path $PSScriptRoot 'problem-report.ps1')
+$Turn = $ownTurn; $AtStart = $ownAtStart
 $kit = if ($env:OOT_COOP_KIT) { $env:OOT_COOP_KIT } else { Split-Path -Parent $PSScriptRoot }
 $version = ''
 try { $version = (Get-Content -LiteralPath (Join-Path $kit 'VERSION.txt') -TotalCount 1 -ErrorAction Stop) } catch { }
@@ -530,9 +536,11 @@ if ($AtStart) {
     $url = Get-ProblemSendUrl $kit
     if (-not $sendState.send -and $url) {
         $yes = Read-ProblemSendAnswer -Url $url
-        $sendState = Set-ProblemSendChoice $kit $yes
-        if ($yes) { Write-Host 'Sending is on. scripts\problem-report.cmd off turns it off.' }
-        else { Write-Host 'Not sent. scripts\problem-report.cmd send turns sending on later.' }
+        if ($null -ne $yes) {   # (no console: not an answer, see Read-ProblemSendAnswer)
+            $sendState = Set-ProblemSendChoice $kit $yes
+            if ($yes) { Write-Host 'Sending is on. scripts\problem-report.cmd off turns it off.' }
+            else { Write-Host 'Not sent. scripts\problem-report.cmd send turns sending on later.' }
+        }
     }
     if ($sendState.send -ne 'on') {
         & (Join-Path $PSScriptRoot 'problem-report.ps1') -AtStart
