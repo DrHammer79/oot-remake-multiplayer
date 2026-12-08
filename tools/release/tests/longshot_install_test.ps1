@@ -599,6 +599,83 @@ public static class FakeLongshot {
     Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'build,play') -and $r.Text -match 'randomizer: seed randomizer-OR built again for the new puppet pack' -and
            (Test-Path -LiteralPath (Join-Path $pm 'randomizer-OR\coop-seed-tables.txt')) -and @(Get-KitStaleRandoSeeds 'unused' $pm).Count -eq 0) "p3 seed order: a pack table that came in during the build -> the seed built again this start, not stale after [$($r.Calls -join ',')] [$(($r.Text -split "`n" | Where-Object { $_ -match 'randomizer-OR' }) -join ' | ')]"
     Remove-Item -LiteralPath (Join-Path $kit 'hookshot\OOTRR.txt') -Force
+    # --- 17. fix-win-delta-wire: a kit with the release's list only (make_kit_hookshot -Builders): the delta wired in ---
+    $bkit = Join-Path $root 'Builders Kit'
+    New-Item -ItemType Directory -Force -Path (Join-Path $bkit 'hookshot'), (Join-Path $bkit 'scripts') | Out-Null
+    Write-File (Join-Path $bkit 'hookshot\hookshot_coop.dll') 'module'
+    Copy-Item -LiteralPath (Join-Path $release 'kit\coop.ini.template') -Destination (Join-Path $bkit 'scripts\coop.ini.template')
+    Write-File (Join-Path $bkit 'scripts\zstd.exe') 'not run: Install-SquadalaBuilder is wrapped below'
+    $served = Join-Path $root 'served'
+    New-Item -ItemType Directory -Force -Path $served | Out-Null
+    Copy-Item -LiteralPath $fakeExe -Destination (Join-Path $served 'squadala-builder-windows-x64.exe')
+    $fullSha = (Get-FileHash -LiteralPath $fakeExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $fullSize = (Get-Item -LiteralPath $fakeExe).Length
+    Write-File (Join-Path $bkit 'scripts\squadala-builders.json') (@"
+{"v": 1, "version": "0.14.0-test", "url": "https://example.invalid/release/", "longshot": {"tag": "v4.0.0", "commit": "b518d140c"},
+ "decode": ["-d", "--long=31"], "platforms": {"windows-x64": {"program": "Longshot.exe",
+ "full": {"name": "squadala-builder-windows-x64.exe", "size": $fullSize, "sha256": "$fullSha"},
+ "deltas": {"$baseSha": {"base": "v4.0.0", "name": "squadala-builder-from-v4.0.0.zst", "size": 10, "sha256": "$('e' * 64)"}}}}}
+"@)
+    $bsrc = Get-SquadalaProgramSource $bkit
+    Check ($bsrc -and $bsrc.Manifest -and -not $bsrc.Exe -and $bsrc.MadeFor -eq 'v4.0.0' -and $bsrc.Bases -contains $baseSha) 'list only: a Longshot 4 kit (made_for = the list''s tag, bases = its deltas''), not the 0.13 start'
+    # (the downloader: the served folder, or offline; Install-SquadalaBuilder wrapped to see what it is given, then run
+    # without the base: the delta itself is longshot_delta_test.ps1's, with a real zstd)
+    $realDownload = ${function:Get-KitDownload}
+    $script:downloads = 0; $script:offline = $false; $script:builderArgs = $null
+    function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256) {
+        $script:downloads++
+        if ($script:offline) { return 'no network (test)' }
+        $from = Join-Path $served ($Urls[0].Substring($Urls[0].LastIndexOf('/') + 1))
+        if (-not (Test-Path -LiteralPath $from)) { return "404 $($Urls[0])" }
+        Copy-Item -LiteralPath $from -Destination $To -Force
+        return ''
+    }
+    $realBuilder = ${function:Install-SquadalaBuilder}
+    function Install-SquadalaBuilder {
+        param($Manifest, [string]$OutDir, [string]$Zstd, [string]$Base = '', [string]$BaseSha256 = '', [string]$Platform = 'windows-x64', [scriptblock]$Download = $null, [scriptblock]$Say = $null)
+        $script:builderArgs = @{ Base = $Base; BaseSha256 = $BaseSha256; Zstd = $Zstd; OutDir = $OutDir }
+        & $realBuilder -Manifest $Manifest -OutDir $OutDir -Zstd $Zstd -Platform $Platform -Say $Say
+    }
+    $env:SQUADALA_LOCALAPPDATA = $lad
+    $env:SQUADALA_HOME = Join-Path $root 'home5\Squadala'
+    $v5 = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
+    $all = @(Invoke-SquadalaV4Start $bkit $bsrc 6>&1)
+    $text = ($all | ForEach-Object { "$_" }) -join "`n"
+    Check ("$($all[-1])" -eq '0') "list only: start exit 0 [$($all[-1])]"
+    Check ($script:builderArgs -and $script:builderArgs.Base -eq (Join-Path $v400 'Longshot.exe') -and $script:builderArgs.BaseSha256 -eq $baseSha -and $script:builderArgs.Zstd -eq (Join-Path $bkit 'scripts\zstd.exe') -and $script:builderArgs.OutDir -eq $v5) 'list only: the delta is asked from the player''s own Longshot.exe and its released SHA-256, with the kit''s zstd'
+    $inst5 = Join-Path $v5 'Longshot.exe'
+    Check ((Test-Path $inst5) -and (Get-FileHash -LiteralPath $inst5 -Algorithm SHA256).Hash.ToLowerInvariant() -ne $fullSha -and $null -ne (Get-SquadalaReleasedBytes $inst5 $fullSha)) 'list only: the downloaded program installed windowed, the released file once turned back'
+    $ij5 = Read-SquadalaInstallJson $env:SQUADALA_HOME
+    Check ($ij5.program_sha256 -eq $fullSha -and $ij5.base -eq 'release' -and $ij5.program_via -eq 'full' -and $ij5.windowed -and $ij5.made_for -eq 'v4.0.0' -and $ij5.source_size -eq (Get-Item (Join-Path $bkit 'scripts\squadala-builders.json')).Length) 'list only: install.json keeps the released SHA-256, base release, windowed, the list as the fast check''s source'
+    Check ((Read-Text (Join-Path $v5 'build.txt')) -match '(?m)^build$' -and $text -match 'Downloading the Squadala builder') 'list only: the downloaded program builds the game; the download is said'
+    $n = $script:downloads; $script:builderArgs = $null
+    Check ((Invoke-SquadalaV4Start $bkit $bsrc) -eq 0 -and $script:downloads -eq $n -and -not $script:builderArgs) 'list only: the next start downloads and reads nothing (fast check)'
+    # (-Repair: a damaged program is fetched again; the one a game was built with is kept beside until the build)
+    $until = [DateTime]::UtcNow.AddSeconds(20)
+    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+    Write-File $inst5 'damaged'
+    Check ((Invoke-SquadalaV4Start $bkit $bsrc -Repair) -eq 0 -and $script:downloads -gt $n -and $null -ne (Get-SquadalaReleasedBytes $inst5 $fullSha)) 'list only: -Repair fetches a damaged program again'
+    Check (-not (Test-Path (Join-Path $v5 'Longshot.exe.previous'))) 'list only: after a good build no .previous is left'
+    # (offline, nothing carried: one plain line, exit 1, no program written)
+    $env:SQUADALA_HOME = Join-Path $root 'home6\Squadala'
+    $script:offline = $true
+    $all = @(Invoke-SquadalaV4Start $bkit $bsrc 6>&1)
+    $text = ($all | ForEach-Object { "$_" }) -join "`n"
+    Check ("$($all[-1])" -eq '1' -and $text -match 'needs the internet once' -and $text -match 'Your Longshot is not changed' -and -not (Test-Path (Join-Path $env:SQUADALA_HOME 'longshot-4.0.0\Longshot.exe'))) 'offline, nothing carried: said plainly, exit 1, nothing installed'
+    # (offline, the kit also carries a program: that one is used)
+    New-Item -ItemType Directory -Force -Path (Join-Path $bkit 'longshot4') | Out-Null
+    Copy-Item -LiteralPath $fakeExe -Destination (Join-Path $bkit 'longshot4\Longshot.exe')
+    Write-File (Join-Path $bkit 'longshot4\squadala-program.json') "{`"made_for`":`"v4.0.0`",`"bases`":[`"$baseSha`"]}"
+    $csrc = Get-SquadalaProgramSource $bkit
+    Check ($csrc.Manifest -and $csrc.Exe -eq (Join-Path $bkit 'longshot4\Longshot.exe')) 'list + carried: the list first, the carried program as fallback'
+    $env:SQUADALA_HOME = Join-Path $root 'home7\Squadala'
+    $all = @(Invoke-SquadalaV4Start $bkit $csrc 6>&1)
+    $text = ($all | ForEach-Object { "$_" }) -join "`n"
+    $ij7 = Read-SquadalaInstallJson $env:SQUADALA_HOME
+    Check ("$($all[-1])" -eq '0' -and (Get-FileHash -LiteralPath (Join-Path $env:SQUADALA_HOME 'longshot-4.0.0\Longshot.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -eq $fullSha -and $ij7.program_sha256 -eq $fullSha -and $ij7.base -eq 'kit' -and $text -match 'uses the program this kit brings') 'offline + carried: the kit''s program, said, base kit'
+    $script:offline = $false
+    Remove-Item function:Install-SquadalaBuilder, function:Get-KitDownload
+    Set-Item function:Install-SquadalaBuilder $realBuilder; Set-Item function:Get-KitDownload $realDownload
 } finally {
     $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C

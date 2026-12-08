@@ -33,7 +33,7 @@ function Set-SquadalaPeSubsystem([byte[]]$Bytes, [int]$To) {
     return [int]$was
 }
 
-function Get-SquadalaSha256([byte[]]$Bytes) {
+function Get-SquadalaBytesSha256([byte[]]$Bytes) {
     $h = [System.Security.Cryptography.SHA256]::Create()
     try { return (($h.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $h.Dispose() }
 }
@@ -43,9 +43,9 @@ function Get-SquadalaSha256([byte[]]$Bytes) {
 function Get-SquadalaReleasedBytes([string]$Path, [string]$Sha256) {
     $Sha256 = $Sha256.ToLowerInvariant()
     $b = [System.IO.File]::ReadAllBytes($Path)
-    if ((Get-SquadalaSha256 $b) -eq $Sha256) { return , $b }
+    if ((Get-SquadalaBytesSha256 $b) -eq $Sha256) { return , $b }
     try { $was = Set-SquadalaPeSubsystem $b 3 } catch { return $null }
-    if ($was -eq 2 -and (Get-SquadalaSha256 $b) -eq $Sha256) { return , $b }
+    if ($was -eq 2 -and (Get-SquadalaBytesSha256 $b) -eq $Sha256) { return , $b }
     return $null
 }
 
@@ -149,10 +149,15 @@ function Install-SquadalaBuilder {
 
         # Checked as released; then made windowed (Windows) and put in place through a .new file.
         $bytes = [System.IO.File]::ReadAllBytes($made)
-        if ((Get-SquadalaSha256 $bytes) -ne $full.sha256) { throw 'The Squadala builder is not the released file (SHA-256 differs).' }
+        if ((Get-SquadalaBytesSha256 $bytes) -ne $full.sha256) { throw 'The Squadala builder is not the released file (SHA-256 differs).' }
         if ($windows) { [void](Set-SquadalaPeSubsystem $bytes 2) }
         $new = "$program.new"
         [System.IO.File]::WriteAllBytes($new, $bytes)
+        # (the program before is kept as <program>.previous until a game is built with the new one, longshot-install.ps1
+        # Complete-SquadalaProgram; a .previous already there is the last program a game was built with: kept)
+        if ((Test-Path -LiteralPath $program) -and -not (Test-Path -LiteralPath "$program.previous")) {
+            Move-Item -LiteralPath $program -Destination "$program.previous" -Force
+        }
         Move-Item -LiteralPath $new -Destination $program -Force
         return $result
     } finally {

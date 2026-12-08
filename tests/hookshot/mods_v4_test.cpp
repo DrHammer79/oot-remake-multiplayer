@@ -237,6 +237,29 @@ TEST_CASE("mods v4: a mod.toml folder's switch is only the entry with its mod.to
     CHECK(u.edits.TakeJson(true, 0).empty());
 }
 
+TEST_CASE("mods v4: a plain folder's switch is only the entry local/<folder> (a stale one with its path and another id is not)") {
+    // Longshot matches entries by exact id (loader/mod.rs:1849): {someone/old-hud, mods/b-hud, off} is not b-hud's switch,
+    // so b-hud (local/b-hud, no entry, list not recorded) is ON, and a switch asks for local/b-hud.
+    std::vector<CoopMods::Row> rows;
+    V4 t(R"({ "v": 1, "mods": [ { "id": "local/a-tunic", "path": "mods/a-tunic", "on": true },
+      { "id": "someone/old-hud", "path": "mods/b-hud", "on": false } ] })");
+    t.Start();
+    t.edits.SetCaps(true);
+    REQUIRE(t.Row("b-hud", rows) != nullptr);
+    CHECK(t.Row("b-hud", rows)->on);
+    CHECK(t.Row("a-tunic", rows)->on);
+    CHECK(t.loader->SetOn("b-hud", false));
+    const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].find("\"local/b-hud\"") != std::string::npos);
+    CHECK(sent[0].find("someone/old-hud") == std::string::npos);
+    // recorded: the same stale entry leaves b-hud off (no entry with its id), still asked for as local/b-hud
+    V4 u(R"({ "v": 1, "mods_recorded": true, "mods": [ { "id": "someone/old-hud", "path": "mods/b-hud", "on": true } ] })");
+    u.Start();
+    REQUIRE(u.Row("b-hud", rows) != nullptr);
+    CHECK_FALSE(u.Row("b-hud", rows)->on);
+}
+
 TEST_CASE("mods v4: a pinned mod found off is switched on once the window can edit (Tick), never written here") {
     V4 t;
     t.Start();

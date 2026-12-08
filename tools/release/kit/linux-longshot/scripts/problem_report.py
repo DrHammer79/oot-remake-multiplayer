@@ -506,10 +506,12 @@ class Kit:
         """On Longshot 4 (the kit has squadala-builders.json) the game folder of Squadala's last good build, else None."""
         if not (self.kit / "scripts" / "squadala-builders.json").is_file():
             return None
-        home = os.environ.get("SQUADALA_HOME", "")
-        if not os.path.isabs(home):
-            data = os.environ.get("XDG_DATA_HOME", "")
-            home = (Path(data) if os.path.isabs(data) else Path.home() / ".local" / "share") / "squadala"
+        try:
+            # (the one rule for the place is lib.sh's squadala_home)
+            home = subprocess.run(["bash", "-c", '. "$1/lib.sh" && squadala_home', "_", str(self.kit / "scripts")],
+                                  capture_output=True, text=True, timeout=10, check=True).stdout.rstrip("\n")
+        except (OSError, subprocess.SubprocessError):
+            return None
         try:
             d = json.loads((Path(home) / "install.json").read_text(encoding="utf-8")).get("game_dir", "")
         except (OSError, ValueError, AttributeError):

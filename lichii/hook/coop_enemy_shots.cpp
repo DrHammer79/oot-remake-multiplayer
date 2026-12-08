@@ -15,7 +15,8 @@ namespace {
 // Actor names from the game's Pack/Actor (build e0f3ccfaf50065ae). Beams,
 // breath and auras (BeamosBeam, Enemy_DungeonBoss_Barinade_Beam,
 // DungeonBossVolvagia_FireBreath, Bubble_Green_Bullet_Aura) are not shots:
-// they last and follow their maker, so they are left to each game.
+// they last and follow their maker, so they are left to each game
+// (IsLastingBeam: not shared by the objects sync either).
 // Enemy_Scrub_Business_Seed is not a shot: it is the business scrub that
 // sells seeds (it has its own talk, Event/EventFlow), each game's own shop
 // (CoopObjects::IsOwnPuzzle, GitHub 253).
@@ -117,6 +118,15 @@ std::atomic<std::uint64_t> g_stopped{0};
 
 bool IsEnemyShot(std::string_view name) {
     return Find(name) != nullptr;
+}
+
+bool IsLastingBeam(std::string_view name) {
+    for (const std::string_view beam : {std::string_view{"BeamosBeam"}, std::string_view{"Enemy_DungeonBoss_Barinade_Beam"},
+                                        std::string_view{"DungeonBossVolvagia_FireBreath"},
+                                        std::string_view{"Bubble_Green_Bullet_Aura"}}) {
+        if (name == beam) return true;
+    }
+    return false;
 }
 
 bool IsRallyBall(std::string_view name) {

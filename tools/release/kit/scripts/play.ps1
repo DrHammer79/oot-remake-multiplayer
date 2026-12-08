@@ -63,7 +63,7 @@ if ($Hookshot) {
 }
 if (-not $Hookshot -and -not (Test-Path $exe)) { Write-Host "Not found: $exe"; exit 1 }
 # A Hookshot-only kit (make_kit_hookshot.ps1) has one launcher and no Build-Hookshot-Coop.bat or Host/Join .bat files.
-$hsOnly = Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')
+$hsOnly = Test-Path -LiteralPath (Join-Path (Get-KitTop $kit) 'Start Squadala.bat')
 $hsRetry = if ($hsOnly) { 'Start "Start Squadala.bat" again' } else { 'Run Build-Hookshot-Coop.bat' }
 if ($hsOnly) { $script:KitPackRemake = 'Start "Start Squadala.bat" again: it makes the pack again.' }
 
