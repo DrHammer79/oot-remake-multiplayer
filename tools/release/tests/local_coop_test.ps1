@@ -1226,6 +1226,55 @@ try {
     Check ($thrown -match 'could not be read' -and (Read-File (Join-Path $instL 'coop.ini')) -eq "name = Mine`r`ncolor = blue`r`n") "presets: a game's coop.ini held: Write-KitLocalPlayer stops, never writes it without its name and look [$thrown]"
     $lsP = Read-File (Join-Path $scripts 'local-setup.ps1')
     Check ($lsP -match 'Save-KitLocalPreset \$Kit \$presetBox\.Text \$state\.Choice' -and $lsP -match 'Remove-KitLocalPreset' -and $lsP -match 'Get-KitLocalPresets \$Kit' -and $lsP -match "'Save as'" -and $lsP -match 'if \(\$r\.Error\) \{ \$why\.Text = \$r\.Error') 'presets: the setup window lists, saves (Save as) and deletes named setups'
+    # --- One monitor each: full screen or window per player (design-local-full-per-player, local_full) ---
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors' }
+    Check ($pl.Slots[0].Full -and $pl.Slots[1].Full -and -not $pl.Notes) 'local_full (a): none: own monitor each is full screen for both, as before'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors'; Full = @('window') }
+    Check (-not $pl.Slots[0].Full -and ($pl.Slots[0].Rect -join ',') -eq '0,0,1920,1040' -and $pl.Slots[1].Full -and -not $pl.Notes) "local_full (b): window: player 1 a window filling its work area, player 2 full screen ($($pl.Slots[0].Rect -join ','))"
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'side'; Full = @('full', 'full') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and @($pl.Notes).Count -eq 1 -and $pl.Notes[0] -match '^Players 1 and 2 full screen: they share monitor 1' -and -not $pl.Problems) "local_full (c): full on a shared monitor: windows, ONE Note for the monitor ($($pl.Notes -join ' | '))"
+    $pl = Get-KitLocalPlan $three 4 @{ Layout = 'monitors'; Full = @('', 'window', '', 'full') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and $pl.Slots[2].Full -and -not $pl.Slots[3].Full -and @($pl.Notes | Where-Object { $_ -match 'Player 4 full screen: shares monitor 1' }).Count -eq 1) "local_full: 4 players on 3 monitors: player 4 shares, said once; player 2 a window; player 3 auto full ($($pl.Notes -join ' | '))"
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'tile'; Monitors = @('1', '2'); Full = @('full', 'full') }
+    Check ($pl.Slots[0].Full -and $pl.Slots[1].Full -and $pl.Slots[1].Monitor -eq 2) 'local_full (d): tile with each player alone on a monitor: full asked = full screen'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'tile'; Monitors = @('1', '2') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and ($pl.Slots[1].Rect -join ',') -eq '1920,0,3840,2160') 'local_full: tile alone on a monitor without local_full: a window filling it, as before'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'free'; Full = @('full') }
+    Check (-not $pl.Slots[0].Full -and $null -eq $pl.Slots[0].Rect -and @($pl.Notes).Count -eq 1 -and $pl.Notes[0] -match 'F11') 'local_full (e): free: no full screen, the free Note (F11) only'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors'; Full = @('big') }
+    Check ($pl.Slots[0].Full -and ($pl.Notes -join ' ') -match 'local_full = big for player 1 is not known') 'local_full: a word not known is auto, said'
+    $kitF = Join-Path $root 'kitF'; New-Item -ItemType Directory -Force -Path $kitF | Out-Null
+    Write-File (Join-Path $kitF 'coop-options.ini') "local_layout = monitors`r`nlocal_full = Window, , FULL, ,  # mine`r`n"
+    $chF = Get-KitLocalChoice $kitF
+    Check ((@($chF.Full) -join '|') -eq 'window||full') "local_full (f): read positional, lower case, trailing empties dropped ($(@($chF.Full) -join '|'))"
+    Check ((@((Get-KitLocalSetupStart $kitF 2).Full) -join '|') -eq 'window||full') 'local_full: the setup window starts with the saved choice'
+    $errF = Save-KitLocalSetup $kitF @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @(); Full = @('full', '', '') }
+    Check (-not $errF -and (Read-File (Join-Path $kitF 'coop-options.ini')) -match '(?m)^local_full = full\s*$' -and (@((Get-KitLocalChoice $kitF).Full) -join '|') -eq 'full') "local_full (f): Start saves it, trailing empties trimmed ($errF)"
+    $errF = Save-KitLocalSetup $kitF @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @() }
+    Check (-not $errF -and (Read-File (Join-Path $kitF 'coop-options.ini')) -match '(?m)^local_full = full\s*$') 'local_full: a caller without Full keeps the saved key'
+    Write-File (Join-Path $kitF 'coop-options.ini') "local_layout = monitors`r`nlocal_full = window`r`n"
+    $layF = Get-KitLocalLayout 2 -Kit $kitF -Monitors $mixed
+    $cF = Get-KitLocalClient $layF.Rects[0] $layF.Frames[0]
+    Check (-not $layF.Full[0] -and $layF.Full[1] -and ($layF.Clients[0] -join ',') -eq ($cF -join ',') -and ($layF.Clients[0] -join ',') -ne '1920,1080' -and ($layF.Clients[1] -join ',') -eq '3840,2160') "local_full (g): a window on its own monitor: its client is the work area minus the frame, not the monitor ($($layF.Clients[0] -join 'x'))"
+    Check ((Read-File (Join-Path $kitF 'logs\local-coop.log')) -match 'player 1: monitor 1 \(1920x1080, Windows: 1\), at 0,0 1920x1040' -and (Read-File (Join-Path $kitF 'logs\local-coop.log')) -match 'player 2: monitor 2 \(3840x2160, Windows: 2\), full screen') 'local_full: the plan log says window (at ...) and full screen per player'
+    $pvF = Get-KitLocalPreviewBoxes $mixed (Get-KitLocalPlan $mixed 3 @{ Layout = 'monitors'; Full = @('window') }) 400 120
+    Check (-not $pvF.Players[0].Full -and -not $pvF.Players[0].Alone -and $pvF.Players[1].Full -and $pvF.Players[1].Alone -and -not $pvF.Players[2].Full) 'local_full (h): the picture carries Full and Alone per player (full screen / window labels)'
+    $lineF = ConvertTo-KitLocalPresetLine 'Desk' @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Full = @('Window', '', 'full') }
+    Check ($lineF -match '\| full=window$' -and (@((ConvertFrom-KitLocalPresetLine $lineF).Choice.Full) -join '|') -eq 'window' -and @((ConvertFrom-KitLocalPresetLine 'Old | players=2 | layout=monitors').Choice.Full).Count -eq 0) "local_full: a named setup keeps each player's Screen (cut at the count); an older setup is auto ($lineF)"
+    $lsF = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($lsF.Contains("label 'Screen' 534") -and $lsF.Contains("combo 534 `$y 104 @('Auto', 'Full screen', 'Window')") -and $lsF.Contains('Full = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.ScreenValues)')) 'local_full (i): the setup window has a Screen column and its choice carries Full'
+    $repoF = Join-Path $release '..\..'
+    $twin = 'full screen or window per player'
+    Check ($script:KitLocalLayoutWords.monitors -match $twin -and (Read-File (Join-Path $repoF 'hookshot\src\coop_pause_menu.cpp')).Contains('{"monitors", "One monitor each", "One monitor each (' + $twin + ')"') -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s+local_layout = monitors .*unless local_full says window' -and (Read-File (Join-Path $repoF 'docs\local-coop.md')).Contains('`monitors`: each game on its own monitor, full screen unless `local_full` says `window`')) 'local_full (j): the monitors words are the same in the setup list, the in-game Layout help, coop-options.ini and the doc'
+    # (the layout's old names, in every doc, kit text, script and the module's menu words)
+    $old = 'Own monitor each|(?i:own monitor each in full screen|full screen, one monitor each)'
+    $texts = @(Get-ChildItem -LiteralPath (Join-Path $repoF 'docs'), (Join-Path $release 'kit'), (Join-Path $repoF 'hookshot\src') -Recurse -File | Where-Object { $_.Extension -in '.md', '.txt', '.ini', '.ps1', '.bat', '.cpp', '.h' })
+    $texts += Get-Item -LiteralPath (Join-Path $repoF 'README.md')
+    $stale = @($texts | Where-Object { (Read-File $_.FullName) -cmatch $old } | ForEach-Object { $_.Name })
+    Check ($texts.Count -gt 20 -and $stale.Count -eq 0 -and (Read-File (Join-Path $release 'kit\nucleus\README.txt')).Contains('"One monitor each"') -and (Read-File (Join-Path $repoF 'docs\play-lan.md')).Contains('one monitor each, full screen or a window per player')) "local_full (l): no file keeps the monitors layout's old name; the Nucleus README and play-lan.md say One monitor each ($($stale -join ', '))"
+    $sz = [regex]::Match($lsF, 'ClientSize = New-Object System\.Drawing\.Size\((\d+), 640\)')
+    $pc = [regex]::Match($lsF, '\$pa = & \$combo (\d+) \$y (\d+) @\(\)')
+    Check ($lsF.Contains("'Label', 'Name', 'Color', 'Monitor', 'Screen', 'Pad'") -and $lsF.Contains('if ($c.Split -or $c.Layout -eq ''free'') { foreach ($rw in $rows) { $rw.Screen.Enabled = $false } }') -and $sz.Success -and $pc.Success -and ([int]$pc.Groups[1].Value + [int]$pc.Groups[2].Value) -eq ([int]$sz.Groups[1].Value - 12) -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^# local_full') 'local_full (k): Screen rows on/off with the player, off for split/free; the Controller column ends 12 px from the edge; coop-options.ini explains local_full'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)

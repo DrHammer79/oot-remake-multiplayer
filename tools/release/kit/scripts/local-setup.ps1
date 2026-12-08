@@ -13,7 +13,7 @@ $script:KitLocalSetupBoxColors = @('green', 'red', 'blue', 'purple')
 
 # The picture: every monitor and every player's window scaled into a $Width x $Height panel ($Pad pixels around).
 # Pure. @{ Scale; Monitors = per monitor @{ Index; Box = [x, y, w, h] }; Players = per slot @{ Player; Monitor; Box;
-# Free } }. A free slot (no place) is drawn as a small box in the middle of its monitor, marked Free.
+# Free; Full (the plan's: full screen); Alone (the only game on its monitor) } }. A free slot (no place) is drawn as a small box in the middle of its monitor, marked Free.
 function Get-KitLocalPreviewBoxes([object[]]$Monitors, [hashtable]$Plan, [int]$Width, [int]$Height, [int]$Pad = 8) {
     $Monitors = @($Monitors)
     $minX = ($Monitors | ForEach-Object { $_.Rect[0] } | Measure-Object -Minimum).Minimum
@@ -26,10 +26,11 @@ function Get-KitLocalPreviewBoxes([object[]]$Monitors, [hashtable]$Plan, [int]$W
     $ps = @()
     foreach ($sl in @($Plan.Slots)) {
         if (-not $sl) { continue }
-        if ($sl.Rect) { $ps += , @{ Player = $sl.Player; Monitor = $sl.Monitor; Box = (& $box $sl.Rect[0] $sl.Rect[1] $sl.Rect[2] $sl.Rect[3]); Free = $false } }
+        $alone = @(@($Plan.Slots) | Where-Object { $_ -and $_.Monitor -eq $sl.Monitor }).Count -eq 1
+        if ($sl.Rect) { $ps += , @{ Player = $sl.Player; Monitor = $sl.Monitor; Box = (& $box $sl.Rect[0] $sl.Rect[1] $sl.Rect[2] $sl.Rect[3]); Free = $false; Full = [bool]$sl.Full; Alone = $alone } }
         else {
             $r = $sl.Screen
-            $ps += , @{ Player = $sl.Player; Monitor = $sl.Monitor; Free = $true
+            $ps += , @{ Player = $sl.Player; Monitor = $sl.Monitor; Free = $true; Full = $false; Alone = $alone
                 Box = (& $box ($r[0] + $r[2] * (0.1 + 0.15 * ($sl.Player - 1))) ($r[1] + $r[3] * (0.1 + 0.15 * ($sl.Player - 1))) ($r[2] * 0.4) ($r[3] * 0.4)) }
         }
     }
@@ -38,7 +39,7 @@ function Get-KitLocalPreviewBoxes([object[]]$Monitors, [hashtable]$Plan, [int]$W
 
 # The window. $Start: Get-KitLocalSetupStart's choice (pre-filled). $Problems: why it opened (said at its top until a
 # change). $Monitors: tests / a list instead of Windows'. Returns the chosen @{ Players; Split; Layout; Monitors (device
-# names per player, '' = chosen for them); Share; Fit; Looks; Pads (local-pads.ps1) } on Start, $null on Start alone / closed. Throws when
+# names per player, '' = chosen for them); Full (per player full | window | '' = auto: local_full); Share; Fit; Looks; Pads (local-pads.ps1) } on Start, $null on Start alone / closed. Throws when
 # Windows.Forms cannot be loaded (the caller asks in the console instead).
 function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems = @(), [object[]]$Monitors = $null) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction Stop
@@ -50,7 +51,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $f.Text = 'Squadala: local co-op setup'
     $f.AutoScaleMode = 'Dpi'
     $f.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
-    $f.ClientSize = New-Object System.Drawing.Size(720, 640)
+    $f.ClientSize = New-Object System.Drawing.Size(832, 640)
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
     $f.StartPosition = 'CenterScreen'
     $f.KeyPreview = $true
@@ -61,7 +62,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $label = { param([string]$t, [int]$x, [int]$yy, [int]$w = 200) $l = New-Object System.Windows.Forms.Label; $l.Text = $t; $l.AutoSize = $false; $l.SetBounds($x, $yy + 3, $w, 20); [void](& $add $l); $l }
     $combo = { param([int]$x, [int]$yy, [int]$w, [string[]]$items) $c = New-Object System.Windows.Forms.ComboBox; $c.DropDownStyle = 'DropDownList'; $c.SetBounds($x, $yy, $w, 24); foreach ($i in $items) { [void]$c.Items.Add($i) }; [void](& $add $c); $c }
 
-    $why = & $label '' 12 $y 696
+    $why = & $label '' 12 $y 808
     $why.ForeColor = [System.Drawing.Color]::Firebrick
     $why.Text = if ($Problems) { "Check before starting: $(@($Problems) -join ' ')" } else { 'Choose how to play, then Start (Enter). Start alone (Esc) = just you.' }
     $why.Height = 36
@@ -93,7 +94,8 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $fit.SelectedIndex = if ("$($Start.Fit)" -eq '16:9') { 1 } else { 0 }
     $y += 36
     [void](& $label 'Name (empty = keep)' 100 $y 124); [void](& $label 'Tunic' 228 $y 90); [void](& $label 'Monitor' 326 $y 200)
-    [void](& $label 'Controller' 534 $y 174)
+    [void](& $label 'Screen' 534 $y 104)   # (local_full: when alone on a monitor; a shared monitor is always windows)
+    [void](& $label 'Controller' 646 $y 174)
     $y += 22
     $monItems = @('Chosen for me') + @($Monitors | ForEach-Object { Get-KitLocalMonitorLabel $_ })
     # (phase 3, local-pads.ps1: each row's controller. Values: '' = press A (else the next free one at the start),
@@ -124,6 +126,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         if ($at -lt 0 -and "$want" -match '^[1-8]$' -and $null -ne $padState.Pads -and [int]$want -le @($padState.Pads).Count) { $at = [Array]::IndexOf([string[]]$pi.Values, "$(@($padState.Pads)[[int]$want - 1].Key)") }
         $row.Pad.SelectedIndex = [Math]::Max(0, $at)
     }
+    $screenValues = @('', 'full', 'window')
     $rows = @()
     for ($p = 1; $p -le 4; $p++) {
         $pl = & $label "Player $p" 12 $y 80
@@ -136,19 +139,22 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         $spec = if (@($Start.Monitors).Count -ge $p) { "$(@($Start.Monitors)[$p - 1])" } else { '' }
         $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
         $mo.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
-        $pa = & $combo 534 $y 174 @()
-        $row = @{ Label = $pl; Name = $nm; Color = $co; Monitor = $mo; Pad = $pa; PadValues = @() }
+        $sc = & $combo 534 $y 104 @('Auto', 'Full screen', 'Window')
+        $sv = if (@($Start.Full).Count -ge $p) { "$(@($Start.Full)[$p - 1])".Trim().ToLowerInvariant() } else { '' }
+        $sc.SelectedIndex = [Math]::Max(0, [Array]::IndexOf([string[]]$screenValues, $sv))
+        $pa = & $combo 646 $y 174 @()
+        $row = @{ Label = $pl; Name = $nm; Color = $co; Monitor = $mo; Screen = $sc; ScreenValues = $screenValues; Pad = $pa; PadValues = @() }
         & $fillPad $row $p $(if (@($Start.Pads).Count -ge $p) { "$(@($Start.Pads)[$p - 1])" } else { '' })
         $rows += , $row
         $y += 28
     }
     $y += 6
-    $pic = New-Object System.Windows.Forms.Panel; $pic.SetBounds(12, $y, 696, 190); $pic.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 36)
+    $pic = New-Object System.Windows.Forms.Panel; $pic.SetBounds(12, $y, 808, 190); $pic.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 36)
     [void](& $add $pic)
     $y += 196
-    $notes = & $label '' 12 $y 696; $notes.Height = 40; $notes.ForeColor = [System.Drawing.Color]::DimGray
-    $go = New-Object System.Windows.Forms.Button; $go.Text = 'Start'; $go.SetBounds(500, 596, 100, 30); [void](& $add $go)
-    $alone = New-Object System.Windows.Forms.Button; $alone.Text = 'Start alone'; $alone.SetBounds(608, 596, 100, 30); [void](& $add $alone)
+    $notes = & $label '' 12 $y 808; $notes.Height = 40; $notes.ForeColor = [System.Drawing.Color]::DimGray
+    $go = New-Object System.Windows.Forms.Button; $go.Text = 'Start'; $go.SetBounds(612, 596, 100, 30); [void](& $add $go)
+    $alone = New-Object System.Windows.Forms.Button; $alone.Text = 'Start alone'; $alone.SetBounds(720, 596, 100, 30); [void](& $add $alone)
     $f.AcceptButton = $go; $f.CancelButton = $alone
     $go.DialogResult = 'OK'; $alone.DialogResult = 'Cancel'
 
@@ -162,16 +168,19 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
             $mons += $(if ($row.Monitor.SelectedIndex -gt 0) { $mx = $Monitors[$row.Monitor.SelectedIndex - 1]; if ($mx.Name) { "$($mx.Name)" } else { "$($mx.Index)" } } else { '' })
         }
         @{ Players = $n; V4 = [bool]$Start.V4; Split = (($mode.SelectedIndex -eq 1) -and -not $Start.V4); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n)
+            Full = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.ScreenValues)[[Math]::Max(0, $rw.Screen.SelectedIndex)])" })
             Share = $shares[[Math]::Max(0, $share.SelectedIndex)]; Fit = $(if ($fit.SelectedIndex -eq 1) { '16:9' } else { 'fill' }); Looks = $looks
             Pads = if ($Start.V4) { @($Start.Pads) } else { @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.PadValues)[[Math]::Max(0, $rw.Pad.SelectedIndex)])" }) } }
     }
     $refresh = {
         $c = & $read
         $state.Choice = $c
-        for ($p = 1; $p -le 4; $p++) { $on = $p -le $c.Players; foreach ($k in 'Label', 'Name', 'Color', 'Monitor', 'Pad') { $rows[$p - 1][$k].Enabled = $on }; if ($c.V4) { $rows[$p - 1].Pad.Enabled = $false } }
+        for ($p = 1; $p -le 4; $p++) { $on = $p -le $c.Players; foreach ($k in 'Label', 'Name', 'Color', 'Monitor', 'Screen', 'Pad') { $rows[$p - 1][$k].Enabled = $on }; if ($c.V4) { $rows[$p - 1].Pad.Enabled = $false } }
         # (split screen: one game; only player 1's monitor applies, side/stacked/quarters/fit are the game's own views)
         foreach ($x in $layout, $share, $fit) { $x.Enabled = -not $c.Split }
         for ($p = 2; $p -le 4; $p++) { if ($c.Split) { $rows[$p - 1].Monitor.Enabled = $false } }
+        # (Screen: split screen is one game with its own full screen; free: F11 in the game)
+        if ($c.Split -or $c.Layout -eq 'free') { foreach ($rw in $rows) { $rw.Screen.Enabled = $false } }
         $state.Plan = (Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan   # (the start's own plan: local-coop.ps1)
         $lines = @()
         if ($c.V4) { $lines += 'Longshot 4: a game for each player (no split screen).'; $lines += 'Longshot 4: controllers cannot be picked here yet; each game uses its own controller setting.' }
@@ -208,7 +217,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
             $g.FillRectangle($br, $b[0] + 2, $b[1] + 2, [Math]::Max(1, $b[2] - 4), [Math]::Max(1, $b[3] - 4))
             $g.DrawRectangle([System.Drawing.Pens]::White, $b[0] + 2, $b[1] + 2, [Math]::Max(1, $b[2] - 4), [Math]::Max(1, $b[3] - 4))
             $t = if ($state.Choice.Split) { "P1-P$($state.Choice.Players)" } else { "P$($sl.Player)" }
-            if ($sl.Free) { $t += ' (free)' }
+            if ($sl.Free) { $t += ' (free)' } elseif ($sl.Full) { $t += ' full screen' } elseif ($sl.Alone -and -not $state.Choice.Split) { $t += ' window' }
             $g.DrawString($t, $bf, [System.Drawing.Brushes]::White, $b[0] + 6, $b[1] + 4)
             $br.Dispose()
         }
@@ -216,7 +225,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     })
     foreach ($r in $count) { $r.Add_CheckedChanged($refresh) }
     foreach ($x in $mode, $layout, $share, $fit) { $x.Add_SelectedIndexChanged($refresh) }
-    foreach ($row in $rows) { $row.Color.Add_SelectedIndexChanged($refresh); $row.Monitor.Add_SelectedIndexChanged($refresh); $row.Pad.Add_SelectedIndexChanged($refresh) }
+    foreach ($row in $rows) { $row.Color.Add_SelectedIndexChanged($refresh); $row.Monitor.Add_SelectedIndexChanged($refresh); $row.Screen.Add_SelectedIndexChanged($refresh); $row.Pad.Add_SelectedIndexChanged($refresh) }
     # (phase 3: A or B (South or East) on a controller. A controller nobody has goes to the first row still on "Press A or B"; a row whose
     # controller's A is held lights up. Plugged in or out: the lists again, each row keeping its controller.)
     $timer = New-Object System.Windows.Forms.Timer
@@ -283,6 +292,7 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
             $spec = if (@($c.Monitors).Count -ge $q) { "$(@($c.Monitors)[$q - 1])" } else { '' }
             $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
             $rows[$q - 1].Monitor.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
+            $rows[$q - 1].Screen.SelectedIndex = [Math]::Max(0, [Array]::IndexOf([string[]]$screenValues, $(if (@($c.Full).Count -ge $q) { "$(@($c.Full)[$q - 1])" } else { '' })))
             if (-not $Start.V4 -and $c.ContainsKey('Pads')) { & $fillPad $rows[$q - 1] $q $(if (@($c.Pads).Count -ge $q) { "$(@($c.Pads)[$q - 1])" } else { '' }) }
         }
         & $refresh
