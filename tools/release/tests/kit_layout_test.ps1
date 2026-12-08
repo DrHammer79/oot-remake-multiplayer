@@ -405,6 +405,29 @@ $held = [System.IO.File]::Open((Join-Path $v 'b\1.txt'), 'Open', 'Read', 'None')
 $msg = ''
 try { Move-KitLayoutItem (Join-Path $v 'b') (Join-Path $v 'c') } catch { $msg = $_.Exception.Message } finally { $held.Close() }
 Check ($msg -match [regex]::Escape((Join-Path $v 'b')) -and $msg -match 'open in a program' -and (Test-Path -LiteralPath (Join-Path $v 'b\1.txt'))) 'a folder held open: tried for 3 s, then the error names it; nothing moved'
+# Same volume: the check says so and leaves nothing; a junction on this volume is a plain rename (no copy, no note)
+$sv = Join-Path $root 'same volume'
+Write-Fake (Join-Path $sv 'x\in\1.txt') 'one'
+New-Item -ItemType Directory -Path (Join-Path $sv 'y') | Out-Null
+$acrossSame = Test-KitLayoutAcross (Join-Path $sv 'x\in') (Join-Path $sv 'y\in')
+Check (-not $acrossSame -and -not (Test-Path -LiteralPath (Join-Path $sv "x\$KitLayoutVolumeCheck")) -and -not (Test-Path -LiteralPath (Join-Path $sv "y\$KitLayoutVolumeCheck"))) 'same volume: Test-KitLayoutAcross is false and leaves no check folder'
+$nearLink = Join-Path $sv 'near link'
+cmd /c mklink /J "$nearLink" "$(Join-Path $sv 'x')" | Out-Null
+$KitLayoutNotes.Clear()
+Move-KitLayoutItem (Join-Path $nearLink 'in') (Join-Path $sv 'y\in')
+Check ([System.IO.File]::ReadAllText((Join-Path $sv 'y\in\1.txt')) -eq 'one' -and -not (Test-Path -LiteralPath (Join-Path $sv 'x\in')) -and $KitLayoutNotes.Count -eq 0) 'junction on the same volume: a plain rename, nothing named'
+# A folder holding a link is never copied across (Copy-Item would copy what it points to; Remove-Item could delete it there)
+Write-Fake (Join-Path $sv 'pointed\keep.txt') 'keep'
+Write-Fake (Join-Path $sv 'box\k.txt') 'k'
+cmd /c mklink /J "$(Join-Path $sv 'box\inner link')" "$(Join-Path $sv 'pointed')" | Out-Null
+$msg = ''
+try { Copy-KitLayoutAcross (Join-Path $sv 'box') (Join-Path $sv 'box moved') } catch { $msg = $_.Exception.Message }
+Check ($msg -match 'holds a link' -and $msg -match [regex]::Escape('inner link') -and (Test-Path -LiteralPath (Join-Path $sv 'box\k.txt')) -and
+    [System.IO.File]::ReadAllText((Join-Path $sv 'pointed\keep.txt')) -eq 'keep' -and -not (Test-Path -LiteralPath (Join-Path $sv 'box moved')) -and
+    -not (Test-Path -LiteralPath (Join-Path $sv 'box moved.part'))) 'a folder holding a link: not copied across, the error names the link, nothing changed'
+[System.IO.Directory]::Delete((Join-Path $sv 'box\inner link'))
+[System.IO.Directory]::Delete($nearLink)
+
 $drive = [System.IO.Path]::GetPathRoot($root)
 # Only a fixed local disk (never a network share, USB stick or card: the self-hosted runner is a player's PC).
 $other = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [System.IO.DriveType]::Fixed -and $_.IsReady -and
@@ -415,9 +438,18 @@ if ($far) {
     Write-Fake (Join-Path $far 'inner\x.txt') 'far'
     $link = Join-Path $v 'linked'
     cmd /c mklink /J "$link" "$far" | Out-Null
+    Write-Fake (Join-Path $far 'inner\deep\y.txt') 'deep'
+    $acrossFar = Test-KitLayoutAcross (Join-Path $link 'inner') (Join-Path $v 'inner')
+    $noCheckLeft = -not (Test-Path -LiteralPath (Join-Path $far $KitLayoutVolumeCheck)) -and -not (Test-Path -LiteralPath (Join-Path $v $KitLayoutVolumeCheck))
     $KitLayoutNotes.Clear()
     Move-KitLayoutItem (Join-Path $link 'inner') (Join-Path $v 'inner')
-    Check ([System.IO.File]::ReadAllText((Join-Path $v 'inner\x.txt')) -eq 'far' -and -not (Test-Path -LiteralPath (Join-Path $far 'inner')) -and $KitLayoutNotes.Count -eq 1) "other volume, real junction to $($other): the folder is copied, checked, removed, named"
+    $okContent = (Test-Path -LiteralPath (Join-Path $v 'inner\x.txt')) -and [System.IO.File]::ReadAllText((Join-Path $v 'inner\x.txt')) -eq 'far' -and
+        [System.IO.File]::ReadAllText((Join-Path $v 'inner\deep\y.txt')) -eq 'deep'
+    $okGone = -not (Test-Path -LiteralPath (Join-Path $far 'inner')) -and -not (Test-Path -LiteralPath (Join-Path $v 'inner.part'))
+    $okNote = $KitLayoutNotes.Count -eq 1 -and $KitLayoutNotes[0] -match 'another drive'
+    Write-Host "  real junction: across=$acrossFar noCheckLeft=$noCheckLeft content=$okContent sourceGone=$okGone note=$okNote notes=[$($KitLayoutNotes -join ' | ')]"
+    Check ($acrossFar -and $noCheckLeft) "other volume, real junction to $($other): Test-KitLayoutAcross is true and leaves no check folder on either side"
+    Check ($okContent -and $okGone -and $okNote) "other volume, real junction to $($other): the folder is copied, checked, removed, named"
     [System.IO.Directory]::Delete($link)
     Remove-Item -LiteralPath $far -Recurse -Force
 } else { Write-Host 'skip the real junction case: no second fixed disk here (the CI runner has one)' }
