@@ -1783,6 +1783,8 @@ function Test-KitOotrrRuns([string]$Exe, [int]$WaitMs = 1500) {
 # back first. Never touches saves, seeds or other mods. Returns @{ Ok; Why; Release; Had; Lines }:
 #   Ok  $true when the pinned OOTRR is in place (already, or now); Why '' or why not ('offline': no internet, no try)
 #   Had the release that was there before ('' for none); Lines what to show.
+# $ExeDir is the folder that gets tools\ootrr: the game folder on 0.13, the Squadala home on Longshot 4
+# (design-v4-kit-mods P3; the module looks there: coop_rando.cpp FindOotrr, OotrrMissingText).
 function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = '') {
     $r = @{ Ok = $false; Why = ''; Release = ''; Had = ''; Lines = @() }
     $pin = Join-Path $Kit 'hookshot\OOTRR.txt'
@@ -2649,8 +2651,9 @@ function Test-KitOwnModName([string]$Name) {
 
 # profile.json's "mods" entries: each {Id, Path, On, IdAt, IdEnd, OnAt, OnEnd} with the character spans of its top-level
 # "id" value and "on" value (OnAt -1: none) in $Text; $null when the text is not a list (loader/list.rs's rules, loosely:
-# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on").
-function Get-KitProfileEntries([string]$Text) {
+# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on"). An id twice: its first
+# entry only. [ref]$Recorded (optional): set to whether the list is recorded ("mods_recorded", loader/mod.rs:1840).
+function Get-KitProfileEntries([string]$Text, [ref]$Recorded) {
     $i = 0
     $n = $Text.Length
     if ($n -and $Text[0] -eq [char]0xFEFF) { $i = 1 }
@@ -2702,6 +2705,8 @@ function Get-KitProfileEntries([string]$Text) {
     try { [void](ConvertFrom-Json $Text.Substring($i)) } catch { return $null }
     $top = & $members $i
     if ($null -eq $top) { return $null }
+    # (-Recorded: whether the list has "mods_recorded", list.rs RECORDED: present = recorded, whatever its value)
+    if ($Recorded) { $Recorded.Value = [bool](@($top.Keys) -ccontains 'mods_recorded') }
     if (-not $top.ContainsKey('mods')) { return ,@() }
     $k = $top['mods'][0]
     if ($Text[$k] -ne '[') { return $null }
@@ -2861,21 +2866,62 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
     }
 }
 
+# Longshot 4's id for the manual mod <ModsDir>\$Name (loader/mod.rs find_mods): the top-level "id" of its mod.toml when it
+# has one Longshot takes (lower-case letters, digits, . _ -, one '/' inside, at most 128 characters; OOTRR 0.9.1 seeds:
+# local/randomizer-<seed in lower case>), else local/<folder>. The same rule as the module's IdOf (coop_mods.cpp,
+# coop_mod_library.cpp ReadTomlManifest + TomlIdOk): every kit-side mod remove / enable / list lookup asks with this id.
+function Get-KitModId([string]$ModsDir, [string]$Name) {
+    $id = Get-KitModTomlId $ModsDir $Name
+    if ($null -ne $id) { return $id }
+    return "local/$Name"
+}
+
+# The mod.toml id Longshot takes for <ModsDir>\$Name (Get-KitModId), or $null when the folder has none it takes. A folder
+# with one is a manifest row (loader/mod.rs:1568): it starts OFF, unlike a plain folder's local/<folder> row.
+function Get-KitModTomlId([string]$ModsDir, [string]$Name) {
+    $toml = Join-Path (Join-Path $ModsDir $Name) 'mod.toml'
+    if (Test-Path -LiteralPath $toml -PathType Leaf) {
+        $text = ''
+        try { $text = [System.IO.File]::ReadAllText($toml) } catch { }
+        foreach ($raw in @($text -split "`n")) {
+            $line = $raw.Trim(" `t`r".ToCharArray())
+            if ($line.StartsWith('[')) { break }   # (a table: the top-level keys are over)
+            $eq = $line.IndexOf('=')
+            if ($eq -lt 0 -or $line.Substring(0, $eq).Trim(" `t".ToCharArray()) -cne 'id') { continue }
+            $v = $line.Substring($eq + 1).Trim(" `t".ToCharArray())
+            $m = [regex]::Match($v, '^(?:"((?:[^"\\]|\\["\\])*)"|''([^'']*)'')')
+            if (-not $m.Success) { continue }   # (no string: the next id line may give it; the first one read stands)
+            $id = if ($m.Groups[1].Success) { $m.Groups[1].Value -replace '\\(["\\])', '$1' } else { $m.Groups[2].Value }
+            if ($id.Length -le 128 -and $id -cmatch '^[a-z0-9._-]+/[a-z0-9._-]+$') { return $id }
+            break
+        }
+    }
+    return $null
+}
+
 # The Mods tab's list (<mods>\coop-mods.list, "coop-mods 1") names $Name (the path under mods with '/') off: the first
 # row for it, as the game reads it. No list, another version, or no row: on; no row in a list with the "default off"
 # line (Original game, hos_coop_mods.h): off.
 function Test-KitModListOff([string]$ModsDir, [string]$Name) {
     # Longshot 4 (design-longshot4-install I6): a profile's mods (its profile.json beside it) is switched by that
-    # file's "mods" list (v4 profiles.md "mods"): the manual mod mods/<name> (id local/<name>) is off only when its entry
-    # says "on": false; no entry, or no readable list, is on. As tools/puppet_pack build.py profile_mod_off.
+    # file's "mods" list (v4 profiles.md "mods"), Longshot's rule (loader/mod.rs read_state, as the module's FromList +
+    # TomlRows, coop_mods.cpp): the row of mods/<name> has the id Get-KitModId (its mod.toml's, else local/<name>), and only
+    # the first entry whose "id" is exactly that id switches it (:1849; "on": false -> off). An entry for the folder under
+    # another id (a stale local/<folder> or a "path" of mods/<name>) is not its switch. No such entry: a folder with a
+    # mod.toml id is off (:1568), a plain folder is off once the list is recorded ("mods_recorded", :1840), else on; a list
+    # that cannot be read switches nothing (the same defaults, not recorded). As tools/puppet_pack build.py profile_mod_off.
     $pj = Join-Path (Split-Path -Parent $ModsDir) 'profile.json'
     if (Test-Path -LiteralPath $pj -PathType Leaf) {
         $entries = $null
-        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) } catch { }
+        $recorded = $false
+        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) ([ref]$recorded) } catch { }
+        if ($null -eq $entries) { $recorded = $false }
+        $toml = Get-KitModTomlId $ModsDir $Name
+        $id = if ($null -ne $toml) { $toml } else { "local/$Name" }
         foreach ($e in @($entries)) {
-            if ($e -and (("$($e.Path)" -ieq "mods/$Name") -or ("$($e.Id)" -ieq "local/$Name"))) { return (-not $e.On) }
+            if ($e -and "$($e.Id)" -ceq $id) { return (-not $e.On) }
         }
-        return $false
+        return ($null -ne $toml -or $recorded)
     }
     $list = Join-Path $ModsDir 'coop-mods.list'
     if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return $false }
@@ -3160,7 +3206,7 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
         }
     }
     # (Longshot 4, design-v4-kit-mods P4: a profile's mods are switched by its profile.json, not coop-mods.list:
-    # Test-KitModListOff reads that list, an entry "on": false is off, no entry is on)
+    # Test-KitModListOff reads that list by Longshot's rule; the start's step switches the kit's copy on before this)
     $v4List = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $ModsDir) 'profile.json') -PathType Leaf
     $walk = {
         param([string]$dir, [int]$depth)
@@ -3236,7 +3282,11 @@ function Resolve-KitCharacterSelectCopies([string]$Kit, [string]$ModsDir) {
 # then follow from their stamps). $GameDir: longshot.exe's folder.
 # Longshot 4 (design-v4-kit-mods P4: one step, two callers): -ModsDir <Squadala profile>\mods and -Tools (Install-
 # KitCharacterSelect's) from longshot-install.ps1 Invoke-SquadalaCharacterSelect; $GameDir is then not read.
-function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null) {
+# -Enable (Longshot 4): called with the pin's folder once the kit's copy is in place, before the one-copy check: it
+# switches the kit's copy on in profile.json as the start leaves it (Enable-SquadalaMods). Under Longshot's rule
+# (Test-KitModListOff) a copy the list does not name yet is off once the list is recorded, so read before that, the
+# kit's fresh copy looked switched off by the player and a hand copy stayed on beside it (two code patches).
+function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null, [scriptblock]$Enable = $null) {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return $false }
     $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
@@ -3278,6 +3328,8 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
     }
     $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' }) $Tools
     foreach ($l in $r.Lines) { Write-Host $l -ForegroundColor $(if ($r.Ok -or $r.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
+    # (Longshot 4: the kit's copy switched on first, unless the player switched it off; see -Enable above)
+    if ($Enable) { & $Enable ([string]$op.folder) }
     # (black-cs-01112: one copy of his mod in the game, after the kit's own is in place)
     $two = Resolve-KitCharacterSelectCopies $Kit $mods
     foreach ($l in $two.Lines) { Write-Host $l -ForegroundColor Yellow }
@@ -3319,9 +3371,12 @@ function Get-KitOtherSizeTables([string]$ModsDir) {
 # build of the game writes): a tab-built seed copied from another PC has none, so it is kept untouched, marked
 # (coop-seed-kept.txt, Get-KitStaleRandoSeeds) and said, never removed with a "makes it again" line that is false here.
 # Run while the game is closed (the module step). The lines to show.
-function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '') {
+# Longshot 4 (design-v4-kit-mods P3, round 2 R2): the seeds are in the profile's mods ($ModsDir) and each one is an entry
+# of Longshot's list, so $RemoveSeed (a scriptblock taking the seed folder's name, '' when gone, else why not) removes
+# it with Longshot's own `mod remove` (entry and folder together); deleting the folder by hand would leave a stale entry.
+function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '', [string]$ModsDir = '', [scriptblock]$RemoveSeed = $null) {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     foreach ($d in @(Get-ChildItem -LiteralPath $mods -Directory -Filter 'randomizer-*' -ErrorAction SilentlyContinue)) {
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'coop-seed.txt'))) { continue }
@@ -3331,10 +3386,12 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
             $lines += "randomizer: seed $($d.Name) kept (made with OOTRR $(if ($Was) { $Was } else { 'of before' }), and this PC has no seed file to make it again with $Release): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(Get-KitSeedWord $d.FullName) in Mods > Randomizer."
             continue
         }
-        Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $notGone = ''
+        if ($RemoveSeed) { $notGone = "$(& $RemoveSeed $d.Name)" }
+        else { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).ootrr") -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).spoiler.txt") -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $d.FullName) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release" }
+        if ($notGone -or (Test-Path -LiteralPath $d.FullName)) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release$(if ($notGone) { " ($notGone)" })" }
         else { $lines += "randomizer: seed $($d.Name) removed for OOTRR $Release`: the game makes it again at its next start (another world: start a new save)" }
     }
     return $lines
@@ -3353,8 +3410,9 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
 # empty note (kept this start, filled after the size-table merge by Complete-KitSeedKeptNotes) is not stale, a filled
 # one is stale only when it differs from Get-KitSeedTablesText. That note wins over coop-seed-tables.txt (a copy may
 # carry the other PC's).
-function Get-KitStaleRandoSeeds([string]$ExeDir) {
-    $mods = Join-Path $ExeDir 'mods'
+# $ModsDir: another mods folder than <ExeDir>\mods (Longshot 4: the profile's, design-v4-kit-mods P3).
+function Get-KitStaleRandoSeeds([string]$ExeDir, [string]$ModsDir = '') {
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $others = @(Get-KitOtherSizeTables $mods)
     if (-not $others) { return @() }
     $newest = ($others | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
@@ -3465,14 +3523,20 @@ function Get-KitSeedSettingsString([string]$SeedDir) {
 # byte-identical to the folder's spoiler.txt. The old folder is swapped out safely (renamed aside, put back on any
 # failure). A seed that cannot be built again here is KEPT untouched, never removed: marked (Set-KitSeedKeptMark;
 # merge_tables.py then merges it like a hand-put mod, so it cannot abort the game) and said. The lines to show.
-function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
+# Longshot 4 (design-v4-kit-mods P3): $ModsDir the profile's mods (the seeds and the control folder are there, each seed
+# rebuilt in its own folder: its entry and switch in Longshot's list stay), $Ootrr <Squadala home>\tools\ootrr\ootrr.exe,
+# and $Game the profile's game file (.nup): a v4 build leaves no romfs beside the game, and OOTRR (0.9.0+) reads the
+# .nup itself (`ootrr build <seed> <game> ...`).
+function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '', [string]$ModsDir = '', [string]$Game = '') {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     # (-Ootrr: another OOTRR program, for the kit tests; the game's own by default)
     $ootrr = if ($Ootrr) { $Ootrr } else { Join-Path $ExeDir 'tools\ootrr\ootrr.exe' }
-    $romfs = @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
-    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir)) {
+    $romfs = if ($Game -and (Test-Path -LiteralPath $Game -PathType Leaf)) { $Game } else {
+        @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
+    }
+    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir $mods)) {
         $seedDir = Join-Path $mods $name
         $seedFile = Join-Path $control "$name.ootrr"
         $stage = Join-Path $control '_seed-build'

@@ -1126,7 +1126,8 @@ function Invoke-KitUpdate {
     if ($Tidy) { return 0 }
     # The player went back to this version on purpose: only a release newer than the one they left counts.
     $stay = Get-KitStay $dir $mine
-    $wanted = { param($tag) (Compare-KitVersion $tag $mine) -gt 0 -and (-not $stay -or (Compare-KitVersion $tag $stay.Left) -gt 0) }
+    # A kit with no release in VERSION.txt (a dated test kit) is never told about a release: no notice, no 'newer' line.
+    $wanted = { param($tag) $mine -and (Compare-KitVersion $tag $mine) -gt 0 -and (-not $stay -or (Compare-KitVersion $tag $stay.Left) -gt 0) }
 
     if ($Status) {
         # Straight to stdout: a function's own output would become its return value.
