@@ -147,6 +147,9 @@ function Add-KitMergeSteps($Steps, [string]$Top, [string]$From, [string]$To, [ha
 # Revert.bat last. No steps for a clean top.
 function Get-KitLayoutPlan([string]$Top, [string]$Old = '') {
     if (-not $Old) { $Old = Get-KitLayoutVersion $Top }
+    # After a move the old VERSION.txt is in previous\<old>\: the journal's last section names the old version, so a
+    # later plan (old launchers still at the top) finds the launchers it already kept and plans no second copy.
+    if (-not $Old) { $j = Read-KitLayoutJournal $Top; if ($j) { $Old = $j.Old } }
     if (-not $Old) { $Old = 'unknown' }
     $prev = Join-Path $KitHomeName "previous\$Old"
     $left = Join-Path $KitHomeName "$KitLayoutLeftovers\$Old"
@@ -219,17 +222,19 @@ function Get-KitLayout([string]$Top) {
 # --- The journal, home\layout-move.txt. A section: 'begin<TAB><old version>', the plan's lines '<op><TAB><from><TAB><to>'
 # (all written before the first step), 'mkdir<TAB><folder>' (a folder a step made, written before it is made), 'done'.
 
-function Read-KitLayoutJournal([string]$Top) {
+# The last section, or with -Before the last section that starts before that line (to walk all sections newest first).
+function Read-KitLayoutJournal([string]$Top, [int]$Before = -1) {
     $file = Join-Path (Get-KitHome $Top) $KitLayoutJournal
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
     $lines = @([System.IO.File]::ReadAllLines($file))
+    $end = if ($Before -ge 0) { [Math]::Min($Before, $lines.Count) } else { $lines.Count }
     $start = -1
-    for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i].StartsWith("begin$KitTab")) { $start = $i; break } }
+    for ($i = $end - 1; $i -ge 0; $i--) { if ($lines[$i].StartsWith("begin$KitTab")) { $start = $i; break } }
     if ($start -lt 0) { return $null }
     $steps = New-Object System.Collections.Generic.List[object]
     $made = New-Object System.Collections.Generic.List[string]
     $done = $false
-    for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+    for ($i = $start + 1; $i -lt $end; $i++) {
         $p = $lines[$i].Split($KitTab)
         if ($p[0] -eq 'done') { $done = $true }
         elseif ($p[0] -eq 'mkdir' -and $p.Count -ge 2) { $made.Add($p[1]) }
@@ -331,11 +336,24 @@ function Remove-KitLayoutEmpty([string]$Dir) {
     if (-not @(Get-ChildItem -LiteralPath $Dir -Force).Count) { Remove-Item -LiteralPath $Dir }
 }
 
+# A section's steps back, newest first, then the folders it made. A made folder can sit inside an item an older step
+# moved (home\previous\<old>\ inside the player's old previous\): its empty made folders go before that item moves back.
+function Undo-KitLayoutSteps([string]$Top, $Section) {
+    for ($i = $Section.Steps.Count - 1; $i -ge 0; $i--) {
+        $st = $Section.Steps[$i]
+        if ($st[0] -eq 'move' -and $st[2]) {
+            $inside = @($Section.Made | Where-Object { $_.StartsWith($st[2] + '\', [StringComparison]::OrdinalIgnoreCase) })
+            if ($inside.Count) { Remove-KitLayoutMade $Top $inside }
+        }
+        Undo-KitLayoutStep $Top $st
+    }
+    Remove-KitLayoutMade $Top $Section.Made
+}
+
 # Every step of the journal's last section back (newest first), then the folders it made; the section leaves the
 # journal (the journal goes when it was the only one, and home too when that leaves it empty).
 function Undo-KitLayoutSection([string]$Top, $Journal) {
-    for ($i = $Journal.Steps.Count - 1; $i -ge 0; $i--) { Undo-KitLayoutStep $Top $Journal.Steps[$i] }
-    Remove-KitLayoutMade $Top $Journal.Made
+    Undo-KitLayoutSteps $Top $Journal
     $lines = @([System.IO.File]::ReadAllLines($Journal.File))
     if ($Journal.Start -le 0) {
         Remove-Item -LiteralPath $Journal.File -Force
@@ -391,7 +409,7 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
 
 # Back to the old layout (Revert to 0.13.x or older): the new version's own files (home\MANIFEST.txt, top-relative
 # lines; Tools\; the top launchers that call into home) go to top\previous\<new>\ at their clean-layout paths (so the
-# updater can go forward again), the journal's last section runs backwards (player items, previous\, backup-*\ back
+# updater can go forward again), every journal section runs backwards (newest first) (player items, previous\, backup-*\ back
 # at the top; the old own files back from previous\<old>\), the journal goes to previous\<new>\layout-move.txt (the
 # next forward move starts a fresh plan), and Tools\ and home are removed when empty (leftovers\ or the player's items
 # keep them; the next forward move merges into them). $false when no move was ever made.
@@ -426,8 +444,11 @@ function Undo-KitLayoutMove([string]$Top) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
         Move-Item -LiteralPath $src -Destination $dst
     }
-    for ($i = $j.Steps.Count - 1; $i -ge 0; $i--) { Undo-KitLayoutStep $Top $j.Steps[$i] }
-    Remove-KitLayoutMade $Top $j.Made
+    # Every section back, newest first (a later start can add a section, e.g. a stopped update finished later).
+    for ($sec = $j; $sec; ) {
+        Undo-KitLayoutSteps $Top $sec
+        $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
+    }
     $prevNew = Join-Path $Top "previous\$new"
     if (Test-Path -LiteralPath $prevNew) { Remove-Item -LiteralPath $prevNew -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Join-Path $Top 'previous') | Out-Null

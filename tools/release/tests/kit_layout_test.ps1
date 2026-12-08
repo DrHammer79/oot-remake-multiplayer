@@ -237,7 +237,8 @@ foreach ($c in $cases) {
     if (-not $restored) { Compare-Object ((Get-Tree $orig) -split ([string][char]10)) ((Get-Tree $u $skipPrev) -split ([string][char]10)) | Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.SideIndicator) $($_.InputObject)" } }
     $kept = (Test-Path -LiteralPath (Join-Path $pn 'Tools\Update.bat')) -and (Test-Path -LiteralPath (Join-Path $pn 'Squadala files\scripts\start.ps1')) -and
         (Test-Path -LiteralPath (Join-Path $pn 'Start Squadala.bat')) -and (Test-Path -LiteralPath (Join-Path $pn 'layout-move.txt')) -and
-        -not (Test-Path -LiteralPath (Join-Path $u 'Tools')) -and -not (Test-Path -LiteralPath (Join-Path $u 'Squadala files'))
+        -not (@(Get-ChildItem -LiteralPath $u -Force | Where-Object { $_.Name -ceq 'Tools' }).Count) -and -not (Test-Path -LiteralPath (Join-Path $u 'Squadala files'))
+    # (Old kits have tools\ at the top: on Windows the same folder as Tools\, so the check is on the exact name.)
     Check $kept "$name undo: v0.14.0 files and the journal in previous\v0.14.0\; Tools\ and Squadala files\ gone (empty)"
 
     # Forward again (the updater puts v0.14.0's files back from previous\v0.14.0\, launchers after the move)
@@ -253,8 +254,11 @@ foreach ($c in $cases) {
     foreach ($d in @(Get-ChildItem -LiteralPath $pf -Directory -Force)) { Remove-KitLayoutEmpty $d.FullName }
     [void](Invoke-KitLayoutMove $ff)
     foreach ($nm in $NewTop) { Move-Item -LiteralPath (Join-Path $ff "Squadala files\previous\v0.14.0\$nm") -Destination (Join-Path $ff $nm) -Force }
-    $again = (Get-Tree $ff @('Squadala files\previous\v0.14.0')) -eq (Get-Tree $one)
-    Check $again "$name forward -> undo -> forward: the same tree as one forward (but previous\v0.14.0\layout-move.txt)"
+    # (The journal's text differs: after the undo previous\ is at the top (previous\v0.14.0\), so it is moved, not made.)
+    $jf = Join-Path $ff 'Squadala files\layout-move.txt'
+    $again = ((Get-Tree $ff @('Squadala files\previous\v0.14.0', 'Squadala files\layout-move.txt')) -eq (Get-Tree $one @('Squadala files\layout-move.txt'))) -and
+        (Test-Path -LiteralPath $jf -PathType Leaf) -and ([System.IO.File]::ReadAllLines($jf)[-1] -eq 'done')
+    Check $again "$name forward -> undo -> forward: the same tree as one forward (but previous\v0.14.0\; the journal ends 'done')"
     if (-not $env:KIT_LAYOUT_KEEP) { foreach ($d in $orig, $before, $beforeL, $oneL, $one, $e, $u, $ff, (Join-Path $root "stop $name")) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } } }
 }
 
