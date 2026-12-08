@@ -6,6 +6,7 @@
 #include <iterator>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -205,6 +206,18 @@ bool RemoveStuck(const std::filesystem::path& reports, const std::string& name) 
     std::error_code ec;
     std::filesystem::remove(reports / "coop-stuck" / name, ec);
     return !ec;
+}
+
+bool StuckRecord::Write(const std::filesystem::path& reports, std::string name, const std::string& text) {
+    reports_ = reports, name_ = std::move(name);   // (kept even when the write failed: Take then finds nothing)
+    return WriteStuck(reports_, name_, text);
+}
+
+bool StuckRecord::Take() {
+    if (name_.empty()) return true;
+    const bool gone = RemoveStuck(reports_, name_);
+    reports_.clear(), name_.clear();
+    return gone;
 }
 
 bool WriteAsked(const std::filesystem::path& reports, const std::string& text) {

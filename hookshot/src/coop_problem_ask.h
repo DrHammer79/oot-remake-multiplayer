@@ -80,4 +80,21 @@ std::vector<std::string> StuckNames(const std::filesystem::path& reports);
 bool WriteStuck(const std::filesystem::path& reports, const std::string& name, const std::string& text);
 bool RemoveStuck(const std::filesystem::path& reports, const std::string& name);
 
+// The record one stuck load made, taken back from the folder it was written to when the load ends after all
+// (StuckLoadFrame). Write and Take share the folder by construction: they once used two (Take's was coop.ini's
+// folder, Write's the bug-reports folder), so a recovered load's record stayed and the next title asked about it.
+class StuckRecord {
+public:
+    // Writes the record under reports/coop-stuck (WriteStuck) and keeps folder and name for Take; false when it
+    // could not be written.
+    bool Write(const std::filesystem::path& reports, std::string name, const std::string& text);
+    // Removes the record Write made (none: nothing to do); false when it is still there.
+    bool Take();
+    const std::string& name() const { return name_; }
+
+private:
+    std::filesystem::path reports_;
+    std::string name_;
+};
+
 }  // namespace CoopProblemAsk
