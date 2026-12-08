@@ -1487,7 +1487,18 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
 }
 
 # The whole v4 start: $Players games. Returns the game processes (longshot-game.exe, game 1 first).
-function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
+# Row 508 on Longshot 4: whether game 1 (the host, $Game, started at $Since) is up for the others to join: its window
+# placed in player 1's part of $Place once it shows (Set-KitLocalWindows, up to $Seconds), then still running $Settle s
+# after its start (Get-KitLocalClosed: a game that dies at its start does so within seconds). $false when it exited.
+# Every v4 path waits here before it starts game 2 and up (the start and a restarted game 1), as v3 waits for game 1
+# with Wait-KitLocalPastPrompts: a game 1 that closed leaves no host, so no other game is started.
+function Wait-KitV4LocalHost($Game, [datetime]$Since, [hashtable]$Place, [int]$Seconds = 120, [int]$Settle = 10) {
+    if (-not $Game) { return $false }
+    if (@((Set-KitLocalWindows @($Game) $Seconds $Place @(1)).Closed).Count) { return $false }
+    return (@(Get-KitLocalClosed @($Game) $Since $Settle @(1)).Count -eq 0)
+}
+
+function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$PlaceSeconds = 120, [int]$Settle = 10) {
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1) -Fresh
     if (@(Get-KitV4RunningGames $l1.GameDir).Count) {
         Write-Host 'Local co-op: games of an earlier session still run. Close them first, then start again.' -ForegroundColor Yellow
@@ -1512,6 +1523,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $place = Get-KitLocalLayout $Players -Kit $Kit
     $builders = @()
+    $g1 = $null; $hostLost = $false
     $began = Get-Date
     try {
         for ($p = 1; $p -le $Players; $p++) {
@@ -1519,13 +1531,30 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
             $b = $null
             try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1])) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
             $builders += , $b
+            if ($p -gt 1) { continue }
+            # (row 508: game 1 first: it hosts. The others start once its window shows and it still runs (Wait-KitV4LocalHost),
+            # as Start-KitLocalCoop waits for it on v3; a game 1 that closed or never came up starts none of them)
+            $g1 = if ($b) { Get-KitV4GameProcess $b 120 } else { $null }
+            if ($g1 -and $Players -gt 1) { Write-Host "Local co-op: game 1 started; waiting for its window before games 2-$Players ..." }
+            if (-not (Wait-KitV4LocalHost $g1 $began $place $PlaceSeconds $Settle)) { $hostLost = $true; break }
         }
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
+    if ($hostLost) {
+        $lines = @("Local co-op: game 1 did not start. Its run log: $($l1.RunLog). Run collect-logs.cmd and send the zip.")
+        if ($g1) {
+            $lines = @(Get-KitLocalClosedLine 1 $g1 $l1.GameExe $began $l1.RunLog -Layout v4)
+        }
+        $lines += 'Local co-op: no other game was started (they would join game 1, which closed).'
+        foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
+        Write-KitLocalLog $Kit $lines
+        $script:KitLocalClosed = @(1)
+        return @()
+    }
     # (each game with its player: a game that did not come up leaves no gap that shifts the later windows)
-    $games = @(); $who = @(); $none = @()
-    for ($i = 0; $i -lt $Players; $i++) {
+    $games = @($g1); $who = @(1); $none = @()
+    for ($i = 1; $i -lt $Players; $i++) {
         $g = if ($builders[$i]) { Get-KitV4GameProcess $builders[$i] 120 } else { $null }
         if ($g) { $games += $g; $who += ($i + 1) } else { $none += ($i + 1) }
     }
@@ -1534,14 +1563,20 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
         Write-Host $l -ForegroundColor Red
         Write-KitLocalLog $Kit @($l)
     }
-    $placing = Set-KitLocalWindows $games 120 $place $who
-    Write-Host "Local co-op: $($placing.Placed) of $Players windows placed."
-    foreach ($p in @($placing.Closed)) {
+    # (game 1's window is placed already: Wait-KitV4LocalHost. A game 1 that closed since is said as a closed game)
+    $rest = @(); $restWho = @()
+    for ($i = 1; $i -lt $games.Count; $i++) { $rest += $games[$i]; $restWho += $who[$i] }
+    $placing = Set-KitLocalWindows $rest $PlaceSeconds $place $restWho
+    $gone1 = $false
+    try { $gone1 = [bool]$g1.HasExited } catch { }
+    $closedNow = @($(if ($gone1) { 1 }) + @($placing.Closed) | Where-Object { $_ })
+    Write-Host "Local co-op: $($placing.Placed + [int](-not $gone1)) of $Players windows placed."
+    foreach ($p in $closedNow) {
         $lines = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($who, $p)] $layouts[$p - 1].GameExe $began $layouts[$p - 1].RunLog -Layout v4)
         foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
         Write-KitLocalLog $Kit $lines
     }
-    $script:KitLocalClosed = @(@($placing.Closed) + $none | Sort-Object -Unique)
+    $script:KitLocalClosed = @($closedNow + $none | Sort-Object -Unique)
     return $games
 }
 
@@ -1667,11 +1702,11 @@ function Test-KitV4ProfileHeld([string]$Profile) {
 # its window's close button does and played again from player 1's profile as Start-KitLocalCoopV4 starts it: its part's
 # shape (LONGSHOT_SET output_res + HOS_ASPECT, patch-v4 0029), OOT_COOP_LOCAL_HOST on the same $Port and $Password,
 # controller 1 and the keyboard. The builder that played it (its parent Longshot.exe) holds the profile's lock until it
-# ends, so it is waited for too. Never a lost game when the close is not taken or the game does not end: 'kept'.
-# Returns @{ State = 'restarted' | 'kept' | 'lost'; Game; Why; Since } as Restart-KitLocalHost.
-# $Close, $Launch (tests): closing the old game ($true when asked); starting the new one (the game process).
+# ends, so it is waited for too ($LetGoSeconds, its own wait after the game ended). Never a lost game when the close is
+# not taken or the game does not end: 'kept'. Returns @{ State = 'restarted' | 'kept' | 'lost'; Game; Why; Since } as
+# Restart-KitLocalHost. $Close, $Launch (tests): closing the old game ($true when asked); starting the new one (the game process).
 function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Place,
-        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null) {
+        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null, [int]$LetGoSeconds = 10) {
     $old = $null
     try { $old = Get-Process -Id $HostPid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "Game 1 (process $HostPid) was not found, so it was not restarted." } }
     $path = "$($old.Path)"
@@ -1688,10 +1723,14 @@ function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Pas
     try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
     if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
     $ended = $false
-    $until = (Get-Date).AddSeconds($CloseSeconds)
     try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
     if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
-    if ($builder) { try { [void]$builder.WaitForExit([math]::Max(1000, [int]($until - (Get-Date)).TotalMilliseconds)) } catch { } }
+    # (the builder gets its own $LetGoSeconds to end and let go of the profile's lock once the game has ended, not what
+    # is left of the game's $CloseSeconds: a slow close used that up and a builder still letting go was 'lost'. The lock
+    # is waited for too: it is what a second `play` meets, also when no Longshot.exe parent was found)
+    $letGo = (Get-Date).AddSeconds($LetGoSeconds)
+    if ($builder) { try { [void]$builder.WaitForExit([math]::Max(0, [int]($letGo - (Get-Date)).TotalMilliseconds)) } catch { } }
+    while ((Get-Date) -lt $letGo -and (Test-KitV4ProfileHeld $Layout.Profile)) { Start-Sleep -Milliseconds 250 }
     # (a builder still holding the profile, e.g. its crash window open: a second `play` on it would only show Longshot's
     # "already running" box, build-core single.rs. So nothing is started: 'lost', with why)
     $holder = $null
@@ -1725,7 +1764,10 @@ function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Pas
     return @{ State = 'restarted'; Game = $g; Why = ''; Since = $since }
 }
 
-function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart) {
+# Row 508: a restarted game 1 is waited for (Wait-KitV4LocalHost) before any other game starts; one that closed fails
+# them all, as 'lost' and as Add-KitLocalCoop does on v3. $PlaceSeconds / $Settle: Add-KitLocalCoop's (tests).
+function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart,
+        [int]$PlaceSeconds = 120, [int]$Settle = 10) {
     $Players = [math]::Max(2, [math]::Min(4, $Players))   # (profiles B-D only, as the v3 path)
     $running = @(Get-KitV4LocalRunning $Install $Players)
     $fps = Get-KitLocalFps $Kit
@@ -1734,14 +1776,25 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $began = Get-Date
     $problem = ''
     $place = Get-KitLocalLayout $Players -Kit $Kit
-    $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
+    $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false
     # (no restart when player 1's part has no shape of its own, e.g. it is the whole screen: it would change nothing)
     if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $place 1 $l1.GameDir)['HOS_ASPECT']) {
         $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place
         Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
-        if ($r.State -eq 'restarted') { $host1 = $r.Game }
-        elseif ($r.State -eq 'lost') {
+        if ($r.State -eq 'restarted') {
+            $host1 = $r.Game
+            $hostSince = if ($r.Since) { $r.Since } else { Get-Date }
+            if (-not (Wait-KitV4LocalHost $host1 $hostSince $place $PlaceSeconds $Settle)) {
+                # (row 508: game 1 started again and closed at once: no host for the others, as 'lost')
+                $lost = $true
+                $closedLines = @(Get-KitLocalClosedLine 1 $host1 $l1.GameExe $hostSince $l1.RunLog -Layout v4)
+                Write-KitLocalLog $Kit $closedLines
+                $problem = "$($closedLines -join ' ') No other game was started. Start Squadala.bat again to play."
+                Show-KitLocalProblem $Kit "Local co-op: game 1 closed after its restart. $problem"
+                $host1 = $null
+            }
+        } elseif ($r.State -eq 'lost') {
             # (no host for the others, so none is started; nobody's page is left to say it: the screen and the kit's log)
             $lost = $true
             $problem = "$($r.Why) No other game was started. Start Squadala.bat again to play."
@@ -1774,7 +1827,6 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
         $h = if ($HostPid -gt 0 -and -not $host1 -and -not $lost) { [KitLocalWin32]::MainWindow([uint32]$HostPid) } else { [IntPtr]::Zero }
         if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalSlotWindow $h $place.Rects[0] 1 $place }
     } catch { }
-    if ($host1) { [void](Set-KitLocalWindows @($host1) 120 $place @(1)) }   # (game 1 started again: player 1's part)
     if ($games) {
         $gone = @((Set-KitLocalWindows $games 120 $place $started).Closed)
         if ($gone) {
@@ -1812,7 +1864,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         [switch]$Restart, [int]$Pause = 12, [scriptblock]$Launch = $null, [int]$Settle = 10, [int]$PlaceSeconds = 120) {
     if ((Split-Path -Leaf $Exe) -ieq 'longshot-game.exe') {
         $v4 = Get-KitV4Install
-        if ($v4) { return @(Add-KitLocalCoopV4 $Kit $v4 $Players $Port $Password $HostPid $Result -Restart:$Restart) }
+        if ($v4) { return @(Add-KitLocalCoopV4 $Kit $v4 $Players $Port $Password $HostPid $Result -Restart:$Restart -PlaceSeconds $PlaceSeconds -Settle $Settle) }
     }
     $game = Split-Path -Parent $Exe
     $Players = [math]::Max(2, [math]::Min(4, $Players))

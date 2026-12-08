@@ -189,10 +189,54 @@ try {
         $lk.Lock(0, [long]::MaxValue)
         $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
         $script:launched = $false
-        $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:launched = $true; 'new game' }
+        $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:launched = $true; 'new game' } -LetGoSeconds 1
         Check ($r.State -eq 'lost' -and -not $script:launched -and $r.Why -match 'still holds its profile') 'restart v4: a profile still held starts no second builder'
     } finally { $lk.Dispose() }
     Check (-not (Test-KitV4ProfileHeld $lr.Profile)) 'profile lock: let go is not held'
+    # (PR 354 follow-up: the builder gets its own wait to let go of the profile after the game ended, not what is left of
+    # the game's close: a lock let go 3 s after a close that used up the game's wait is a restart, not 'lost')
+    $lockFile = Join-Path $lr.Profile '.longshot.lock'
+    $holdCmd = "`$s = [System.IO.File]::Open('$lockFile', 'OpenOrCreate', 'ReadWrite', 'ReadWrite'); `$s.Lock(0, [long]::MaxValue); Start-Sleep -Seconds 3; `$s.Dispose()"
+    $holder = Start-Process -FilePath 'powershell' -ArgumentList '-NoProfile', '-Command', $holdCmd -WindowStyle Hidden -PassThru
+    $t0 = Get-Date
+    while (-not (Test-KitV4ProfileHeld $lr.Profile) -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 100 }
+    $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $script:launched = $false
+    $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 1 -Close { param($g) $g.Kill(); $true } -Launch { $script:launched = $true; 'new game' }
+    Check ($r.State -eq 'restarted' -and $script:launched) "restart v4: a builder letting go after the game's close is waited for ($($r.State): $($r.Why))"
+    try { $holder.WaitForExit(10000) | Out-Null } catch { }
+
+    # --- row 508 on v4: a game 1 that closes at once (after its restart, or at the start) starts no other game
+    $dead = Start-Process -FilePath $ping -ArgumentList '-n', '1', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $dead.WaitForExit()
+    $kit4 = Join-Path $tmp 'kit4'
+    New-Item -ItemType Directory -Force -Path $kit4 | Out-Null
+    Write-Text (Join-Path $p1 'profile.json') '{ "name": "Squadala" }'
+    $script:answer[$p2] = $script:answer[$p1]
+    $script:answer[(Get-KitV4ProfileDir $inst 3)] = $script:answer[$p1]
+    $saveFn = @{}
+    foreach ($n in 'Restart-KitLocalHostV4', 'Get-KitLocalPlayerShape', 'Get-KitV4GameProcess') { $saveFn[$n] = (Get-Item "function:$n").ScriptBlock }
+    $script:plays = @()
+    $script:KitV4PlayRun = { param($exe, $a, $run) $script:plays += $a[2]; [pscustomobject]@{ Id = 0; HasExited = $true; Profile = $a[2] } }
+    $script:notes = @()
+    $script:KitLocalNotify = { param($t) $script:notes += $t }
+    try {
+        Set-Item function:Get-KitLocalPlayerShape { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '16:18' } }
+        Set-Item function:Restart-KitLocalHostV4 { @{ State = 'restarted'; Game = $dead; Why = ''; Since = (Get-Date).AddSeconds(-30) } }
+        Set-Item function:Get-KitV4GameProcess { param($Builder, $Seconds) if ($Builder.Profile -eq $p1) { $dead } else { $null } }
+        $res = Join-Path $tmp 'result4.txt'
+        $null = @(Add-KitLocalCoopV4 $kit4 $inst 3 50123 'pw' 4242 $res -Restart -PlaceSeconds 2 -Settle 0 6>$null)
+        $txt = if (Test-Path -LiteralPath $res) { [System.IO.File]::ReadAllText($res) } else { '' }
+        Check ($script:plays.Count -eq 0 -and $txt -match 'failed=2,3' -and $txt -match 'problem=Local co-op: game 1 \(the host\) closed right after its start' -and ($script:notes -join ' ') -match 'closed after its restart') "add v4: a restarted game 1 that closed at once fails the others [$($txt -replace '\r?\n', ' | ')]"
+        $script:plays = @()
+        $script:KitLocalClosed = @()
+        $out = @(Start-KitLocalCoopV4 $kit4 $inst 3 -PlaceSeconds 2 -Settle 0 6>$null)
+        Check ($out.Count -eq 0 -and ($script:plays -join ',') -eq $p1 -and ($script:KitLocalClosed -join ',') -eq '1') "start v4: a game 1 that closed at once starts no other game [$($script:plays -join ',')]"
+    } finally {
+        foreach ($n in $saveFn.Keys) { Set-Item "function:$n" $saveFn[$n] }
+        $script:KitV4PlayRun = $null
+        $script:KitLocalNotify = $null
+    }
 } finally {
     $script:KitV4InfoRun = $null
     $script:KitV4PlayRun = $null
