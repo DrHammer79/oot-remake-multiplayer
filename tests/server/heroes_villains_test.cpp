@@ -614,6 +614,8 @@ TEST_CASE("heroes villains: Malice starts with a raise, grows with time, losses 
   hv.hurt(2, 1, 60 * kS);
   hv.hurt(1, 2, 60 * kS);  // a Hero's hit earns nothing
   CHECK(hv.malice(2, 60 * kS) == 175);
+  for (int i = 0; i < 20; ++i) hv.hurt(2, 1, 60 * kS + kS / 2);  // a flood within the second earns nothing
+  CHECK(hv.malice(2, 60 * kS) == 175);
   CHECK(hv.spend_malice(2, 60 * kS));
   CHECK_FALSE(hv.spend_malice(2, 60 * kS));
   hv.took(2, kEnemy, 1, 60 * kS);
