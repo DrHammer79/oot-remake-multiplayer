@@ -76,8 +76,29 @@ are not offered: those belong to the game's own views.
 **Start the games** opens no window and uses the saved choice. When every game runs, the row reads
 **Place the windows** and puts each running game where the plan says. A full-screen window that the plan
 wants as a window, or on another monitor, leaves full screen first; one already right is left alone, and
-`free` moves nothing. With no saved layout, a full-screen window stays as it is. A running game keeps its
-picture shape until it is started again.
+`free` moves nothing. With no saved layout, a full-screen window stays as it is.
+
+A game takes its picture's shape when it starts. On Longshot v4 kits, when a new Layout or Picture gives a
+running game another shape, **Place the windows** refits it in two presses. The first press moves what can
+move and names the games that must restart ("Everyone save, press again: restarts 2, 3."). Everyone saves,
+then the second press restarts exactly those games; they come back in the same session, in their new place
+and shape, at the title (load a save or press Continue). When game 1 must restart, all games restart with it
+("all games restart"). Each then takes its part's picture again; a picture a player chose in the game comes
+back if they choose it again. Leaving the page (Back) or changing Games on this PC, Layout or Picture drops
+the ask: the next press asks again. A game whose shape still fits is only moved.
+
+- "Placed; not refit: 2": game 2 was not started by the kit's last start, or its player chose its own full
+  screen, mode or monitor in the game. It is moved only. Close it and press **Start missing games** to refit
+  it. Game 1 listed there: restart Squadala to refit it (this happens when the launcher runs inside game 1's
+  job, where it must never close game 1). A frame cap, mouse camera or Field of view changed in a game does
+  not count: that game is still refit.
+- A game that was only moved keeps the old place in its builder: if Longshot restarts it by itself (Output
+  resolution, Restart now), it comes back there, and game 1 moves it back into its part within a few seconds.
+  Nothing is started then, and a game closed on purpose stays closed. When game 1 itself restarts that way the
+  session ends as before; one press of Place the windows puts its window back.
+- Games 2-4 restarted from game 1 run inside game 1's job when Windows does not let the launcher out of it:
+  closing game 1 closes them too, as with the games it starts.
+- On a Longshot v3 kit nothing restarts: the windows are only placed.
 
 ## Two monitors
 

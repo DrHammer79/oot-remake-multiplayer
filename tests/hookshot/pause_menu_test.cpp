@@ -812,6 +812,81 @@ TEST_CASE("pause tab: Local co-op: row 446: a game started alone asks a second p
     CHECK(m.TakeRequest());
 }
 
+TEST_CASE("pause tab: Local co-op: row R2: a restart ask arms Place's next press, which confirms it") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    LocalGames l;
+    l.offered = true;
+    l.asked = 3;
+    l.running = 3;
+    l.joined = 3;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    SelectRow(m, "Place the windows");
+    CHECK(SelectedValue(m).empty());
+    CHECK(m.view().help.find("the first press says which: everyone saves, then press again") != std::string::npos);
+    m.Press(Input::kDecide);   // (the first press: a plain Place)
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");
+    // the kit answers: games 2 and 3 no longer fit
+    l.note = "Everyone save, press again: restarts 2, 3.";
+    l.confirm = {2, 3};
+    m.SetLocal(l);
+    SelectRow(m, "Place the windows");
+    CHECK(SelectedValue(m) == "Press again");
+    CHECK(m.local_reshape());
+    // kept while the menu closes and opens again (the players save in the game)
+    m.Hide();
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kLocal);
+    CHECK(m.local_reshape());
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);   // (the second press: confirms the list)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kLocalStart);
+    CHECK(r->text == "3 2,3");
+    CHECK_FALSE(m.local_reshape());
+    m.Press(Input::kDecide);   // (once: another press is a plain Place again)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");
+    // cleared by: an answer without an ask; Back off the page; a Layout, Picture or count change
+    const auto armed = [&](LocalGames g) {
+        g.confirm.clear();
+        m.SetLocal(g);   // (the module's next answer)
+        g.confirm = {1, 2, 3};
+        m.SetLocal(g);
+        return m.local_reshape();
+    };
+    REQUIRE(armed(l));
+    l.confirm.clear();
+    m.SetLocal(l);
+    CHECK_FALSE(m.local_reshape());
+    REQUIRE(armed(l));
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kMain);
+    CHECK_FALSE(m.local_reshape());
+    m.Open(Page::kLocal);
+    for (const char* row : {"Layout", "Picture", "Games on this PC"}) {
+        CAPTURE(row);
+        REQUIRE(armed(l));
+        SelectRow(m, row);
+        m.Press(Input::kRight);
+        CHECK_FALSE(m.local_reshape());
+        SelectRow(m, row);
+        m.Press(Input::kLeft);   // (back as it was)
+        (void)m.TakeRequest();
+    }
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");   // (the ask dropped: a plain Place, the kit asks again)
+    for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
+}
+
 TEST_CASE("pause tab: Local co-op: the launcher's count, another game's session, and an extra game's page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
