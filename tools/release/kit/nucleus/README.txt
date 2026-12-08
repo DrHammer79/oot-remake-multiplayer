@@ -2,7 +2,7 @@ Split screen with Nucleus Co-op (experimental, Windows): 2 to 4 players on this 
 ==============================================================================================
 
 Nucleus Co-op is for 0.13.x kits. On 0.14.0 use Start Squadala Local Co-op.bat (no Nucleus needed): its
-setup window has "Own monitor each" for two monitors, chosen before the games open. Nucleus stays experimental.
+setup window has "One monitor each" for two monitors, chosen before the games open. Nucleus stays experimental.
 
 OoTCoop.js in this folder is the Nucleus Co-op handler for Squadala!. Each player runs a full game:
 about 10 GB of RAM per player and a strong graphics card. Build the co-op game first (Start Squadala.bat).

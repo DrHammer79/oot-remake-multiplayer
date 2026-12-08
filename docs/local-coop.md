@@ -28,7 +28,7 @@ Where each player's game goes is set in the kit's `coop-options.ini`. The **setu
 (design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
 `Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
 while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
-with a picture of the monitors and each player's box where the game will open, the monitor per player,
+with a picture of the monitors and each player's box where the game will open, the monitor and the screen (full screen or window) per player,
 the picture's shape, each player's name and tunic colour (empty = keep), and the Notes and Problems of
 the plan. Enter = Start (every key saved), Esc = Start alone. New in the window: `auto` is chosen when
 nothing is saved yet. With a saved setup the start's blue line offers **L = last setup**: it starts the
@@ -40,8 +40,9 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
 
 | Key | Values | What it does |
 |---|---|---|
-| `local_layout` | `tile` (default), `monitors`, `auto`, `side`, `stacked`, `quarters`, `free` | `monitors`: each game full screen on its own monitor. `auto`: `monitors` when there are enough, else shared. `side` / `stacked` / `quarters`: all on one monitor. `free`: the windows stay where the games open them (F11 in a game for full screen). |
+| `local_layout` | `tile` (default), `monitors`, `auto`, `side`, `stacked`, `quarters`, `free` | `monitors`: each game on its own monitor, full screen unless `local_full` says `window`. `auto`: `monitors` when there are enough, else shared. `side` / `stacked` / `quarters`: all on one monitor. `free`: the windows stay where the games open them (F11 in a game for full screen). |
 | `local_monitors` | e.g. `\\.\DISPLAY2, \\.\DISPLAY1` or `2, 1` | Each player's monitor, by Windows' device name or by our number (1 = leftmost, then top to bottom). `side` / `stacked` / `quarters` use player 1's. |
+| `local_full` | e.g. `window, full` | Each player's screen when alone on a monitor: `full` (full screen), `window` (fills the monitor as a window), empty = auto (full screen under `monitors` / `auto`). A player who shares a monitor is always a window. |
 | `local_share` | `side` (default), `stacked`, `quarters` | How 2+ players on one monitor share it under `monitors` / `auto`. |
 | `local_fit` | `fill` (default), `16:9` | `fill`: each picture takes its window's shape. `16:9`: the game's own picture, black bars. |
 
@@ -53,7 +54,7 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
   that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
 - Every game still starts windowed, so several games never stack full screen on one monitor.
 - Longshot 4: a game restarted from its own settings (Output resolution, then Restart now) comes back in
-  the same session, in its place (full screen on its own monitor, or its part of the shared screen), with
+  the same session, in its place (full screen or a window on its own monitor, or its part of the shared screen), with
   the launcher's run values (they are never saved); a setting you changed in that game is yours. A window
   you dragged or resized by hand comes back in its launcher place.
 - The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
@@ -80,12 +81,14 @@ picture shape until it is started again.
 
 ## Two monitors
 
-Own monitor each: every player's game opens full screen on its own monitor, at that monitor's size.
+One monitor each: every player's game opens on its own monitor, at that monitor's size: full screen, or a window
+filling it when that player's **Screen** says **Window** (`local_full`).
 Choose it **before the games open**, in the setup window of `Start Squadala Local Co-op.bat`:
 
 1. Open the setup window (Enter on the bat; or **S** while `Start Squadala.bat` starts).
-2. Set **a game each** and the layout **Own monitor each** (`local_layout = monitors`). The picture of your
-   monitors shows each player's box; pick the monitor for each player (`local_monitors`).
+2. Set **a game each** and the layout **One monitor each** (`local_layout = monitors`). The picture of your
+   monitors shows each player's box; pick the monitor for each player (`local_monitors`) and their **Screen**:
+   Auto or Full screen (full screen), or Window (a window filling that monitor) (`local_full`).
 3. Press **Enter**. Each game opens on its monitor. The picture's shape follows that monitor, so a full
    screen is not a narrow band: a game takes the shape of its part of the screen when it starts, which is why the
    choice has to be made before the games open.
