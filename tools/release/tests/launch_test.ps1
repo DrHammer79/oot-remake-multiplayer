@@ -1714,7 +1714,8 @@ if ($args[0] -eq 'generate') {
     [System.IO.File]::WriteAllText($args[5], $(if ($env:FAKE_GEN_SPOILER) { $env:FAKE_GEN_SPOILER } else { 'chests' }))
     exit 0
 }
-# build <seed file> <romfs> <load dir> <name> --host hookshot
+# build <seed file> <romfs> <load dir> <name> --host hookshot (FAKE_BUILD_ARGS: written down there)
+if ($env:FAKE_BUILD_ARGS) { Add-Content -LiteralPath $env:FAKE_BUILD_ARGS -Value ($args -join '|') }
 $out = Join-Path $args[3] $args[4]
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'romfs\System\Resource') | Out-Null
 Set-Content -LiteralPath (Join-Path $out 'romfs\System\Resource\T.rsizetable.zs') -Value 'new'
@@ -1728,6 +1729,22 @@ exit 0
     Check ((Get-Content -Raw -LiteralPath (Join-Path $ab 'spoiler.txt')) -eq 'chests' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'settings.txt')).Trim() -eq 'OOTRR1-XZLA' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'coop-rando.txt')).Trim() -eq 'default') 'rando seeds: built again, spoiler.txt, settings.txt and the preset kept'
+    # Longshot 4 (design-v4-kit-mods P3): the seeds in the profile's mods beside the pack (mods\coop-puppet), built again in
+    # their own folder with the given OOTRR, from the profile's game file (a v4 build leaves no romfs; OOTRR reads the .nup)
+    $v4h = Join-Path $hk 'v4-home'; $v4m = Join-Path $v4h 'profile\mods'; $v4nup = Join-Path $hk 'v4 game.nup'
+    Write-File $v4nup 'nup'
+    Write-File (Join-Path $v4m "coop-puppet\$rst") 'pack'
+    Write-File (Join-Path $v4m "randomizer-AB\$rst") 'seed'
+    Write-File (Join-Path $v4m 'randomizer-AB\coop-seed.txt') "AB`n"
+    Write-File (Join-Path $v4m 'randomizer-AB\coop-rando.txt') "default`n"
+    Write-File (Join-Path $v4m 'oot-remake-randomizer\randomizer-AB.ootrr') '{}'
+    (Get-Item (Join-Path $v4m "randomizer-AB\$rst")).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-1)
+    Check ((@(Get-KitStaleRandoSeeds $v4h $v4m) -join ',') -eq 'randomizer-AB') 'rando seeds v4: a seed older than the pack in profile\mods is stale'
+    $env:FAKE_BUILD_ARGS = Join-Path $hk 'v4-build-args.txt'
+    try { $lines = @(Update-KitRandoSeeds $v4h $fake $v4m $v4nup) } finally { $env:FAKE_BUILD_ARGS = '' }
+    $ba = @((Get-Content -LiteralPath (Join-Path $hk 'v4-build-args.txt') -TotalCount 1) -split '\|')
+    Check ($lines.Count -eq 1 -and $lines[0] -match 'built again' -and (Get-Content -Raw -LiteralPath (Join-Path $v4m "randomizer-AB\$rst")).Trim() -eq 'new' -and
+           $ba[2] -eq $v4nup -and $ba[3] -eq (Join-Path $v4m 'oot-remake-randomizer\_seed-build') -and $ba[4] -eq 'randomizer-AB') "rando seeds v4: built again in profile\mods from the .nup [$($ba -join ' ')] [$($lines -join ' | ')]"
     # Row 474: a host's tab seed copied by hand (coop-rando.txt, settings.txt, spoiler.txt; no seed file in this PC's
     # control folder), older than the pack. Made again from its settings string + word only when proven the same world.
     $cpName = 'randomizer-N8B-full_open-e0f7'

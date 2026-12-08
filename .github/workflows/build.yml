@@ -499,6 +499,9 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_psmodulepath_test.ps1
       - name: Kit updater tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/update_test.ps1
+      - name: Kit layout tests
+        timeout-minutes: 10
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_layout_test.ps1
       - name: Kit path check tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/paths_test.ps1
       - name: Kit Longshot 4 install tests
@@ -669,9 +672,11 @@ jobs:
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/linux_longshot_kit_test.sh
-      - name: Linux Longshot finder tests (I3)
+      - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
-        run: bash tools/release/tests/linux_longshot_find_test.sh
+        run: |
+          bash tools/release/tests/linux_longshot_find_test.sh
+          bash tools/release/tests/linux_longshot_install_test.sh
       - name: Longshot builder's Python has Character Select's tool packages
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/appimage_python_test.sh
@@ -744,6 +749,7 @@ jobs:
           "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
+          bash tools/release/tests/linux_longshot_install_test.sh
       - name: The Linux kit
         run: |
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
