@@ -3486,7 +3486,6 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
             a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
             [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
-            CoopDifficulty::HitCapNow(CoopObjects::OurLife().value_or(CoopObjects::LinkHearts{}).max),
             CoopDifficulty::DamageTakenNow());
         t_life_pass = 0;
         t_life_dead = 0;

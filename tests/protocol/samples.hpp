@@ -123,6 +123,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(PartyWaitMode{1, false});
   all.push_back(Difficulty{});
   all.push_back(Difficulty{3, false, DifficultyPreset::custom, {500, 25, 300}});
+  all.push_back(Difficulty{1, true, DifficultyPreset::custom, {150, 125, 200}, {175, 150, 125, 200, 75}});
   all.push_back(BossDifficulty{});
   all.push_back(BossDifficulty{16, 1600, 400});
   all.push_back(PvpHit{0, 2, static_cast<std::uint8_t>(DamageCause::sword), 4, {1.0f, 2.0f, 3.0f}, {0.5f, 2.0f, 3.5f}});
