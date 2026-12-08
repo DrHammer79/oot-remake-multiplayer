@@ -16,12 +16,12 @@
 //   Link's own lifter picks it up, carries it and throws or sets it down with the game's Ruto set (Player AS:
 //   Lift_Ready_Ruto, Lift_Up_Ruto, Pose_Ruto / _Run / _Caution, Lift_Put_Ruto, Lift_Throw_Ruto).
 // - The carried Link's pose: Ruto's own carried pose (her clip Act_LiftRest_Wait). While lifted, the lifted game
-//   sends kCarriedPose ("Eaten") as its Link's animation (CarriedAnimation), so every copy of it plays that
-//   command. On a young copy built with --puppet-liftable, "Eaten" plays Ruto's clip retargeted on Link's skeleton
-//   (the copy's own AS root, tools/puppet_pack/asb_carry.py); where that AS could not be made, the copy plays
-//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen is held in the same
-//   "Eaten" on its slot 0 while carried (lift-anim-0131, coop_carried_pose.h: its own action AI's Fall / Slide are
-//   skipped, as the downed lying pose); solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
+//   sent kCarriedPose ("Eaten") as its Link's animation, so every copy of it played that command (on a young copy
+//   built with --puppet-liftable, Ruto's clip retargeted on Link's skeleton: tools/puppet_pack/asb_carry.py).
+//   design-carry-free-actions P2/P3: no more. Held in the hands our Link stays in the game's own Wait (HeldVerb) and
+//   uses its items, sword and shield; its samples carry what it really plays, and every game knows it is carried by
+//   the lift state (CoopPuppet::PlayerLifted). Older builds still send "Eaten" (ShownCommand shows it as the stand).
+//   Solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
 // - The lifter's game sees the lift on the copy: the game raised it kRiseM over the place the director drew
 //   it, within kReachM of our Link, kRiseFrames frames running, while our own Link's main animation slot plays a
 //   lift (OurLinkLifts: a copy raised by anything else, a rising platform under a --puppet-body copy, a step, our
@@ -229,23 +229,11 @@ inline bool OurLinkLifts(const std::optional<std::string_view>& animation) {
     return has("lift") || has("carry") || has("pose_ruto");  // Pose_Ruto: Link's own carry of Ruto
 }
 
-// The carried Link's pose on every copy (see the top): the AS command "Eaten" from frame 0 at rate 1 (the director
-// sets the frame once and plays on at the rate, so the loop runs, not frame 0 held). On a young copy's own carry
-// AS its clips are Ruto's Act_LiftRest_Wait; else Link's own Eaten_F / Eaten_B (Player_Child_01_Animation).
-// UNKNOWN in game: that it plays so (docs/native-puppets.md, phase 3 probes, UNKNOWN 7).
+// The carried mark older builds send as a carried Link's animation (see the top). design-carry-free-actions P3: this
+// build never sends it (the P2 rule SendsCarriedMark and CarriedAnimation are gone): held, thrown or landed, our
+// Link's samples carry what it really plays, and every game knows a carried player by the lift state
+// (CoopPuppet::PlayerLifted). Kept only so an older build's mark is shown as the game's stand (ShownCommand).
 inline constexpr std::string_view kCarriedPose = "Eaten";
-inline constexpr float kCarriedRate = 1.0f;  // played on (looped)
-inline proto::Animation CarriedAnimation() {
-    return proto::Animation{std::string(kCarriedPose), 0.0f, kCarriedRate};
-}
-// design-carry-free-actions P2: our lifted Link's samples carry the carried mark (CarriedAnimation) only while it is
-// NOT held free; held free (CoopLiftPlayerGame::HeldFree: in the hands, using its items, sword and shield) they send
-// what it really plays, so the carrier and third games see it aim, shoot and swing. Every game knows a carried
-// player by the lift state (CoopPuppet::PlayerLifted), not by this name; older builds still send it while carried and
-// ShownCommand still shows it as the game's stand.
-inline bool SendsCarriedMark(bool carried, bool held_free) {
-    return carried && !held_free;
-}
 
 // The input-off answer at `now_us` for the stamp the lift's frame left (0: off).
 inline bool InputOffFresh(std::uint64_t stamp_us, std::uint64_t now_us) {
@@ -1963,7 +1951,7 @@ public:
 
     std::uint8_t By() const { return by_; }
     std::uint16_t Lift() const { return by_ == 0 ? 0 : lift_; }
-    // Lifted now (asked yes, not ended), not thrown: our Link's samples carry CarriedAnimation.
+    // Lifted now (asked yes, not ended), not thrown (in the hands: HeldFree's "carried").
     bool Carried() const { return by_ != 0 && !thrown_; }
     // lift-throw-0131-2: thrown, flying now.
     bool Thrown() const { return by_ != 0 && thrown_; }
@@ -2174,7 +2162,7 @@ private:
 // lift-anim-0131 (owner 2026-12-01: "get the native hold animation in too ... built like how the game holds Ruto").
 // How a lift is SHOWN on our screen, from what this game knows of every lift in it:
 // - `carried`, bit n: player n is carried now (held or thrown, until landed): its copy plays the AS command its
-//   samples name (CarriedAnimation: Ruto's carried pose on a _Carry twin, Link's own Eaten on a plain copy), never
+//   samples name (design-carry-free-actions P3: what the carried Link really plays; an older build's Eaten), never
 //   its bones. Cause (owner-final2, rc 6ed24e5e6): the full-body pose copy (coop_pose) wins over the AS commands,
 //   and the carried player's own Link, put on the lifter's places, plays Fall / Slide ('carried: our own Link plays
 //   ...'), so every copy of him flailed in those bones and the carried pose was never played. Our own copy held by
@@ -2307,12 +2295,13 @@ inline void RequestToWait(std::array<std::uint8_t, N>& r) {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     std::memcpy(r.data() + q::kPlaces, &nan, sizeof nan);
 }
-// HeldFree's rule (CoopLiftPlayerGame::HeldFree, plus the hookshot sites' menu term): on, held in the hands (input off
-// by the lift, carried, not thrown/flying, the buttons not handed back for a throw's jump attack), not down, and no game
-// menu over a running world (that menu still zeroes everything: CoopPauseWorld::OurInputOff).
-inline constexpr bool HeldFreeRule(bool on, bool input_off, bool flight_buttons, bool carried, bool flying, bool down,
+// HeldFree's rule (CoopLiftPlayerGame::HeldFree, plus the hookshot sites' menu term): held in the hands (input off by
+// the lift, carried, not thrown/flying, the buttons not handed back for a throw's jump attack), not down, and no game
+// menu over a running world (that menu still zeroes everything: CoopPauseWorld::OurInputOff). Always on: the kill
+// switch LICHII_COOP_CARRY_FREE=0 of P1-P2 is removed (design-carry-free-actions P3).
+inline constexpr bool HeldFreeRule(bool input_off, bool flight_buttons, bool carried, bool flying, bool down,
                                    bool menu_off) {
-    return on && input_off && !flight_buttons && carried && !flying && !down && !menu_off;
+    return input_off && !flight_buttons && carried && !flying && !down && !menu_off;
 }
 // The first-person aim fallback (design N5; LICHII_COOP_CARRY_FREE_AIMSTICK=1, off by default): the move stick passes
 // while our Link aims (RangedAttack 121, HookshotShoot 5). Its place stays pinned (Lifter + gravity 0, moves denied).

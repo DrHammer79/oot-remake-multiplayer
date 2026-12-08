@@ -142,31 +142,27 @@ bool On() {
     return on;
 }
 
-void CarriedPose(std::optional<coop::host::PlayerReading>& reading) {
+void CarriedPose(const std::optional<coop::host::PlayerReading>& reading) {
     if (!On() || !reading) {
         return;
     }
     // The probe for our own screen (docs/native-puppets.md, UNKNOWN 7): what our own Link plays while carried,
-    // logged once per change (its own action AI picks it; the copies play the carried pose).
+    // logged once per change. design-carry-free-actions P3: the reading is sent as it is (no carried mark any more):
+    // held, thrown or landed, the copies play what our Link really plays.
     static std::string own_logged;
     const bool carried = TheGlue().carried.load(std::memory_order_relaxed);
     if (!carried) {
         own_logged.clear();
         return;
     }
-    // design-carry-free-actions P2: held free, its copies play what it plays (SendsCarriedMark).
-    const bool mark = SendsCarriedMark(carried, HeldFree());
+    const bool held_free = HeldFree();
     const std::string own = reading->animation ? reading->animation->name : std::string("(not read)");
-    const std::string said = own + (mark ? "" : " (free)");
+    const std::string said = own + (held_free ? " (free)" : "");
     if (said != own_logged) {
-        if (mark) {
-            LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (it sends '{}', the carried mark: its copies stand)", own, kCarriedPose);
-        } else {
-            LOG_INFO(Core, "coop: lift: carried: held free: our own Link plays '{}' and sends it (its copies play it)", own);
-        }
+        LOG_INFO(Core, "coop: lift: carried{}: our own Link plays '{}' and sends it (its copies play it)",
+                 held_free ? ": held free" : " (not held free: thrown, or out of the hands)", own);
         own_logged = said;
     }
-    if (mark) reading->animation = CarriedAnimation();
 }
 
 bool Carried() {
@@ -181,19 +177,9 @@ bool OurFlightButtons() {
     return On() && InputOffFresh(TheGlue().buttons_us.load(std::memory_order_relaxed), SteadyUs());
 }
 
-namespace {
-bool CarryFreeOn() {
-    // design-carry-free-actions: on by default; LICHII_COOP_CARRY_FREE=0 turns it off (P1-P2 only, removed in P3).
-    static const bool on = [] {
-        const char* v = std::getenv("LICHII_COOP_CARRY_FREE");
-        return v == nullptr || std::strcmp(v, "0") != 0;
-    }();
-    return on;
-}
-} // namespace
-
 bool HeldFree() {
-    return On() && CarryFreeOn() && InputOffFresh(TheGlue().held_free_us.load(std::memory_order_relaxed), SteadyUs()) &&
+    // design-carry-free-actions P3: always on (the P1-P2 kill switch LICHII_COOP_CARRY_FREE=0 is removed).
+    return On() && InputOffFresh(TheGlue().held_free_us.load(std::memory_order_relaxed), SteadyUs()) &&
            OurInputOff() && !OurFlightButtons();
 }
 
@@ -804,7 +790,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     g.carried.store(g.victim.Carried());
     // design-carry-free-actions P1: held in the hands and free to act (the menu term is the hookshot sites').
-    const bool held_free = CoopLiftPlayer::HeldFreeRule(CarryFreeOn(), step.input_off, step.buttons, g.victim.Carried(),
+    const bool held_free = CoopLiftPlayer::HeldFreeRule(step.input_off, step.buttons, g.victim.Carried(),
                                                         step.flying, local.down, false);
     g.held_free_us.store(held_free ? now_us : 0);
     HeldFreeLog(g, held_free, step.freed.has_value() && local.event);
