@@ -349,17 +349,18 @@ TEST_CASE("heroes villains: a host sends only heroes_villains while off, else wh
 }
 
 TEST_CASE("heroes villains: in a boss room never the boss, and no minion until one is known across games") {
-  CHECK(hv_boss_room_take("Enemy_Gohma", true));
+  CHECK(hv_boss_room_take("Enemy_Gohma_Larva", true));
   CHECK(hv_boss_room_take("Enemy_BabyDodongo", true));
   CHECK_FALSE(hv_boss_room_take("Enemy_DungeonBoss_Gohma", true));
+  CHECK_FALSE(hv_boss_room_take("Enemy_DungeonBoss_Gohma_Egg", true));  // the fight egg stays refused
   CHECK_FALSE(hv_boss_room_take("Enemy_Stalfos", true));
-  CHECK_FALSE(hv_boss_room_take("Enemy_Gohma"));  // U9 not proven
+  CHECK_FALSE(hv_boss_room_take("Enemy_Gohma_Larva"));  // U9 not proven
 
   HeroesVillains hv = with(2, on(1));
   hv.pick(2, 1, 0);
   HvTarget t = kFine;
   t.boss_room = true;
-  for (const char* kind : {"Enemy_DungeonBoss_Gohma", "Enemy_Stalfos", "Enemy_Gohma"}) {
+  for (const char* kind : {"Enemy_DungeonBoss_Gohma", "Enemy_Stalfos", "Enemy_Gohma_Larva"}) {
     CHECK(hv.check_take(2, kEnemy, kind, t, 0) == PossessReason::event_or_boss_room);
   }
 }
