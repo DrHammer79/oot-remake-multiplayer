@@ -163,21 +163,27 @@ function Get-SquadalaNewestBuildLog([string]$Cache) {
 #   download_failed (runtimes.rs:531-542): "<url of the vendor's repo> could not be downloaded"
 #   license_not_accepted (runtimes.rs:447-457): "... Accept the license to build with it (--accept-licenses <vendor>)"
 #   upscaler_dropped (build.rs:503-514): "<name> is left out of this update"
-function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @()) {
+# Longshot v4.1 leaves an upscaler whose files could not be downloaded out of the build with a warning, exit 0
+# (build.rs upscaler_left_out, runtimes.rs left_out_text: "<Label> is left out of this build: ... download <url> on any
+# device, then add it: `<program> runtimes import <that zip>`"): the ask is kept, a later start online builds it in.
+# $Exe: Squadala's Longshot.exe, named in the import hint ('' -> "Longshot.exe").
+function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @(), [string]$Exe = '') {
     if (-not $Names) { $Names = @($script:SquadalaUpscalers.Keys) }
     $log = Get-SquadalaNewestBuildLog $Cache
     if (-not $log) { return @() }
-    $seen = @()   # { Code; Text } per line that is one of the three
+    $codes = @('download_failed', 'upscaler_left_out', 'license_not_accepted', 'upscaler_dropped')
+    $seen = @()   # { Code; Text } per line that is one of $codes
     foreach ($l in @(Get-Content -LiteralPath $log.FullName -ErrorAction SilentlyContinue)) {
         $code = ''; $text = [string]$l
         $t = $text.Trim()
         if ($t.StartsWith('{')) {
             try { $j = $t | ConvertFrom-Json } catch { $j = $null }
             if ($j -and $j.code) { $code = [string]$j.code; $text = [string]$j.text }
-        } elseif ($text.Contains('could not be downloaded')) { $code = 'download_failed' }
+        } elseif ($text.Contains('is left out of this build: its files could not be downloaded')) { $code = 'upscaler_left_out' }
+        elseif ($text.Contains('could not be downloaded')) { $code = 'download_failed' }
         elseif ($text.Contains('Accept the license to build with it')) { $code = 'license_not_accepted' }
         elseif ($text.Contains('is left out of this update')) { $code = 'upscaler_dropped' }
-        if ($code -in @('download_failed', 'license_not_accepted', 'upscaler_dropped')) { $seen += [pscustomobject]@{ Code = $code; Text = $text } }
+        if ($code -in $codes) { $seen += [pscustomobject]@{ Code = $code; Text = $text } }
     }
     $out = @()
     foreach ($n in $Names) {
@@ -185,12 +191,18 @@ function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @()) {
         if (-not $u) { continue }
         $hit = $seen | Where-Object {
             ($_.Code -eq 'download_failed' -and $_.Text.Contains("/$($u.Repo)/")) -or
+            ($_.Code -eq 'upscaler_left_out' -and $_.Text.Contains("$($u.Label) is left out of this build")) -or
             ($_.Code -eq 'license_not_accepted' -and $_.Text.Contains("--accept-licenses $($u.Vendor))")) -or
             ($_.Code -eq 'upscaler_dropped' -and $_.Text.Contains("$n is left out of this update"))
-        } | Sort-Object { @('download_failed', 'license_not_accepted', 'upscaler_dropped').IndexOf($_.Code) } | Select-Object -First 1
+        } | Sort-Object { $codes.IndexOf($_.Code) } | Select-Object -First 1
         if (-not $hit) { continue }
+        $prog = $(if ($Exe) { '"' + $Exe + '"' } else { 'Longshot.exe' })
+        $url = $(if ($hit.Text -match 'download (https://\S+) on any device') { $Matches[1] } else { "$($u.Company)'s zip (the builder's line in build.log names it)" })
+        $import = "No internet on this PC: download $url on any device, then run: $prog runtimes import <that zip>"
+
         $line = switch ($hit.Code) {
-            'download_failed' { "$($u.Label) needs the internet once to download $($u.Company)'s files. Try again online, or run ""$($u.Bat)"" $($u.Off) to build without it." }
+            'download_failed' { "$($u.Label) needs the internet once to download $($u.Company)'s files. Try again online. $import" }
+            'upscaler_left_out' { "$($u.Label) was left out of this build: $($u.Company)'s files could not be downloaded. The game starts without it; the next start online builds it in. $import" }
             'license_not_accepted' { "$($u.Label): its license is not accepted for this version. Run ""$($u.Bat)"" to accept it, or ""$($u.Bat)"" $($u.Off)." }
             default { "$($u.Label) was left out: $($u.Company)'s files changed. ""$($u.Bat)"" adds it back (asks for the license again)." }
         }
