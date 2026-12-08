@@ -10111,8 +10111,9 @@ TEST_CASE("heroes villains: off while the session is a race") {
   h.receive(2, SidePick{1}, kChannelSession);
   const auto sides = messages_to<SideState>(h, 2);
   REQUIRE(sides.size() == 1);
-  REQUIRE_FALSE(sides[0].players.empty());
-  CHECK(sides[0].players[0].reason == SideReason::mode_off);
+  REQUIRE(sides[0].players.size() == 2);
+  CHECK(sides[0].players[1].side == HvSide::hero);  // the asker, player 2
+  CHECK(sides[0].players[1].reason == SideReason::mode_off);
 }
 
 TEST_CASE("horse hits: in Heroes vs Villains a ridden horse goes by the sides") {
