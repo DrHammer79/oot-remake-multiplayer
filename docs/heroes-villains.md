@@ -583,6 +583,39 @@ In plain co-op (the mode off), a Villain place opens now and then.
 - Needs no probe of its own: it is the mode switched on for one player. It does need two `SideReason` values (open,
   closed), which fits protocol 22 only while no release has it.
 
+### Dungeon-entrance spawn
+
+When a Villain is a spirit, or has just been ejected, in a dungeon, they may instead pick a mob from a list and start
+as it at the dungeon's entrance. Host option "Entrance spawn" (off). The usual wait after a loss applies.
+
+- **Penalty**: they walk from the start. No hop applies to a spawned mob (leaving it ends it).
+- **Room changes**: the mob is made again at the Villain's place on each room change, with its health kept. (A taken
+  enemy is let go at a door; a spawned one is not.)
+- **Doors**: it passes only doors the Heroes have already opened, never a locked one, and uses no key.
+- **Clears**: it never counts toward a room's "defeat all enemies" wait, and it saves and drops nothing (as the
+  Malice raise).
+- **Finding the Heroes**: the minimap's player markers, which are already there.
+- **Loading**: a kind needs its object loaded in that scene. Own kinds have it; an extra may not (U25), and one that
+  does not is left off the list.
+
+The list is the dungeon's own enemies that have a form and a Foe, plus one or two extras with its theme. Proposed
+(own enemies from the original game, to be checked against what each scene loads):
+
+| Dungeon | Own enemies | Extras |
+|---|---|---|
+| Inside the Deku Tree | Deku Baba, Deku Scrub, Skulltula, Gohma larva | Stalchild, Mad Scrub |
+| Dodongo's Cavern | Dodongo, baby Dodongo, Lizalfos, Keese, Beamos, Armos | Dinolfos |
+| Inside Jabu-Jabu's Belly | Biri, Bari, Shabom, Stinger, Tailpasaran, Octorok | Like Like |
+| Forest Temple | Stalfos, Skulltula, Green Bubble, Deku Baba, Floormaster | Wolfos, Moblin |
+| Fire Temple | Torch Slug, Fire Keese, Like Like | Dinolfos, Lizalfos |
+| Water Temple | Blue Tektite, Shell Blade, Spike, Stinger, Like Like | Lizalfos |
+| Shadow Temple | ReDead, Gibdo, Stalfos, Keese, Floormaster, Like Like | Stalchild |
+| Spirit Temple | Lizalfos, Anubis, Armos, Beamos, Iron Knuckle, Like Like | Stalfos, Dinolfos |
+| Bottom of the Well | ReDead, Gibdo, Floormaster, Keese, Green Bubble | Stalchild |
+| Ice Cavern | White Wolfos, Freezard, Ice Keese | Stalfos |
+| Gerudo Training Ground | Stalfos, Dinolfos, White Wolfos, Like Like, Beamos | Moblin |
+| Inside Ganon's Castle | Stalfos, Dinolfos, Keese, Like Like, Armos, Beamos | Moblin, Wolfos |
+
 ## Later phases
 
 | Phase | What | Check in game |
@@ -637,6 +670,10 @@ In plain co-op (the mode off), a Villain place opens now and then.
   fanfare that does not stop the area's music for long.
 - **U24**: the Malice raise: the module makes an enemy of a kind already placed in the room, the other games make it
   from the made id, it saves nothing, and the room's "defeat all enemies" wait does not see it.
+- **U25**: entrance spawn: which of the extras' objects each dungeon scene has loaded, and making a mob at the entrance
+  and again at the Villain's place after a room change.
+- **U26**: reading from the module whether a door has been opened (and is not locked), so a spawned mob passes just
+  those.
 
 ## Human answers (2026-12-08)
 
