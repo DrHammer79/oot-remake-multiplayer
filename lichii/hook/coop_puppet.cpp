@@ -75,6 +75,8 @@ std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
+std::array<std::atomic<float>, 3> g_our_throw_from{};      // interactions-smooth P5: SetOurThrowFrom
+std::atomic<bool> g_our_throw_from_set{false};
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
 std::atomic<std::uint8_t> g_our_thrown_state{0};           // row 460: OurLinkThrownState (CoopLiftPlayer::ThrownState)
 std::atomic<std::uint32_t> g_held_preabyss{0};             // row 461: NoteHeldPreAbyssSkipped (this hold)
@@ -5369,9 +5371,35 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         case Throw::note: {
             Vec3 game{};
             const bool game_read = ReadValue(guest, lifter + th::kLifterThrowVelocity, game);
-            const Vec3 thrown = game_read ? th::ThrowVector(game, measured) : game;
-            const bool turned = game_read && thrown != game;
-            if (turned) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
+            const Vec3 headed = game_read ? th::ThrowVector(game, measured) : game;
+            const bool turned = game_read && headed != game;
+            // interactions-smooth P5: our Link starts at our copy of the carrier's hands, drawn D behind its game;
+            // the carrier's game threw from its hands at the let-go (the mark's place). The landing is moved by that
+            // flat gap (third_hold::ThrowVectorFrom), so ours lands where the carrier's screen shows it.
+            Vec3 thrown = headed;
+            if (game_read) {
+                Vec3 ours{};
+                const bool from_set = g_our_throw_from_set.load(std::memory_order_acquire);
+                const Vec3 from{g_our_throw_from[0].load(std::memory_order_relaxed),
+                                g_our_throw_from[1].load(std::memory_order_relaxed),
+                                g_our_throw_from[2].load(std::memory_order_relaxed)};
+                const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
+                const auto gap = from_set && ours_read ? th::ThrowOriginGap(from, ours) : std::nullopt;
+                if (gap) thrown = th::ThrowVectorFrom(headed, *gap);
+                char gap_m[48];
+                std::snprintf(gap_m, sizeof gap_m, "%.2f",
+                              from_set && ours_read
+                                  ? std::sqrt(static_cast<double>((from[0] - ours[0]) * (from[0] - ours[0]) +
+                                                                  (from[2] - ours[2]) * (from[2] - ours[2])))
+                                  : 0.0);
+                Say("throw origin: " + who + "'s game let go at " + (from_set ? VecText(from) : std::string("(no mark place)")) +
+                    ", our Link starts at " + (ours_read ? VecText(ours) : std::string("(not read)")) + ": " +
+                    (!from_set || !ours_read ? std::string("gap unknown, the throw is not moved")
+                     : gap ? std::string(gap_m) + " m flat, landing moved by it (vector " + VecText(headed) + " -> " +
+                                 VecText(thrown) + ")"
+                           : std::string(gap_m) + " m flat, not moved (under 0.10 m or over 2.00 m)"));
+            }
+            if (thrown != game) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
             char angle[32];
             std::snprintf(angle, sizeof angle, "%.1f", static_cast<double>(th::FlatAngleDeg(game, measured)));
             Say(who + "'s Lifter: the set-up's throw vector " + (game_read ? VecText(game) : std::string("(not read)")) +
@@ -8354,6 +8382,13 @@ void SetOurCarry(OurCarry carry) {
 
 void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
     for (std::size_t i = 0; i < 3; ++i) g_our_throw_velocity[i].store(velocity[i], std::memory_order_relaxed);
+}
+
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from) {
+    if (from) {
+        for (std::size_t i = 0; i < 3; ++i) g_our_throw_from[i].store((*from)[i], std::memory_order_relaxed);
+    }
+    g_our_throw_from_set.store(from.has_value(), std::memory_order_release);
 }
 
 bool OurLinkGotOff() {
