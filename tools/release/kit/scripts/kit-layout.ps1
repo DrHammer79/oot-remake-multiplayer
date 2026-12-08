@@ -303,6 +303,11 @@ function Test-KitLayoutOtherVolume($Err) {
 # The other-volume move: copied to <to>.part, the file count and bytes compared, renamed to <to>, the source removed,
 # and a note for the player. A stop half way leaves the source whole (a .part from an earlier try is copied again).
 function Copy-KitLayoutAcross([string]$From, [string]$To) {
+    # A link inside (or the folder itself a link): Copy-Item -Recurse copies what it points to and Remove-Item -Recurse
+    # (PS 5.1) can delete it there, so the move stops before anything is copied.
+    $links = @(@(Get-Item -LiteralPath $From -Force) + @(Get-ChildItem -LiteralPath $From -Recurse -Force -ErrorAction SilentlyContinue) |
+        Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })
+    if ($links.Count) { throw "Could not move $From to another drive: it holds a link ($($links[0].FullName)). Move that link out of the folder by hand, then run again; nothing was moved." }
     $part = "$To.part"
     if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Recurse -Force }
     Copy-Item -LiteralPath $From -Destination $part -Recurse -Force
@@ -314,19 +319,44 @@ function Copy-KitLayoutAcross([string]$From, [string]$To) {
         Remove-Item -LiteralPath $part -Recurse -Force -ErrorAction SilentlyContinue
         throw "Could not move $From to another drive: the copy is not complete ($($b.Count) of $($a.Count) files); nothing was moved."
     }
-    Move-Item -LiteralPath $part -Destination $To
+    Rename-KitLayoutItem $part $To
     Remove-Item -LiteralPath $From -Recurse -Force
     Add-KitLayoutNote "$From is on another drive (a link inside the folder): it was copied to $To, checked, then removed."
 }
 
+# A plain rename that never copies a folder. (Move-Item does not do: through a junction to another drive it copies the
+# folder itself, unchecked, without an error; seen on PS 5.1 and 7 on windows-2025, CI run 47977692621.) A file on
+# another volume is copied by Windows itself (MoveFile).
+function Rename-KitLayoutItem([string]$From, [string]$To) {
+    if ([System.IO.Directory]::Exists($From)) { [System.IO.Directory]::Move($From, $To) } else { [System.IO.File]::Move($From, $To) }
+}
+
+# Is a folder rename from $From to $To refused because the two places are on two volumes? The error does not tell:
+# Windows gives ERROR_NOT_SAME_DEVICE or ACCESS_DENIED (through a junction), and ACCESS_DENIED is also a folder held
+# open. So an empty folder made next to $From is renamed next to $To: only a volume change refuses that.
+$KitLayoutVolumeCheck = '.kit-layout-volume-check'
+function Test-KitLayoutAcross([string]$From, [string]$To) {
+    $pa = Split-Path -Parent $From
+    $pb = Split-Path -Parent $To
+    if ($pa -eq $pb) { return $false }
+    $a = Join-Path $pa $KitLayoutVolumeCheck
+    $b = Join-Path $pb $KitLayoutVolumeCheck
+    foreach ($d in @($a, $b)) { if ([System.IO.Directory]::Exists($d)) { try { [System.IO.Directory]::Delete($d) } catch { } } }
+    try { [void][System.IO.Directory]::CreateDirectory($a) } catch { return $false }
+    try { [System.IO.Directory]::Move($a, $b); [System.IO.Directory]::Delete($b); return $false }
+    catch { return $true }
+    finally { if ([System.IO.Directory]::Exists($a)) { try { [System.IO.Directory]::Delete($a) } catch { } } }
+}
+
 # A rename; one held open (game, server, antivirus) is tried again for 3 s, then the error names the item. A folder on
-# another volume (a junction inside the kit) is copied (Copy-KitLayoutAcross).
+# another volume (a junction or a mounted folder inside the kit) is copied and checked (Copy-KitLayoutAcross).
 function Move-KitLayoutItem([string]$From, [string]$To) {
     for ($i = 0; ; $i++) {
-        try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return }
+        try { Rename-KitLayoutItem $From $To; return }
         catch {
-            if (Test-KitLayoutOtherVolume $_) { Copy-KitLayoutAcross $From $To; return }
-            if ($i -ge 6) { throw "Could not move $From (is it open in a program?): $($_.Exception.Message)" }
+            $err = $_
+            if ([System.IO.Directory]::Exists($From) -and ((Test-KitLayoutOtherVolume $err) -or (Test-KitLayoutAcross $From $To))) { Copy-KitLayoutAcross $From $To; return }
+            if ($i -ge 6) { throw "Could not move $From (is it open in a program?): $($err.Exception.GetBaseException().Message)" }
             Start-Sleep -Milliseconds 500
         }
     }
