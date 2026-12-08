@@ -2,6 +2,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_form_copies_game.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
 
@@ -1566,4 +1569,118 @@ TEST_CASE("anim-sync-all P2: of two live hook copies of one player only the newe
     CHECK_FALSE(Near(BoneY(g, older_local, 127), 0.75f, 1e-3f));
     CHECK(CoopPose::DrivesCopyActor(newer, t0 + 200));
     CHECK_FALSE(CoopPose::DrivesCopyActor(older, t0 + 200));  // it keeps its AS command
+}
+
+// anim-sync P4 (design-anim-sync-p4-r3, review-design-anim-sync-p4-r3 item 2): the write point is the skeleton's world
+// build (the wrap, ApplyAtWorldBuild), after the copy's own AS wrote its locals.
+TEST_CASE("anim-sync P4: with the world wrap a copy's pose is prepared, then written at its world build over its AS (T8)") {
+    FakeGuest g;
+    const std::uint64_t copy = 0x6f0000000, skel = copy + 0x5000;
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    CoopPose::SetWorldWrap(true);
+    REQUIRE(CoopPose::AtWorldBuild());
+    const std::vector<CoopPose::CopyTarget> targets{{2, copy, 1}};
+    const std::uint64_t t0 = 500'000;
+    CoopPose::Receive(WholeHorse(2, 0.25f), t0);
+    CoopPose::WriteCopies(g, targets, t0 + 16);
+    CHECK(Near(BoneY(g, local, 100), 0.0f));  // only prepared: nothing written at the first SVC
+    CHECK(CoopPose::DrivesCopyActor(copy, t0 + 16));
+    CoopPose::PublishPoses();
+    // The copy's AS writes its locals after the first SVC (probe-anim-p4: the AS's own locals won)...
+    g.Put(local + 100 * paddr::kLocalStride + 0x54, 0.5f);
+    g.Put(local + 100 * paddr::kLocalStride + 0x4, std::uint32_t{0xabcd});  // (a word the pose has no part of)
+    // ...then the world build: ours written into the locals, before the matrices.
+    CHECK(CoopPose::ApplyAtWorldBuild(g, skel));
+    CHECK(Near(BoneY(g, local, 100), 0.25f));
+    CHECK(g.Get<std::uint32_t>(local + 100 * paddr::kLocalStride + 0x4) == 0xabcd);  // only the posed parts
+    // Another skeleton's build (not in the snapshot) gets nothing (T9); a skeleton 0 neither.
+    FakeGuest other;
+    const std::uint64_t stranger = 0x700000000;
+    const std::uint64_t stranger_local = MakeActor(other, stranger, kHorseModel, kHorseBones);
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(other, stranger + 0x5000));
+    CHECK(Near(BoneY(other, stranger_local, 100), 0.0f));
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(g, 0));
+    // No reader inside: the old snapshot is freed at the next publish.
+    CoopPose::PublishPoses();
+    CHECK(CoopPose::RetiredForTests() == 0);
+}
+
+TEST_CASE("anim-sync P4: a skeleton address reused by another model gets nothing (T9b: locals pointer, bone count)") {
+    FakeGuest g;
+    const std::uint64_t copy = 0x710000000, skel = copy + 0x5000;
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    CoopPose::SetWorldWrap(true);
+    const std::vector<CoopPose::CopyTarget> targets{{4, copy, 1}};
+    const std::uint64_t t0 = 600'000;
+    CoopPose::Receive(WholeHorse(4, 0.25f), t0);
+    CoopPose::WriteCopies(g, targets, t0 + 16);
+    CoopPose::PublishPoses();
+    // Same x0, another local array (the skeleton freed, its address taken by another model's): nothing written.
+    const std::uint64_t moved = copy + 0x20000;
+    g.Map(moved, kHorseBones * paddr::kLocalStride);
+    g.Put(skel + paddr::kLocalArray, moved);
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(g, skel));
+    CHECK(Near(BoneY(g, moved, 100), 0.0f));
+    CHECK(Near(BoneY(g, local, 100), 0.0f));
+    // Same x0 and local array, another bone count: nothing either.
+    g.Put(skel + paddr::kLocalArray, local);
+    g.Put(skel + paddr::kBoneCount, static_cast<std::uint16_t>(kHorseBones - 1));
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(g, skel));
+    CHECK(Near(BoneY(g, local, 100), 0.0f));
+    // Both ours again: written.
+    g.Put(skel + paddr::kBoneCount, static_cast<std::uint16_t>(kHorseBones));
+    CHECK(CoopPose::ApplyAtWorldBuild(g, skel));
+    CHECK(Near(BoneY(g, local, 100), 0.25f));
+}
+
+TEST_CASE("anim-sync P4: a snapshot older than kSnapshotMaxMs is not written (the poses stopped being published)") {
+    FakeGuest g;
+    const std::uint64_t copy = 0x720000000, skel = copy + 0x5000;
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    CoopPose::SetWorldWrap(true);
+    const std::uint64_t t0 = 700'000;
+    CoopPose::Receive(WholeHorse(5, 0.25f), t0);
+    CoopPose::WriteCopies(g, {{5, copy, 1}}, t0 + 16);
+    CoopPose::PublishPoses();
+    std::this_thread::sleep_for(std::chrono::milliseconds(CoopPose::kSnapshotMaxMs + 60));
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(g, skel));
+    CHECK(Near(BoneY(g, local, 100), 0.0f));
+}
+
+TEST_CASE("anim-sync P4: without the wrap (an older game) the copy is written at once, as before (T10)") {
+    FakeGuest g;
+    const std::uint64_t copy = 0x730000000;
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    CHECK_FALSE(CoopPose::AtWorldBuild());
+    const std::uint64_t t0 = 800'000;
+    CoopPose::Receive(WholeHorse(6, 0.25f), t0);
+    CoopPose::WriteCopies(g, {{6, copy, 1}}, t0 + 16);
+    CHECK(Near(BoneY(g, local, 100), 0.25f));
+    CoopPose::PublishPoses();  // (nothing to publish)
+    CHECK_FALSE(CoopPose::ApplyAtWorldBuild(g, copy + 0x5000));
+}
+
+TEST_CASE("anim-sync P4: the form copies in the copy director's live map are their players' pose targets (T11)") {
+    const std::uint64_t bit = std::uint64_t{1} << 58, foe = std::uint64_t{1} << 40;
+    const std::map<std::uint64_t, std::uint64_t> live{
+        {bit | (std::uint64_t{2} << 32) | 7, 0x1000},          // P2's form copy, epoch 7
+        {bit | foe | (std::uint64_t{3} << 32) | 9, 0x2000},    // P3's Foe copy, epoch 9
+        {(bit << 1) | (std::uint64_t{2} << 32) | 1, 0x3000},   // another kind of key (bit 59)
+        {bit | (std::uint64_t{0} << 32) | 1, 0x4000},          // no player
+        {bit | (std::uint64_t{17} << 32) | 1, 0x5000},         // past kMaxPlayers
+        {bit | (std::uint64_t{4} << 32) | 1, 0},               // not made yet
+        {0x1234, 0x6000},                                       // a shot's stand-in
+    };
+    const auto t = CoopFormCopiesGame::PoseTargets(live);
+    REQUIRE(t.size() == 2);
+    CHECK(t[0].number == 2);
+    CHECK(t[0].actor == 0x1000);
+    CHECK(t[0].order == 7);
+    CHECK(t[1].number == 3);
+    CHECK(t[1].actor == 0x2000);
+    CHECK(t[1].order == 9);
 }

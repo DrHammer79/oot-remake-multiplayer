@@ -24,8 +24,11 @@
 #include <string_view>
 #include <vector>
 
+#include <map>
+
 #include "coop/protocol/messages.hpp"
 #include "coop_boss_native.h"
+#include "coop_pose.h"
 
 namespace coop::host {
 class Session;
@@ -60,6 +63,22 @@ bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std:
 // logged ("form foe: ...", CoopFormCopies::FoeHitLine).
 std::vector<coop::protocol::PvpHurt> TakeFoeHurts();
 
+
+// anim-sync P4 (design-anim-sync-p4-r3 step 5), calc thread (Director::PoseFrame): each live form copy in the copy
+// director's live map (key: bit 58 CoopSpawn::Director::kFormCopyKeyBit, bit 40 a Foe copy, bits 32-39 the player,
+// bits 0-31 the form's epoch) as a pose target of its player, newest epoch first (CoopPose::WriteCopies B2). Every
+// other key (bits 59-63 set, or no bit 58) and a player out of 1..kMaxPlayers are left out.
+inline constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
+inline std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::vector<CoopPose::CopyTarget> out;
+    for (const auto& [key, actor] : live) {
+        if ((key >> 58) != 1 || actor == 0) continue;
+        const auto number = static_cast<std::uint8_t>((key >> 32) & 0xff);
+        if (number < 1 || number > coop::protocol::kMaxPlayers) continue;
+        out.push_back(CoopPose::CopyTarget{number, actor, key & 0xffffffffull});
+    }
+    return out;
+}
 
 // The wraps (any game thread).
 bool IsCopy(std::uint64_t bsa) noexcept;
