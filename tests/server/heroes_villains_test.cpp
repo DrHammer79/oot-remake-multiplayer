@@ -82,6 +82,7 @@ TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ran
   CHECK(zero.eject_s == 0);              // every wait can be off
   CHECK(zero.leave_s == 0);
   CHECK(zero.hop_s == 0);
+  CHECK(zero.near_m == 30);              // clamped
   CHECK(hv_settings_of(hv_setting_entries(zero)) == zero);
   CHECK(hv_settings_of(hv_setting_entries(s)) == s);
   CHECK(hv_kind("Enemy_Stalchild"));
@@ -370,14 +371,7 @@ TEST_CASE("heroes villains: a host sends only heroes_villains while off, else wh
   CHECK(hv_settings_of(hv_wire_entries(s)) == s);
 }
 
-TEST_CASE("heroes villains: in a boss room never the boss, and no minion until one is known across games") {
-  CHECK(hv_boss_room_take("Enemy_Gohma_Larva", true));
-  CHECK(hv_boss_room_take("Enemy_BabyDodongo", true));
-  CHECK_FALSE(hv_boss_room_take("Enemy_DungeonBoss_Gohma", true));
-  CHECK_FALSE(hv_boss_room_take("Enemy_DungeonBoss_Gohma_Egg", true));  // the fight egg stays refused
-  CHECK_FALSE(hv_boss_room_take("Enemy_Stalfos", true));
-  CHECK_FALSE(hv_boss_room_take("Enemy_Gohma_Larva"));  // U9 not proven
-
+TEST_CASE("heroes villains: nothing is takeable in a boss room") {
   HeroesVillains hv = with(2, on(1));
   hv.pick(2, 1, 0);
   HvTarget t = kFine;

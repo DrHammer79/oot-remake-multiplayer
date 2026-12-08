@@ -238,8 +238,8 @@ Hard or not possible now, and why:
 - **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
   banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
-  for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs and the
-  enemy is not one of that boss's minions (below), or the enemy is within "Keep enemies near Heroes" metres (6) of a Hero
+  for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
+  there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
   in its scene (the server measures it; a Hero's sight is U16, not checked yet). A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
@@ -307,7 +307,7 @@ setting:
 | Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
-| Keep enemies near Heroes (no take this close) | 6 m | 0 (off) to 30 m |
+| No takes near a Hero | 6 m | 0 (off) to 30 m |
 | Villains see Hero names (through walls) | on | on / off |
 | Show Villain names | on | on / off |
 
@@ -341,12 +341,11 @@ not take part yet.
 
 ### Bosses, cutscenes, dungeons and shared progress
 
-- **Bosses**: never possessed. While a boss fight runs, a Villain in that room may take over only the minions the boss
-  spawns: Gohma's larvae (`Enemy_Gohma_Larva`) and King Dodongo's babies (`Enemy_BabyDodongo`); no other dungeon boss spawns
-  any. The server judges by the Villain's own `BOSS_ROOM`: elsewhere in the dungeon, and once the boss is beaten, the
-  normal rules hold. A minion is made on one game (the babies by the boss owner's, the larvae by the egg owner's) and
-  shared by a made id ([dungeons-boss.md](dungeons-boss.md) "Minions"); these takes stay refused until U9 proves a
-  Villain can take that shared made object on every screen (`kHvBossMinionsProven`). Entering a boss room releases a possession of anything else (game part, not built).
+- **Bosses**: never possessed, and while a boss fight runs nothing in that room is takeable. Elsewhere in the dungeon
+  the normal rules hold. Entering a boss room releases a possession (game part, not built).
+- **Later, not in the first build** (human 2026-12-08): taking over the minions a boss spawns mid-fight, Gohma's larvae
+  (`Enemy_Gohma_Larva`) and King Dodongo's babies (`Enemy_BabyDodongo`). A minion is made on one game and shared by a
+  made id ([dungeons-boss.md](dungeons-boss.md) "Minions"), and nobody has seen a Villain take such an object yet.
 - **Cutscenes and events**: any event on the Villain's game releases the possession (the forms' event rule). A spirit
   watches events as any player.
 - **Dungeons**: on (human answer 5); the room waits are kept by "Dungeons and room waits" above.
@@ -466,9 +465,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   death through U4's path.
 - **U8**: the Villain variant (the enemy's affiliation) is ignored by real enemies and still takes a Hero's PvP
   strike; and the anchored Link with its perception emitter off draws no enemy.
-- **U9**: a Villain can take a boss's mid-fight minion (Gohma's larva, King Dodongo's baby), the object one game made
-  and shared by a made id: it is one object, by that id, on every screen, and is not grouped with its boss (a grouped
-  one is refused as `boss or group`). Needs two games.
+- **U9**: later (boss minions are not in the first build): a Villain can take one on every screen.
 - **U10**: the carried enemy is not culled or despawned far from its home (a Stalchild far from Link or at daybreak, an
   enemy that walks back home), moving it hidden does not upset its AI when it is handed back, and it stays where the
   form left it (the default; if it runs home or breaks, it goes home instead).
