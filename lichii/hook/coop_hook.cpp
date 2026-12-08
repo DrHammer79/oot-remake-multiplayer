@@ -94,7 +94,7 @@
 #include "coop_flag_native.h"
 #include "coop_map_page.h"  // patch 0018's menu state: PLAYER_STATUS in_menu/paused (Read)
 #include "coop_pause_world.h"  // row 299: the world runs under the menu (CoopPauseWorld::WorldRuns)
-#include "coop_pause_files.h"   // CoopFiles::CoopIni: the game folder (StuckLoadFrame's record)
+#include "coop_pause_files.h"   // CoopFiles::BugReports: the bug-reports folder (StuckLoadFrame's record)
 #include "coop_problem_ask.h"   // the stuck load's record, asked about on the next title
 #include "coop_stuck_load.h"    // black-01112: a load that never ends
 #endif
@@ -4750,7 +4750,7 @@ void StuckLoadFrame(Core::System& system) {
     static Kernel::KProcess* seen = nullptr;
     static u64 base = 0;
     static std::uint32_t tick = 0;
-    static std::string record;   // the record this run made (taken back when the load ends after all)
+    static CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
@@ -4772,23 +4772,21 @@ void StuckLoadFrame(Core::System& system) {
         const std::int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(
                                        std::chrono::system_clock::now().time_since_epoch())
                                        .count();
-        record = CoopProblemAsk::StuckName(now_s);
         const std::string line =
             fmt::format("a scene load (the game's Sequence_IsLoadingBanc) has run {} s and not ended: the game waits "
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
                         "Longshot's 'fs: ... not found' lines above name the missing files",
                         watch.LoadMs() / 1000);
-        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::BugReports(), record, line + "\n");
+        const bool kept = record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s), line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
-                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record + ")"
+                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record.name() + ")"
                          : std::string("its record could not be written"));
         if (Get() != nullptr) g_stuck_said = true;   // (a session's chat; solo: the log and the next title)
         break;
     }
     case CoopStuckLoad::Step::ended:
         LOG_INFO(Core, "coop: stuck load: it ended after all (Link is in the world): its record goes");
-        if (!record.empty()) CoopProblemAsk::RemoveStuck(CoopFiles::CoopIni().parent_path(), record);
-        record.clear();
+        record.Take();   // (from the folder it was written to: CoopProblemAsk::StuckRecord)
         break;
     case CoopStuckLoad::Step::unclear:
         LOG_INFO(Core, "coop: stuck load: no Link for {} s, with no scene load and no title (a cutscene, a movie or "
