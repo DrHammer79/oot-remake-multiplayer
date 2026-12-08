@@ -182,7 +182,8 @@ Hard or not possible now, and why:
 - **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
   banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
-  for lag), or the Villain is paused, loading, down, in an event, or a boss room is active in its scene. A refused enemy is not asked again for 2 s.
+  for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs and the
+  enemy is not one of that boss's minions (below). A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
 - **Leave**: the forms button (left stick held in), or any of the forms' leave rules (loading zone, event, door,
   ladder, crawlspace, talk prompt, deep water, void out), or 20 m from the take place. The enemy goes back to its own
@@ -273,8 +274,11 @@ not take part yet.
 
 ### Bosses, cutscenes, dungeons and shared progress
 
-- **Bosses**: never possessed. A boss room (`BOSS_ROOM` active in the Villain's scene) releases a possession and
-  refuses new ones; Villains watch the boss fight as spirits.
+- **Bosses**: never possessed. While a boss fight runs, a Villain in that room may take over only the minions the boss
+  spawns: Gohma's larvae (`Enemy_Gohma`) and King Dodongo's babies (`Enemy_BabyDodongo`); no other dungeon boss spawns
+  any. The server judges by the Villain's own `BOSS_ROOM`: elsewhere in the dungeon, and once the boss is beaten, the
+  normal rules hold. Each game spawns the minions for itself, so these takes stay refused until U9 is proven
+  (`kHvBossMinionsProven`). Entering a boss room releases a possession of anything else (game part, not built).
 - **Cutscenes and events**: any event on the Villain's game releases the possession (the forms' event rule). A spirit
   watches events as any player.
 - **Dungeons**: on (human answer 5); the room waits are kept by "Dungeons and room waits" above.
@@ -392,6 +396,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   death through U4's path.
 - **U8**: the Villain variant (the enemy's affiliation) is ignored by real enemies and still takes a Hero's PvP
   strike; and the anchored Link with its perception emitter off draws no enemy.
+- **U9**: a boss's mid-fight minion (Gohma's larva, King Dodongo's baby) is the same object, by one id, on every
+  screen, and is not grouped with its boss (a grouped one is refused as `boss or group`). Needs two games.
 
 ## Human answers (2026-12-08)
 

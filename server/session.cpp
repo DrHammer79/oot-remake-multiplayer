@@ -793,7 +793,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     c.ride_flags = ride->flags;
   }
   if (const auto* room = std::get_if<BossRoom>(&message)) {
-    // Heroes vs Villains: where a boss room is active (no take there); relayed as before below.
+    // Heroes vs Villains: whether this player is in a boss room; relayed as before below.
     const bool in = room->state != BossState::left && room->state != BossState::defeated;
     c.boss_room_scene = in ? room->scene : std::string();
     c.boss_room_us = now_us;
@@ -4705,16 +4705,6 @@ bool Session::pvp_between(std::uint8_t attacker, std::uint8_t victim) const {
   return hv_.on() ? hv_.hit_allowed(attacker, victim) : pvp_;
 }
 
-bool Session::boss_room_active(const std::string& scene, std::uint64_t now_us) const {
-  for (const auto& [id, c] : connections_) {
-    if (c.state == State::joined && !c.boss_room_scene.empty() && now_us - c.boss_room_us < kBossRoomFreshUs &&
-        c.boss_room_scene == scene) {
-      return true;
-    }
-  }
-  return false;
-}
-
 // POSSESS_ASK: the take rules (hv_) with what the server knows of the enemy; a take gives the Villain's game the
 // owner and locks it there until it is released.
 void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m, std::uint64_t now_us) {
@@ -4727,7 +4717,10 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     t.boss_or_group = o.boss || o.own_owner || group_of(o) != 0;
     const auto d = distance_to(c, o, now_us);  // no fresh place of the Villain or of the enemy: out of reach
     t.in_reach = o.scene == c.scene && d && *d <= kHvReachM;
-    t.busy = busy(c) || (c.status & status::in_cutscene) != 0 || boss_room_active(c.scene, now_us);
+    t.busy = busy(c) || (c.status & status::in_cutscene) != 0;
+    // Its own game's BOSS_ROOM says it is in the room; elsewhere in the dungeon the normal rules hold.
+    t.boss_room = !c.boss_room_scene.empty() && c.boss_room_scene == c.scene &&
+                  now_us - c.boss_room_us < kBossRoomFreshUs;
   }
   const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);
   if (why != PossessReason::none) {

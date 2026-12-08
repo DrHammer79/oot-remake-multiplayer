@@ -33,7 +33,8 @@ struct HvTarget {
   bool dead = false;           // removed or dead
   bool boss_or_group = false;  // a boss, a group's member or root
   bool in_reach = false;          // same scene as the asker and within reach of its Link
-  bool busy = false;           // the asker is paused, loading, down or in an event, or a boss room is active in its scene
+  bool busy = false;           // the asker is paused, loading, down or in an event
+  bool boss_room = false;  // the asker is in a boss room whose fight runs: only its boss's minions
 };
 
 class HeroesVillains {
