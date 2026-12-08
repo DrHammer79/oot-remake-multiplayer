@@ -5,10 +5,10 @@ coop: v4 the game's settings and coop.ini for the module (design-longshot4-insta
   every game, wide on Windows) and logs "coop: settings <path>"; 0022's host_sym table gains game_setting_line
   (game/game.h, the --set run layer over the file, which only the game reads or writes) and hos_coop_ini_path.
 
-Base: Longshot v4.0.0 + patches-v4 0001-0027 (0022's host_sym table, 0027's module home). Apply with: git apply hookshot/patches-v4/0028-coop-v4-settings-home.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0027 (0022's host_sym table, 0027's module home). Apply with: git apply hookshot/patches-v4/0028-coop-v4-settings-home.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index f0ef778ae..48e50414a 100644
+index 39a332207..2058a3254 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -8,6 +8,7 @@
@@ -71,7 +71,7 @@ index f0ef778ae..48e50414a 100644
      {"hos_coop_textures", (void *)hos_coop_textures},                 /* (patch-v4 0024: host/coop_texture.c) */
      {"hos_coop_texture_override", (void *)hos_coop_texture_override},
  };
-@@ -312,6 +347,7 @@ void hos_coop_boot(void) {
+@@ -353,6 +388,7 @@ void hos_coop_boot(void) {
      }
      coop_turn = (hos_coop_turn_fn)coop_sym(m, "hos_coop_turn");   /* (optional: none, the game's camera always) */
      hos_log("coop: module found (%s): it starts at the first frame hook", path);

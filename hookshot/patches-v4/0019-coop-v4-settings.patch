@@ -1,9 +1,9 @@
 coop: v4 settings (v3 0032): the bridge hands the module the game settings as the control bridge lists them
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015 (does not touch the lines 0016-0018 change). Apply with: git apply hookshot/patches-v4/0019-coop-v4-settings.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0015 (does not touch the lines 0016-0018 change). Apply with: git apply hookshot/patches-v4/0019-coop-v4-settings.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..fc3dc6f18 100644
+index 8ecf91d7c..c38a974fc 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -9,6 +9,8 @@
@@ -15,7 +15,7 @@ index 13b3f9999..fc3dc6f18 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -115,6 +117,51 @@ static int bridge_frame_cap(int fps) {
+@@ -117,6 +119,51 @@ static int bridge_frame_cap(int fps) {
      return 1;
  }
  
@@ -67,7 +67,7 @@ index 13b3f9999..fc3dc6f18 100644
  /* The module's stop, once (2 -> 3 first, so no frame calls in after it): v4's close tail (host/hos_close.c
     hos_close_finish, every close: the window's, the control bridge's quit, hos_quit) calls it before the mods' network
     link closes, since the close ends in ExitProcess, which runs no atexit of the game's (so the server heard no leave and
-@@ -223,9 +270,7 @@ static void start(void) {
+@@ -233,9 +280,7 @@ static void start(void) {
      api.pad_buttons = bridge_pad_buttons;
      api.key_down = bridge_key_down;
      api.scratch = bridge_scratch;

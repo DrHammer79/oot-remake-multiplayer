@@ -1,12 +1,12 @@
 coop: v4 player pos + slot (v3 0078 + 0080): coop.playerPos/Dir/Slot replace sites
 
-Base: Longshot v4.0.0 + patches-v4 0001-0005. Apply with: git apply hookshot/patches-v4/0006-coop-v4-player-slot.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0005. Apply with: git apply hookshot/patches-v4/0006-coop-v4-player-slot.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 7a88c152f..c7e1b0b5b 100644
+index 14d8f681a..c6323e27e 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -315,3 +315,6 @@ coop.native.contactFallHeight	core
+@@ -322,3 +322,6 @@ coop.native.contactFallHeight	core
  coop.native.contactBoots	core
  coop.native.potRollingPlayer	core
  coop.native.stepSwitchPlayer	core
@@ -14,7 +14,7 @@ index 7a88c152f..c7e1b0b5b 100644
 +coop.playerDir	core
 +coop.playerSlot	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index 99d932883..19ab7a9fa 100644
+index 2bddfb017..48836d349 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
 @@ -120,6 +120,9 @@ pub fn callbacks() -> Vec<EngineCallback> {
@@ -28,7 +28,7 @@ index 99d932883..19ab7a9fa 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index ef38116b4..820e93285 100644
+index baa746eed..45d372e71 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -139,6 +139,12 @@ unsafe extern "C" {
@@ -62,10 +62,10 @@ index 3d5b2d276..3a010e759 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 0442c0147..2c0e5cfbd 100644
+index 49391b42c..40a5e6c2b 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -4017,3 +4017,47 @@ signature_offset = 0x208
+@@ -4123,3 +4123,47 @@ signature_offset = 0x208
  offset = 0x20c
  at = "replace"
  builds.e0f3ccfa = { fn = "f_82b09af0" }
@@ -172,10 +172,10 @@ index 97c7597bd..3bbd14bc0 100644
 +    return 0;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index 8e09cf566..d2cc1cf48 100644
+index c7b8eae20..d3ea5aae1 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -199,6 +199,9 @@ int hos_coop_site_puppet_hair(Ctx *c);        /* (coop.puppetHair, coop.puppetHa
+@@ -202,6 +202,9 @@ int hos_coop_site_puppet_hair(Ctx *c);        /* (coop.puppetHair, coop.puppetHa
  int hos_coop_site_puppet_hair_part(Ctx *c);
  int hos_coop_site_native_x8(Ctx *c);   /* (coop.native.*: the Player component load, 0 for a co-op native copy) */
  int hos_coop_site_native_x9(Ctx *c);

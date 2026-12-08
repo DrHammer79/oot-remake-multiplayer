@@ -9,12 +9,12 @@
 # every local start (local-coop.ps1 Initialize-KitV4LocalProfile): they are followers, never written here.
 # No SDK in the kit: the builder downloads the vendor's files itself (its cache's runtimes\), SHA-256 checked.
 
-# The builder's own words and places at PIN-v4 (hookshot/PIN-v4 commit below, Longshot v4.0.0):
+# The builder's own words and places at PIN-v4 (hookshot/PIN-v4 commit below, Longshot v4.1.0; runtimes.rs's consts and lines as v4.0.0's):
 #   Repo/Pin/LicensePath: builder/crates/build-driver/src/runtimes.rs:46-50 (DLSS_REPO, FSR_REPO, XESS_REPO) and
 #   :101-109 Vendor::license_url; What: :112-125 Vendor::notice; Placed: :280-315 (DLSS in the game's ngx\, dlss_dest;
 #   AMD's and Intel's DLLs beside the game). kit_v4_upscalers_test.ps1 checks the pin against hookshot/PIN-v4 (and the
 #   consts against runtimes.rs when a Longshot source is given), so a PIN-v4 refresh cannot leave stale words here.
-$script:SquadalaUpscalersPin = 'b518d140c82c7ca301d8ca6dc570f18b49241d8d'
+$script:SquadalaUpscalersPin = '73526462ec8e38f7a9a5abdb7300331e9cf8d5dc'
 $script:SquadalaUpscalers = [ordered]@{
     dlss = [pscustomobject]@{
         Name = 'dlss'; Label = 'NVIDIA DLSS'; Vendor = 'nvidia'; Company = 'NVIDIA'; Bat = 'NVIDIA DLSS.bat'; Off = '-NoDlss'

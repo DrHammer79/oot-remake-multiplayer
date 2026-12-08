@@ -4,7 +4,7 @@ How Squadala gets onto a player's Longshot 4.0.0, where its menus live, how the 
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
-"v4" is Longshot v4.0.0 (the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
+"v4" is Longshot v4.1.0 (v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
 `game/`, `builder/`, `host/`, `gpu/` or `docs/modding/` is in Longshot's tree with our patches applied. **module** is
 `hookshot_coop` (`hookshot/src`); **bridge** is `host/coop_bridge.c`, added by `hookshot/patches-v4`.
 
@@ -47,7 +47,7 @@ Player-facing text: [setup.md](setup.md), [setup-linux.md](setup-linux.md).
 
 ### Install 2: the one mechanism
 
-Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.0.0 plus patches-v4). It has to be our
+Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.1.0 plus patches-v4). It has to be our
 program: the host C changes could be compiled by a stock builder, but the game-side Rust (the trampolines every hook
 site needs, and the Squadala window mod) is prebuilt inside the program, and a stock builder links it only for the tree
 it carries.

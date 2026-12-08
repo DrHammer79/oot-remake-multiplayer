@@ -1,6 +1,6 @@
 coop: v4 host save (v3 0008 0025) and HosCoopApi.host_sym (design-longshot4-p4 G1, R1)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0021. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0021. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
 
 - host/hos_coop_api.h: one new last member, host_sym(name): a host function by name (the module checks size covers it).
   v4 exports no hos_coop_* names from the exe (the Linux link lists only its own), so the module asks here first and
@@ -15,7 +15,7 @@ Base: Longshot v4.0.0 + patches-v4 0001-0021. Apply with: git apply hookshot/pat
   hos_saves_profile. Not exported: rows of host_sym (host/hos_coop_fs.h).
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 0da714164..cd0e111fa 100644
+index c38a974fc..c81951511 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -11,6 +11,7 @@
@@ -49,7 +49,7 @@ index 0da714164..cd0e111fa 100644
  /* The module's stop, once (2 -> 3 first, so no frame calls in after it): v4's close tail (host/hos_close.c
     hos_close_finish, every close: the window's, the control bridge's quit, hos_quit) calls it before the mods' network
     link closes, since the close ends in ExitProcess, which runs no atexit of the game's (so the server heard no leave and
-@@ -274,6 +291,7 @@ static void start(void) {
+@@ -282,6 +299,7 @@ static void start(void) {
      api.scratch = bridge_scratch;
      api.setting = bridge_setting, api.setting_set = bridge_setting_set;   /* (co-op patch 0019) */
      api.frame_cap = bridge_frame_cap;
@@ -92,7 +92,7 @@ index 000000000..83ed8e5e6
 +unsigned hos_coop_fs_save_slot_opened(char *out, size_t cap, int *write);
 +#endif
 diff --git a/host/nn_fs.c b/host/nn_fs.c
-index a1fee9f38..6fdea8ba7 100644
+index 2a6a2ea5e..c0e5c960c 100644
 --- a/host/nn_fs.c
 +++ b/host/nn_fs.c
 @@ -9,6 +9,7 @@
@@ -103,7 +103,7 @@ index a1fee9f38..6fdea8ba7 100644
  #include "longshot_profile.h"   /* (LONGSHOT_PROFILE: the profile's saves/) */
  #include <stdio.h>
  #include <stdlib.h>
-@@ -966,11 +967,65 @@ void hos_saves_profile(const char *folder) {
+@@ -1023,11 +1024,65 @@ void hos_saves_profile(const char *folder) {
      hos_log("fs: the saves are kept in %s (a mod's save profile)", profile_dir);
  }
  
@@ -169,7 +169,7 @@ index a1fee9f38..6fdea8ba7 100644
      make_dirs(root);
      CreateDirectoryA(root, NULL);
      const int ok = mount(name, root, 1);
-@@ -1003,11 +1058,18 @@ static int save_own(Save *s) {
+@@ -1060,11 +1115,18 @@ static int save_own(Save *s) {
  }
  
  static int save_mount(const char *name, const char *uid) {
@@ -189,7 +189,7 @@ index a1fee9f38..6fdea8ba7 100644
      Save *s;
      for (s = saves; s && strcmp(s->work, work); s = s->next) {}
      int live = 0, direct = s && s->direct;
-@@ -1023,6 +1085,26 @@ static int save_mount(const char *name, const char *uid) {
+@@ -1080,6 +1142,26 @@ static int save_mount(const char *name, const char *uid) {
          return mounted;
      }
      if (s && s->handles) live = 1;
@@ -216,7 +216,7 @@ index a1fee9f38..6fdea8ba7 100644
      int ok = strlen(work) + sizeof ".journal.tmp" <= HOS_FS_PATH, pending = 0;
      if (ok && !s) {
          s = calloc(1, sizeof *s);
-@@ -1062,6 +1144,10 @@ static int save_mount(const char *name, const char *uid) {
+@@ -1119,6 +1201,10 @@ static int save_mount(const char *name, const char *uid) {
              }
              if (pending) ok = 0;
          }
@@ -227,7 +227,7 @@ index a1fee9f38..6fdea8ba7 100644
          if (ok) {
              char tmp[HOS_FS_PATH];
              ok = snprintf(tmp, sizeof tmp, "%s.tmp", s->journal) < (int)sizeof tmp && save_remove(tmp);
-@@ -1099,12 +1185,106 @@ static int save_mount(const char *name, const char *uid) {
+@@ -1156,12 +1242,106 @@ static int save_mount(const char *name, const char *uid) {
          if (!ok && s) s->direct = 1;
          AcquireSRWLockExclusive(&mount_lock);
          snprintf(save_root, sizeof save_root, "%s", committed);
@@ -334,7 +334,7 @@ index a1fee9f38..6fdea8ba7 100644
  /* nn::fs::IsSaveDataExisting(ApplicationId, account::Uid const&) -> bool */
  HLE(_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE) {
      char root[HOS_FS_PATH];
-@@ -1223,6 +1403,42 @@ int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {
+@@ -1285,6 +1465,42 @@ int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {
      fs_overlay_path(guest, path, cap);
      return 1;
  }
@@ -377,7 +377,7 @@ index a1fee9f38..6fdea8ba7 100644
  /* OpenFile(FileHandle*, char const* path, int mode): mode bit 0 read, bit 1 write, bit 2 append */
  HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      char path[HOS_FS_PATH];
-@@ -1275,6 +1491,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+@@ -1337,6 +1553,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      if (in_romfs && !rom) {
          if (away) hos_vcore_back();
          if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s): not found", g);
@@ -385,7 +385,7 @@ index a1fee9f38..6fdea8ba7 100644
          RET(R_PATH_NOT_FOUND);
          return;
      }
-@@ -1284,6 +1501,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+@@ -1346,6 +1563,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      if (h == INVALID_HANDLE_VALUE) {
          if (save) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
          if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s): not found", g);
@@ -393,7 +393,7 @@ index a1fee9f38..6fdea8ba7 100644
          RET(R_PATH_NOT_FOUND);
          return;
      }
-@@ -1310,6 +1528,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+@@ -1373,6 +1591,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      }
      snprintf(fh->path, sizeof fh->path, "%s", g);
      G64(ARG(0)) = new_handle(fh);

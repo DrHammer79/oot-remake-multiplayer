@@ -1,12 +1,12 @@
 coop: v4 native guard (v3 0053): coop.native.* replace sites + coop_native_guard.c, coop_world.c
 
-Base: Longshot v4.0.0 + patches-v4 0001-0004. Apply with: git apply hookshot/patches-v4/0005-coop-v4-native-guard.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0004. Apply with: git apply hookshot/patches-v4/0005-coop-v4-native-guard.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 1ab567945..7a88c152f 100644
+index 8fbd96347..14d8f681a 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -310,3 +310,8 @@ coop.frame	core
+@@ -317,3 +317,8 @@ coop.frame	core
  coop.aiHold	core
  coop.puppetHair	core
  coop.puppetHairPart	core
@@ -16,7 +16,7 @@ index 1ab567945..7a88c152f 100644
 +coop.native.potRollingPlayer	core
 +coop.native.stepSwitchPlayer	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index d41e3e1b4..99d932883 100644
+index 74e96b123..2bddfb017 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
 @@ -115,6 +115,11 @@ pub fn callbacks() -> Vec<EngineCallback> {
@@ -32,7 +32,7 @@ index d41e3e1b4..99d932883 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 2c133f324..ef38116b4 100644
+index dd67abf96..baa746eed 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -135,6 +135,10 @@ unsafe extern "C" {
@@ -62,10 +62,10 @@ index f94e9bdb8..3d5b2d276 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index cf2220350..0442c0147 100644
+index e00d2f671..49391b42c 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -3947,3 +3947,73 @@ offset = 0x104
+@@ -4053,3 +4053,73 @@ offset = 0x104
  to = 0x178
  at = "jump"
  builds.e0f3ccfa = { fn = "f_804d8240" }
@@ -335,10 +335,10 @@ index 000000000..4cba0d94e
 +    return p ? p(id, phase, c->x, c) : 0;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index 331c77a23..8e09cf566 100644
+index cbfaa9f58..c7b8eae20 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -197,6 +197,8 @@ int hos_coop_site_frame(Ctx *c);
+@@ -200,6 +200,8 @@ int hos_coop_site_frame(Ctx *c);
  int hos_coop_site_hold(Ctx *c);
  int hos_coop_site_puppet_hair(Ctx *c);        /* (coop.puppetHair, coop.puppetHairPart: 1 jumps past the hair marks) */
  int hos_coop_site_puppet_hair_part(Ctx *c);
