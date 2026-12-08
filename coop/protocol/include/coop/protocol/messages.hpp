@@ -47,7 +47,11 @@ namespace coop::protocol {
 // of one message together at most kMaxModSettingValuesBytes (row 447: an OOTRR settings string with excluded
 // locations is longer than 400, up to about 34000). A protocol 19 reader refuses such a value as string_too_long and
 // drops the whole message (the guest builds another world), so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 20;
+// 21 (0.14.0): OBJECT_GROUP flag bit 1 (object_group::own_owner, Morpha's tentacles, design-boss-sync-adult1 SH5).
+// A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
+// (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
+// (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
+inline constexpr std::uint16_t kProtocolVersion = 21;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1726,8 +1730,8 @@ struct TimeOfDay {
 namespace object_group {
 inline constexpr std::uint8_t boss = 1u << 0;  // the member is a boss: 60 s fight lock
 // A boss part with a player of its own (design-boss-sync-adult1 SH5): the server's part_owner spreads such parts of
-// one root over the fit players instead of making them follow the root's owner. A server that ignores it: the part
-// follows its root as before.
+// one root over the fit players instead of making them follow the root's owner. Protocol 21: a protocol 20 reader
+// refuses the bit and drops the whole OBJECT_GROUP, so the two never meet (HELLO refuses the mix).
 inline constexpr std::uint8_t own_owner = 1u << 1;
 }  // namespace object_group
 

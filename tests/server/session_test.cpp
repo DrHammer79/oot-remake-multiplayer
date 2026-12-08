@@ -5299,6 +5299,20 @@ TEST_CASE("join password: a wrong protocol version is refused before any challen
   CHECK(refused->reason == RefuseReason::wrong_protocol_version);
 }
 
+TEST_CASE("a 0.13.x game (protocol 20) is refused at HELLO: it cannot read OBJECT_GROUP own_owner") {
+  // A protocol 20 reader drops every OBJECT_GROUP holding object_group::own_owner (check_group), so a 0.14.0 server
+  // and a 0.13.x game must never share a session.
+  Harness h;
+  h.connect(1);
+  Hello old = hello_from("Link");
+  old.protocol_version = 20;
+  h.receive(1, old, kChannelSession);
+  auto refused = only_message_to<Refused>(h, 1);
+  REQUIRE(refused);
+  CHECK(refused->reason == RefuseReason::wrong_protocol_version);
+  CHECK(h.session.player_count() == 0);
+}
+
 TEST_CASE("join password: the checks after it still run (a name taken is refused)") {
   Harness h(with_password("hunter2"));
   JoinNonce nonce = challenge_for(h, 1, "Link");
