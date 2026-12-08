@@ -794,8 +794,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* room = std::get_if<BossRoom>(&message)) {
     // Heroes vs Villains: where a boss room is active (no take there); relayed as before below.
-    const bool in = room->state == BossState::in_room || room->state == BossState::intro_started ||
-                    room->state == BossState::intro_over;
+    const bool in = room->state != BossState::left && room->state != BossState::defeated;
     c.boss_room_scene = in ? room->scene : std::string();
     c.boss_room_us = now_us;
   }
