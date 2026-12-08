@@ -7252,6 +7252,29 @@ TEST_CASE("row 522: a local co-op seat Link's id is taken back (seat Links are a
     }
 }
 
+// fix-dpad-shortcuts (player log #530, 0.13.5: M+0x480 = 0xdbb 'names none of the other players' actors: left' until
+// the next load): in a co-op session an id that no listed actor of theirs has is another Player's setup all the same
+// (the only writer is a Player's setup); it is taken back. Solo (no copy seen) leaves it.
+TEST_CASE("fix-dpad-shortcuts: an unlisted Player's id in M+0x480 is taken back in a co-op session, left solo") {
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xdbbu);   // no actor of theirs is listed yet (its create request still in flight)
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xdbbu);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, {}));
+        CHECK(h.e.g.writes.empty());
+        CHECK(PlayerIdNow(h) == 0xdbbu);
+    }
+}
+
 // #346 (the game stuck at the Kokiri Emerald after the blue warp): the reward scene is our own event and its nodes ask
 // "is this actor THE player" by M+0x480. A copy's (or a gone copy's) id there is taken back inside our event too; the
 // heal slot M+0x468 keeps waiting for the event's end (our setup writes it only when ~0).
