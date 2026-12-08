@@ -882,7 +882,7 @@ try {
     $coopWas = Read-File (Join-Path $game 'coop.ini')
     $global:p1Colour = ''; $global:l508 = @(); $global:l508Dead = @()
     $launchLook = { param($exe, $p) if ($p -eq 1) { $global:p1Colour = "$env:LICHII_COOP_COLOR" }; & $launch508 $exe $p }
-    Save-KitLocalSetup $kit @{ Players = 2; Split = $false; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
+    $null = Save-KitLocalSetup $kit @{ Players = 2; Split = $false; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
         Looks = @(@{ Name = 'Ann'; Color = 'blue' }, @{ Name = 'Bo'; Color = 'purple' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' }) }
     [void](Start-KitLocalCoop $kit $exe508 2 -Pause 0 -Launch $launchLook -PlaceSeconds 1 -Settle 0 6>$null)
     $p2 = Join-Path $game 'local-players\player2'
@@ -903,7 +903,7 @@ try {
         function Set-KitLocalWindows { @{ Placed = 0; Closed = @() } }
         Write-File (Join-Path $root 'v4prof1\squadala\coop.ini') "name = Old`r`n"
         $global:p1Colour = ''
-        Save-KitLocalSetup $kitV @{ Players = 2; Split = $true; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
+        $null = Save-KitLocalSetup $kitV @{ Players = 2; Split = $true; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'
             Looks = @(@{ Name = 'Cy'; Color = 'green' }, @{ Name = 'Di'; Color = 'orange' }, @{ Name = ''; Color = '' }, @{ Name = ''; Color = '' }) }
         [void](Start-KitLocalCoopV4 $kitV 'install' 2 6>$null)
     }
@@ -1136,6 +1136,69 @@ try {
     [void](Initialize-KitV4LocalProfile $inst 3 6>$null)
     Check (-not (Test-Link (Join-Path $p3 'mods')) -and (Read-File (Join-Path $p3 'mods\coop-puppet\coop_puppet.json')) -eq '{ "pack": 3 }' -and (Read-File (Join-Path $m1 'coop-mods.settings.json')) -eq 'p1 settings') 'local pack: an older junction is replaced by a real copy, player 1''s mods untouched'
     $script:KitLocalProtectedOf = $null; $script:KitLocalBlockEvents = $null
+    # --- Named setups (design-local-display-361 row R4: local_preset_1..3, the setup window's Save as / Delete) ---
+    $kitP = Join-Path $root 'kitP'
+    New-Item -ItemType Directory -Force -Path $kitP | Out-Null
+    Check (@(Get-KitLocalPresets $kitP).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $kitP 'coop-options.ini'))) 'presets: none saved: none listed, nothing written'
+    $before = "color = red`r`nlocal_layout = side`r`nlocal_players = 2`r`n"
+    Write-File (Join-Path $kitP 'coop-options.ini') $before
+    $desk = @{ Players = 3; Split = $false; Layout = 'monitors'; Monitors = @('\\.\DISPLAY2', '', '\\.\DISPLAY1', '\\.\DISPLAY3'); Share = 'stacked'; Fit = '16:9'; Pads = @('keyboard', '00000000000000ab', '', 'x') }
+    $r = Save-KitLocalPreset $kitP 'Desk' $desk
+    $t = Read-File (Join-Path $kitP 'coop-options.ini')
+    Check ($r.Slot -eq 1 -and -not $r.Error -and $t -match '(?m)^local_preset_1 = Desk \| players=3 \| split=off \| layout=monitors \| monitors=\\\\\.\\DISPLAY2,,\\\\\.\\DISPLAY1 \| share=stacked \| fit=16:9 \| pads=keyboard,00000000000000ab,\r?$') "presets: Save as writes local_preset_1, the window's keys, players' lists cut at the count ($($t -replace "`r`n", ' / '))"
+    Check ($t.StartsWith($before) -and (Get-KitLocalChoice $kitP).Layout -eq 'side' -and (Get-KitLocalPlayersLast $kitP) -eq 2) 'presets: Save as leaves every other line (the last setup, L) as it was'
+    $p = Find-KitLocalPreset $kitP 'DESK'
+    Check ($p -and $p.Slot -eq 1 -and $p.Choice.Players -eq 3 -and -not $p.Choice.Split -and $p.Choice.Layout -eq 'monitors' -and (@($p.Choice.Monitors) -join ',') -eq '\\.\DISPLAY2,,\\.\DISPLAY1' -and $p.Choice.Share -eq 'stacked' -and $p.Choice.Fit -eq '16:9' -and (@($p.Choice.Pads) -join ',') -eq 'keyboard,00000000000000ab,') 'presets: load gives the saved setup back (any case)'
+    Check ((Get-KitLocalPresetName ' T|V #1; = ') -eq 'TV 1' -and (Get-KitLocalPresetName ('x' * 30)).Length -eq 20) 'presets: a name keeps no line marks (| # ; =) and at most 20 characters'
+    Check (-not (Save-KitLocalPreset $kitP ' |#; ' $desk).Slot -and (Save-KitLocalPreset $kitP '' $desk).Error -match 'name') 'presets: no name: nothing saved, the window says so'
+    $tv = @{ Players = 2; Split = $true; Layout = 'side'; Monitors = @(); Share = 'side'; Fit = 'fill'; Pads = @('', '') }
+    $r2 = Save-KitLocalPreset $kitP 'TV' $tv; $r3 = Save-KitLocalPreset $kitP 'Couch' $desk
+    $full = Read-File (Join-Path $kitP 'coop-options.ini')
+    $r4 = Save-KitLocalPreset $kitP 'Fourth' $tv
+    Check ($r2.Slot -eq 2 -and $r3.Slot -eq 3 -and $r4.Slot -eq 0 -and $r4.Error -match 'Delete one' -and (Read-File (Join-Path $kitP 'coop-options.ini')) -eq $full) 'presets: at most 3: a 4th name is refused and nothing is written'
+    $r5 = Save-KitLocalPreset $kitP 'tv' @{ Players = 4; Split = $false; Layout = 'quarters'; Monitors = @('1'); Share = 'side'; Fit = 'fill' }
+    $tvNow = Find-KitLocalPreset $kitP 'TV'
+    Check ($r5.Slot -eq 2 -and $tvNow.Choice.Players -eq 4 -and $tvNow.Choice.Layout -eq 'quarters' -and @(Get-KitLocalPresets $kitP).Count -eq 3 -and ((Read-File (Join-Path $kitP 'coop-options.ini')) -split 'local_preset_2').Count -eq 2) 'presets: the same name (any case) replaces that setup in its own slot'
+    Check (-not (Find-KitLocalPreset $kitP 'Nope') -and -not (Remove-KitLocalPreset $kitP 'Nope').Removed -and -not (Remove-KitLocalPreset $kitP 'Nope').Error) 'presets: an unknown name: none found, Delete takes nothing out'
+    Check ((Remove-KitLocalPreset $kitP 'couch').Removed -and -not (Find-KitLocalPreset $kitP 'Couch') -and (Find-KitLocalPreset $kitP 'Desk') -and (Read-File (Join-Path $kitP 'coop-options.ini')) -notmatch 'local_preset_3' -and (Read-File (Join-Path $kitP 'coop-options.ini')).StartsWith($before)) 'presets: Delete takes out only that line'
+    Check ((Save-KitLocalPreset $kitP 'Fourth' $tv).Slot -eq 3) 'presets: a deleted slot is free for the next Save as'
+    # (lines that are not a setup: an unknown layout, players out of 2-4, slot 4, a name with marks; a key this kit does not know is skipped)
+    Write-File (Join-Path $kitP 'coop-options.ini') ("local_preset_1 = Odd | players=2 | layout=zigzag`r`nlocal_preset_2 = Five | players=5 | layout=side`r`nlocal_preset_4 = Far | players=2 | layout=side`r`n" +
+        "local_preset_3 = Next | players=2 | layout=free | full=1 | share=diagonal | fit=4:3`r`n")
+    $ps = @(Get-KitLocalPresets $kitP)
+    Check ($ps.Count -eq 1 -and $ps[0].Name -eq 'Next' -and $ps[0].Choice.Layout -eq 'free' -and $ps[0].Choice.Share -eq 'side' -and $ps[0].Choice.Fit -eq 'fill' -and -not $ps[0].Choice.ContainsKey('Pads')) 'presets: a line that is no setup is not listed; an unknown share/fit/key = the default'
+    Check ((Save-KitLocalPreset $kitP 'Desk' $desk).Slot -eq 1 -and -not (ConvertFrom-KitLocalPresetLine 'A#B | players=2 | layout=side')) 'presets: an unreadable line''s slot is taken by Save as; a hand-made name with marks is no setup'
+    # (review-fix-local-presets item 1: coop-options.ini read-only or held by another program: nothing in it changes, the
+    # window and the console say why; Read-KitLocalIniFile / Write-KitLocalIniFile)
+    $optP = Join-Path $kitP 'coop-options.ini'
+    Write-File $optP "color = red`r`nLICHII_COOP_NAME = Me`r`nlocal_layout = side`r`nlocal_preset_1 = Desk | players=2 | layout=side`r`n"
+    $was = Read-File $optP
+    $setupP = @{ Players = 3; Split = $false; Layout = 'free'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @() }
+    (Get-Item -LiteralPath $optP).IsReadOnly = $true
+    try {
+        $rr = Save-KitLocalPreset $kitP 'TV' $tv
+        $rd = Remove-KitLocalPreset $kitP 'Desk'
+        $rs = Save-KitLocalSetup $kitP $setupP
+    } finally { (Get-Item -LiteralPath $optP).IsReadOnly = $false }
+    Check ($rr.Slot -eq 0 -and $rr.Error -match 'could not be saved' -and (Read-File $optP) -eq $was) "presets: read-only coop-options.ini: Save as says it was not saved, the file as it was [$($rr.Error)]"
+    Check (-not $rd.Removed -and $rd.Error -match 'could not be saved' -and (Find-KitLocalPreset $kitP 'Desk') -and (Read-File $optP) -eq $was) 'presets: read-only: Delete says it was not saved, the setup still there'
+    Check ($rs -match 'could not be saved' -and (Read-File $optP) -eq $was) 'presets: read-only: Start''s last setup (Save-KitLocalSetup) says it was not saved, the file as it was'
+    $instL = Join-Path $root 'inst-locked'
+    Write-File (Join-Path $instL 'coop.ini') "name = Mine`r`ncolor = blue`r`n"
+    $lock = [System.IO.File]::Open($optP, 'Open', 'ReadWrite', 'None')
+    $lock2 = [System.IO.File]::Open((Join-Path $instL 'coop.ini'), 'Open', 'ReadWrite', 'None')
+    try {
+        $rr = Save-KitLocalPreset $kitP 'TV' $tv
+        $rd = Remove-KitLocalPreset $kitP 'Desk'
+        $rs = Save-KitLocalSetup $kitP $setupP
+        $thrown = ''; try { Write-KitLocalPlayer $instL $kitP 2 27560 'pw' 0 -V4 } catch { $thrown = "$($_.Exception.Message)" }
+    } finally { $lock.Dispose(); $lock2.Dispose() }
+    Check ($rr.Slot -eq 0 -and $rr.Error -match 'could not be read' -and (Read-File $optP) -eq $was) "presets: coop-options.ini held by another program: Save as writes nothing (never a file with only its line) [$($rr.Error)]"
+    Check (-not $rd.Removed -and $rd.Error -match 'could not be read' -and (Read-File $optP) -eq $was) 'presets: held: Delete says why, the file as it was'
+    Check ($rs -match 'could not be read' -and (Read-File $optP) -eq $was) 'presets: held: Save-KitLocalSetup writes nothing, the file as it was'
+    Check ($thrown -match 'could not be read' -and (Read-File (Join-Path $instL 'coop.ini')) -eq "name = Mine`r`ncolor = blue`r`n") "presets: a game's coop.ini held: Write-KitLocalPlayer stops, never writes it without its name and look [$thrown]"
+    $lsP = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($lsP -match 'Save-KitLocalPreset \$Kit \$presetBox\.Text \$state\.Choice' -and $lsP -match 'Remove-KitLocalPreset' -and $lsP -match 'Get-KitLocalPresets \$Kit' -and $lsP -match "'Save as'" -and $lsP -match 'if \(\$r\.Error\) \{ \$why\.Text = \$r\.Error') 'presets: the setup window lists, saves (Save as) and deletes named setups'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)
