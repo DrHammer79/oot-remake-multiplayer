@@ -15,3 +15,5 @@ zstd-windows-x64=https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-
 # The zstd CI packs with (its -V is in every pack member's reuse key; Longshot v4.0.0's members were made with 1.5.5):
 # built from this source by the squadala-builder workflow. <url> sha256 <hex>.
 zstd-pack=https://github.com/facebook/zstd/releases/download/v1.5.5/zstd-1.5.5.tar.gz sha256 9c4396cc829cfae319a6e2615202e82aad41372073482fce286fac78646d3ee4
+# Longshot v4.0.0's Linux members were made with 1.4.8 (Ubuntu 22.04's), so linux-x64 packs with that one.
+zstd-pack-linux-x64=https://github.com/facebook/zstd/releases/download/v1.4.8/zstd-1.4.8.tar.gz sha256 32478297ca1500211008d596276f5367c54198495cf677e9439f4791a4c69f24
