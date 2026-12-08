@@ -1923,6 +1923,8 @@ TEST_CASE("bad object groups are refused") {
   CHECK(encode(ObjectGroup{0, {{a, c, 0}, {a, a, 0}}}, out) == Error::bad_value);  // a member twice
   CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
   Bytes own;
+  // own_owner (SH5) is a bit a protocol 20 reader refuses with its whole message: it needs protocol 21.
+  CHECK(kProtocolVersion >= 21);
   CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
   Message own_back;  // and the bit comes back on decode
   CHECK((decode(own, own_back) == Error::none &&
@@ -3213,7 +3215,7 @@ TEST_CASE("mod settings: type 491, session channel, unique keys (modloader)") {
 }
 
 TEST_CASE("mod settings: a long OOTRR settings string goes whole, all values within one packet (row 447, protocol 20)") {
-  CHECK(kProtocolVersion == 20);  // row 447's bump (MOD_SETTINGS values past 400); the next bump changes this pin
+  CHECK(kProtocolVersion >= 20);  // row 447's bump (MOD_SETTINGS values past 400); 21 keeps this layout
   // The player's string was about 700 characters (OOTRR1-AMAQABABAAD...AQD365): refused at 400 before.
   const std::string player = "OOTRR1-" + std::string(700, 'Q');
   const std::string longest = "OOTRR1-" + std::string(kMaxModSettingValueChars - 7, 'Q');
