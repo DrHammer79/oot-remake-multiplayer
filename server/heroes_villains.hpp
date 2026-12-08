@@ -33,7 +33,7 @@ struct HvTarget {
   bool dead = false;           // removed or dead
   bool boss_or_group = false;  // a boss, a group's member or root
   bool in_reach = false;          // same scene as the asker and within reach of its Link
-  bool busy = false;           // the asker is in an event or a boss room
+  bool busy = false;           // the asker is paused, loading, down or in an event, or a boss room is active in its scene
 };
 
 class HeroesVillains {
@@ -80,7 +80,7 @@ class HeroesVillains {
     protocol::HvSide side = protocol::HvSide::hero;
     protocol::SideReason reason = protocol::SideReason::taken;
     std::uint64_t villain_since = 0;  // order of becoming a Villain (newest go first when the host lowers the number)
-    std::optional<protocol::HvSide> wants;  // a downed Hero's switch, once up
+    std::optional<protocol::HvSide> wants;  // a switch for later: once a downed Hero is up, or the round ends
     protocol::DbnoState dbno = protocol::DbnoState::up;
     bool out = false;  // a Hero spectating with no respawn left
     std::optional<protocol::ObjectId> taken;
@@ -98,6 +98,10 @@ class HeroesVillains {
   void become(std::uint8_t player, protocol::HvSide side, protocol::SideReason why, std::uint64_t now_us);
   void release(std::uint8_t player, protocol::PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
                HvResult& r);
+  // The newest Villains past the host's number become Heroes; true if any did.
+  bool lower_villains(std::uint64_t now_us, HvResult& r);
+  // The switches asked for during a round; true if any took effect.
+  bool apply_wants(std::uint64_t now_us);
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
   std::uint8_t villains() const;

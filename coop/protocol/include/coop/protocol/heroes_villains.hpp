@@ -38,8 +38,11 @@ struct HvSettings {
 };
 
 HvSettings hv_settings_of(const std::vector<ModSetting>& settings);
-// The entries for a host's MOD_SETTINGS (every key, the defaults too).
+// Every key, the defaults too (coop-options.ini's names and values).
 std::vector<ModSetting> hv_setting_entries(const HvSettings& s);
+// The entries for a host's MOD_SETTINGS, which other mods share (kMaxModSettingEntries): only heroes_villains while
+// off, and while on only what differs from the defaults (a missing key reads as the default).
+std::vector<ModSetting> hv_wire_entries(const HvSettings& s);
 // The Hero respawns in force: kHvUnlimited, or 0 to 20.
 std::uint8_t hv_hero_respawns(const HvSettings& s);
 

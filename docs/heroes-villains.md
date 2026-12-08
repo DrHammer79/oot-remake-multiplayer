@@ -181,8 +181,8 @@ Hard or not possible now, and why:
 
 - **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
   banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
-  group member or root, is already possessed, is dead, is in another scene, is out of range, or the Villain is in an
-  event or a boss room. A refused enemy is not asked again for 2 s.
+  group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
+  for lag), or the Villain is paused, loading, down, in an event, or a boss room is active in its scene. A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
 - **Leave**: the forms button (left stick held in), or any of the forms' leave rules (loading zone, event, door,
   ladder, crawlspace, talk prompt, deep water, void out), or 20 m from the take place. The enemy goes back to its own
@@ -206,7 +206,9 @@ setting:
   - **Heroes win** at the round goal: *Survive* (the round length runs out with a Hero up; default) or *Banish*
     (every Villain has used every life);
   - the length runs out with no Hero up, or under *Banish*: Villains win;
-  - the host stops it (`/round stop`): no winner.
+  - the host stops it (`/round stop`) or turns Rounds off, or the last Villain leaves the game: no winner.
+  A round starts only with a Villain in. While it runs nobody changes sides: a pick, or a lowered number of Villains,
+  takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
   up beside a Hero (the DBNO respawn path), lives and respawns refill, and the next round waits for the host.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
@@ -247,7 +249,9 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
-at the next round. Only the host may change them, and only the host may start or stop a round.
+at the next round (turning the mode or Rounds off ends it at once). Only the host may change them, and only the
+host may start or stop a round. Race mode and Heroes vs Villains are never both on: each menu row is fixed while the
+other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
@@ -288,7 +292,7 @@ design, renumber if another branch takes them first). 584 is kept for a round sc
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
 | 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number). Sent to all on each change, and to a player at join. The session's truth |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |

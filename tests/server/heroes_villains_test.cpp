@@ -274,3 +274,76 @@ TEST_CASE("heroes villains: rounds start and stop by the host, end each way, ref
   r = {};
   CHECK_FALSE(hv.round_from(true, 1, 400 * kS, r));
 }
+
+TEST_CASE("heroes villains: in a round no side changes until it ends, and a lowered number waits") {
+  HvSettings s = on(2);
+  s.rounds = true;
+  HeroesVillains hv = with(3, s);
+  HvResult r;
+  CHECK_FALSE(hv.round_from(true, 1, 0, r));  // no Villain: none could join once it runs
+  hv.pick(2, 1, 0);
+  hv.pick(3, 1, 0);
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  r = hv.pick(2, 0, kS);
+  CHECK(entry(all_of<SideState>(r, 2)[0], 2)->reason == SideReason::round_running);
+  CHECK(hv.side(2) == HvSide::villain);
+  // A lowered number waits for the end too.
+  HvSettings one = s;
+  one.villains = 1;
+  hv.set_settings(one, kS);
+  CHECK(hv.side(3) == HvSide::villain);
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 2 * kS, r));
+  CHECK(hv.side(2) == HvSide::hero);     // its asked switch, which also meets the lowered number
+  CHECK(hv.side(3) == HvSide::villain);
+}
+
+TEST_CASE("heroes villains: a switch asked in a round is made at its end, never mid-round") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  HeroesVillains hv = with(2, s);
+  hv.pick(2, 1, 0);
+  hv.dbno(1, DbnoState::downed, 0);
+  hv.pick(1, 1, 0);  // downed: for later (the Villain place is full: dropped when it comes)
+  hv.dbno(1, DbnoState::up, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  hv.pick(2, 0, kS);
+  CHECK(hv.side(2) == HvSide::villain);
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 2 * kS, r));
+  CHECK(hv.side(2) == HvSide::hero);
+  REQUIRE_FALSE(all_of<SideState>(r).empty());
+
+  // Rounds off: the running round ends, no winner, and the host's stop is never refused.
+  hv.pick(2, 1, 3 * kS);
+  r = {};
+  REQUIRE(hv.round_from(true, 1, 3 * kS, r));
+  HvSettings free_play = s;
+  free_play.rounds = false;
+  r = hv.set_settings(free_play, 4 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::none);
+  r = {};
+  CHECK(hv.round_from(true, 0, 5 * kS, r));
+  CHECK_FALSE(hv.round_from(true, 1, 5 * kS, r));
+
+  // The last Villain leaves: the round is over, no winner.
+  hv.set_settings(s, 6 * kS);
+  r = {};
+  REQUIRE(hv.round_from(true, 1, 6 * kS, r));
+  r = hv.leave(2, 7 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::none);
+}
+
+TEST_CASE("heroes villains: a host sends only heroes_villains while off, else what differs from the defaults") {
+  HvSettings s;
+  s.villains = 5;
+  CHECK(hv_wire_entries(s) == std::vector<ModSetting>{{"coop", "heroes_villains", "off"}});
+  s.on = true;
+  CHECK(hv_wire_entries(s).size() == 2);
+  s.hero_respawns = 0;  // 0 is a choice, not "by mode"
+  CHECK(hv_wire_entries(s).size() == 3);
+  CHECK(hv_settings_of(hv_wire_entries(s)) == s);
+}

@@ -76,6 +76,17 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
   return out;
 }
 
+std::vector<ModSetting> hv_wire_entries(const HvSettings& s) {
+  std::vector<ModSetting> all = hv_setting_entries(s);
+  if (!s.on) return {all.front()};  // heroes_villains: off
+  const std::vector<ModSetting> defaults = hv_setting_entries(HvSettings{});
+  std::erase_if(all, [&](const ModSetting& e) {
+    return std::any_of(defaults.begin(), defaults.end(),
+                       [&](const ModSetting& d) { return d.key == e.key && d.value == e.value; });
+  });
+  return all;
+}
+
 std::uint8_t hv_hero_respawns(const HvSettings& s) {
   if (s.hero_respawns != kHvByMode) return s.hero_respawns;
   return s.rounds ? kHvRoundRespawns : kHvUnlimited;

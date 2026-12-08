@@ -115,6 +115,8 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 lines.push_back("Every Villain place is taken: you stay a Hero.");
             } else if (own_reason == proto::SideReason::downed) {
                 lines.push_back("You change sides once you are up.");
+            } else if (own_reason == proto::SideReason::round_running) {
+                lines.push_back("You change sides when the round ends.");
             }
         } else if (changed && told_) {
             lines.push_back(name(p) + " is " + SideWord(now[p]) + " now.");
@@ -152,6 +154,13 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
     return lines;
 }
 
+bool Book::AnyVillain() const {
+    for (const proto::HvSide s : sides_) {
+        if (s == proto::HvSide::villain) return true;
+    }
+    return false;
+}
+
 std::string Book::SideLine(std::uint8_t self, bool mode_on) const {
     if (!mode_on) return "side: Heroes vs Villains is off (the host turns it on in Game rules > Game modes)";
     return std::string("side: you are ") + SideWord(SideOf(self)) + ". /side hero, /side villain or /side switch";
@@ -162,9 +171,12 @@ std::string Book::RoundLine(bool rounds_on) const {
     case proto::RoundPhase::running:
         return "round: " + Clock(round_.seconds_left) + " left. The host ends it with /round stop";
     case proto::RoundPhase::ended:
-        return std::string("round: over, the ") +
-               (round_.winner == proto::RoundWinner::heroes ? "Heroes" : "Villains") +
-               " won. The host starts the next with /round start";
+        if (!rounds_on) break;
+        return std::string("round: over, ") +
+               (round_.winner == proto::RoundWinner::none     ? "no winner"
+                : round_.winner == proto::RoundWinner::heroes ? "the Heroes won"
+                                                              : "the Villains won") +
+               ". The host starts the next with /round start";
     case proto::RoundPhase::none:
         break;
     }

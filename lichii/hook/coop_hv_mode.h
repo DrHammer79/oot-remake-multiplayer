@@ -24,7 +24,7 @@ void OnHostSettings(const std::vector<coop::protocol::ModSetting>& settings);
 void OnLeft();
 // The settings in force for this session (the defaults, mode off, outside one or until told). Any thread.
 coop::protocol::HvSettings InForce();
-// The entries a host sends (every key, so a guest knows the host has the mode).
+// The entries a host sends (coop::protocol::hv_wire_entries).
 std::vector<coop::protocol::ModSetting> AsSettings();
 // A host's entry that is ours (mod id "coop", key heroes_villains or hv_*): a mod cannot give it.
 bool OwnKey(const coop::protocol::ModSetting& s);

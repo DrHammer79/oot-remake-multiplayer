@@ -3,6 +3,8 @@
 
 #include <mutex>
 
+#include "coop_race_mode.h"
+
 namespace CoopHvMode {
 namespace {
 namespace proto = coop::protocol;
@@ -52,10 +54,12 @@ void OnLeft() {
 proto::HvSettings InForce() {
     std::lock_guard lock(g_mutex);
     if (!g_in_session) return proto::HvSettings{};
-    return g_hosting ? g_choice : g_told;
+    proto::HvSettings s = g_hosting ? g_choice : g_told;
+    if (CoopRaceMode::InForce()) s.on = false;   // (a race shares no enemy: the two are never both on)
+    return s;
 }
 
-std::vector<proto::ModSetting> AsSettings() { return proto::hv_setting_entries(InForce()); }
+std::vector<proto::ModSetting> AsSettings() { return proto::hv_wire_entries(InForce()); }
 
 bool OwnKey(const proto::ModSetting& s) {
     return s.mod_id == proto::kHvModId && (s.key == "heroes_villains" || s.key.rfind("hv_", 0) == 0);

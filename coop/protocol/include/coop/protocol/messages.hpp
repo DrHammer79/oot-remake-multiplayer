@@ -2737,6 +2737,7 @@ enum class SideReason : std::uint8_t {
   mode_off = 2,       // the mode is off: everyone a Hero
   downed = 3,         // a downed Hero asked: switches once up
   lowered = 4,        // the host lowered the number: the newest Villains became Heroes
+  round_running = 5,  // asked while a round runs: switches when it ends
 };
 
 struct SideEntry {
