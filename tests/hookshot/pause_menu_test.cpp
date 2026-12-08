@@ -3304,7 +3304,8 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.SetSession(h);
     m.Open(Page::kGameModes);
     SelectRow(m, "Page");
-    m.Press(Input::kLeft);   // (round: from the first page to the third)
+    m.Press(Input::kLeft);   // (round: from the first page to the fourth)
+    m.Press(Input::kLeft);
     REQUIRE(RowNamed(m.view(), "Start round") != nullptr);
     SelectRow(m, "Start round");
     m.Press(Input::kDecide);
