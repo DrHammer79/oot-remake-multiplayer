@@ -628,7 +628,7 @@ try {
     $pl = Get-KitLocalPlan $mixed 2 $ch
     Check ($pl.Slots[0].Monitor -eq 2 -and $pl.Slots[1].Monitor -eq 1 -and $pl.Fit -eq '16:9') 'layouts: local_monitors by device name, then by number'
     $lay = Get-KitLocalLayout 2 -Kit $choiceKit -Monitors $mixed
-    Check ($lay.Full[0] -and $lay.Full[1] -and $lay.Dpis[0] -eq 144 -and $lay.Clients[0][0] -eq 0 -and (Get-KitLocalPlayerShape $lay 1 $root).Count -eq 0) 'layouts: picture 16:9: no shape switches'
+    Check ($lay.Full[0] -and $lay.Full[1] -and $lay.Dpis[0] -eq 144 -and $lay.Clients[0][0] -eq 0 -and @((Get-KitLocalPlayerShape $lay 1 $root).Keys | Where-Object { $_ -ne 'HOS_COOP_WINDOW_RECT' }).Count -eq 0 -and (Get-KitLocalPlayerShape $lay 1 $root)['HOS_COOP_WINDOW_RECT'] -eq (@($lay.Rects[0]) -join ',')) 'layouts: picture 16:9: no shape switches, the window''s place only (patch-v4 0032)'
     Check ((Read-File (Join-Path $choiceKit 'logs\local-coop.log')) -match 'Local co-op layout: monitors, picture 16:9, 2 monitor' -and (Read-File (Join-Path $choiceKit 'logs\local-coop.log')) -match 'player 1: monitor 2 \(3840x2160, Windows: 2\), full screen') 'layouts: the plan is logged in logs\local-coop.log'
     Write-File (Join-Path $choiceKit 'coop-options.ini') "local_layout = monitors`r`n"
     $lay = Get-KitLocalLayout 2 -Kit $choiceKit -Monitors $mixed

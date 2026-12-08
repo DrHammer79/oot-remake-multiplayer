@@ -34,7 +34,7 @@ $script:KitLocalDirsNeeded = @('romfs', 'mods')
 $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP_COLOR')
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
-    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET')
+    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT')
 # Row 325 (owner): every game of a local co-op session starts with its Field of view at 150% (each sees a half or a quarter
 # of the screen), where the player kept the row's own 100%: Hookshot patch 0048, HOS_FOV_DEFAULT. Never saved; a game
 # started alone is unchanged, and a Field of view the player chose stays theirs.
@@ -679,7 +679,7 @@ function Test-KitLocalLinks([string]$Game, [string]$Inst) {
 # coop-player.ini (the controller: pad N and no keyboard unless the player chose another there), coop-kit.txt,
 # player-key.txt (made once), and on the v3 start the game's options file (Get-KitV3OptionsFile: a window, no Discord status, the pad's camera; the frame cap only
 # with local_fps, else the player's own stays). -V4: no options file (the kit never writes settings.toml; game N's
-# window, camera and cap are play --set run settings, Get-KitV4LocalSet).
+# window, camera and cap are play --set run settings, Get-KitV4LocalSet, kept over Longshot's own restart as LONGSHOT_KEEP).
 function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps, [switch]$V4, [int]$Pad = -1) {
     New-Item -ItemType Directory -Force -Path $Inst | Out-Null
     $ini = Join-Path $Inst 'coop.ini'
@@ -1124,6 +1124,10 @@ function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Fold
     if (-not $Layout -or $Player -lt 1 -or $Player -gt $Layout.Clients.Count) { return @{} }
     $dpi = if ($Layout.Dpis) { $Layout.Dpis[$Player - 1] } else { $Layout.Dpi }
     $s = Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $dpi (Get-KitLocalOutputSize $Folder)
+    # (patch-v4 0032: the window's place, x,y,w,h in physical pixels as Set-KitLocalWindowPlace puts it; an environment
+    # switch, so after Longshot's own restart the game comes back there, display.c)
+    $r = if ($Layout.Rects -and $Layout.Rects.Count -ge $Player) { @($Layout.Rects[$Player - 1]) } else { @() }
+    if ($r.Count -eq 4) { $s['HOS_COOP_WINDOW_RECT'] = ($r | ForEach-Object { [int]$_ }) -join ',' }
     if ($Layout.Full -and $Layout.Full[$Player - 1] -and $s['HOS_WINDOW_SIZE'] -and $Layout.Rects[$Player - 1]) {
         $c = Get-KitLocalClient $Layout.Rects[$Player - 1] $Layout.Frames[$Player - 1]
         if ($c[0] -gt 0) { $s['HOS_WINDOW_SIZE'] = "$([int][math]::Round($c[0] * 96 / $dpi))x$([int][math]::Round($c[1] * 96 / $dpi))" }
@@ -1603,12 +1607,15 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
 # no v4 counterpart, and each game's lines go to its own profile's run log (Start-KitV4Play). Player N's coop.ini,
 # coop-player.ini, coop-kit.txt and player-key.txt are in <profile>\squadala\ (the bridge reads that coop.ini first,
 # appendix A3 (5)). Game N's window, camera and cap are run settings (play --set: never written, its own saved
-# choices stay; profiles.md:228-236); the kit never writes settings.toml.
+# choices stay; profiles.md:228-236); the kit never writes settings.toml. They are LONGSHOT_KEEP too (Start-KitV4Play,
+# patch-v4 0032): they outlive Longshot's own restart, are never saved, and a change the player makes in the game wins.
 # $Full: the plan puts this game full screen on its own monitor (Set-KitLocalFullScreen): Borderless (fullscreen_mode
-# choice 1, graphics mod.toml:50-64) so a click on another monitor never minimises it. It still starts windowed.
+# choice 1, graphics mod.toml:50-64) so a click on another monitor never minimises it. It still starts windowed; after
+# Longshot's own restart it starts full screen by itself (keep: entries, LONGSHOT_KEEP alone) on the monitor its window
+# is made on (fullscreen_monitor 0 = Auto, the window's monitor; HOS_COOP_WINDOW_RECT, Get-KitLocalPlayerShape).
 function Get-KitV4LocalSet([int]$Player, [int]$Fps, [switch]$Full) {
     $s = @('system/graphics:fullscreen=0')   # (a toggle; graphics mod.toml:27, switch HOS_FULLSCREEN)
-    if ($Full) { $s += 'system/graphics:fullscreen_mode=1' }
+    if ($Full) { $s += @('system/graphics:fullscreen_mode=1', 'keep:system/graphics:fullscreen=1', 'keep:system/graphics:fullscreen_monitor=0') }
     if ($Player -gt 1) {
         $s += 'system/controls:mouse_camera=2'   # (2 = Off: v4 docs/dev/reference/input.md:384)
         # (the cap's INI numbers: -1 = 30, 0 = 60; graphics mod.toml:271-283. Player 1's cap: HOS_FPS_MAX, Set-KitLocalEnvironment)

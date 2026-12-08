@@ -252,6 +252,8 @@ jobs:
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Split screen shapes on v4 (patches-v4 0029, from 0047) tests
         run: python tools/hookshot/tests/test_split_shapes_v4.py -v
+      - name: Window place over Longshot's own restart (patches-v4 0032) tests
+        run: python tools/hookshot/tests/test_coop_window_rect_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests
@@ -510,6 +512,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/longshot_install_test.ps1
       - name: Kit v4 paths tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_paths_test.ps1
+      - name: Kit v4 run values kept over Longshot's own restart (patches-v4 0032) tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_keep_test.ps1
       - name: Kit v4 upscaler (.bat) tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_upscalers_test.ps1
       - name: Kit v4 coop-kit.txt writer tests
