@@ -241,7 +241,7 @@ struct Opening {
     std::optional<std::vector<std::string>> microphones;   // (only while voice is on: none opened)
     bool skip_title = false;   // Longshot's Skip title screen is on (design-longshot4-ui 0028; off g_mutex: the game's list)
     std::string characters;   // Character Select's list and the files this PC has (FeedCharacterAges)
-    decltype(CoopPuppetConfig::OwnCharacterFiles()) known;
+    std::optional<std::map<std::uint16_t, std::uint16_t>> known;
 };
 Opening GatherOpening() {
     Opening o;
@@ -253,8 +253,7 @@ Opening GatherOpening() {
     if (o.options.voice) o.microphones = CoopVoice::Microphones();
     const auto skip = CoopLongshotSettings::Find(CoopLongshotSettings::kSkipTitleKey);
     o.skip_title = skip.has_value() && skip->value != 0;
-    o.characters = CoopPuppetConfig::CharacterListText();
-    o.known = CoopPuppetConfig::OwnCharacterFiles();
+    if (const auto scan = CoopPuppetConfig::CharactersWait()) o.characters = scan->list, o.known = scan->own;
     return o;
 }
 const Opening* g_opening = nullptr;   // (under g_mutex, set by MenuStep for a SHOW: ShowTab reads it; null: live)
@@ -1176,7 +1175,8 @@ void Copy(const std::string& text, const char* what) {
 }
 
 // The Settings page's Character by age rows (coop_char_ages.h): the picks and the characters this PC can show.
-void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetConfig::OwnCharacterFiles())& known) {
+void FeedCharacterAges(const std::string& characters,
+                       const std::optional<std::map<std::uint16_t, std::uint16_t>>& known) {
     const auto all = CoopCharAges::ParseCharacters(characters);
     const auto list = CoopCharAges::Pickable(all, known);
     const auto stored = CoopCharAges::Current();
@@ -1196,7 +1196,11 @@ void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetC
                             std::move(rows));
 }
 
-void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharacterListText(), CoopPuppetConfig::OwnCharacterFiles()); }
+void FeedCharacterAges() {
+    const auto scan = CoopPuppetConfig::CharactersWait();   // (the worker's: no file is read here)
+    if (scan) FeedCharacterAges(scan->list, scan->own);
+    else FeedCharacterAges({}, std::nullopt);
+}
 
 // A page opens: the menu takes what was read (Opening) for its rows.
 void OpenRows(const Opening& o) {

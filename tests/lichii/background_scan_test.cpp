@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The character files' scan on its worker (lichii/hook/coop_background_scan.h): the game's threads never wait for it.
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <stdexcept>
+#include <thread>
+
+#include "coop_background_scan.h"
+
+namespace {
+
+bool Reaches(const CoopBackgroundScan::Scan<int>& scan, std::uint64_t finished) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (scan.Finished() < finished) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("background scan: asking and reading never wait for a slow scan, and a later ask sees a change") {
+    std::promise<void> disk;   // the first scan is stuck on a slow disk until this is set
+    std::shared_future<void> ready = disk.get_future().share();
+    std::atomic<int> folder{1};
+    CoopBackgroundScan::Scan<int> scan([&] {
+        const int seen = folder;
+        ready.wait();
+        return seen;
+    });
+    CHECK(scan.Latest() == nullptr);
+    scan.Request();
+    scan.Request();   // (returns while the scan is stuck)
+    CHECK(scan.Latest() == nullptr);
+    disk.set_value();
+    REQUIRE(Reaches(scan, 1));
+    const auto first = scan.Latest();
+    REQUIRE(first);
+    CHECK(*first == 1);
+    folder = 2;   // a new mod pack
+    scan.Request();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (*scan.Latest() != 2 && std::chrono::steady_clock::now() < end) std::this_thread::yield();
+    CHECK(*scan.Latest() == 2);
+    CHECK(*first == 1);   // (a snapshot already handed out stays as it was)
+}
+
+TEST_CASE("background scan: First waits for the first scan, asking for it if nobody did") {
+    std::atomic<int> scans{0};
+    CoopBackgroundScan::Scan<int> scan([&] { return ++scans; });
+    REQUIRE(scan.First());
+    CHECK(*scan.First() == 1);
+    CHECK(scans == 1);   // (a finished scan is not made again)
+}
+
+TEST_CASE("background scan: a scan that throws keeps the one before it and does not hang First") {
+    std::atomic<bool> fail{true};
+    std::atomic<int> said{0};
+    CoopBackgroundScan::Scan<int> scan(
+        [&] {
+            if (fail) throw std::runtime_error("denied");
+            return 7;
+        },
+        [&](const char*) { ++said; });
+    CHECK(scan.First() == nullptr);
+    CHECK(said == 1);
+    fail = false;
+    scan.Request();
+    REQUIRE(Reaches(scan, 2));
+    fail = true;
+    scan.Request();
+    REQUIRE(Reaches(scan, 3));
+    REQUIRE(scan.Latest());
+    CHECK(*scan.Latest() == 7);
+}

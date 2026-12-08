@@ -110,10 +110,12 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "coop_background_scan.h"
 #include "coop_manifest_cache.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_native_game.h"
@@ -339,8 +341,6 @@ CoopPuppet::LookItems LookItems() {
     const std::string items = Env("LICHII_COOP_LOOK_ITEMS");
     return items == "0" || items == "off" ? CoopPuppet::LookItems{} : PackLook();
 }
-// The stored character numbers the pack has models for (coop_char_slots.h: a pick outside them is put back).
-std::map<std::uint16_t, std::uint16_t> CharacterFiles() { return PackCharacterFiles(); }
 
 namespace {
 // The Character Select mod's folder (the first one with a characters.json, beside the pack or in mods: where
@@ -362,13 +362,12 @@ std::optional<std::string> ReadWhole(const std::filesystem::path& file) {
     if (in.bad()) return std::nullopt;
     return text;
 }
-}  // namespace
 
 // Row 519 (3.2): our own pick's map = the Character Select mod's own romfs/Model files (CoopCharAges::OwnFiles), never
 // the pack's: the pack's map is only for other players' puppets (CharacterFiles). No such mod: an empty map (every NPC
 // pick has no model here: Link, rows 239-241). characters.json there but unreadable or damaged: nothing (unknown: a pick
-// is kept). Asked every 600 frames on the present thread: the list's parse is kept per text, the Model folder listed
-// once a call (as PackCharacterFiles).
+// is kept). Scanned on the worker every 600 frames: the list's parse is kept per text, the Model folder listed once a
+// call (as PackCharacterFiles).
 std::optional<std::map<std::uint16_t, std::uint16_t>> OwnCharacterFiles() {
     const auto mod = CharacterModFolder();
     if (mod.empty()) return std::map<std::uint16_t, std::uint16_t>{};
@@ -393,18 +392,42 @@ std::optional<std::map<std::uint16_t, std::uint16_t>> OwnCharacterFiles() {
     return CoopCharAges::OwnFilesOfRows(rows, CoopManifestCache::FileNames(mod / "romfs" / "Model"));
 }
 
-std::optional<std::string> CharselValuesText() {
-    for (const auto& root : ModRoots()) {
-        if (auto text = ReadWhole(root / "coop-charsel-values.txt")) return text;
-    }
-    return std::nullopt;
-}
-
 // The Character Select mod's characters.json text (the first one found where OwnCharacterFiles looks), or empty.
 std::string CharacterListText() {
     const auto mod = CharacterModFolder();
     if (mod.empty()) return {};
     return ReadWhole(mod / "characters.json").value_or(std::string{});
+}
+
+CoopBackgroundScan::Scan<CharacterScan>& CharacterScans() {
+    // Never destroyed: Longshot ends the game with ExitProcess, which ends the worker and then runs the module's static
+    // destructors (hookshot/src/coop_exit_thread.h), so there is nothing to join.
+    static auto* scans = new CoopBackgroundScan::Scan<CharacterScan>(
+        [] {
+            CharacterScan out;
+            out.own = OwnCharacterFiles();
+            out.list = CharacterListText();
+            out.pack = PackCharacterFiles();
+            out.has_pack = HasPack();
+            return out;
+        },
+        [](const char* what) {
+            static bool said = false;   // (the worker alone)
+            if (!std::exchange(said, true)) LOG_ERROR(Core, "coop: characters: the mods folders not scanned: {}", what);
+        });
+    return *scans;
+}
+}  // namespace
+
+void RescanCharacters() { CharacterScans().Request(); }
+std::shared_ptr<const CharacterScan> Characters() { return CharacterScans().Latest(); }
+std::shared_ptr<const CharacterScan> CharactersWait() { return CharacterScans().First(); }
+
+std::optional<std::string> CharselValuesText() {
+    for (const auto& root : ModRoots()) {
+        if (auto text = ReadWhole(root / "coop-charsel-values.txt")) return text;
+    }
+    return std::nullopt;
 }
 
 // A manifest of a pack built with --puppet-pvp (native puppets phase 4).
