@@ -593,10 +593,9 @@ TEST_CASE("lift player: carried as Ruto: Link's own Ruto carry counts as a lift,
     CHECK(OurLinkLifts(std::string_view("Pose_Ruto")));
     CHECK(OurLinkLifts(std::string_view("Pose_Ruto_Run")));
     CHECK_FALSE(OurLinkLifts(std::string_view("Pose_Bow")));
-    const auto pose = CarriedAnimation();
-    CHECK(pose.name == "Eaten");
-    CHECK(pose.frame == 0.0f);
-    CHECK(pose.rate == 1.0f);  // the copy loops Ruto's Act_LiftRest_Wait, not frame 0 held
+    // design-carry-free-actions P3: this build sends no carried pose (CarriedAnimation is gone); "Eaten" is only
+    // what older builds send, shown as the stand (ShownCommand).
+    CHECK(kCarriedPose == "Eaten");
 }
 
 TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held button or slow presses do not") {
@@ -2058,7 +2057,7 @@ TEST_CASE("lift-anim-0131, our carried Link is held in the carried pose on our o
     constexpr std::uint64_t link = 0x1000;
     const std::optional<std::string> fall = std::string("Fall");
     const std::optional<std::string> pose = std::string(CoopCarriedPose::kPose);
-    CHECK(CoopCarriedPose::kPose == kCarriedPose);  // our screen plays what the copies play
+    CHECK(CoopCarriedPose::kPose == kCarriedPose);  // the name older builds send (Rule now holds third-game carriers)
     SUBCASE("not carried, solo: nothing held, nothing played") {
         Rule r;
         CHECK(r.Frame(false, link, false, fall) == Do::nothing);
@@ -2369,8 +2368,9 @@ TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable
     CHECK(!CoopLiftPlayer::LiftGateOpen(true, true));    // held: closed, as a held Cucco's Liftable is
     CHECK(!CoopLiftPlayer::LiftGateOpen(false, false));  // no carry: nothing can take a real Link
     CHECK(!CoopLiftPlayer::LiftGateOpen(false, true));
-    // the carried pose only while the game's Lifter holds our Link
-    CHECK(src.find("CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
+    // design-carry-free-actions P3: the carried pose of our own Link (it was held only while the game's Lifter held
+    // our Link) is removed: held, our Link plays the game's own Wait and items.
+    CHECK(src.find("CoopCarriedPose::TheBody()") == std::string::npos);
 }
 
 TEST_CASE("row 419: the carrier copy's own Lifter lifts, throws and drops our REAL Link, unless the seat ride is on") {
@@ -3904,8 +3904,8 @@ TEST_CASE("carry-fable-6: a carried Link stands, on its own screen and on its co
     CHECK(CoopCarriedPose::ShownCommand("Move", true) == "Move");
     // Not carried (a Like Like has them): the game's own 'Eaten', as before.
     CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, false) == kCarriedPose);
-    // The name a carried player sends is unchanged (every game knows a carried player by it).
-    CHECK(CarriedAnimation().name == "Eaten");
+    // The name older builds send for a carried player (design-carry-free-actions P3: this build sends none).
+    CHECK(kCarriedPose == "Eaten");
     CHECK(CoopCarriedPose::CarryPose("Eaten"));
     CHECK_FALSE(CoopCarriedPose::CarryPose("Wait"));
     // Our own Link: held in the stand; the game's own 'Wait' goes through, its 'Fall' and 'Eaten' do not.
@@ -4232,17 +4232,16 @@ TEST_CASE("carry-free P1: struggle by the move stick only while held free, none 
     CHECK_FALSE(CoopLiftPlayer::AimStickPass(true, false, 121));
 }
 
-TEST_CASE("carry-free P1: HeldFree only in the hands: not thrown, not down, no menu, kill switch") {
+TEST_CASE("carry-free P1/P3: HeldFree only in the hands: not thrown, not down, no menu (no kill switch since P3)") {
     using CoopLiftPlayer::HeldFreeRule;
-    //                 on    off   flight carried flying down  menu
-    CHECK(HeldFreeRule(true, true, false, true, false, false, false));
-    CHECK_FALSE(HeldFreeRule(false, true, false, true, false, false, false));  // LICHII_COOP_CARRY_FREE=0
-    CHECK_FALSE(HeldFreeRule(true, false, false, true, false, false, false));  // input not off by the lift
-    CHECK_FALSE(HeldFreeRule(true, true, true, true, false, false, false));    // OurFlightButtons: thrown
-    CHECK_FALSE(HeldFreeRule(true, true, false, false, false, false, false));  // not carried (solo: always)
-    CHECK_FALSE(HeldFreeRule(true, true, false, true, true, false, false));    // flying
-    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, true, false));    // down
-    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, false, true));    // a menu over a running world
+    //                 off   flight carried flying down  menu
+    CHECK(HeldFreeRule(true, false, true, false, false, false));
+    CHECK_FALSE(HeldFreeRule(false, false, true, false, false, false));  // input not off by the lift
+    CHECK_FALSE(HeldFreeRule(true, true, true, false, false, false));    // OurFlightButtons: thrown
+    CHECK_FALSE(HeldFreeRule(true, false, false, false, false, false));  // not carried (solo: always)
+    CHECK_FALSE(HeldFreeRule(true, false, true, true, false, false));    // flying
+    CHECK_FALSE(HeldFreeRule(true, false, true, false, true, false));    // down
+    CHECK_FALSE(HeldFreeRule(true, false, true, false, false, true));    // a menu over a running world
 }
 
 TEST_CASE("carry-free P1: the wrap's branch order, the pad site, the struggle mask, the pose off, wrap 18") {
@@ -4262,8 +4261,8 @@ TEST_CASE("carry-free P1: the wrap's branch order, the pad site, the struggle ma
           std::string::npos);
     CHECK(src.find("CoopLiftPlayerGame::OurInputOff() && !held_free) ||") != std::string::npos);
     const std::string objects = SourceOf("coop_objects.cpp");
-    CHECK(objects.find("CoopPuppet::OurLinkLifterHeld() &&\n                                     !CoopLiftPlayerGame::HeldFree();") !=
-          std::string::npos);
+    // P3: the carried pose's caller (order 76) is gone: nothing holds our held Link's slot 0 any more.
+    CHECK(objects.find("CoopCallerOrders::kCarriedPose") == std::string::npos);
     const std::string glue = SourceOf("coop_lift_player_game.cpp");
     CHECK(glue.find("\"coop: lift: held free: verb {} passed") != std::string::npos);
     CHECK(glue.find("\"coop: lift: held free: {} asks to Wait, {} taken, wrap18 {} in this hold\"") != std::string::npos);
@@ -4363,12 +4362,15 @@ TEST_CASE("interactions-smooth P2: a watched landed is held until shown: the car
     CHECK(w.Carries().empty());
 }
 
-TEST_CASE("design-carry-free-actions P2: a carried Link held free sends what it plays, not the carried mark") {
-    using CoopLiftPlayer::SendsCarriedMark;
-    CHECK_FALSE(SendsCarriedMark(false, false));  // not carried: its own animation
-    CHECK_FALSE(SendsCarriedMark(false, true));
-    CHECK(SendsCarriedMark(true, false));          // carried, not free (thrown, a menu, the kill switch): "Eaten"
-    CHECK_FALSE(SendsCarriedMark(true, true));     // held free: its slingshot / sword / shield plays reach the copies
+TEST_CASE("design-carry-free-actions P2/P3: a carried Link sends what it plays, never the carried mark") {
+    // P3: the sample override is gone (P2 still sent "Eaten" while thrown or not held free): the read step only logs.
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    const auto from = glue.find("void CarriedPose(const std::optional<coop::host::PlayerReading>& reading) {");
+    REQUIRE(from != std::string::npos);
+    const std::string body = glue.substr(from, glue.find("\n}\n", from) - from);
+    CHECK(body.find("reading->animation =") == std::string::npos);
+    CHECK(body.find("CarriedAnimation") == std::string::npos);
+    CHECK(body.find("our own Link plays '{}' and sends it (its copies play it)") != std::string::npos);
     // What the copies show for a sample that is no carried mark: the command itself (no stand in its place).
     CHECK(CoopCarriedPose::ShownCommand("Wait", true) == "Wait");
     CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, true) == CoopCarriedPose::kHeld);  // older builds
@@ -4483,5 +4485,98 @@ TEST_CASE("lift player: interactions-smooth P3 (N3): the victim says once a lift
         Local m = Here();
         REQUIRE(u.Ask(ask, m, close_by, t0).refusal == proto::LiftRefusal::none);
         CHECK_FALSE(u.Frame(m, t0 + kFrame).held_after_us);
+    }
+}
+
+// design-carry-free-actions P3 (bombs, hookshot, thrown mid-action, cleanup). The cleanup (no kill switch, no hold of
+// our own Link's slot 0, no caller order 76) fails on the P2 code; the bomb and thrown cases guard the game's own rules.
+TEST_CASE("design-carry-free-actions P3: the cleanup: no kill switch, no carried pose of our own Link, order 76 free") {
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    CHECK(glue.find("std::getenv(\"LICHII_COOP_CARRY_FREE\")") == std::string::npos);  // P1-P2's kill switch
+    CHECK(glue.find("CarryFreeOn") == std::string::npos);
+    CHECK(glue.find("std::getenv(\"LICHII_COOP_CARRY_FREE_AIMSTICK\")") != std::string::npos);  // N5 fallback stays
+    const std::string pose = SourceOf("coop_carried_pose.h");
+    CHECK(pose.find("class Body") == std::string::npos);
+    CHECK(pose.find("Body& TheBody()") == std::string::npos);
+    CHECK(pose.find("class Rule") != std::string::npos);      // the third game's carriers still use it
+    CHECK(pose.find("class Carriers") != std::string::npos);
+    const std::string orders = SourceOf("coop_caller_orders.h");
+    CHECK(orders.find("kCarriedPose") == std::string::npos);
+    CHECK(orders.find("// 76 stays reserved") != std::string::npos);
+    const std::string hook = SourceOf("../../hookshot/src/coop_hookshot.cpp");
+    CHECK(hook.find("CoopCarriedPose::TheBody()") == std::string::npos);
+    CHECK(hook.find("CoopCarriedPose::TheCarriers().SkipPlay(") != std::string::npos);
+    CHECK(hook.find("CoopCarriedPose::TheCarriers().SkipSlotPlay(") != std::string::npos);
+}
+
+TEST_CASE("design-carry-free-actions P3: a bomb in the hands: the game's own pull, throw and put, never a player lift") {
+    // Pulled (PreLift 42, then sub Lift 43), thrown (Throw 46) or put (Put 49): every one passes at the wrap, from Wait
+    // and from the bomb's own verbs; the move verbs around them are still made Wait.
+    for (const std::int32_t main_now : {verb::kWait, verb::kPreLift, verb::kThrow, verb::kPut}) {
+        CHECK(HeldVerb(verb::kPreLift, main_now) == HeldAsk::pass);
+        CHECK(HeldVerb(verb::kThrow, main_now) == HeldAsk::pass);
+        CHECK(HeldVerb(verb::kPut, main_now) == HeldAsk::pass);
+        CHECK(HeldVerb(1, main_now) == (main_now == verb::kWait ? HeldAsk::taken : HeldAsk::to_wait));  // Walk: never
+    }
+    CHECK(LiftOfVerbs(verb::kPreLift, 0) == OurLift::picking);
+    CHECK(LiftOfVerbs(verb::kWait, verb::kLift) == OurLift::carrying);
+    CHECK(LiftOfVerbs(verb::kThrow, verb::kLift) == OurLift::releasing);
+    // Our held Link's own lift (the bomb) never asks to lift a player: an ask needs our Link's Lifter to hold THAT
+    // copy (row 312 round 7); it holds the bomb. A young copy beside us moved by the game (the carrier's own carry
+    // shoves it) is skipped, frame after frame, while the bomb is picked and carried.
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 hands{0.1f, 0.6f, 0.0f};
+    std::uint64_t now = 0;
+    Lifter l;
+    for (const OurLift bomb : {OurLift::picking, OurLift::carrying, OurLift::releasing}) {
+        l.SetOurLift(bomb);
+        CopyView c = Copy(2, floor, hands);
+        c.held = false;
+        for (int i = 0; i < 30; ++i) CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+    }
+}
+
+TEST_CASE("design-carry-free-actions P3: thrown mid-action (aiming): the game's own fall and landing, then play on") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    const auto thrown_aiming = [&](Victim& v, Local& l, std::uint64_t& now) {
+        l.lifter_holds = true;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 1}, l, close_by, now).refusal == proto::LiftRefusal::none);
+        l.main_verb = verb::kRangedAttack;  // aiming the slingshot in the hands
+        const auto held = v.Frame(l, now += kFrame);
+        CHECK(held.input_off);
+        CHECK(v.Carried());  // HeldFree's "carried": in the hands
+        proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {10.5f, 1.0f, 10.0f}, 1, {}, {}};
+        thrown.velocity = Vec3{3.0f, 8.0f, 0.0f};
+        v.Place(thrown, now);
+        CHECK_FALSE(v.Carried());  // thrown: HeldFree is false, the wrap lets the game's own Fall through
+        CHECK(v.Thrown());
+    };
+    SUBCASE("the aim ends in the game's Fall, then its landing") {
+        Victim v;
+        Local l = Here();
+        std::uint64_t now = 1'000'000;
+        thrown_aiming(v, l, now);
+        for (int i = 0; i < 10; ++i) CHECK(v.Frame(l, now += kFrame).flying);  // still aiming in the air
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kWait;
+        v.SetThrownState(ThrownState::over);
+        const auto s = v.Frame(l, now += kFrame);
+        CHECK(s.released);
+        CHECK_FALSE(s.input_off);
+        CHECK(v.By() == 0);
+    }
+    SUBCASE("out of the hands and never in Fall (the aim held on): its own after kThrownNoFallUs") {
+        Victim v;
+        Local l = Here();
+        std::uint64_t now = 1'000'000;
+        thrown_aiming(v, l, now);
+        l.lifter_holds = false;
+        const std::uint64_t out = now + kFrame;
+        Victim::Step s;
+        while (v.By() != 0 && now < out + 2 * kThrownNoFallUs) s = v.Frame(l, now += kFrame);
+        CHECK(s.released);
+        CHECK_FALSE(s.input_off);
+        CHECK(now - out >= kThrownNoFallUs);
     }
 }
