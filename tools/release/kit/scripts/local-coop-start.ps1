@@ -10,7 +10,11 @@ param(
     [Parameter(Mandatory = $true)][string]$Password,
     [int]$HostPid = 0,
     [string]$Result = '',
-    [switch]$Restart   # (row 446: game 1, started alone, is restarted first with its part's shape: local-coop.ps1 Restart-KitLocalHost)
+    [switch]$Restart,  # (row 446: game 1, started alone, is restarted first with its part's shape: local-coop.ps1 Restart-KitLocalHost)
+    # (R2, Place the windows: the seats the player confirmed to restart into their new shape, e.g. 1,2,3; '' = a first press)
+    [string]$Reshape = '',
+    [switch]$KeepHost,  # (R2: this launcher runs inside game 1's job, so game 1 is never restarted)
+    [switch]$PlaceOnly  # (R2: game 1's module after a game came back from Longshot's own restart: move the windows, nothing else, no -Result)
 )
 $ErrorActionPreference = 'Continue'
 # Row 508: this runs hidden (the module starts it with no window), so its lines go to the kit's logs\local-coop-start.log
@@ -25,12 +29,12 @@ try {
 } catch { }
 try {
     . (Join-Path $PSScriptRoot 'local-coop.ps1')
-    $games = @(Add-KitLocalCoop $Kit $Exe $Players $Port $Password $HostPid $Result -Restart:$Restart)
+    $games = @(Add-KitLocalCoop $Kit $Exe $Players $Port $Password $HostPid $Result -Restart:$Restart -Reshape $Reshape -KeepHost:$KeepHost -PlaceOnly:$PlaceOnly)
     foreach ($g in $games) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $g.Id } catch { } }
     $code = 0
 } catch {
     Write-Host "The launcher stopped: $($_.Exception.Message)"
-    if ($Result) { try { [System.IO.File]::WriteAllText($Result, "started=`r`nrunning=`r`nfailed=`r`nproblem=The launcher stopped: $($_.Exception.Message)`r`n") } catch { } }
+    if ($Result -and -not $PlaceOnly) { try { [System.IO.File]::WriteAllText($Result, "started=`r`nrunning=`r`nfailed=`r`nproblem=The launcher stopped: $($_.Exception.Message)`r`n") } catch { } }
     $code = 1
 }
 if ($transcript) { try { Stop-Transcript | Out-Null } catch { } }

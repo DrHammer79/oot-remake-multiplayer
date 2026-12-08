@@ -169,6 +169,13 @@ fs::path CoopIni() {
     return CoopRuntime::GameDir() / "coop.ini";
 }
 
+fs::path PlayerDir() {
+    // This game's own co-op folder: the chosen coop.ini's (v4 local co-op player 2-4: <profile>/squadala, where the kit
+    // writes coop.ini, coop-player.ini and player-key.txt; else the module home). The emulator code's ConfigDir
+    // (hookshot/compat path_util.h) is this folder, so CoopHook::Start reads the same coop.ini as LoadSettings above.
+    return CoopIni().parent_path();
+}
+
 fs::path BugReports() {
     return CoopProblemAsk::ReportsFolder(CoopProblemAsk::ProgramFolder(), CoopRuntime::GameDir());
 }
@@ -256,7 +263,9 @@ CoopTitleMenu::Options ReadOptions() {
     CheckName();
     // (the one the game reads at its start, and Save writes: with this game's coop-player.ini over it)
     const std::string coop = ReadText(CoopIni());
-    auto o = CoopTitleMenu::Options::Read(coop, CoopTitle::ReadKitOptions());
+    // (Longshot 4, LONGSHOT_PROFILE set: no split screen, whatever local_split says; the launcher's rule, local-coop.ps1)
+    const char* profile = std::getenv("LONGSHOT_PROFILE");
+    auto o = CoopTitleMenu::Options::Read(coop, CoopTitle::ReadKitOptions(), profile != nullptr && *profile != '\0');
     // Row 63: the next Host's Gold Skulltula mode (a Host.bat start too: this is read at the module's start).
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)

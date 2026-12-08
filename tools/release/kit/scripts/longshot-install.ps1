@@ -359,6 +359,118 @@ function Read-SquadalaLongshotFolder {
     return ($line.Trim().Trim('"'))
 }
 
+# The Squadala profile's game file (profile.json "game"; a relative one is the profile's, as the builder reads it,
+# build.md:296), or '' when it names none. $Pj: the profile.json read (Read-LongshotJson).
+function Get-SquadalaProfileGame([string]$ProfileDir, $Pj) {
+    if (-not $Pj -or -not $Pj.game) { return '' }
+    $g = [string]$Pj.game
+    if (-not [System.IO.Path]::IsPathRooted($g)) { $g = Join-Path $ProfileDir $g }
+    return $g
+}
+
+# The game file this start builds from. Every stored path is checked before it is used: $Stored (the Squadala
+# profile's, Get-SquadalaProfileGame), else the found Longshot profile's ($Base.Game), else the 0.13 kit's remembered
+# file or the question (Get-SquadalaGameFile). A stored file that is gone (moved, renamed, its drive not there, a
+# reinstall after an uninstall that kept the profile) is said and the next source is asked, so a dead path is never
+# taken again; the caller stores the answer in the profile (Set-SquadalaProfileGame). '' when none is there.
+function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base) {
+    if ($Stored) {
+        if (Test-Path -LiteralPath $Stored) { return $Stored }
+        Write-Host "Your game file is not at $Stored any more (moved, renamed, or its drive is not there)." -ForegroundColor Yellow
+    }
+    if ($Base -and $Base.Game -and (Test-Path -LiteralPath $Base.Game)) { return [string]$Base.Game }
+    $g = Get-SquadalaGameFile $Kit
+    if ($g -and (Test-Path -LiteralPath $g)) { return [System.IO.Path]::GetFullPath($g) }
+    return ''
+}
+
+# The top-level member $Key of the JSON object in $Text: @{ Open (the object's '{'); At, End (its value's span; At -1:
+# no such member) }, or $null when $Text holds no object.
+function Find-SquadalaJsonMember([string]$Text, [string]$Key) {
+    $n = $Text.Length
+    $want = '"' + $Key + '"'
+    $depth = 0; $open = -1; $i = 0
+    while ($i -lt $n) {
+        $c = $Text[$i]
+        if ($c -eq '"') {
+            $s = $i; $i++
+            while ($i -lt $n -and $Text[$i] -ne '"') { if ($Text[$i] -eq '\') { $i++ }; $i++ }
+            $i++
+            if ($depth -eq 1 -and $Text.Substring($s, [math]::Min($i, $n) - $s) -eq $want) {
+                $k = $i
+                while ($k -lt $n -and " `t`r`n".Contains($Text[$k])) { $k++ }
+                if ($k -lt $n -and $Text[$k] -eq ':') {
+                    $vs = $k + 1
+                    while ($vs -lt $n -and " `t`r`n".Contains($Text[$vs])) { $vs++ }
+                    $ve = $vs
+                    if ($ve -lt $n -and $Text[$ve] -eq '"') {
+                        $ve++
+                        while ($ve -lt $n -and $Text[$ve] -ne '"') { if ($Text[$ve] -eq '\') { $ve++ }; $ve++ }
+                        $ve++
+                    } else { while ($ve -lt $n -and -not ",}] `t`r`n".Contains($Text[$ve])) { $ve++ } }
+                    if ($ve -gt $n) { return $null }
+                    return [pscustomobject]@{ Open = $open; At = $vs; End = $ve }
+                }
+            }
+            continue
+        }
+        if ($c -eq '{' -or $c -eq '[') { if ($depth -eq 0) { if ($c -ne '{') { return $null }; $open = $i }; $depth++ }
+        elseif ($c -eq '}' -or $c -eq ']') { $depth--; if ($depth -eq 0) { break } }
+        $i++
+    }
+    if ($open -lt 0) { return $null }
+    return [pscustomobject]@{ Open = $open; At = -1; End = -1 }
+}
+
+# The Squadala profile's "game" set to $Game, as v4's own editors write profile.json (the same way as kit-paths.ps1
+# Sync-KitOriginalProfile): under <profile>\.longshot-edit.lock, the new text to profile.json.bak first, then profile.json
+# rewritten in place, the .bak removed; only the "game" value changes (put first in the object when it had none),
+# every other byte is kept. '' when written, else the line to say (the game is still built from $Game this start).
+function Set-SquadalaProfileGame([string]$ProfileDir, [string]$Game) {
+    $file = Join-Path $ProfileDir 'profile.json'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $wait = if ($script:KitProfileLockWaitMs) { $script:KitProfileLockWaitMs } else { 2000 }
+    $lock = $null
+    try {
+        $lock = [System.IO.File]::Open((Join-Path $ProfileDir '.longshot-edit.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+        $until = (Get-Date).AddMilliseconds($wait)
+        $locked = $false
+        while (-not $locked) {
+            try { $lock.Lock(0, [long]::MaxValue); $locked = $true }
+            catch [System.IO.IOException] {
+                if ((Get-Date) -ge $until) { return "Squadala's profile is being changed by Longshot: the game file's new place is not stored yet (the next start asks again)." }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        $bytes = [System.IO.File]::ReadAllBytes($file)
+        $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+        $text = $enc.GetString($bytes, $(if ($bom) { 3 } else { 0 }), $bytes.Length - $(if ($bom) { 3 } else { 0 }))
+        $m = Find-SquadalaJsonMember $text 'game'
+        if (-not $m) { return "Squadala's profile ($file) cannot be read: the game file's new place is not stored (the next start asks again)." }
+        $v = ConvertTo-Json $Game
+        if ($m.At -ge 0) { $next = $text.Substring(0, $m.At) + $v + $text.Substring($m.End) }
+        else {
+            $k = $m.Open + 1
+            while ($k -lt $text.Length -and " `t`r`n".Contains($text[$k])) { $k++ }
+            $sep = if ($k -lt $text.Length -and $text[$k] -eq '}') { '' } else { ', ' }
+            $next = $text.Substring(0, $m.Open + 1) + '"game": ' + $v + $sep + $text.Substring($m.Open + 1)
+        }
+        $out = $enc.GetBytes($next)
+        if ($bom) { $out = [byte[]](0xEF, 0xBB, 0xBF) + $out }
+        $bak = "$file.bak"
+        [System.IO.File]::WriteAllBytes($bak, $out)
+        $fs = [System.IO.File]::Open($file, 'Open', 'ReadWrite', 'ReadWrite, Delete')
+        try { $fs.Write($out, 0, $out.Length); $fs.SetLength($out.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+        Remove-Item -LiteralPath $bak -Force
+        return ''
+    } catch {
+        return "The game file's new place could not be stored in Squadala's profile ($($_.Exception.Message)); its copy, if any, is $file.bak."
+    } finally {
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
 # The game file when there is no Longshot profile to take it from: the 0.13 kit's remembered file
 # (hookshot\game-files.txt), else asked once.
 function Get-SquadalaGameFile([string]$Kit) {
@@ -668,17 +780,21 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if ($Repair) { Write-Host 'Repair: Squadala''s game program was checked against this kit (and written again if it differed); the game folder is checked after the build.' }
     [void](Install-SquadalaModule $Kit $versionDir)
     $profileDir = Join-Path $sq 'profile'
-    $game = ''
     $pj = Read-LongshotJson (Join-Path $profileDir 'profile.json')
-    if ($pj -and $pj.game) { $game = [string]$pj.game }
-    elseif ($base -and $base.Game -and (Test-Path -LiteralPath $base.Game)) { $game = $base.Game }
-    else { $game = Get-SquadalaGameFile $Kit }
-    if (-not $game -or -not (Test-Path -LiteralPath $game)) {
+    $stored = Get-SquadalaProfileGame $profileDir $pj
+    $game = Resolve-SquadalaGame $Kit $stored $base
+    if (-not $game) {
         Write-Host 'Squadala needs your game file (the .nup) to build the game. Start Squadala again and drag it into the window.' -ForegroundColor Yellow
         return 1
     }
     $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' }
     $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $v3Game
+    # (a profile made before keeps the game file it named: a new one found or asked this start is stored in it, so the
+    # next start reads the file that is there and asks nothing; Resolve-SquadalaGame)
+    if (-not $made -and $stored -ne $game) {
+        $w = Set-SquadalaProfileGame $profileDir $game
+        if ($w) { Write-Host $w -ForegroundColor Yellow }
+    }
     if ($made) {
         switch ($script:SquadalaSavesFrom) {
             'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder is left as it is.' }
@@ -729,8 +845,10 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
     # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
+    # (not on -Restart, the game's menu restart: its console may take no answer while the game is closed, so a question
+    # there would stop the restart; nothing is recorded, the next plain start asks, as Get-SquadalaV4LocalPlayers -Restart)
     $upArgs = @()
-    if (Get-Command Get-SquadalaStartUpscalerArgs -ErrorAction SilentlyContinue) {
+    if (-not $Restart -and (Get-Command Get-SquadalaStartUpscalerArgs -ErrorAction SilentlyContinue)) {
         $upArgs = @(Get-SquadalaStartUpscalerArgs $Kit $base $profileDir $upsAsked)
         $record.upscalers_asked = $upsAsked
         Write-SquadalaInstallJson $sq $record

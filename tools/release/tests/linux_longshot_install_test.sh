@@ -139,6 +139,25 @@ out=$(inst); code=$?
 check 'the next start gets the folder' eq "$(squadala_install_get game_dir)" "$SQUADALA_HOME/longshot-4.0.0/builds/sq"
 unset SQUADALA_HOME
 
+# --- The profile's game file gone (moved, or a reinstall that kept the profile): said, the next source asked (the kit's
+# game-files.txt here; a terminal asks), the new place stored in the profile, the next start takes it ---
+moved="$root/moved games/oot.nup"
+mkdir -p "$(dirname "$moved")" && echo nup >"$moved"
+mv "$game" "$game.gone"
+printf '%s\n' "$moved" >"$kit/data/game-files.txt"
+out=$(inst); code=$?
+check 'dead game path: said, built from the new file' bash -c '[[ $1 == 0 && $2 == *"is not at $3 any more"* && $(grep "^build " "$5" | tail -n1) == *"--game $4 --output"* ]]' _ "$code" "$out" "$game" "$moved" "$ver/calls.txt"
+((code == 0)) || printf '%s\n' "$out"
+check 'dead game path: the new place stored in the profile' eq "$(json_str "$sq/profile/profile.json" game)" "$moved"
+check 'dead game path: the rest of the profile kept' eq "$(json_flat_get "$(json_flat "$sq/profile/profile.json")" language) $(json_flat_get "$(json_flat "$sq/profile/profile.json")" name)" 'en Squadala'
+rm "$kit/data/game-files.txt"
+out=$(inst); code=$?
+check 'dead game path: the next start takes the stored file and says nothing of it' bash -c '[[ $1 == 0 && $2 != *"any more"* && $(grep "^build " "$4" | tail -n1) == *"--game $3 --output"* ]]' _ "$code" "$out" "$moved" "$ver/calls.txt"
+mv "$game.gone" "$game"
+mkdir -p "$tmp/pg" && printf '{\n  "v": 1,\n  "mods": [{"id": "x"}]\n}\n' >"$tmp/pg/profile.json"
+squadala_set_profile_game "$tmp/pg" '/a "b"/g.nup'
+check 'set game: put first when the profile had none, every other byte kept' eq "$(cat "$tmp/pg/profile.json")" "$(printf '{"game": "/a \\"b\\"/g.nup", \n  "v": 1,\n  "mods": [{"id": "x"}]\n}')"
+
 # --- The kit's own zstd ----------------------------------------------------------------------------------------------
 printf '#!/bin/sh\n' >"$kit/scripts/zstd"
 check 'the kit'\''s zstd comes before the system'\''s, also when the unzip dropped its executable bit' eq "$(KIT=$kit squadala_zstd)" "$kit/scripts/zstd"

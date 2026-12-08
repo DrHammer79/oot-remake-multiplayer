@@ -241,7 +241,7 @@ try {
     $order = Get-KitInstallOrder @('VERSION.txt', 'Host.bat', 'MANIFEST.txt', 'emulator\lichii.exe', 'scripts\play.ps1')
     Check ($order[-1] -eq 'VERSION.txt') 'VERSION.txt is written last'
     Check ($order[-2] -eq 'MANIFEST.txt') 'MANIFEST.txt just before it'
-    Check ($order.Count -eq 5 -and $order[0] -eq 'Host.bat') 'the rest keep their order'
+    Check ($order.Count -eq 5 -and $order[0] -eq 'emulator\lichii.exe' -and $order[1] -eq 'scripts\play.ps1' -and $order[2] -eq 'Host.bat') 'the rest: files in folders first, then the top launchers (stop-safe order, design-kit-cleanup R2 item 2)'
     foreach ($p in 'tools\gone.txt', 'emulator\old.dll', 'a/b.txt') { Check (Test-KitRelativePath $p) "a plain kit path: $p" }
     foreach ($p in '..\outside.txt', 'tools\..\..\x', 'C:\Windows\x', '\\server\share\x', '\root.txt', 'tools\.\x', 'a\\b', '') {
         Check (-not (Test-KitRelativePath $p)) "not a plain kit path: '$p'"

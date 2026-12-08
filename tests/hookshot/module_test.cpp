@@ -2746,31 +2746,21 @@ TEST_CASE("hookshot: chartab-0121: Character Select's Customize keys get their t
     CHECK(body.find("if (!texts) g_snail_key_page = g_snail_key_mix = 0;") != std::string::npos);
 }
 
-TEST_CASE("hookshot: row 325: local co-op's Field of view, one value for the kit's games and the page's game 1") {
-    // The kit's local co-op start gives each game it starts HOS_FOV_DEFAULT (local-coop.ps1 $script:KitLocalFov);
-    // the game whose Local co-op page starts the others already runs, so the module asks it for the same value through
-    // HosCoopApi::setting_set's "field_of_view_default" (patch 0048: fov_default, this run only, over the row's 100%).
+TEST_CASE("hookshot: fix-local-controller-fov: local co-op keeps each player's own Field of view (row 325 undone)") {
+    // (owner 0.14.0 rc1, 2026-12-08: "make the default fov on local play be normal". The kit gave every game it started
+    // HOS_FOV_DEFAULT=150 and, on Longshot 4, LONGSHOT_SET system/fov:field_of_view=150; the page's game 1 asked for
+    // the same through setting_set's "field_of_view_default". None of them now: each game has its player's own.)
     const std::string kit = ReadFile(kRepo / "tools" / "release" / "kit" / "scripts" / "local-coop.ps1");
     const std::string head = ReadFile(kRepo / "hookshot" / "src" / "coop_local_start.h");
     const std::string pause = ReadFile(kRepo / "hookshot" / "src" / "coop_pause.cpp");
-    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0048-coop-local-fov.patch");
-    CHECK(kit.find("$script:KitLocalFov = 150") != std::string::npos);
-    CHECK(kit.find("$env:HOS_FOV_DEFAULT = \"$script:KitLocalFov\"") != std::string::npos);
-    CHECK(head.find("inline constexpr int kLocalFov = 150;") != std::string::npos);
-    CHECK(head.find("inline constexpr const char* kFovDefaultKey = \"field_of_view_default\";") != std::string::npos);
-    CHECK(patch.find("getenv(\"HOS_FOV_DEFAULT\"); e && *e) fov_default(atoi(e));") != std::string::npos);
-    CHECK(patch.find("if (key && !strcmp(key, \"field_of_view_default\")) {") != std::string::npos);
-    // (LocalAct: only once the launcher started, before the page's note is cleared)
-    const auto act = pause.find("void LocalAct(const LocalOrder& order) {");
-    REQUIRE(act != std::string::npos);
-    const std::string body = pause.substr(act, pause.find("\n}\n", act) - act);
-    const auto launched = body.find("if (note.empty()) {");
-    const auto set =
-        body.find("CoopLongshotSettings::Set(CoopLocalStart::kFovDefaultKey, CoopLocalStart::kLocalFov, &code)");
-    REQUIRE(launched != std::string::npos);
-    REQUIRE(set != std::string::npos);
-    CHECK(set > launched);
-    CHECK(set < body.find("return;", launched));
+    CHECK(kit.find("KitLocalFov") == std::string::npos);
+    CHECK(kit.find("$env:HOS_FOV_DEFAULT =") == std::string::npos);
+    CHECK(kit.find("system/fov:field_of_view=") == std::string::npos);
+    CHECK(kit.find("'HOS_FOV_DEFAULT'") != std::string::npos);   // (still put back: no game inherits one)
+    CHECK(head.find("kLocalFov") == std::string::npos);
+    CHECK(head.find("kFovDefaultKey") == std::string::npos);
+    CHECK(pause.find("field_of_view_default") == std::string::npos);
+    CHECK(pause.find("kFovDefaultKey") == std::string::npos);
 }
 
 TEST_CASE("hookshot: map-icons-255-4: the bridge's map change warps run with no session (the --solo boot)") {
@@ -3125,6 +3115,18 @@ TEST_CASE("hookshot: patch-v4 0028 (design-longshot4-install A3 4+5): coop.ini p
         const std::string src = ReadFile(kRepo / "hookshot" / "src" / f);
         CHECK_MESSAGE(src.find("EdenPath::ConfigDir) / \"coop.ini\"") == std::string::npos, f);
     }
+    // fix-local-same-world (0.14.0-rc1, local co-op player 2 never joined): the emulator code's ConfigDir (CoopHook::Start's
+    // coop.ini, player-key.txt, gold-race, coop-saves/difficulty/ngplus) is the chosen coop.ini's folder, as are the host's bans.
+    const std::string paths = ReadFile(kRepo / "hookshot" / "compat" / "common" / "fs" / "path_util.h");
+    CHECK(paths.find(": CoopFiles::PlayerDir();") != std::string::npos);
+    CHECK(files.find("return CoopIni().parent_path();") != std::string::npos);
+    const std::string pause = ReadFile(kRepo / "hookshot" / "src" / "coop_pause.cpp");
+    CHECK(pause.find("CoopFiles::PlayerDir() / \"coop-bans.txt\"") != std::string::npos);
+    CHECK(pause.find("GameDir() / \"coop-bans.txt\"") == std::string::npos);
+    // (a local co-op seat: Join goes to player 1's game on 127.0.0.1 from its coop.ini, whose lines Join no longer unsets)
+    CHECK(pause.find("CoopTitleMenu::LocalSeatJoinLine(ReadText(CoopIni()))") != std::string::npos);
+    CHECK(pause.find("ThisLocalSeat() ? before") != std::string::npos);
+    CHECK(pause.find("v.local_seat = !v.host && ThisLocalSeat();") != std::string::npos);
     const std::string i18n = ReadFile(kRepo / "hookshot" / "src" / "coop_i18n.cpp");
     CHECK(i18n.find("CoopGameSetting::Line(\"game_language\")") != std::string::npos);
     CHECK(i18n.find("CoopGameSetting::LineWith(line, \"menu_language\")") != std::string::npos);
