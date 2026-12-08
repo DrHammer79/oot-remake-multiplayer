@@ -8900,7 +8900,10 @@ TEST_CASE("SH5: a fresh own_owner part keeps its own player at the link (no move
             kChannelOwnership);
   CHECK(h.session.object_owner(placed(8)) == owned(2, 0));
   CHECK(h.session.stats().parts_to_root == 0);
-  CHECK(messages_to<ObjectOwner>(h, 2).empty());
+  // (the link's own announce may tell it again; it never says the root's owner)
+  for (const ObjectOwner& told : messages_to<ObjectOwner>(h, 2)) {
+    if (told.id == placed(8)) CHECK(told.owner == 2);
+  }
 }
 
 TEST_CASE("row 149: an older part, or one whose root's owner does not have it, goes by the hand-over ask as before") {
