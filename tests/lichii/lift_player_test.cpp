@@ -598,6 +598,72 @@ TEST_CASE("lift player: carried as Ruto: Link's own Ruto carry counts as a lift,
     CHECK(kCarriedPose == "Eaten");
 }
 
+TEST_CASE("lift player: fix-carry-hookshot-pull, a held Link's hookshot that bites frees the carry") {
+    const auto lifted = [](Victim& v, std::uint64_t now) {
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+    };
+    const auto shooting = [](std::optional<std::int32_t> state, std::int32_t main = verb::kHookshotShoot) {
+        Local l = Here();
+        l.main_verb = main;
+        l.hook_state = state;
+        return l;
+    };
+    // The game's own selector (hookshotshoot.module node 4): 0 done, 2 flying, 3 the pull, 4 hit a thing.
+    CHECK(hook_state::kTryGet == 0x2e00b00);
+    CHECK(hook_state::kActorComponents == 0x270);
+    CHECK(hook_state::kComponentEquipmentUser == 0x200);
+    CHECK(hook_state::kPull == 3);
+    // Read only while carried with the shot as the main verb.
+    CHECK(HookStateWanted(true, verb::kHookshotShoot));
+    CHECK_FALSE(HookStateWanted(false, verb::kHookshotShoot));
+    CHECK_FALSE(HookStateWanted(true, verb::kWait));
+    CHECK_FALSE(HookStateWanted(true, std::nullopt));
+    CHECK(HookPulls(verb::kHookshotShoot, hook_state::kPull));
+    for (const std::int32_t s : {hook_state::kDone, hook_state::kFlying, hook_state::kHitThing, 1, 5}) {
+        CHECK_FALSE(HookPulls(verb::kHookshotShoot, s));
+    }
+    CHECK_FALSE(HookPulls(verb::kHookshotShoot, std::nullopt));
+    CHECK_FALSE(HookPulls(verb::kWait, hook_state::kPull));  // a stale state after the shot: no free
+    CHECK_FALSE(HookPulls(std::nullopt, hook_state::kPull));
+    {
+        // Aim, fly, hit a thing: still held. The bite (3): freed at once, as a struggle, with the regrab guard.
+        Victim v;
+        lifted(v, 0);
+        std::uint64_t now = 0;
+        for (const auto state : {std::optional<std::int32_t>{}, std::optional<std::int32_t>{hook_state::kFlying},
+                                 std::optional<std::int32_t>{hook_state::kHitThing}}) {
+            now += 16'000;
+            v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+            const auto s = v.Frame(shooting(state), now);
+            CHECK_FALSE(s.freed);
+            CHECK_FALSE(s.hooked);
+            CHECK(s.input_off);
+            CHECK(v.By() == 1);
+        }
+        now += 16'000;
+        const auto s = v.Frame(shooting(hook_state::kPull), now);
+        REQUIRE(s.freed);
+        CHECK(s.hooked);
+        CHECK_FALSE(s.struggled);
+        CHECK(*s.freed == proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::freed, 0});
+        CHECK_FALSE(s.input_off);
+        CHECK(v.By() == 0);
+        CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now + 1).refusal ==
+              proto::LiftRefusal::busy);
+        CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now + kFreeGraceUs).refusal ==
+              proto::LiftRefusal::none);
+    }
+    {
+        // A pull state read while the main verb is no longer the shot (a stale read): held on.
+        Victim v;
+        lifted(v, 0);
+        const auto s = v.Frame(shooting(hook_state::kPull, verb::kWait), 16'000);
+        CHECK_FALSE(s.freed);
+        CHECK(v.By() == 1);
+    }
+}
+
 TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held button or slow presses do not") {
     const auto lifted = [](Victim& v, std::uint64_t now) {
         REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);

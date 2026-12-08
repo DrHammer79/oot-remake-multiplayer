@@ -53,12 +53,13 @@ inline constexpr int kHeldGravity = 75;   // carry-held-grav: our Link's gravity
 // 77 stays reserved: lift-throw-0131-2's throw order, no AddCaller since row 402 (the throw is a moving hold).
 inline constexpr int kLiftHeldStill = 78; // row 419: our Link's Liftable gate (LiftGateStep, coop_objects.cpp); no speed or put
 inline constexpr int kPvpStun = 79;       // design-pvp-nut-stun: a nut's stun of our Link, Paralyze then Wait (coop_pvp_stun_game.h)
+inline constexpr int kHookState = 80;     // fix-carry-hookshot-pull: our held Link's hook state, the game's own query (coop_objects.cpp HookStateCaller)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
-                                 kHeldGravity, kLiftHeldStill, kPvpStun};
+                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHookState};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {
