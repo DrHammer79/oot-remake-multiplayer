@@ -3862,13 +3862,40 @@ class ProfileOrderTest(unittest.TestCase):
         for m in ("a", "b", "c", "d"):
             self.put_table(m, {1: 1})
         self.put_table("e", {1: 1})
-        open(self.path("e", "mod.toml"), "w").close()   # (a manifest mod the list does not name: off)
+        with open(self.path("e", "mod.toml"), "w") as f:   # (a manifest mod the list does not name: off)
+            f.write('id = "local/e-mod"\n')
         self.write_profile([{"id": "local/c", "path": "mods/c"}, {"id": "local/b", "path": "mods/b", "on": False},
                             {"id": "local/a", "path": "mods/a", "on": True}, {"id": "local/a", "path": "mods/a",
                                                                                "on": False}])
         self.assertEqual(self.order(), ["c", "a", "d"])   # (the last one's file wins: lower in the list wins)
         self.write_profile([{"id": "local/c", "path": "mods/c"}], mods_recorded=True)
         self.assertEqual(self.order(), ["c"])             # (recorded: a folder it does not name was copied in since)
+
+    def test_a_folder_is_switched_by_its_exact_id_only(self):
+        # (review CHANGES round 4: Longshot v4 loader/mod.rs read_state, the module's FromList + TomlRows, kit-paths.ps1
+        # Test-KitModListOff: only the first entry with the folder's exact id switches it; a mod.toml folder with no
+        # such entry is off (:1568), a plain one off once the list is recorded (:1840))
+        for m in ("plain", "seed", "case", "empty"):
+            self.put_table(m, {1: 1})
+        with open(self.path("seed", "mod.toml"), "w") as f:
+            f.write('name = "Seed"\nid = "local/randomizer-ab"\n')
+        open(self.path("empty", "mod.toml"), "w").close()   # (no id Longshot takes: its romfs is an emulator mod's)
+        self.assertEqual(mt.mod_id(self.mods, "seed"), "local/randomizer-ab")
+        self.assertEqual(mt.mod_id(self.mods, "empty"), "local/empty")
+        # a stale local/<folder> entry (with its path, on) is not the seed's switch; another case is not a plain one's
+        self.write_profile([{"id": "local/seed", "path": "mods/seed", "on": True},
+                            {"id": "local/Case", "path": "mods/case", "on": False}])
+        self.assertEqual(self.order(), ["case", "empty", "plain"])
+        # the seed's own id (no path needed) switches it; the list's order first
+        self.write_profile([{"id": "local/randomizer-ab"}, {"id": "local/plain", "on": False}])
+        self.assertEqual(self.order(), ["seed", "case", "empty"])
+        # an id twice: its first entry; "mods_recorded" with any value: a folder the list does not name is off
+        self.write_profile([{"id": "local/randomizer-ab", "on": False}, {"id": "local/randomizer-ab"},
+                            {"id": "local/plain", "path": "mods/plain"}], mods_recorded=1)
+        self.assertEqual(self.order(), ["plain"])
+        # a renamed mod's stale entry (another id, this folder's path, off) is not the plain folder's switch: on, not recorded
+        self.write_profile([{"id": "someone/old", "path": "mods/plain", "on": False}])
+        self.assertEqual(self.order(), ["case", "empty", "plain"])
 
     def test_a_file_that_is_not_a_list_reads_as_none(self):
         self.put_table("b", {1: 1})
