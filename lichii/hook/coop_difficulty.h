@@ -143,6 +143,15 @@ inline constexpr std::int32_t kEnemyFirstCarry = 50;
 // (quarter hearts), the parts of a quarter carried in `carry` (hundredths,
 // below 100) to his next hit from an enemy.
 std::int32_t LinkTakes(std::int32_t sum, std::uint16_t damage_pct, std::int32_t& carry);
+// No one-shots: the most one enemy hit takes of our Link, in quarter hearts,
+// is half of his maximum (`max_quarters`), so full hearts take two hits.
+// Easy, Normal, and Custom with Enemy damage at 100% or less have the cap;
+// Hard and a higher Custom damage ask for more and have none. 0: no cap
+// (also when the maximum is not known).
+std::int32_t HitCap(const Choice& choice, std::int32_t max_quarters);
+// HitCap for the session's choice now (the game's side,
+// coop_difficulty_game.cpp): 0 until the server has said the difficulty.
+std::int32_t HitCapNow(std::int32_t max_quarters);
 // Enemy count, folded: what an enemy that gets no copies (Treatment::fold)
 // has instead, `pct` (its life or damage %) times count_pct / 100 (enemies at
 // 200%: twice the life and twice the damage), at most 65535. Never less than
@@ -223,10 +232,11 @@ public:
 
     // One Life step of `component` with `sum` (the frame's damage): what the
     // game takes at `values`. `attacker()` reads the hit's attacker actor;
-    // called only for our Link's component. Counts what it scaled.
+    // called only for our Link's component. `hit_cap`: the most an enemy's
+    // hit takes of our Link (HitCap; 0: none). Counts what it scaled.
     template <class AttackerOf>
     std::int32_t Step(std::uint64_t component, std::int32_t sum, const Values& values, std::uint64_t now_ms,
-                      AttackerOf&& attacker) noexcept {
+                      AttackerOf&& attacker, std::int32_t hit_cap = 0) noexcept {
         if (sum <= 0) {
             return sum;
         }
@@ -261,7 +271,8 @@ public:
                     : by == Kind::boss ? values.boss_damage_pct
                                        : Folded(values.damage_pct,
                                                 FoldCount(a->fold_key.load(std::memory_order_acquire), values.count_pct));
-                return Scaled(*s, sum, pct, &LinkTakes, 0, link_hits_);  // (100: unchanged)
+                const std::int32_t took = Scaled(*s, sum, pct, &LinkTakes, 0, link_hits_);  // (100: unchanged)
+                return hit_cap > 0 ? std::min(took, hit_cap) : took;
             }
         }
         return sum;
