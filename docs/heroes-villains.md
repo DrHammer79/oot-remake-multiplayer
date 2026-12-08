@@ -450,7 +450,7 @@ not take part yet.
 ## Protocol
 
 Types **580 to 585 and 588 used, 586, 587 and 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
-design, renumber if another branch takes them first). 584 is kept for a round score, if rounds come later.
+design, renumber if another branch takes them first). 588 is the round score.
 
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
@@ -460,6 +460,7 @@ design, renumber if another branch takes them first). 584 is kept for a round sc
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |
 | 585 | `SIDE_SET` | 0 | client | `u8` player (1 to 16, whom), `u8` side (0, 1, 2 the other). From the host while the host assigns; else dropped |
+| 588 | `HV_SCORE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (each once), `u8` banished, `u8` taken out. To all after a round's end |
 
 Owner-authoritative: the server decides sides, the take (rules, the owner lock) and the PvP filter. The Villain's game
 (the enemy's owner) decides release and death and the form's life, as it decides its enemy today; every other game
@@ -539,6 +540,26 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 12. Away: A opens a text box (reads a sign) next to B's Stalchild: B's swing does not hurt A and B cannot take an
     enemy within 6 m of A. This shows that a text box sets the status bit the server reads (`in_cutscene`).
 
+## Design only (not built)
+
+### The Malice raise
+
+The meter is built (server, "Malice" above); spending it is not. A Villain with 100 points raises one enemy of a kind
+native to the room they are in, at their place, and takes it as it appears.
+
+- **Kinds**: only a kind that stands in this room by the game's own placement, so its object is already loaded, and that
+  has a form and a Foe. Nothing is loaded for a raise.
+- **Shared** by the made-id path the boss minions use ([dungeons-boss.md](dungeons-boss.md) "Minions"): the Villain's
+  game makes it and owns it, the others make their copy from the made id.
+- **Writes no save**: no `ActorGameDataSetting`, no kill counter, no drop.
+- **Never counts toward a room's "defeat all enemies"** wait: it joins no battle group, so a door neither waits for it
+  nor opens by it.
+- **Server rules** (as a take): a Villain, the mode and "Malice spawns" on, 100 points, not in a boss room whose fight
+  runs, inside the area of an area-bound round, no Hero within "No takes near a Hero" of the place.
+- **Messages** (kept numbers): 586 `MALICE_STATE`, server to the Villain, `u16` points (0 to 300). 587 `RAISE_ASK`,
+  client, kind (string 1 to 64) and 3 x `f32` place; the server answers with `MALICE_STATE`, and the points drop only
+  when it allows the raise.
+
 ## Later phases
 
 | Phase | What | Check in game |
@@ -583,14 +604,16 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   the map mark are gone, and come back with the Lens.
 - **U19**: which of the game's own sounds fits "an enemy was taken", and which of its effects reads as a glow, and
   starting each on another game's enemy actor (the sound and effect calls puppets already use).
+- **U20**: a taken enemy can be held still for the wind-up (its AI and animation) and let go again, in the Villain's
+  game and on the others.
 - **U21**: the Navi look: a puppet's body can be hidden while its Navi stays shown in the Villain colour, and Navi
   follows a flying, hidden Link closely enough to read as the spirit, on the others and on the Villain's own screen.
 - **U22**: giving a Hero hearts from the module (the game's own heart gain, as a picked-up heart does), and which of
   the game's sounds goes with it.
 - **U23**: the game's own banner (`SimpleInfo_00`, the form unlock notice's feed) for a banish and a round's end, and a
   fanfare that does not stop the area's music for long.
-- **U20**: a taken enemy can be held still for the wind-up (its AI and animation) and let go again, in the Villain's
-  game and on the others.
+- **U24**: the Malice raise: the module makes an enemy of a kind already placed in the room, the other games make it
+  from the made id, it saves nothing, and the room's "defeat all enemies" wait does not see it.
 
 ## Human answers (2026-12-08)
 
