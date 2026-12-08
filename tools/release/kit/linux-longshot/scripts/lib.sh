@@ -51,6 +51,8 @@ pin_get() {
 }
 
 # fetch URL OUT: a download with curl or wget (OOT_COOP_FETCH_LOCAL=1, for tests: URL may be a local file).
+# KIT_FETCH_ONCE=1: one try only (fetch_verified's own 3 tries and waits; curl's --retry inside each made 12 tries
+# and 21 s per host that cannot be reached, a dead DNS name included: ci-speed-parallel).
 fetch() {
     # (OOT_COOP_TEST_BLOCK_HOST, tests only: a host matching that regex fails as if blocked)
     if [[ -n ${OOT_COOP_TEST_BLOCK_HOST-} ]]; then
@@ -60,9 +62,9 @@ fetch() {
     case $1 in
         http://* | https://*)
             if command -v curl >/dev/null 2>&1; then
-                curl -fL --retry 3 --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
+                curl -fL --retry "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 0 || echo 3 )" --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
             else
-                wget ${KIT_QUIET_FETCH:+-q} -t 3 -T 60 -O "$2" "$1"
+                wget ${KIT_QUIET_FETCH:+-q} -t "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 1 || echo 3 )" -T 60 -O "$2" "$1"
             fi ;;
         *) [[ -n ${OOT_COOP_FETCH_LOCAL-} ]] && cp -- "${1#file://}" "$2" ;;
     esac
@@ -125,7 +127,7 @@ fetch_verified() {
         ok= wait=${KIT_FETCH_WAIT:-2}
         for i in 1 2 3; do
             rm -f "$out.part"
-            if fetch "$url" "$out.part"; then ok=1; break; fi
+            if KIT_FETCH_ONCE=1 fetch "$url" "$out.part"; then ok=1; break; fi
             if ((i < 3)); then say "  $h failed (try $i of 3), trying again in ${wait} s ..."; sleep "$wait"; wait=$((wait * 2)); fi
         done
         if [[ -z $ok ]]; then why+=("$h: the download failed"); continue; fi
