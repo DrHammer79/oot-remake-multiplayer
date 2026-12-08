@@ -67,6 +67,7 @@
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
+#include "coop_hv_side_game.h"
 #include "coop_party_wait_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
@@ -931,6 +932,7 @@ public:
         CoopBoss::OnEvent(event);  // docs/dungeons-boss.md
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
+        CoopHvSideGame::OnEvent(event, client);  // Heroes vs Villains sides and rounds (docs/heroes-villains.md)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
         CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
@@ -2284,6 +2286,9 @@ public:
         for (auto& line : CoopPvp::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        for (auto& line : CoopHvSideGame::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
         // Native puppets phase 3, lifting another player (docs/native-puppets.md): on unless
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
@@ -2436,6 +2441,9 @@ public:
         }
         if (CoopPvp::OnChat(text, *session_)) {
             return true;  // /pvp: the same
+        }
+        if (CoopHvSideGame::OnChat(text, *session_)) {
+            return true;  // /side and /round: the same (docs/heroes-villains.md)
         }
         if (CoopPartyWait::OnChat(text, *session_)) {
             return true;  // /wait: the same (docs/party-wait.md)

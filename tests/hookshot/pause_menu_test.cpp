@@ -3220,7 +3220,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Villains", "Villain lives",
-                                               "Hero respawns", "Friendly fire"});
+                                               "Hero respawns"});
     SelectRow(m, "Villains");
     m.Press(Input::kRight);
     REQUIRE(m.TakeRequest().has_value());
@@ -3234,12 +3234,14 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(m.options().hv.hero_respawns == 20);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Bonus life", "Wait after a loss", "Wait after leaving", "Rounds"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Friendly fire", "Bonus life", "Wait after a loss",
+                                               "Wait after leaving"});
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
     SelectRow(m, "Rounds");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.rounds);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Bonus life", "Wait after a loss", "Wait after leaving", "Rounds",
-                                               "Round goal", "Round length"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length"});
     CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
     m.Open(Page::kRules);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
@@ -3263,4 +3265,26 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Press(Input::kRight);
     CHECK_FALSE(m.TakeRequest().has_value());
     CHECK(m.options().hv.villains == 2);
+    // Your side: every player's own, as /side switch
+    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
+    CHECK(RowNamed(m.view(), "Your side")->value == "Hero");
+    SelectRow(m, "Your side");
+    m.Press(Input::kRight);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kChat);
+    CHECK(r->text == "/side switch");
+    // The host's Start round row, on the third page with rounds on
+    Session h = StateOf(State::kHosting, true);
+    h.hv = m.options().hv;
+    m.SetSession(h);
+    m.Open(Page::kGameModes);
+    SelectRow(m, "Page");
+    m.Press(Input::kLeft);   // (round: from the first page to the third)
+    REQUIRE(RowNamed(m.view(), "Start round") != nullptr);
+    SelectRow(m, "Start round");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "/round start");
 }

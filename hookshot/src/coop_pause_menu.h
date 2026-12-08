@@ -175,6 +175,8 @@ struct Session {
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
     coop::protocol::HvSettings hv;   // Heroes vs Villains in this session (CoopHvMode::InForce)
+    coop::protocol::HvSide side = coop::protocol::HvSide::hero;   // this player's side (the server's SIDE_STATE)
+    bool round_running = false;                                     // a Heroes vs Villains round runs
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
 
@@ -422,7 +424,7 @@ private:
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
-        kOpenGameModes, kHvPage, kHv, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
+        kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
         kHvRoundMin, kHvEject, kHvLeave
     };
     struct Line;   // a row, what it does and its help
@@ -514,7 +516,7 @@ private:
     bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
-    int hv_page_ = 0;                          // Game modes' page of rows (0 or 1) while Heroes vs Villains is on
+    int hv_page_ = 0;                          // Game modes' page of rows (0 to 2) while Heroes vs Villains is on
     int find_page_ = 0;                        // its page of games (kFindPerPage a page; FindPage keeps it in range)
     std::vector<Found> found_;                // what it lists now (SetFound), the search kept
     std::string found_state_;                 // why it lists none ("" looking)

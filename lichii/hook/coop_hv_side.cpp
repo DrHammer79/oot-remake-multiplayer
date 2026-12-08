@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Heroes vs Villains: the side pick and the rounds, the pure part (coop_hv_side.h).
+
+#include "coop_hv_side.h"
+
+#include <cctype>
+
+namespace CoopHvSide {
+namespace {
+
+namespace proto = coop::protocol;
+
+std::string Lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string_view Trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+// The text after `word` when `t` is that command ("" for the word alone); nullopt when it is not.
+std::optional<std::string> After(std::string_view t, std::string_view word) {
+    if (t.size() < word.size() || Lower(t.substr(0, word.size())) != word) return std::nullopt;
+    if (t.size() > word.size() && !std::isspace(static_cast<unsigned char>(t[word.size()]))) return std::nullopt;
+    return Lower(Trim(t.substr(word.size())));
+}
+
+const char* SideWord(proto::HvSide s) {
+    return s == proto::HvSide::villain ? "a Villain" : "a Hero";
+}
+
+bool Valid(std::uint8_t player) {
+    return player >= 1 && player <= proto::kMaxPlayers;
+}
+
+}  // namespace
+
+std::optional<Command> Parse(std::string_view text) {
+    const std::string_view t = Trim(text);
+    Command c;
+    if (const auto arg = After(t, "/side")) {
+        if (arg->empty()) {
+            c.kind = Command::Kind::side_show;
+        } else if (*arg == "hero") {
+            c.kind = Command::Kind::side;
+            c.side = static_cast<std::uint8_t>(proto::HvSide::hero);
+        } else if (*arg == "villain") {
+            c.kind = Command::Kind::side;
+            c.side = static_cast<std::uint8_t>(proto::HvSide::villain);
+        } else if (*arg == "switch") {
+            c.kind = Command::Kind::side;
+            c.side = proto::kHvSideOther;
+        } else {
+            c.kind = Command::Kind::side_bad;
+        }
+        return c;
+    }
+    if (const auto arg = After(t, "/round")) {
+        if (arg->empty()) {
+            c.kind = Command::Kind::round_show;
+        } else if (*arg == "start") {
+            c.kind = Command::Kind::round_start;
+        } else if (*arg == "stop") {
+            c.kind = Command::Kind::round_stop;
+        } else {
+            c.kind = Command::Kind::round_bad;
+        }
+        return c;
+    }
+    return std::nullopt;
+}
+
+std::string Clock(std::uint16_t seconds) {
+    const std::string s = std::to_string(seconds % 60);
+    return std::to_string(seconds / 60) + ":" + (s.size() < 2 ? "0" + s : s);
+}
+
+void Book::Reset() {
+    sides_.fill(proto::HvSide::hero);
+    told_ = false;
+    round_ = {};
+}
+
+proto::HvSide Book::SideOf(std::uint8_t player) const {
+    return Valid(player) ? sides_[player] : proto::HvSide::hero;
+}
+
+std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t self, const Names& name) {
+    std::vector<std::string> lines;
+    std::array<proto::HvSide, proto::kMaxPlayers + 1> now{};
+    now.fill(proto::HvSide::hero);
+    std::optional<proto::SideReason> own_reason;
+    for (const proto::SideEntry& e : s.players) {
+        if (!Valid(e.player)) continue;
+        now[e.player] = e.side;
+        if (e.player == self) own_reason = e.reason;
+    }
+    for (std::uint8_t p = 1; p <= proto::kMaxPlayers; ++p) {
+        const bool changed = now[p] != sides_[p];
+        if (p == self) {
+            if (changed && own_reason == proto::SideReason::lowered) {
+                lines.push_back("The host lowered the number of Villains: you are a Hero now.");
+            } else if (changed && own_reason == proto::SideReason::mode_off) {
+                lines.push_back("Heroes vs Villains is off: you are a Hero again.");
+            } else if (changed || (!told_ && now[p] == proto::HvSide::villain)) {
+                lines.push_back(now[p] == proto::HvSide::villain
+                                    ? "You are a Villain: run into an enemy to take it over."
+                                    : "You are a Hero now.");
+            } else if (own_reason == proto::SideReason::villains_full) {
+                lines.push_back("Every Villain place is taken: you stay a Hero.");
+            } else if (own_reason == proto::SideReason::downed) {
+                lines.push_back("You change sides once you are up.");
+            }
+        } else if (changed && told_) {
+            lines.push_back(name(p) + " is " + SideWord(now[p]) + " now.");
+        }
+    }
+    sides_ = now;
+    told_ = true;
+    return lines;
+}
+
+std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self) {
+    std::vector<std::string> lines;
+    const proto::RoundPhase was = round_.phase;
+    const std::uint16_t was_left = round_.seconds_left;
+    if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running) {
+        lines.push_back(std::string("The round starts: ") +
+                        (r.goal == proto::RoundGoal::banish ? "the Heroes win by banishing every Villain"
+                                                            : "the Heroes win if one is up at the end") +
+                        ", " + Clock(r.seconds_left) + ".");
+    } else if (r.phase == proto::RoundPhase::ended && was != proto::RoundPhase::ended) {
+        if (r.winner == proto::RoundWinner::none) {
+            lines.push_back("The round is over.");
+        } else {
+            const bool heroes = r.winner == proto::RoundWinner::heroes;
+            const bool mine = (SideOf(self) == proto::HvSide::hero) == heroes;
+            lines.push_back(std::string("The round is over: the ") + (heroes ? "Heroes" : "Villains") + " win." +
+                            (mine ? " Your side won." : ""));
+        }
+    } else if (r.phase == proto::RoundPhase::none && was == proto::RoundPhase::running) {
+        lines.push_back("The host stopped the round.");
+    } else if (r.phase == proto::RoundPhase::running && was_left > 60 && r.seconds_left <= 60) {
+        lines.push_back("One minute left in the round.");
+    }
+    round_ = r;
+    return lines;
+}
+
+std::string Book::SideLine(std::uint8_t self, bool mode_on) const {
+    if (!mode_on) return "side: Heroes vs Villains is off (the host turns it on in Game rules > Game modes)";
+    return std::string("side: you are ") + SideWord(SideOf(self)) + ". /side hero, /side villain or /side switch";
+}
+
+std::string Book::RoundLine(bool rounds_on) const {
+    switch (round_.phase) {
+    case proto::RoundPhase::running:
+        return "round: " + Clock(round_.seconds_left) + " left. The host ends it with /round stop";
+    case proto::RoundPhase::ended:
+        return std::string("round: over, the ") +
+               (round_.winner == proto::RoundWinner::heroes ? "Heroes" : "Villains") +
+               " won. The host starts the next with /round start";
+    case proto::RoundPhase::none:
+        break;
+    }
+    return rounds_on ? "round: none running. The host starts one with /round start"
+                     : "round: free play (the host turns Rounds on in Game rules > Game modes)";
+}
+
+}  // namespace CoopHvSide
