@@ -240,6 +240,7 @@ const std::vector<Command>& Commands() {
         {"/side hero, /side villain, /side switch",
          "Picks your side when the host has Heroes vs Villains on. A Villain is a spirit who takes over an enemy by "
          "running into it."},
+        {"/side <name> hero or villain", "The host only, with Sides: Host assigns: puts that player on a side."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
@@ -547,9 +548,19 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help});
 }
 
-constexpr int kHvPages = 4;   // Game modes' pages while Heroes vs Villains is on
+constexpr int kHvPages = 5;   // Game modes' pages while Heroes vs Villains is on
 
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
+
+namespace {
+constexpr int kHvPlayerRows = 5;   // player rows on a Sides page, under Page and Sides
+}
+
+int Menu::HvPages() const {
+    const bool rows = InSession() && session_.hosting && options_.hv.host_sides;
+    const int players = rows ? static_cast<int>(session_.sides.size()) : 0;
+    return kHvPages + std::max(0, (players - 1) / kHvPlayerRows);
+}
 
 void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     // Heroes vs Villains (docs/heroes-villains.md "Host options"): the host's own values count at once (the server
@@ -582,19 +593,23 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                               "over an enemy by touching it and fights the Heroes. Counts at once in a game you "
                               "host.")});
     if (!s.on) return;   // (its values only while it is on, so a dimmed list never runs on)
-    // Four pages of at most 7 rows, the Page row first (Find a game's): the page turns with Left, Right or A.
+    // Pages of at most 7 rows, the Page row first (Find a game's): the page turns with Left, Right or A.
     std::vector<Line> first(out.end() - (race != nullptr ? 2 : 1), out.end());
     out.erase(out.end() - static_cast<std::ptrdiff_t>(first.size()), out.end());
-    const int page = std::clamp(hv_page_, 0, kHvPages - 1);
-    out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(kHvPages)), Act::kHvPage,
+    const int page = std::clamp(hv_page_, 0, HvPages() - 1);
+    out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(HvPages())), Act::kHvPage,
                    "Left and Right (or A) turn the page of Heroes vs Villains values."});
     if (page == 0) {
         out.insert(out.end(), first.begin(), first.end());
         if (InSession()) {   // (every player's own pick, the host's too: SIDE_PICK, /side)
             Row side = Choice("Your side", session_.side == proto::HvSide::villain ? "Villain" : "Hero");
+            side.fixed = s.host_sides;
+            side.left = side.right = !s.host_sides;
             out.push_back({side, Act::kHvSide,
-                           "Hero: you play Link. Villain: a spirit no enemy sees, who takes over an enemy by running "
-                           "into it (as /side villain). The host sets how many may be Villains."});
+                           s.host_sides ? "Sides: Host assigns. The host picks the sides."
+                                        : "Hero: you play Link. Villain: a spirit no enemy sees, who takes over an "
+                                          "enemy by running into it (as /side villain). The host sets how many may "
+                                          "be Villains."});
         }
         choice("Villains", std::to_string(s.villains), Act::kHvVillains,
                "How many players may be Villains at once (1 to 15). Lowered: the newest Villains become Heroes.");
@@ -619,6 +634,20 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How long a Villain waits to take another enemy after leaving one (0 to 30 seconds).");
         choice("Wait between hops", seconds(s.hop_s), Act::kHvHop,
                "How long a Villain's spirit waits to hop to the next Hero again (0 to 30 seconds).");
+        return;
+    }
+    if (page >= 4) {   // who picks the sides, and the host's pick for each player
+        choice("Sides", s.host_sides ? "Host assigns" : "Players pick", Act::kHvSides,
+               "Players pick: each player picks Hero or Villain. Host assigns: the host sets every side, here or "
+               "with /side <name> villain, past the Villains number too.");
+        if (guest || !s.host_sides || !InSession()) return;
+        const std::size_t from = static_cast<std::size_t>(page - 4) * kHvPlayerRows;
+        for (std::size_t i = 0; i < kHvPlayerRows && from + i < session_.sides.size(); ++i) {
+            const auto& p = session_.sides[from + i];
+            const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
+            out.push_back({Choice(p.name, p.side == proto::HvSide::villain ? "Villain" : "Hero"), act,
+                           "This player's side: Left, Right or A switches it."});
+        }
         return;
     }
     if (page == 3) {   // what the sides can do to, and see of, each other
@@ -2261,6 +2290,7 @@ void Menu::Decide(Act act) {
     case Act::kHvPage:
     case Act::kHvSide:
     case Act::kHvRoundGo:
+    case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5:
         Change(act, 1);
         break;
     case Act::kFindRefresh:   // (the list empties; the module asks again and hands the new one, SetFound)
@@ -2415,6 +2445,7 @@ void Menu::Decide(Act act) {
     case Act::kHvNear:
     case Act::kHvSeeHeroes:
     case Act::kHvShowNames:
+    case Act::kHvSides:
         Change(act, 1);
         break;
     case Act::kDbnoTime:
@@ -2481,12 +2512,22 @@ void Menu::Change(Act act, int step) {
         Clamp();
         break;
     case Act::kHvPage:   // (round at both ends, as Find a game's)
-        hv_page_ = (std::clamp(hv_page_, 0, kHvPages - 1) + (step < 0 ? kHvPages - 1 : 1)) % kHvPages;
+        hv_page_ = (std::clamp(hv_page_, 0, HvPages() - 1) + (step < 0 ? HvPages() - 1 : 1)) % HvPages();
         Clamp();
         break;
     case Act::kHvSide:   // (two sides: either way switches; the server's SIDE_STATE shows it)
         request_ = Request{Request::Kind::kChat, "/side switch"};
         break;
+    case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5: {
+        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - 4) * kHvPlayerRows +
+                              static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kHvAssign1));
+        if (i >= session_.sides.size()) break;
+        const auto& p = session_.sides[i];
+        request_ = Request{Request::Kind::kChat,
+                           "/side #" + std::to_string(p.number) +
+                               (p.side == coop::protocol::HvSide::villain ? " hero" : " villain")};
+        break;
+    }
     case Act::kHvRoundGo:
         request_ = Request{Request::Kind::kChat, session_.round_running ? "/round stop" : "/round start"};
         break;
@@ -2587,7 +2628,8 @@ void Menu::Change(Act act, int step) {
     case Act::kHv: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
-    case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames: {
+    case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
+    case Act::kHvSides: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2628,6 +2670,7 @@ void Menu::Change(Act act, int step) {
         case Act::kHvEject: s.eject_s = std::uint8_t(next({0, 3, 5, 10, 15, 20, 30, 45, 60}, s.eject_s)); break;
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
         case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
+        case Act::kHvSides: s.host_sides = !s.host_sides; break;
         case Act::kHvShowNames:
             s.show_names = coop::protocol::HvNames(next({0, 1, 2}, int(s.show_names)));
             break;

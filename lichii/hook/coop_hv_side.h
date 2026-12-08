@@ -24,6 +24,7 @@ struct Command {
         side_show,    // "/side": this player's side
         side,         // "/side hero", "/side villain", "/side switch": `side` (0, 1 or kHvSideOther)
         side_bad,
+        side_set,     // "/side <name> hero|villain" or "/side #3 villain" (the host): `target`, `side`
         round_show,   // "/round": the round
         round_start,  // "/round start" (the host)
         round_stop,   // "/round stop" (the host)
@@ -31,6 +32,7 @@ struct Command {
     };
     Kind kind = Kind::side_show;
     std::uint8_t side = 0;
+    std::string target;   // side_set: the name (lowercased) or "#<player number>"
     bool operator==(const Command&) const = default;
 };
 

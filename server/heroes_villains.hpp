@@ -71,6 +71,9 @@ class HeroesVillains {
   HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
   HvResult leave(std::uint8_t player, std::uint64_t now_us);
   HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
+  // SIDE_SET, the host's (the session checks that): only while the host assigns; past the Villain number and in a
+  // running round too. A downed Hero switches once up.
+  HvResult assign(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);
   HvResult dbno(std::uint8_t player, protocol::DbnoState state, std::uint64_t now_us);
 
   // POSSESS_ASK: none when it may be taken (then the Session gives the owner and calls took), else the reason.

@@ -241,11 +241,12 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 585 to 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 586 to 589 kept)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
   round_state = 584,
+  side_set = 585,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2738,6 +2739,15 @@ enum class SideReason : std::uint8_t {
   downed = 3,         // a downed Hero asked: switches once up
   lowered = 4,        // the host lowered the number: the newest Villains became Heroes
   round_running = 5,  // asked while a round runs: switches when it ends
+  host_picks = 6,     // asked while the host assigns the sides: refused
+};
+
+// SIDE_SET (585): the host puts a player on a side (hv_sides "host"; /side <name> hero|villain, the host's player
+// rows). Channel 0, from the host only, never relayed; the server answers with SIDE_STATE.
+struct SideSet {
+  std::uint8_t player = 1;  // whom: 1 to kMaxPlayers
+  std::uint8_t side = 0;    // 0 Hero, 1 Villain, kHvSideOther
+  bool operator==(const SideSet&) const = default;
 };
 
 struct SideEntry {
@@ -2892,7 +2902,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit,
-                             SidePick, SideState, PossessAsk, PossessState, RoundState>;
+                             SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet>;
 
 MessageType type_of(const Message& message);
 

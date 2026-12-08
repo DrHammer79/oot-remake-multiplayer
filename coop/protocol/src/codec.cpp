@@ -3921,6 +3921,21 @@ Error decode_body(Reader& r, SidePick& m) {
   return m.side > kHvSideOther ? Error::bad_value : Error::none;
 }
 
+// SIDE_SET: u8 player (1 to kMaxPlayers), u8 side (0, 1, kHvSideOther).
+Error encode_body(const SideSet& m, Writer& w) {
+  if (m.player < 1 || m.player > kMaxPlayers || m.side > kHvSideOther) return Error::bad_value;
+  w.u8(m.player);
+  w.u8(m.side);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, SideSet& m) {
+  m = SideSet{};
+  COOP_READ(r.u8(m.player));
+  COOP_READ(r.u8(m.side));
+  return m.player < 1 || m.player > kMaxPlayers || m.side > kHvSideOther ? Error::bad_value : Error::none;
+}
+
 // SIDE_STATE: u8 count (0 to kMaxPlayers), then per player u8 player, u8 side (0, 1), u8 reason (0 to 4); each player
 // once.
 Error check_side_state(const SideState& m) {
@@ -3929,7 +3944,7 @@ Error check_side_state(const SideState& m) {
   for (const SideEntry& e : m.players) {
     if (!valid_player(e.player) || (seen & (1u << e.player)) != 0 ||
         static_cast<std::uint8_t>(e.side) > static_cast<std::uint8_t>(HvSide::villain) ||
-        static_cast<std::uint8_t>(e.reason) > static_cast<std::uint8_t>(SideReason::round_running)) {
+        static_cast<std::uint8_t>(e.reason) > static_cast<std::uint8_t>(SideReason::host_picks)) {
       return Error::bad_value;
     }
     seen |= 1u << e.player;
@@ -4523,7 +4538,7 @@ MessageType type_of(const Message& message) {
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
       MessageType::horse_hit,
       MessageType::side_pick,   MessageType::side_state,  MessageType::possess_ask,
-      MessageType::possess_state, MessageType::round_state,
+      MessageType::possess_state, MessageType::round_state, MessageType::side_set,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4651,6 +4666,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::possess_ask:
     case MessageType::possess_state:
     case MessageType::round_state:
+    case MessageType::side_set:
       return channel == kChannelSession;
     case MessageType::flag_set:
     case MessageType::flag_state:
@@ -4726,6 +4742,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::bomb_share:
     case MessageType::lift_share:
     case MessageType::side_pick:
+    case MessageType::side_set:
     case MessageType::possess_ask:
       return from == Sender::client;
     case MessageType::welcome:
@@ -5053,6 +5070,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::possess_ask: return decode_as<PossessAsk>(body, out);
     case MessageType::possess_state: return decode_as<PossessState>(body, out);
     case MessageType::round_state: return decode_as<RoundState>(body, out);
+    case MessageType::side_set: return decode_as<SideSet>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);

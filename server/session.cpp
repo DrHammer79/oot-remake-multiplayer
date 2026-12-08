@@ -864,6 +864,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     hv_send(hv_.pick(c.number, pick->side, now_us));
     return;
   }
+  if (const auto* set = std::get_if<SideSet>(&message)) {
+    if (host_ && *host_ == id) hv_send(hv_.assign(set->player, set->side, now_us));
+    return;
+  }
   if (const auto* ask = std::get_if<PossessAsk>(&message)) {
     on_possess_ask(id, c, *ask, now_us);
     return;

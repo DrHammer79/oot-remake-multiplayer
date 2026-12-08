@@ -31,6 +31,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 std::vector<std::string> TakeLines();
 // This game's side as the server last said (a Hero outside a session), and whether a round runs. Any thread.
 coop::protocol::HvSide MySide();
+coop::protocol::HvSide SideOf(std::uint8_t player);
 bool RoundRunning();
 // Of `players`, the Heroes (CoopHvSide::Book::Heroes). Any thread.
 std::size_t Heroes(std::size_t players);

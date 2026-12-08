@@ -430,6 +430,11 @@ CoopPauseMenu::Session SessionNow() {
         s.pause_world = CoopPauseWorldMode::InForce();
         s.hv = CoopHvMode::InForce();
         s.side = CoopHvSideGame::MySide();
+        if (s.hv.on && s.hv.host_sides && s.hosting) {   // (the host's player rows)
+            for (const auto& row : Players()) {
+                s.sides.push_back({row.number, row.name, CoopHvSideGame::SideOf(row.number)});
+            }
+        }
         s.round_running = CoopHvSideGame::RoundRunning();
         s.dbno = rules.on;
         s.dbno_bleed_s = rules.bleed_s;

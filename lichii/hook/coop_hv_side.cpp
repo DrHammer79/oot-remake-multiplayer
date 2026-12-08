@@ -57,6 +57,16 @@ std::optional<Command> Parse(std::string_view text) {
             c.side = proto::kHvSideOther;
         } else {
             c.kind = Command::Kind::side_bad;
+            const std::string_view rest = *arg;
+            const auto space = rest.find_last_of(' ');
+            if (space != std::string_view::npos) {
+                const std::string_view word = rest.substr(space + 1), who = Trim(rest.substr(0, space));
+                if (!who.empty() && (word == "hero" || word == "villain")) {
+                    c.kind = Command::Kind::side_set;
+                    c.side = static_cast<std::uint8_t>(word == "hero" ? proto::HvSide::hero : proto::HvSide::villain);
+                    c.target = std::string(who);
+                }
+            }
         }
         return c;
     }
@@ -146,6 +156,8 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 }
             } else if (own_reason == proto::SideReason::villains_full) {
                 lines.push_back("Every Villain place is taken: you stay a Hero.");
+            } else if (own_reason == proto::SideReason::host_picks) {
+                lines.push_back("The host picks the sides.");
             } else if (own_reason == proto::SideReason::downed) {
                 lines.push_back("You change sides once you are up.");
             } else if (own_reason == proto::SideReason::round_running) {
