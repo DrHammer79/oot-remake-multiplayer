@@ -65,10 +65,13 @@ class Pin(unittest.TestCase):
         pin = sb.read_pin(os.path.join(REPO, "hookshot", "PIN-v4"))
         w = sb.bases(pin, "windows-x64")
         self.assertEqual(w[0][1], pin["tag"], "the first Windows base is the pinned release (its pack is reused)")
-        self.assertEqual(w[0][3], "longshot-builder-v4.0.0-windows-x64.exe")
+        self.assertEqual(w[0][3], "longshot-builder-v4.1.0-windows-x64.exe")
         # (the stock file P0 downloaded and checked against the release's SHA256SUMS: builder= says the same)
         self.assertIn(w[0][2], pin["builder"])
-        self.assertEqual(sb.bases(pin, "linux-x64")[0][3], "longshot-builder-v4.0.0-linux-x64")
+        self.assertEqual(sb.bases(pin, "linux-x64")[0][3], "longshot-builder-v4.1.0-linux-x64")
+        # (v4.0.0 stays a base: a player still on it gets a delta too)
+        self.assertEqual([b[1] for b in w], ["v4.1.0", "v4.0.0"])
+        self.assertEqual([b[1] for b in sb.bases(pin, "linux-x64")], ["v4.1.0", "v4.0.0"])
         url, sha, member = sb.zstd_pin(pin)
         self.assertTrue(url.startswith("https://github.com/facebook/zstd/releases/download/"))
         self.assertEqual((len(sha), member.endswith("zstd.exe")), (64, True))
@@ -210,6 +213,46 @@ class Delta(unittest.TestCase):
         os.remove(out)
         self.assertEqual(sb.main(["apply", "--base", base, "--delta", delta, "--sha256", SHA_A, "--out", out]), 1)
         self.assertFalse(os.path.exists(out) or os.path.exists(out + ".part"), "nothing left of a wrong result")
+
+
+class ReleaseAction(unittest.TestCase):
+    """The tag's run never replaces a release's builder files: the kits carry the release's list."""
+    FULL = {"name": "squadala-builder-0.14.0-linux-x64", "size": 10, "sha256": SHA_A}
+    DELTA = {"name": "squadala-builder-0.14.0-linux-x64-from-v4.0.0.zst", "size": 3, "sha256": SHA_B}
+    LIST = {"platforms": {"linux-x64": {"full": FULL, "deltas": {SHA_B: DELTA}}}}
+
+    def assets(self, *files):
+        return [{"name": f["name"], "size": f["size"], "digest": "sha256:" + f["sha256"]} for f in files]
+
+    def whole(self):
+        return self.assets(self.FULL, self.DELTA, {"name": "squadala-builders.json", "size": 1, "sha256": SHA_A})
+
+    def test_no_builder_file_uploads(self):
+        kit = {"name": "Squadala-v0.14.0-linux.zip", "size": 5, "sha256": SHA_A}
+        self.assertEqual(sb.release_action(self.assets(kit), None), "upload")
+
+    def test_whole_set_is_kept(self):
+        self.assertEqual(sb.release_action(self.whole(), self.LIST), "keep")
+
+    def test_other_or_partial_set_fails(self):
+        other = dict(self.FULL, sha256=SHA_B)
+        short = dict(self.FULL, size=9)
+        for assets, listed in ((self.assets(other, self.DELTA), self.LIST), (self.assets(short, self.DELTA), self.LIST),
+                               (self.assets(self.FULL), self.LIST), (self.assets(self.FULL), None)):
+            with self.subTest(assets=assets, listed=bool(listed)):
+                with self.assertRaises(sb.Fail):
+                    sb.release_action(assets, listed)
+
+    def test_command_reads_gh_json(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        assets, listed = os.path.join(d, "assets.json"), os.path.join(d, "list.json")
+        with open(assets, "w", encoding="utf-8") as f:
+            json.dump({"assets": self.whole()}, f)
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(self.LIST, f)
+        self.assertEqual(sb.main(["release-action", "--assets", assets, "--list", listed]), 0)
+        self.assertEqual(sb.main(["release-action", "--assets", assets, "--list", listed + ".none"]), 1)
 
 
 if __name__ == "__main__":

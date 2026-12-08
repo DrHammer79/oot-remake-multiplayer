@@ -2,7 +2,7 @@
 # Dot-source it (with longshot-find.ps1, coop-ini.ps1, kit-paths.ps1) and call Invoke-SquadalaV4Start, or the steps one by one (tests).
 #
 # The ONE mechanism (design section 2): Squadala is a version folder of its own, <Squadala home>\longshot-<tag>\ with
-# OUR Longshot.exe (v4.0.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
+# OUR Longshot.exe (v4.1.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
 # the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0027). It builds with
 # LONGSHOT_CACHE = the player's own builder cache, so only our changed files are compiled again (p0: 147 s vs 664 s).
 # Nothing under a Longshot folder is written (section 4.1); the cache is only named to the builder, never touched.
@@ -16,15 +16,17 @@ $script:SquadalaFreeBytes = 4GB   # program 0.16 + game ~1.5 + pack 1.7 GB (p1-l
 # The puppet pack made beside the build (phase I6): puppet-pack.ps1's Squadala functions (dot-sourced: functions only).
 $script:SquadalaPackScript = Join-Path $PSScriptRoot 'puppet-pack.ps1'
 if (Test-Path -LiteralPath $script:SquadalaPackScript) { . $script:SquadalaPackScript }
+# The start's license question per upscaler (design-v4-dlss P2): upscalers-v4.ps1 (functions only).
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'upscalers-v4.ps1')) { . (Join-Path $PSScriptRoot 'upscalers-v4.ps1') }
 
 # The program the kit carries and what it is made from: $null when this kit has no v4 program (the 0.13 start then).
-#   { Exe; MadeFor ('v4.0.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
+#   { Exe; MadeFor ('v4.1.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
 # The release's list of Squadala's program (longshot-delta.ps1: Read-SquadalaBuilders, Install-SquadalaBuilder).
 $script:SquadalaDeltaScript = Join-Path $PSScriptRoot 'longshot-delta.ps1'
 if (Test-Path -LiteralPath $script:SquadalaDeltaScript) { . $script:SquadalaDeltaScript }
 
 # Where Squadala's program comes from: $null when this kit has none (the 0.13 start then).
-#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.0.0'); Bases (released SHA-256s of the Longshot
+#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.1.0'); Bases (released SHA-256s of the Longshot
 #     it is made from); Manifest, List, Zstd (scripts\squadala-builders.json read, its path, the kit's zstd.exe) or $null }
 # A kit with the list takes it first (its tag; its windows-x64 deltas' bases), the carried program then only as fallback.
 function Get-SquadalaProgramSource([string]$Kit) {
@@ -211,7 +213,7 @@ function Get-SquadalaUpdateWords($Was, $Stamp, [bool]$ProgramChanged) {
 # $Dir (kept by "Uninstall Squadala.bat") is the player's Squadala saves: left as it is, nothing copied over it.
 # $script:SquadalaSavesFrom says where the saves came from: 'v3', 'longshot', 'kept' or ''.
 $script:SquadalaSavesFrom = ''
-function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string[]]$Upscalers, [string]$V3Game = '') {
+function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string]$V3Game = '') {
     $script:SquadalaSavesFrom = ''
     $file = Join-Path $Dir 'profile.json'
     if (Test-Path -LiteralPath $file) { return $false }
@@ -219,8 +221,8 @@ function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string
     $theirs = if ($From) { Read-LongshotJson (Join-Path $From 'profile.json') } else { $null }
     $p = [ordered]@{ v = 1; name = 'Squadala' }
     if ($Game) { $p.game = $Game }
-    $ups = if ($theirs -and $theirs.upscalers) { @($theirs.upscalers) } else { @($Upscalers | Where-Object { $_ }) }
-    if ($ups.Count) { $p.upscalers = $ups }
+    # (no upscalers or licenses copied: only the builder writes them, after the start's license question;
+    # design-v4-dlss P2, Get-SquadalaStartUpscalerArgs)
     if ($theirs -and $theirs.language) { $p.language = [string]$theirs.language }
     if ($From) { $p.copy_of = (Split-Path -Leaf $From) }
     $saves = Join-Path $Dir 'saves'
@@ -595,8 +597,11 @@ function Update-SquadalaRandoSeeds([string]$SqHome, [string]$ProfileDir, [string
 # How many games this v4 start opens (design-local-coop-layouts phase 2, Round 4). No -Ask (kit-mode autotest, a restart
 # from the game's menu): OOT_COOP_LOCAL_PLAYERS 2-4, else 1, as before. -Ask: local-coop.ps1 Read-KitLocalPlayers, the
 # same choice as the 0.13 start (play.ps1): OOT_COOP_LOCAL_PLAYERS answers outright, OOT_COOP_LOCAL_SETUP=1 opens the
-# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup.
-function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
+# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup. -Restart (the game's
+# menu restarted one game, play.ps1 -RestartOf): 1, as the 0.13 start (play.ps1): one game restarts, whatever
+# OOT_COOP_LOCAL_PLAYERS the old game had (a local session's games 2-4 restart on their own: CoopLocalStart::LocalSeat).
+function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask, [switch]$Restart) {
+    if ($Restart) { return 1 }
     if (-not $Ask) {
         if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { return [int]$env:OOT_COOP_LOCAL_PLAYERS }
         return 1
@@ -606,7 +611,8 @@ function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
 }
 
 # $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
-function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal) {
+# $Restart: a restart from the game's menu (play.ps1 -RestartOf): one game, Get-SquadalaV4LocalPlayers -Restart.
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -672,7 +678,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         return 1
     }
     $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' }
-    $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $(if ($base) { $base.Upscalers } else { @() }) $v3Game
+    $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $v3Game
     if ($made) {
         switch ($script:SquadalaSavesFrom) {
             'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder is left as it is.' }
@@ -691,6 +697,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         profile_from = $(if ($base) { $base.Profile } else { '' }); game = $game
         kit_version = $stamp.Version; module_sha256 = $stamp.Module
     }
+    # (design-v4-dlss P2: the upscalers whose license was asked, kept across starts; the answer is in the profile)
+    $upsAsked = if (Get-Command Get-SquadalaUpscalersAsked -ErrorAction SilentlyContinue) { Get-SquadalaUpscalersAsked $was } else { @{} }
+    $record.upscalers_asked = $upsAsked
     # (the fast check's sizes and times only once the game is built with this program: a build cut off checks again)
     Write-SquadalaInstallJson $sq $record
     Set-SquadalaShortcut $Kit
@@ -718,7 +727,17 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
-    $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
+    # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
+    # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
+    $upArgs = @()
+    if (Get-Command Get-SquadalaStartUpscalerArgs -ErrorAction SilentlyContinue) {
+        $upArgs = @(Get-SquadalaStartUpscalerArgs $Kit $base $profileDir $upsAsked)
+        $record.upscalers_asked = $upsAsked
+        Write-SquadalaInstallJson $sq $record
+    }
+    $began = [DateTime]::UtcNow
+    if (Get-Command Get-SquadalaBuildBegan -ErrorAction SilentlyContinue) { $began = Get-SquadalaBuildBegan }
+    $code = Invoke-SquadalaBuilder $exe (@('build', '--profile', $profileDir, '--game', $game, '--output', 'user') + $upArgs) $cache 'Building' $pack
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
@@ -732,6 +751,20 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     Complete-SquadalaCharacterSelect $Kit $csMods $code
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
+    # (design-v4-dlss P2: what the build.log says of the upscalers; dropped or license not accepted -> asked again)
+    # (not on 123: another start holds the profile, the build.log is that one's or an older one)
+    if ($code -ne 123 -and (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue)) {
+        $upEv = @(Get-SquadalaUpscalerEvents $cache @() $exe $began)   # (this start's build.log only)
+        foreach ($e in $upEv) {
+            Write-Host $e.Line -ForegroundColor Yellow
+            if ($e.Code -notin @('download_failed', 'upscaler_left_out')) { $upsAsked.Remove($e.Name) }
+        }
+        $record.upscalers_asked = $upsAsked
+        if ($upEv) { Write-SquadalaInstallJson $sq $record }
+        $mine = @(Get-SquadalaUpscalers $profileDir)
+        $builtIn = @($mine | Where-Object { $n = $_; (Test-SquadalaLicenseHeld $profileDir $n) -and -not ($upEv | Where-Object { $_.Name -eq $n }) })
+        Write-Host ("  (upscalers: built in {0} | chosen {1})" -f $(if ($builtIn) { $builtIn -join ', ' } else { 'none' }), $(if ($mine) { $mine -join ', ' } else { 'none' }))
+    }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }
     if ($code -ne 0) {
         Write-Host "The game build did not finish (code $code). Longshot's window said why; its log is build.log in $cache\work." -ForegroundColor Yellow
@@ -751,7 +784,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
-    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal
+    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal -Restart:$Restart
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)

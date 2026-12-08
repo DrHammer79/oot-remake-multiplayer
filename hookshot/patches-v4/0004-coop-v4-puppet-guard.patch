@@ -1,19 +1,19 @@
 coop: v4 puppet guard (v3 0002): coop.puppetHair jump sites + the null page
 
-Base: Longshot v4.0.0 + patches-v4 0001-0003. Apply with: git apply hookshot/patches-v4/0004-coop-v4-puppet-guard.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0003. Apply with: git apply hookshot/patches-v4/0004-coop-v4-puppet-guard.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 2f921c9a6..1ab567945 100644
+index b91428158..8fbd96347 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -308,3 +308,5 @@ save.fileSlotThird	system/save-slots
+@@ -315,3 +315,5 @@ save.fileSlotThird	system/save-slots
  coop.frameRare	core
  coop.frame	core
  coop.aiHold	core
 +coop.puppetHair	core
 +coop.puppetHairPart	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index c2f149a89..d41e3e1b4 100644
+index 1a883b548..74e96b123 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
 @@ -113,6 +113,8 @@ pub fn callbacks() -> Vec<EngineCallback> {
@@ -26,7 +26,7 @@ index c2f149a89..d41e3e1b4 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index b781ed4d8..2c133f324 100644
+index a74331d28..dd67abf96 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -131,6 +131,10 @@ unsafe extern "C" {
@@ -56,10 +56,10 @@ index 451899f91..f94e9bdb8 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 86030299c..cf2220350 100644
+index b0f74ac6f..e00d2f671 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -3914,3 +3914,36 @@ signature = "d63f0100 79418aa8"   # (blr x8; ldrh w8, [x21, #0xc4])
+@@ -4020,3 +4020,36 @@ signature = "d63f0100 79418aa8"   # (blr x8; ldrh w8, [x21, #0xc4])
  offset = 0x2fc
  at = "after"
  builds.e0f3ccfa = { fn = "f_80389b00" }
@@ -210,10 +210,10 @@ index 000000000..1af3d2315
 +}
 +#endif
 diff --git a/host/game_host.h b/host/game_host.h
-index f3473f8da..331c77a23 100644
+index 876473334..cbfaa9f58 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -195,6 +195,8 @@ int hos_zstd_stream(Ctx *c);
+@@ -198,6 +198,8 @@ int hos_zstd_stream(Ctx *c);
  int hos_coop_site_frame_rare(Ctx *c);
  int hos_coop_site_frame(Ctx *c);
  int hos_coop_site_hold(Ctx *c);

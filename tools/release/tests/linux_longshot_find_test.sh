@@ -111,8 +111,14 @@ got=$(longshot_read "$sa" asked)
 check 'a program that does not answer info: still found, no platform or build folder' eq "$(get "$got" platform)$(get "$got" build)|$(get "$got" exe)" "|$sa/Longshot"
 
 # --- The known base is read, never copied -----------------------------------------------------------------------
+# PIN-v4 lists every linux-x64 base it makes a delta from: the pinned tag's first (the CI reuse base), then older
+# releases kept so their players still get a delta (v4.1.0, then v4.0.0). One SHA-256 a line, in PIN order.
 pinned=$(longshot_bases "$repo/hookshot/PIN-v4")
-check 'PIN-v4: its linux-x64 base' eq "${#pinned}" 64
+pin_tag=$(pin_get "$repo/hookshot/PIN-v4" tag)
+pin_linux=$(for item in $(pin_get "$repo/hookshot/PIN-v4" bases); do [[ $item == linux-x64/* ]] && printf '%s\n' "$item"; done)
+check 'PIN-v4: its linux-x64 bases, one SHA-256 a line, in PIN order' eq "$pinned" "$(printf '%s\n' "$pin_linux" | sed 's#.*/##')"
+check 'PIN-v4: every linux-x64 base is a SHA-256' eq "$(printf '%s\n' "$pinned" | grep -cvxE '[0-9a-f]{64}')" 0
+check 'PIN-v4: the pinned tag is the first linux-x64 base' eq "$(printf '%s\n' "$pin_linux" | head -n1 | cut -d/ -f2)" "$pin_tag"
 cat >"$tmp/squadala-builders.json" <<JSON
 {
  "platforms": {

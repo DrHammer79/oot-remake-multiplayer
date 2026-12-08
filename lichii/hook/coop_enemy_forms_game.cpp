@@ -45,6 +45,7 @@
 #include "coop_lift_prompt.h"
 #include "coop_link_sound.h"
 #include "coop_objects.h"
+#include "coop_pose.h"  // anim-sync P4: our form as a pose source (SetSources)
 #include "coop_puppet.h"
 #include "coop_ride.h"
 #include "coop_pvp_stun_game.h"  // design-pvp-nut-stun phase 2: a stunned form gets no input
@@ -1816,6 +1817,20 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     s.main_base.store(main_base, std::memory_order_release);
     g_event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
     g_menu.store(menu, std::memory_order_release);    // (design-form-move P1 (3) M3: a menu over play: Wait once)
+    // anim-sync P4 (design-anim-sync-p4-r3 step 5): our live form is CoopPose's form source, its pose sent beside
+    // Link's (each other game writes it on their copy of our form at its world build). LICHII_COOP_FORM_POSE=0: none.
+    {
+        static std::uint64_t source = 0;
+        const std::uint64_t form = CoopPose::FormPoseOn() && s.form_live.load(std::memory_order_acquire)
+                                       ? s.form_actor.load(std::memory_order_acquire)
+                                       : 0;
+        if (form != source) {
+            source = form;
+            CoopPose::SetSources(CoopPose::SourceKind::form,
+                                 form != 0 ? std::vector<std::uint64_t>{form} : std::vector<std::uint64_t>{});
+            Say(form != 0 ? "our form's pose is sent with ours (anim-sync P4)" : "our form's pose is no longer sent");
+        }
+    }
     if (!f.pack) {
         f.pack = InstalledForms();
         {

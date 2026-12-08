@@ -4,7 +4,7 @@
 #
 #   . scripts\longshot-delta.ps1
 #   $m = Read-SquadalaBuilders <kit>\scripts\squadala-builders.json
-#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.0.0 -Zstd <kit>\scripts\zstd.exe `
+#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.1.0 -Zstd <kit>\scripts\zstd.exe `
 #           [-Base <their Longshot.exe> -BaseSha256 <longshot_release.json's full.sha256>]
 #   $r: Via (present | delta | full), Sha256 (the file AS RELEASED, what install.json keeps), Windowed, BaseTag,
 #       Downloaded (bytes). Throws when not even the full file could be had; nothing old is replaced before the new
