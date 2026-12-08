@@ -781,8 +781,9 @@ that differ from their defaults: `hv_villains` (1 to 15, default 1), `hv_villain
 default), `hv_hero_respawns` (0 to 20 or `unlimited`; with no entry unlimited in free play, 3 in rounds),
 `hv_bonus_pct` (0 to 400, default 100), `hv_friendly_fire` (default `off`), `hv_rounds` (default `off`),
 `hv_round_goal` (`survive`, the default, or `banish`), `hv_round_min` (2 to 60, default 10), `hv_eject_s` (0 to 60,
-default 10), `hv_leave_s` (0 to 30, default 3). No entry: the default. The server reads them (sides, takes, hits and
-rounds are its own), keeps the mode off in a race, and resets them when the session empties.
+default 10), `hv_leave_s` (0 to 30, default 3), `hv_hop_s` (0 to 30, default 3; used by the games, not the server). No
+entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
+race, and resets them when the session empties.
 
 ### Lobby (protocol 11, `LOBBY_ACTION`, `LOBBY_MUTES`, `LOBBY_RESULT`)
 
