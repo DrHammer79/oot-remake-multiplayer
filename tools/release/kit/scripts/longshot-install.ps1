@@ -328,6 +328,63 @@ function Get-SquadalaShaderLines([string]$Cache) {
     return ((Get-Content -LiteralPath $log.FullName -ErrorAction SilentlyContinue | Select-String -Pattern 'shader' | Select-Object -Last 5 | ForEach-Object { $_.Line }) -join "`n")
 }
 
+# A shader preparation that stopped (fix-shader-prepare-retry, player report 2026-12-08). Longshot v4.1's preparation run
+# ends when nothing has moved for 300 s (gpu/vk/vk_main.cpp prepare_watchdog, l.1746-1808) and leaves
+# longshot_prepare_skipped: the game then builds each shader when it is first drawn (vk_main.cpp:2137-2140), so loading
+# screens are long. The builder notes the failed inputs' key in <game>\cache\longshot_prepare_failed_key.txt
+# (build-driver build.rs:976-979, shaders.rs:1104-1129), and its fast check never prepares for that key again
+# (shaders.rs:1091-1101 would_prepare) until a driver, the renderer or the level changes. The kit tries ONCE more per
+# failed key: it removes the note before the build, so this start's build prepares again (a run that gets to its end removes
+# longshot_prepare_skipped, vk_main.cpp:2129, and the builder the note, shaders.rs:1361). The key tried is kept in
+# install.json (shader_retry): the same key again is said and left (no loop). Not on -Restart (the game's menu restart is
+# not made minutes longer; the next plain start tries). The start never waits on more than the build it runs anyway.
+# Returns @{ Action = 'none'|'retry'|'tried'|'later'|'builder'; Key; Lines }.
+function Get-SquadalaShaderRetry([string]$GameDir, [string]$Tried, [switch]$Restart) {
+    $r = @{ Action = 'none'; Key = ''; Lines = @() }
+    if (-not $GameDir) { return $r }
+    $failed = Join-Path $GameDir 'cache\longshot_prepare_failed_key.txt'
+    $hasSkip = Test-Path -LiteralPath (Join-Path $GameDir 'cache\longshot_prepare_skipped') -PathType Leaf
+    $key = ''
+    if (Test-Path -LiteralPath $failed -PathType Leaf) { try { $key = ([System.IO.File]::ReadAllText($failed)).Trim() } catch { } }
+    if (-not $hasSkip -and -not $key) { return $r }
+    $r.Key = $key
+    $stopped = 'The last shader preparation on this PC stopped (nothing moved for 5 minutes: the GPU driver or low memory), so the game builds each shader the first time it is drawn and loading screens are long.'
+    if (-not $key) {
+        # (no failed note, shaders.rs:1099 failed_before: the builder's own check prepares again in this build)
+        $r.Action = 'builder'
+        $r.Lines = @($stopped, '  shaders: Longshot prepares them again in this build.')
+        return $r
+    }
+    if ($key -eq $Tried) {
+        $r.Action = 'tried'
+        $r.Lines = @($stopped, "  shaders: already tried once more for this driver and game, not again. Update the GPU driver and close big programs (a new driver tries again by itself), or delete $failed to try at the next start.")
+        return $r
+    }
+    if ($Restart) {
+        $r.Action = 'later'
+        $r.Lines = @($stopped, '  shaders: tried once more at the next start from Start Squadala.bat (not on a restart from the game).')
+        return $r
+    }
+    try { Remove-Item -LiteralPath $failed -Force -ErrorAction Stop }
+    catch {
+        $r.Lines = @($stopped, "  shaders: $failed could not be removed ($($_.Exception.Message)): not tried again.")
+        return $r
+    }
+    $r.Action = 'retry'
+    $r.Lines = @($stopped, '  Preparing the shaders once more in this build (a few minutes; Longshot''s window shows it). If it stops again, the game still starts and it is not tried again.')
+    return $r
+}
+
+# After the build, how the one retry above ended (Action 'retry' or 'builder'): '' when there was none.
+function Get-SquadalaShaderRetryResult([string]$GameDir, [string]$Action, [int]$Code) {
+    if ($Action -notin @('retry', 'builder') -or -not $GameDir) { return '' }
+    if ($Code -ne 0) { return '  shaders: the build did not finish, so the preparation is tried once more at the next start.' }
+    $still = (Test-Path -LiteralPath (Join-Path $GameDir 'cache\longshot_prepare_failed_key.txt') -PathType Leaf) -or
+             (Test-Path -LiteralPath (Join-Path $GameDir 'cache\longshot_prepare_skipped') -PathType Leaf)
+    if ($still) { return '  shaders: the preparation stopped again: the game builds each shader when it is first drawn (not tried again for this driver).' }
+    return '  shaders: prepared again: loading screens should be short again.'
+}
+
 # Runs our program ($Exe) with $Arguments, LONGSHOT_CACHE = $Cache, and prints a line at least every 10 s while it
 # runs (its own window shows the progress; design-fix-526 fault 2: a silent console looks stuck). Returns its exit code.
 # $Beside: a puppet pack make running beside it (puppet-pack.ps1 Start-SquadalaPackMake, design-longshot4-install I6):
@@ -812,6 +869,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         longshot_sha256 = $(if ($base) { $base.Sha256 } else { '' }); cache = $cache
         profile_from = $(if ($base) { $base.Profile } else { '' }); game = $game
         kit_version = $stamp.Version; module_sha256 = $stamp.Module
+        # (the failed shader key the kit already tried once more: kept across starts, Get-SquadalaShaderRetry)
+        shader_retry = $(if ($was -and $was.shader_retry) { [string]$was.shader_retry } else { '' })
     }
     # (design-v4-dlss P2: the upscalers whose license was asked, kept across starts; the answer is in the profile)
     $upsAsked = if (Get-Command Get-SquadalaUpscalersAsked -ErrorAction SilentlyContinue) { Get-SquadalaUpscalersAsked $was } else { @{} }
@@ -823,8 +882,13 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $exe = Join-Path $versionDir 'Longshot.exe'
     $v4 = Get-KitV4Install $sq
     $built = $false
+    $l = $null
     if ($v4) { $l = Get-KitV4Layout $v4 $profileDir -Fresh; $built = [bool]($l -and $l.Present) }
     Write-Host (Get-SquadalaBuildWords $versionDir $cache $built)
+    # (a shader preparation that stopped last time: tried once more in this build, Get-SquadalaShaderRetry)
+    $retry = Get-SquadalaShaderRetry $(if ($l) { $l.GameDir } else { '' }) $record.shader_retry -Restart:$Restart
+    foreach ($line in $retry.Lines) { Write-Host $line -ForegroundColor Yellow }
+    if ($retry.Action -eq 'retry') { $record.shader_retry = $retry.Key; Write-SquadalaInstallJson $sq $record }
     $env:OOT_COOP_KIT = $Kit
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
@@ -869,6 +933,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     Complete-SquadalaCharacterSelect $Kit $csMods $code
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
+    $retryEnd = Get-SquadalaShaderRetryResult $(if ($l) { $l.GameDir } else { '' }) $retry.Action $code
+    if ($retryEnd) { Write-Host $retryEnd }
     # (design-v4-dlss P2: what the build.log says of the upscalers; dropped or license not accepted -> asked again)
     # (not on 123: another start holds the profile, the build.log is that one's or an older one)
     if ($code -ne 123 -and (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue)) {

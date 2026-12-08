@@ -249,6 +249,53 @@ squadala_build_words() {   # BUILT(0|1) CACHE
     else say 'Building the game for the first time on this PC: about 10 minutes.'; fi
 }
 
+# squadala_shader_retry GAMEDIR TRIED RESTART(0|1): the Windows kit's Get-SquadalaShaderRetry (longshot-install.ps1), same rules.
+# A shader preparation that stopped (Longshot's watchdog: nothing moved for 300 s; vk_main.cpp writes cache/longshot_prepare_skipped)
+# leaves cache/longshot_prepare_failed_key.txt (shaders.rs note_failed), and Longshot's own check (would_prepare) never prepares
+# again for that key. We try ONCE more per failed key: the note is removed before the build, so this build prepares again. The key
+# tried is kept in install.json (shader_retry): the same key again is said and left (no loop). Not on a restart from the game's
+# menu. Says its lines; leaves SQUADALA_SHADER_ACTION (none|retry|tried|later|builder) and SQUADALA_SHADER_KEY. Never fails a start.
+squadala_shader_retry() {
+    local dir=${1-} tried=${2-} restart=${3-0} failed key= skip=0 stopped
+    SQUADALA_SHADER_ACTION=none SQUADALA_SHADER_KEY=
+    [[ -n $dir ]] || return 0
+    failed=$dir/cache/longshot_prepare_failed_key.txt
+    [[ -f $dir/cache/longshot_prepare_skipped ]] && skip=1
+    if [[ -f $failed ]]; then key=$(tr -d '\r' <"$failed" 2>/dev/null | head -n1); key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}; fi
+    ((skip)) || [[ -n $key ]] || return 0
+    SQUADALA_SHADER_KEY=$key
+    stopped='The last shader preparation on this PC stopped (nothing moved for 5 minutes: the GPU driver or low memory), so the game builds each shader the first time it is drawn and loading screens are long.'
+    say "$stopped"
+    if [[ -z $key ]]; then
+        # (no failed note: Longshot's own check prepares again in this build)
+        SQUADALA_SHADER_ACTION=builder
+        say '  shaders: Longshot prepares them again in this build.'
+    elif [[ $key == "$tried" ]]; then
+        SQUADALA_SHADER_ACTION=tried
+        say "  shaders: already tried once more for this driver and game, not again. Update the GPU driver and close big programs (a new driver tries again by itself), or delete $failed to try at the next start."
+    elif ((restart)); then
+        SQUADALA_SHADER_ACTION=later
+        say '  shaders: tried once more at the next start from start-squadala.sh (not on a restart from the game).'
+    elif rm -f -- "$failed" 2>/dev/null && [[ ! -e $failed ]]; then
+        SQUADALA_SHADER_ACTION=retry
+        say "  Preparing the shaders once more in this build (a few minutes). If it stops again, the game still starts and it is not tried again."
+    else
+        say "  shaders: $failed could not be removed: not tried again."
+    fi
+    return 0
+}
+
+# squadala_shader_retry_result GAMEDIR ACTION CODE: after the build, how the one retry above ended ('' when there was none).
+squadala_shader_retry_result() {
+    local dir=${1-} action=${2-} code=${3-0}
+    [[ $action == retry || $action == builder ]] && [[ -n $dir ]] || return 0
+    if ((code != 0)); then say '  shaders: the build did not finish, so the preparation is tried once more at the next start.'
+    elif [[ -f $dir/cache/longshot_prepare_failed_key.txt || -f $dir/cache/longshot_prepare_skipped ]]; then
+        say '  shaders: the preparation stopped again: the game builds each shader when it is first drawn (not tried again for this driver).'
+    else say '  shaders: prepared again: loading screens should be short again.'; fi
+    return 0
+}
+
 # squadala_run PROGRAM CACHE WHAT ARGS...: our program with LONGSHOT_CACHE = CACHE, a line every 10 s while it runs.
 # Returns its exit code. (9>&-: it gets no copy of the start lock.)
 squadala_run() {
@@ -270,7 +317,7 @@ squadala_run() {
 squadala_install() {
     local kit=$1 repair=0 game_arg= sq list bases was_from= none= asked= found line how base= facts= theirs tag version_dir
     local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= stored= v3= built=0 code=0
-    local kit_release module_sha was_release was_module was_sha info build_dir record free
+    local kit_release module_sha was_release was_module was_sha info build_dir record free was_retry= retry_key=
     shift
     while (($#)); do
         case $1 in
@@ -386,14 +433,24 @@ squadala_install() {
         longshot_from "${base:-$asked}" longshot_none "$([[ -n $base ]] && echo no || echo yes)" longshot_tag "$base_tag"
         longshot_sha256 "$base_sha" cache "$cache" profile_from "$base_profile" game "$game"
         kit_version "$kit_release" module_sha256 "$module_sha")
+    # (the failed shader key the kit already tried once more: kept across starts, squadala_shader_retry)
+    was_retry=$(squadala_install_get shader_retry) || was_retry=
+    record+=(shader_retry "$was_retry")
     build_dir=$(squadala_install_get game_dir) || build_dir=
     [[ -n $build_dir && -d $build_dir ]] && built=1
     squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
 
     squadala_build_words "$built" "$cache"
+    # (a shader preparation that stopped last time: tried once more in this build; never stops the start)
+    squadala_shader_retry "$([[ $built == 1 ]] && echo "$build_dir")" "$was_retry" "${SQUADALA_RESTART:-0}"
+    if [[ $SQUADALA_SHADER_ACTION == retry ]]; then
+        record=("${record[@]:0:${#record[@]}-2}" shader_retry "$SQUADALA_SHADER_KEY")
+        squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
+    fi
     export OOT_COOP_KIT=$kit/data
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
+    squadala_shader_retry_result "$([[ $built == 1 ]] && echo "$build_dir")" "$SQUADALA_SHADER_ACTION" "$code"
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi
     if ((code != 0)); then
         say "The game build did not finish (code $code). The builder said why above; its log is build.log in $cache/work."
