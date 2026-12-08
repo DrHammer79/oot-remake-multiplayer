@@ -191,6 +191,43 @@ squadala_new_profile() {
     printf '%s\n' "$json" >"$dir/profile.json.new" && mv -f "$dir/profile.json.new" "$dir/profile.json"
 }
 
+# squadala_profile_game DIR: the game file the Squadala profile DIR names (profile.json "game"; a relative one is the
+# profile's, as the builder reads it). Fails when it names none.
+squadala_profile_game() {
+    local g
+    g=$(json_str "$1/profile.json" game) && [[ -n $g ]] || return 1
+    [[ $g == /* ]] || g=$1/$g
+    printf '%s\n' "$g"
+}
+
+# squadala_set_profile_game DIR GAME: profile.json's "game" (the first, as json_str reads it) set to GAME, or put first in
+# the object when it has none; every other byte kept. Written as Longshot's editors do: under DIR/.longshot-edit.lock
+# (flock, waited for up to 2 s, when flock is there), the new text to profile.json.bak first, then profile.json
+# rewritten in place, the .bak removed.
+squadala_set_profile_game() {
+    local file=$1/profile.json text next v re='"game"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"'
+    [[ -f $file ]] || return 0
+    v="\"game\": \"$(json_esc "$2")\""
+    (
+        if command -v flock >/dev/null 2>&1; then
+            exec 9>"$1/.longshot-edit.lock" || exit 1
+            flock -w 2 9 || exit 1
+        fi
+        text=$(cat -- "$file"; printf x) || exit 1
+        text=${text%x}
+        if [[ $text =~ $re ]]; then
+            next=${text%%"${BASH_REMATCH[0]}"*}$v${text#*"${BASH_REMATCH[0]}"}
+        elif [[ $text == *'{'* ]]; then
+            local rest=${text#*'{'} sep=', '
+            [[ $rest =~ ^[[:space:]]*\} ]] && sep=
+            next=${text%%'{'*}'{'$v$sep$rest
+        else
+            exit 1
+        fi
+        printf '%s' "$next" >"$file.bak" && printf '%s' "$next" >"$file" && rm -f -- "$file.bak"
+    )
+}
+
 # squadala_write_install HOME KEY VALUE...: install.json, what was found and made; written beside, then moved over.
 squadala_write_install() {
     local to=$1/install.json sep=
@@ -232,7 +269,7 @@ squadala_run() {
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
     local kit=$1 repair=0 game_arg= sq list bases was_from= none= asked= found line how base= facts= theirs tag version_dir
-    local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= v3= built=0 code=0
+    local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= stored= v3= built=0 code=0
     local kit_release module_sha was_release was_module was_sha info build_dir record free
     shift
     while (($#)); do
@@ -302,7 +339,14 @@ squadala_install() {
 
     profile=$(squadala_profile_dir)
     game=$game_arg
-    [[ -n $game ]] || game=$(json_str "$profile/profile.json" game) || game=
+    # (every stored path is checked before it is used: the profile's game file that is gone (moved, renamed, its drive not
+    # mounted, a reinstall after an uninstall that kept the profile) is said and the next source is asked; the answer is
+    # stored in the profile below, so a dead path is never taken again; Resolve-SquadalaGame on Windows)
+    stored=$(squadala_profile_game "$profile") || stored=
+    if [[ -z $game && -n $stored ]]; then
+        if [[ -f $stored ]]; then game=$stored
+        else say "Your game file is not at $stored any more (moved, renamed, or its drive is not mounted)."; fi
+    fi
     [[ -z $game && -n $base_game && -f $base_game ]] && game=$base_game
     if [[ -z $game && -f $kit/data/game-files.txt ]]; then
         IFS= read -r game <"$kit/data/game-files.txt" || true
@@ -332,6 +376,10 @@ squadala_install() {
     elif ((code != 2)); then
         say "Squadala's profile could not be made in $profile."
         return 1
+    fi
+    if ((code == 2)) && [[ $stored != "$game" ]]; then
+        squadala_set_profile_game "$profile" "$game" ||
+            say "The game file's new place could not be stored in Squadala's profile (the next start asks again)."
     fi
     [[ -n $cache ]] || cache=$(longshot_cache "$version_dir")
     record=(v 1 kit "$kit" version_dir "$version_dir" program_sha256 "$SQUADALA_SHA" made_for "v$tag"
