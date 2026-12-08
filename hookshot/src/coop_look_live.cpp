@@ -38,6 +38,7 @@
 #include "coop_look_share.h"
 #include "coop_look_tunic.h"
 #include "coop_pause_files.h"
+#include "coop_profile_mods.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
 #include "coop_runtime.h"
@@ -121,9 +122,10 @@ private:
     hos_coop_texture_override_fn override_ = nullptr;
 };
 
-// The puppet pack where Build-Hookshot-Coop.bat puts it (hookshot-build.ps1).
+// The puppet pack where the kit puts it: v3 Build-Hookshot-Coop.bat (hookshot-build.ps1) beside the game, Longshot 4
+// the profile's mods folder (CoopProfileMods::PackDir, design-v4-kit-mods P2).
 fs::path LookDir() {
-    return CoopRuntime::GameDir() / "mods" / "contents" / "0400486024DEC000" / "coop-puppet" / "coop_look";
+    return CoopProfileMods::PackDir(CoopRuntime::GameDir()) / "coop_look";
 }
 
 std::optional<std::vector<std::uint8_t>> ReadFile(const fs::path& p) {

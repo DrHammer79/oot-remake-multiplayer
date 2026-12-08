@@ -40,6 +40,18 @@ bool OurInputOff();
 // throw-fable-2: thrown, flying and out of the carrier's hands: our Link's buttons are NOT held off (its sticks are):
 // the game's own jump attack out of Fall. Only meaningful while OurInputOff(). Any thread.
 bool OurFlightButtons();
+// design-carry-free-actions P1, any thread: our Link is held in the carrier's hands and free to act (its items, sword
+// and shield; it never moves: CoopLiftPlayer::HeldVerb at the action-verb wrap). CoopLiftPlayer::HeldFreeRule without
+// its menu term: the hookshot sites add CoopPauseWorld::OurInputOff. LICHII_COOP_CARRY_FREE=0 (kill switch until P3): false.
+bool HeldFree();
+// LICHII_COOP_CARRY_FREE_AIMSTICK=1 (off by default; design N5): the move stick passes while our held Link aims
+// (CoopLiftPlayer::AimStickPass), and then is no struggle (CoopLiftPlayer::StruggleMask). Any thread.
+bool CarryFreeAimStick();
+// Game threads (the action-verb wrap): one main-slot ask of our held Link and what HeldVerb made of it; counted, the
+// present thread logs each passed verb once per hold and the counts at the hold's end.
+void NoteHeldAsk(std::int32_t asked, CoopLiftPlayer::HeldAsk what, std::int32_t main_now);
+// Game threads: the input-off wrap (wrap 18) ran for a check while our Link was held free (expected never: it is dead).
+void NoteHeldWrap18();
 
 
 // Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose

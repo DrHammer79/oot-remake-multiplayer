@@ -282,18 +282,24 @@ static inline int hos_coop_mods_up(const char *dir, int up, char *out, size_t ca
    downloaded mod could bring) or a variable names. Windows: <kit>\tools\puppet_pack\merge_tables.py and the kit's own
    Python, <kit>\hookshot\tools\python\python.exe. Linux (the kit is its data folder): <kit>/tools/puppet_pack/
    merge_tables.py, the builder's Python <kit>/builder/image/usr/python/bin/python3, else the system's
-   /usr/bin/python3 (as start.sh, by its fixed path). 1, or 0 when there is no such file here or it does not fit. */
+   /usr/bin/python3 (as start.sh, by its fixed path). 1, or 0 when there is no such file here or it does not fit.
+   HOS_COOP_MODS_KIT_PYTHON_HOME (Longshot 4, design-v4-kit-mods P2): `kit` is then the MODULE HOME (<version>\squadala)
+   and the answer the pinned Python the v4 start keeps in Squadala home (puppet-pack.ps1 Get-SquadalaPackPython):
+   <home>\..\..\python\python.exe; Linux <home>/../../python/bin/python3. */
 #define HOS_COOP_MODS_KIT_TOOL 0
 #define HOS_COOP_MODS_KIT_PYTHON 1
 #define HOS_COOP_MODS_KIT_PYTHON_SYSTEM 2
+#define HOS_COOP_MODS_KIT_PYTHON_HOME 3
 static inline int hos_coop_mods_kit_file(const char *kit, int which, char *out, size_t cap) {
     static const char *const tool[] = {"tools", "puppet_pack", "merge_tables.py", NULL};
 #ifdef _WIN32
     static const char *const python[] = {"hookshot", "tools", "python", "python.exe", NULL};
+    static const char *const home_python[] = {"..", "..", "python", "python.exe", NULL};
 #else
     static const char *const python[] = {"builder", "image", "usr", "python", "bin", "python3", NULL};
+    static const char *const home_python[] = {"..", "..", "python", "bin", "python3", NULL};
 #endif
-    const char *const *parts = which == HOS_COOP_MODS_KIT_TOOL ? tool : python;
+    const char *const *parts = which == HOS_COOP_MODS_KIT_TOOL ? tool : which == HOS_COOP_MODS_KIT_PYTHON_HOME ? home_python : python;
     size_t n = strlen(kit), i;
     if (which == HOS_COOP_MODS_KIT_PYTHON_SYSTEM) {
 #ifdef _WIN32
@@ -302,7 +308,7 @@ static inline int hos_coop_mods_kit_file(const char *kit, int which, char *out, 
         return snprintf(out, cap, "/usr/bin/python3") < (int)cap;
 #endif
     }
-    if (which != HOS_COOP_MODS_KIT_TOOL && which != HOS_COOP_MODS_KIT_PYTHON) return 0;
+    if (which != HOS_COOP_MODS_KIT_TOOL && which != HOS_COOP_MODS_KIT_PYTHON && which != HOS_COOP_MODS_KIT_PYTHON_HOME) return 0;
     if (!n || n >= cap) return 0;
     memcpy(out, kit, n + 1);
     for (i = 0; parts[i]; i++) {

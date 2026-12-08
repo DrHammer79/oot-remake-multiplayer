@@ -91,6 +91,11 @@ function Set-KitSessionLists([switch]$Fov, [string]$ProfileDir = '') {
 # answer) was 2 to 4. No key, Enter, N or 1 = 1 game. OOT_COOP_LOCAL_PLAYERS (1-4) sets it outright. A start with no
 # console (input from a file or a pipe: unattended) is always 1 player and waits for nothing.
 function Get-KitLocalPlayersLast([string]$Kit) {
+    # (phase 2: coop-options.ini local_players, written by the setup window; a 0.13.x local-players.txt is read, never written)
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { }
+    $v = "$(Get-KitLocalIniValue $text 'local_players')"
+    if ($v -match '^[1-4]$') { return [int]$v }
     $file = Join-Path $Kit 'hookshot\local-players.txt'
     try { if (Test-Path -LiteralPath $file) { $n = [int]"$(Get-Content -LiteralPath $file -TotalCount 1)".Trim(); if ($n -ge 1 -and $n -le 4) { return $n } } } catch { }
     return 1
@@ -113,30 +118,42 @@ $script:KitLocalInGame = 'or in the game: the - menu, Multiplayer, Local co-op, 
 function Show-KitLocalPlayersHint([string]$Kit) {
     $env:OOT_COOP_LOCAL_PRESSED = ''
     $env:OOT_COOP_LOCAL_HINT_AT = ''
-    if ("$env:OOT_COOP_LOCAL_PLAYERS".Trim() -match '^[1-4]$' -or -not (Test-KitLocalConsole)) { return }
+    # (OOT_COOP_LOCAL_SETUP=1, Start Squadala Local Co-op.bat: the setup window opens anyway, nothing to press or keep)
+    if ("$env:OOT_COOP_LOCAL_PLAYERS".Trim() -match '^[1-4]$' -or "$env:OOT_COOP_LOCAL_SETUP".Trim() -eq '1' -or -not (Test-KitLocalConsole)) { return }
     $file = Join-Path $Kit $script:KitLocalPressedName
     try { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force } } catch { }   # (a start before's)
     $env:OOT_COOP_LOCAL_PRESSED = $file
     $env:OOT_COOP_LOCAL_HINT_AT = "$([DateTime]::UtcNow.Ticks)"
-    $last = Get-KitLocalPlayersLast $Kit
-    if ($last -gt 1) { Write-Host "Local co-op: last time $last players on this PC. Squadala asks again before it starts more than one game." -ForegroundColor Cyan }
-    else { Write-Host "Local co-op (2 to 4 players on this PC): press 2, 3 or 4 in this window while Squadala starts, then answer its question ($($script:KitLocalInGame))." -ForegroundColor Cyan }
+    if (Test-KitLocalSaved $Kit) {
+        Write-Host "Local co-op: press L = last setup ($(Get-KitLocalSetupSummary $Kit)), S or 2-4 = set up local co-op ($($script:KitLocalInGame))." -ForegroundColor Cyan
+    } else {
+        Write-Host "Local co-op (2 to 4 players on this PC): press S or 2-4 = set up local co-op ($($script:KitLocalInGame))." -ForegroundColor Cyan
+    }
 }
 
-# A digit kept by Save-KitLocalDigit since the hint: $true once, the file taken out and the keeping ended (the
-# question's own keys are not kept for a next start).
+# The key kept by Save-KitLocalDigit since the hint ('2' to '4', 'L' or 'S'; '' none): once, the file taken out and the
+# keeping ended (the question's own keys are not kept for a next start).
 function Receive-KitLocalDigit {
     $file = "$env:OOT_COOP_LOCAL_PRESSED"
     $env:OOT_COOP_LOCAL_PRESSED = ''
-    if (-not $file) { return $false }
-    $got = $false
+    if (-not $file) { return '' }
+    $got = ''
     try {
         if (Test-Path -LiteralPath $file) {
-            $got = "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim() -match '^[2-4]$'
+            $c = "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim().ToUpperInvariant()
+            if ($c -match '^[2-4LS]$') { $got = $c }
             Remove-Item -LiteralPath $file -Force
         }
     } catch { }
     return $got
+}
+
+# (a key that asks for local co-op: 2, 3, 4, L or S, upper case; '' for any other)
+function Get-KitLocalKey($Key) {
+    if (-not $Key) { return '' }
+    $c = "$($Key.KeyChar)".ToUpperInvariant()
+    if ($c -match '^[2-4LS]$') { return $c }
+    return ''
 }
 
 # The seconds still to wait for a digit on a quick start: the hint stays on screen $script:KitLocalWindowSeconds from
@@ -175,47 +192,204 @@ function Read-KitLocalPlayersAnswer([int]$Last = 1, [int]$Seconds = 15, [scriptb
     return @{ Players = 1; Answered = $false }
 }
 
-# The digit counts from wherever it was pressed since the hint: a key still waiting here, or one an earlier key read
+# The key counts from wherever it was pressed since the hint: a key still waiting here, or one an earlier key read
 # kept (Receive-KitLocalDigit). A quick start (no update, no build: a second or two) waits out the hint's short window
-# with one line, so there is time to press it; a digit there makes it ask too. $ReadKey and $Pressed (the characters
-# pressed while the start ran): tests only. $Window: tests (seconds; -1 = what is left of the hint's window).
-function Read-KitLocalPlayers([string]$Kit, [int]$Seconds = 15, [scriptblock]$ReadKey = $null, [string[]]$Pressed = @(), [double]$Window = -1) {
+# with one line, so there is time to press it. design-local-coop-layouts phase 2: 2-4 or S = the setup window (that
+# count, S: the last one); L = the last setup (coop-options.ini local_layout; none saved: L = S), started without the
+# window when its plan has no Problems, else the window opens with them. No key = 1 game, no question (a saved setup
+# too: the hint line says L). OOT_COOP_LOCAL_SETUP=1 (Start Squadala Local Co-op.bat) = the window, pre-filled.
+# OOT_COOP_LOCAL_PLAYERS (1-4) answers outright (2-4 checked first: Problems open the window). $ReadKey and $Pressed
+# (the characters pressed while the start ran): tests only. $Window: tests (seconds; -1 = what is left of the hint's
+# window). $Monitors: tests (a monitor list instead of Windows').
+function Read-KitLocalPlayers([string]$Kit, [int]$Seconds = 15, [scriptblock]$ReadKey = $null, [string[]]$Pressed = @(), [double]$Window = -1,
+    [object[]]$Monitors = $null) {
     $given = "$env:OOT_COOP_LOCAL_PLAYERS".Trim()
-    if ($given -match '^[1-4]$') { return [int]$given }
-    if (-not $ReadKey -and -not (Test-KitLocalConsole)) { return 1 }
-    $last = Get-KitLocalPlayersLast $Kit
-    $kept = Receive-KitLocalDigit
-    $asked = $last -gt 1 -or $kept
+    $console = $ReadKey -or (Test-KitLocalConsole)
+    if ($given -match '^[1-4]$') {
+        $n = [int]$given
+        if ($n -ge 2 -and $console) {
+            $problems = @(Get-KitLocalProblems $Kit $n $Monitors)
+            if ($problems) { return Invoke-KitLocalSetup $Kit $n $problems $Seconds $ReadKey $Monitors }
+        }
+        return $n
+    }
+    # (the window needs a desktop, not a console: Start Squadala Local Co-op.bat's start opens it either way)
+    if ("$env:OOT_COOP_LOCAL_SETUP".Trim() -eq '1') { return Invoke-KitLocalSetup $Kit 0 @() $Seconds $ReadKey $Monitors }
+    if (-not $console) { return 1 }
+    $asked = Receive-KitLocalDigit
     if (-not $ReadKey) {
         try {
-            while ([Console]::KeyAvailable) {   # (only what was pressed already: no wait; a digit only makes it ask)
-                $k = [Console]::ReadKey($true)
-                if ("$($k.KeyChar)" -match '^[2-4]$') { $asked = $true }
+            while ([Console]::KeyAvailable) {   # (only what was pressed already: no wait; the last such key counts)
+                $k = Get-KitLocalKey ([Console]::ReadKey($true))
+                if ($k) { $asked = $k }
             }
         } catch { }
-    } elseif (@($Pressed | Where-Object { "$_" -match '^[2-4]$' }).Count) { $asked = $true }   # (tests: keys pressed during the start)
+    } else {
+        foreach ($c in $Pressed) { $k = Get-KitLocalKey ([pscustomobject]@{ KeyChar = "$c" }); if ($k) { $asked = $k } }   # (tests: keys pressed during the start)
+    }
     $left = if ($Window -ge 0) { $Window } else { Get-KitLocalWindowLeft }
     if (-not $asked -and $left -gt 0) {
         $end = (Get-Date).AddSeconds($left)
         $shown = -1
+        $keys = if (Test-KitLocalSaved $Kit) { 'L, S, 2, 3 or 4' } else { 'S, 2, 3 or 4' }
         while (-not $asked -and (Get-Date) -lt $end) {
             $now = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-            if ($now -ne $shown) { $shown = $now; Write-Host -NoNewline "`rLocal co-op: press 2, 3 or 4 now (the game starts in $now s; $($script:KitLocalInGame))  " }
+            if ($now -ne $shown) { $shown = $now; Write-Host -NoNewline "`rLocal co-op: press $keys now (the game starts in $now s; $($script:KitLocalInGame))  " }
             $key = if ($ReadKey) { & $ReadKey } else { try { if ([Console]::KeyAvailable) { [Console]::ReadKey($true) } } catch { $null } }
-            if ($key -and "$($key.KeyChar)" -match '^[2-4]$') { $asked = $true }
-            elseif (-not $asked) { Start-Sleep -Milliseconds 100 }
+            $asked = Get-KitLocalKey $key
+            if (-not $asked) { Start-Sleep -Milliseconds 100 }
         }
         Write-Host ''
     }
     if (-not $asked) { return 1 }
-    $a = Read-KitLocalPlayersAnswer $last $Seconds $ReadKey
-    if ($a.Answered) {
-        $file = Join-Path $Kit 'hookshot\local-players.txt'
-        try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null; [System.IO.File]::WriteAllText($file, "$($a.Players)`r`n") } catch { }
+    if ($asked -eq 'L' -and (Test-KitLocalSaved $Kit)) {
+        $n = [Math]::Max(2, (Get-KitLocalPlayersLast $Kit))
+        $problems = @(Get-KitLocalProblems $Kit $n $Monitors)
+        if ($problems) { return Invoke-KitLocalSetup $Kit $n $problems $Seconds $ReadKey $Monitors }
+        Write-Host "Starting the last setup: $(Get-KitLocalSetupSummary $Kit). Next start: press S to change it."
+        return $n
     }
-    if ($a.Players -gt 1) { Write-Host "Starting $($a.Players) games (local co-op). Next start: press 1 or N at the question for just you." }
-    else { Write-Host 'Starting 1 game (just you).' }
-    return $a.Players
+    $n = if ($asked -match '^[2-4]$') { [int]$asked } else { 0 }
+    return Invoke-KitLocalSetup $Kit $n @() $Seconds $ReadKey $Monitors
+}
+
+# ---- The setup's saved keys (design-local-coop-layouts phase 2; the window itself: local-setup.ps1) ----
+# A saved setup = the kit's coop-options.ini has local_layout (written by the setup window's Start, or by hand). A
+# 0.13.x hookshot\local-players.txt alone is not one: it only pre-fills the count.
+function Test-KitLocalSaved([string]$Kit) {
+    $text = ''
+    if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
+    return [bool]"$(Get-KitLocalIniValue $text 'local_layout')"
+}
+
+# Is this a Longshot 4 kit (the 0.14 start, longshot-install.ps1 Get-SquadalaProgramSource: longshot4\Longshot.exe and its
+# squadala-program.json)? Longshot 4 has no split screen (Start-KitLocalSplit is the 0.13 game's, patch 0047's views).
+# (the same rule, read here: the hint at Start Squadala's start comes before longshot-install.ps1 is loaded)
+function Test-KitLocalV4([string]$Kit) {
+    if (-not $Kit) { return $false }
+    $dir = Join-Path $Kit 'longshot4'
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'Longshot.exe') -PathType Leaf)) { return $false }
+    try { return [bool]"$(([System.IO.File]::ReadAllText((Join-Path $dir 'squadala-program.json')) | ConvertFrom-Json).made_for)" } catch { return $false }
+}
+
+# The ONE plan a setup starts (the setup window's picture, its Problems, Get-KitLocalProblems, Get-KitLocalSetupSummary):
+# $Choice = @{ Players; Split; Layout; Monitors; Share; Fit } (Get-KitLocalSetupStart's or the window's). Split screen is
+# only on the 0.13 game (-V4: never): one game, full screen on player 1's monitor (Start-KitLocalSplit; the views are
+# the game's own), else $Choice.Players games by Get-KitLocalPlan. Returns @{ Split (what the start does); Plan }.
+function Get-KitLocalSetupPlan([object[]]$Monitors, [hashtable]$Choice, [switch]$V4) {
+    $split = [bool]$Choice.Split -and -not $V4
+    $planChoice = if ($split) { @{ Layout = 'monitors'; Monitors = @(@($Choice.Monitors) | Select-Object -First 1); Share = 'side'; Fit = 'fill' } } else { $Choice }
+    return @{ Split = $split; Plan = (Get-KitLocalPlan $Monitors $(if ($split) { 1 } else { [int]$Choice.Players }) $planChoice) }
+}
+
+# The Problems of the saved setup for $Players games (Get-KitLocalSetupPlan's: split- and v4-aware; none when no layout is saved).
+function Get-KitLocalProblems([string]$Kit, [int]$Players, [object[]]$Monitors = $null) {
+    if ($Players -lt 2 -or -not (Get-KitLocalChoice $Kit).Layout) { return @() }
+    if (-not $Monitors) { $Monitors = Get-KitLocalMonitors }
+    $c = Get-KitLocalSetupStart $Kit $Players
+    return @((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems)
+}
+
+# The words for each local_layout (the setup window's list, the hint's "last setup").
+$script:KitLocalLayoutWords = [ordered]@{
+    auto = 'Auto: own monitor each if there are enough, else shared'
+    monitors = 'Full screen, one monitor each'
+    side = 'Side by side (one monitor)'
+    stacked = 'Top and bottom (one monitor)'
+    quarters = 'Quarters (one monitor)'
+    tile = 'Shared monitor (as before)'
+    free = 'Free: windows as the game opens them'
+}
+$script:KitLocalLayoutShort = @{ auto = 'auto'; monitors = 'own monitor each'; side = 'side by side'; stacked = 'top and bottom'
+    quarters = 'quarters'; tile = 'shared monitor'; free = 'free windows' }
+
+# "2 players, own monitor each" (the saved setup, for the hint and the L line; split only where the start does it:
+# Get-KitLocalSetupStart's Split, never on Longshot 4).
+function Get-KitLocalSetupSummary([string]$Kit) {
+    $c = Get-KitLocalSetupStart $Kit
+    $how = if ($c.Split) { 'split screen' } else { $w = $script:KitLocalLayoutShort[$c.Layout]; if ($w) { $w } else { $c.Layout } }
+    return "$($c.Players) players, $how"
+}
+
+# What the setup window starts with: the saved keys (Get-KitLocalChoice), the count $Players (0: the saved local_players,
+# else local-players.txt, else 2), local_split (off on Longshot 4: V4, Test-KitLocalV4), layout auto when none is saved
+# (phase 2's default). Looks: per player @{ Name; Color } ('' = keep that player's own).
+function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
+    $c = Get-KitLocalChoice $Kit
+    if ($Players -lt 2 -or $Players -gt 4) { $Players = [Math]::Max(2, (Get-KitLocalPlayersLast $Kit)) }
+    $looks = @(1..4 | ForEach-Object { @{ Name = ''; Color = '' } })
+    $v4 = Test-KitLocalV4 $Kit
+    return @{ Players = $Players; V4 = $v4; Split = ((Get-KitLocalSplitWanted $Kit) -and -not $v4); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
+        Monitors = @($c.Monitors); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks }
+}
+
+# The window's Start: every key into the kit's coop-options.ini (local_players, local_split (not on Longshot 4: it has
+# no split screen, the key stays as it is), local_layout, local_monitors, local_share, local_fit). The looks, this start
+# ($script:KitLocalSetupLooks; '' = keep): player 1's colour is the kit's own color (the file the game's look row writes
+# for game 1, coop_title.cpp LookFile) and LICHII_COOP_COLOR (play.ps1 read it before; the start hands it to game 1);
+# player 1's name: Set-KitLocalPlayer1Name at the start; players 2-4: Write-KitLocalPlayer.
+function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
+    $file = Join-Path $Kit 'coop-options.ini'
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($file) } catch { }
+    $mon = @($Choice.Monitors | ForEach-Object { "$_".Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $set = @(, @('local_players', "$($Choice.Players)"))
+    if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
+    $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
+    $script:KitLocalSetupLooks = @($Choice.Looks)
+    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
+    if ($c1) { $set += , @('color', $c1); $env:LICHII_COOP_COLOR = $c1 }
+    foreach ($kv in $set) { $text = Set-KitLocalIniValue $text $kv[0] $kv[1] -Spaced }
+    [System.IO.File]::WriteAllText($file, $text)
+}
+
+# Player $Player's look from the setup window at this start: @{ Name; Color } ('' = keep that player's own). A name the
+# game would not take (coop-ini.ps1 Test-CoopName) is kept as the player's own.
+function Get-KitLocalSetupLook([int]$Player) {
+    $want = $null
+    if ($script:KitLocalSetupLooks -and @($script:KitLocalSetupLooks).Count -ge $Player) { $want = @($script:KitLocalSetupLooks)[$Player - 1] }
+    $name = if ($want) { "$($want.Name)".Trim() } else { '' }
+    if ($name -and (Get-Command Test-CoopName -ErrorAction SilentlyContinue) -and -not (Test-CoopName $name)) { $name = '' }
+    return @{ Name = $name; Color = $(if ($want) { "$($want.Color)".Trim() } else { '' }) }
+}
+
+# Player 1's name from the setup window into game 1's own coop.ini ($CoopIni: v3 beside the game's exe, v4 profile 1's,
+# Get-KitV4Layout CoopIni), where the game reads its name (Options::Read). Nothing when the window left it empty.
+function Set-KitLocalPlayer1Name([string]$CoopIni) {
+    $name = (Get-KitLocalSetupLook 1).Name
+    if (-not $name -or -not $CoopIni) { return }
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($CoopIni) } catch { }
+    [System.IO.File]::WriteAllText($CoopIni, (Set-KitLocalIniValue $text 'name' $name -Spaced))
+}
+
+# The setup window for $Players games (0: the saved count), $Problems said at its top (why it opened). Start: the keys
+# saved, the count returned; Start alone (Esc): 1. Windows.Forms not there (no desktop, server core): one console line
+# and the console question (Read-KitLocalPlayersAnswer), its answer saved as local_players.
+function Invoke-KitLocalSetup([string]$Kit, [int]$Players, [string[]]$Problems = @(), [int]$Seconds = 15, [scriptblock]$ReadKey = $null,
+    [object[]]$Monitors = $null) {
+    $start = Get-KitLocalSetupStart $Kit $Players
+    $choice = $null
+    try {
+        if (-not (Get-Command Show-KitLocalSetup -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'local-setup.ps1') }
+        $choice = Show-KitLocalSetup $Kit $start $Problems $Monitors
+    } catch {
+        Write-Host "The local co-op setup window could not open ($($_.Exception.Message)); the question here instead." -ForegroundColor Yellow
+        foreach ($p in $Problems) { Write-Host $p -ForegroundColor Yellow }
+        if (-not $ReadKey -and -not (Test-KitLocalConsole)) { Write-Host 'Starting 1 game (just you).'; return 1 }
+        $a = Read-KitLocalPlayersAnswer (Get-KitLocalPlayersLast $Kit) $Seconds $ReadKey
+        if ($a.Answered) {
+            $file = Join-Path $Kit 'coop-options.ini'
+            try { $t = ''; try { $t = [System.IO.File]::ReadAllText($file) } catch { }; [System.IO.File]::WriteAllText($file, (Set-KitLocalIniValue $t 'local_players' "$($a.Players)" -Spaced)) } catch { }
+        }
+        if ($a.Players -gt 1) { Write-Host "Starting $($a.Players) games (local co-op)." } else { Write-Host 'Starting 1 game (just you).' }
+        return $a.Players
+    }
+    if (-not $choice -or [int]$choice.Players -lt 2) { Write-Host 'Starting 1 game (just you).'; return 1 }
+    Save-KitLocalSetup $Kit $choice
+    Write-Host "Starting $($choice.Players) games (local co-op: $(Get-KitLocalSetupSummary $Kit)). Next start: L = this setup again, S = change it."
+    return [int]$choice.Players
 }
 
 # A UDP port on 127.0.0.1 nobody holds, from $From up (the session's; a Host.bat server may hold the kit's 27510).
@@ -372,6 +546,8 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     $before = ''
     try { $before = [System.IO.File]::ReadAllText($ini) } catch { }
     $name = Get-KitLocalIniValue $before 'name'
+    $want = Get-KitLocalSetupLook $Player   # (the setup window's, this start)
+    if ($want.Name) { $name = $want.Name }
     if (-not $name) { $name = "Player $Player" }
     $look = @(($before -split "`r?`n") | Where-Object { $_ -match '^\s*(color|look_[a-z_]+)\s*=' })
     $text = "# Local co-op (Start Squadala, scripts\local-coop.ps1): player $Player of this PC, written at each start.`r`n" +
@@ -387,6 +563,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     }
     if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_PAD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_PAD' "$Player" }
     if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD' 'off' }
+    # (the window's tunic: this game's look file, coop-player.ini over the kit's coop-options.ini; coop_title.cpp LookFile.
+    # coop.ini's color is read only by a game with neither file, never by a local co-op game.)
+    if ($want.Color) { $mine = Set-KitLocalIniValue $mine 'color' $want.Color -Spaced }
     [System.IO.File]::WriteAllText($own, $mine)
     [System.IO.File]::WriteAllText((Join-Path $Inst 'coop-kit.txt'), "$Kit`r`n")
     $key = Join-Path $Inst 'player-key.txt'
@@ -637,7 +816,8 @@ function Get-KitLocalMonitors {
 function Get-KitLocalChoice([string]$Kit) {
     $text = ''
     if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
-    $mon = @(("$(Get-KitLocalIniValue $text 'local_monitors')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $mon = @(("$(Get-KitLocalIniValue $text 'local_monitors')" -split ',') | ForEach-Object { $_.Trim() })   # (positional: '' = that player's monitor chosen for them)
+        while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
     return @{
         Layout = "$(Get-KitLocalIniValue $text 'local_layout')".ToLowerInvariant()
         Monitors = $mon
@@ -1165,7 +1345,8 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     $port = Get-KitLocalPort
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
-    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
+    Set-KitLocalPlayer1Name (Join-Path $game 'coop.ini')
     $split = Start-KitLocalSplit $Kit $Exe $Players
     if ($split) { return @($split) }
     $folders = @()
@@ -1314,7 +1495,8 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players) {
     $port = Get-KitLocalPort
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
-    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
+    Set-KitLocalPlayer1Name $l1.CoopIni
     $layouts = @($l1)
     for ($p = 2; $p -le $Players; $p++) {
         $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh

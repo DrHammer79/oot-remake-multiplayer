@@ -314,12 +314,118 @@ function Set-SquadalaShortcut([string]$Kit) {
     } catch { }
 }
 
+# The kit's own mods in the profile (design-v4-kit-mods P1): the folders under <profile>\mods the kit puts there, by
+# folder name; Longshot names such a folder (no mod.toml) row local/<folder> (loader find_mods). One source per name:
+# the pack's folder is puppet-pack.ps1's (Get-SquadalaPackPaths). P4 adds Character Select's folder here.
+function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir) {
+    return @(Split-Path -Leaf (Get-SquadalaPackPaths $SqHome $ProfileDir).Mod)
+}
+
+# profile.json's entry for the manual mod <profile>\mods\$Folder: { On; Copied } (an entry without "on" is on, as
+# Test-KitModListOff reads it), or $null when the list has none (or no readable profile.json).
+function Get-SquadalaModEntry([string]$ProfileDir, [string]$Folder) {
+    $pj = Join-Path $ProfileDir 'profile.json'
+    if (-not (Test-Path -LiteralPath $pj -PathType Leaf)) { return $null }
+    try { $j = [System.IO.File]::ReadAllText($pj) | ConvertFrom-Json } catch { return $null }
+    foreach ($e in @($j.mods)) {
+        if (-not $e) { continue }
+        if ("$($e.id)" -ieq "local/$Folder" -or "$($e.path)" -ieq "mods/$Folder") {
+            return [pscustomobject]@{ On = ($null -eq $e.on -or $e.on -eq $true); Copied = ($e.copied -eq $true) }
+        }
+    }
+    return $null
+}
+
+# Runs $Exe (our Longshot.exe) with $Arguments and LONGSHOT_CACHE = $Cache, no window: { Code; Out } (its stdout).
+function Invoke-SquadalaModTool([string]$Exe, [string[]]$Arguments, [string]$Cache) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = Join-SquadalaArgs $Arguments
+    $psi.WorkingDirectory = Split-Path -Parent $Exe
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables['LONGSHOT_CACHE'] = $Cache
+    try { $p = [System.Diagnostics.Process]::Start($psi) }
+    catch { return [pscustomobject]@{ Code = -1; Out = ''; Err = $_.Exception.Message } }
+    $err = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    return [pscustomobject]@{ Code = $p.ExitCode; Out = "$out"; Err = "$($err.Result)" }
+}
+
+# Switches the kit's own mods on in Longshot's list with Longshot's own command (design-v4-kit-mods P1, round 2 R1-R4):
+# `Longshot.exe mod --profile <p> --output json enable local/<folder>` (the builder's flags before the subcommand,
+# main.rs split_mod_args; enable records first, then switches on under the profile lock: modtool service.rs Enable).
+# The cause it mends: a folder the list does not name is entered OFF ("on": false, "copied": true) once
+# mods_recorded is set (record.rs), so a pack switched in after a build stayed off and its ExeFS was not applied.
+# Per folder in $Folders: absent folder -> nothing (enable of an unrecorded id is not_found); no entry, or an entry off
+# with "copied" (Longshot's own record, never the player's choice) -> enable; on -> nothing; off without "copied" (the
+# player switched it off) -> left off, said in one line. A failed enable (exit != 0; --output json's error.code) is
+# one line with the player's hint; the start goes on without that mod and the next start tries again.
+# $Failed (optional): folders whose enable failed this start, added to and skipped (one try, one line per start).
+# Returns how many it switched on (the list changed: a build follows).
+function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, [string[]]$Folders, [hashtable]$Failed = $null) {
+    $on = 0
+    foreach ($f in @($Folders)) {
+        if (-not $f -or -not (Test-Path -LiteralPath (Join-Path $ProfileDir "mods\$f") -PathType Container)) { continue }
+        if ($Failed -and $Failed.ContainsKey($f)) { continue }
+        $name = if ($f -eq 'coop-puppet') { 'co-op pack' } else { $f }
+        $e = Get-SquadalaModEntry $ProfileDir $f
+        if ($e -and $e.On) { continue }
+        if ($e -and -not $e.Copied) {
+            Write-Host "  ${name}: left off (switched off in Squadala's Mods tab; switch it on there to have it in the game)." -ForegroundColor Yellow
+            continue
+        }
+        $id = "local/$f"
+        $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'enable', $id) $Cache
+        if ($r.Code -eq 0) {
+            $why = if ($e) { "it was off in Longshot's list" } else { "it was not in Longshot's list yet" }
+            Write-Host "  ${name}: switched on ($why)" -ForegroundColor Green
+            $on++
+            continue
+        }
+        $code = ''; $text = ''
+        foreach ($l in @("$($r.Out)" -split "`n")) {
+            $t = $l.Trim()
+            if (-not $t.StartsWith('{')) { continue }
+            try { $j = $t | ConvertFrom-Json } catch { continue }
+            if ($j.error) { $code = "$($j.error.code)"; $text = "$($j.error.text)" }
+        }
+        if ($Failed) { $Failed[$f] = $true }
+        if (-not $code) { $code = "exit $($r.Code)" }
+        if (-not $text) { $text = (("$($r.Err)" -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) -as [string]).Trim() }
+        $hint = switch ($code) {
+            'needs_trust' { 'accept it in the Mods tab' }
+            'not_found' { 'its folder is missing: Start Squadala puts it back next start' }
+            default { $text }
+        }
+        Write-Host "  ${f}: not switched on (${code}: ${text}). ${hint}" -ForegroundColor Yellow
+    }
+    return $on
+}
+
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
 # player's cache, play. Returns the exit code for start.ps1.
 # -Repair (Start Squadala.bat -Repair, design 4.4 "Repair"): our program written again from the kit and, after the
 # build, the builder's own `verify --profile <ours> --repair` (build.md: every file the build put in the game folder
 # checked, a damaged one put back).
-function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
+# How many games this v4 start opens (design-local-coop-layouts phase 2, Round 4). No -Ask (kit-mode autotest, a restart
+# from the game's menu): OOT_COOP_LOCAL_PLAYERS 2-4, else 1, as before. -Ask: local-coop.ps1 Read-KitLocalPlayers, the
+# same choice as the 0.13 start (play.ps1): OOT_COOP_LOCAL_PLAYERS answers outright, OOT_COOP_LOCAL_SETUP=1 opens the
+# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup.
+function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
+    if (-not $Ask) {
+        if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { return [int]$env:OOT_COOP_LOCAL_PLAYERS }
+        return 1
+    }
+    . (Join-Path $PSScriptRoot 'local-coop.ps1')
+    return [int](Read-KitLocalPlayers $Kit)
+}
+
+# $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -414,10 +520,21 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         try { $pack = Start-SquadalaPackMake $Kit $sq $profileDir $game }
         catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow }
     }
+    # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
+    # switched in by the make's start above is in place now; one being made goes in after the build, below)
+    $kitMods = Get-SquadalaKitModFolders $sq $profileDir
+    $modsFailed = @{}
+    [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
+    }
+    # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
+    # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
+    if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
+        Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
+        $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
     }
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
@@ -438,8 +555,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
     }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
-    $players = 0
-    if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { $players = [int]$env:OOT_COOP_LOCAL_PLAYERS }
+    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)

@@ -24,9 +24,19 @@ Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own ca
 
 ## Choosing the layout
 
-Where each player's game goes is set in the kit's `coop-options.ini` (phase 1 of
-design-local-coop-layouts; a setup window comes later). Without these keys nothing changes: the main
-monitor, side by side for 2 players, quarters for 3-4.
+Where each player's game goes is set in the kit's `coop-options.ini`. The **setup window** writes it
+(design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
+`Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
+while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
+with a picture of the monitors and each player's box where the game will open, the monitor per player,
+the picture's shape, each player's name and tunic colour (empty = keep), and the Notes and Problems of
+the plan. Enter = Start (every key saved), Esc = Start alone. New in the window: `auto` is chosen when
+nothing is saved yet. With a saved setup the start's blue line offers **L = last setup**: it starts the
+saved setup without the window when its plan has no Problems (a monitor gone, too few monitors for
+`monitors`); with a Problem the window opens with it in red. `"Start Squadala Local Co-op.bat" 3`
+(2 or 4) skips the window the same way. No window possible (no desktop): the console question as
+before. The window also writes `local_players` and `local_split`. Without any of these keys nothing
+changes: the main monitor, side by side for 2 players, quarters for 3-4.
 
 | Key | Values | What it does |
 |---|---|---|
@@ -48,6 +58,8 @@ monitor, side by side for 2 players, quarters for 3-4.
 - Monitor names: "Windows: n" is the number in the device name `\\.\DISPLAYn`; it is usually, not
   always, the number Windows Settings shows.
 - A game that moves to a monitor with another scale (DPI) is sized for that monitor's scale.
+- `local_players` (2-4, the window's count; a 0.13.x `hookshot\local-players.txt` is still read once
+  for it and no longer written).
 
 ## How it is built
 

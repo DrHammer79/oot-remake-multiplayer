@@ -166,4 +166,85 @@ std::vector<std::string> AllHoldLines(const ReadFn& read, std::uint64_t main_bas
     return lines;
 }
 
+
+namespace {
+void DropScreen(ScreenCache& c, std::size_t s, std::uint64_t retry_us) {
+    const bool said = c.slots[s].said_missing;
+    c.slots[s] = ScreenSlot{};
+    c.slots[s].said_missing = said;
+    c.slots[s].retry_us = retry_us;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (kPicturePanes[i].screen == s) c.panes[i] = 0, c.pane_layout[i] = 0;
+    }
+}
+}  // namespace
+
+ScreensNow ReadScreens(ScreenCache& c, const ScreenGame& g, std::uint64_t mgr, std::uint64_t now_us,
+                       ScreenSet may_resolve) {
+    ScreensNow n;
+    if (mgr == 0) return n;
+    if (c.mgr != mgr) {   // (a new manager: nothing of the old one is trusted; the once-a-session marks stay)
+        for (std::size_t s = 0; s < kPictureScreens.size(); ++s) DropScreen(c, s, 0);
+        c.mgr = mgr;
+    }
+    std::uint64_t screens = 0;
+    std::uint32_t count = 0;
+    if (!Get(g.read, mgr + kUiMgrScreens, screens) || screens == 0 || !Get(g.read, mgr + kUiMgrCount, count)) return n;
+    n.ok = true;
+    for (std::size_t s = 0; s < kPictureScreens.size(); ++s) {
+        ScreenSlot& sl = c.slots[s];
+        const auto bit = static_cast<ScreenSet>(1u << s);
+        if (sl.at < 0) {
+            if ((may_resolve & bit) == 0 || now_us < sl.retry_us) continue;
+            const std::int32_t at = g.index_of ? g.index_of(mgr, kPictureScreens[s].hash) : -1;
+            if (at < 0 || static_cast<std::uint32_t>(at) >= count) {   // (the game clamps to slot 0; we do not)
+                sl.retry_us = now_us + kResolveRetryUs;
+                if (!sl.said_missing) sl.said_missing = true, n.missing = static_cast<ScreenSet>(n.missing | bit);
+                continue;
+            }
+            sl.at = at, sl.screen = 0, sl.layout = 0;
+        }
+        const bool had = sl.screen != 0;
+        std::uint64_t screen = 0, layout = 0;
+        std::uint8_t state = 0;
+        if (static_cast<std::uint32_t>(sl.at) >= count ||
+            !Get(g.read, screens + 8ull * static_cast<std::uint32_t>(sl.at), screen) || screen == 0) {
+            DropScreen(c, s, now_us + kResolveRetryUs);   // (no screen in its slot now: looked up again later)
+            if (had) n.dropped = static_cast<ScreenSet>(n.dropped | bit);
+            continue;
+        }
+        if (had && screen != sl.screen) {   // (review B1: freed and re-made, or another screen: re-resolved by hash)
+            DropScreen(c, s, 0);
+            n.dropped = static_cast<ScreenSet>(n.dropped | bit);
+            continue;
+        }
+        if (!Get(g.read, screen + kBackdropLayout, layout) || layout == 0 ||
+            !Get(g.read, screen + kScreenState, state)) {
+            DropScreen(c, s, now_us + kResolveRetryUs);   // (a read failed: the row is skipped, nothing hidden)
+            if (had) n.dropped = static_cast<ScreenSet>(n.dropped | bit);
+            continue;
+        }
+        sl.screen = screen;
+        if (layout != sl.layout) {   // (a layout made anew: its panes are found again by name)
+            for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+                if (kPicturePanes[i].screen == s) c.panes[i] = 0, c.pane_layout[i] = 0;
+            }
+            sl.layout = layout;
+        }
+        n.valid = static_cast<ScreenSet>(n.valid | bit);
+        if (state == 1 || state == 2) n.open = static_cast<PaneSet>(n.open | RowsOf(bit));
+    }
+    return n;
+}
+
+std::uint64_t PaneOf(ScreenCache& c, const ScreenGame& g, std::size_t row) {
+    if (row >= kPicturePanes.size()) return 0;
+    const ScreenSlot& sl = c.slots[kPicturePanes[row].screen];
+    if (sl.at < 0 || sl.screen == 0 || sl.layout == 0) return 0;
+    if (c.panes[row] != 0 && c.pane_layout[row] == sl.layout) return c.panes[row];
+    const std::uint64_t pane = g.find_pane ? g.find_pane(sl.layout, kPicturePanes[row].pane) : 0;
+    if (pane != 0) c.panes[row] = pane, c.pane_layout[row] = sl.layout;
+    return pane;
+}
+
 }  // namespace CoopPauseWorld

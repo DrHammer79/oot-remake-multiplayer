@@ -3374,6 +3374,9 @@ public:
                 for (const std::string& note : board.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
                 }
+                for (const std::string& line : board.TakeFightLines()) {  // design-boss-sync-adult2 P0
+                    LOG_INFO(Core, "coop: bosses: fight: {}", line);
+                }
                 // Row 149: a boss resumed on a hand-over whose move state then differed chooses again.
                 for (const std::uint64_t changed : board.TakeChanged()) {
                     bosses.StateChanged(changed);
@@ -6688,7 +6691,8 @@ private:
                                                                   std::uint64_t result, std::uint64_t) {
                 // Row 419: the pose is held ONLY while the carrier copy's Lifter really holds our Link (the game's
                 // own state, ThirdHoldCall's read), and let go the frame it does not.
-                const bool carried = CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld();
+                const bool carried = CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld() &&
+                                     !CoopLiftPlayerGame::HeldFree();  // design-carry-free-actions P1: free, no pose
                 const auto link = carried ? OurLinkActor() : std::nullopt;
                 return CoopCarriedPose::TheBody().Next(guest, after_call, result, TheBossMain().load(), carried,
                                                        link.value_or(0),

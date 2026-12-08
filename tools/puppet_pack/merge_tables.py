@@ -2649,7 +2649,12 @@ def write_charsel_values(root, romfs, codec, order, say=print):
 # sorted, and a tool that adds values appends them), and each mod grows the layout's sizes (MetaData: the save's size
 # and the offsets after its values) by the room its own values need, as OOTRR's ap/saved.rs grow_meta does (8 bytes a
 # saved value). So the merged list has every mod's added values and the game's sizes grown by what each mod grew them.
-# Anything else is still refused, as before: two mods adding the same value (alike or differently), a hash one mod
+# Row 530: a mod whose added values are all added alike by another (same type, same entry) adds nothing of its own: it
+# is left out of the adders (covered_adders), so its layout growth is not counted twice. The co-op pack made before
+# Character Select came (its own Characters tab: his 143 values) next to his mod was refused as "room twice" and the
+# whole merge with it (with an OOTRR seed too: the seed's values were missing). Still refused below: two mods adding
+# one value differently, or each adding some of the same values and some of their own (how much room the shared ones
+# took in each cannot be told from the layouts alone). Anything else is still refused, as before: a hash one mod
 # adds in one table and another mod in another, a mod that took the game's own values out or shrank the layout, or
 # changed any other MetaData field. (charsel-swap-0130: the owner's OOTRR 0.9.0 seed adds 1159 values and Character
 # Select 144; the nearest adder to the winner is the base.)
@@ -2692,6 +2697,38 @@ def _grown(node, by):
     """A BYML integer `node` plus `by`, of the same kind (a plain int stays one, a byml.UInt stays a byml.UInt)."""
     value = _whole(node) + by
     return type(node)(value) if isinstance(node, byml._Num) else value
+
+
+def covered_adders(adders, game_root, games):
+    """Row 530: `adders` (merge_gamedata_one's loaded tuples, nearest the winner first) without each one whose added
+    values (not in the game's list) another of them adds too, every one alike, with a layout grown no less (an equal
+    set: the nearer one stays). Returns (the adders kept, the names of those left out)."""
+    game_meta = game_root.get("MetaData") if isinstance(game_root, dict) else None
+    added = [{k: e for k, e in m[4].items() if k not in games} for m in adders]
+    kept, left = [], []
+    for i, m in enumerate(adders):
+        by = None
+        for j, other in enumerate(adders):
+            if j == i or other[0] in left:
+                continue
+            if any(k not in added[j] or not same(added[j][k], e) for k, e in added[i].items()):
+                continue
+            if len(added[j]) == len(added[i]) and j > i:
+                continue   # (the same values: the nearer one stays, this one is the nearer)
+            try:
+                mine = layout_growth(m[0], m[3].get("MetaData"), game_meta)
+                theirs = layout_growth(other[0], other[3].get("MetaData"), game_meta)
+            except MergeError:
+                continue   # (add_saved_values says why)
+            if all((a <= b) if not isinstance(a, list) else all(x <= y for x, y in zip(a, b))
+                   for a, b in ((mine[key], theirs[key]) for key in mine)):
+                by = other
+                break
+        if by is None:
+            kept.append(m)
+        else:
+            left.append(m[0])
+    return kept, left
 
 
 def add_saved_values(base, more, game_root, games):
@@ -2780,6 +2817,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
             mods.append((n, p, codec.unpack(f.read())))
     loaded = [(n, p, d) + saved_of(d) for n, p, d in mods]
     adders = [m for m in loaded if any(k not in games for k in m[4])]
+    adders, alike = covered_adders(adders, game_root, games)   # (row 530: their values are another adder's already)
     base = adders[0] if adders else loaded[0]
     if len(adders) > 1:
         added_too = add_saved_values(base, adders[1:], game_root, games)   # (TWO_ADDERS_NOTE)
@@ -2832,6 +2870,8 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
         from_adders = ", the added ones and the save layout from " + base[0]
     else:
         from_adders = ""
+    if alike:
+        from_adders += f" ({' and '.join(alike)} add{'s' if len(alike) == 1 else ''} only values {base[0]} adds alike: once)"
     say(f"Saved values: the game reads {win_name}'s GameData/{fname}; merged with {whose} ({len(decided)} changed "
         f"values kept{from_adders}). Its own copy is kept in {win_name}/{GAMEDATA_KEEP}."
         + (f" {len(both)} values were changed by two mods: the one nearer the top of the list decides." if both else ""))
@@ -2839,7 +2879,11 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
 
 
 ONE_TIME_FILE = "coop-one-time-keys.txt"   # beside the mods (the module's kOneTimeFile, coop_pickups.h)
-ONE_TIME_HEAD = "coop-one-time-keys 2"   # (2: + the gold-twin lines, row 471; every kit writes it once again)
+ONE_TIME_HEAD = "coop-one-time-keys 4"   # (2: + the gold-twin lines, row 471; 3: + the heart lines, rows 514/515/520/522/527;
+                                         #  4: + the heart chest/reward lines, design-fix-heart-restore phase 2)
+HEART_ANCHOR = "HeartPieceAnchor"   # a heart piece's map icon in the Banc: one per piece the game counts
+HEART_ANCHOR_FLAG = "HeartPieceAnchor_GameDataPath"   # (its Dynamic) the reward's Bool, else it Links its placement
+CHEST_OPENED = 0xce0c4dfe   # GameData Struct: Murmur3 of a chest's placement hash in decimal -> its opened Bool (issue 87)
 KEY_TABLE = "Bool64bitKey"   # the game's one table of 64-bit-key flags, keyed by a placement's Hash
 SAVED_ONCE = 24              # ResetTypeValue of a placement the save keeps done (chests, heart pieces)
 RESETTING = (88, 280)        # ResetTypeValue of pots, crates, rocks (88) and enemies, flying pots (280)
@@ -2879,8 +2923,10 @@ def saved_once(row):
     return row is not None and row[0] == SAVED_ONCE and row[1] == 0
 
 
-def banc_actors(codec, romfs):
-    """{Hash: actor name} of every placement in the game's own Banc (one pass over its files)."""
+def banc_actors(codec, romfs, anchors=None):
+    """{Hash: actor name} of every placement in the game's own Banc (one pass over its files). `anchors` (a dict):
+    also filled with each heart piece map anchor, {Hash: (its reward Bool's name or None, [the placements it
+    Links])} (design-fix-heart-restore phase 2; the same anchor in a Child and an Adult file is one)."""
     out = {}
 
     def walk(v):
@@ -2888,6 +2934,12 @@ def banc_actors(codec, romfs):
             g, h = v.get("Gyaml"), v.get("Hash")
             if isinstance(g, str) and h is not None:
                 out[int(_num(h))] = g
+                if g == HEART_ANCHOR and anchors is not None:
+                    dyn = v.get("Dynamic") if isinstance(v.get("Dynamic"), dict) else {}
+                    path = dyn.get(HEART_ANCHOR_FLAG)
+                    links = [int(_num(l["Dst"])) for l in (v.get("Links") or [])
+                             if isinstance(l, dict) and l.get("Name") == "Reference" and l.get("Dst") is not None]
+                    anchors[int(_num(h))] = (path if isinstance(path, str) and path else None, links)
             for x in v.values():
                 walk(x)
         elif isinstance(v, list):
@@ -2909,6 +2961,68 @@ def placed_pickups(codec, romfs, actors=None):
     if actors is None:
         actors = banc_actors(codec, romfs)
     return {h: g for h, g in actors.items() if is_placed_pickup(g)}
+
+
+def heart_kind(name):
+    """Rows 514/515 (design-fix-heart-restore): "piece" for a heart piece placement (the CoopPickups::IsPickup rule,
+    coop_pickups.cpp), "container" for a heart container (Obj_Heart_Container*), else None."""
+    if name.startswith("Obj_") and "Heart_Piece" in name:
+        return "piece"
+    if name.startswith("Obj_Heart_Container"):
+        return "container"
+    return None
+
+
+def chest_opened_flags(data):
+    """Issue 87: {Murmur3 of a chest's placement hash in decimal: its opened Bool} from a saved values list's Struct
+    CHEST_OPENED (the TreasureBox AI's table; CoopChests::OpenedFlags lists the same)."""
+    root = byml.loads(data)
+    rows = root.get("Data", {}).get("Struct") if isinstance(root, dict) else None
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and _num(r.get("Hash")) == CHEST_OPENED and isinstance(r.get("DefaultValue"), list):
+            return {int(_num(m["Hash"])): int(_num(m["Value"])) for m in r["DefaultValue"]
+                    if isinstance(m, dict) and "Hash" in m and "Value" in m}
+    return {}
+
+
+def heart_sources(actors, anchors, placed, rows, bools, opened):
+    """Design-fix-heart-restore phase 2: every heart piece and heart container source the host's save check counts,
+    [(value, kind)] sorted, and how many map anchors matched none (a source missed: the module's StockNum guard
+    refuses then, never a wrong raise). The game's own heart piece map anchors (HEART_ANCHOR, one per piece) give
+    the pieces: a reward's Bool (`reward`, the anchor's HEART_ANCHOR_FLAG, a Bool of the saved values list); a placed
+    heart piece it Links (`piece`, its key saved once); a chest it Links (`chest`: its opened Bool from `opened`).
+    A placed heart piece no anchor Links is a `piece` too, and each placed heart container saved once a
+    `container`."""
+    out, linked, unmatched = set(), set(), 0
+    for h in sorted(anchors):
+        path, links = anchors[h]
+        found = None
+        if path:
+            flag = autogen_flags.murmur3(path)
+            found = (flag, "reward") if flag in bools else None
+        for d in [] if path else links:
+            name = actors.get(d, "")
+            if heart_kind(name) == "piece" and saved_once(rows.get(d)):
+                found = (d, "piece")
+            elif name.startswith("Obj_TBox") and autogen_flags.murmur3(str(d)) in opened:
+                found = (opened[autogen_flags.murmur3(str(d))], "chest")
+            if found:
+                linked.add(d)
+                break
+        if found:
+            out.add(found)
+        else:
+            unmatched += 1
+    for h, name in placed.items():
+        kind = heart_kind(name)
+        if kind and h not in linked and saved_once(rows.get(h)):
+            out.add((h, kind))
+    return sorted(out, key=lambda s: (s[1], s[0])), unmatched
+
+
+def heart_line(value, kind):
+    """A `heart` line: a 64-bit key (piece, container) in 16 hex, a named Bool (chest, reward) in 8."""
+    return f"heart {value:08x} {kind}" if kind in ("chest", "reward") else f"heart {value:016x} {kind}"
 
 
 def bool_rows(data):
@@ -2973,6 +3087,9 @@ def one_time_keys(root, romfs, say=print):
     - `holder <hex>`: a key the served list keeps saved once and the game's own list resets (88, 280): a randomizer
       seed's shuffled pot, crate, flying pot, beehive, rock or grass (OOTRR pot_slice/persist.rs), which gives its
       item once;
+    - `heart <hex> piece|container` (rows 514/515) and `heart <8 hex> chest|reward` (phase 2): every heart piece's
+      and heart container's source, for the host's heart check at its save load (coop_heart_restore.h,
+      heart_sources);
     - `twin <hex>` / `flag <8 hex>` (row 471): a gold twin's pickup key and its spot's `RandoBrk.*` Bool, from an
       OOTRR >= 0.9.0 seed (gold_twins); the module drops them with the holders when the served list changed.
 
@@ -3011,8 +3128,12 @@ def one_time_keys(root, romfs, say=print):
             with open(served_path, "rb") as f:
                 served_data = codec.unpack(f.read())
             served_rows, served_bools = key_rows(served_data), bool_rows(served_data)
-        actors = banc_actors(codec, romfs)
-        pickups = sorted(h for h in placed_pickups(codec, romfs, actors) if saved_once(served_rows.get(h)))
+        anchors = {}
+        actors = banc_actors(codec, romfs, anchors)
+        placed = placed_pickups(codec, romfs, actors)
+        pickups = sorted(h for h in placed if saved_once(served_rows.get(h)))
+        hearts, anchors_unmatched = heart_sources(actors, anchors, placed, served_rows, served_bools,
+                                                  chest_opened_flags(served_data if having else game_data))
         holders = sorted(h for h, r in served_rows.items()
                          if saved_once(r) and h in game_rows and game_rows[h][0] in RESETTING)
         twins, flags, unmatched = gold_twins(actors, game_rows, served_rows, game_bools, served_bools)
@@ -3022,11 +3143,16 @@ def one_time_keys(root, romfs, say=print):
         say(f"One-time pickups: not listed ({e}): each is shared once seen in a game, as before.")
         return 1
     text = "\n".join([ONE_TIME_HEAD, game_line, served_line] + [f"pickup {h:016x}" for h in pickups]
-                     + [f"holder {h:016x}" for h in holders] + [f"twin {h:016x}" for h in twins]
+                     + [f"holder {h:016x}" for h in holders] + [heart_line(h, k) for h, k in hearts]
+                     + [f"twin {h:016x}" for h in twins]
                      + [f"flag {f:08x}" for f in flags]) + "\n"
     write_atomic(out_path, text.encode("utf-8"))
     say(f"One-time pickups: {len(pickups)} placed pickups, {len(holders)} one-time holders and {len(twins)} gold-twin "
         f"pickups, {len(flags)} gold-twin flags{' of ' + served_rel if having else ''} listed for co-op "
+        f"(heart sources: {sum(1 for _, k in hearts if k != 'container')} heart pieces "
+        f"({sum(1 for _, k in hearts if k == 'chest')} in chests, {sum(1 for _, k in hearts if k == 'reward')} rewards), "
+        f"{sum(1 for _, k in hearts if k == 'container')} heart containers; {anchors_unmatched} heart map anchors not "
+        f"matched) "
         f"({ONE_TIME_FILE}); {unmatched} new saved-once rows of {served_rel if having else 'the game'} not matched.")
     return 0
 
