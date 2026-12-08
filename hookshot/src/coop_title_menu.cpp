@@ -1276,4 +1276,8 @@ const char* SkipTitleHold(const SkipTitleInput& in) {
     }
 }
 
+std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, const std::filesystem::path& profile) {
+    return profile.empty() ? game_dir : profile / "squadala";
+}
+
 }  // namespace CoopTitleMenu

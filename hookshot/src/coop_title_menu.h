@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,6 +45,13 @@ std::string IniUnset(std::string_view text, std::string_view key);
 // <game>\local-players\playerN, Nucleus Co-op's instances): coop-player.ini
 // beside that game's longshot.exe holds them, the kit's coop-options.ini the
 // rest, so a setting changed in the kit reaches every game.
+// PlayerOptionsDir: the folder of that coop-player.ini. v3: the game's folder
+// (game_dir). Longshot 4 (profile, LONGSHOT_PROFILE, set): the profile's own
+// <profile>\squadala, where the kit writes it (local-coop.ps1
+// Write-KitLocalPlayer), as every profile's game shares one game folder, the
+// module home. (Read beside the module home, player 2's pad 2 and keyboard off
+// were never seen: game 2 read every controller and the keyboard.)
+std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, const std::filesystem::path& profile);
 // Whether `key` is one of them: the controller, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // The kit's text with the player's lines over it: each player key as
