@@ -222,7 +222,8 @@ void Loader::Start() {
         // The file is this run's when this process wrote it, or when another game that runs now wrote it (row 486):
         // on v3, local co-op and Nucleus games share ONE mods folder (junctions), so they share ONE coop-mods.applied and
         // the host started last overwrites it. (v4 reads no coop-mods.applied: each game reads its own profile's mods/,
-        // ModsRoot; local co-op gives players 2-4 a real copy of player 1's, local-coop.ps1 Sync-KitV4LocalMods.) That game indexed the same folder with the same list seconds apart, so its
+        // ModsRoot; local co-op gives players 2-4 a real copy of player 1's, local-coop.ps1 Sync-KitV4LocalMods.)
+        // That game indexed the same folder with the same list seconds apart, so its
         // rows are ours too. Left open on purpose: a list changed between the two hosts' starts (only the module's own
         // Start writes it in that window: a crashed code mod switched off, a new folder added, neither a game-file
         // winner) can make the sibling's rows differ; the full cure is a game patch (the host hands its list over in
