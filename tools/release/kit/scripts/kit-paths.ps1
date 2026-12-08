@@ -2794,19 +2794,45 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
     }
 }
 
+# Longshot 4's id for the manual mod <ModsDir>\$Name (loader/mod.rs find_mods): the top-level "id" of its mod.toml when it
+# has one Longshot takes (lower-case letters, digits, . _ -, one '/' inside, at most 128 characters; OOTRR 0.9.1 seeds:
+# local/randomizer-<seed in lower case>), else local/<folder>. The same rule as the module's IdOf (coop_mods.cpp,
+# coop_mod_library.cpp ReadTomlManifest + TomlIdOk): every kit-side mod remove / enable / list lookup asks with this id.
+function Get-KitModId([string]$ModsDir, [string]$Name) {
+    $toml = Join-Path (Join-Path $ModsDir $Name) 'mod.toml'
+    if (Test-Path -LiteralPath $toml -PathType Leaf) {
+        $text = ''
+        try { $text = [System.IO.File]::ReadAllText($toml) } catch { }
+        foreach ($raw in @($text -split "`n")) {
+            $line = $raw.Trim(" `t`r".ToCharArray())
+            if ($line.StartsWith('[')) { break }   # (a table: the top-level keys are over)
+            $eq = $line.IndexOf('=')
+            if ($eq -lt 0 -or $line.Substring(0, $eq).Trim(" `t".ToCharArray()) -cne 'id') { continue }
+            $v = $line.Substring($eq + 1).Trim(" `t".ToCharArray())
+            $m = [regex]::Match($v, '^(?:"((?:[^"\\]|\\["\\])*)"|''([^'']*)'')')
+            if (-not $m.Success) { continue }   # (no string: the next id line may give it; the first one read stands)
+            $id = if ($m.Groups[1].Success) { $m.Groups[1].Value -replace '\\(["\\])', '$1' } else { $m.Groups[2].Value }
+            if ($id.Length -le 128 -and $id -cmatch '^[a-z0-9._-]+/[a-z0-9._-]+$') { return $id }
+            break
+        }
+    }
+    return "local/$Name"
+}
+
 # The Mods tab's list (<mods>\coop-mods.list, "coop-mods 1") names $Name (the path under mods with '/') off: the first
 # row for it, as the game reads it. No list, another version, or no row: on; no row in a list with the "default off"
 # line (Original game, hos_coop_mods.h): off.
 function Test-KitModListOff([string]$ModsDir, [string]$Name) {
     # Longshot 4 (design-longshot4-install I6): a profile's mods (its profile.json beside it) is switched by that
-    # file's "mods" list (v4 profiles.md "mods"): the manual mod mods/<name> (id local/<name>) is off only when its entry
+    # file's "mods" list (v4 profiles.md "mods"): the manual mod mods/<name> (id Get-KitModId: its mod.toml's, else local/<name>) is off only when its entry
     # says "on": false; no entry, or no readable list, is on. As tools/puppet_pack build.py profile_mod_off.
     $pj = Join-Path (Split-Path -Parent $ModsDir) 'profile.json'
     if (Test-Path -LiteralPath $pj -PathType Leaf) {
         $entries = $null
         try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) } catch { }
+        $id = Get-KitModId $ModsDir $Name
         foreach ($e in @($entries)) {
-            if ($e -and (("$($e.Path)" -ieq "mods/$Name") -or ("$($e.Id)" -ieq "local/$Name"))) { return (-not $e.On) }
+            if ($e -and (("$($e.Path)" -ieq "mods/$Name") -or ("$($e.Id)" -ieq $id))) { return (-not $e.On) }
         }
         return $false
     }

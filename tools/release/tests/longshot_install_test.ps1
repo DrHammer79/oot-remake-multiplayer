@@ -189,8 +189,10 @@ public static class FakeLongshot {
                 Console.WriteLine("{\"error\": {\"code\": \"not_found\", \"text\": \"" + rid + ": not installed\"}}");
                 return 1;
             }
+            // (the folder is the entry's "path" when it has one: a mod.toml id is not the folder's name)
+            Match rpath = Regex.Match(entry.Match(rt).Value, "\"path\": \"mods/([^\"]*)\"");
             File.WriteAllText(rpj, entry.Replace(rt, "", 1));
-            string rdir = Path.Combine(prof, "mods", rid.Substring(rid.IndexOf('/') + 1));
+            string rdir = Path.Combine(prof, "mods", rpath.Success ? rpath.Groups[1].Value : rid.Substring(rid.IndexOf('/') + 1));
             if (Directory.Exists(rdir)) Directory.Delete(rdir, true);
             Console.WriteLine("{\"ok\": true}");
             return 0;
@@ -476,17 +478,19 @@ public static class FakeLongshot {
     # (h) another OOTRR release than the one there: each seed this PC can make again goes with Longshot's mod remove (entry and
     # folder); one with no entry (not_found) is deleted by hand; a seed put in by hand and the pack stay
     $pm = Join-Path $p4 'mods'
-    Set-P1Profile '{"id": "local/randomizer-AB", "path": "mods/randomizer-AB", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
+    # (AB is an OOTRR 0.9.1 seed: its mod.toml names it local/randomizer-ab, and so does its entry; NE has no mod.toml)
+    Set-P1Profile '{"id": "local/randomizer-ab", "path": "mods/randomizer-AB", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
     foreach ($s in 'randomizer-AB', 'randomizer-NE') {
         Write-File (Join-Path $pm "$s\coop-seed.txt") 'x'
         Write-File (Join-Path $pm "$s\coop-rando.txt") 'default'
         Write-File (Join-Path $pm "oot-remake-randomizer\$s.ootrr") '{}'
     }
+    Write-File (Join-Path $pm 'randomizer-AB\mod.toml') "id = `"local/randomizer-ab`"`nname = `"Randomizer AB`"`n"
     Write-File (Join-Path $pm 'randomizer-hand\coop-seed.txt') 'hand'
     Write-File (Join-Path $sqTools 'ootrr\coop-ootrr.txt') "v0.8.2 $oSha"
     $r = Invoke-P1Start
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ -match '^\d+:mod\|' })
-    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,mod,build,play') -and $cl[0] -eq "7:mod|--profile|$p4|--output|json|remove|local/randomizer-AB" -and
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,mod,build,play') -and $cl[0] -ceq "7:mod|--profile|$p4|--output|json|remove|local/randomizer-ab" -and
            $cl[1] -eq "7:mod|--profile|$p4|--output|json|remove|local/randomizer-NE") "p3 new OOTRR: mod remove per seed, then one build [$($cl -join ' / ')]"
     Check (-not (Test-Path -LiteralPath (Join-Path $pm 'randomizer-AB')) -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-AB') -and
            -not (Test-Path -LiteralPath (Join-Path $pm 'randomizer-NE')) -and -not (Test-Path -LiteralPath (Join-Path $pm 'oot-remake-randomizer\randomizer-AB.ootrr')) -and
@@ -497,6 +501,30 @@ public static class FakeLongshot {
     Write-File (Join-Path $pm 'oot-remake-randomizer\randomizer-ZZ.ootrr') '{}'
     $zl = @(Remove-KitRandoSeeds 'unused' 'v1' 'v0' $pm { param([string]$Name) "refused: $Name is busy" })
     Check ($zl.Count -eq 1 -and $zl[0] -match 'randomizer-ZZ could not be removed for OOTRR v1 \(refused: randomizer-ZZ is busy\)') "p3 remove refused: said with Longshot's words [$($zl -join ' | ')]"
+    # (i2) the id every kit-side mod call asks with (Get-KitModId, as the module's IdOf): a mod.toml's top-level id when it
+    # is one Longshot takes, else local/<folder>; an OOTRR 0.9.1 seed is enabled and found by its mod.toml id
+    $idm = Join-Path $root 'modid'
+    Write-File (Join-Path $idm 'plain\x.txt') 'x'
+    Write-File (Join-Path $idm 'toml-a\mod.toml') "# a seed`r`nname = `"A`"`r`n  id = `"local/randomizer-ab`"  # its id`r`n"
+    Write-File (Join-Path $idm 'toml-b\mod.toml') "id = 'local/lit.mod_1'`n"
+    Write-File (Join-Path $idm 'toml-c\mod.toml') "id = `"local/Randomizer-AB`"`n"
+    Write-File (Join-Path $idm 'toml-d\mod.toml') "name = `"D`"`n[mod]`nid = `"local/inner`"`n"
+    Write-File (Join-Path $idm 'toml-e\mod.toml') "id = `"randomizer-ab`"`n"
+    Write-File (Join-Path $idm 'toml-f\mod.toml') "id = `"local/a/b`"`n"
+    Write-File (Join-Path $idm 'toml-g\mod.toml') "id = `"local/first`"`nid = `"local/second`"`n"
+    $ids = @('plain', 'toml-a', 'toml-b', 'toml-c', 'toml-d', 'toml-e', 'toml-f', 'toml-g', 'none') | ForEach-Object { Get-KitModId $idm $_ }
+    Check (($ids -join ',') -ceq 'local/plain,local/randomizer-ab,local/lit.mod_1,local/toml-c,local/toml-d,local/toml-e,local/toml-f,local/first,local/none') "mod id: mod.toml's id (basic/literal string, first stands), else local/<folder> (upper case, no '/', two '/', in a table) [$($ids -join ',')]"
+    Set-P1Profile '{"id": "local/randomizer-ab", "path": "mods/randomizer-QQ", "on": false, "copied": true}'
+    Write-File (Join-Path $pm 'randomizer-QQ\mod.toml') "id = `"local/randomizer-ab`"`n"
+    Remove-Item -LiteralPath $calls -Force -ErrorAction SilentlyContinue
+    $n = Enable-SquadalaMods (Join-Path $v4dir 'Longshot.exe') $p4 'c' @('randomizer-QQ') 6>$null
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ -match '^\d+:mod\|' })
+    Check ($n -eq 1 -and $cl.Count -eq 1 -and $cl[0] -ceq "7:mod|--profile|$p4|--output|json|enable|local/randomizer-ab" -and (Get-SquadalaModEntry $p4 'randomizer-QQ').On) "mod id: enable asks with the seed's mod.toml id and finds its entry on [$($cl -join ' / ')]"
+    Set-P1Profile '{"id": "local/randomizer-ab", "on": false}'
+    Check ((Test-KitModListOff $pm 'randomizer-QQ') -and $null -ne (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: an entry with only the mod.toml id (no path) is the seed''s, off'
+    Set-P1Profile '{"id": "local/randomizer-QQ", "on": false}'
+    Check (-not (Test-KitModListOff $pm 'randomizer-QQ') -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-QQ')) 'mod id: a local/<folder> entry is not a mod.toml seed''s'
+    Remove-Item -LiteralPath (Join-Path $pm 'randomizer-QQ') -Recurse -Force
     # (j) review CHANGES 1: the seeds are compared with the size tables once the pack is in (its make switches it in after the
     # build began: FAKE_BUILD_TABLE puts its table in during the build) -> built again in this same start, before play
     Set-P1Profile '{"id": "local/randomizer-OR", "path": "mods/randomizer-OR", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
