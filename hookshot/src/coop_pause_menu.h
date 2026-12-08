@@ -437,6 +437,7 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest, const Line* race) const;   // the Game modes page
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
     void YourGameLines(std::vector<Line>& out, bool host) const;

@@ -458,8 +458,14 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                                   "counts once for everyone. Applies at your next Host.")});
     // Race mode (coop_race_mode.h), as Gold Skulltulas: the choice for the next Host; a session keeps its mode.
     const std::string race_now = live ? std::string(session_.race ? "This game: On." : "This game: Off.") : std::string();
-    out.push_back({Toggle("Race mode", options_.race), Act::kRace,
-                   guest ? std::string(kYourNextHost) + " " + race_now
+    // (Race mode and Heroes vs Villains are never both on: the one that is on is turned off first)
+    const bool hv_blocks_race = options_.hv.on && !options_.race;
+    Row race_row = Toggle("Race mode", options_.race);
+    race_row.fixed = hv_blocks_race;
+    out.push_back({race_row, Act::kRace,
+                   hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
+                                                "on.")
+                   : guest ? std::string(kYourNextHost) + " " + race_now
                    : live && options_.race != session_.race
                        ? "Applies at your next Host: stop hosting, then start again. " + race_now
                        : std::string(options_.race
@@ -543,6 +549,8 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
 
 constexpr int kHvPages = 3;   // Game modes' pages while Heroes vs Villains is on
 
+bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
+
 void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     // Heroes vs Villains (docs/heroes-villains.md "Host options"): the host's own values count at once (the server
     // takes them; a change in a round at the next round); a guest sees the host's, fixed.
@@ -552,7 +560,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     const auto help = [&](const char* mine) { return std::string(guest ? kHostOnly : mine); };
     const auto count = [](int v) { return v == proto::kHvUnlimited ? std::string("Unlimited") : std::to_string(v); };
     Row on = Toggle("Heroes vs Villains", s.on);
-    on.fixed = guest;
+    const bool race_blocks = !s.on && RaceBlocksHv();
+    on.fixed = guest || race_blocks;
     const auto choice = [&](const char* name, std::string value, Act act, const char* what) {
         Row r = Choice(name, std::move(value));
         r.fixed = guest;
@@ -566,8 +575,12 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
     };
     if (race != nullptr) out.push_back(*race);
     out.push_back({on, Act::kHv,
-                   help("On: a player may pick the Villains (/side villain): a spirit no enemy sees, who takes over "
-                        "an enemy by touching it and fights the Heroes. Counts at once in a game you host.")});
+                   help(race_blocks
+                            ? "Race mode is on: turn it off first (in a race you host, stop hosting too). The two "
+                              "cannot both be on."
+                            : "On: a player may pick the Villains (/side villain): a spirit no enemy sees, who takes "
+                              "over an enemy by touching it and fights the Heroes. Counts at once in a game you "
+                              "host.")});
     if (!s.on) return;   // (its values only while it is on, so a dimmed list never runs on)
     // Three pages of at most 7 rows, the Page row first (Find a game's): the page turns with Left, Right or A.
     std::vector<Line> first(out.end() - (race != nullptr ? 2 : 1), out.end());
@@ -2531,10 +2544,13 @@ void Menu::Change(Act act, int step) {
         options_.gold_own = !options_.gold_own;   // (two choices: either way flips it)
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kRace:
-        options_.race = step > 0 ? true : step < 0 ? false : !options_.race;
+    case Act::kRace: {
+        const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
+        if (want && !options_.race && options_.hv.on) break;   // (its row says why)
+        options_.race = want;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    }
     case Act::kFloorSwitches:
         options_.floor_switches = step > 0 ? true : step < 0 ? false : !options_.floor_switches;
         request_ = Request{Request::Kind::kSave, {}};
@@ -2547,6 +2563,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
+        if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
         const auto flip = [&](bool& b) { b = step > 0 ? true : step < 0 ? false : !b; };
         // The next value in `list` from `at` (wrapping; a value not in the list starts from the first).

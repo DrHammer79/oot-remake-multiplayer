@@ -78,8 +78,13 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
                 line = "round: only the host starts or stops a round";
                 return;
             }
-            if (!hv.on || !hv.rounds) {
+            // (a stop goes whatever the Rounds setting: a running round can always be ended)
+            if (!hv.on || (command->kind == Kind::round_start && !hv.rounds)) {
                 line = g.book.RoundLine(false);
+                return;
+            }
+            if (command->kind == Kind::round_start && !g.book.AnyVillain()) {
+                line = "round: pick a Villain first (/side villain)";
                 return;
             }
             proto::RoundState r;

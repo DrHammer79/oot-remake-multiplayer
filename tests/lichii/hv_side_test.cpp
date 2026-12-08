@@ -49,6 +49,9 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::hero, proto::SideReason::villains_full}}}, 2,
                       name);
     CHECK(lines == std::vector<std::string>{"Every Villain place is taken: you stay a Hero."});
+    lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::hero, proto::SideReason::round_running}}}, 2,
+                      name);
+    CHECK(lines == std::vector<std::string>{"You change sides when the round ends."});
     CHECK(b.SideLine(2, true).find("you are a Hero") != std::string::npos);
     CHECK(b.SideLine(2, false).find("off") != std::string::npos);
 }
@@ -78,4 +81,7 @@ TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     r.phase = proto::RoundPhase::none;
     CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The host stopped the round."});
     CHECK(b.RoundLine(false).find("free play") != std::string::npos);
+    r.phase = proto::RoundPhase::ended;  // a host's stop as the server tells it
+    b.OnRound(r, 1);
+    CHECK(b.RoundLine(true).find("over, no winner") != std::string::npos);
 }

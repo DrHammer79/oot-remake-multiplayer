@@ -897,6 +897,8 @@ class Session {
     std::uint64_t paused_since = 0;
     std::uint64_t dead_since = 0;
     std::uint64_t cutscene_since = 0;  // in_cutscene since (0: not)
+    std::string boss_room_scene;       // Heroes vs Villains: its last BOSS_ROOM's dungeon ("": left or beaten)
+    std::uint64_t boss_room_us = 0;
     // DBNO_STATE as the player last said it: a downed player owns no enemy.
     protocol::DbnoState dbno = protocol::DbnoState::up;
     // It entered a scene and has not been sent that scene's spawns yet.
@@ -1131,6 +1133,7 @@ class Session {
   void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
   void hv_send(const HvResult& r);
   // PvP between two players: the side rules with the mode on, else PvP on.
+  bool boss_room_active(const std::string& scene, std::uint64_t now_us) const;
   bool pvp_between(std::uint8_t attacker, std::uint8_t victim) const;
   void on_dbno_mode(ConnectionId id, Connection& c, const protocol::DbnoMode& m);
   void on_dbno_revive(ConnectionId id, Connection& c, protocol::Message& message);

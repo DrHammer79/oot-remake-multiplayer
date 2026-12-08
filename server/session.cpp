@@ -792,6 +792,13 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     c.ride_us = now_us;
     c.ride_flags = ride->flags;
   }
+  if (const auto* room = std::get_if<BossRoom>(&message)) {
+    // Heroes vs Villains: where a boss room is active (no take there); relayed as before below.
+    const bool in = room->state == BossState::in_room || room->state == BossState::intro_started ||
+                    room->state == BossState::intro_over;
+    c.boss_room_scene = in ? room->scene : std::string();
+    c.boss_room_us = now_us;
+  }
   if (std::holds_alternative<LocalJoin>(message) || std::holds_alternative<LocalLeave>(message) ||
       std::holds_alternative<LocalSample>(message) || std::holds_alternative<LocalMessage>(message)) {
     on_local(id, c, message, now_us);
@@ -1203,7 +1210,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   ++stats_.relayed;
   // Heroes vs Villains: the host's settings, after the relay (each game reads them first).
   if (const auto* settings = std::get_if<ModSettings>(&message)) {
-    hv_send(hv_.set_settings(hv_settings_of(settings->settings), now_us));
+    HvSettings hv = hv_settings_of(settings->settings);
+    if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
+    hv_send(hv_.set_settings(hv, now_us));
   }
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
@@ -1529,7 +1538,7 @@ void Session::on_horse_hit(ConnectionId id, Connection& c, Message& message, std
                    now_us - it->second.ride_us < kHorseRideFreshUs &&
                    (it->second.ride_flags & (kRideRiding | kRideFree)) != 0;
   const bool ridden = out && (it->second.ride_flags & kRideRiding) != 0;
-  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_) ||
+  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_between(c.number, it->second.number)) ||
       !set_sender(message, c.number)) {
     ++stats_.horse_hits_dropped;
     return;
@@ -1837,6 +1846,10 @@ namespace {
 
 // Bits of PLAYER_STATUS that keep a player from being given an object.
 constexpr std::uint8_t kBusy = status::loading | status::paused | status::dead;
+
+// Heroes vs Villains: a take's reach (4 m, for lag), and how long a BOSS_ROOM holds (in_room is resent every 2 s).
+constexpr double kHvReachM = 4.0;
+constexpr std::uint64_t kBossRoomFreshUs = 5'000'000;
 
 constexpr std::uint8_t kFighting = object_presence::in_fight | object_presence::targeting;
 
@@ -4693,6 +4706,16 @@ bool Session::pvp_between(std::uint8_t attacker, std::uint8_t victim) const {
   return hv_.on() ? hv_.hit_allowed(attacker, victim) : pvp_;
 }
 
+bool Session::boss_room_active(const std::string& scene, std::uint64_t now_us) const {
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && !c.boss_room_scene.empty() && now_us - c.boss_room_us < kBossRoomFreshUs &&
+        c.boss_room_scene == scene) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // POSSESS_ASK: the take rules (hv_) with what the server knows of the enemy; a take gives the Villain's game the
 // owner and locks it there until it is released.
 void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m, std::uint64_t now_us) {
@@ -4703,8 +4726,9 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     t.known = o.present.contains(id);
     t.dead = o.removed;
     t.boss_or_group = o.boss || o.own_owner || group_of(o) != 0;
-    t.in_reach = o.scene == c.scene;
-    t.busy = busy(c);
+    const auto d = distance_to(c, o, now_us);  // no fresh place of the Villain or of the enemy: out of reach
+    t.in_reach = o.scene == c.scene && d && *d <= kHvReachM;
+    t.busy = busy(c) || (c.status & status::in_cutscene) != 0 || boss_room_active(c.scene, now_us);
   }
   const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);
   if (why != PossessReason::none) {

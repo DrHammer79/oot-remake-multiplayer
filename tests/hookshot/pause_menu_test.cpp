@@ -3245,6 +3245,25 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
     m.Open(Page::kRules);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
+    // Race mode and Heroes vs Villains are never both on, either way round.
+    m.Open(Page::kGameModes);
+    (void)m.TakeRequest();
+    CHECK(RowNamed(m.view(), "Race mode")->fixed);
+    SelectRow(m, "Race mode");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().race);
+    {
+        Menu raced;
+        CoopTitleMenu::Options o;
+        o.race = true;
+        raced.Show(o);
+        raced.Open(Page::kGameModes);
+        CHECK(RowNamed(raced.view(), "Heroes vs Villains")->fixed);
+        SelectRow(raced, "Heroes vs Villains");
+        raced.Press(Input::kDecide);
+        CHECK_FALSE(raced.options().hv.on);
+    }
+    m.Open(Page::kRules);
     // The options file keeps them, and reads them back.
     std::string coop, opts;
     m.options().Write(coop, opts);

@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include "coop_hv_mode.h"
+#include "coop_race_mode.h"
 
 TEST_CASE("heroes villains mode: off outside a session, the host's choice at once, guests follow the host") {
     namespace m = CoopHvMode;
@@ -35,4 +36,12 @@ TEST_CASE("heroes villains mode: off outside a session, the host's choice at onc
     CHECK_FALSE(m::OwnKey({"mymod", "hv_villains", "2"}));
     m::OnLeft();
     CHECK_FALSE(m::InForce().on);
+    CoopRaceMode::SetChoice(true);  // a host with both chosen races: the mode stays off
+    CoopRaceMode::OnWelcomed(true);
+    m::SetChoice(mine);
+    m::OnWelcomed(true);
+    CHECK_FALSE(m::InForce().on);
+    CoopRaceMode::OnLeft();
+    CoopRaceMode::SetChoice(false);
+    m::OnLeft();
 }
