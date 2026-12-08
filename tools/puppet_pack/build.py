@@ -39,6 +39,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
+from . import merge_tables  # noqa: E402
 from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
@@ -427,23 +428,15 @@ def character_param_entry(game_entry, old, new):
 
 def profile_mod_off(mods_root, name):
     """Longshot 4 (design-longshot4-install I6): the pack is a profile's manual mod (<profile>/mods/coop-puppet) and the
-    profile's profile.json "mods" list switches the others (v4 profiles.md "mods"): the entry of mods/<name> (id
-    local/<name>, letters without case) is off only when its "on" is false. No profile.json, no list, no entry: on.
-    kit-paths.ps1 Test-KitModListOff says the same for the kit."""
-    path = os.path.join(os.path.dirname(os.path.abspath(mods_root)), "profile.json")
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            mods = json.load(f).get("mods")
-    except (OSError, ValueError, AttributeError):
+    profile's profile.json "mods" list switches the others (v4 profiles.md "mods") by Longshot's rule
+    (merge_tables.profile_switch): only the first entry with the folder's exact id (its mod.toml id, else local/<name>)
+    switches it; no such entry: a mod.toml folder is off, a plain one off once the list is recorded. No profile.json:
+    on (not a v4 profile). kit-paths.ps1 Test-KitModListOff says the same for the kit."""
+    profile = os.path.dirname(os.path.abspath(mods_root))
+    if not os.path.isfile(os.path.join(profile, "profile.json")):
         return False
-    if not isinstance(mods, list):
-        return False
-    for e in mods:
-        if not isinstance(e, dict):
-            continue
-        if str(e.get("path", "")).lower() == f"mods/{name}".lower() or str(e.get("id", "")).lower() == f"local/{name}".lower():
-            return e.get("on") is False
-    return False
+    entries, recorded = merge_tables.read_profile(profile)
+    return not merge_tables.profile_switch(entries, recorded, mods_root, name)
 
 
 def mod_list_off(mods_root, name):

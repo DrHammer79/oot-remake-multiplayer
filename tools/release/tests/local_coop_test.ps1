@@ -1084,6 +1084,59 @@ try {
     Check ((Read-File $tl) -match 'did not start|no-such-game' -and (Read-File $res508) -match '(?m)^failed=2\r?$') 'row 508: F5: the hidden launcher''s lines are in logs\local-coop-start.log'
     $play508 = Read-File (Join-Path $scripts 'play.ps1')
     Check ($play508 -match 'KitLocalClosed\)\.Count\) \{[\s\S]{0,300}Wait-AnyKey 60' -and $play508 -match 'if \(-not \$games\) \{ exit 1 \}') 'row 508: play.ps1 keeps the window open when a game closed (a good start still exits 0 at once)'
+
+    # --- fix-v4-local-pack: player N's mods\ a real copy of player 1's (Longshot 4 never follows a link) ---
+    $vh = Join-Path $root 'v4pack'
+    $inst = [pscustomobject]@{ Home = $vh }
+    $m1 = Join-Path $vh 'profile\mods'
+    Write-File (Join-Path $vh 'profile\profile.json') '{ "v": 1, "name": "Squadala", "game": "g", "mods": [ { "id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true } ], "mods_recorded": true }'
+    Write-File (Join-Path $vh 'profile\trust.json') '{ "p1": "accepted" }'
+    Write-File (Join-Path $m1 'coop-puppet\coop_puppet.json') '{ "pack": 1 }'
+    Write-File (Join-Path $m1 'coop-puppet\romfs\a.bin') 'puppet-a'
+    Write-File (Join-Path $m1 'OoT Character Select\coop-charsel.txt') 'cs 1'
+    Write-File (Join-Path $m1 'seed.lsmod') 'package'
+    Write-File (Join-Path $m1 '_coop-puppet.new\coop_puppet.json') 'being made'
+    Write-File (Join-Path $m1 'coop-mods.settings.json') 'p1 settings'
+    $p2 = Join-Path $vh 'profileB'
+    Write-File (Join-Path $p2 'profile.json') '{ "v": 1, "name": "old" }'
+    Write-File (Join-Path $p2 'mods\coop-mods.settings.json') 'p2 settings'
+    Write-File (Join-Path $p2 'mods\old-mod\x.txt') 'gone'
+    Write-File (Join-Path $p2 'mods\_squadala-sync-coop-puppet\half.bin') 'half'
+    $out = (Initialize-KitV4LocalProfile $inst 2 6>&1 | Out-String)
+    $m2 = Join-Path $p2 'mods'
+    $pj2 = [System.IO.File]::ReadAllText((Join-Path $p2 'profile.json')) | ConvertFrom-Json
+    Check ((Read-File (Join-Path $m2 'coop-puppet\coop_puppet.json')) -eq '{ "pack": 1 }' -and (Read-File (Join-Path $m2 'coop-puppet\romfs\a.bin')) -eq 'puppet-a' -and -not (Test-Link (Join-Path $m2 'coop-puppet'))) 'local pack: player 2 gets player 1''s co-op pack as a real folder in its own profile'
+    Check ((Read-File (Join-Path $m2 'OoT Character Select\coop-charsel.txt')) -eq 'cs 1' -and (Read-File (Join-Path $m2 'seed.lsmod')) -eq 'package') 'local pack: Character Select and a .lsmod come along (same cause)'
+    Check (-not (Test-Path -LiteralPath (Join-Path $m2 '_coop-puppet.new')) -and -not (Test-Path -LiteralPath (Join-Path $m2 '_squadala-sync-coop-puppet')) -and -not (Test-Path -LiteralPath (Join-Path $m2 'old-mod'))) 'local pack: no pack being made, no half copy, no mod player 1 has not'
+    Check ((Read-File (Join-Path $m2 'coop-mods.settings.json')) -eq 'p2 settings') 'local pack: player 2''s own files at the top of mods stay'
+    Check ($pj2.name -eq 'Squadala player 2' -and $pj2.mods[0].path -eq 'mods/coop-puppet' -and $pj2.mods_recorded -eq $true -and $pj2.game -eq 'g' -and (Read-File (Join-Path $p2 'trust.json')) -eq '{ "p1": "accepted" }') 'local pack: profile.json (mods list, recorded, game) and trust.json are player 1''s, the paths now true in player 2''s mods'
+    Check ($out -notmatch 'copying') 'local pack: same disk: hard links, no copy line'
+    [System.IO.File]::AppendAllText((Join-Path $m1 'coop-puppet\romfs\a.bin'), '+')
+    Check ((Read-File (Join-Path $m2 'coop-puppet\romfs\a.bin')) -eq 'puppet-a+') 'local pack: the files are hard links (no 712 MB per player on one disk)'
+    Check (@(Sync-KitV4LocalMods (Join-Path $vh 'profile') $p2 2 6>$null).Count -eq 0) 'local pack: the same pack again: nothing done'
+    # (a remade pack: swapped in by a rename, as puppet-pack.ps1 does)
+    Write-File (Join-Path $vh 'remade\coop_puppet.json') '{ "pack": 2 }'
+    Write-File (Join-Path $vh 'remade\romfs\b.bin') 'puppet-b'
+    [System.IO.Directory]::Delete((Join-Path $m1 'coop-puppet'), $true)
+    Move-Item -LiteralPath (Join-Path $vh 'remade') -Destination (Join-Path $m1 'coop-puppet')
+    $re = @(Sync-KitV4LocalMods (Join-Path $vh 'profile') $p2 2 6>$null)
+    Check (($re -join '|') -eq 'coop-puppet' -and (Read-File (Join-Path $m2 'coop-puppet\coop_puppet.json')) -eq '{ "pack": 2 }' -and -not (Test-Path -LiteralPath (Join-Path $m2 'coop-puppet\romfs\a.bin'))) 'local pack: a remade pack replaces player 2''s whole copy (old files gone)'
+    # (no hard links: copies, one line; no room: one line, game 2 starts without)
+    $script:KitLocalLinkFiles = $false
+    [System.IO.Directory]::Delete((Join-Path $m2 'coop-puppet'), $true)
+    $out = (Sync-KitV4LocalMods (Join-Path $vh 'profile') $p2 2 6>&1 | Out-String)
+    Check ($out -match 'player 2: copying the co-op pack \(\d+ MB\)' -and (Read-File (Join-Path $m2 'coop-puppet\romfs\b.bin')) -eq 'puppet-b') 'local pack: another disk: copied, with one line'
+    Write-File (Join-Path $m1 'coop-puppet\coop_puppet.json') '{ "pack": 3 }'
+    $script:KitLocalFreeBytes = 0
+    $out = (Sync-KitV4LocalMods (Join-Path $vh 'profile') $p2 2 6>&1 | Out-String)
+    Check ($out -match 'player 2: the co-op pack is not in game 2 \(no room to copy it' -and -not (Test-Path -LiteralPath (Join-Path $m2 'coop-puppet')) -and -not (Test-Path -LiteralPath (Join-Path $m2 '_squadala-sync-coop-puppet')) -and (Test-Path -LiteralPath (Join-Path $m1 'coop-puppet\coop_puppet.json'))) 'local pack: no room: one line, the stale copy goes, game 2 starts without, player 1''s untouched'
+    $script:KitLocalLinkFiles = $true; $script:KitLocalFreeBytes = -1
+    # (an older kit's junction: only the link goes, then a real copy)
+    $p3 = Join-Path $vh 'profileC'
+    New-Item -ItemType Directory -Force -Path $p3 | Out-Null
+    $null = cmd /c mklink /J (Join-Path $p3 'mods') $m1
+    [void](Initialize-KitV4LocalProfile $inst 3 6>$null)
+    Check (-not (Test-Link (Join-Path $p3 'mods')) -and (Read-File (Join-Path $p3 'mods\coop-puppet\coop_puppet.json')) -eq '{ "pack": 3 }' -and (Read-File (Join-Path $m1 'coop-mods.settings.json')) -eq 'p1 settings') 'local pack: an older junction is replaced by a real copy, player 1''s mods untouched'
     $script:KitLocalProtectedOf = $null; $script:KitLocalBlockEvents = $null
 } finally {
     if (Test-Path -LiteralPath $root) {
