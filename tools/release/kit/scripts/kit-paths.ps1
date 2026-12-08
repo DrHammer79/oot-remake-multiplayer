@@ -4605,6 +4605,9 @@ function Get-KitV4SettingsValue([string]$Text, [string]$Id, [string]$Key) {
 # profile's settings.toml at $SettingsPath (read only; Get-KitV4SettingsValue; a comma as \,), an empty value for no line.
 # The game holds a kept entry while the file still has that value: a change the player saves in the game wins at
 # Longshot's own restart (run_set.rs kept).
+# A device setting with no line of its own (the game's settings_file::Schema::device): the line its value is saved in,
+# its id's, which the game's kept entry is held by.
+$script:KitV4DeviceLines = @{ 'system/graphics:fullscreen_monitor' = 'fullscreen_monitor_id'; 'system/audio:output_device' = 'audio_output_device_id' }
 function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
     $text = ''
     if ($SettingsPath) { try { $text = [System.IO.File]::ReadAllText($SettingsPath) } catch { $text = '' } }
@@ -4612,7 +4615,8 @@ function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
     foreach ($e in @($Entries | Where-Object { $_ })) {
         $target = ($e -split '=', 2)[0].Trim()
         if ($target -notmatch '^(.+):([^:]+)$') { continue }
-        $v = Get-KitV4SettingsValue $text $Matches[1] $Matches[2]
+        $line = if ($script:KitV4DeviceLines.ContainsKey($target)) { $script:KitV4DeviceLines[$target] } else { $Matches[2] }
+        $v = Get-KitV4SettingsValue $text $Matches[1] $line
         $out += "$target=$($v -replace ',', '\,')"
     }
     return ($out -join ',')

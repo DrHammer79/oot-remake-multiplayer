@@ -22,7 +22,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'profile\settings') | Out-Null
     $settings = Join-Path $tmp 'profile\settings\settings.toml'
     $toml = "# The game writes this file`n[""system/graphics""]`noutput_res = ""2560x1440""   # the player's`nfullscreen = true`n" +
-        "fullscreen_mode = ""Borderless""`n`n[""system/fov""]`nfield_of_view = 110`n`n[""system/skip-title""]`n"
+        "fullscreen_mode = ""Borderless""`nfullscreen_monitor_id = ""DISPLAY2""`n`n[""system/fov""]`nfield_of_view = 110`n`n[""system/skip-title""]`n"
     [System.IO.File]::WriteAllText($settings, $toml, (New-Object System.Text.UTF8Encoding($false)))
 
     # --- the file's values as it writes them; none for a line it does not have
@@ -37,6 +37,9 @@ try {
     $base = Get-KitV4KeepBase @('system/graphics:output_res=960x1080', 'system/skip-title:skip_title_screen=0', 'system/fov:field_of_view=150') $settings
     Check ($base -eq 'system/graphics:output_res="2560x1440",system/skip-title:skip_title_screen=,system/fov:field_of_view=110') "base: $base"
     Check ((Get-KitV4KeepBase @('system/graphics:fullscreen=0') (Join-Path $tmp 'none.toml')) -eq 'system/graphics:fullscreen=') 'base: no settings.toml: no line'
+    # (the Fullscreen monitor has no line of its own: its base is its id line's, as the game holds it, Schema::device)
+    Check ((Get-KitV4KeepBase @('system/graphics:fullscreen_monitor=0') $settings) -eq 'system/graphics:fullscreen_monitor="DISPLAY2"') 'base: a monitor by its id line'
+    Check ((Get-KitV4KeepBase @('system/audio:output_device=0') $settings) -eq 'system/audio:output_device=') 'base: an output device by its id line, none here'
 
     # --- Start-KitV4Play: the whole run list in LONGSHOT_KEEP for the start, keep: entries there alone; put back after
     function Sync-KitV4OriginalGame { '' }
@@ -56,7 +59,7 @@ try {
         'system/graphics:fullscreen_mode=1', 'system/graphics:fullscreen_monitor=0', 'system/controls:mouse_camera=2', 'system/graphics:frame_rate_cap=-1') {
         Check ($kl -contains $e) "keep: $e"
     }
-    Check ((@($kbase -split ',') -contains 'system/graphics:fullscreen=true') -and (@($kbase -split ',') -contains 'system/graphics:output_res="2560x1440"') -and (@($kbase -split ',') -contains 'system/graphics:fullscreen_monitor=')) "keep base: from the profile's file [$kbase]"
+    Check ((@($kbase -split ',') -contains 'system/graphics:fullscreen=true') -and (@($kbase -split ',') -contains 'system/graphics:output_res="2560x1440"') -and (@($kbase -split ',') -contains 'system/graphics:fullscreen_monitor="DISPLAY2"')) "keep base: from the profile's file [$kbase]"
     Check (@($kl).Count -eq @($kbase -split ',').Count) 'keep base: one entry each'
     Check ($null -eq $env:LONGSHOT_KEEP -and $null -eq $env:LONGSHOT_KEEP_BASE) 'keep: this start''s environment alone'
 
