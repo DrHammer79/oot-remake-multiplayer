@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem AMD FSR 4 and its native AA for the co-op game (AMD Radeon graphics cards, RX 6000 and newer). Longshot has FSR 4 only
 rem in a game built with it and with AMD's FSR runtime beside it: this asks you to accept AMD's license once, then builds
 rem the game again with FSR 4 and AMD's runtime it downloads (much shorter than the first build). Every later build of

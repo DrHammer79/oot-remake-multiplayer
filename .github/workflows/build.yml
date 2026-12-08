@@ -495,6 +495,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: sccache stats
         run: sccache --show-stats
+      - name: Kit batch module path tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_psmodulepath_test.ps1
       - name: Kit updater tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/update_test.ps1
       - name: Kit path check tests

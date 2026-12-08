@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Zips the game log, coop.ini, the server logs and VERSION.txt into coop-logs-<date>.zip in the kit folder.
 rem Addresses and names are masked in it; attach it to /bugreport on the Squadala! Discord, not to a public issue.
 rem First what Windows may block (windows-checks.ps1, run as text: it works where script files are refused). When

@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Makes the puppet pack (how you see the other players) from your own game file.
 rem Longshot kit ("Start Squadala.bat"): in the co-op game this kit built (hookshot-build.ps1 -PackOnly).
 rem Squadala on Longshot 4 (longshot4\Longshot.exe): into the Squadala profile (puppet-pack.ps1 -Squadala).
