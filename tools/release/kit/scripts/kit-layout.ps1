@@ -1,0 +1,439 @@
+# kit-layout.ps1: the kit's folder layout (design reports/design-kit-cleanup.md, phase K1). Dot-sourced by the start and
+# the updater; it makes no change by being loaded.
+#
+# The clean layout (0.14.0 on): the kit folder ("top") holds only Start Squadala.bat, Start Squadala Local Co-op.bat,
+# collect-logs.cmd, Tools\ (files a player runs on purpose) and "Squadala files\" (the kit's data root, "home": every
+# script finds it as the parent of its scripts\ folder, so home holds what the whole kit folder held before).
+# An old layout (0.10.1-0.13.x) has scripts\, hookshot\, VERSION.txt ... at the top. Invoke-KitLayoutMove tidies an
+# old or mixed top into the clean one, from a written plan (table A of the design):
+#   - the player's items (coop-options.ini, logs\, previous\, backup-*\, emulator\ ...) are MOVED into home, whole;
+#   - the old version's own files (its top MANIFEST.txt, plus every file name an old kit ever put at its top) are moved
+#     to home\previous\<old version>\, kept at their old-layout paths, so a Revert can put that version back;
+#   - downloads left at the top (release zips, .sha256, copies of Update.bat) go to home\leftovers\<old version>\;
+#   - anything else (the player's own files and folders) is left where it is and named once.
+# Nothing is deleted. Every step is a rename inside the kit folder (same volume), written to home\layout-move.txt
+# BEFORE it is done, so a move that was stopped (window closed, power cut) is finished by the next run, an error
+# puts back the steps done so far, and Undo-KitLayoutMove (Revert to an old-layout version) runs it backwards.
+# update-in-progress.txt is never moved here: the updater owns it (it marks a stopped update at the top).
+
+$KitHomeName = 'Squadala files'
+$KitToolsName = 'Tools'
+$KitLayoutJournal = 'layout-move.txt'
+$KitLayoutLeftovers = 'leftovers'
+$KitTab = [string][char]9
+# The top of a clean kit, besides Tools\ and home. A file of these names stays at the top; an old-layout copy of it
+# (no "Squadala files" in its text) is first copied to previous\<old>\ for Revert.
+$KitTopKeep = @('Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd')
+# The player's items: moved into home whole, never opened, never rewritten (update.ps1 Test-KitPlayerPath; relay-join.txt
+# and debug-log.txt are written by the kit's scripts at run time; emulator\ of the Lichii-era kits holds user\ = saves,
+# keys, settings, so the whole folder moves untouched).
+$KitLayoutPlayerItems = @('coop-options.ini', 'logs', 'previous', 'stay-on-version.txt', 'debug-log.txt', 'relay-join.txt', 'emulator')
+$KitLayoutPlayerPattern = '^(?i)backup-.+$'
+# Folders an old kit made at its top: its own files in them go to previous\<old>\, the rest (built python, caches, packs
+# made in hookshot\ or tools\) is moved into home (merged: the newer file wins, the older goes to leftovers\<old>\).
+$KitOldDirs = @('scripts', 'hookshot', 'server', 'tools', 'nucleus', 'assets', 'licenses', 'docs', 'longshot4', 'linux',
+    'linux-longshot', 'python')
+# Every file an old kit (v0.10.1-v0.13.7) put at its top (each tag's make_kit*.ps1; tests/fixtures/old-kit-tops.txt):
+# the list when the old MANIFEST.txt is missing, and the own files an older version left behind.
+$KitOldTopFiles = @('AMD FSR 4.bat', 'Build-Hookshot-Coop.bat', 'check-hosting.cmd', 'collect-logs.cmd', 'coop.ini.template',
+    'Host-Hookshot.bat', 'Host.bat', 'Intel XeSS.bat', 'Join-Hookshot.bat', 'Join.bat', 'KNOWN-ISSUES.md', 'LICENSE.txt',
+    'make-puppet-pack.cmd', 'MANIFEST.txt', 'NVIDIA DLSS.bat', 'PLAY-LAN.md', 'PLAY-ONLINE.md', 'Play-OoT-Coop.bat', 'play.cmd',
+    'README.txt', 'Reinstall Character Select.bat', 'Revert.bat', 'SETUP.md', 'SOURCE.txt', 'Start OoT Co-op.bat',
+    'Start Squadala Local Co-op.bat', 'Start Squadala.bat', 'start-join.cmd', 'start-relay.cmd', 'start-server.cmd',
+    'TESTING.md', 'THIRD_PARTY_NOTICES.md', 'Uninstall Character Select.bat', 'Uninstall Squadala.bat', 'update-bat-head.cmd',
+    'Update.bat', 'VERSION.txt', 'zstd-LICENSE.txt')
+# Downloads a player left at the top: release zips and checksums, extra copies of Update.bat ("Update (1).bat").
+$KitLayoutDownloadPattern = '^(?i)((oot-coop|Squadala)-.*\.zip|.*\.sha256|Update.+\.bat)$'
+# Moved last when an old version's own files leave the top (R2 item 2: an Update.bat exists at every step).
+$KitLayoutLastNames = @('Update.bat', 'Revert.bat')
+
+class KitLayoutStop : System.Exception { KitLayoutStop([string]$m) : base($m) { } }
+
+function Get-KitHome([string]$Top) { return (Join-Path $Top $KitHomeName) }
+
+# The kit folder for a folder a kit file runs from: the top, Tools\ or home of a clean kit, or an old kit itself.
+function Resolve-KitTop([string]$Dir) {
+    $d = [System.IO.Path]::GetFullPath($Dir).TrimEnd('\')
+    if (Test-Path -LiteralPath (Join-Path $d "$KitHomeName\scripts\start.ps1")) { return $d }
+    $parent = Split-Path -Parent $d
+    $leaf = Split-Path -Leaf $d
+    if ($parent -and $leaf -ieq $KitToolsName -and (Test-Path -LiteralPath (Join-Path $parent $KitHomeName) -PathType Container)) { return $parent }
+    if ($parent -and $leaf -ieq $KitHomeName -and (Test-Path -LiteralPath (Join-Path $d 'scripts\start.ps1')) -and
+        (Test-Path -LiteralPath (Join-Path $parent $KitToolsName) -PathType Container)) { return $parent }
+    return $d
+}
+
+# The version a kit folder's VERSION.txt names, as update.ps1 Get-KitVersion reads it; '' when none or when it is not
+# safe as a folder name (previous\<version>\).
+function Get-KitLayoutVersion([string]$Dir) {
+    $file = Join-Path $Dir 'VERSION.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
+    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+        if ($line -match '\(release ([^)]+)\)') { $v = $Matches[1] }
+        elseif ($line -match '^kit: (?:Squadala|oot-coop)-(v\d[^ ]*)') { $v = $Matches[1] }
+        else { continue }
+        if ($v -match '^v\d[0-9A-Za-z.+-]*$' -and -not $v.Contains('..') -and -not $v.EndsWith('.')) { return $v }
+        return ''
+    }
+    return ''
+}
+
+function Test-KitNewLauncher([string]$File) {
+    return (Test-Path -LiteralPath $File -PathType Leaf) -and ([System.IO.File]::ReadAllText($File) -match '(?i)Squadala files')
+}
+
+# Files under a folder, as paths relative to $Root.
+function Get-KitLayoutFiles([string]$Root, [string]$Rel) {
+    $base = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    $dir = Join-Path $Root $Rel
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+    return @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($base.Length) })
+}
+
+# The old version's own files at an old-layout top, top-relative: its MANIFEST.txt lines (a plain relative path to a
+# file that exists) and every top file name an old kit ever shipped. Never a player's item, never emulator\ (moved
+# whole), never a clean-layout folder.
+function Get-KitOldOwnFiles([string]$Top) {
+    $seen = @{}
+    $out = New-Object System.Collections.Generic.List[string]
+    $from = @($KitOldTopFiles)
+    $manifest = Join-Path $Top 'MANIFEST.txt'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) { $from += @([System.IO.File]::ReadAllLines($manifest) | ForEach-Object { $_.Trim() }) }
+    foreach ($rel in $from) {
+        if (-not $rel -or $rel.StartsWith('#')) { continue }
+        $p = $rel.Replace('/', '\')
+        if ($p.Contains(':') -or [System.IO.Path]::IsPathRooted($p) -or @($p.Split('\') | Where-Object { $_ -in '', '.', '..' }).Count) { continue }
+        $first = $p.Split('\')[0]
+        if ($KitLayoutPlayerItems -contains $first -or $first -match $KitLayoutPlayerPattern -or $first -ieq $KitHomeName -or
+            $first -ieq 'update-in-progress.txt') { continue }
+        if ($seen.ContainsKey($p.ToLowerInvariant())) { continue }
+        if (-not (Test-Path -LiteralPath (Join-Path $Top $p) -PathType Leaf)) { continue }
+        $seen[$p.ToLowerInvariant()] = $true
+        $out.Add($p)
+    }
+    return , ([string[]]$out.ToArray())
+}
+
+# Steps that bring $From (top-relative) to $To (top-relative), merging when $To exists: a folder whose target is
+# missing and that holds none of $Skip moves whole; else each entry moves, and the emptied folder goes (rmdir).
+# Two files: with $NewerWins (the player's items) the newer wins, else (an old kit folder's rest) the file in home, the
+# new kit's, stays; the other goes to $Older (top-relative folder) at its own relative path.
+function Add-KitMergeSteps($Steps, [string]$Top, [string]$From, [string]$To, [hashtable]$Skip, [string]$Older, [bool]$NewerWins) {
+    $src = Join-Path $Top $From
+    $dst = Join-Path $Top $To
+    if (-not (Test-Path -LiteralPath $src -PathType Container)) {
+        if (-not (Test-Path -LiteralPath $dst)) { $Steps.Add(@('move', $From, $To)); return }
+        if ($NewerWins -and (Get-Item -LiteralPath $src -Force).LastWriteTimeUtc -gt (Get-Item -LiteralPath $dst -Force).LastWriteTimeUtc) {
+            $Steps.Add(@('move', $To, (Join-Path $Older $From))); $Steps.Add(@('move', $From, $To))
+        } else { $Steps.Add(@('move', $From, (Join-Path $Older $From))) }
+        return
+    }
+    $hasSkip = $false
+    $prefix = $From.ToLowerInvariant() + '\'
+    foreach ($k in $Skip.Keys) { if ($k.StartsWith($prefix)) { $hasSkip = $true; break } }
+    if (-not $hasSkip -and -not (Test-Path -LiteralPath $dst)) { $Steps.Add(@('move', $From, $To)); return }
+    foreach ($c in @(Get-ChildItem -LiteralPath $src -Force | Sort-Object Name)) {
+        $rel = Join-Path $From $c.Name
+        if ($Skip.ContainsKey($rel.ToLowerInvariant())) { continue }
+        Add-KitMergeSteps $Steps $Top $rel (Join-Path $To $c.Name) $Skip $Older $NewerWins
+    }
+    $Steps.Add(@('rmdir', $From, ''))
+}
+
+# The plan for a top: @{ Old = <old version, or 'unknown'>; Steps = @(@(op, from, to) ...), top-relative; Unknown = the
+# names left at the top }. ops: move (a rename), copy (an old launcher that keeps its place at the top: its old text
+# is copied to previous\<old>\ first), rmdir (an old folder its moves emptied). Order (R2 item 2, steps 4-5): player
+# items, old own files inside folders, the folders' rest, old own top files, downloads, the old Update.bat and
+# Revert.bat last. No steps for a clean top.
+function Get-KitLayoutPlan([string]$Top, [string]$Old = '') {
+    if (-not $Old) { $Old = Get-KitLayoutVersion $Top }
+    if (-not $Old) { $Old = 'unknown' }
+    $prev = Join-Path $KitHomeName "previous\$Old"
+    $left = Join-Path $KitHomeName "$KitLayoutLeftovers\$Old"
+    $own = Get-KitOldOwnFiles $Top
+    $skip = @{}
+    foreach ($f in $own) { $skip[$f.ToLowerInvariant()] = $true }
+    $player = New-Object System.Collections.Generic.List[object]
+    $dirs = New-Object System.Collections.Generic.List[object]
+    $copies = New-Object System.Collections.Generic.List[object]
+    $downloads = New-Object System.Collections.Generic.List[object]
+    $unknown = New-Object System.Collections.Generic.List[string]
+    $case = New-Object System.Collections.Generic.List[object]
+    foreach ($item in @(Get-ChildItem -LiteralPath $Top -Force | Sort-Object Name)) {
+        $n = $item.Name
+        if ($n -ieq $KitHomeName -or $n -ieq 'update-in-progress.txt') { continue }
+        # Old kits have tools\ (puppet_pack) at the top, the SAME folder as Tools\ on Windows: its old own files go to
+        # previous\<old>\tools\ (below), its other folders to home\tools\; loose files (the new Tools\ files) stay; and a
+        # folder still named "tools" is renamed "Tools" (two renames: a case-only rename is refused).
+        if ($n -ieq $KitToolsName) {
+            if (-not $item.PSIsContainer) { $unknown.Add($n); continue }
+            foreach ($c in @(Get-ChildItem -LiteralPath $item.FullName -Directory -Force | Sort-Object Name)) {
+                $rel = Join-Path $n $c.Name
+                if (-not $skip.ContainsKey($rel.ToLowerInvariant())) { Add-KitMergeSteps $dirs $Top $rel (Join-Path $KitHomeName "tools\$($c.Name)") $skip $left $false }
+            }
+            if ($n -cne $KitToolsName) { $case.Add([object[]]@('move', $n, "$KitToolsName.case")); $case.Add([object[]]@('move', "$KitToolsName.case", $KitToolsName)) }
+            continue
+        }
+        if ($KitTopKeep -contains $n) {
+            if (-not $item.PSIsContainer -and $skip.ContainsKey($n.ToLowerInvariant()) -and -not (Test-KitNewLauncher $item.FullName) -and
+                -not (Test-Path -LiteralPath (Join-Path (Join-Path $Top $prev) $n))) { $copies.Add(@('copy', $n, (Join-Path $prev $n))) }
+            continue
+        }
+        if ($KitLayoutPlayerItems -contains $n -or $n -match $KitLayoutPlayerPattern) {
+            Add-KitMergeSteps $player $Top $n (Join-Path $KitHomeName $n) @{} $left $true
+            continue
+        }
+        if ($item.PSIsContainer) {
+            if ($KitOldDirs -contains $n -or @($own | Where-Object { $_.StartsWith("$n\", [StringComparison]::OrdinalIgnoreCase) }).Count) {
+                Add-KitMergeSteps $dirs $Top $n (Join-Path $KitHomeName $n) $skip $left $false
+            } else { $unknown.Add($n) }
+            continue
+        }
+        if ($skip.ContainsKey($n.ToLowerInvariant())) { continue }   # (an own top file: below)
+        if ($n -match $KitLayoutDownloadPattern) { $downloads.Add(@('move', $n, (Join-Path $left $n))); continue }
+        $unknown.Add($n)
+    }
+    $inner = New-Object System.Collections.Generic.List[object]
+    $topOwn = New-Object System.Collections.Generic.List[object]
+    $last = New-Object System.Collections.Generic.List[object]
+    foreach ($f in $own) {
+        if ($KitTopKeep -contains $f) { continue }
+        $step = [object[]]@('move', $f, (Join-Path $prev $f))
+        if ($f.Contains('\')) { $inner.Add($step) } elseif ($KitLayoutLastNames -contains $f) { $last.Add($step) } else { $topOwn.Add($step) }
+    }
+    $steps = New-Object System.Collections.Generic.List[object]
+    foreach ($group in $player, $copies, $inner, $dirs, $case, $topOwn, $downloads, $last) { foreach ($s in $group) { $steps.Add($s) } }
+    return @{ Old = $Old; Steps = $steps.ToArray(); Unknown = [string[]]$unknown.ToArray() }
+}
+
+# clean | old | mixed | none.
+function Get-KitLayout([string]$Top) {
+    $hasHome = Test-Path -LiteralPath (Join-Path (Get-KitHome $Top) 'scripts') -PathType Container
+    $hasOld = (Test-Path -LiteralPath (Join-Path $Top 'scripts') -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $Top 'VERSION.txt') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $Top 'MANIFEST.txt') -PathType Leaf)
+    if (-not $hasHome) { if ($hasOld) { return 'old' } else { return 'none' } }
+    if (@((Get-KitLayoutPlan $Top).Steps | Where-Object { $_[0] -ne 'copy' }).Count) { return 'mixed' }
+    return 'clean'
+}
+
+# --- The journal, home\layout-move.txt. A section: 'begin<TAB><old version>', the plan's lines '<op><TAB><from><TAB><to>'
+# (all written before the first step), 'mkdir<TAB><folder>' (a folder a step made, written before it is made), 'done'.
+
+function Read-KitLayoutJournal([string]$Top) {
+    $file = Join-Path (Get-KitHome $Top) $KitLayoutJournal
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+    $lines = @([System.IO.File]::ReadAllLines($file))
+    $start = -1
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i].StartsWith("begin$KitTab")) { $start = $i; break } }
+    if ($start -lt 0) { return $null }
+    $steps = New-Object System.Collections.Generic.List[object]
+    $made = New-Object System.Collections.Generic.List[string]
+    $done = $false
+    for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+        $p = $lines[$i].Split($KitTab)
+        if ($p[0] -eq 'done') { $done = $true }
+        elseif ($p[0] -eq 'mkdir' -and $p.Count -ge 2) { $made.Add($p[1]) }
+        elseif ($p[0] -in 'move', 'copy', 'rmdir' -and $p.Count -ge 3) { $steps.Add(@($p[0], $p[1], $p[2])) }
+    }
+    return @{ File = $file; Old = $lines[$start].Split($KitTab)[1]; Steps = $steps.ToArray(); Made = $made.ToArray(); Done = $done; Start = $start }
+}
+
+function Add-KitLayoutLine([string]$Top, [string]$Line) {
+    [System.IO.File]::AppendAllText((Join-Path (Get-KitHome $Top) $KitLayoutJournal), $Line + [Environment]::NewLine)
+}
+
+# Makes the folder (and its parents) of a top-relative path; each one it makes is written to the journal first.
+function New-KitLayoutDir([string]$Top, [string]$Rel) {
+    if (-not $Rel -or (Test-Path -LiteralPath (Join-Path $Top $Rel) -PathType Container)) { return }
+    New-KitLayoutDir $Top (Split-Path -Parent $Rel)
+    Add-KitLayoutLine $Top "mkdir$KitTab$Rel"
+    New-Item -ItemType Directory -Path (Join-Path $Top $Rel) | Out-Null
+}
+
+# A rename; one held open (game, server, antivirus) is tried again for 3 s. On another volume (a junction inside the
+# kit): copy, compare the file count, delete.
+function Move-KitLayoutItem([string]$From, [string]$To) {
+    for ($i = 0; ; $i++) {
+        try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return }
+        catch {
+            $a = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($From))
+            $b = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($To))
+            if ($a -ine $b) {
+                Copy-Item -LiteralPath $From -Destination $To -Recurse -Force
+                $n1 = @(Get-ChildItem -LiteralPath $From -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+                $n2 = @(Get-ChildItem -LiteralPath $To -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+                if ($n1 -ne $n2) { throw "The copy of $From to $To is not complete." }
+                Remove-Item -LiteralPath $From -Recurse -Force
+                return
+            }
+            if ($i -ge 6) { throw "Could not move $From (is it open in a program?): $($_.Exception.Message)" }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+# One step, unless it is done already (the folder tells: a move is done when its source is gone, a copy when its copy
+# is there).
+function Invoke-KitLayoutStep([string]$Top, $Step) {
+    $from = Join-Path $Top $Step[1]
+    $to = if ($Step[2]) { Join-Path $Top $Step[2] } else { '' }
+    switch ($Step[0]) {
+        'move' {
+            if (-not (Test-Path -LiteralPath $from)) { return }
+            if (Test-Path -LiteralPath $to) { throw "Cannot move $($Step[1]): $($Step[2]) is already there." }
+            New-KitLayoutDir $Top (Split-Path -Parent $Step[2])
+            Move-KitLayoutItem $from $to
+        }
+        'copy' {
+            if ((Test-Path -LiteralPath $to) -or -not (Test-Path -LiteralPath $from)) { return }
+            New-KitLayoutDir $Top (Split-Path -Parent $Step[2])
+            Copy-Item -LiteralPath $from -Destination "$to.part" -Force
+            Move-Item -LiteralPath "$to.part" -Destination $to
+        }
+        'rmdir' {
+            if ((Test-Path -LiteralPath $from -PathType Container) -and -not @(Get-ChildItem -LiteralPath $from -Force).Count) { Remove-Item -LiteralPath $from }
+        }
+    }
+}
+
+# The step back: moved back, the kept old launcher back over the top one, an emptied folder made again.
+function Undo-KitLayoutStep([string]$Top, $Step) {
+    $from = Join-Path $Top $Step[1]
+    $to = if ($Step[2]) { Join-Path $Top $Step[2] } else { '' }
+    switch ($Step[0]) {
+        'move' {
+            if (-not (Test-Path -LiteralPath $to) -or (Test-Path -LiteralPath $from)) { return }
+            $parent = Split-Path -Parent $from
+            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            Move-KitLayoutItem $to $from
+        }
+        'copy' {
+            if (-not (Test-Path -LiteralPath $to)) { return }
+            if (Test-Path -LiteralPath $from) { Remove-Item -LiteralPath $from -Force }
+            Move-KitLayoutItem $to $from
+        }
+        'rmdir' { if (-not (Test-Path -LiteralPath $from)) { New-Item -ItemType Directory -Path $from | Out-Null } }
+    }
+}
+
+# The folders a section made, deepest first, each removed when empty.
+function Remove-KitLayoutMade([string]$Top, [string[]]$Made) {
+    foreach ($rel in @($Made | Sort-Object { $_.Length } -Descending)) {
+        $d = Join-Path $Top $rel
+        if ((Test-Path -LiteralPath $d -PathType Container) -and -not @(Get-ChildItem -LiteralPath $d -Force).Count) { Remove-Item -LiteralPath $d }
+    }
+}
+
+# Removes a folder's empty folders, and the folder itself when it ends up empty.
+function Remove-KitLayoutEmpty([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+    foreach ($d in @(Get-ChildItem -LiteralPath $Dir -Directory -Force)) { Remove-KitLayoutEmpty $d.FullName }
+    if (-not @(Get-ChildItem -LiteralPath $Dir -Force).Count) { Remove-Item -LiteralPath $Dir }
+}
+
+# Every step of the journal's last section back (newest first), then the folders it made; the section leaves the
+# journal (the journal goes when it was the only one, and home too when that leaves it empty).
+function Undo-KitLayoutSection([string]$Top, $Journal) {
+    for ($i = $Journal.Steps.Count - 1; $i -ge 0; $i--) { Undo-KitLayoutStep $Top $Journal.Steps[$i] }
+    Remove-KitLayoutMade $Top $Journal.Made
+    $lines = @([System.IO.File]::ReadAllLines($Journal.File))
+    if ($Journal.Start -le 0) {
+        Remove-Item -LiteralPath $Journal.File -Force
+        $homeDir = Get-KitHome $Top
+        if (-not @(Get-ChildItem -LiteralPath $homeDir -Force).Count) { Remove-Item -LiteralPath $homeDir }
+    } else { [System.IO.File]::WriteAllLines($Journal.File, [string[]]$lines[0..($Journal.Start - 1)]) }
+}
+
+# Tidies an old or mixed top into the clean layout (the start runs it every time; the updater after it wrote the new
+# version's files). A stopped move is finished first. Returns @{ Moved = <steps run>; Old; Unknown = <names left at
+# the top>; Text = <lines to show; none when nothing moved> }. An error puts back every step of the section it was in,
+# then throws. -StopAfter (tests only): stops after that many steps, as a closed window would (nothing put back).
+function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
+    $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
+    $homeDir = Get-KitHome $Top
+    $count = 0
+    $old = ''
+    $unknown = @()
+    for ($round = 0; $round -lt 3; $round++) {
+        $j = Read-KitLayoutJournal $Top
+        if (-not $j -or $j.Done) {
+            $plan = Get-KitLayoutPlan $Top
+            $unknown = $plan.Unknown
+            if (-not $plan.Steps.Count) { break }
+            if (-not (Test-Path -LiteralPath $homeDir)) { New-Item -ItemType Directory -Path $homeDir | Out-Null }
+            $text = "begin$KitTab$($plan.Old)" + [Environment]::NewLine + (($plan.Steps | ForEach-Object { ($_ -join $KitTab) + [Environment]::NewLine }) -join '')
+            [System.IO.File]::AppendAllText((Join-Path $homeDir $KitLayoutJournal), $text)
+            $j = Read-KitLayoutJournal $Top
+        }
+        $old = $j.Old
+        try {
+            foreach ($s in $j.Steps) {
+                Invoke-KitLayoutStep $Top $s
+                $count++
+                if ($StopAfter -ge 0 -and $count -ge $StopAfter) { throw [KitLayoutStop]::new("stopped after $count steps") }
+            }
+        } catch [KitLayoutStop] { throw }
+        catch {
+            $err = $_
+            try { Undo-KitLayoutSection $Top (Read-KitLayoutJournal $Top) } catch { }
+            throw $err
+        }
+        Add-KitLayoutLine $Top 'done'
+    }
+    if (-not $count) { $unknown = (Get-KitLayoutPlan $Top).Unknown }
+    $lines = @()
+    if ($count) {
+        $lines += 'Squadala tidied this folder: the tools are in Tools, everything else in Squadala files. Your saves, settings and game are where they were.'
+        if ($unknown.Count) { $lines += "Not Squadala's, left as they are: $($unknown -join ', ')" }
+    }
+    return @{ Moved = $count; Old = $old; Unknown = $unknown; Text = $lines }
+}
+
+# Back to the old layout (Revert to 0.13.x or older): the new version's own files (home\MANIFEST.txt, top-relative
+# lines; Tools\; the top launchers that call into home) go to top\previous\<new>\ at their clean-layout paths (so the
+# updater can go forward again), the journal's last section runs backwards (player items, previous\, backup-*\ back
+# at the top; the old own files back from previous\<old>\), the journal goes to previous\<new>\layout-move.txt (the
+# next forward move starts a fresh plan), and Tools\ and home are removed when empty (leftovers\ or the player's items
+# keep them; the next forward move merges into them). $false when no move was ever made.
+function Undo-KitLayoutMove([string]$Top) {
+    $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
+    $homeDir = Get-KitHome $Top
+    $j = Read-KitLayoutJournal $Top
+    if (-not $j) { return $false }
+    $new = Get-KitLayoutVersion $homeDir
+    if (-not $new) { $new = 'unknown' }
+    $stage = Join-Path $homeDir "undo-$new"
+    $files = New-Object System.Collections.Generic.List[string]
+    $manifest = Join-Path $homeDir 'MANIFEST.txt'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        foreach ($l in [System.IO.File]::ReadAllLines($manifest)) {
+            $p = $l.Trim().Replace('/', '\')
+            if (-not $p -or $p.StartsWith('#') -or $p.Contains('..') -or $p.Contains(':')) { continue }
+            $files.Add($p)
+        }
+    }
+    foreach ($f in @(Get-KitLayoutFiles $Top $KitToolsName)) { $files.Add($f) }
+    foreach ($n in $KitTopKeep) { if (Test-KitNewLauncher (Join-Path $Top $n)) { $files.Add($n) } }
+    foreach ($n in 'VERSION.txt', 'MANIFEST.txt') { $files.Add((Join-Path $KitHomeName $n)) }
+    $seen = @{}
+    foreach ($rel in $files) {
+        $k = $rel.ToLowerInvariant()
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $src = Join-Path $Top $rel
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
+        $dst = Join-Path $stage $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        Move-Item -LiteralPath $src -Destination $dst
+    }
+    for ($i = $j.Steps.Count - 1; $i -ge 0; $i--) { Undo-KitLayoutStep $Top $j.Steps[$i] }
+    Remove-KitLayoutMade $Top $j.Made
+    $prevNew = Join-Path $Top "previous\$new"
+    if (Test-Path -LiteralPath $prevNew) { Remove-Item -LiteralPath $prevNew -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Join-Path $Top 'previous') | Out-Null
+    if (Test-Path -LiteralPath $stage) { Move-Item -LiteralPath $stage -Destination $prevNew }
+    else { New-Item -ItemType Directory -Path $prevNew | Out-Null }
+    Move-Item -LiteralPath $j.File -Destination (Join-Path $prevNew $KitLayoutJournal)
+    foreach ($d in (Join-Path $Top $KitToolsName), $homeDir) { Remove-KitLayoutEmpty $d }
+    return $true
+}
