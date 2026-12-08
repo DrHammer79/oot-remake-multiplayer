@@ -35,18 +35,9 @@ $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
     'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT')
-# Row 325 (owner): every game of a local co-op session starts with its Field of view at 150% (each sees a half or a quarter
-# of the screen), where the player kept the row's own 100%: Hookshot patch 0048, HOS_FOV_DEFAULT. Never saved; a game
-# started alone is unchanged, and a Field of view the player chose stays theirs.
-$script:KitLocalFov = 150
-# The same on Longshot v4 (design-longshot4-ui 0048; v4 has no HOS_FOV_DEFAULT and its Field of view, system mod
-# system/fov, no switch): LONGSHOT_SET, the run's own value over the player's, never written (game/crates/longshot-game/
-# src/run_set.rs:1-8). It always wins, so the kit sets it only where the player kept the row's own 100%: their profile's
-# settings/settings.toml (docs/dev/reference/switches.md:50, :121) has no other ["system/fov"] field_of_view (the file
-# holds only what differs from the default; game/crates/longshot-game/src/settings_file.rs:1-28). A v3 game reads neither
-# variable (as v4 reads no HOS_FOV_DEFAULT): each line takes its own. A game already running (local co-op started from
-# its own page) keeps its own Field of view: v4 has no value for one run once started (coordinator answer (a)).
-$script:KitLocalFovSet = "system/fov:field_of_view=$script:KitLocalFov"
+# Row 325 is undone (owner, 2026-12-08: "make the default fov on local play be normal"): every game of a local co-op
+# session starts at its player's own Field of view, as a game started alone (the kit sets neither HOS_FOV_DEFAULT nor a
+# LONGSHOT_SET system/fov entry). HOS_FOV_DEFAULT stays in the run keys above, so no game inherits one from an older start.
 # Longshot v4's Skip title screen (system/skip-title's skip_title_screen, off by default) decides at the game's start,
 # before co-op runs (game/crates/longshot-game/src/runtime.rs arm_title_skip, which reads LONGSHOT_SET's run value
 # before the settings file). A start that begins a session (local co-op, Host, Join) sets that one row off for the run,
@@ -58,32 +49,10 @@ $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET }
 
 # (Add-KitEnvEntry: kit-paths.ps1, used by Start-KitV4Play too)
 
-# The LONGSHOT_SET entry for local co-op's Field of view in a v4 game with that profile folder, '' when its player chose
-# another Field of view (a number other than 100 in its settings.toml's ["system/fov"] table). No profile: the game has
-# the system mods' defaults and writes nothing (docs/modding/system-mods.md:165-166): the entry.
-function Get-KitLocalFovRunSet([string]$ProfileDir) {
-    if (-not $ProfileDir) { return $script:KitLocalFovSet }
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText((Join-Path $ProfileDir 'settings\settings.toml')) } catch { return $script:KitLocalFovSet }
-    $inFov = $false
-    foreach ($line in ($text -split "`r?`n")) {
-        if ($line -match '^\s*\[') { $inFov = $line -match '^\s*\[\s*"system/fov"\s*\]\s*(#.*)?$'; continue }
-        if ($inFov -and $line -match '^\s*field_of_view\s*=\s*(-?\d+)\s*(#.*)?$') {
-            return $(if ([int]$Matches[1] -ne 100) { '' } else { $script:KitLocalFovSet })
-        }
-    }
-    return $script:KitLocalFovSet   # (no line: the default, 100%; a value that is no number reads the default too)
-}
-
-# The v4 run values a game of a co-op session starts with (local co-op, Host, Join): Skip title screen off for the run
-# and, for local co-op ($Fov), the Field of view entry for its profile. Put back by the caller with the other run keys.
-function Set-KitSessionLists([switch]$Fov, [string]$ProfileDir = '') {
-    $set = Add-KitEnvEntry $script:KitLocalListsAtLoad.LONGSHOT_SET $script:KitSkipTitleOff
-    if ($Fov) {
-        $entry = Get-KitLocalFovRunSet $ProfileDir
-        if ($entry) { $set = Add-KitEnvEntry $set $entry }
-    }
-    $env:LONGSHOT_SET = $set
+# The v4 run values a game of a co-op session starts with (local co-op, Host, Join): Skip title screen off for the run.
+# Put back by the caller with the other run keys.
+function Set-KitSessionLists {
+    $env:LONGSHOT_SET = Add-KitEnvEntry $script:KitLocalListsAtLoad.LONGSHOT_SET $script:KitSkipTitleOff
 }
 
 # How many players on this PC: 1 (just you, as before) or 2 to 4 (local co-op). C2-2 (owner, 0.12.0): a key is never
@@ -1413,17 +1382,14 @@ function Write-KitLocalLog([string]$Kit, [string[]]$Lines) {
 # The variables a game of this session starts with, set in this process for the next Start-Process ($Player 1: the
 # host's; N: a joiner's, whose controller and colour come from its coop-player.ini, not the kit's for player 1).
 # $Shape: Get-KitLocalShapeEnv's switches for the game's window (its picture of the window's own shape), @{} for none.
-# $ProfileDir: a Longshot v4 game's profile folder (its LONGSHOT_PROFILE), for the Field of view rule (Get-KitLocalFovRunSet).
-function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{},
-        [string]$ProfileDir = '') {
+function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Shape = @{}) {
     foreach ($k in $script:KitLocalRunKeys) {
         Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue
     }
     foreach ($k in $Shape.Keys) {   # (OutputSet is no variable: LONGSHOT_SET's entry, below)
         if ($k -ne 'OutputSet') { [Environment]::SetEnvironmentVariable($k, "$($Shape[$k])") }
     }
-    $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (every player, row 325)
-    Set-KitSessionLists -Fov -ProfileDir $ProfileDir   # (v4: the same Field of view, and the title waits: 0048, 0028)
+    Set-KitSessionLists   # (v4: the title waits, 0028; the player's own Field of view, row 325 undone)
     # (v4, patch-v4 0029: the window's output size for the run; with HOS_ASPECT the game takes its narrow shape)
     if ($Shape['OutputSet']) { $env:LONGSHOT_SET = Add-KitEnvEntry $env:LONGSHOT_SET "$($Shape['OutputSet'])" }
     if ($Player -eq 1) {
@@ -1484,8 +1450,7 @@ function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$Wa
     try {
         foreach ($k in $keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
         $env:LICHII_COOP_LOCAL_SPLIT = "$Players"
-        $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (each player sees a part of the screen, row 325)
-        Set-KitSessionLists -Fov   # (v4: the same Field of view, and the title waits: design-longshot4-ui 0048, 0028)
+        Set-KitSessionLists   # (v4: the title waits, design-longshot4-ui 0028; the player's own Field of view)
         if ($script:KitLocalPlayer1Color) { $env:LICHII_COOP_COLOR = $script:KitLocalPlayer1Color }
         if ($Launch) { $g = & $Launch } else { $g = Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru }
     } finally {
@@ -1889,7 +1854,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     try {
         for ($p = 1; $p -le $Players; $p++) {
             $shape = Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir
-            Set-KitLocalEnvironment $p $port $password $fps $shape -ProfileDir $layouts[$p - 1].Profile
+            Set-KitLocalEnvironment $p $port $password $fps $shape
             $b = $null
             try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1])) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
             # (R2: what this seat's builder was started with, for Place the windows' refit: Add-KitLocalCoopV4)
@@ -2291,7 +2256,7 @@ function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port
         if ($Player -eq 1) { Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue }   # (game 1 may itself have been a restart of Longshot's)
         $shape = Get-KitLocalPlayerShape $Place $Player $Layout.GameDir
         $full = Get-KitLocalSlotFull $Place $Player
-        Set-KitLocalEnvironment $Player $Port $Password $Fps $shape -ProfileDir $Layout.Profile
+        Set-KitLocalEnvironment $Player $Port $Password $Fps $shape
         $since = Get-Date
         for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the profile's lock may still be let go)
             try {
@@ -2424,7 +2389,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
                 Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4
                 $shape = Get-KitLocalPlayerShape $place $p $l1.GameDir
                 $full = Get-KitLocalSlotFull $place $p
-                Set-KitLocalEnvironment $p $Port $Password $fps $shape -ProfileDir $lp.Profile
+                Set-KitLocalEnvironment $p $Port $Password $fps $shape
                 $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps -Full:$full)
                 if ($b) { [void](Save-KitLocalSeatShape $lp.Profile $b $shape $full $script:KitV4LastKeepBase); $g = Get-KitV4GameProcess $b 120 }
             } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }

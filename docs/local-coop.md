@@ -102,6 +102,17 @@ the ask: the next press asks again. A game whose shape still fits is only moved.
   closing game 1 closes them too, as with the games it starts.
 - On a Longshot v3 kit nothing restarts: the windows are only placed.
 
+**Each game's controller.** Game 1 reads the controller the start gave it (and the keyboard and mouse while its
+window is in front); games 2 to 4 read only their own controller, never the keyboard, also while their window is
+behind. Each player's choice is in their game's `coop-player.ini`: on Longshot v3 beside that game, on Longshot 4 in
+its profile's `squadala` folder (`profileB\squadala`), as `CoopTitleMenu::PlayerOptionsDir` reads it. 0.14.0 rc1
+read it beside the module home, which every profile shares, so games 2 to 4 found none and read every controller and
+the keyboard: one controller drove both games (fix-local-controller-fov). Its log line says the seat:
+`coop: controller 2, keyboard off`.
+
+**Field of view.** Every game keeps its player's own Field of view, as a game started alone. Before 0.14.0 the kit
+started each game at 150% (row 325); that is undone (owner, 2026-12-08).
+
 ## Two monitors
 
 One monitor each: every player's game opens on its own monitor, at that monitor's size: full screen, or a window
@@ -297,7 +308,7 @@ Off by default in the kit since row 439 (it was on in 0.13.0 and 0.13.1; never s
 pressed 2 said nothing happened). `local_split = on` in `coop-options.ini` turns it on
 (`tools/release/kit/scripts/local-coop.ps1` `Start-KitLocalSplit`, from `Start-KitLocalCoop`):
 a local co-op start of 2 to 4 players starts ONE game with `LICHII_COOP_LOCAL_SPLIT=<players>` (every controller, no
-session hosted, Field of view 150%), after taking away an earlier `coop-local-split.txt`, and waits up to 120 s for its
+session hosted, the player's own Field of view), after taking away an earlier `coop-local-split.txt`, and waits up to 120 s for its
 answer. `on N`: that game plays. `failed: <why>`, no answer (the module not loaded yet at the world's set-up) or the
 game closed: said once, the game is closed, and one window per player starts as before. Without the line it is skipped:
 one window per player. A solo start (1 player) never gets here.

@@ -1893,18 +1893,7 @@ void LocalAct(const LocalOrder& order) {
                  order.restart ? "; it restarts this game first with its part of the screen's shape (row 446)"
                  : !order.reshape.empty() ? "; it restarts the confirmed games to fit their part (row R2)"
                                           : "");
-        // Row 325: this game, player 1, takes local co-op's Field of view as the games the launcher starts do (they get
-        // HOS_FOV_DEFAULT), for this run only and where its player kept the row's own 100% (patch 0048 fov_default; the
-        // game reads it at each camera update, no restart).
-        int code = 0;
-        const bool set =
-            CoopLongshotSettings::Set(CoopLocalStart::kFovDefaultKey, CoopLocalStart::kLocalFov, &code).has_value();
-        LOG_INFO(Core, "coop: multiplayer tab: local co-op: Field of view {}% for this run: {}", CoopLocalStart::kLocalFov,
-                 set ? "set" : code == -2 ? "the player's own kept"
-                     // (Longshot v4: no Field of view for one run once started, design-longshot4-ui 0048 answer (a):
-                     // the games the launcher starts get it through LONGSHOT_SET; this one keeps its own, never saved)
-                     : "not set: this game has no Field of view for one run (Longshot v4: the games the launcher "
-                       "starts get it), it keeps its own");
+        // (no Field of view set here: row 325's 150% is undone, every game keeps its player's own)
         return;
     }
     MenuLock lock(__func__);
