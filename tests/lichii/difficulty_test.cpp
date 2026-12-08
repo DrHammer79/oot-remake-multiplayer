@@ -28,14 +28,14 @@ namespace proto = coop::protocol;
 TEST_CASE("difficulty: the automatic scaler grows with each further player and stops at its caps") {
   CHECK(proto::auto_difficulty(0) == Values{100, 100, 100, 100, 100});
   CHECK(proto::auto_difficulty(1) == Values{100, 100, 100, 100, 100});  // alone: the game as it is
-  CHECK(proto::auto_difficulty(2) == Values{150, 105, 125, 200, 105});
-  CHECK(proto::auto_difficulty(3) == Values{180, 110, 150, 300, 110});
-  CHECK(proto::auto_difficulty(4) == Values{210, 115, 175, 400, 115});
-  CHECK(proto::auto_difficulty(5) == Values{240, 120, 200, 500, 120});
-  CHECK(proto::auto_difficulty(6) == Values{270, 125, 200, 600, 125});
-  CHECK(proto::auto_difficulty(7) == Values{300, 125, 200, 700, 125});
-  CHECK(proto::auto_difficulty(16) == Values{300, 125, 200, 1600, 125});
-  CHECK(proto::auto_difficulty(1000000) == Values{300, 125, 200, 1600, 125});
+  CHECK(proto::auto_difficulty(2) == Values{150, 105, 125, 160, 105});
+  CHECK(proto::auto_difficulty(3) == Values{180, 110, 150, 220, 110});
+  CHECK(proto::auto_difficulty(4) == Values{210, 115, 175, 270, 115});
+  CHECK(proto::auto_difficulty(5) == Values{240, 120, 200, 320, 120});
+  CHECK(proto::auto_difficulty(6) == Values{270, 125, 200, 370, 125});
+  CHECK(proto::auto_difficulty(7) == Values{300, 125, 200, 420, 125});
+  CHECK(proto::auto_difficulty(16) == Values{300, 125, 200, 800, 125});
+  CHECK(proto::auto_difficulty(1000000) == Values{300, 125, 200, 800, 125});
   Values before = proto::auto_difficulty(1);
   for (std::size_t players = 2; players <= 16; ++players) {
     const Values now = proto::auto_difficulty(players);
@@ -43,8 +43,9 @@ TEST_CASE("difficulty: the automatic scaler grows with each further player and s
     CHECK(now.hp_pct >= before.hp_pct);
     CHECK(now.damage_pct >= before.damage_pct);
     CHECK(now.count_pct >= before.count_pct);
-    // Bosses: 100 life more for every further player, no cap but the 16 players; damage as the enemies'.
-    CHECK(now.boss_hp_pct == before.boss_hp_pct + proto::kAutoBossHpStep);
+    // Bosses: life grows with every further player up to the cap; damage as the enemies'.
+    CHECK((now.boss_hp_pct > before.boss_hp_pct || now.boss_hp_pct == proto::kAutoMaxBossHpPct));
+    CHECK(now.boss_hp_pct <= before.boss_hp_pct + proto::kAutoBossHpFirstStep);
     CHECK(now.boss_damage_pct == now.damage_pct);
     before = now;
   }
@@ -191,7 +192,7 @@ TEST_CASE("difficulty: the level and the scaling are set apart, and a moved slid
 
 TEST_CASE("difficulty: the line for the chat and the menu") {
   CHECK(CoopDifficulty::Describe(Choice{}, proto::auto_difficulty(3), 3) ==
-        "Normal (3 players): life 180%, damage 110%, enemies 150%; bosses: life 300%, damage 110%");
+        "Normal (3 players): life 180%, damage 110%, enemies 150%; bosses: life 220%, damage 110%");
   CHECK(CoopDifficulty::Describe(Choice{}, proto::auto_difficulty(1), 1) ==
         "Normal (1 player): life 100%, damage 100%, enemies 100%; bosses: life 100%, damage 100%");
   const Choice hard = CoopDifficulty::WithAuto(CoopDifficulty::WithPreset(Choice{}, Preset::hard), false);
@@ -359,16 +360,16 @@ TEST_CASE("difficulty: an enemy's hits to kill are its life times the setting, r
     }
   }
   // The same rule for enemies folded in a dungeon (life x count) and bosses. Automatic, 2 players: enemies
-  // 150%, count 125% (a no-spot enemy with its one extra folds to 300%), bosses 200%.
+  // 150%, count 125% (a no-spot enemy with its one extra folds to 300%), bosses 160%.
   const Values two = proto::auto_difficulty(2);
   CHECK(two.hp_pct == 150);
   CHECK(two.count_pct == 125);
-  CHECK(two.boss_hp_pct == 200);
+  CHECK(two.boss_hp_pct == 160);
   CHECK(hits_to_kill(Kind::enemy_life, 1, 1, two) == 1);         // was 2
   CHECK(hits_to_kill(Kind::folded_enemy_life, 1, 1, two) == 2);  // a Treatment::fold enemy: 187% (1.87 hits)
   CHECK(hits_to_kill(Kind::boss_life, 1, 1, two) == 2);
-  // Gohma (life 21, the Kokiri Sword's 1 a hit on her eye, 2 players): 42 hits, as at 200%.
-  CHECK(hits_to_kill(Kind::boss_life, 21, 1, two) == 42);
+  // Gohma (life 21, the Kokiri Sword's 1 a hit on her eye, 2 players): 34 hits, as at 160%.
+  CHECK(hits_to_kill(Kind::boss_life, 21, 1, two) == 34);
   CHECK(hits_to_kill(Kind::boss_life, 21, 1, Values{}) == 21);
 }
 
@@ -1383,18 +1384,18 @@ TEST_CASE("difficulty: bosses and mini-bosses scale by the boss values") {
   CHECK(kinds->Mark(kBoss, Kind::boss));
   CHECK(kinds->Mark(kLinkLife, Kind::our_link_life));
   auto attacker_of = [&] { return kBoss; };
-  // Automatic, 4 players: enemies life 210%, bosses 400% and damage 115%.
+  // Automatic, 4 players: enemies life 210%, bosses 270% and damage 115%.
   const Values four = proto::auto_difficulty(4);
-  CHECK(kinds->Step(kBossLife, 8, four, 0, attacker_of) == 2);
-  // Traced apart for the log (boss life scaling): one step, 8 in, 2 taken.
+  CHECK(kinds->Step(kBossLife, 8, four, 0, attacker_of) == 3);
+  // Traced apart for the log (boss life scaling): one step, 8 in, 3 taken.
   CHECK(kinds->BossSteps() == 1);
   CHECK(kinds->BossDamageIn() == 8);
-  CHECK(kinds->BossDamageTaken() == 2);
+  CHECK(kinds->BossDamageTaken() == 3);
   CHECK(kinds->Step(kLinkLife, 20, four, 0, attacker_of) == 23);  // 20 x 1.15
-  // 16 players, the most: 1600% life (a sixteenth of each hit), 125% damage; no overflow.
+  // 16 players, the most: 800% life (an eighth of each hit), 125% damage; no overflow.
   const Values sixteen = proto::auto_difficulty(16);
-  CHECK(sixteen.boss_hp_pct == proto::kMaxBossHpPct);
-  CHECK(kinds->Step(kBossLife, 16, sixteen, 0, attacker_of) == 1);
+  CHECK(sixteen.boss_hp_pct == proto::kAutoMaxBossHpPct);
+  CHECK(kinds->Step(kBossLife, 16, sixteen, 0, attacker_of) == 2);
   CHECK(kinds->Step(kLinkLife, 80, sixteen, 0, attacker_of) == 100);
   std::int32_t carry = 0;
   CHECK(CoopDifficulty::EnemyTakes(std::numeric_limits<std::int32_t>::max(), proto::kMaxBossHpPct, carry) > 0);
@@ -1435,10 +1436,10 @@ TEST_CASE("difficulty: the word the Life step reads keeps the boss values (issue
   CHECK(kept.boss_damage_pct == 100);
   CHECK(kept.count_pct == 100);
 
-  // Seed N2BTEYKM: 3 players, boss life 300%; Gohma's eye hits of 1 each. Through the word (as Now() gives
-  // them to the Life step), every third hit is taken, not every one.
+  // Seed N2BTEYKM: 3 players, boss life 220%; Gohma's eye hits of 1 each. Through the word (as Now() gives
+  // them to the Life step), not every hit is taken.
   const Values three = UnpackValues(PackValues(proto::auto_difficulty(3)));
-  CHECK(three.boss_hp_pct == 300);
+  CHECK(three.boss_hp_pct == 220);
   auto kinds = std::make_unique<CoopDifficulty::Kinds>();
   constexpr std::uint64_t kGohmaLife = 0x30'0000'4000, kGohma = 0x30'0000'5000, kLinkLife = 0x30'0000'6000;
   CHECK(kinds->Mark(kGohmaLife, Kind::boss_life));
@@ -1449,9 +1450,9 @@ TEST_CASE("difficulty: the word the Life step reads keeps the boss values (issue
   for (int hit = 0; hit < 21; ++hit) {
     taken += kinds->Step(kGohmaLife, 1, three, 0, attacker_of);
   }
-  CHECK(taken == 7);
+  CHECK(taken == 9);
   CHECK(kinds->BossSteps() == 21);
-  CHECK(kinds->BossDamageTaken() == 7);
+  CHECK(kinds->BossDamageTaken() == 9);
   // Her hits on our Link at the boss damage, 110%: 20 quarter hearts become 22.
   CHECK(kinds->Step(kLinkLife, 20, three, 0, attacker_of) == 22);
 }

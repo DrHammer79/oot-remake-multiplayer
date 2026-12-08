@@ -3940,6 +3940,30 @@ Error decode_body(Reader& r, JoinAllow& m) {
   return Error::none;
 }
 
+// BOSS_DIFFICULTY: u8 players counted (0 to 16), u16 boss life (25 to 1600),
+// u16 boss damage (25 to 400), in percent.
+Error check_boss_difficulty(const BossDifficulty& m) {
+  if (m.players > kMaxPlayers || m.boss_hp_pct < kMinHpPct || m.boss_hp_pct > kMaxBossHpPct ||
+      m.boss_damage_pct < kMinDamagePct || m.boss_damage_pct > kMaxBossDamagePct) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+Error encode_body(const BossDifficulty& m, Writer& w) {
+  COOP_TRY(check_boss_difficulty(m));
+  w.u8(m.players);
+  w.u16(m.boss_hp_pct);
+  w.u16(m.boss_damage_pct);
+  return Error::none;
+}
+Error decode_body(Reader& r, BossDifficulty& m) {
+  m = BossDifficulty{};
+  COOP_READ(r.u8(m.players));
+  COOP_READ(r.u16(m.boss_hp_pct));
+  COOP_READ(r.u16(m.boss_damage_pct));
+  return check_boss_difficulty(m);
+}
+
 // DIFFICULTY: u8 set by (0 nobody, else a player), u8 scales with players
 // (0 or 1), u8 preset, the values in force (u16 life, u16 damage, u16 count in
 // percent, within the sliders; u16 boss life, 25 to 1600; u16 boss damage,
@@ -4312,6 +4336,7 @@ MessageType type_of(const Message& message) {
       MessageType::dbno_mode,   MessageType::dbno_state, MessageType::dbno_revive,
       MessageType::dbno_threat,
       MessageType::difficulty,
+      MessageType::boss_difficulty,
       MessageType::voice_frame,
       MessageType::mod_list,      MessageType::mod_settings, MessageType::mod_data,
       MessageType::lobby_action,  MessageType::lobby_mutes, MessageType::lobby_result,
@@ -4435,6 +4460,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
     case MessageType::difficulty:
+    case MessageType::boss_difficulty:
     case MessageType::mod_list:
     case MessageType::mod_settings:
     case MessageType::mod_data:
@@ -4595,6 +4621,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
     case MessageType::difficulty:
+    case MessageType::boss_difficulty:
     case MessageType::mod_list:
     case MessageType::mod_settings:
     case MessageType::mod_data:
@@ -4782,6 +4809,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::pvp_mode: return decode_as<PvpMode>(body, out);
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);
+    case MessageType::boss_difficulty: return decode_as<BossDifficulty>(body, out);
     case MessageType::pvp_hit: return decode_as<PvpHit>(body, out);
     case MessageType::pvp_hurt: return decode_as<PvpHurt>(body, out);
     case MessageType::dbno_mode: return decode_as<DbnoMode>(body, out);

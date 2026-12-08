@@ -8,6 +8,7 @@
 #include "coop_difficulty.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -36,8 +37,12 @@ struct Glue {
     // this word, so the Life step read boss life and damage as 100% whatever the host's difficulty said.
     std::atomic<std::uint64_t> now{PackValues(Values{})};
     std::atomic<bool> told{false};  // (Navi) the server said the values (they hold New Game+ then)
-    std::atomic<bool> hit_cap{false};
-    std::atomic<int> damage_taken{100};  // our own setting: kept through sessions  // the session's choice has the per-hit cap (HitCap)
+    // BOSS_DIFFICULTY: the fight's boss life (low 16 bits) and damage, 0: none (DIFFICULTY's).
+    std::atomic<std::uint32_t> boss{0};
+    std::uint64_t boss_steps_told = 0;  // Frame: Kinds::BossSteps() as of the last hit we told
+    std::chrono::steady_clock::time_point boss_told_at{};
+    std::atomic<bool> hit_cap{false};      // the session's choice has the per-hit cap (HitCap)
+    std::atomic<int> damage_taken{100};    // our own setting: kept through sessions
     std::optional<Choice> wish;     // Set -> Frame
     std::optional<Choice> kept;     // the file's, read once
     bool kept_read = false;
@@ -115,7 +120,11 @@ State Get() {
 
 Values Now() {
     Glue& g = TheGlue();
-    const Values v = UnpackValues(g.now.load());
+    Values v = UnpackValues(g.now.load());
+    if (const std::uint32_t boss = g.boss.load(); boss != 0) {  // in a boss room whose fight is on
+        v.boss_hp_pct = static_cast<std::uint16_t>(boss);
+        v.boss_damage_pct = static_cast<std::uint16_t>(boss >> 16);
+    }
     // (Navi) New Game+ alone: our own level on the game as it is. In a session the server's values hold the host's.
     return g.told.load() ? v : proto::ngplus_difficulty(v, CoopNgPlus::Level());
 }
@@ -177,6 +186,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.state = State{};
         g.now.store(PackValues(Values{}));
         g.told.store(false);
+        g.boss.store(0);
         g.hit_cap.store(false);
         g.wish.reset();
         g.offered = false;
@@ -188,6 +198,13 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         return;
     }
     if (event.kind != EventKind::message) {
+        return;
+    }
+    if (const auto* boss = std::get_if<proto::BossDifficulty>(&event.message)) {
+        g.boss.store(boss->players == 0 ? 0u
+                                        : boss->boss_hp_pct | std::uint32_t{boss->boss_damage_pct} << 16);
+        LOG_INFO(Core, "coop: difficulty: boss fight: {} players, life {}%, damage {}%", boss->players,
+                 boss->boss_hp_pct, boss->boss_damage_pct);
         return;
     }
     const auto* m = std::get_if<proto::Difficulty>(&event.message);
@@ -274,6 +291,17 @@ void Frame(coop::host::Session* session) {
     }
     Glue& g = TheGlue();
     std::optional<Choice> send;
+    // A boss took a hit and no fight's values are in force here: tell the server, which fixes them when we are in
+    // a boss room (a mini-boss elsewhere changes nothing there). At most once a second.
+    const std::uint64_t steps = TheKinds().BossSteps();
+    if (const auto at = std::chrono::steady_clock::now();
+        steps != g.boss_steps_told && g.boss.load() == 0 && at - g.boss_told_at >= std::chrono::seconds(1)) {
+        g.boss_steps_told = steps;
+        g.boss_told_at = at;
+        session->with_client([](coop::net::Client& client) {
+            return client.state() == coop::net::State::connected && client.send(proto::BossDifficulty{});
+        });
+    }
     {
         std::lock_guard lock(g.mutex);
         if (!g.state.connected) {
