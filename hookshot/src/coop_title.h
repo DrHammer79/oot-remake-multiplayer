@@ -30,8 +30,9 @@ void ApplyKitOptions();
 // The coop-options.ini ApplyKitOptions reads: the kit's, or the one beside longshot.exe (a game with no kit of its own);
 // none when neither is there.
 std::optional<std::filesystem::path> KitOptionsFile();
-// This game's own player file, coop-player.ini beside longshot.exe (CoopTitleMenu::PlayerKey: the controller, the
-// keyboard, the look), when it has one: a local co-op game (<game>\local-players\playerN) or a Nucleus Co-op instance.
+// This game's own player file, coop-player.ini (CoopTitleMenu::PlayerKey: the controller, the keyboard, the look), when
+// it has one: a local co-op game (v3 <game>\local-players\playerN, Longshot 4 <profile>\squadala: PlayerOptionsDir) or
+// a Nucleus Co-op instance.
 std::optional<std::filesystem::path> PlayerOptionsFile();
 // The coop-options.ini text this game goes by: KitOptionsFile's, with coop-player.ini's lines over it.
 std::string ReadKitOptions();
