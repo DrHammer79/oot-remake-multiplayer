@@ -1427,6 +1427,44 @@ try {
             Check ($r4 -eq 'out' -and -not (Test-Path -LiteralPath $nDst)) "Characters tab: the pack left it out: ours out [$r4]"
             Remove-Item -LiteralPath $nJson -Force
         }
+        # Row 530: the tab the pack was made for against the one wanted now (Get-PuppetPackHint makes it again). His
+        # default part alone keeps the characters key '' both ways, so only this tells a pack made before he came.
+        Check ((Get-KitPackNativeTab ('{"charsel_native": ["RSDB/UIScreen.Product.111.rstbl.byml.zs"]}' | ConvertFrom-Json)) -eq 'own') 'row 530: a pack from before row 530 with the tab''s files: own'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": []}' | ConvertFrom-Json)) -eq '') 'row 530: a pack from before row 530 without them says nothing (a tab that could not be made)'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": [], "charsel_native_wanted": true}' | ConvertFrom-Json)) -eq 'own') 'row 530: wanted, could not be made: own (no remake loop)'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": [], "charsel_native_wanted": false}' | ConvertFrom-Json)) -eq 'his') 'row 530: made for his tab'
+        Check ((Get-KitWantedNativeTab $pm) -eq 'own') 'row 530: his default part without code: ours wanted'
+        Write-File $csExefs 'his'
+        Check ((Get-KitWantedNativeTab $pm) -eq 'his') 'row 530: his default part with his code: his wanted'
+        Check ((Get-KitWantedNativeTab (Join-Path $ck 'loose\coop_puppet.json')) -eq '') 'row 530: a pack outside mods: nothing to compare'
+        $tabJson = Join-Path $nMod 'coop_puppet.json'
+        if (-not (Test-Path -LiteralPath $tabJson)) {
+            $noTool = Join-Path $ck 'no-tool'
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": ["RSDB/UIScreen.Product.111.rstbl.byml.zs"]}'
+            Check ((Get-PuppetPackHint $tabJson $noTool) -match "with co-op's own Characters tab while Character Select's own is in mods now") "row 530: a pack made before he came: made again [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": false}'
+            Check ($null -eq (Get-PuppetPackHint $tabJson $noTool)) "row 530: a pack made for his tab: nothing said [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Remove-Item -LiteralPath $csExefs -Force
+            Check ((Get-PuppetPackHint $tabJson $noTool) -match "for Character Select's Characters tab, which is not in mods any more") "row 530: his code gone: made again with ours [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": true}'
+            Check ($null -eq (Get-PuppetPackHint $tabJson $noTool)) 'row 530: ours wanted but not made (this game): nothing said, no loop'
+            Remove-Item -LiteralPath $tabJson -Force
+        } else { Remove-Item -LiteralPath $csExefs -Force }
+        # Row 530 round 2: Longshot 4's profile layout, his mod with his code switched OFF in profile.json: the pack tool
+        # wants ours there (build.py mod_switched_off, the off test find_characters uses), so a pack made there says
+        # 'own' and the kit says 'own' too: nothing said, no remake at every start.
+        $v4 = Join-Path $ck 'v4-530'
+        $v4Cs = Join-Path $v4 'mods\OoT CS'
+        Write-File (Join-Path $v4Cs 'characters.json') '{"format": 1, "mod": "OoT Character Select", "characters": [{"number": 0}]}'
+        Write-File (Join-Path $v4Cs 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') 'his'
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": false}]}'
+        $v4Json = Join-Path $v4 'mods\coop-puppet\coop_puppet.json'
+        Write-File $v4Json '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": true}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'own') "row 530: Longshot 4, his code switched off in profile.json: ours wanted [$(Get-KitWantedNativeTab $v4Json)]"
+        Check ($null -eq (Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))) "row 530: Longshot 4, a pack made with him off: nothing said, no remake loop [$(Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))]"
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": true}]}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'his') 'row 530: Longshot 4, switched on again: his wanted'
+        Remove-Item -LiteralPath $v4 -Recurse -Force
         Remove-Item -LiteralPath $nDst -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $nk -Recurse -Force
         if ($hadCode) { Write-File $csExefs 'his' }
