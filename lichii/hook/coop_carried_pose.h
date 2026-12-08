@@ -21,6 +21,11 @@
 // on slot 0 past the skips (a play path neither wrap sees), the pose is played again at most kMaxReplays times a
 // carry, then left to the game for the rest of it (logged), so a missed path can never flash every frame; a pose the
 // AS does not take (slot 0 never shows it after kMaxFirstTries plays) is left the same way.
+// design-carry-free-actions P3 (owner 12-07: "let them do free actions ... while being carried, they just can't move"):
+// that hold of OUR Link (Body, caller order 76, its skips in hookshot's play wraps) is removed. Held in the hands our
+// Link stays in the game's own Wait (CoopLiftPlayer::HeldVerb at the action-verb wrap), whose own children start its
+// items, sword and shield; thrown, it plays the game's own Fall and landing. Rule stays: the third game's carriers
+// (Carriers below) hold their real Players with it.
 #pragma once
 
 #include <array>
@@ -33,20 +38,16 @@
 #include <string>
 #include <string_view>
 
-namespace CoopPuppet {
-class Guest;
-struct Call;
-}
-
 namespace CoopCarriedPose {
 
 inline constexpr std::string_view kPose = "Eaten";  // = CoopLiftPlayer::kCarriedPose (static_assert in the .cpp)
 // carry-fable-6 (owner 2026-12-03 on rc0130-cand 897ffd877: "carry animation is still Link lying face down for the
 // player that's being carried", then: "instead of doing the Ruto pose, just have Link not do any pose: just have Link
-// stand"). What a carried Link SHOWS, on its own Link and on every copy of it: the game's own stand. kPose stays the
-// name a carried player SENDS (every game, and older builds, know a carried player by it: CopyBusy, the lift's
-// freshness, CarryPose below); only what is played for it changed. The Like Like's own 'Eaten' is not a carry and is
-// played as it is (ShownCommand: carried only).
+// stand"). What a carried Link SHOWS on a copy for the name kPose: the game's own stand. design-carry-free-actions P2/P3:
+// a carried player no longer sends kPose (it sends what its Link really plays: the game's Wait, its items, the thrown
+// Fall), and every game knows a carried player by the lift state (CoopPuppet::PlayerLifted), not by this name. kPose
+// is still read for older builds that send it (ShownCommand) and by the pose copy's carry-over (CarryPose /
+// UnderPose below). The Like Like's own 'Eaten' is not a carry and is played as it is (ShownCommand: carried only).
 inline constexpr std::string_view kHeld = "Wait";
 // The command a copy's AS is told for its player's `command`; `carried`: that player is carried now (CoopPose::AsShown).
 inline std::string_view ShownCommand(std::string_view command, bool carried) {
@@ -131,35 +132,6 @@ private:
     bool given_up_ = false;
 };
 
-// The calc thread's caller (CoopCallerOrders::kCarriedPose) and the game threads' skips (hookshot's play wraps).
-class Body {
-public:
-    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
-                                         std::uint64_t main_base, bool carried, std::uint64_t actor, bool other_hold);
-    // Game threads: lock-free unless `actor` / `controller` is the held one (one compare for every other play).
-    std::uint64_t HeldActor() const noexcept { return held_actor_.load(std::memory_order_acquire); }
-    std::uint64_t HeldController() const noexcept { return held_controller_.load(std::memory_order_acquire); }
-    bool SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command);
-    bool SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string_view command);
-
-private:
-    enum class Pending : std::uint8_t { none, malloc, play };
-    std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t main_base);
-
-    std::mutex mutex_;
-    Rule rule_;
-    Pending pending_ = Pending::none;
-    std::uint64_t block_ = 0;
-    std::uint64_t block_main_ = 0;  // the game process (main) block_ is of (lift-throw-0131-2 review)
-    bool tried_ = false;         // this frame's step done
-    bool skip_said_ = false;     // the first skip of a carry logged
-    std::uint64_t skipped_ = 0;  // the game's plays skipped this carry
-    std::string last_seen_;      // slot 0 when the hold began (logged)
-    std::atomic<std::uint64_t> held_actor_{0};
-    std::atomic<std::uint64_t> held_controller_{0};
-};
-
-Body& TheBody();
 
 // Order 2 (B #216, lift-anim-0131-2): the carrier seen on a third game. There the carrier is its real Player (the
 // planner's third_lifter: its Lifter holds the carried player's liftable donor, ThirdHold), which takes no bones

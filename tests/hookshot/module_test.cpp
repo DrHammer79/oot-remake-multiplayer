@@ -1393,9 +1393,8 @@ TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.13.0 downed-move 
     CHECK(branch.find("HeldActor()") < branch.find("x[0] + 8"));
     CHECK(branch.find("slot != 0") != std::string::npos);
     CHECK(branch.find("TheCrawl().SkipPlay(actor, slot, std::string_view(name))") != std::string::npos);
-    // lift-anim-0131: our carried Link held in the carried pose, the same skip (coop_carried_pose.h).
-    CHECK(branch.find("CoopCarriedPose::TheBody().HeldActor()") < branch.find("x[0] + 8"));
-    CHECK(branch.find("CoopCarriedPose::TheBody().SkipPlay(actor, slot, std::string_view(name))") != std::string::npos);
+    // design-carry-free-actions P3: our own carried Link is no longer held in a pose (lift-anim-0131's Body is gone).
+    CHECK(branch.find("TheBody()") == std::string::npos);
     CHECK(branch.find("CoopCarriedPose::TheCarriers().Any()") < branch.find("x[0] + 8"));  // order 2: third-game carriers
     CHECK(branch.find("CoopCarriedPose::TheCarriers().SkipPlay(actor, slot, std::string_view(name),") != std::string::npos);
     CHECK(branch.find("x[0] = 1;") != std::string::npos);  // the request's own "already playing" answer
@@ -1692,8 +1691,7 @@ TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row aft
     CHECK(branch.find("x[2] & 0xffffffffu") != std::string::npos);
     CHECK(branch.find("CoopRuntime::Read(x[1], &text, sizeof text)") != std::string::npos);
     CHECK(branch.find("TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
-    CHECK(branch.find("CoopCarriedPose::TheBody().HeldController()") != std::string::npos);  // lift-anim-0131
-    CHECK(branch.find("CoopCarriedPose::TheBody().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
+    CHECK(branch.find("CoopCarriedPose::TheBody()") == std::string::npos);  // design-carry-free-actions P3: no Body
     CHECK(branch.find("CoopCarriedPose::TheCarriers().SkipSlotPlay(x[0], slot, std::string_view(name),") != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_POSE_SLOT", to) == std::string::npos);  // (no second branch after it)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_SLOT)") != std::string::npos);  // the hello's log line
