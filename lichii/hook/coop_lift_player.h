@@ -437,6 +437,35 @@ inline Vec3 ThrowVector(const Vec3& game, const Vec3& measured) {
     if (flat < kThrowVectorMinFlat || heading < kThrowHeadingMinSpeed) return game;
     return Vec3{measured[0] / heading * flat, game[1], measured[2] / heading * flat};
 }
+// interactions-smooth P5 (design 6, Phase 5): the throw's ORIGIN. The carrier's game throws its copy of us from ITS
+// Link's hands at the let-go (the mark's place, LIFT_PLACE.position = the Lifter's release_). Our Link is thrown from
+// OUR copy of the carrier's hands, and that copy is drawn D (CoopShowDelay::Us) behind the carrier's game while the
+// mark comes L after the let-go: our Link starts where the carrier was D - L before its throw (LAN: ~95 ms; online
+// ~90-200 ms). Walking (1.4-3 m/s) that is 0.1-0.3 m, running (~6 m/s) 0.5-1.2 m: both copies fly the same game
+// throw, so ours lands that far from where the carrier's screen shows it (the 'thrown copy eased X m' of P1).
+// The flight time is the game's (its up part is kept), so the flat distance flown is linear in the flat part:
+// throw-fable's thrown children flew 5.6-7.2 m (mid 6.4 m) from the set-up's flat 120 units (throw-dist-fable, all
+// 4 throws: flat 120.0, up 170.0). The gap is added to the flat part as gap / kThrowMetresPerFlatUnit: the same
+// flight, its landing moved by the gap. Under kThrowOriginMinM: noise (nothing). Over kThrowOriginMaxM: no walk
+// drift (a lag spike, a teleport): nothing, logged.
+inline constexpr float kThrowMetresPerFlatUnit = 6.4f / 120.0f;  // metres flown per flat game unit (throw-fable)
+inline constexpr float kThrowOriginMinM = 0.1f;
+inline constexpr float kThrowOriginMaxM = 2.0f;
+// The flat gap (y 0) from our Link's place at the throw to the carrier's hands at its let-go, when it is a walk drift.
+inline std::optional<Vec3> ThrowOriginGap(const Vec3& from, const Vec3& ours) {
+    const Vec3 gap{from[0] - ours[0], 0.0f, from[2] - ours[2]};
+    if (!std::isfinite(gap[0]) || !std::isfinite(gap[2])) return std::nullopt;
+    const float m = std::sqrt(gap[0] * gap[0] + gap[2] * gap[2]);
+    if (m < kThrowOriginMinM || m > kThrowOriginMaxM) return std::nullopt;
+    return gap;
+}
+// The throw vector (game units) whose landing is moved by the flat gap (metres); up kept. A vector with no flat part
+// (kThrowVectorMinFlat: the set-up wrote no forward throw) or not finite: kept.
+inline Vec3 ThrowVectorFrom(const Vec3& thrown, const Vec3& gap) {
+    if (!std::isfinite(thrown[0]) || !std::isfinite(thrown[1]) || !std::isfinite(thrown[2])) return thrown;
+    if (std::sqrt(thrown[0] * thrown[0] + thrown[2] * thrown[2]) < kThrowVectorMinFlat) return thrown;
+    return Vec3{thrown[0] + gap[0] / kThrowMetresPerFlatUnit, thrown[1], thrown[2] + gap[2] / kThrowMetresPerFlatUnit};
+}
 // The angle (degrees, 0..180) between the flat parts of two vectors; 0 when either has none.
 inline float FlatAngleDeg(const Vec3& a, const Vec3& b) {
     const float la = std::sqrt(a[0] * a[0] + a[2] * a[2]);
@@ -1879,6 +1908,7 @@ public:
             got_off_ = false;
             out_us_ = 0;
             throw_velocity_ = Vec3{};
+            throw_from_.reset();
         }
         return a;
     }
@@ -1901,6 +1931,7 @@ public:
             thrown_us_ = now_us;
             held_at_throw_ = held_last_;
             throw_velocity_ = *m.velocity;  // the mark's velocity: its heading only (ThrowVector)
+            throw_from_ = m.position;       // interactions-smooth P5: the carrier's hands at its let-go
             return;
         }
         place_us_ = now_us;
@@ -2019,6 +2050,8 @@ public:
     bool Thrown() const { return by_ != 0 && thrown_; }
     // carry-fable S3: the velocity of the throw (the carrier game's measure), while thrown.
     std::optional<Vec3> ThrowVelocity() const { return Thrown() ? std::optional<Vec3>(throw_velocity_) : std::nullopt; }
+    // interactions-smooth P5: where the carrier's game let go of its copy of us (the mark's place), while thrown.
+    std::optional<Vec3> ThrowFrom() const { return Thrown() ? throw_from_ : std::nullopt; }
     // carry-fable S2: the director's word that our Link is off the seat after a throw (CoopPuppet::OurLinkGotOff).
     void SetGotOff(bool off) { got_off_ = off && by_ != 0 && thrown_; }
     // Row 460: the director's read of our thrown Link's Liftable state (CoopPuppet::OurLinkThrownState).
@@ -2038,6 +2071,7 @@ private:
         got_off_ = false;
         out_us_ = 0;
         throw_velocity_ = Vec3{};
+        throw_from_.reset();
     }
     void ResetLanding() {
         thrown_state_ = ThrownState::unseen;
@@ -2071,6 +2105,7 @@ private:
     bool got_off_ = false;         // carry-fable S2: off the seat since the throw (SetGotOff)
     std::uint64_t out_us_ = 0;     // carry-walk-fable: thrown, since when out of the carrier's hands (0: not, not known)
     Vec3 throw_velocity_{};        // carry-fable S3: the throw's measured velocity (Place)
+    std::optional<Vec3> throw_from_;  // interactions-smooth P5: the mark's place (Place)
 };
 
 // lift-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
