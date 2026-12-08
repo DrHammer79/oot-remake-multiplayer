@@ -135,7 +135,7 @@ try {
     $mk = [System.IO.File]::ReadAllText((Join-Path $release 'make_kit_hookshot.ps1'))
     Check ($mk.Contains('$name = if ($Release) { "Squadala-$Release" }') -and $mk.Contains('$zip = Join-Path $OutRoot "$name-windows.zip"') -and
            $mk.Contains('"$hash  $name-windows.zip`n"') -and -not $mk.Contains('oldName')) 'make_kit_hookshot.ps1 writes Squadala-<tag>-windows.zip with its .sha256, no oot-coop-<tag>.zip'
-    Check ($mk.Contains("`$KitTop = @('Start Squadala.bat', 'README.txt',") -and -not (Test-Path -LiteralPath (Join-Path $release 'kit\Start OoT Co-op.bat'))) 'make_kit_hookshot.ps1: the kit has one start file, Start Squadala.bat'
+    Check ($mk.Contains("`$KitTop = @('Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd')") -and -not (Test-Path -LiteralPath (Join-Path $release 'kit\Start OoT Co-op.bat'))) 'make_kit_hookshot.ps1: the kit has one start file, Start Squadala.bat'
 
     # --- The player's files
     foreach ($p in 'emulator\user\config\coop.ini', 'emulator\user\keys\prod.keys', 'emulator\user\load\0400486024DEC000\coop-puppet\x',
@@ -752,7 +752,7 @@ try {
     Check ((Test-KitPlayerPath 'previous\v0.11.0\scripts\start.ps1') -and (Test-KitPlayerPath 'stay-on-version.txt')) 'revert: previous\ and stay-on-version.txt are never the kit''s files'
     & $playerKept 'revert, after the update'
     # 2. Revert.bat: back to 0.11.0, with the plain warning.
-    Write-File "$rk\Revert.bat" ([System.IO.File]::ReadAllText((Join-Path $release 'kit\Revert.bat')))
+    Write-File "$rk\Revert.bat" ([System.IO.File]::ReadAllText((Join-Path $release 'kit\Tools\Revert.bat')))
     & (Join-Path $release 'make_update_bat.ps1') -Out "$rk\Update.bat"
     $updBat = [System.IO.File]::ReadAllText("$rk\Update.bat")
     $out = cmd.exe /c "$rk\Revert.bat -Api $l1 <NUL" 2>&1   # (the temp folder: no spaces)
@@ -887,7 +887,7 @@ try {
             New-SqKit $k $from $true ($from -eq 'v0.11.3')
             Write-File "$k\hookshot\game\save\slot_00\progress.sav" 'my save'
             Write-File "$k\coop-options.ini" "auto_update = ask`r`nmine = 1`r`n"
-            Write-File "$k\Revert.bat" ([System.IO.File]::ReadAllText((Join-Path $release 'kit\Revert.bat')))
+            Write-File "$k\Revert.bat" ([System.IO.File]::ReadAllText((Join-Path $release 'kit\Tools\Revert.bat')))
             Copy-Item -LiteralPath $updater -Destination "$k\scripts\update.ps1" -Force
             & (Join-Path $release 'make_update_bat.ps1') -Out "$k\Update.bat"
             $other = Join-Path $one "other-$from"; New-SqKit $other 'v0.11.3' $true $true

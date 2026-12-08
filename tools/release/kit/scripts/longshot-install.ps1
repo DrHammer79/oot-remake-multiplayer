@@ -6,8 +6,11 @@
 # the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0027). It builds with
 # LONGSHOT_CACHE = the player's own builder cache, so only our changed files are compiled again (p0: 147 s vs 664 s).
 # Nothing under a Longshot folder is written (section 4.1); the cache is only named to the builder, never touched.
-# I1: the program comes from the kit (longshot4\Longshot.exe + longshot4\squadala-program.json, make_kit_hookshot.ps1
-# -Longshot4Program); I2 replaces that source with the release's delta / full download.
+# The program (Get-SquadalaProgramSource, Install-SquadalaV4Program; design I2, owner #353 Q6): the release's list
+# scripts\squadala-builders.json (make_kit_hookshot.ps1 -Builders): a zstd delta from the player's own Longshot.exe, else
+# the same file whole (one file, two transports; longshot-delta.ps1); when even that cannot be downloaded, the program the
+# kit carries (longshot4\Longshot.exe, -Longshot4Program) if it has one. From-source is CI's fallback for the full file
+# (N2), never a build on the player's PC.
 
 $script:SquadalaFreeBytes = 4GB   # program 0.16 + game ~1.5 + pack 1.7 GB (p1-longshot4.md:130), said before anything is written
 # The puppet pack made beside the build (phase I6): puppet-pack.ps1's Squadala functions (dot-sourced: functions only).
@@ -16,14 +19,42 @@ if (Test-Path -LiteralPath $script:SquadalaPackScript) { . $script:SquadalaPackS
 
 # The program the kit carries and what it is made from: $null when this kit has no v4 program (the 0.13 start then).
 #   { Exe; MadeFor ('v4.0.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
+# The release's list of Squadala's program (longshot-delta.ps1: Read-SquadalaBuilders, Install-SquadalaBuilder).
+$script:SquadalaDeltaScript = Join-Path $PSScriptRoot 'longshot-delta.ps1'
+if (Test-Path -LiteralPath $script:SquadalaDeltaScript) { . $script:SquadalaDeltaScript }
+
+# Where Squadala's program comes from: $null when this kit has none (the 0.13 start then).
+#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.0.0'); Bases (released SHA-256s of the Longshot
+#     it is made from); Manifest, List, Zstd (scripts\squadala-builders.json read, its path, the kit's zstd.exe) or $null }
+# A kit with the list takes it first (its tag; its windows-x64 deltas' bases), the carried program then only as fallback.
 function Get-SquadalaProgramSource([string]$Kit) {
     $dir = Join-Path $Kit 'longshot4'
     $exe = Join-Path $dir 'Longshot.exe'
     $info = Read-LongshotJson (Join-Path $dir 'squadala-program.json')
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not $info -or -not $info.made_for) { return $null }
+    $carried = $null
+    if ((Test-Path -LiteralPath $exe -PathType Leaf) -and $info -and $info.made_for) {
+        $carried = [pscustomobject]@{
+            Exe = $exe; MadeFor = [string]$info.made_for
+            Bases = @($info.bases | ForEach-Object { ([string]$_).ToLowerInvariant() })
+            Manifest = $null; List = ''; Zstd = ''
+        }
+    }
+    $list = Join-Path $Kit 'scripts\squadala-builders.json'
+    if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return $carried }
+    $m = $null
+    if (Get-Command Read-SquadalaBuilders -ErrorAction SilentlyContinue) { try { $m = Read-SquadalaBuilders $list } catch { $m = $null } }
+    $p = if ($m) { $m.platforms.'windows-x64' } else { $null }
+    $tag = if ($m -and $m.longshot) { ([string]$m.longshot.tag).TrimStart('v') } else { '' }
+    if (-not $p -or -not $p.full -or "$($p.full.sha256)" -notmatch '^[0-9a-fA-F]{64}$' -or -not $p.program -or $tag -notmatch '^[0-9]') {
+        if (-not $carried) { Write-Host "$list cannot be read (a damaged kit?): unpack the release again." -ForegroundColor Yellow }
+        return $carried
+    }
+    $bases = @()
+    if ($p.deltas) { $bases = @($p.deltas.PSObject.Properties | ForEach-Object { $_.Name.ToLowerInvariant() }) }
+    if ($carried) { $bases = @(@($bases) + @($carried.Bases) | Select-Object -Unique) }
     return [pscustomobject]@{
-        Exe = $exe; MadeFor = [string]$info.made_for
-        Bases = @($info.bases | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        Exe = $(if ($carried) { $carried.Exe } else { $null }); MadeFor = "v$tag"; Bases = $bases
+        Manifest = $m; List = $list; Zstd = (Join-Path $Kit 'scripts\zstd.exe')
     }
 }
 
@@ -97,6 +128,50 @@ function Complete-SquadalaProgram([string]$VersionDir) {
     $prev = Join-Path $VersionDir 'Longshot.exe.previous'
     if (-not (Test-Path -LiteralPath $prev)) { return $false }
     try { Remove-Item -LiteralPath $prev -Force -ErrorAction Stop; return $true } catch { return $false }
+}
+
+# Squadala's program into <home>\longshot-<tag>\ from $Source (Get-SquadalaProgramSource), for every start, update and
+# -Repair. Returns { Sha256 (install.json's program_sha256: for the list, the file AS RELEASED); Via (present | delta |
+# full | kit); From (the file the fast check records with the program: the list or the kit's program) }, and sets
+# $script:SquadalaProgramChanged.
+#   The list: Install-SquadalaBuilder with $Base's Longshot.exe and released SHA-256 (longshot-find.ps1): a delta from it,
+#   else the same file whole. When even that cannot be downloaded: the program the kit carries when it has one, else a
+#   throw with the offline words; nothing old is replaced before the new program is whole and checked.
+#   $Known / -Force as Install-SquadalaProgram: install.json's record of the list and the installed program unchanged ->
+#   nothing read or hashed; -Force (Repair) always compares the installed program's released bytes.
+function Install-SquadalaV4Program($Source, [string]$VersionDir, $Base = $null, $Known = $null, [switch]$Force) {
+    $script:SquadalaProgramChanged = $false
+    if ($Source.Manifest) {
+        $p = $Source.Manifest.platforms.'windows-x64'
+        $want = ([string]$p.full.sha256).ToLowerInvariant()
+        $program = Join-Path $VersionDir $p.program
+        if (-not $Force -and $Known -and "$($Known.base)" -eq 'release' -and "$($Known.program_sha256)" -eq $want -and
+            (Test-Path -LiteralPath $program -PathType Leaf)) {
+            $now = Get-SquadalaProgramRecord $Source.List $program
+            $same = $true
+            foreach ($k in $now.Keys) { if ("$($Known.$k)" -ne "$($now[$k])") { $same = $false } }
+            if ($same) { return [pscustomobject]@{ Sha256 = $want; Via = 'present'; From = $Source.List } }
+        }
+        # (the delta needs the kit's zstd.exe and the player's released program; without them the same file whole)
+        $zstd = [string]$Source.Zstd
+        $useBase = [bool]($Base -and $Base.Exe -and $Base.Sha256 -and $zstd -and (Test-Path -LiteralPath $zstd -PathType Leaf))
+        try {
+            $r = Install-SquadalaBuilder -Manifest $Source.Manifest -OutDir $VersionDir -Zstd $zstd -Platform 'windows-x64' `
+                -Base $(if ($useBase) { [string]$Base.Exe } else { '' }) -BaseSha256 $(if ($useBase) { [string]$Base.Sha256 } else { '' }) `
+                -Say { param($Line) Write-Host "  $Line" }
+            $script:SquadalaProgramChanged = $r.Via -ne 'present'
+            return [pscustomobject]@{ Sha256 = $want; Via = [string]$r.Via; From = $Source.List }
+        } catch {
+            $why = "$($_.Exception.Message)".TrimEnd('.')
+            if (-not $Source.Exe) {
+                throw ("$why. Squadala needs the internet once to get its game program ($(Format-SquadalaSize $p.full.size) at most): " +
+                    'check the connection (a VPN, a proxy or an antivirus web shield can block it), then start Squadala again. Your Longshot is not changed.')
+            }
+            Write-Host "  $why. Squadala uses the program this kit brings instead." -ForegroundColor Yellow
+        }
+    }
+    $sha = Install-SquadalaProgram $Source.Exe $VersionDir $(if ($Known -and "$($Known.base)" -ne 'release') { $Known } else { $null }) -Force:$Force
+    return [pscustomobject]@{ Sha256 = $sha; Via = 'kit'; From = $Source.Exe }
 }
 
 # The kit's version (VERSION.txt's first word that is one, '' for a test build) and its co-op module's SHA-256: what
@@ -303,9 +378,10 @@ function Set-SquadalaShortcut([string]$Kit) {
     try {
         $desk = if ($env:OOT_COOP_DESKTOP) { $env:OOT_COOP_DESKTOP } else { [Environment]::GetFolderPath('Desktop') }
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk 'Squadala.lnk'))
-        $bat = Join-Path $Kit 'Start Squadala.bat'
+        $top = if (Get-Command Get-KitTop -ErrorAction SilentlyContinue) { Get-KitTop $Kit } else { $Kit }   # (kit-paths.ps1)
+        $bat = Join-Path $top 'Start Squadala.bat'
         if ($s.TargetPath -ine $bat) {
-            $s.TargetPath = $bat; $s.WorkingDirectory = $Kit
+            $s.TargetPath = $bat; $s.WorkingDirectory = $top
             $ico = Join-Path $Kit 'scripts\squadala.ico'
             if (Test-Path -LiteralPath $ico) { $s.IconLocation = $ico }
             $s.Save()
@@ -565,10 +641,19 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     } catch { }
 
     $versionDir = Join-Path $sq "longshot-$tag"
-    Write-Host $(if ($base) { 'Making Squadala from your Longshot...' } else { 'Setting up Squadala...' }) -NoNewline
-    $sha = Install-SquadalaProgram $Source.Exe $versionDir $(if ($was -and "$($was.version_dir)" -eq $versionDir) { $was } else { $null }) -Force:$Repair
+    $head = if ($base) { 'Making Squadala from your Longshot...' } else { 'Setting up Squadala...' }
+    # (the list's install says its own lines: what it downloads and how big)
+    if ($Source.Manifest) { Write-Host $head } else { Write-Host $head -NoNewline }
+    try {
+        $prog = Install-SquadalaV4Program $Source $versionDir $base $(if ($was -and "$($was.version_dir)" -eq $versionDir) { $was } else { $null }) -Force:$Repair
+    } catch {
+        if (-not $Source.Manifest) { Write-Host '' }
+        Write-Host $_.Exception.Message -ForegroundColor Yellow
+        return 1
+    }
+    $sha = $prog.Sha256
     $changed = $script:SquadalaProgramChanged
-    Write-Host ' done'
+    if (-not $Source.Manifest) { Write-Host ' done' }
     $stamp = Get-SquadalaKitStamp $Kit
     # ("Updating" only when the kit's program differs from the one install.json says was installed: -Repair writing a
     # damaged program again from the same kit is no update)
@@ -599,7 +684,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $cache = if ($base) { $base.Cache } else { Join-Path (Get-LongshotLocalAppData) 'Longshot\cache\longshot-builder' }
     $from = if ($base) { $base.Version } elseif ($asked) { $asked } else { '' }
     $record = @{
-        v = 1; kit = $Kit; version_dir = $versionDir; program_sha256 = $sha; made_for = $Source.MadeFor; base = 'kit'
+        v = 1; kit = $Kit; version_dir = $versionDir; program_sha256 = $sha; made_for = $Source.MadeFor
+        base = $(if ($prog.Via -eq 'kit') { 'kit' } else { 'release' }); program_via = $prog.Via; windowed = ($prog.Via -ne 'kit')
         longshot_from = $from; longshot_none = (-not $base); longshot_tag = $(if ($base) { $base.Tag } else { '' })
         longshot_sha256 = $(if ($base) { $base.Sha256 } else { '' }); cache = $cache
         profile_from = $(if ($base) { $base.Profile } else { '' }); game = $game
@@ -655,7 +741,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the pack and every other size-table mod in place now, the game not started: Update-SquadalaRandoSeeds above)
     Update-SquadalaRandoSeeds $sq $profileDir $game
     if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
-    $r = Get-SquadalaProgramRecord $Source.Exe $exe
+    $r = Get-SquadalaProgramRecord $prog.From $exe
     foreach ($k in $r.Keys) { $record[$k] = $r[$k] }
     Write-SquadalaInstallJson $sq $record
     if ($Repair) {

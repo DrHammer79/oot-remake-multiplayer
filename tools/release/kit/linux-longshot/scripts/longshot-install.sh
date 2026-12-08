@@ -22,10 +22,14 @@ squadala_size() {   # BYTES
     else printf '%s KB\n' $((($1 + 1023) / 1024)); fi
 }
 
-# The system's zstd, else one the kit carries.
+# The kit's own zstd (the system's may be older than 1.4.5, which has no --patch-from), else the system's.
 squadala_zstd() {
-    command -v zstd 2>/dev/null && return 0
-    [[ -x $KIT/scripts/zstd ]] && printf '%s\n' "$KIT/scripts/zstd"
+    local own=$KIT/scripts/zstd
+    if [[ -f $own ]]; then
+        [[ -x $own ]] || chmod +x "$own" 2>/dev/null   # (an unzip that dropped the bit)
+        [[ -x $own ]] && { printf '%s\n' "$own"; return 0; }
+    fi
+    command -v zstd 2>/dev/null
 }
 
 # squadala_fetch_builder LIST OUTDIR [BASE BASE_SHA256]: OUTDIR/<program> as the list's full file: left when it is that
@@ -352,7 +356,17 @@ squadala_install() {
         rm -f "$SQUADALA_PROGRAM.previous"
         say 'The new game is built: the program from before this update was removed.'
     fi
-    info=$(squadala_info "$SQUADALA_PROGRAM" "$profile" "$cache") && build_dir=$(longshot_info_get "$info" folder build) || true
+    # (asked once more: with no folder in install.json the log zip, the problem reports and the running-game check see no game)
+    local try found_dir=
+    for try in 1 2; do
+        info=$(squadala_info "$SQUADALA_PROGRAM" "$profile" "$cache") && found_dir=$(longshot_info_get "$info" folder build) || found_dir=
+        [[ -z $found_dir ]] || break
+    done
+    if [[ -n $found_dir ]]; then
+        build_dir=$found_dir
+    elif [[ -z $build_dir ]]; then
+        say "Squadala's program did not say where it built the game. The game starts, but bash start-squadala.sh --logs and the problem reports may miss its log. The next start asks again."
+    fi
     squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
     if ((repair)); then
         code=0

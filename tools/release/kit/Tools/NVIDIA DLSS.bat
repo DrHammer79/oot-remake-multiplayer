@@ -9,5 +9,5 @@ rem Longshot 4 kits (0.14.0 on): Squadala's own Longshot builder downloads NVIDI
 rem with NVIDIA DLSS (about 3 minutes; Start Squadala.bat once first). The license is asked here once; Squadala's profile
 rem keeps it for every later start and update. 0.13 kits: as above.
 rem Off again: "NVIDIA DLSS.bat" -NoDlss
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\hookshot-build.ps1" -Dlss %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Squadala files\scripts\hookshot-build.ps1" -Dlss %*
 pause

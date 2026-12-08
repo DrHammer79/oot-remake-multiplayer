@@ -274,6 +274,10 @@ bool IsShared(std::string_view name) {
     // Enemy shots (Enemy_MoblinClub_ShockWave is named like an enemy)
     // stay with the spawn sync: the game whose enemy fired one sends it.
     if (CoopEnemyShots::IsEnemyShot(name)) return false;
+    // G-Ba8 (boss-sync-child P3): a lasting beam is each game's own, made and aimed by that game's copy of its maker.
+    // Shared (a boss part by its Enemy_DungeonBoss_ name, or a lone boss group without its part row), a copy game's
+    // beam took the owner's place and verbs: it aimed at the owner's Link and hurt no one there.
+    if (CoopEnemyShots::IsLastingBeam(name)) return false;
     if (name.starts_with("Npc_")) {
         // Each player's own: Navi (the fairy sync has her), the equipment
         // a player or NPC holds, and invisible helpers.
@@ -414,9 +418,10 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"},
              kAny);
         boss("Enemy_DungeonBoss_Dodongo", {"Enemy_BabyDodongo"}, kSummoned);
+        // Not her beam (G-Ba8, boss-sync-child P3): a lasting beam is no part (CoopEnemyShots::IsLastingBeam).
         boss("Enemy_DungeonBoss_Barinade",
              {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
-              "Enemy_DungeonBoss_Barinade_Beam", "Enemy_DungeonBoss_Barinade_Jellyfish"},
+              "Enemy_DungeonBoss_Barinade_Jellyfish"},
              kAny);
         // His painting show (the rider in each painting, the real one and the imitation) is his fight: with its own
         // owner, a copy game's real and fake riders came from another game than the boss (row 114).
@@ -426,9 +431,13 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_GhostPicturePerformer_PhantomGanonHorse_Imitation"},
              kAny);
         boss("Enemy_DungeonBoss_Morpha",
-             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin",
-              "Enemy_DungeonBoss_Morpha_Tentacle"},
-             kAny);
+             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}, kAny);
+        // design-boss-sync-adult1 Phase 4: each tentacle has a player of its own (SH5 own_owner, the server's
+        // part_owner), not Morpha's owner: its target search, swarm draw and grab (PredationEatDamage, Ridable) are
+        // real only in the game that runs it, so with every tentacle in Morpha's owner's game only that player was
+        // ever grabbed. Morpha's copy in game i still sends tentacle i the owner's attack (carried keys, M1).
+        // An older server ignores the bit: the tentacles follow Morpha's owner as before.
+        r.push_back({"Enemy_DungeonBoss_Morpha_Tentacle", GroupPart{{"Enemy_DungeonBoss_Morpha"}, kAny, true, true}});
         boss("Enemy_DungeonBoss_BongoBongo",
              {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"},
              kAny);
