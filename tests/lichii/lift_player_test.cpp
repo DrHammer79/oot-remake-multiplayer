@@ -4141,3 +4141,131 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     const std::string puppet = SourceOf("coop_puppet.cpp");
     CHECK(puppet.find("== OurCarry::held &&\n           g_our_lifter_holds.load(") != std::string::npos);
 }
+
+
+TEST_CASE("carry-free P1: a held Link's own move/air asks become Wait (or taken), items/attacks/shield pass") {
+    using CoopLiftPlayer::HeldAsk;
+    using CoopLiftPlayer::HeldVerb;
+    namespace verb = CoopLiftPlayer::verb;
+    // design section 3.1, every denied verb (Land/WaterDive/Swim decided -> Wait; LockOnMove below).
+    const std::vector<std::int32_t> denied{1,  4,  8,  10, 13, 18, 24,  28,  25,  29,  68,  70,  71, 32,
+                                           33, 34, 35, 36, 82, 84, 99, 105, 114, 118, 175, 234, 253};
+    for (const std::int32_t v : denied) {
+        CAPTURE(v);
+        CHECK(HeldVerb(v, 33) == HeldAsk::to_wait);  // held in the air: Fall -> the game's Wait
+        CHECK(HeldVerb(v, 40) == HeldAsk::taken);    // in Wait already: the ask is taken, Wait stays
+        CHECK(HeldVerb(v, 121) == HeldAsk::to_wait); // an item ended and asks to move: Wait
+    }
+    CHECK(denied.size() + 1 == CoopLiftPlayer::kHeldMoveVerbs.size());  // + LockOnMove 66
+    // LockOnMove: the lock-on (65) stays, never walks.
+    CHECK(HeldVerb(verb::kLockOnMove, verb::kLockOnWait) == HeldAsk::taken);
+    CHECK(HeldVerb(verb::kLockOnMove, verb::kWait) == HeldAsk::taken);
+    CHECK(HeldVerb(verb::kLockOnMove, 33) == HeldAsk::to_wait);
+    // Pass: HookshotShoot, Crouch, Wait, PreLift, Throw, Put, LockOnWait, BasicAttack, ChargeAttack, RangedAttack,
+    // PlayMusic, UseItem, and the rest of the design's pass list, whatever the main verb is.
+    for (const std::int32_t v : {5, 12, 40, 42, 46, 49, 52, 61, 65, 112, 119, 121, 220, 235, 237, 238, 243, 244, 245,
+                                 246, 247, 258, 156}) {
+        CAPTURE(v);
+        CHECK(HeldVerb(v, 33) == HeldAsk::pass);
+        CHECK(HeldVerb(v, 40) == HeldAsk::pass);
+    }
+    CHECK(verb::kWait == 40);
+    CHECK(verb::kRangedAttack == 121);
+    CHECK(verb::kHookshotShoot == 5);
+}
+
+TEST_CASE("carry-free P1: RequestToWait writes Wait 40, no plug, no start-over, no place, keeps the rest") {
+    std::array<std::uint8_t, 0x60> r{};
+    for (std::size_t i = 0; i < r.size(); ++i) r[i] = static_cast<std::uint8_t>(i + 1);
+    const std::int32_t walk = 1;
+    std::memcpy(r.data() + 0x4c, &walk, sizeof walk);
+    const std::uint16_t flags = 0x0103;  // start-over + other bits
+    std::memcpy(r.data() + 0x50, &flags, sizeof flags);
+    r[0x40] = 1;
+    const auto before = r;
+    CoopLiftPlayer::RequestToWait(r);
+    std::int32_t v = 0;
+    std::memcpy(&v, r.data() + 0x4c, sizeof v);
+    CHECK(v == 40);
+    std::uint16_t f = 0;
+    std::memcpy(&f, r.data() + 0x50, sizeof f);
+    CHECK(f == 0x0003);
+    CHECK(r[0x40] == 0);
+    float place = 0.0f;
+    std::memcpy(&place, r.data(), sizeof place);
+    CHECK(std::isnan(place));
+    for (std::size_t i = 4; i < r.size(); ++i) {  // slot 0x48, kinds, plug pointer, asking node 0x58: as the game made them
+        if (i == 0x40 || (i >= 0x4c && i < 0x50) || (i >= 0x50 && i < 0x52)) continue;
+        CAPTURE(i);
+        CHECK(r[i] == before[i]);
+    }
+}
+
+TEST_CASE("carry-free P1: the pad site lets buttons and camera stick through held free, the move stick never") {
+    using CoopLiftPlayer::HeldPad;
+    using CoopLiftPlayer::PadWhileOff;
+    // held free: buttons + camera stick reach our Link; the move stick does not
+    CHECK(PadWhileOff(false, false, true, false) == HeldPad{false, true, false});
+    // the aim fallback (AIMSTICK=1, aiming): the move stick passes too
+    CHECK(PadWhileOff(false, false, true, true) == HeldPad{false, false, false});
+    // a game menu over a running world: everything zeroed, held or not
+    CHECK(PadWhileOff(true, false, true, false) == HeldPad{true, true, true});
+    CHECK(PadWhileOff(true, true, false, false) == HeldPad{true, true, true});
+    // thrown (throw-fable-2): buttons only; input off without held free: nothing
+    CHECK(PadWhileOff(false, true, false, false) == HeldPad{false, true, true});
+    CHECK(PadWhileOff(false, false, false, false) == HeldPad{true, true, true});
+}
+
+TEST_CASE("carry-free P1: struggle by the move stick only while held free, none while the aim fallback aims (B1)") {
+    using CoopLiftPlayer::StruggleMask;
+    constexpr std::uint64_t a = 1ull << 0, b = 1ull << 1, x = 1ull << 2, y = 1ull << 3;
+    constexpr std::uint64_t sticks = (1ull << 16) | (1ull << 17) | (1ull << 18) | (1ull << 19);
+    CHECK(StruggleMask(false, false) == (a | b | x | y | sticks));  // not held free: as before (row 312)
+    CHECK(StruggleMask(true, false) == sticks);                    // held free: no A/B/X/Y
+    CHECK((StruggleMask(true, false) & (a | b | x | y)) == 0);
+    CHECK(StruggleMask(true, true) == 0);  // aiming with the move stick never fills the meter
+    // Victim::Struggle counts new pushes of those bits only.
+    CHECK(CoopLiftPlayer::AimStickPass(true, true, 121));
+    CHECK(CoopLiftPlayer::AimStickPass(true, true, 5));
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(true, true, 40));
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(false, true, 121));  // AIMSTICK off (default): no pass
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(true, false, 121));
+}
+
+TEST_CASE("carry-free P1: HeldFree only in the hands: not thrown, not down, no menu, kill switch") {
+    using CoopLiftPlayer::HeldFreeRule;
+    //                 on    off   flight carried flying down  menu
+    CHECK(HeldFreeRule(true, true, false, true, false, false, false));
+    CHECK_FALSE(HeldFreeRule(false, true, false, true, false, false, false));  // LICHII_COOP_CARRY_FREE=0
+    CHECK_FALSE(HeldFreeRule(true, false, false, true, false, false, false));  // input not off by the lift
+    CHECK_FALSE(HeldFreeRule(true, true, true, true, false, false, false));    // OurFlightButtons: thrown
+    CHECK_FALSE(HeldFreeRule(true, true, false, false, false, false, false));  // not carried (solo: always)
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, true, false, false));    // flying
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, true, false));    // down
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, false, true));    // a menu over a running world
+}
+
+TEST_CASE("carry-free P1: the wrap's branch order, the pad site, the struggle mask, the pose off, wrap 18") {
+    const std::string src = SourceOf("../../hookshot/src/coop_hookshot.cpp");
+    const auto stun = src.find("if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {");
+    const auto held = src.find("if (!t_own_call && crawl.IsOurs(x[0]) && HeldFreeHere()) {");
+    REQUIRE(stun != std::string::npos);
+    REQUIRE(held != std::string::npos);
+    const auto actions = src.find("if (!t.ActionsOn()) {", held);
+    REQUIRE(actions != std::string::npos);
+    CHECK(stun < held);  // after the PvP stun's skip (and so after held PreAbyss and the crawl)
+    CHECK(src.find("if (!t.ActionsOn()) {", stun) == actions);  // before the boss table
+    CHECK(src.find("CoopLiftPlayer::HeldVerb(ask->verb, main_now)", held) < actions);
+    CHECK(src.find("CoopLiftPlayer::RequestToWait(r);", held) < actions);
+    CHECK(src.find("CoopLiftPlayer::PadWhileOff(") != std::string::npos);
+    CHECK(src.find("CoopLiftPlayerGame::NotePad(b & CoopLiftPlayer::StruggleMask(held_free, HeldAimPass(held_free)));") !=
+          std::string::npos);
+    CHECK(src.find("CoopLiftPlayerGame::OurInputOff() && !held_free) ||") != std::string::npos);
+    const std::string objects = SourceOf("coop_objects.cpp");
+    CHECK(objects.find("CoopPuppet::OurLinkLifterHeld() &&\n                                     !CoopLiftPlayerGame::HeldFree();") !=
+          std::string::npos);
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    CHECK(glue.find("\"coop: lift: held free: verb {} passed") != std::string::npos);
+    CHECK(glue.find("\"coop: lift: held free: {} asks to Wait, {} taken, wrap18 {} in this hold\"") != std::string::npos);
+    CHECK(glue.find("\"coop: lift: held free: freed by event (verb {})\"") != std::string::npos);
+}

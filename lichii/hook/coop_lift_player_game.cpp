@@ -85,6 +85,17 @@ struct Glue {
     // each frame while lifted, so a frame that stops being called gives the input back by itself.
     std::atomic<std::uint64_t> input_off_us{0};
     std::atomic<std::uint64_t> buttons_us{0};  // throw-fable-2: flying, our Link's buttons reach it (Step::buttons)
+    // design-carry-free-actions P1: held free while this stamp (SteadyUs, 0 none) is fresh (renewed each held frame), and
+    // the held asks' counts (game threads; the present thread logs them: HeldFreeLog).
+    std::atomic<std::uint64_t> held_free_us{0};
+    std::array<std::atomic<bool>, 512> held_passed{};  // main verbs our held Link's own asks passed, this hold
+    std::array<bool, 512> held_passed_said{};          // (present thread)
+    std::atomic<std::uint32_t> held_to_wait{0}, held_taken{0}, held_wrap18{0};
+    std::atomic<std::int32_t> held_main{-1};        // our Link's main verb at its last held ask
+    std::atomic<std::int32_t> held_after_wait{-1};  // ... at the first ask after the first rewrite to Wait (N1/N2)
+    std::atomic<bool> held_rewrote{false};
+    bool held_after_said = false;  // (present thread)
+    bool held_was = false;         // (present thread)
     bool attacking = false;                    // (the calc thread: the log's change line)
     bool cannot_hold_said = false;             // row 438: the "cannot be carried here" line, once a session
     // Our Link is lifted (Victim::Carried): Read() gives its samples the carried pose (CarriedPose).
@@ -155,6 +166,57 @@ bool OurFlightButtons() {
 }
 
 namespace {
+bool CarryFreeOn() {
+    // design-carry-free-actions: on by default; LICHII_COOP_CARRY_FREE=0 turns it off (P1-P2 only, removed in P3).
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_CARRY_FREE");
+        return v == nullptr || std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+} // namespace
+
+bool HeldFree() {
+    return On() && CarryFreeOn() && InputOffFresh(TheGlue().held_free_us.load(std::memory_order_relaxed), SteadyUs()) &&
+           OurInputOff() && !OurFlightButtons();
+}
+
+bool CarryFreeAimStick() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_CARRY_FREE_AIMSTICK");
+        return v != nullptr && std::strcmp(v, "1") == 0;
+    }();
+    return on;
+}
+
+void NoteHeldAsk(std::int32_t asked, CoopLiftPlayer::HeldAsk what, std::int32_t main_now) {
+    Glue& g = TheGlue();
+    g.held_main.store(main_now, std::memory_order_relaxed);
+    if (g.held_rewrote.load(std::memory_order_relaxed)) {
+        std::int32_t none = -1;
+        g.held_after_wait.compare_exchange_strong(none, main_now, std::memory_order_relaxed);
+    }
+    switch (what) {
+    case CoopLiftPlayer::HeldAsk::pass:
+        if (asked >= 0 && static_cast<std::size_t>(asked) < g.held_passed.size()) {
+            g.held_passed[static_cast<std::size_t>(asked)].store(true, std::memory_order_relaxed);
+        }
+        break;
+    case CoopLiftPlayer::HeldAsk::taken:
+        g.held_taken.fetch_add(1, std::memory_order_relaxed);
+        break;
+    case CoopLiftPlayer::HeldAsk::to_wait:
+        g.held_to_wait.fetch_add(1, std::memory_order_relaxed);
+        g.held_rewrote.store(true, std::memory_order_relaxed);
+        break;
+    }
+}
+
+void NoteHeldWrap18() {
+    TheGlue().held_wrap18.fetch_add(1, std::memory_order_relaxed);
+}
+
+namespace {
 // Row 461: the count line of a hold whose held Link's own PreAbyss asks were answered as taken (none: no line).
 void LogHeldPreAbyssCount() {
     if (const std::uint32_t n = CoopPuppet::TakeHeldPreAbyssSkipped(); n != 0) {
@@ -168,9 +230,47 @@ void LogHeldPreAbyssCount() {
 // hit, freed or struggled free, the carrier gone or warped, a disconnect): its input back (input_off: the
 // Liftable gate closes with it, row 419), not carried (the carried pose and the prompt guard), and the carrier
 // copy's Lifter lets go (OurCarry none). Nothing of ours ever moved our Link.
+// design-carry-free-actions P1 (present thread): the "held free" lines that settle the design's N1-N7 in a played game:
+// each main verb our held Link's own asks passed (once a hold: which verb each item uses), the main verb after the first
+// rewrite to Wait (40: Wait holds in the air), and at the hold's end the counts (asks made Wait, taken, wrap-18 calls).
+void HeldFreeLog(Glue& g, bool held_free, bool event_freed) {
+    if (held_free) {
+        if (!g.held_was) {
+            LOG_INFO(Core, "coop: lift: held free: our Link is in the carrier's hands and free to act (the game's own "
+                           "Wait: items, sword and shield are its own; the move stick only struggles)");
+        }
+        for (std::size_t v = 0; v < g.held_passed.size(); ++v) {
+            if (!g.held_passed_said[v] && g.held_passed[v].load(std::memory_order_relaxed)) {
+                g.held_passed_said[v] = true;
+                LOG_INFO(Core, "coop: lift: held free: verb {} passed (our Link's own ask, once this hold)", v);
+            }
+        }
+        if (const std::int32_t m = g.held_after_wait.load(std::memory_order_relaxed); m >= 0 && !g.held_after_said) {
+            g.held_after_said = true;
+            LOG_INFO(Core, "coop: lift: held free: main verb {} after the first ask made Wait (40: the game's Wait holds)", m);
+        }
+    } else if (g.held_was) {
+        if (event_freed) {
+            LOG_INFO(Core, "coop: lift: held free: freed by event (verb {})", g.held_main.load(std::memory_order_relaxed));
+        }
+        LOG_INFO(Core, "coop: lift: held free: {} asks to Wait, {} taken, wrap18 {} in this hold",
+                 g.held_to_wait.exchange(0), g.held_taken.exchange(0), g.held_wrap18.exchange(0));
+        for (std::size_t v = 0; v < g.held_passed.size(); ++v) {
+            g.held_passed[v].store(false, std::memory_order_relaxed);
+            g.held_passed_said[v] = false;
+        }
+        g.held_main.store(-1);
+        g.held_after_wait.store(-1);
+        g.held_rewrote.store(false);
+        g.held_after_said = false;
+    }
+    g.held_was = held_free;
+}
+
 void EndOurLift(Glue& g) {
     g.input_off_us.store(0);
     g.buttons_us.store(0);
+    g.held_free_us.store(0);
     g.carried.store(false);
     CoopLiftPrompt::SetCarried(false);
     g.flying = false;
@@ -640,6 +740,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
     }
     g.carried.store(g.victim.Carried());
+    // design-carry-free-actions P1: held in the hands and free to act (the menu term is the hookshot sites').
+    const bool held_free = CoopLiftPlayer::HeldFreeRule(CarryFreeOn(), step.input_off, step.buttons, g.victim.Carried(),
+                                                        step.flying, local.down, false);
+    g.held_free_us.store(held_free ? now_us : 0);
+    HeldFreeLog(g, held_free, step.freed.has_value() && local.event);
     // Row 312 (patch 0062, coop_lift_prompt.h): no action prompt while our Link is carried (Hookshot's guard).
     CoopLiftPrompt::SetCarried(g.victim.Carried());
     if (step.freed) {
