@@ -181,7 +181,7 @@ try {
     $script:builderCode = 1
     $script:builderLog = "error: https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt could not be downloaded (timed out). Check the connection and build again, or build without that upscaler."
     $c = Invoke-Bat 'dlss'
-    Check ($c -eq 1 -and $script:said -match 'NVIDIA DLSS needs the internet once' -and $script:said -match '-NoDlss to build without it') 'offline: needs the internet once, or -NoDlss'
+    Check ($c -eq 1 -and $script:said -match 'NVIDIA DLSS needs the internet once' -and $script:said -match 'runtimes import <that zip>' -and $script:said -notmatch 'NoDlss') 'offline: needs the internet once, or runtimes import (no -NoDlss)'
     $buildLog = Join-Path $cache 'work\w1\build.log'
     Write-Text $buildLog "error: https://raw.githubusercontent.com/NVIDIA-RTX/Streamline/x/y could not be downloaded (timed out)."
     Check (-not (Get-SquadalaUpscalerFailLine $cache @('dlss'))) 'Streamline''s download line is not DLSS''s'
@@ -257,6 +257,10 @@ try {
         '{"v":1,"type":"error","code":"download_failed","text":"https://raw.githubusercontent.com/intel/xess/x/LICENSE.txt could not be downloaded (offline)."}')
     $ev = @(Get-SquadalaUpscalerEvents $cache)
     Check ((($ev | ForEach-Object { "$($_.Name)=$($_.Code)" }) -join ',') -eq 'dlss=upscaler_dropped,xess=download_failed' -and $ev[0].Line -match 'NVIDIA DLSS was left out' -and $ev[1].Line -match 'Intel XeSS needs the internet once') 'json log: dropped dlss, xess offline'
+    # (Longshot v4.1: download failed -> upscaler_left_out warning, exit 0; the line names the zip and runtimes import)
+    Write-Text $buildLog ('warning: NVIDIA DLSS is left out of this build: its files could not be downloaded (offline). The game is built without it. It is built in at the next play once its files are on this PC: connected, choose Rebuild. With no connection to GitHub here, download https://github.com/NVIDIA/DLSS/archive/abc.zip on any device, then add it: `Longshot.exe runtimes import <that zip>`.')
+    $ev = @(Get-SquadalaUpscalerEvents $cache @() 'C:\sq\Longshot.exe')
+    Check ($ev.Count -eq 1 -and $ev[0].Name -eq 'dlss' -and $ev[0].Code -eq 'upscaler_left_out' -and $ev[0].Line.Contains('download https://github.com/NVIDIA/DLSS/archive/abc.zip on any device') -and $ev[0].Line.Contains('"C:\sq\Longshot.exe" runtimes import <that zip>') -and $ev[0].Line -notmatch 'NoDlss') "v4.1 left out: the zip and runtimes import named, no -NoDlss [$($ev[0].Line)]"
     Write-Text $buildLog 'info: built'
 
     # --- hookshot-build.ps1: the v4 branch (a fake v4 kit), before the 0.13 path; -DlssSdk refused on v4

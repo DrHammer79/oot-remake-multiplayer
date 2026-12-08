@@ -748,10 +748,10 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (design-v4-dlss P2: what the build.log says of the upscalers; dropped or license not accepted -> asked again)
     # (not on 123: another start holds the profile, the build.log is that one's or an older one)
     if ($code -ne 123 -and (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue)) {
-        $upEv = @(Get-SquadalaUpscalerEvents $cache)
+        $upEv = @(Get-SquadalaUpscalerEvents $cache @() $exe)
         foreach ($e in $upEv) {
             Write-Host $e.Line -ForegroundColor Yellow
-            if ($e.Code -ne 'download_failed') { $upsAsked.Remove($e.Name) }
+            if ($e.Code -notin @('download_failed', 'upscaler_left_out')) { $upsAsked.Remove($e.Name) }
         }
         $record.upscalers_asked = $upsAsked
         if ($upEv) { Write-SquadalaInstallJson $sq $record }
