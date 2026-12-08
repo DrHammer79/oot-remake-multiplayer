@@ -717,12 +717,14 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         return;
     }
     if (page == 3) {   // more of how a round goes
-        toggle("Infection", s.infection, Act::kHvInfection,
-               "Rounds: a Hero taken out joins the Villains until the round ends. With none left, the Villains win.");
-        toggle("Bound to one area", s.round_area, Act::kHvArea,
-               "Rounds: bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
-        toggle("Swap sides", s.swap_sides, Act::kHvSwap,
-               "Rounds: after a round with a winner, others get to be the Villains (not with Host assigns).");
+        if (s.rounds) {
+            toggle("Infection", s.infection, Act::kHvInfection,
+                   "Rounds: a Hero taken out joins the Villains until the round ends. With none left, the Villains win.");
+            toggle("Bound to one area", s.round_area, Act::kHvArea,
+                   "Rounds: bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
+            toggle("Swap sides", s.swap_sides, Act::kHvSwap,
+                   "Rounds: after a round with a winner, others get to be the Villains (not with Host assigns).");
+        }
         toggle("Hearts for a banish", s.banish_hearts, Act::kHvHearts,
                "Heroes near a beaten Villain's enemy get some hearts back.");
         toggle("Round score", s.score, Act::kHvScore,
