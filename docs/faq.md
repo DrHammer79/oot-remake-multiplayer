@@ -11,13 +11,13 @@ When the host leaves, the host role **moves to another player** who is still in 
 ## Host in the game or start-server.cmd?
 
 - **Host** in the game's Multiplayer tab starts the co-op server on your PC and joins your own game to it. Use it when you play and run the server on the same PC. It copies an invite code; the others paste it under **Join** ([play-online.md](play-online.md)). On the same network or a VPN, **Same network or VPN** on the Host screen gives one line to paste instead ([play-lan.md](play-lan.md)).
-- **`start-server.cmd`** in the kit folder starts only the server, with no game. Everyone, you included, then joins it from the game.
+- **`start-server.cmd`** in the kit's `Squadala files` folder starts only the server, with no game. Everyone, you included, then joins it from the game.
 
 The PC that runs the server and the host are two separate things. The server only passes messages on; the host is still whoever joins first.
 
 ## How do I keep a permanent server?
 
-Run `start-server.cmd` on a PC that stays on (it can be a PC nobody plays on) and leave its window open. Everyone joins it from the game with that PC's address and the join password (set a fixed one with `server_password` in that kit's `coop-options.ini`). Opening it to the internet: [play-online.md](play-online.md); list who may join with `server_allow` ([Who can join](play-online.md#who-can-join)).
+Run `start-server.cmd` on a PC that stays on (it can be a PC nobody plays on) and leave its window open. Everyone joins it from the game with that PC's address and the join password (set a fixed one with `server_password` in that kit's `Squadala files\coop-options.ini`). Opening it to the internet: [play-online.md](play-online.md); list who may join with `server_allow` ([Who can join](play-online.md#who-can-join)).
 
 The server keeps the shared progress only while someone is in. When the last player leaves it forgets it, and the next session starts from the host's save. Progress lives in the players' saves, so save often, especially the host.
 
@@ -27,7 +27,7 @@ That is Longshot building its shaders: the first time it sees an effect or an ar
 
 ## Where are my saves?
 
-In the kit: `hookshot\game\user\save\`. They are your own and stay on your PC; updates keep them. Back up that folder if you want a copy. A guest who joined from the title plays from a copy of the host's save in a co-op save folder; their own saves are untouched ([setup.md](setup.md)).
+In the kit: `Squadala files\hookshot\game\user\save\`. They are your own and stay on your PC; updates keep them. Back up that folder if you want a copy. A guest who joined from the title plays from a copy of the host's save in a co-op save folder; their own saves are untouched ([setup.md](setup.md)).
 
 We never ship save files, keys, firmware or the game in a release or in this repository: each player uses their own.
 
@@ -41,15 +41,15 @@ Always start with **Start Squadala.bat** (`bash start-squadala.sh` on Linux), ne
 
 ## The update did not happen
 
-`Start Squadala.bat` and `Update.bat` say why and how to update by hand. Most often: the game is still open (close it), there is no network, or GitHub turned the check away for a while (it allows 60 checks an hour from one internet address). If it says the release signature does not check, the release was published moments ago and is not signed yet: try again later (only set `verify_signature = no` in `coop-options.ini` if it keeps failing and you downloaded nothing from elsewhere). By hand: download **Update.bat** from the newest [release](https://github.com/daurosk/oot-remake-multiplayer/releases) into your kit folder and double-click it.
+`Start Squadala.bat` and `Update.bat` say why and how to update by hand. Most often: the game is still open (close it), there is no network, or GitHub turned the check away for a while (it allows 60 checks an hour from one internet address). If it says the release signature does not check, the release was published moments ago and is not signed yet: try again later (only set `verify_signature = no` in `coop-options.ini` if it keeps failing and you downloaded nothing from elsewhere). By hand: download **Update.bat** from the newest [release](https://github.com/daurosk/oot-remake-multiplayer/releases) into your kit folder (or its `Tools` folder) and double-click it.
 
 ## Can I go back to the version I had?
 
-Yes: `Revert.bat` in the kit folder (`bash revert.sh` on Linux) puts back the version your kit had before its last update; your saves and settings stay, and `Update.bat` goes forward again. Everyone you play with needs the same version, so tell your friends to go back too. Starting the kit does not update straight back. Any older release: `Update.bat -Version v0.10.1`. More in [setup.md](setup.md#going-back-to-an-older-version).
+Yes: `Revert.bat` in the kit's `Tools` folder (`bash revert.sh` on Linux) puts back the version your kit had before its last update; your saves and settings stay, and `Tools\Update.bat` goes forward again. Everyone you play with needs the same version, so tell your friends to go back too. Starting the kit does not update straight back. Any older release: `Tools\Update.bat -Version v0.10.1`. More in [setup.md](setup.md#going-back-to-an-older-version).
 
 ## My coop-options.ini is missing a line I see in the release
 
-`Update.bat` and every start of the kit add each key a newer kit has and your file lacks, at the end of the file under "Added by Update.bat", with its comment. Your own lines stay as they are. If a line is still missing, copy the line from the release's `coop-options.ini` into yours.
+`Update.bat` and every start of the kit add each key a newer kit has and your file lacks, at the end of the file under "Added by Update.bat", with its comment. Your own lines stay as they are. If a line is still missing, copy the line from the release's `coop-options.ini` into yours (`Squadala files\coop-options.ini`).
 
 ## Is it safe to share the invite code?
 

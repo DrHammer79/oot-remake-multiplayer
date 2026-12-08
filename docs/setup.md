@@ -35,45 +35,56 @@ Nothing to do: on every start the kit asks GitHub whether a new co-op version is
 
 **A kit older than 0.11.3** (its start file is `Start OoT Co-op.bat`) updates in two steps by itself: first to 0.11.3, then, on the next start, to the newest version (its updater only knows the old download names, which releases from 0.11.4 on no longer have). To go straight to the newest version, download `Update.bat` from the newest release into your kit folder and double-click it. From 0.11.4 the kit has one start file, `Start Squadala.bat`: the update moves your desktop and Start menu shortcuts and your Steam entry over to it and removes `Start OoT Co-op.bat` (if Steam was open, restart it once).
 
-`Update.bat` in the kit folder updates by hand (for example when the start said it could not reach GitHub). It is also attached to each release: dropped into an older emulator kit, it turns that kit into a Longshot kit. The emulator, `Host.bat`, `Join.bat` and the other old files go into the kit's `backup-<version>\` folder; your emulator files (`emulator\user`: its saves, keys and settings) stay where they are, and the window says you can delete that folder when you no longer need it. **To keep playing on the emulator**, keep your emulator kit (the last emulator release is the early test release of 2026-11-12 on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases)) as it is (do not put a newer `Update.bat` in it) and unzip the Longshot kit into a new folder.
+`Update.bat` in the kit's `Tools` folder updates by hand (for example when the start said it could not reach GitHub). It is also attached to each release: dropped into an older emulator kit, it turns that kit into a Longshot kit. The emulator, `Host.bat`, `Join.bat` and the other old files go into the kit's `backup-<version>\` folder; your emulator files (`emulator\user`: its saves, keys and settings) stay where they are, and the window says you can delete that folder when you no longer need it. **To keep playing on the emulator**, keep your emulator kit (the last emulator release is the early test release of 2026-11-12 on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases)) as it is (do not put a newer `Update.bat` in it) and unzip the Longshot kit into a new folder.
 
 ### From 0.14.0: Squadala on your Longshot 4
 
 From 0.14.0 Squadala sits beside your own Longshot 4 in its own folder, `%LOCALAPPDATA%\Squadala` (its program in `longshot-4.1.0\`, the co-op files in `longshot-4.1.0\squadala\`, its own profile with your saves in `profile\`). Your Longshot, its launcher and its saves are never changed.
 
 - **Updates** work as above. Most updates change only the co-op files: the next start says "Updating Squadala (... -> ...): co-op files only, seconds" and the game opens. An update with a new Squadala program says so and builds only the changed parts of the game (about 3 minutes); the program the game was last built with is kept as `Longshot.exe.previous` until the new game is built (only as a file for going back by hand; Squadala does not start it). Starting a newer kit after an older one (a second kit folder) updates the same way.
-- **Coming from 0.13**: the first 0.14 start copies the save slots of your kit's 0.13 game (`hookshot\game`) into Squadala once (before any Longshot profile's saves); that game folder is left as it is, so `Revert.bat` back to 0.13 still plays it.
+- **Coming from 0.13**: the first 0.14 start copies the save slots of your kit's 0.13 game (`hookshot\game`) into Squadala once (before any Longshot profile's saves); that game folder is left as it is, so `Tools\Revert.bat` back to 0.13 still plays it.
 - **Repair**: `Start Squadala.bat -Repair` (in a terminal in the kit folder) writes Squadala's program again from the kit and, after the build, has Longshot check every file of the game folder and put back a damaged one.
-- **Uninstall**: `Uninstall Squadala.bat` asks first, then removes `%LOCALAPPDATA%\Squadala` and the desktop shortcut "Squadala". It asks whether to keep your saves (Enter keeps them: they stay in `%LOCALAPPDATA%\Squadala\profile\saves` and a later Squadala uses them again). Your Longshot and Longshot's build cache are not touched; delete the kit folder yourself.
+- **Uninstall**: `Tools\Uninstall Squadala.bat` asks first, then removes `%LOCALAPPDATA%\Squadala` and the desktop shortcut "Squadala". It asks whether to keep your saves (Enter keeps them: they stay in `%LOCALAPPDATA%\Squadala\profile\saves` and a later Squadala uses them again). Your Longshot and Longshot's build cache are not touched; delete the kit folder yourself.
 
 ## Going back to an older version
 
-If a new version gives you trouble, double-click `Revert.bat` in the kit folder: it puts back the version your kit had before its last update. Every update keeps the version it replaces in the kit's `previous\` folder (the last two; only the kit's own files, a few MB), and a kit updated by an older updater goes back from its `backup-<version>\` folder.
+If a new version gives you trouble, double-click `Revert.bat` in the kit's `Tools` folder: it puts back the version your kit had before its last update. Every update keeps the version it replaces in `Squadala files\previous\` (the last two; only the kit's own files, a few MB), and a kit updated by an older updater goes back from its `backup-<version>\` folder.
 
-- **Every player in a session needs the same version**: the versions do not talk to each other. Tell your friends to go back too (their own `Revert.bat`), or you cannot play together.
-- Your saves, your settings, `coop-options.ini` and the built game are kept, and so is the version you left: `Update.bat` goes forward again.
+- **Every player in a session needs the same version**: the versions do not talk to each other. Tell your friends to go back too (their own `Tools\Revert.bat`), or you cannot play together.
+- Your saves, your settings, `coop-options.ini` and the built game are kept, and so is the version you left: `Tools\Update.bat` goes forward again.
 - The game: when only the co-op patches differ, the next start updates it in a few minutes. When the older version is on another Longshot, it is built again (15 to 45 minutes; it asks first). Going back to 0.11 or later, a build of that version already in this PC's game cache (testers' PCs: `%LOCALAPPDATA%\oot-coop\hs-cache`) is copied in instead; going back to 0.10.1 always builds again.
 - Starting the kit does not update straight back: it stays on the version you went back to and asks again only when a release newer than the one you left comes out (with `auto_update = yes` too).
-- Any older release by its tag: open a terminal in the kit folder and run `Update.bat -Version v0.10.1` (downloaded from the release and checked against its SHA-256, as an update is).
+- Any older release by its tag: open a terminal in the kit folder and run `Tools\Update.bat -Version v0.10.1` (downloaded from the release and checked against its SHA-256, as an update is).
 
 On Linux the same is `bash revert.sh` and `bash scripts/update.sh --version <tag>`.
 
 ## The kit folder
 
+From 0.14.0 the folder shows five things: the three files below, `Tools\` (what you run on purpose) and `Squadala files\` (the kit itself). A 0.14.0 kit unzipped over an older one tidies the folder into this shape at its next start.
+
 | What | Why |
 |---|---|
 | `Start Squadala.bat` | The only file you start |
-| `README.txt` | The steps above, short |
-| `Update.bat` | Updates by hand (the start does it by itself) |
-| `Revert.bat` | Goes back to the version before the last update ([above](#going-back-to-an-older-version)); `previous\` holds the versions kept for it |
-| `Uninstall Squadala.bat` | From 0.14.0: removes Squadala's Longshot 4 install from this PC, asks whether to keep your saves ([above](#from-0140-squadala-on-your-longshot-4)) |
+| `Start Squadala Local Co-op.bat` | 2 to 4 players on this PC |
+| `collect-logs.cmd` | Makes a log zip for a bug report ([below](#reporting-a-problem)) |
+| `Tools\README.txt` | The steps above, short |
+| `Tools\Update.bat` | Updates by hand (the start does it by itself) |
+| `Tools\Revert.bat` | Goes back to the version before the last update ([above](#going-back-to-an-older-version)); `Squadala files\previous\` holds the versions kept for it |
+| `Tools\Uninstall Squadala.bat` | From 0.14.0: removes Squadala's Longshot 4 install from this PC, asks whether to keep your saves ([above](#from-0140-squadala-on-your-longshot-4)) |
+| `Tools\NVIDIA DLSS.bat` | Builds the game again with NVIDIA DLSS ([below](#nvidia-dlss)) |
+| `Tools\AMD FSR 4.bat` | Builds the game again with AMD FSR 4 and its native AA ([below](#amd-fsr-4)) |
+| `Tools\Intel XeSS.bat` | Puts Intel's XeSS library beside the game, no build ([below](#intel-xess)) |
+| `Tools\Reinstall Character Select.bat`, `Tools\Uninstall Character Select.bat` | Gets or removes Snail's Character Select mod |
+| `Tools\check-hosting.cmd` | Says why others cannot connect to the server you host |
+
+Inside `Squadala files\`. Paths in these pages such as `hookshot\`, `logs\` or `scripts\` are inside it:
+
+| What | Why |
+|---|---|
 | `coop-options.ini` | Co-op switches; the game's Co-op Settings write it too |
-| `NVIDIA DLSS.bat` | Builds the game again with NVIDIA DLSS ([below](#nvidia-dlss)) |
-| `AMD FSR 4.bat` | Builds the game again with AMD FSR 4 and its native AA ([below](#amd-fsr-4)) |
-| `Intel XeSS.bat` | Puts Intel's XeSS library beside the game, no build ([below](#intel-xess)) |
 | `start-server.cmd`, `server\` | A dedicated co-op server, only if you want one (Host in the game needs neither) |
 | `hookshot\` | The co-op module and Longshot's pin and patches; after the first start also `tools\` (1.1 GB), `downloads\` (0.3 GB), `work\` (0.7 GB; kept so updates are quick, deleting them makes the next build take the full time) and `game\` (your built game, 35 GB) |
-| `scripts\`, `tools\` | What the start runs; `scripts\collect-logs.cmd` makes a log zip for a bug report |
+| `scripts\`, `tools\` | What the start runs |
 | `docs\`, `licenses\` | This guide, the known issues, the licences and where the source is |
 | `logs\`, `VERSION.txt`, `MANIFEST.txt` | Logs, the kit's version, its file list (for the updater) |
 
@@ -96,7 +107,7 @@ The start window says what is wrong and what to do. What it checks:
 - **"Windows would not let the build move or delete ...\hookshot\tools.new"** (in 0.10.1: a red `Access to the path '...\tools.new' is denied`, even as administrator): a program still had a file of the freshly unpacked tools open. The kit now tries again for 30 seconds, then moves the folder with robocopy, which copies even files another program has open. When even that fails, the message names the program holding it (an antivirus, Explorer, the search indexer, a sync client such as Google Drive or Dropbox): close it or add the kit folder to its exclusions, and start again. A kit inside a cloud-sync folder: move it out, to `C:\OoT-Coop`.
 - **"Windows refused to let PowerShell write in this kit's folder (access denied)"**: Controlled folder access or another antivirus. The message says where to allow `powershell.exe`.
 - **"Controlled folder access protects <folder>"**: Windows Security's ransomware protection guards that folder (Documents, Desktop and others) and stops the game build writing there, even with real-time protection off. Move the kit to `C:\OoT-Coop`.
-- Whatever Windows said, `logs\windows-checks.txt` in the kit has what the start found. It is in the log zip `scripts\collect-logs.cmd` makes; when that zip cannot be made, it makes `coop-logs-windows-checks.zip` instead.
+- Whatever Windows said, `logs\windows-checks.txt` in the kit has what the start found. It is in the log zip `collect-logs.cmd` makes; when that zip cannot be made, it makes `coop-logs-windows-checks.zip` instead.
 - What the start window and the update said is in `hookshot\logs\start-log.txt` (the start before: `start-log.1.txt`), also in that zip (with the user and PC names masked).
 - **"The co-op game this kit built is not in <folder> any more"**: the built game folder was moved or deleted. Moved it? Answer **n**, move it back to that folder and start again. Otherwise answer **Y** and it is built again.
 - **"The co-op game's files are not from one build, so the game is not started"**: a file of the built game (`hookshot.exe`, `image.bin`, `longshot_vk.dll` and the others Longshot copied in) is not the one Longshot put there, for example one file was copied over from another build. The start names the file, changes nothing and asks **Build the game again now?** Answer **Y** (or wait a minute): it takes the wrong files out and builds the game again (5 to 45 minutes); your saves and settings stay. **n** ends the start; the game is never started with files of two builds. `NVIDIA DLSS.bat` and the kit's own build refuse the same way and say to start `Start Squadala.bat`; a kit with `Build-Hookshot-Coop.bat` can also run `Build-Hookshot-Coop.bat -Rebuild`. A mixed game is also never kept as a build for later (`hookshot\game-variants`). The check compares each file with the checksum in the game's `.longshot_installed.json`; a game without that note (the first start, or an older Longshot) is not checked, and `exefs_patches.txt` is not covered.
@@ -156,33 +167,33 @@ The co-op keys in the game (chat **T**, player list **F6**; the debug panel **F7
 
 Longshot has **NVIDIA DLSS** and **DLAA** (and DLSS Frame Generation on RTX 40 and newer) only in a game built with NVIDIA's DLSS SDK. That SDK is under NVIDIA's own license, and nobody may pass it on: the kit never carries it, and a normal build offers only AMD FSR 3.1 and the game's own upscaler. With an NVIDIA RTX card:
 
-1. Double-click `NVIDIA DLSS.bat` in the kit folder. It shows NVIDIA's license and asks whether you accept it (**y**).
-2. It downloads NVIDIA's DLSS SDK (into `hookshot\work\ngx-sdk`) and builds the game again with it: much shorter than the first build, since only what changes is compiled. If the Longshot Builder or the Longshot Launcher already fetched the SDK on this PC, the kit starts from that copy and downloads only what differs (`"NVIDIA DLSS.bat" -DlssSdk <folder>` names another one). If the download fails (offline?), `"NVIDIA DLSS.bat" -NoDlss` builds the game without DLSS.
+1. Double-click `NVIDIA DLSS.bat` in the kit's `Tools` folder. It shows NVIDIA's license and asks whether you accept it (**y**).
+2. It downloads NVIDIA's DLSS SDK (into `hookshot\work\ngx-sdk`) and builds the game again with it: much shorter than the first build, since only what changes is compiled. If the Longshot Builder or the Longshot Launcher already fetched the SDK on this PC, the kit starts from that copy and downloads only what differs (`"Tools\NVIDIA DLSS.bat" -DlssSdk <folder>` names another one). If the download fails (offline?), `"Tools\NVIDIA DLSS.bat" -NoDlss` builds the game without DLSS.
 3. In the game: **Graphics → Upscaler: NVIDIA DLSS** (DLAA is DLSS's **Native** on the Render resolution row).
 
-**Longshot 4 kits (from 0.14.0):** Squadala's own Longshot builder downloads NVIDIA's files itself (into the Longshot cache's `runtimes\`, each file checked against its SHA-256) and puts them in the game's `ngx\`. If your own Longshot builds with DLSS (ticked in the Longshot Launcher), or this kit's 0.13 game had it, `Start Squadala.bat` asks once whether you accept NVIDIA's license: **yes** builds the game with DLSS and Squadala's profile keeps it; **Enter** (no) is not asked again (and if Squadala's profile still listed DLSS without the license, it comes off that list). `NVIDIA DLSS.bat` adds it at any time, `"NVIDIA DLSS.bat" -NoDlss` takes it out. Squadala never takes the license from your own Longshot's choice: you say yes to the kit's own question. If NVIDIA's files cannot be downloaded (offline?), the builder leaves DLSS out of that build and the game starts without it; the next start online builds it in. With no internet on that PC, the start names NVIDIA's zip: download it on any device, then run `Longshot.exe runtimes import <that zip>` with Squadala's Longshot.exe, which the start names. If NVIDIA's files change in a Longshot update, the builder leaves DLSS out until you accept the license again: the start says so and asks once more. The same goes for `AMD FSR 4.bat` and `Intel XeSS.bat`. DLSS Frame Generation is not offered on Longshot 4 yet.
+**Longshot 4 kits (from 0.14.0):** Squadala's own Longshot builder downloads NVIDIA's files itself (into the Longshot cache's `runtimes\`, each file checked against its SHA-256) and puts them in the game's `ngx\`. If your own Longshot builds with DLSS (ticked in the Longshot Launcher), or this kit's 0.13 game had it, `Start Squadala.bat` asks once whether you accept NVIDIA's license: **yes** builds the game with DLSS and Squadala's profile keeps it; **Enter** (no) is not asked again (and if Squadala's profile still listed DLSS without the license, it comes off that list). `NVIDIA DLSS.bat` adds it at any time, `"Tools\NVIDIA DLSS.bat" -NoDlss` takes it out. Squadala never takes the license from your own Longshot's choice: you say yes to the kit's own question. If NVIDIA's files cannot be downloaded (offline?), the builder leaves DLSS out of that build and the game starts without it; the next start online builds it in. With no internet on that PC, the start names NVIDIA's zip: download it on any device, then run `Longshot.exe runtimes import <that zip>` with Squadala's Longshot.exe, which the start names. If NVIDIA's files change in a Longshot update, the builder leaves DLSS out until you accept the license again: the start says so and asks once more. The same goes for `AMD FSR 4.bat` and `Intel XeSS.bat`. DLSS Frame Generation is not offered on Longshot 4 yet.
 
-The kit remembers the choice (`hookshot\dlss.txt`): the builds after an update keep DLSS. `"NVIDIA DLSS.bat" -NoDlss` builds the game again without it. A game built with DLSS holds NVIDIA's files (`ngx\`): never share that game folder. With Nucleus split screen, each game has its own settings: pick **Upscaler: NVIDIA DLSS** once in each Nucleus game (the handler links in the `ngx` folder at every start). Linux: `bash start-squadala.sh --dlss` ([setup-linux.md](setup-linux.md#nvidia-dlss)).
+The kit remembers the choice (`hookshot\dlss.txt`): the builds after an update keep DLSS. `"Tools\NVIDIA DLSS.bat" -NoDlss` builds the game again without it. A game built with DLSS holds NVIDIA's files (`ngx\`): never share that game folder. With Nucleus split screen, each game has its own settings: pick **Upscaler: NVIDIA DLSS** once in each Nucleus game (the handler links in the `ngx` folder at every start). Linux: `bash start-squadala.sh --dlss` ([setup-linux.md](setup-linux.md#nvidia-dlss)).
 
 ## AMD FSR 4
 
 Every build has **AMD FSR 3.1**. Longshot has **AMD FSR 4** and **AMD FSR 4 Native AA** (FSR 4's anti-aliasing at full size, no upscaling) only in a game built with FSR 4 that has AMD's FSR runtime beside it (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll`), which is under AMD's own license. The kit does not carry it. With an AMD Radeon card (RX 6000 and newer; AMD's runtime picks the model for your card):
 
-1. Double-click `AMD FSR 4.bat` in the kit folder. It shows AMD's license and asks whether you accept it (**y**).
-2. It builds the game again with FSR 4 and downloads AMD's runtime (FSR SDK 2.4, into `hookshot\work\ffx-sdk`, each file checked against its SHA-256) into the game folder: much shorter than the first build. If the download fails (offline?), `"AMD FSR 4.bat" -NoFsr4` builds the game without FSR 4.
+1. Double-click `AMD FSR 4.bat` in the kit's `Tools` folder. It shows AMD's license and asks whether you accept it (**y**).
+2. It builds the game again with FSR 4 and downloads AMD's runtime (FSR SDK 2.4, into `hookshot\work\ffx-sdk`, each file checked against its SHA-256) into the game folder: much shorter than the first build. If the download fails (offline?), `"Tools\AMD FSR 4.bat" -NoFsr4` builds the game without FSR 4.
 3. In the game: **Graphics → Upscaler: AMD FSR 4** or **AMD FSR 4 Native AA**. If the row says AMD's files have no FSR 4 for this GPU, your card cannot run it: keep AMD FSR 3.1.
 
-The kit remembers the choice (`hookshot\fsr4.txt`): the builds after an update keep FSR 4. `"AMD FSR 4.bat" -NoFsr4` builds the game again without it. DLSS and FSR 4 can both be in one game. Linux: `bash start-squadala.sh --fsr4` ([setup-linux.md](setup-linux.md#amd-fsr-4)).
+The kit remembers the choice (`hookshot\fsr4.txt`): the builds after an update keep FSR 4. `"Tools\AMD FSR 4.bat" -NoFsr4` builds the game again without it. DLSS and FSR 4 can both be in one game. Linux: `bash start-squadala.sh --fsr4` ([setup-linux.md](setup-linux.md#amd-fsr-4)).
 
 ## Intel XeSS
 
 Every game also has **Intel XeSS** and **Intel XeSS Native AA** on the Upscaler row, once Intel's XeSS library (`libxess.dll`, Intel's, under Intel's own license) is beside the game. The kit does not carry it. XeSS runs on Intel Arc cards and on most AMD and NVIDIA cards too:
 
-1. Double-click `Intel XeSS.bat` in the kit folder. It shows Intel's license and asks whether you accept it (**y**).
+1. Double-click `Intel XeSS.bat` in the kit's `Tools` folder. It shows Intel's license and asks whether you accept it (**y**).
 2. It downloads Intel's library (XeSS 2.0.2, about 78 MB, into `hookshot\work\xess-sdk`, each file checked against its SHA-256) and puts it beside the game. No game build: it takes a minute. If the download fails (offline?), the game works as before; run `Intel XeSS.bat` again later.
 3. In the game: **Graphics → Upscaler: Intel XeSS** or **Intel XeSS Native AA**. If the row says XeSS cannot run on this GPU, keep another upscaler.
 
-The kit remembers the choice (`hookshot\xess.txt`): every game it builds or copies after that gets Intel's library too. `"Intel XeSS.bat" -NoXess` takes it out again (a `libxess.dll` you put there yourself is left alone). Linux has no XeSS: Intel publishes no Linux library.
+The kit remembers the choice (`hookshot\xess.txt`): every game it builds or copies after that gets Intel's library too. `"Tools\Intel XeSS.bat" -NoXess` takes it out again (a `libxess.dll` you put there yourself is left alone). Linux has no XeSS: Intel publishes no Linux library.
 
 ## Low frame rate
 
@@ -202,4 +213,4 @@ It must say the verification succeeded. If it fails, do not use the zip, and tel
 
 After the game crashes, the next title screen asks once: "The game crashed last time. Please send /bugreport on Discord with the zip of collect-logs.cmd." Any button closes it (the cursor is back on the title's first button, as before the page came up), and it does not come back for that crash (it is never shown for a game that was only closed). A load that never ended (2 minutes of the game's loading with no world, for example a mod missing a file) is asked about the same way: "Loading got stuck last time." To turn it off, set `LICHII_COOP_PROBLEM_ASK=0` in `coop-options.ini`.
 
-Close the game and double-click `scripts\collect-logs.cmd` in the kit. It makes `coop-logs-<date>.zip` in the kit folder: the game's log, the co-op settings, the server logs, the build's log and the kit's version, and each game's crash records (`bug-reports`: the game's record of each crash, its crash window's report, the shaders the graphics driver crashed on; from 0.12.1). With Nucleus split screen, every player's game log is in it (under `nucleus`); with local co-op, every game's log and crash records (under `local-players`). Then, on the [Squadala! Discord](https://discord.gg/GwtRKAqng5), type **`/bugreport`**, describe what you did and what went wrong, and attach that zip; the bot answers with your report's number. You may also describe it on the repo's [issue page](https://github.com/daurosk/oot-remake-multiplayer/issues) (give the report number there), but never attach the zip to a public issue. Addresses, your Windows user name, your PC name and any session password are masked in it; still, never paste addresses or log lines with addresses into a public issue.
+Close the game and double-click `collect-logs.cmd` in the kit folder (kits before 0.14.0: `scripts\collect-logs.cmd`). It makes `coop-logs-<date>.zip` in `Squadala files` (before 0.14.0: in the kit folder) and opens that folder with the zip selected. In the zip: the game's log, the co-op settings, the server logs, the build's log and the kit's version, and each game's crash records (`bug-reports`: the game's record of each crash, its crash window's report, the shaders the graphics driver crashed on; from 0.12.1). With Nucleus split screen, every player's game log is in it (under `nucleus`); with local co-op, every game's log and crash records (under `local-players`). Then, on the [Squadala! Discord](https://discord.gg/GwtRKAqng5), type **`/bugreport`**, describe what you did and what went wrong, and attach that zip; the bot answers with your report's number. You may also describe it on the repo's [issue page](https://github.com/daurosk/oot-remake-multiplayer/issues) (give the report number there), but never attach the zip to a public issue. Addresses, your Windows user name, your PC name and any session password are masked in it; still, never paste addresses or log lines with addresses into a public issue.
