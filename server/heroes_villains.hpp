@@ -59,7 +59,7 @@ class HeroesVillains {
   // Downed, away (a text box, an event, a menu, a load, dead) or just back: no Villain hits them.
   bool shielded(std::uint8_t player, std::uint64_t now_us) const;
   // The enemy a Villain is in took a hit.
-  HvResult hit(std::uint8_t player, std::uint64_t now_us);
+  void hit(std::uint8_t player, std::uint64_t now_us);
   // A hit landed between this player and another: a Villain in an enemy is revealed (POSSESS_STATE to all, once).
   HvResult reveal(std::uint8_t player);
   // An enemy died for the server: one left a moment ago costs its leaver a life.

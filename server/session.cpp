@@ -1386,7 +1386,8 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::
     ++stats_.pvp_hits_dropped;
     return;
   }
-  hv_send(hv_.hit(victim, now_us));
+  hv_.hit(victim, now_us);
+  hv_send(hv_.reveal(victim));
   hv_send(hv_.reveal(c.number));
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_hits_relayed;
@@ -2165,7 +2166,9 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     note_attack(o, sample->epoch, sample->state, now_us);
     if (life_changed || says_fight) mark_fight(o, now_us);
     if (o.possessed_by == id && life_changed && sample->state.life->life < o.last_state->life->life) {
-      hv_send(hv_.hit(c.number, now_us));
+      hv_.hit(c.number, now_us);
+      // Named only for a Hero's hit: not for fire, a fall, a trap or another enemy.
+      if (o.hero_hit_at != 0 && now_us - o.hero_hit_at <= config_.hit_window_us) hv_send(hv_.reveal(c.number));
     }
     // The owner's own hit: its life fell with no DAMAGE from another player
     // just before (issue 150, boss_owner_hit_hold_us).
@@ -2292,6 +2295,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   }
   o.hit_sum += d.amount;
   o.hit_at = stamp(now_us);
+  if (o.possessed_by && hv_.side(c.number) == HvSide::hero) o.hero_hit_at = stamp(now_us);
 
   // A boss goes to the player who hurt it (issue 150), the whole group with
   // its root: the hit's effect is in that game, the others follow its pose.

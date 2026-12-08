@@ -460,10 +460,9 @@ bool HeroesVillains::shielded(std::uint8_t player, std::uint64_t now_us) const {
   return p.dbno != DbnoState::up || (p.status & protocol::status::away) != 0 || now_us < p.grace_until;
 }
 
-HvResult HeroesVillains::hit(std::uint8_t player, std::uint64_t now_us) {
+void HeroesVillains::hit(std::uint8_t player, std::uint64_t now_us) {
   auto it = players_.find(player);
   if (it != players_.end() && it->second.taken) it->second.hit_until = now_us + kLeaveHitUs;
-  return reveal(player);
 }
 
 HvResult HeroesVillains::reveal(std::uint8_t player) {

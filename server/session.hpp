@@ -994,6 +994,7 @@ class Session {
     std::optional<std::int32_t> hit_base;
     std::int64_t hit_sum = 0;
     std::uint64_t hit_at = 0;
+    std::uint64_t hero_hit_at = 0;  // a Hero's DAMAGE on it while a Villain is in it; 0: none
     std::uint64_t owner_hit_at = 0;  // the owner's own hit (its samples' life fell); 0: none
     std::uint64_t orphan_since = 0;  // a made enemy its owner stopped listing
     std::uint64_t first_at = 0;      // when it was first listed or spawned (part_fresh_us)
