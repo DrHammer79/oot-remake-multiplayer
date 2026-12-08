@@ -67,6 +67,7 @@ One line per page: what it answers and when to read it. Read this page, then onl
 | Page | Answers | Read when |
 |---|---|---|
 | [hookshot.md](hookshot.md) | Co-op on Longshot: the module, patches, frame driver, hook points | You change the module or a Longshot patch |
+| [longshot4.md](longshot4.md) | Co-op on Longshot 4: install, the Squadala window, the patch port; what code comments cite | You see a `design-longshot4` citation, or change the v4 install or UI |
 | [lichii.md](lichii.md) | Co-op in the Fritchii emulator (older builds) | You touch the emulator build |
 | [fritchii-autobuild.md](fritchii-autobuild.md) | The workflow that builds new Fritchii releases with our patches | CI for the emulator |
 | [game-builds.md](game-builds.md) | The one supported game build, what ties co-op to it, what another build shows | A game update, or a signature or address fails |
