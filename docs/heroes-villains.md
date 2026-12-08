@@ -560,6 +560,16 @@ native to the room they are in, at their place, and takes it as it appears.
   client, kind (string 1 to 64) and 3 x `f32` place; the server answers with `MALICE_STATE`, and the points drop only
   when it allows the raise.
 
+### Round options
+
+Both asked for are built, as host options (see "Winning and losing"):
+
+- **Swap sides** each round: `hv_more` word `swap`, the "Swap sides" row.
+- **Infection** (a downed Hero becomes a Villain, the last Hero up wins): `hv_infection`, the "Infection" row. A Hero
+  joins the Villains once taken out for good (with Hero respawns 0, at the downing). With the Survive goal the Heroes
+  left at the end win; the mode names no single winner. A "last Hero standing" winner would be one more `HV_SCORE`
+  field, not asked for yet.
+
 ## Later phases
 
 | Phase | What | Check in game |
