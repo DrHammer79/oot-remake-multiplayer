@@ -167,6 +167,7 @@ try {
     Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeExe -TypeDefinition @'
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 public static class FakeLongshot {
     public static int Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
@@ -187,8 +188,9 @@ public static class FakeLongshot {
             }
             string pj = Path.Combine(prof, "profile.json");
             string t = File.ReadAllText(pj);
-            string off = "\"id\": \"" + id + "\", \"on\": false, \"copied\": true";
-            if (t.Contains(off)) t = t.Replace(off, "\"id\": \"" + id + "\", \"on\": true");
+            // (the entry's other keys, such as "path", may stand between its id and its "on")
+            Regex off = new Regex("(\"id\": \"" + Regex.Escape(id) + "\"[^}]*?)\"on\": false, \"copied\": true");
+            if (off.IsMatch(t)) t = off.Replace(t, "$1\"on\": true", 1);
             else if (!t.Contains("\"id\": \"" + id + "\"")) t = t.Replace("\"mods\": [", "\"mods\": [{\"id\": \"" + id + "\", \"on\": true}" + (t.Contains("\"mods\": []") ? "" : ", "));
             File.WriteAllText(pj, t);
             Console.WriteLine("{\"ok\": true}");
@@ -401,7 +403,8 @@ public static class FakeLongshot {
     Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": false, "copied": true}' -Folder
     $r = Invoke-P1Start
     Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,build,play')) "p1 copied+off: enable, then one build, then play [$($r.Calls -join ',')]"
-    Check (((Read-Text $calls) -split "`n")[0] -eq $enableLine) "p1 enable: mod --profile <ours> --output json enable local/coop-puppet [$(((Read-Text $calls) -split "`n")[0])]"
+    $firstMod = @((Read-Text $calls) -split "`n" | Where-Object { $_ -match '^\d+:mod\|' })[0]
+    Check ($firstMod -eq $enableLine) "p1 enable: mod --profile <ours> --output json enable local/coop-puppet [$firstMod]"
     Check ($r.Text -match "co-op pack: switched on \(it was off in Longshot's list\)" -and (Get-SquadalaModEntry $p4 'coop-puppet').On) 'p1 copied+off: said, and on in profile.json'
     # (b) the next start: on already -> no enable, one build
     Remove-Item -LiteralPath $calls -Force
