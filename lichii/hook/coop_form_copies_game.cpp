@@ -231,6 +231,8 @@ std::set<std::string> InstalledCopies() {
     return copies;
 }
 
+static_assert(kFormCopyKeyBit == CoopSpawn::Director::kFormCopyKeyBit, "PoseTargets reads the copy director's keys");
+
 std::uint64_t KeyOf(std::uint8_t player, std::uint32_t epoch, bool foe) {
     return CoopSpawn::Director::kFormCopyKeyBit | (foe ? kFoeKeyBit : 0) | (std::uint64_t{player} << 32) | epoch;
 }
