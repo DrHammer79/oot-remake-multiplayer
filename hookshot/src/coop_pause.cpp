@@ -3123,7 +3123,8 @@ bool TestMenu(const std::string& page) {
             {"set-controls", CoopPauseMenu::Page::kSetControls}, {"set-map", CoopPauseMenu::Page::kSetMap},
             {"set-hosting", CoopPauseMenu::Page::kSetHosting}, {"set-game", CoopPauseMenu::Page::kSetGame},
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
-            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty}};
+            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
+            {"game-modes", CoopPauseMenu::Page::kGameModes}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {
             if (which == word) {
