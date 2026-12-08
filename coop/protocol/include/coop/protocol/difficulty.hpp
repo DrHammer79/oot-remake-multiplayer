@@ -3,8 +3,8 @@
 // Difficulty: how much harder the enemies are in a session (docs/protocol.md,
 // "Difficulty"). Values in percent of the game's own: enemy life, the damage
 // enemies deal to players, how many enemies there are, and the bosses' life
-// and damage (bosses and mini-bosses: the player-count factor grows them
-// faster). The host picks a level (Easy, Normal, Hard, Custom) and whether it
+// and damage (bosses and mini-bosses: life has its own player-count curve,
+// fixed for a boss fight when it starts). The host picks a level (Easy, Normal, Hard, Custom) and whether it
 // scales with the players; Normal with scaling until then. The server decides
 // the values for everyone. The rules are here so the server and the games
 // cannot differ.
@@ -43,8 +43,8 @@ inline constexpr std::uint16_t kMinDamagePct = 25;
 inline constexpr std::uint16_t kMaxDamagePct = 400;
 inline constexpr std::uint16_t kMinCountPct = 100;
 inline constexpr std::uint16_t kMaxCountPct = 300;
-// The bosses' values have no slider: the automatic scaler's at 16 players
-// (kMaxPlayers) are the most, life 1600 and damage 400.
+// The bosses' values have no slider. The most: life 1600 (Hard 200% x the
+// scaler's 800%) and damage 400.
 inline constexpr std::uint16_t kMaxBossHpPct = 1600;
 inline constexpr std::uint16_t kMaxBossDamagePct = 400;
 
@@ -84,9 +84,10 @@ constexpr DifficultyValues preset_difficulty(DifficultyPreset preset) {
 // damage to a player grows much less: 5 for each further player, up to 125
 // (6 players), because a hit does not get weaker with more swords around.
 // Enemies grow by 25 for each further player, up to 200 (5 players).
-// Bosses and mini-bosses: each further player adds 100 life, with no cap but
-// the most players (16: 1600), so one boss lasts about as long for every
-// number of swords (owner, 2026-11-14). Their damage grows as the enemies'.
+// Bosses and mini-bosses: the second and third player add 60 life each and
+// each further one 50, up to 800, because not every sword can reach a boss at
+// once. Their damage grows as the enemies'. In a boss room the count is the
+// players in that room when the boss takes its first hit (BOSS_DIFFICULTY).
 inline constexpr std::uint16_t kAutoHpFirstStep = 50;
 inline constexpr std::uint16_t kAutoHpStep = 30;
 inline constexpr std::uint16_t kAutoDamageStep = 5;
@@ -94,9 +95,9 @@ inline constexpr std::uint16_t kAutoCountStep = 25;
 inline constexpr std::uint16_t kAutoMaxHpPct = 300;
 inline constexpr std::uint16_t kAutoMaxDamagePct = 125;
 inline constexpr std::uint16_t kAutoMaxCountPct = 200;
-inline constexpr std::uint16_t kAutoBossHpStep = 100;
-inline constexpr std::size_t kAutoBossMostExtra = 15;  // 16 players
-static_assert(100 + kAutoBossHpStep * kAutoBossMostExtra == kMaxBossHpPct);
+inline constexpr std::uint16_t kAutoBossHpFirstStep = 60;  // the second and third player
+inline constexpr std::uint16_t kAutoBossHpStep = 50;       // each further one
+inline constexpr std::uint16_t kAutoMaxBossHpPct = 800;
 
 constexpr DifficultyValues auto_difficulty(std::size_t players) {
   // More than 10 further players change nothing (every cap is reached by 6).
@@ -105,12 +106,13 @@ constexpr DifficultyValues auto_difficulty(std::size_t players) {
     const unsigned add = extra == 0 ? 0u : first + step * (extra - 1u);
     return static_cast<std::uint16_t>(std::min<unsigned>(100u + add, most));
   };
-  const auto boss_extra =
-      static_cast<std::uint16_t>(std::min<std::size_t>(players > 0 ? players - 1 : 0, kAutoBossMostExtra));
+  const unsigned further = players > 0 ? static_cast<unsigned>(std::min<std::size_t>(players - 1, 100)) : 0u;
+  const unsigned boss_add = kAutoBossHpFirstStep * std::min(further, 2u) +
+                            kAutoBossHpStep * (further > 2u ? further - 2u : 0u);
   const std::uint16_t damage = grown(kAutoDamageStep, kAutoDamageStep, kAutoMaxDamagePct);
   return {grown(kAutoHpFirstStep, kAutoHpStep, kAutoMaxHpPct), damage,
           grown(kAutoCountStep, kAutoCountStep, kAutoMaxCountPct),
-          static_cast<std::uint16_t>(100u + kAutoBossHpStep * boss_extra), damage};
+          static_cast<std::uint16_t>(std::min<unsigned>(100u + boss_add, kAutoMaxBossHpPct)), damage};
 }
 
 // What a session's difficulty is set to: Normal, scaled with the players (the

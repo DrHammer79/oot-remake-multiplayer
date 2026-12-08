@@ -200,6 +200,7 @@ enum class MessageType : std::uint16_t {
   dbno_revive = 472,
   dbno_threat = 473,
   difficulty = 480,  // 480 to 489: difficulty (docs/protocol.md, "Difficulty")
+  boss_difficulty = 481,
   voice_frame = 420,  // 420 to 424: proximity voice chat (docs/protocol.md, "Voice")
   mod_list = 490,  // 490 to 499: mods (docs/protocol.md, "Mods")
   mod_settings = 491,
@@ -2014,6 +2015,18 @@ struct Difficulty {
   bool operator==(const Difficulty&) const = default;
 };
 
+// BOSS_DIFFICULTY (protocol 22): a boss fight's values, fixed from the players
+// in the boss room when the boss took its first hit. From the server to a
+// player in that room: `players` counted (1 to 16) and the boss values to use
+// instead of DIFFICULTY's; `players` 0: DIFFICULTY's again. From a player
+// (all else at its default): a boss took a hit in its game.
+struct BossDifficulty {
+  std::uint8_t players = 0;
+  std::uint16_t boss_hp_pct = 100;
+  std::uint16_t boss_damage_pct = 100;
+  bool operator==(const BossDifficulty&) const = default;
+};
+
 // PVP_HIT: the sender's attack reached another player's Link on the sender's
 // screen. The server passes it to the victim only, and only while PvP is on;
 // the victim's game decides whether it hurts (PVP_HURT).
@@ -2767,7 +2780,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
                              PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
-                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, VoiceFrame,
+                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
