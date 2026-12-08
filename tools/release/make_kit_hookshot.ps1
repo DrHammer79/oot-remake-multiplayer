@@ -156,6 +156,11 @@ Copy-Text (Join-Path $here 'verify_kit.ps1') (Join-Path $kit 'scripts\verify_kit
 # The Longshot 4 install's Squadala builder (design-longshot4-install I2): the list of its files (CI-made), the script that
 # turns the player's stock Longshot program into it, and the zstd.exe that applies the delta, checked by PIN-v4's SHA-256.
 if ($Builders) {
+    # (the start reads it: a Windows program with its SHA-256 and the Longshot tag it is made for, longshot-install.ps1)
+    $bl = Get-Content -LiteralPath $Builders -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($bl.v -ne 1 -or -not $bl.url -or "$($bl.platforms.'windows-x64'.full.sha256)" -notmatch '^[0-9a-f]{64}$' -or -not "$($bl.longshot.tag)") {
+        throw "$Builders is not a squadala-builders.json with a windows-x64 program (the squadala-builder workflow's manifest)"
+    }
     Copy-Text $Builders (Join-Path $kit 'scripts\squadala-builders.json')
     Copy-Text (Join-Path $src 'scripts\longshot-delta.ps1') (Join-Path $kit 'scripts\longshot-delta.ps1')
     $zl = @(((Get-Content -LiteralPath (Join-Path $repo 'hookshot\PIN-v4') | Where-Object { $_ -like 'zstd-windows-x64=*' }) -replace '^zstd-windows-x64=', '') -split '\s+')
