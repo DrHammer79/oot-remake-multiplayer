@@ -24,7 +24,8 @@ function Get-KitOneDriveRoots {
 # Why this folder is a bad place for the game build, or '':
 #   'onedrive' inside OneDrive (it would upload the 60 GB the build writes, and its online-only files break it)
 #   'unicode'  letters outside plain ASCII in the path (Hookshot's build tools cannot take them)
-#   'long'     a path so long the build's deep folders pass Windows' 260-letter limit
+#   'long'     a path so long the build's deep folders pass Windows' 260-letter limit (over 80 letters; set for a 0.13
+#              kit that builds the game in itself. start.ps1 passes the top, the folder the player picked, for every layout)
 # Spaces are fine (the test kits ran in "OOT REMAKE\coop-kit\...").
 function Get-KitPathProblem([string]$Kit, [string[]]$OneDriveRoots = @(Get-KitOneDriveRoots)) {
     $full = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')

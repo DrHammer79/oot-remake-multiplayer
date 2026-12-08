@@ -2105,9 +2105,13 @@ exit 0
 # --- "Start Squadala.bat" (start.ps1, start-checks.ps1): the one entry point of the Hookshot-only kit and each
 # thing that could go wrong before the game starts. play.ps1 is a stub here: it writes what it was given.
 . (Join-Path $kitSrc 'scripts\start-checks.ps1')
-# (a short name: the kits made under it are checked against start-checks.ps1's 80-letter limit, and the TEMP of GitHub's
-# runners, C:\Users\runneradmin\AppData\Local\Temp\, is 40 letters already; "oot-start-test-<8>\kits\O'Brien's kit" made 82)
-$sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+# (a short base on the system drive, never under TEMP: the kits made under it are checked against start-checks.ps1's
+# 80-letter limit, and a TEMP is as long as the user's name (GitHub's runners: C:\Users\runneradmin\AppData\Local\Temp\,
+# 40 letters), so a kit there passed on one PC and was 'long' on another. The limit cases below are made to the letter.
+# A system drive that refuses a folder: TEMP, and the limit cases say so if it is too long for them.)
+$sk = Join-Path "$env:SystemDrive\" ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try { New-Item -ItemType Directory -Force -Path $sk -ErrorAction Stop | Out-Null }
+catch { $sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6)) }
 try {
     # Still in the zip: Windows' temp copy of an open zip, a folder named like the zip, anywhere under TEMP.
     Check (Test-KitInZip 'C:\Users\x\AppData\Local\Temp\Temp1_oot-coop-v1.zip\oot-coop-v1' '') 'in zip: Temp1_<zip> folder'
@@ -2120,6 +2124,8 @@ try {
     Check ((Get-KitPathProblem "C:\Spiele\Zelda $([char]0x00DC)berall" @()) -eq 'unicode') 'path: a letter outside ASCII'
     Check ((Get-KitPathProblem "C:\Users\x\$([char]0x5C71)$([char]0x7530)\oot-coop" @()) -eq 'unicode') 'path: a user folder in Japanese'
     Check ((Get-KitPathProblem ('C:\' + ('a' * 90)) @()) -eq 'long') 'path: too long'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 77)) @()) -eq '') 'path: 80 letters is the limit, still fine'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 78)) @()) -eq 'long') 'path: 81 letters is too long'
     Check ((Get-KitPathProblem 'C:\My Games\OoT Co-op' @()) -eq '') 'path: spaces are fine'
     foreach ($p in 'onedrive', 'unicode', 'long', 'readonly') { Check ([bool](Get-KitPathProblemText $p)) "path: '$p' has a plain-words text" }
     # The folder a kit is copied to: free, else the next name.
@@ -2229,6 +2235,22 @@ try {
     $r = Start-Kit $ka
     Check ($r[0] -eq 0 -and (Read-File "$ka\played.txt") -eq "choose True True $ka" -and (Test-Path -LiteralPath "$ka\logs\windows-checks.txt") -and $r[1] -notmatch 'Unexpected token') "start: a kit path with an apostrophe starts, the Windows checks ran [$($r[1])]"
     Remove-Item -LiteralPath (TopOf $ka) -Recurse -Force -ErrorAction SilentlyContinue
+    # The 80-letter limit on both sides, measured on the TOP the player picked (as up to 0.13.x; the home is 15 deeper):
+    # a top of exactly 80 starts with no copy offer, 81 is 'long' (answer no: no copy, says where to move it).
+    $lim = Join-Path $sk 'lim'
+    $pad = 80 - $lim.Length - 1
+    if ($pad -lt 1) { Check $false "start: the test base $sk is too long for the 80-letter limit cases" } else {
+        $t80 = Join-Path $lim ('k' * $pad); $k80 = Join-Path $t80 'Squadala files'
+        New-StartKit $k80
+        $r = Start-Kit $k80
+        Check ($t80.Length -eq 80 -and $r[0] -eq 0 -and (Read-File "$k80\played.txt") -eq "choose True True $k80" -and $r[1] -notmatch 'too long') "start: a top of exactly 80 letters (home $($k80.Length)) starts, no copy offer [$($r[1])]"
+        Remove-Item -LiteralPath $t80 -Recurse -Force -ErrorAction SilentlyContinue
+        $t81 = Join-Path $lim ('k' * ($pad + 1)); $k81 = Join-Path $t81 'Squadala files'
+        New-StartKit $k81
+        $r = Start-Kit $k81 'n'
+        Check ($t81.Length -eq 81 -and $r[0] -ne 0 -and $r[1] -match 'too long for the game build' -and $r[1] -match 'Move this kit folder' -and -not (Test-Path -LiteralPath "$k81\played.txt")) "start: a top of 81 letters is too long, answer no: no copy, says where to move it [$($r[1])]"
+        Remove-Item -LiteralPath $lim -Recurse -Force -ErrorAction SilentlyContinue
+    }
     # A desktop shortcut to another kit is moved to the kit started last; its name up to v0.11.2 ("Play OoT Co-op",
     # to "Start OoT Co-op.bat") becomes "Play Squadala".
     $sh = New-Object -ComObject WScript.Shell

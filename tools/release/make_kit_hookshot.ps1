@@ -282,12 +282,12 @@ $own = @(Get-ChildItem $top -Recurse -File | ForEach-Object { $_.FullName.Substr
 $topNames = @(Get-ChildItem -LiteralPath $top -Force | ForEach-Object Name | Sort-Object)
 $topWant = @(@($KitTop) + 'Tools' + $KitHomeName | Sort-Object)
 if (($topNames -join '|') -ne ($topWant -join '|')) { throw "The kit's top is not the clean five: $($topNames -join ', ')" }
-# N1 (design-kit-cleanup): the longest path in the kit. The start measures the home (start-checks.ps1 Get-KitPathProblem,
-# 'long' over 80 letters, = top + 15); a home of 80 letters plus the deepest kit path must stay under Windows' 260.
+# N1 (design-kit-cleanup): the longest path in the kit. The start measures the TOP (start.ps1 step 4, start-checks.ps1
+# Get-KitPathProblem, 'long' over 80 letters, as up to 0.13.x); a top of 80 letters plus the deepest top-relative kit path
+# ("Squadala files\..." included) must stay under Windows' 260 (MAX_PATH with its NUL).
 $deep = $own | Sort-Object Length -Descending | Select-Object -First 1
-$deepHome = $deep.Length - $KitHomeName.Length - 1
-Write-Host "Deepest kit path: $deep ($deepHome letters below the home)"
-if (80 + 1 + $deepHome -ge 260) { throw "N1: $deep is too deep for a home of 80 letters (Windows' 260): $deepHome letters below the home" }
+Write-Host "Deepest kit path: $deep ($($deep.Length) letters below the top)"
+if (80 + 1 + $deep.Length -ge 260) { throw "N1: $deep is too deep for a top of 80 letters (Windows' 260): $($deep.Length) letters below the top" }
 
 # Self-check (review-01111-a; CI builds only the Linux kit, which checks the same): every file of every pack data folder
 # in the repo (tools\puppet_pack\<name>\data: charsel, coopmenu) is in the kit byte for byte, and strings\*.txt, or no kit is made.

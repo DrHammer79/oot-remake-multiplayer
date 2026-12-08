@@ -97,9 +97,13 @@ if ($gone) {
 }
 
 # 4. A folder the game build cannot use (only before the first build: a game built here shows it works).
+# (the path checks measure the TOP, the folder the player picked, as every kit up to 0.13.x did: a clean kit's home is
+# 15 letters deeper, and measuring it sent tops of 66-80 letters, fine in 0.13.x, to C:\Squadala. Nothing builds in a
+# clean kit's home: a 0.14 kit puts its game in the player's own Longshot (play.ps1 Invoke-SquadalaV4Start), and its own
+# files stay 81 + their depth below 260 (make_kit_hookshot.ps1 N1). The write test is on the home, where it writes.)
 $problem = ''
 if (-not (Get-KitHookshotExe $hsGame)) {
-    $problem = Get-KitPathProblem $kit
+    $problem = Get-KitPathProblem $kitTop
     if (-not $problem -and -not (Test-KitWritable $kit)) { $problem = 'readonly' }
 }
 if ($problem) {
