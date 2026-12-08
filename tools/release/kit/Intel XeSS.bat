@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Intel XeSS and its native AA for the co-op game (Intel Arc, and most AMD and NVIDIA graphics cards too). Every game
 rem has Intel XeSS; it needs only Intel's library (libxess.dll) beside the game: this asks you to accept Intel's license
 rem once, then downloads it into the game folder (no game build). Every later build of this kit keeps it.
