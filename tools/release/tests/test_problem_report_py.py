@@ -108,6 +108,27 @@ class Kit(unittest.TestCase):
         f.write_text("http://reports.example.org/v1/problem-report\n")
         self.assertEqual(self.kit.url(), "")
 
+    def test_at_start_without_terminal_stays_unanswered(self):
+        # the menu entry (Terminal=false) has no terminal: up to fix-auto-reports that was a kept No, never asked again
+        (self.root / "kit" / "scripts" / "problem-send-url.txt").write_text("https://kit.example.org/v1/problem-report\n")
+        env = {k: os.environ.get(k) for k in ("OOT_COOP_PROBLEM_ADDRESS_LOOKUP", "OOT_COOP_PROBLEM_SEND_URL")}
+        os.environ["OOT_COOP_PROBLEM_ADDRESS_LOOKUP"] = "off"
+        os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
+        old_in, old_out = sys.stdin, sys.stdout
+        sys.stdin, sys.stdout = io.StringIO(""), io.StringIO()
+        try:
+            pr.main(["--kit", str(self.root / "kit"), "at-start"])
+            shown = sys.stdout.getvalue()
+        finally:
+            sys.stdin, sys.stdout = old_in, old_out
+            for k, v in env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertIn("(y/n)", shown)
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "")
+
     def test_address_lookup(self):
         f = self.root / "kit" / "scripts" / "problem-send-url.txt"
         f.write_text("https://kit.example.org/v1/problem-report\n")
@@ -148,6 +169,8 @@ class Kit(unittest.TestCase):
         self.assertTrue(pr.ask("https://x.org/p", 1, lambda s: "y\n", out=lambda *a: None))
         self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: "\n", out=lambda *a: None))
         self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: None, out=lambda *a: None))
+        # no terminal (the menu entry): not an answer, asked again at a start in a terminal
+        self.assertIsNone(pr.ask("https://x.org/p", 1, out=lambda *a: None, isatty=lambda: False))
 
     def test_ask_is_one_question_and_one_line(self):
         lines = []

@@ -70,8 +70,11 @@ skipped, and tried again at the next start, while the others are still read.
 >   Masked, only after a game with a problem. Turn off any time: scripts\problem-report.cmd off
 
 It is asked once at the first setup (`hookshot-build.ps1`) and at a start (`start.ps1`, Linux `start-squadala.sh`) of a kit that
-never answered. `y` is yes; `n`, Enter, no key in 20 seconds or no console/terminal is no (never blocks; a no from a missing
-console is asked again next time there is one). The full meaning of the question:
+never answered. `y` is yes; `n`, Enter or no key in 20 seconds is no, and kept. No console/terminal (Linux's menu entry
+starts the kit without one) sends nothing and keeps no answer: the question comes again at a start that has one. Kits
+v0.11.9 to v0.14.0's first builds never asked and never sent (fix-auto-reports: `problem-send.ps1` dot-sources
+`problem-report.ps1`, whose own `-AtStart`/`-Turn` parameters replaced the script's, so `-AtStart` and `send`/`off` did
+nothing); no kit kept an answer, so every player is asked once at the first start of a kit with the fix. The full meaning of the question:
 
 > Problem reports: when a game you played had a co-op problem or a crash, the kit can send the team a small report after
 > the game closes: the problem lines from the game's log and the crash record, masked first (IP and MAC addresses, your
