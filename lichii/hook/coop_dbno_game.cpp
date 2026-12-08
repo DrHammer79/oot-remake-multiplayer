@@ -93,6 +93,7 @@ struct Glue {
     std::atomic<std::uint8_t> own_number{0};
     std::atomic<std::uint8_t> own_state{0};
     Reviver reviver;
+    ReviveRing ring;  // design-interactions-smooth P4: the reviver's ring, counted here and pulled to DBNO_STATE
     ThreatTeller threat_teller;
     bool was_button = false;  // A last frame (the spectator's switch)
     std::uint64_t game_overs = 0;  // row 350: CoopSave::GameOverSaves as the last frame saw it
@@ -583,13 +584,20 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 view->elsewhere = out.watching != 0 && !watched_here;
             } else if (rev.target != 0) {
                 View v{View::Kind::reviving, NameOf(client, rev.target), 0, 0.0f, rev.holding};
-                std::lock_guard lock(g.mutex);
-                if (const auto e = g.roster.Downed(rev.target)) {
-                    v.left_us = Roster::LeftUs(*e, now_us);
-                    if (e->status.reviver == self) {
-                        v.progress = static_cast<float>(e->status.progress) / 255.0f;
+                float told = 0.0f;
+                std::uint64_t told_at_us = 0;
+                {
+                    std::lock_guard lock(g.mutex);
+                    if (const auto e = g.roster.Downed(rev.target)) {
+                        v.left_us = Roster::LeftUs(*e, now_us);
+                        told_at_us = e->at_us;
+                        if (e->status.reviver == self) {
+                            told = static_cast<float>(e->status.progress) / 255.0f;
+                        }
                     }
                 }
+                // P4: the ring fills from our press, pulled to the downed game's value (coop_dbno.h ReviveRing).
+                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, rules.ReviveUs(), told, told_at_us);
                 view = std::move(v);
             }
         });
@@ -609,6 +617,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (!CoopTeleport::ToEntrance()) {
             g.move_refused = true;
         }
+    }
+    if (!view || view->kind != View::Kind::reviving) {
+        g.ring.Reset();  // not beside a downed teammate this frame: the next hold starts a fresh ring
     }
     std::lock_guard lock(g.mutex);
     for (auto& l : lines) {

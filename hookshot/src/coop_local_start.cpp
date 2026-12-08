@@ -80,6 +80,25 @@ int PlayerOf(const std::filesystem::path& game_dir) {
     return d >= '2' && d <= '9' ? d - '0' : 1;
 }
 
+int ThisPlayer(const std::filesystem::path& game_dir, const char* profile) {
+    if (profile == nullptr || *profile == 0) return PlayerOf(game_dir);
+    const int p = PlayerOfProfile(profile);
+    return p >= 2 ? p : 1;
+}
+
+std::filesystem::path ProfileOf(const std::filesystem::path& profile, int player) {
+    std::filesystem::path dir = profile;
+    if (!dir.empty() && !dir.has_filename()) dir = dir.parent_path();   // (a trailing slash)
+    std::string leaf = "profile";
+    if (player >= 2 && player <= 9) leaf += static_cast<char>('A' + player - 1);
+    return dir.parent_path() / leaf;
+}
+
+std::filesystem::path PlayerCoopIni(const std::filesystem::path& game_dir, const char* profile, int player) {
+    if (profile != nullptr && *profile != 0) return ProfileOf(std::filesystem::path(profile), player) / "squadala" / "coop.ini";
+    return game_dir / "local-players" / ("player" + std::to_string(player)) / "coop.ini";
+}
+
 std::optional<Session> SessionOf(std::string_view coop_ini) {
     std::string server(CoopTitleMenu::Trim(CoopTitleMenu::IniGet(coop_ini, "server").value_or("")));
     std::optional<std::uint16_t> port;

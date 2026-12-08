@@ -1837,3 +1837,76 @@ TEST_CASE("dbno row 330: its own lines") {
     CHECK(CoopDbno::OwnLine(Event::back, "Mido") == "You are back: you go to Mido");
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
 }
+
+// --- design-interactions-smooth P4: the reviver's ring ---
+
+TEST_CASE("dbno P4 ring: fills from the press, before any DBNO_STATE names us") {
+    CoopDbno::ReviveRing ring;
+    const std::uint64_t hold = On().ReviveUs();  // 5 s
+    std::uint64_t t = 10 * kS;
+    CHECK(ring.Frame(t, 2, true, hold, 0.0f, 1) == doctest::Approx(0.0f));
+    for (int i = 0; i < 6; ++i) {  // 0.3 s: the old ring (DBNO_STATE only) still showed 0 here
+        t += kFrame;
+        ring.Frame(t, 2, true, hold, 0.0f, 1);
+    }
+    CHECK(ring.Frame(t += kFrame, 2, true, hold, 0.0f, 1) == doctest::Approx(0.35f / 5.0f).epsilon(0.01));
+}
+
+TEST_CASE("dbno P4 ring: a larger downed value is taken, a smaller one within 0.15 is kept") {
+    CoopDbno::ReviveRing ring;
+    const std::uint64_t hold = On().ReviveUs();
+    std::uint64_t t = kS;
+    ring.Frame(t, 2, true, hold, 0.0f, 1);
+    t += kFrame;
+    CHECK(ring.Frame(t, 2, true, hold, 0.4f, 2) == doctest::Approx(0.4f));  // larger: taken
+    t += kFrame;
+    CHECK(ring.Frame(t, 2, true, hold, 0.35f, 3) == doctest::Approx(0.4f));  // smaller by 0.05: kept
+    t += kFrame;
+    CHECK(ring.Frame(t, 2, true, hold, 0.35f, 3) == doctest::Approx(0.4f + 0.05f / 5.0f).epsilon(0.001));  // counts on
+}
+
+TEST_CASE("dbno P4 ring: never past the downed value by more than 0.15, a refused hold eases to it in 0.2 s") {
+    CoopDbno::ReviveRing ring;
+    const std::uint64_t hold = On().ReviveUs();
+    std::uint64_t t = kS;
+    ring.Frame(t, 2, true, hold, 0.1f, 1);
+    float most = 0.0f;
+    for (int i = 0; i < 100; ++i) {  // 5 s held, the downed game never counts us (no new DBNO_STATE)
+        t += kFrame;
+        most = std::max(most, ring.Frame(t, 2, true, hold, 0.1f, 1));
+    }
+    CHECK(most <= 0.1f + CoopDbno::kRingLeadMax + 1e-5f);
+    // It names another reviver: its value for us is 0 -> eased there in 0.2 s, not snapped.
+    t += kFrame;
+    const float first = ring.Frame(t, 2, true, hold, 0.0f, 2);
+    CHECK(first > 0.2f);
+    t += 2 * CoopDbno::kRingEaseUs / 4;
+    const float mid = ring.Frame(t, 2, true, hold, 0.0f, 2);
+    CHECK(mid < first);
+    CHECK(mid > 0.0f);
+    t += CoopDbno::kRingEaseUs;
+    CHECK(ring.Frame(t, 2, true, hold, 0.0f, 2) == doctest::Approx(0.0f));
+    for (int i = 0; i < 20; ++i) {  // refused: the downed value only, no own count creeping back
+        t += kFrame;
+        CHECK(ring.Frame(t, 2, true, hold, 0.0f, 2) == doctest::Approx(0.0f));
+    }
+    // It counts us again: taken, then our own count runs on.
+    t += kFrame;
+    CHECK(ring.Frame(t, 2, true, hold, 0.02f, 3) == doctest::Approx(0.02f));
+    t += kFrame;
+    CHECK(ring.Frame(t, 2, true, hold, 0.02f, 3) > 0.02f);
+}
+
+TEST_CASE("dbno P4 ring: let go or another target shows the downed value, a new hold counts afresh") {
+    CoopDbno::ReviveRing ring;
+    const std::uint64_t hold = On().ReviveUs();
+    std::uint64_t t = kS;
+    ring.Frame(t, 2, true, hold, 0.0f, 1);
+    for (int i = 0; i < 10; ++i) {
+        ring.Frame(t += kFrame, 2, true, hold, 0.0f, 1);
+    }
+    CHECK(ring.Frame(t += kFrame, 2, false, hold, 0.05f, 1) == doctest::Approx(0.05f));  // let go
+    CHECK(ring.Frame(t += kFrame, 2, true, hold, 0.05f, 1) == doctest::Approx(0.05f));   // pressed again: from there
+    CHECK(ring.Frame(t += kFrame, 3, true, hold, 0.0f, 4) == doctest::Approx(0.0f));     // another downed player
+    CHECK(ring.Frame(t += kFrame, 3, true, 0, 0.0f, 4) == doctest::Approx(0.0f));        // no hold time: told only
+}
