@@ -923,7 +923,7 @@ bool MergedByKit(const fs::path& mods_root, std::string_view mod, std::string* r
     if (table.find_first_of("/\\") != std::string::npos || table == "." || table == "..") return false;
     const fs::path in_mod = folder / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
     const fs::path in_pack =
-        mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
+        mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
     std::error_code ec;
     if (!fs::is_regular_file(in_mod, ec) || !fs::is_regular_file(in_pack, ec)) return false;
     if (Fnv64Hex(ReadAll(in_mod)) != table_hash || Fnv64Hex(ReadAll(in_pack)) != pack_hash) return false;
@@ -978,7 +978,7 @@ std::optional<std::string> OutsideSizeTable(const fs::path& mods_root, const std
     std::error_code pec;
     const bool our_seed = IsSeedFolder(winner) &&
                           fs::is_regular_file(mods_root / CoopMods::FromUtf8(winner) / kPresetFile, pec);
-    if (winner.empty() || CoopMods::NameSame(Slashed(winner), kPackFolder) || our_seed ||
+    if (winner.empty() || CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName()) || our_seed ||
         CoopMods::NameSame(winner, kFolder)) {
         return std::nullopt;
     }
@@ -992,7 +992,7 @@ std::optional<std::string> OutsideSizeTable(const fs::path& mods_root, const std
 std::vector<std::string> PackActorTables(const fs::path& mods_root) {
     std::vector<std::string> out;
     std::error_code ec;
-    for (fs::directory_iterator files(mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "RSDB", ec), last;
+    for (fs::directory_iterator files(mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "RSDB", ec), last;
          !ec && files != last; files.increment(ec)) {
         const std::string file = CoopMods::ToUtf8(files->path().filename());
         const std::string_view tail = ".rstbl.byml.zs";
@@ -1016,7 +1016,7 @@ bool RowsMergedByKit(const fs::path& mods_root, std::string_view mod, std::strin
         if (key != "table" || name != table || table_hash.size() != 16 || pack_hash.size() != 16) continue;
         const fs::path in_mod = folder / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
         const fs::path in_pack =
-            mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
+            mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
         std::error_code ec;
         if (!fs::is_regular_file(in_mod, ec) || !fs::is_regular_file(in_pack, ec)) return false;
         return Fnv64Hex(ReadAll(in_mod)) == table_hash && Fnv64Hex(ReadAll(in_pack)) == pack_hash;
@@ -1033,7 +1033,7 @@ std::optional<std::pair<std::string, std::string>> OutsideActorRows(const fs::pa
             return fs::is_regular_file(
                 mods_root / CoopMods::FromUtf8(Slashed(name)) / "romfs" / "RSDB" / CoopMods::FromUtf8(table), ec);
         });
-        if (winner.empty() || CoopMods::NameSame(Slashed(winner), kPackFolder)) continue;
+        if (winner.empty() || CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName())) continue;
         if (RowsMergedByKit(mods_root, winner, table)) continue;
         return std::make_pair(winner, table);
     }
@@ -1065,7 +1065,7 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     if (code == CharactersCode::none) return std::nullopt;
     const auto folder_of = [&](const std::string& name) { return mods_root / CoopMods::FromUtf8(Slashed(name)); };
     const auto own = [&](const std::string& name) {   // (the mod whose code makes the page)
-        return code == CharactersCode::pack ? CoopMods::NameSame(Slashed(name), kPackFolder)
+        return code == CharactersCode::pack ? CoopMods::NameSame(Slashed(name), CoopProfileMods::PackName())
                                             : IsCharacterSelectMod(folder_of(name));
     };
     const std::string winner =
@@ -1074,7 +1074,7 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     // The page's mod has no copy among the mods the game reads: its screens are not in the game either, no page.
     const bool there =
         code == CharactersCode::pack
-            ? !LayoutArchive(mods_root / CoopMods::FromUtf8(kPackFolder)).empty()
+            ? !LayoutArchive(mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName())).empty()
             : !WinnerOf(rows, indexed, [&](const std::string& name) {
                    return own(name) && !LayoutArchive(folder_of(name)).empty();
                }).empty();
@@ -1225,33 +1225,41 @@ const char* OotrrName() {
 #endif
 }
 
-std::optional<fs::path> FindOotrr(const std::string& setting, const fs::path& game_dir, const fs::path& mods_root) {
+std::optional<fs::path> FindOotrr(const std::string& setting, const fs::path& game_dir, const fs::path& mods_root,
+                                 const fs::path& squadala_home) {
     std::error_code ec;
     if (!setting.empty()) {
         const fs::path p = CoopMods::FromUtf8(setting);
         return fs::is_regular_file(p, ec) ? std::optional<fs::path>(p) : std::nullopt;
     }
-    for (const fs::path& p : {game_dir / "tools" / "ootrr" / OotrrName(), mods_root / kFolder / OotrrName()}) {
+    std::vector<fs::path> places{game_dir / "tools" / "ootrr" / OotrrName()};
+    if (!squadala_home.empty()) places.push_back(squadala_home / "tools" / "ootrr" / OotrrName());
+    places.push_back(mods_root / kFolder / OotrrName());
+    for (const fs::path& p : places) {
         if (fs::is_regular_file(p, ec)) return p;
     }
     return std::nullopt;
 }
 
-std::string OotrrMissingText(const fs::path& game_dir) {
+std::string OotrrMissingText(const fs::path& game_dir, const fs::path& squadala_home) {
+    const bool v4 = !squadala_home.empty();
     std::string why;
     {
-        std::ifstream in(game_dir / "tools" / kOotrrStatusFile, std::ios::binary);
+        std::ifstream in((v4 ? squadala_home : game_dir) / "tools" / kOotrrStatusFile, std::ios::binary);
         std::getline(in, why);
     }
     while (!why.empty() && (why.back() == '\r' || why.back() == '\n' || why.back() == ' ')) why.pop_back();
-    const std::string fix = "close the game and run Update.bat in the kit folder (it sets the randomizer up again), "
-                            "or start the game with \"Start Squadala.bat\"";
+    const std::string fix = v4 ? "close the game and start it with \"Start Squadala.bat\" (it sets the randomizer up "
+                                 "again)"
+                               : "close the game and run Update.bat in the kit folder (it sets the randomizer up again), "
+                                 "or start the game with \"Start Squadala.bat\"";
     if (why.rfind("failed ", 0) == 0) {
         // (the kit's own words, e.g. "failed v0.7.3: ootrr.exe was removed right after it was unpacked (an antivirus
         // took it)"; cut so a damaged file cannot flood the tab)
         return "OOTRR (the randomizer the kit brings) is missing: the kit's last setup " + why.substr(0, 300) + ". " + fix;
     }
-    return "OOTRR (the randomizer the kit brings) is not in tools/ootrr beside the game: " + fix;
+    return std::string("OOTRR (the randomizer the kit brings) is not in tools/ootrr ") +
+           (v4 ? "in Squadala's folder: " : "beside the game: ") + fix;
 }
 
 std::optional<fs::path> FindGameFolder(const std::string& setting, const fs::path& game_dir) {
@@ -2328,10 +2336,10 @@ void Rando::Build(const Plan& plan, const Want& want) {
         if (s.setting.key == "ootrr") ootrr_setting = s.value;
         if (s.setting.key == "game_folder") game_setting = s.value;
     }
-    const auto ootrr = FindOotrr(ootrr_setting, hooks_.game_dir, root);
+    const auto ootrr = FindOotrr(ootrr_setting, hooks_.game_dir, root, hooks_.squadala_home);
     if (!ootrr) {
         return fail(ootrr_setting.empty()
-                        ? OotrrMissingText(hooks_.game_dir)
+                        ? OotrrMissingText(hooks_.game_dir, hooks_.squadala_home)
                         : "OOTRR not found at \"" + ootrr_setting + "\" (the OOTRR program setting): empty it to use "
                                                                     "the kit's own",
                     "OOTRR not found");

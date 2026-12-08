@@ -312,7 +312,7 @@ std::optional<std::string> OutsideSizeTable(const std::filesystem::path& mods_ro
 // hand; left as it was). No rule line reads as "merged" (an older kit); any other rule is not trusted. `rule`, when
 // given, gets it.
 inline constexpr const char* kMergedFile = "coop-merged.txt";
-inline constexpr const char* kPackFolder = "contents/0400486024DEC000/coop-puppet";
+inline constexpr const char* kPackFolder = CoopProfileMods::kPackV3;   // (v3's row name; the code uses PackName())
 std::string Fnv64Hex(std::string_view bytes);
 bool MergedByKit(const std::filesystem::path& mods_root, std::string_view mod, std::string* rule = nullptr);
 // The RSDB tables the puppet pack adds rows to (ActorInfo, GameActorInfo: CoopPuppet_*, ...), file names in its
@@ -371,20 +371,23 @@ int RunProgram(const std::filesystem::path& program, const std::vector<std::stri
 
 // OOTRR's program name on this system: ootrr.exe (Windows) or ootrr.
 const char* OotrrName();
-// Where OOTRR is: the "ootrr" setting when set, else <game>\tools\ootrr (where the kit puts it, hookshot\OOTRR.txt)
-// or <mods>\oot-remake-randomizer.
+// Where OOTRR is: the "ootrr" setting when set, else <game>\tools\ootrr (where the v3 kit puts it, hookshot\OOTRR.txt),
+// else <squadala_home>\tools\ootrr (Longshot 4: the v4 start's place, design-v4-kit-mods P2/P3; empty on v3), else
+// <mods>\oot-remake-randomizer.
 // Where the game's extracted files are: the "game_folder" setting when set, else OOT_ROMFS, else <game>\romfs (the
 // files the kit's build unpacked: OOTRR only reads them). A folder counts when it has Pack and System.
 std::optional<std::filesystem::path> FindOotrr(const std::string& setting, const std::filesystem::path& game_dir,
-                                               const std::filesystem::path& mods_root);
+                                               const std::filesystem::path& mods_root,
+                                               const std::filesystem::path& squadala_home = {});
 std::optional<std::filesystem::path> FindGameFolder(const std::string& setting, const std::filesystem::path& game_dir);
-// The kit's last OOTRR setup result, beside the game: <game>\tools\ootrr-setup.txt ("ok <release>" or
+// The kit's last OOTRR setup result, beside the game: <game>\tools\ootrr-setup.txt (v4: <squadala_home>\tools\, "ok <release>" or
 // "failed <release>: <why>", kit-paths.ps1 Install-KitOotrr / build.sh).
 inline constexpr const char* kOotrrStatusFile = "ootrr-setup.txt";
 // What the tab and the chat say when the kit's OOTRR is not beside the game: why the kit's last setup failed when it
 // wrote that down (a player who never saw the start window's line, Velvet 2026-11-19), and what to do: close the game,
 // run Update.bat (it repairs the game's co-op parts), or start the kit.
-std::string OotrrMissingText(const std::filesystem::path& game_dir);
+// Longshot 4 (`squadala_home` set): the status file and the words are the v4 start's (Start Squadala sets it up).
+std::string OotrrMissingText(const std::filesystem::path& game_dir, const std::filesystem::path& squadala_home = {});
 
 // What to do about a failed `ootrr build`, from its output: game files of another version than 1.1.1 (OOTRR says
 // "the game folder has no ...") say so plainly; anything else is empty (the caller gives the exit code).
@@ -470,6 +473,9 @@ public:
         // Row 288: whose Characters tab code this game holds (its exefs_patches.txt; coop_pause_tab.h
         // SnailCodeBuiltIn / CharselCodeBuiltIn). Asked once, at Start. Empty: none.
         std::function<CharactersCode()> characters_code;
+        // Longshot 4: Squadala home (two folders above the module home <version>\squadala), where the v4 start keeps
+        // OOTRR (tools\ootrr) and its setup result. Empty: v3 (the game folder's tools\ootrr).
+        std::filesystem::path squadala_home;
     };
     Rando(CoopMods::Loader& loader, Hooks hooks);
     ~Rando();  // waits for a build that runs

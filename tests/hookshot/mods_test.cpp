@@ -533,6 +533,9 @@ TEST_CASE("mods: the kit's merge runs at a restart or a start without the kit (h
     REQUIRE(hos_coop_mods_kit_file("C:\\kit", HOS_COOP_MODS_KIT_PYTHON, path, sizeof path));
     CHECK(std::string(path) == "C:\\kit\\hookshot\\tools\\python\\python.exe");
     CHECK_FALSE(hos_coop_mods_kit_file("C:\\kit", HOS_COOP_MODS_KIT_PYTHON_SYSTEM, path, sizeof path));   // (the kit's only)
+    // Longshot 4: `kit` is the module home, the Python Squadala home's (design-v4-kit-mods P2)
+    REQUIRE(hos_coop_mods_kit_file("C:\\sq\\longshot-4.0.0\\squadala", HOS_COOP_MODS_KIT_PYTHON_HOME, path, sizeof path));
+    CHECK(std::string(path) == "C:\\sq\\longshot-4.0.0\\squadala\\..\\..\\python\\python.exe");
 #else
     REQUIRE(hos_coop_mods_kit_file("/kit/data", HOS_COOP_MODS_KIT_TOOL, path, sizeof path));
     CHECK(std::string(path) == "/kit/data/tools/puppet_pack/merge_tables.py");
@@ -540,6 +543,8 @@ TEST_CASE("mods: the kit's merge runs at a restart or a start without the kit (h
     CHECK(std::string(path) == "/kit/data/builder/image/usr/python/bin/python3");
     REQUIRE(hos_coop_mods_kit_file("/kit/data", HOS_COOP_MODS_KIT_PYTHON_SYSTEM, path, sizeof path));
     CHECK(std::string(path) == "/usr/bin/python3");
+    REQUIRE(hos_coop_mods_kit_file("/sq/longshot-4.0.0/squadala", HOS_COOP_MODS_KIT_PYTHON_HOME, path, sizeof path));
+    CHECK(std::string(path) == "/sq/longshot-4.0.0/squadala/../../python/bin/python3");
 #endif
     CHECK_FALSE(hos_coop_mods_kit_file("", HOS_COOP_MODS_KIT_TOOL, path, sizeof path));
     CHECK_FALSE(hos_coop_mods_kit_file("/kit/data", 9, path, sizeof path));
