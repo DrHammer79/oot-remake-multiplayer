@@ -743,8 +743,13 @@ try {
     $script:KitLocalNotify = { param($t) $global:told446 += $t }
     $realRestart = ${function:Restart-KitLocalHost}
     ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'lost'; Game = $null; Why = 'Game 1 did not start again: test.' } }
+    # (player 1's part given a shape: the restart runs only then, and the test PC's monitors decide it otherwise; a CI
+    # runner's screen gave none, so nothing was restarted or said)
+    $realShape = ${function:Get-KitLocalPlayerShape}
+    ${function:Get-KitLocalPlayerShape} = { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '960:1080' } }
     $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 27561 'pw-from-game' $s3.Id $result -Restart -Pause 0 6>$null)
     ${function:Restart-KitLocalHost} = $realRestart
+    ${function:Get-KitLocalPlayerShape} = $realShape
     $script:KitLocalNotify = $null
     try { $s3.Kill() } catch { }
     $lostSaid = Read-File $result
