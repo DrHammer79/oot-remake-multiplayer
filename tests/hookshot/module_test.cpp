@@ -41,6 +41,8 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_tiles.h"
+#include "hos_coop_pose_world.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -1320,6 +1322,78 @@ TEST_CASE("hookshot: the boss orders wrap (patch 0036) is one row in 0005's tabl
           std::string::npos);
 }
 
+TEST_CASE("hookshot: Ganondorf's floor tiles wrap (patch 0081, patches-v4 0031) is one row more, its header hookshot/src's") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0081-coop-boss-tiles-wrap.patch");
+    CHECK(NewFile(patch, "host/hos_coop_boss_tiles.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_boss_tiles.h"));
+    // The row, with the function's first words (read from the game's main: pacibsp; stp x29, x30, [sp, #-0x20]!;
+    // stp x20, x19, [sp, #0x10]; mov x29, sp), after 0058's last row at the table's end.
+    char row[160];
+    std::snprintf(row, sizeof row, "+    (%u, 0x%llx, (0xd503237f, 0xa9be7bfd, 0xa9014ff4, 0x910003fd)),",
+                  HOS_COOP_WRAP_BOSS_TILE, static_cast<unsigned long long>(CoopBossOrders::addr::kTileReceive));
+    CHECK_MESSAGE(patch.find(row) != std::string::npos, row);
+    CHECK(patch.find("     (39, 0x2df6c80,") != std::string::npos);
+    // Free in the one wrap space: the id after the boss orders' (12-15 unused, 16-23 the pads').
+    CHECK(HOS_COOP_WRAP_BOSS_TILE == HOS_COOP_WRAP_BOSS_ORDER + 1);
+    // Longshot v4: one wrap site with its own wrapper and hello bit, self-contained (appended, so it rebases).
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0031-coop-v4-boss-tiles-wrap.patch");
+    char fn[64];
+    std::snprintf(fn, sizeof fn, "+builds.e0f3ccfa = { fn = \"f_%llx\" }",
+                  static_cast<unsigned long long>(0x80020000ull + CoopBossOrders::addr::kTileReceive));
+    CHECK_MESSAGE(v4.find(fn) != std::string::npos, fn);
+    CHECK(v4.find("+name = \"coop.wrap.bossTile\"") != std::string::npos);
+    CHECK(v4.find("+wrapper = \"hos_coop_wrap_11\"") != std::string::npos);
+    CHECK(v4.find("+COOP_WRAPPER(11)") != std::string::npos);
+    CHECK(v4.find("(1ull << 11);") != std::string::npos);
+    CHECK(v4.find("+coop.wrap.bossTile\tcore") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("id == HOS_COOP_WRAP_BOSS_TILE && phase == 0") != std::string::npos);
+    CHECK(module.find("t.OnTileReceive(x[0], actor, type, hash, t_own_call)") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the skeletons' world build (patch 0082, patches-v4 0033) is wrap 12 on five rows, entry sites on v4") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0082-coop-pose-world.patch");
+    CHECK(NewFile(patch, "host/hos_coop_pose_world.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_world.h"));
+    // Free in the one wrap space: 11 is 0081's, 12-15 were unused (16-23 the pads').
+    CHECK(HOS_COOP_WRAP_POSE_WORLD == HOS_COOP_WRAP_BOSS_TILE + 1);
+    // The five rows (six first words each, read from the game's main), after 0081's row.
+    for (const char* row : {"+    (12, 0x14e0720, (0xa941a009, 0x52a1800b, 0xb940012a, 0x6a2a017f, 0x540002c1, 0xf9401c2a)),",
+                            "+    (12, 0x14e0960, (0xa941a009, 0x79409403, 0x52a1800b, 0xb940012a, 0x6a2a017f, 0x540002c1)),",
+                            "+    (12, 0x14e0a80, (0xd503237f, 0xd10203ff, 0xa9047bfd, 0xf9002bf7, 0xa90657f6, 0xa9074ff4)),",
+                            "+    (12, 0x14e0d00, (0xd503237f, 0xd10283ff, 0xa9057bfd, 0xa90667fa, 0xa9075ff8, 0xa90857f6)),",
+                            "+    (12, 0x14e0ff0, (0xd503237f, 0xd10183ff, 0xa9037bfd, 0xf90023f5, 0xa9054ff4, 0x9100c3fd)),"}) {
+        CHECK_MESSAGE(patch.find(row) != std::string::npos, row);
+    }
+    CHECK(patch.find("     (11, 0x2718ee0,") != std::string::npos);
+    // Longshot v4: a data entry site beside each actors.pose* (review-design-anim-sync-p4-r3 item 1), no wrap.
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0033-coop-v4-pose-world.patch");
+    for (const char* fn : {"f_81500ff0", "f_81500720", "f_81500960", "f_81500a80", "f_81500d00"}) {
+        const std::string entry = std::string("+builds.e0f3ccfa = { fn = \"") + fn + "\" }";
+        CHECK_MESSAGE(v4.find(entry) != std::string::npos, entry);
+    }
+    for (int n = 1; n <= 5; ++n) {
+        const std::string k = std::to_string(n);
+        CHECK(v4.find("+name = \"coop.poseWorld" + k + "\"") != std::string::npos);
+        CHECK(v4.find("+engine = \"hos_coop_site_pose_world" + k + "\"") != std::string::npos);
+        CHECK(v4.find("+coop.poseWorld" + k + "\tcore") != std::string::npos);
+        CHECK(v4.find("+int hos_coop_site_pose_world" + k + "(Ctx *c) { return pose_world(c); }") != std::string::npos);
+    }
+    CHECK(v4.find("+    (void)hos_coop_wrap(12u, 0, c);") != std::string::npos);
+    CHECK(v4.find("(1ull << 11) | (1ull << 12);") != std::string::npos);
+    CHECK(v4.find("+at = \"wrap\"") == std::string::npos);
+    CHECK(v4.find("COOP_WRAPPER(12)") == std::string::npos);
+    // The module: first in Wrap (the hottest wrap), phase 0 writes, always 0; the hello tells CoopPose.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t wrap = module.find("int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {");
+    const std::size_t pose = module.find("if (id == HOS_COOP_WRAP_POSE_WORLD) {");
+    const std::size_t pause = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {");
+    REQUIRE(wrap != std::string::npos);
+    REQUIRE(pose != std::string::npos);
+    CHECK(wrap < pose);
+    CHECK(pose < pause);
+    CHECK(module.find("CoopPose::ApplyAtWorldBuild(guest, x[0]);") != std::string::npos);
+    CHECK(module.find("CoopPose::SetWorldWrap(WrapIn(HOS_COOP_WRAP_POSE_WORLD));") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.13.0 downed-move) is one row after 0045's, answered only for our downed Link") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0046-coop-crawl-room.patch");
     CHECK(NewFile(patch, "host/hos_coop_crawl.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_crawl.h"));
@@ -1364,9 +1438,8 @@ TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.13.0 downed-move 
     CHECK(branch.find("HeldActor()") < branch.find("x[0] + 8"));
     CHECK(branch.find("slot != 0") != std::string::npos);
     CHECK(branch.find("TheCrawl().SkipPlay(actor, slot, std::string_view(name))") != std::string::npos);
-    // lift-anim-0131: our carried Link held in the carried pose, the same skip (coop_carried_pose.h).
-    CHECK(branch.find("CoopCarriedPose::TheBody().HeldActor()") < branch.find("x[0] + 8"));
-    CHECK(branch.find("CoopCarriedPose::TheBody().SkipPlay(actor, slot, std::string_view(name))") != std::string::npos);
+    // design-carry-free-actions P3: our own carried Link is no longer held in a pose (lift-anim-0131's Body is gone).
+    CHECK(branch.find("TheBody()") == std::string::npos);
     CHECK(branch.find("CoopCarriedPose::TheCarriers().Any()") < branch.find("x[0] + 8"));  // order 2: third-game carriers
     CHECK(branch.find("CoopCarriedPose::TheCarriers().SkipPlay(actor, slot, std::string_view(name),") != std::string::npos);
     CHECK(branch.find("x[0] = 1;") != std::string::npos);  // the request's own "already playing" answer
@@ -1439,7 +1512,11 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     REQUIRE(wrap != std::string::npos);
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {", wrap);
     REQUIRE(from != std::string::npos);
-    CHECK(module.find("if (id == ", wrap) == from);  // the first branch (hot: every pause of every actor)
+    // The second branch (hot: every pause of every actor), right after anim-sync P4's pose branch (hotter: every
+    // skeleton, every frame; its own test checks it is first).
+    const std::size_t first = module.find("if (id == ", wrap);
+    CHECK(first == module.find("if (id == HOS_COOP_WRAP_POSE_WORLD) {", wrap));
+    CHECK(module.find("if (id == ", first + 1) == from);
     CHECK(module.find("return CoopEventRun::Wrap(id, phase, x);", from) < NextWrapBranch(module, from));
     CHECK(module.find("CoopEventRun::NoteRequest(name, x[0] != 0);") != std::string::npos);
     // The kept latch is sampled every frame right after the load flag (appendix B's load-end fallback; review nit of
@@ -1663,8 +1740,7 @@ TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row aft
     CHECK(branch.find("x[2] & 0xffffffffu") != std::string::npos);
     CHECK(branch.find("CoopRuntime::Read(x[1], &text, sizeof text)") != std::string::npos);
     CHECK(branch.find("TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
-    CHECK(branch.find("CoopCarriedPose::TheBody().HeldController()") != std::string::npos);  // lift-anim-0131
-    CHECK(branch.find("CoopCarriedPose::TheBody().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
+    CHECK(branch.find("CoopCarriedPose::TheBody()") == std::string::npos);  // design-carry-free-actions P3: no Body
     CHECK(branch.find("CoopCarriedPose::TheCarriers().SkipSlotPlay(x[0], slot, std::string_view(name),") != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_POSE_SLOT", to) == std::string::npos);  // (no second branch after it)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_SLOT)") != std::string::npos);  // the hello's log line

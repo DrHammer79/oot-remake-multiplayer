@@ -24,6 +24,8 @@
 
 # The v3 instance folders' places (KitLocalDirsNotLinked, KitLocalCopied) and every Longshot 4 place: kit-paths.ps1, the one layout source.
 if (-not (Get-Command Get-KitV4Layout -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'kit-paths.ps1') }
+# The controller claim (design-local-coop-layouts phase 3): local-pads.ps1.
+. (Join-Path $PSScriptRoot 'local-pads.ps1')
 # The game's own files that every game shares as they are (by name: the per-player text files the game writes beside
 # its exe, coop-*.ini/.txt and the rest, stay each game's own).
 $script:KitLocalLinkedPattern = '^(?i)(.+\.(exe|dll|bin|idx|png)|exefs_patches\.txt|longshot_title\.txt|coop-built-from\.txt)$'
@@ -32,7 +34,7 @@ $script:KitLocalDirsNeeded = @('romfs', 'mods')
 $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP_COLOR')
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
-    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET')
+    'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT')
 # Row 325 (owner): every game of a local co-op session starts with its Field of view at 150% (each sees a half or a quarter
 # of the screen), where the player kept the row's own 100%: Hookshot patch 0048, HOS_FOV_DEFAULT. Never saved; a game
 # started alone is unchanged, and a Field of view the player chose stays theirs.
@@ -292,7 +294,7 @@ function Get-KitLocalProblems([string]$Kit, [int]$Players, [object[]]$Monitors =
     if ($Players -lt 2 -or -not (Get-KitLocalChoice $Kit).Layout) { return @() }
     if (-not $Monitors) { $Monitors = Get-KitLocalMonitors }
     $c = Get-KitLocalSetupStart $Kit $Players
-    return @((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems)
+    return @(@((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems) + @(if (-not $c.V4) { Get-KitLocalPadProblems $Players @($c.Pads) (Get-KitLocalPads $Kit) }))
 }
 
 # The words for each local_layout (the setup window's list, the hint's "last setup").
@@ -325,7 +327,8 @@ function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
     $looks = @(1..4 | ForEach-Object { @{ Name = ''; Color = '' } })
     $v4 = Test-KitLocalV4 $Kit
     return @{ Players = $Players; V4 = $v4; Split = ((Get-KitLocalSplitWanted $Kit) -and -not $v4); Layout = $(if ($c.Layout) { $c.Layout } else { 'auto' })
-        Monitors = @($c.Monitors); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks }
+        Monitors = @($c.Monitors); Share = $(if ($c.Share) { $c.Share } else { 'side' }); Fit = $(if ($c.Fit) { $c.Fit } else { 'fill' }); Looks = $looks
+        Pads = @($c.Pads) }
 }
 
 # The window's Start: every key into the kit's coop-options.ini (local_players, local_split (not on Longshot 4: it has
@@ -333,20 +336,123 @@ function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
 # ($script:KitLocalSetupLooks; '' = keep): player 1's colour is the kit's own color (the file the game's look row writes
 # for game 1, coop_title.cpp LookFile) and LICHII_COOP_COLOR (play.ps1 read it before; the start hands it to game 1);
 # player 1's name: Set-KitLocalPlayer1Name at the start; players 2-4: Write-KitLocalPlayer.
+# '' = saved, else why not (nothing written: Read-KitLocalIniFile / Write-KitLocalIniFile).
 function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     $file = Join-Path $Kit 'coop-options.ini'
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText($file) } catch { }
+    $script:KitLocalSetupLooks = @($Choice.Looks)
+    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
+    if ($c1) { $env:LICHII_COOP_COLOR = $c1 }   # (this start's, saved or not)
+    $read = Read-KitLocalIniFile $file
+    if ($read.Error) { return $read.Error }
+    $text = $read.Text
     $mon = @($Choice.Monitors | ForEach-Object { "$_".Trim() })
     while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
     $set = @(, @('local_players', "$($Choice.Players)"))
     if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
     $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
-    $script:KitLocalSetupLooks = @($Choice.Looks)
-    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
-    if ($c1) { $set += , @('color', $c1); $env:LICHII_COOP_COLOR = $c1 }
+    if ($Choice.ContainsKey('Pads')) { $set += , @('local_pads', (@($Choice.Pads | Select-Object -First ([int]$Choice.Players) | ForEach-Object { "$_".Trim() }) -join ',')) }   # (local-pads.ps1)
+    if ($c1) { $set += , @('color', $c1) }
     foreach ($kv in $set) { $text = Set-KitLocalIniValue $text $kv[0] $kv[1] -Spaced }
-    [System.IO.File]::WriteAllText($file, $text)
+    return (Write-KitLocalIniFile $file $text)
+}
+
+# ---- Named setups (design-local-display-361 row R4, issue #361: "Desk", "TV"...) ----
+# Up to $script:KitLocalPresetMax setups the setup window's "Save as" keeps in the kit's coop-options.ini, one line each:
+#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads=
+# (N = 1..3; the keys as Save-KitLocalSetup's local_* keys; a key it does not know is skipped, so a later kit may add one).
+# Nothing is written until a player presses Save as; the last setup (local_layout..., the hint's L) stays what Start
+# saves, as before. Looks (names, tunics) are not part of a setup: each player keeps their own.
+$script:KitLocalPresetMax = 3
+
+# A setup's name as kept: letters, digits, space, - _ . (no | # ; =: the line's own marks), at most 20; '' = none.
+function Get-KitLocalPresetName([string]$Name) {
+    $n = (("$Name" -replace '[^\p{L}\p{N} _\-\.]', '') -replace '\s+', ' ').Trim()
+    if ($n.Length -gt 20) { $n = $n.Substring(0, 20).Trim() }
+    return $n
+}
+
+# The line's value for $Choice (@{ Players; Split; Layout; Monitors; Share; Fit; Pads }, the window's) named $Name.
+function ConvertTo-KitLocalPresetLine([string]$Name, [hashtable]$Choice) {
+    $n = [Math]::Min(4, [Math]::Max(2, [int]$Choice.Players))
+    $mon = @(@($Choice.Monitors) | Select-Object -First $n | ForEach-Object { "$_".Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $parts = @((Get-KitLocalPresetName $Name), "players=$n", "split=$(if ($Choice.Split) { 'on' } else { 'off' })", "layout=$("$($Choice.Layout)".ToLowerInvariant())",
+        "monitors=$($mon -join ',')", "share=$("$($Choice.Share)".ToLowerInvariant())", "fit=$("$($Choice.Fit)".ToLowerInvariant())")
+    if ($Choice.ContainsKey('Pads')) { $parts += "pads=$((@($Choice.Pads) | Select-Object -First $n | ForEach-Object { "$_".Trim() }) -join ',')" }
+    return ($parts -join ' | ')
+}
+
+# A line's setup: @{ Name; Choice = @{ Players; Split; Layout; Monitors; Share; Fit; Pads } }, $null when it is not one
+# (no name, players not 2-4, a layout this kit does not have). A share or fit it does not know: the window's default.
+function ConvertFrom-KitLocalPresetLine([string]$Line) {
+    $parts = @("$Line" -split '\|' | ForEach-Object { $_.Trim() })
+    $name = Get-KitLocalPresetName $parts[0]
+    if (-not $name -or $name -ne $parts[0]) { return $null }
+    $kv = @{}
+    foreach ($p in @($parts | Select-Object -Skip 1)) { $eq = $p.IndexOf('='); if ($eq -gt 0) { $kv[$p.Substring(0, $eq).Trim().ToLowerInvariant()] = $p.Substring($eq + 1).Trim() } }
+    if ("$($kv['players'])" -notmatch '^[2-4]$') { return $null }
+    $layout = "$($kv['layout'])".ToLowerInvariant()
+    if (-not $script:KitLocalLayoutWords.Contains($layout)) { return $null }
+    $share = "$($kv['share'])".ToLowerInvariant(); if ($share -notin @('side', 'stacked', 'quarters')) { $share = 'side' }
+    $fit = "$($kv['fit'])".ToLowerInvariant(); if ($fit -notin @('fill', '16:9')) { $fit = 'fill' }
+    $mon = @(("$($kv['monitors'])" -split ',') | ForEach-Object { $_.Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $c = @{ Players = [int]$kv['players']; Split = ("$($kv['split'])" -ieq 'on'); Layout = $layout; Monitors = $mon; Share = $share; Fit = $fit }
+    if ($kv.ContainsKey('pads')) { $c.Pads = @(("$($kv['pads'])" -split ',') | ForEach-Object { $_.Trim() }) }
+    return @{ Name = $name; Choice = $c }
+}
+
+# The kit's named setups, slot order: @(@{ Slot (1..3); Name; Choice }). A line that is not a setup is left out (and its
+# slot is free for the next Save as).
+function Get-KitLocalPresets([string]$Kit) {
+    $text = ''
+    if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
+    $out = @()
+    for ($i = 1; $i -le $script:KitLocalPresetMax; $i++) {
+        $p = ConvertFrom-KitLocalPresetLine (Get-KitLocalIniValue $text "local_preset_$i")
+        if ($p) { $out += , @{ Slot = $i; Name = $p.Name; Choice = $p.Choice } }
+    }
+    return $out   # (callers: @(Get-KitLocalPresets ...))
+}
+
+# The named setup $Name (any case), $null when the kit has none by that name.
+function Find-KitLocalPreset([string]$Kit, [string]$Name) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return $null }
+    foreach ($p in @(Get-KitLocalPresets $Kit)) { if ($p.Name -ieq $n) { return $p } }
+    return $null
+}
+
+# Save as: $Choice kept as $Name. The same name (any case) is replaced; else the first free slot; all 3 taken: nothing
+# is written (the window says Delete one, or use a saved name). Only that one line is written. @{ Slot; Name; Error ('' = saved) }.
+# coop-options.ini not readable or not writable: Error says why, Slot 0, the file as it was.
+function Save-KitLocalPreset([string]$Kit, [string]$Name, [hashtable]$Choice) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return @{ Slot = 0; Name = ''; Error = 'Type a name for this setup first (letters, digits, spaces).' } }
+    $have = @(Get-KitLocalPresets $Kit)
+    $slot = 0
+    foreach ($p in $have) { if ($p.Name -ieq $n) { $slot = $p.Slot } }
+    if (-not $slot) { for ($i = 1; $i -le $script:KitLocalPresetMax -and -not $slot; $i++) { if (-not @($have | Where-Object { $_.Slot -eq $i })) { $slot = $i } } }
+    if (-not $slot) { return @{ Slot = 0; Name = $n; Error = "$($script:KitLocalPresetMax) setups are saved already: Delete one, or Save as one of their names to replace it." } }
+    $file = Join-Path $Kit 'coop-options.ini'
+    $read = Read-KitLocalIniFile $file
+    $err = $read.Error
+    if (-not $err) { $err = Write-KitLocalIniFile $file (Set-KitLocalIniValue $read.Text "local_preset_$slot" (ConvertTo-KitLocalPresetLine $n $Choice) -Spaced) }
+    if ($err) { return @{ Slot = 0; Name = $n; Error = $err } }
+    return @{ Slot = $slot; Name = $n; Error = '' }
+}
+
+# Delete: the named setup's line taken out of coop-options.ini (every other line as it was). @{ Removed; Name; Error }:
+# Removed when its line went; none by that name: neither; the file not readable or not writable: Error, the file as it was.
+function Remove-KitLocalPreset([string]$Kit, [string]$Name) {
+    $file = Join-Path $Kit 'coop-options.ini'
+    $read = Read-KitLocalIniFile $file   # (first: a file that cannot be read lists no setups, which is not "none by that name")
+    if ($read.Error) { return @{ Removed = $false; Name = ''; Error = $read.Error } }
+    $p = Find-KitLocalPreset $Kit $Name
+    if (-not $p) { return @{ Removed = $false; Name = ''; Error = '' } }
+    $keep = @(($read.Text -split "`r?`n") | Where-Object { $t = $_.Trim(); -not ($t -notmatch '^[#;]' -and $t -match "^local_preset_$($p.Slot)\s*=") })
+    $err = Write-KitLocalIniFile $file ($keep -join "`r`n")
+    return @{ Removed = -not $err; Name = $p.Name; Error = $err }
 }
 
 # Player $Player's look from the setup window at this start: @{ Name; Color } ('' = keep that player's own). A name the
@@ -361,12 +467,14 @@ function Get-KitLocalSetupLook([int]$Player) {
 
 # Player 1's name from the setup window into game 1's own coop.ini ($CoopIni: v3 beside the game's exe, v4 profile 1's,
 # Get-KitV4Layout CoopIni), where the game reads its name (Options::Read). Nothing when the window left it empty.
+# The file not readable or not writable: one console line, the file as it was (game 1 keeps its own name).
 function Set-KitLocalPlayer1Name([string]$CoopIni) {
     $name = (Get-KitLocalSetupLook 1).Name
     if (-not $name -or -not $CoopIni) { return }
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText($CoopIni) } catch { }
-    [System.IO.File]::WriteAllText($CoopIni, (Set-KitLocalIniValue $text 'name' $name -Spaced))
+    $read = Read-KitLocalIniFile $CoopIni
+    $err = $read.Error
+    if (-not $err) { $err = Write-KitLocalIniFile $CoopIni (Set-KitLocalIniValue $read.Text 'name' $name -Spaced) }
+    if ($err) { Write-Host "Player 1's name '$name' was not saved: $err" -ForegroundColor Yellow }
 }
 
 # The setup window for $Players games (0: the saved count), $Problems said at its top (why it opened). Start: the keys
@@ -386,13 +494,17 @@ function Invoke-KitLocalSetup([string]$Kit, [int]$Players, [string[]]$Problems =
         $a = Read-KitLocalPlayersAnswer (Get-KitLocalPlayersLast $Kit) $Seconds $ReadKey
         if ($a.Answered) {
             $file = Join-Path $Kit 'coop-options.ini'
-            try { $t = ''; try { $t = [System.IO.File]::ReadAllText($file) } catch { }; [System.IO.File]::WriteAllText($file, (Set-KitLocalIniValue $t 'local_players' "$($a.Players)" -Spaced)) } catch { }
+            $read = Read-KitLocalIniFile $file
+            $err = $read.Error
+            if (-not $err) { $err = Write-KitLocalIniFile $file (Set-KitLocalIniValue $read.Text 'local_players' "$($a.Players)" -Spaced) }
+            if ($err) { Write-Host "The answer was not saved for the next start: $err" -ForegroundColor Yellow }
         }
         if ($a.Players -gt 1) { Write-Host "Starting $($a.Players) games (local co-op)." } else { Write-Host 'Starting 1 game (just you).' }
         return $a.Players
     }
     if (-not $choice -or [int]$choice.Players -lt 2) { Write-Host 'Starting 1 game (just you).'; return 1 }
-    Save-KitLocalSetup $Kit $choice
+    $err = Save-KitLocalSetup $Kit $choice
+    if ($err) { Write-Host "This setup was not saved, so L at the next start does not have it: $err" -ForegroundColor Yellow }
     Write-Host "Starting $($choice.Players) games (local co-op: $(Get-KitLocalSetupSummary $Kit)). Next start: L = this setup again, S = change it."
     return [int]$choice.Players
 }
@@ -414,6 +526,29 @@ function New-KitLocalPassword {
 }
 
 # The value of $Key in an ini text (the last active line), '' when none.
+# A kit file the player keeps (coop-options.ini, a game's coop.ini or coop-player.ini), read before one change to it:
+# @{ Text ('' when there is no file); Error }. A file that is there but cannot be read (open in another program, no
+# right to read it) gives Error, and the caller then writes NOTHING: writing only the new lines would lose every other
+# setting in it (the name, the colour, the last setup).
+function Read-KitLocalIniFile([string]$File) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Text = ''; Error = '' } }
+    try { return @{ Text = [System.IO.File]::ReadAllText($File); Error = '' } }
+    catch { return @{ Text = ''; Error = "$(Split-Path -Leaf $File) could not be read ($(Get-KitLocalIoWhy $_)), so nothing was changed in it. Is it open in another program?" } }
+}
+
+# The file written ('' = done, else why not; the file is then as it was). Never throws: the setup window's buttons call it.
+function Write-KitLocalIniFile([string]$File, [string]$Text) {
+    try { [System.IO.File]::WriteAllText($File, $Text); return '' }
+    catch { return "$(Split-Path -Leaf $File) could not be saved ($(Get-KitLocalIoWhy $_)). Is the kit folder read-only, or the file open in another program?" }
+}
+
+# The .NET reason itself ('Access to the path ... is denied.'), not PowerShell's 'Exception calling "WriteAllText" ...' around it.
+function Get-KitLocalIoWhy($Record) {
+    $e = $Record.Exception
+    if ($e.InnerException) { $e = $e.InnerException }
+    return $e.Message
+}
+
 function Get-KitLocalIniValue([string]$Text, [string]$Key) {
     $v = ''
     foreach ($l in ($Text -split "`r?`n")) {
@@ -544,12 +679,14 @@ function Test-KitLocalLinks([string]$Game, [string]$Inst) {
 # coop-player.ini (the controller: pad N and no keyboard unless the player chose another there), coop-kit.txt,
 # player-key.txt (made once), and on the v3 start the game's options file (Get-KitV3OptionsFile: a window, no Discord status, the pad's camera; the frame cap only
 # with local_fps, else the player's own stays). -V4: no options file (the kit never writes settings.toml; game N's
-# window, camera and cap are play --set run settings, Get-KitV4LocalSet).
-function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps, [switch]$V4) {
+# window, camera and cap are play --set run settings, Get-KitV4LocalSet, kept over Longshot's own restart as LONGSHOT_KEEP).
+function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps, [switch]$V4, [int]$Pad = -1) {
     New-Item -ItemType Directory -Force -Path $Inst | Out-Null
     $ini = Join-Path $Inst 'coop.ini'
-    $before = ''
-    try { $before = [System.IO.File]::ReadAllText($ini) } catch { }
+    # (a file that is there but cannot be read: stop here, never write it without its name and look; Read-KitLocalIniFile)
+    $read = Read-KitLocalIniFile $ini
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $before = $read.Text
     $name = Get-KitLocalIniValue $before 'name'
     $want = Get-KitLocalSetupLook $Player   # (the setup window's, this start)
     if ($want.Name) { $name = $want.Name }
@@ -560,13 +697,16 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     [System.IO.File]::WriteAllText($ini, $text)
 
     $own = Join-Path $Inst 'coop-player.ini'
-    $mine = ''
-    try { $mine = [System.IO.File]::ReadAllText($own) } catch { }
+    $read = Read-KitLocalIniFile $own
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $mine = $read.Text
     if (-not $mine) {
         $mine = "# This player's own co-op settings (controller, keyboard, look) on a PC where several games share one kit.`r`n" +
             "# Everything else is in the kit's coop-options.ini. Written by the game.`r`n"
     }
-    if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_PAD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_PAD' "$Player" }
+    # (-Pad: the controller claimed for this player at this start, Lock-KitLocalPads: 0 = none; -1 = the player's own, else N)
+    if ($Pad -ge 0) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_PAD' $(if ($Pad -eq 0) { 'none' } else { "$Pad" }) }
+    elseif (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_PAD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_PAD' "$Player" }
     if (-not (Get-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD')) { $mine = Set-KitLocalIniValue $mine 'LICHII_COOP_KEYBOARD' 'off' }
     # (the window's tunic: this game's look file, coop-player.ini over the kit's coop-options.ini; coop_title.cpp LookFile.
     # coop.ini's color is read only by a game with neither file, never by a local co-op game.)
@@ -579,8 +719,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     }
     if ($V4) { return }
     $ls = Get-KitV3OptionsFile $Inst
-    $o = ''
-    try { $o = [System.IO.File]::ReadAllText($ls) } catch { }
+    $read = Read-KitLocalIniFile $ls
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $o = $read.Text
     # (fullscreen_monitor_id empty = Auto: a full-screen slot fills the monitor its window is on, not player 1's saved one,
     # design-local-coop-layouts R1)
     $set = @(@('fullscreen', '0'), @('fullscreen_monitor_id', ''), @('discord_status', '0'), @('mouse_camera', '0'))
@@ -828,6 +969,7 @@ function Get-KitLocalChoice([string]$Kit) {
         Monitors = $mon
         Share = "$(Get-KitLocalIniValue $text 'local_share')".ToLowerInvariant()
         Fit = "$(Get-KitLocalIniValue $text 'local_fit')".ToLowerInvariant()
+        Pads = @(("$(Get-KitLocalIniValue $text 'local_pads')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne $null })   # (positional, local-pads.ps1)
     }
 }
 
@@ -982,6 +1124,10 @@ function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Fold
     if (-not $Layout -or $Player -lt 1 -or $Player -gt $Layout.Clients.Count) { return @{} }
     $dpi = if ($Layout.Dpis) { $Layout.Dpis[$Player - 1] } else { $Layout.Dpi }
     $s = Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $dpi (Get-KitLocalOutputSize $Folder)
+    # (patch-v4 0032: the window's place, x,y,w,h in physical pixels as Set-KitLocalWindowPlace puts it; an environment
+    # switch, so after Longshot's own restart the game comes back there, display.c)
+    $r = if ($Layout.Rects -and $Layout.Rects.Count -ge $Player) { @($Layout.Rects[$Player - 1]) } else { @() }
+    if ($r.Count -eq 4) { $s['HOS_COOP_WINDOW_RECT'] = ($r | ForEach-Object { [int]$_ }) -join ',' }
     if ($Layout.Full -and $Layout.Full[$Player - 1] -and $s['HOS_WINDOW_SIZE'] -and $Layout.Rects[$Player - 1]) {
         $c = Get-KitLocalClient $Layout.Rects[$Player - 1] $Layout.Frames[$Player - 1]
         if ($c[0] -gt 0) { $s['HOS_WINDOW_SIZE'] = "$([int][math]::Round($c[0] * 96 / $dpi))x$([int][math]::Round($c[1] * 96 / $dpi))" }
@@ -1206,7 +1352,8 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     if ($Shape['OutputSet']) { $env:LONGSHOT_SET = Add-KitEnvEntry $env:LONGSHOT_SET "$($Shape['OutputSet'])" }
     if ($Player -eq 1) {
         $env:OOT_COOP_LOCAL_HOST = "${Port}:$Password"
-        $env:LICHII_COOP_PAD = '1'
+        $p1 = if ($script:KitLocalPadNumbers) { [int]@($script:KitLocalPadNumbers)[0] } else { -1 }   # (Lock-KitLocalPads: 0 keyboard)
+        $env:LICHII_COOP_PAD = if ($p1 -eq 0) { 'none' } elseif ($p1 -gt 0) { "$p1" } else { '1' }
         $env:LICHII_COOP_KEYBOARD = 'focus'
         $env:HOS_FULLSCREEN = '0'                 # (this run only: the player's own options file stays as it is)
         if ($Fps -gt 0) { $env:HOS_FPS_MAX = "$Fps" }   # (local_fps only: else the player's own cap)
@@ -1216,8 +1363,11 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     }
 }
 
-# Notes the games of this session for collect-logs.cmd: <game>\local-players\instances.txt ("<player>=<folder>").
+# Notes the games of this session for collect-logs.cmd: <game>\local-players\instances.txt ("<player>=<folder>"); game 1's
+# module reads its highest player as the session's games (coop_pause.cpp Init, CoopLocalStart::GamesListed). Longshot 4:
+# $Game is the module home (<version>\squadala, the module's game folder: patch-v4 0027) and each folder a profile.
 function Write-KitLocalInstances([string]$Game, [string[]]$Folders) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Game 'local-players') | Out-Null
     $lines = @()
     for ($i = 0; $i -lt $Folders.Count; $i++) { $lines += "$($i + 2)=$($Folders[$i])" }
     [System.IO.File]::WriteAllText((Join-Path $Game 'local-players\instances.txt'), (($lines -join "`r`n") + "`r`n"))
@@ -1354,15 +1504,18 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     Set-KitLocalPlayer1Name (Join-Path $game 'coop.ini')
     $split = Start-KitLocalSplit $Kit $Exe $Players
     if ($split) { return @($split) }
+    # (the claimed controllers, held in this PC's pad table until the windows are placed: local-pads.ps1)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
     $folders = @()
     for ($p = 2; $p -le $Players; $p++) {
         $inst = Join-Path $root "player$p"
         foreach ($l in @(Sync-KitLocalInstance $game $inst)) { Write-Host $l -ForegroundColor Yellow }
-        Write-KitLocalPlayer $inst $Kit $p $port $password $fps
+        Write-KitLocalPlayer $inst $Kit $p $port $password $fps -Pad $script:KitLocalPadNumbers[$p - 1]
         $blind = @(Test-KitLocalLinks $game $inst)
         if ($blind) {
             foreach ($l in $blind) { Write-Host $l -ForegroundColor Yellow }
             Write-Host "Local co-op: player $p's game would start without the game's files, so local co-op is not started." -ForegroundColor Yellow
+            Unlock-KitLocalPads $Kit 0
             return @()
         }
         $folders += $inst
@@ -1424,11 +1577,13 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     if ($hostLost) {
         if (-not $said[1]) { Write-KitLocalLog $Kit @('Local co-op: game 1 (the host) did not start; no other game was started.') }
         $script:KitLocalClosed = @(1)
+        Unlock-KitLocalPads $Kit 0   # (game 1 lost: the launcher lets go of its numbers now)
         return @()
     }
     Write-Host $(if ($games.Count -eq $Players) { "Local co-op: all $Players games started." } else { "Local co-op: $($games.Count) of $Players games started." })
     Write-Host 'Local co-op: placing the windows (keep this window open) ...'
     $placing = Set-KitLocalWindows $games $PlaceSeconds $layout
+    Unlock-KitLocalPads $Kit
     $closed = @(Get-KitLocalClosed $games $starts[-1] $Settle $who)
     Write-Host "Local co-op: $($placing.Placed) of $Players windows placed."
     foreach ($p in $closed) {
@@ -1452,12 +1607,15 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
 # no v4 counterpart, and each game's lines go to its own profile's run log (Start-KitV4Play). Player N's coop.ini,
 # coop-player.ini, coop-kit.txt and player-key.txt are in <profile>\squadala\ (the bridge reads that coop.ini first,
 # appendix A3 (5)). Game N's window, camera and cap are run settings (play --set: never written, its own saved
-# choices stay; profiles.md:228-236); the kit never writes settings.toml.
+# choices stay; profiles.md:228-236); the kit never writes settings.toml. They are LONGSHOT_KEEP too (Start-KitV4Play,
+# patch-v4 0032): they outlive Longshot's own restart, are never saved, and a change the player makes in the game wins.
 # $Full: the plan puts this game full screen on its own monitor (Set-KitLocalFullScreen): Borderless (fullscreen_mode
-# choice 1, graphics mod.toml:50-64) so a click on another monitor never minimises it. It still starts windowed.
+# choice 1, graphics mod.toml:50-64) so a click on another monitor never minimises it. It still starts windowed; after
+# Longshot's own restart it starts full screen by itself (keep: entries, LONGSHOT_KEEP alone) on the monitor its window
+# is made on (fullscreen_monitor 0 = Auto, the window's monitor; HOS_COOP_WINDOW_RECT, Get-KitLocalPlayerShape).
 function Get-KitV4LocalSet([int]$Player, [int]$Fps, [switch]$Full) {
     $s = @('system/graphics:fullscreen=0')   # (a toggle; graphics mod.toml:27, switch HOS_FULLSCREEN)
-    if ($Full) { $s += 'system/graphics:fullscreen_mode=1' }
+    if ($Full) { $s += @('system/graphics:fullscreen_mode=1', 'keep:system/graphics:fullscreen=1', 'keep:system/graphics:fullscreen_monitor=0') }
     if ($Player -gt 1) {
         $s += 'system/controls:mouse_camera=2'   # (2 = Off: v4 docs/dev/reference/input.md:384)
         # (the cap's INI numbers: -1 = 30, 0 = 60; graphics mod.toml:271-283. Player 1's cap: HOS_FPS_MAX, Set-KitLocalEnvironment)
@@ -1634,12 +1792,15 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
     Set-KitLocalPlayer1Name $l1.CoopIni
     $layouts = @($l1)
+    $script:KitLocalPadNumbers = $null   # (Longshot 4: no controller claim, review #357: the builder hands each game its pads with no path, so the launcher's key is never the game's)
     for ($p = 2; $p -le $Players; $p++) {
         $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
         Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $port $password $fps -V4
         if ($lp.GameDir -ne $l1.GameDir) { Write-Host "Local co-op: player $p's profile plays another game folder ($($lp.GameDir)); it may build first." -ForegroundColor Yellow }
         $layouts += $lp
     }
+    # (game 1's module counts the session's games from it: Start missing games and the page's count)
+    try { Write-KitLocalInstances $l1.ModuleHome @($layouts | Select-Object -Skip 1 | ForEach-Object { $_.Profile }) } catch { Write-Host "Local co-op: instances.txt not written: $($_.Exception.Message)" }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
     Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
@@ -1903,8 +2064,13 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $began = Get-Date
     $problem = ''
     $place = Get-KitLocalLayout $Players -Kit $Kit
+    $script:KitLocalPadNumbers = $null   # (Longshot 4: no controller claim, review #357: the builder hands each game its pads with no path, so the launcher's key is never the game's)
     $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false
+    # (before game 1's restart: its module reads the session's games from it at its start, as Add-KitLocalCoop on v3;
+    # players past $Players that run stay listed, so the page counts them)
+    $last = @(@($Players) + $running | Measure-Object -Maximum)[0].Maximum   # (Write-KitLocalInstances numbers them from 2)
+    try { Write-KitLocalInstances $l1.ModuleHome @(2..$last | ForEach-Object { Get-KitV4ProfileDir $Install $_ }) } catch { Write-Host "Local co-op: instances.txt not written: $($_.Exception.Message)" }
     # (no restart when player 1's part has no shape of its own, e.g. it is the whole screen: it would change nothing)
     if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $place 1 $l1.GameDir)['HOS_ASPECT']) {
         $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place
@@ -2000,6 +2166,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $folders = @()
     $want = @()
     $cannot = @()   # (a player whose folder does not show the game's: not started, failed)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players -Skip1)   # (game 1 runs with its controllers open: player 1 not claimed)
     $problem = ''
     $note = ''   # (what Sync says and the game starts anyway: said only when nothing failed)
     for ($p = 2; $p -le $Players; $p++) {
@@ -2007,7 +2174,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         $folders += $inst
         if ($running -contains $p) { continue }
         foreach ($l in @(Sync-KitLocalInstance $game $inst)) { Write-Host $l; if (-not $note) { $note = $l } }
-        Write-KitLocalPlayer $inst $Kit $p $Port $Password $fps
+        Write-KitLocalPlayer $inst $Kit $p $Port $Password $fps -Pad $script:KitLocalPadNumbers[$p - 1]
         $blind = @(Test-KitLocalLinks $game $inst)
         if ($blind) { $blind | ForEach-Object { Write-Host $_ }; $problem = $blind[0]; $cannot += $p; continue }
         $want += $p
@@ -2131,5 +2298,6 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
             Start-Sleep -Milliseconds 500
         }
     } catch { }
+    Unlock-KitLocalPads $Kit
     return $games
 }

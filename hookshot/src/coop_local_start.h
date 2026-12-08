@@ -34,8 +34,47 @@ inline constexpr int kLocalFov = 150;
 inline constexpr const char* kFovDefaultKey = "field_of_view_default";
 
 // This game's player number among this PC's games: <game>\local-players\playerN gives N (2 to 9), else 1 (game 1, or
-// a game that is not one of them).
+// a game that is not one of them). Longshot v3: there every player's game is its own exe folder.
 int PlayerOf(const std::filesystem::path& game_dir);
+
+// Longshot v4: every player's game is the same program and game folder played with its own PROFILE (the kit's
+// kit-paths.ps1 Get-KitV4ProfileDir: <home>\profile is player 1, profileB to profileI players 2 to 9), and the builder
+// gives each game its profile in LONGSHOT_PROFILE. Unset (or ""): a v3 game.
+inline constexpr const char* kProfileEnv = "LONGSHOT_PROFILE";
+
+// The player of a v4 profile folder: "profile" 1, "profileB".."profileI" (any case, a trailing slash allowed) 2..9;
+// 0 for any other folder or "". Inline: coop_ui_restart_os.cpp's restart rule asks it too.
+inline int PlayerOfProfile(std::string_view profile) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    while (!profile.empty() && (profile.back() == '\\' || profile.back() == '/')) profile.remove_suffix(1);
+    const std::size_t cut = profile.find_last_of("\\/");
+    const std::string_view leaf = cut == std::string_view::npos ? profile : profile.substr(cut + 1);
+    constexpr std::string_view kStem = "profile";
+    if (leaf.size() != kStem.size() && leaf.size() != kStem.size() + 1) return 0;
+    for (std::size_t i = 0; i < kStem.size(); ++i) {
+        if (lower(leaf[i]) != kStem[i]) return 0;
+    }
+    if (leaf.size() == kStem.size()) return 1;
+    const char c = lower(leaf.back());
+    return c >= 'b' && c <= 'i' ? c - 'a' + 1 : 0;
+}
+
+// Whether this game is player 2 to 9 of a v4 local session ("profile": LONGSHOT_PROFILE, nullptr: not set). The kit's
+// Set-KitLocalEnvironment gives OOT_COOP_LOCAL_HOST to game 1 alone, so the restart rule (hos_coop_restart_how's
+// local_host) knows games 2 to 9 by their profile: they restart as game 1 does (Longshot's own restart: the same
+// profile, session and window), never through Start Squadala.bat, which finds their session's games running (or their
+// profile held) and starts nothing.
+inline bool LocalSeat(const char* profile) {
+    return profile != nullptr && PlayerOfProfile(profile) >= 2;
+}
+
+// This game's player: v4 ("profile" set): its profile's (1 when the profile is not one of the kit's); v3: PlayerOf.
+int ThisPlayer(const std::filesystem::path& game_dir, const char* profile);
+// Player "player"'s profile folder beside "profile" (v4; any player's profile): <home>\profile or <home>\profileB.. .
+std::filesystem::path ProfileOf(const std::filesystem::path& profile, int player);
+// The coop.ini the kit wrote for player "player" (2 to 9) of this PC's session (local-coop.ps1 Write-KitLocalPlayer):
+// v4 <its profile>\squadala\coop.ini, v3 <game>\local-players\playerN\coop.ini.
+std::filesystem::path PlayerCoopIni(const std::filesystem::path& game_dir, const char* profile, int player);
 
 // The session an extra game was started into: its coop.ini's server 127.0.0.1 (or localhost), port and password.
 struct Session {
@@ -77,11 +116,13 @@ std::string CommandLine(const std::filesystem::path& kit, const std::filesystem:
                         bool restart = false);
 
 // --- The OS part (coop_local_start_os.cpp; Windows only, elsewhere none) ---
-// Whether this game can start the others: Windows, a kit with the launcher, game 1 (not an extra game, not a Nucleus
-// Co-op instance: those have coop-player.ini).
-bool Offered(const std::optional<std::filesystem::path>& kit, const std::filesystem::path& game_dir);
-// The players 2..9 whose game runs now (a longshot.exe from <game>\local-players\playerN).
-std::vector<int> RunningPlayers(const std::filesystem::path& game_dir);
+// Whether this game can start the others: Windows, a kit with the launcher, game 1 (ThisPlayer: not an extra game; not
+// a Nucleus Co-op instance: those have coop-player.ini, v4 in <profile>\squadala). "profile": LONGSHOT_PROFILE.
+bool Offered(const std::optional<std::filesystem::path>& kit, const std::filesystem::path& game_dir, const char* profile);
+// The players 2..9 whose game runs now: v3 a longshot.exe from <game>\local-players\playerN; v4 ("profile" set) a
+// profileB.. whose builder holds it (<profile>\.longshot.lock, as the kit's Test-KitV4ProfileHeld: the builder that
+// plays a profile holds its lock until it ends).
+std::vector<int> RunningPlayers(const std::filesystem::path& game_dir, const char* profile);
 // A UDP port on 127.0.0.1 nobody holds, from kFirstPort up (0 none); whether that one port is free.
 std::uint16_t FreePort();
 bool PortFree(std::uint16_t port);

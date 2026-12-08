@@ -1923,6 +1923,8 @@ TEST_CASE("bad object groups are refused") {
   CHECK(encode(ObjectGroup{0, {{a, c, 0}, {a, a, 0}}}, out) == Error::bad_value);  // a member twice
   CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
   Bytes own;
+  // own_owner (SH5) is a bit a protocol 20 reader refuses with its whole message: it needs protocol 21.
+  CHECK(kProtocolVersion >= 21);
   CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
   Message own_back;  // and the bit comes back on decode
   CHECK((decode(own, own_back) == Error::none &&
@@ -3213,7 +3215,7 @@ TEST_CASE("mod settings: type 491, session channel, unique keys (modloader)") {
 }
 
 TEST_CASE("mod settings: a long OOTRR settings string goes whole, all values within one packet (row 447, protocol 20)") {
-  CHECK(kProtocolVersion == 20);  // row 447's bump (MOD_SETTINGS values past 400); the next bump changes this pin
+  CHECK(kProtocolVersion >= 20);  // row 447's bump (MOD_SETTINGS values past 400); 21 keeps this layout
   // The player's string was about 700 characters (OOTRR1-AMAQABABAAD...AQD365): refused at 400 before.
   const std::string player = "OOTRR1-" + std::string(700, 'Q');
   const std::string longest = "OOTRR1-" + std::string(kMaxModSettingValueChars - 7, 'Q');
@@ -4191,4 +4193,40 @@ TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's wo
   CHECK(encode(settings, out) == Error::none);
   settings.settings[0].value += "A";
   CHECK(encode(settings, out) == Error::string_too_long);
+}
+
+TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
+  CHECK(static_cast<std::uint16_t>(MessageType::horse_hit) == 575);
+  CHECK(channel_of(MessageType::horse_hit) == kChannelOwnership);
+  HorseHit hit;
+  hit.owner = 2;
+  hit.seq = 9;
+  hit.amount = 4;
+  for (std::size_t i = 0; i < kHitRecordWords; ++i) hit.record[i] = 0x2000u + static_cast<std::uint32_t>(i);
+  hit.at = {1.0f, 2.0f, 3.0f};
+  hit.from = {0.0f, 2.0f, 2.0f};
+  const Message m = hit;
+  CHECK(check_received(m, Sender::client, kChannelOwnership) == Error::none);
+  CHECK(check_received(m, Sender::client, kChannelSession) == Error::wrong_channel);
+  Bytes b = must_encode(m);
+  CHECK(b.size() == kHeaderSize + 186);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<HorseHit>(back) == hit);
+  b[kHeaderSize + 1] = 0;  // no owner
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  HorseHit own = hit;
+  own.player_number = 2;
+  CHECK(encode(own, out) == Error::bad_value);  // nobody hits its own horse here
+  HorseHit nan = hit;
+  nan.from[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(nan, out) == Error::bad_value);
+  HorseHit less = hit;
+  less.amount = -1;
+  CHECK(encode(less, out) == Error::bad_value);
+  Message relayed = hit;
+  CHECK_FALSE(set_sender(relayed, 2));
+  CHECK(set_sender(relayed, 1));
+  CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }

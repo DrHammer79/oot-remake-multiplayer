@@ -23,7 +23,7 @@ function Write-File([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, $utf8)
 }
 function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path) { [System.IO.File]::ReadAllText($Path) } else { '<none>' } }
-$baseSha = '24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d991777f23ac'   # (hookshot/PIN-v4's builder)
+$baseSha = '24645e9f4042b2c970f933a55752fd1adc5db5710a0fe7b1a602d991777f23ac'   # (hookshot/PIN-v4's v4.0.0 base)
 # A version folder: Longshot.exe (any bytes), longshot_release.json, optional launcher-instance.json.
 function New-Version([string]$Dir, [string]$Tag, [string]$Sha, $Instance = $null) {
     Write-File (Join-Path $Dir 'Longshot.exe') "stock $Tag"

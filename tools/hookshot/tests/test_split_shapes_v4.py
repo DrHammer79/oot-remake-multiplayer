@@ -3,8 +3,8 @@
 The patch adds two helpers to host/hos_wide_size.h: hos_aspect_parse (HOS_ASPECT as a shape "960:1080", "1920x2100",
 "8/9", or a number; atof read "8:9" as 8) and hos_output_size_valid_split (a split screen game's run output_res: 1:2
 to 5:4, at least 320 x 360, at most 7680 x 2160's pixels; the shapes hos_output_size_valid takes stay taken). The test
-takes them out of the patch and compiles them with hos_output_size_valid as v4.0.0 has it (host/hos_wide_size.h:17,
-Longshot b518d140c). The picture itself (the widescreen mod's wide_clamp_split and Picture::for_screen's split) and
+takes them out of the patch and compiles them with hos_output_size_valid as v4.1.0 has it (host/hos_wide_size.h:17,
+Longshot 73526462e; unchanged since v4.0.0 b518d140c). The picture itself (the widescreen mod's wide_clamp_split and Picture::for_screen's split) and
 the run output_res's line (settings_now.rs) are tested by the patch's own Rust tests, in the squadala-builder job.
 
     python tools/hookshot/tests/test_split_shapes_v4.py
@@ -42,7 +42,7 @@ def helpers(text):
     return added[start:start + m.end()]
 
 
-# (v4.0.0's own, host/hos_wide_size.h:17 at Longshot b518d140c)
+# (v4.1.0's own, host/hos_wide_size.h:17 at Longshot 73526462e, as v4.0.0's)
 BASE = r"""
 #include <stdint.h>
 #include <stdio.h>

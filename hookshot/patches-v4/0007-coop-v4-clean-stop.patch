@@ -1,6 +1,6 @@
 coop: v4 clean stop: hos_coop_close from the close tail (ExitProcess runs no atexit)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0006. Apply with: git apply hookshot/patches-v4/0007-coop-v4-clean-stop.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0006. Apply with: git apply hookshot/patches-v4/0007-coop-v4-clean-stop.patch
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
 index 3bbd14bc0..ae24b35f6 100644
@@ -29,10 +29,10 @@ index 3bbd14bc0..ae24b35f6 100644
  void hos_coop_boot(void) {
      const char *e = getenv("HOS_COOP");
 diff --git a/host/hos_close.c b/host/hos_close.c
-index 71e7b7326..58c1cfa13 100644
+index 7fc5814d0..f6c91c221 100644
 --- a/host/hos_close.c
 +++ b/host/hos_close.c
-@@ -27,6 +27,8 @@ void hos_close_finish(void) {
+@@ -36,6 +36,8 @@ void hos_close_finish(void) {
      const int64_t t0 = hos_now_ns();
      void hos_input_movie_close(void);   /* (input_movie.c: an input recording's last run, and a playback's count) */
      hos_input_movie_close();

@@ -43,7 +43,7 @@
 # -Port         the default server port written into the kit (27510)
 # -Release      the release tag: the kit is named Squadala-<Release>
 # -NoZip        skip the zip
-# -Longshot4Program  Squadala's Longshot 4 program (v4.0.0 + hookshot/patches-v4; design-longshot4-install I1): into
+# -Longshot4Program  Squadala's Longshot 4 program (v4.1.0 + hookshot/patches-v4; design-longshot4-install I1): into
 #               longshot4\Longshot.exe with longshot4\squadala-program.json (made_for = hookshot/PIN-v4's tag, bases = its
 #               builder's SHA-256); Start Squadala.bat then installs onto the player's Longshot (scripts\longshot-install.ps1)
 # -Builders     squadala-builders.json from CI's squadala-builder workflow for this release (design-longshot4-install I2):
@@ -87,7 +87,7 @@ $KitHomeTop = @('start-server.cmd', 'make-puppet-pack.cmd', 'coop-options.ini')
 $KitHomeName = 'Squadala files'
 $KitScripts = @('start.ps1', 'start-checks.ps1', 'play.ps1', 'coop-ini.ps1', 'kit-paths.ps1', 'hosting.ps1', 'relay-join.ps1',
     'invite.ps1', 'hookshot-build.ps1', 'apply_patch.py', 'discord_status.py', 'update.ps1', 'start-server.ps1', 'collect-logs.ps1', 'collect-logs.cmd', 'problem-report.ps1', 'problem-report.cmd', 'problem-send.ps1', 'problem-send-url.txt', 'game-core-files.txt',
-    'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'local-setup.ps1', 'character-select.ps1', 'kit-v4-home.ps1',
+    'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'local-setup.ps1', 'local-pads.ps1', 'character-select.ps1', 'kit-v4-home.ps1',
     'longshot-find.ps1', 'longshot-install.ps1', 'uninstall.ps1', 'puppet-pack.ps1', 'kit-layout.ps1', 'check-hosting.ps1', 'upscalers-v4.ps1')
 $KitDocs = @(@('setup.md', 'SETUP.md'), @('known-issues.md', 'KNOWN-ISSUES.md'))
 # Never in this kit (emulator kits only); make_kit_hookshot refuses a kit that has one.
