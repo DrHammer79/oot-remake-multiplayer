@@ -415,7 +415,7 @@ Villains toggle. While Heroes vs Villains is on the page has eight pages of rows
 (Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
 lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
-Infection, Bound to one area, Swap sides, Hearts for a banish, Round score, Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
+with rounds on Infection, Bound to one area and Swap sides, then Hearts for a banish, Round score, Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 7 the Malice rows (only "Malice spawns" while it is
 off); page 8 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing

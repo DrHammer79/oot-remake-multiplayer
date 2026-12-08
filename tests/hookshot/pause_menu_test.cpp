@@ -3252,6 +3252,10 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (rounds off: only the rewards)
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hearts for a banish", "Round score", "Banners and fanfares"});
+    m.Press(Input::kLeft);
     SelectRow(m, "Rounds");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.rounds);
