@@ -371,7 +371,13 @@ if ($Squadala) {
     $pj = Read-LongshotJson (Join-Path $profileDir 'profile.json')
     if (-not $pj) { Write-Host 'Squadala is not set up yet: start "Start Squadala.bat" (it makes the puppet pack too).'; exit 1 }
     if (Test-SquadalaGameRunning) { Write-Host 'Squadala is running: close the game first (it reads the pack when it starts).'; exit 1 }
-    $game = if ($given) { $given } else { [string]$pj.game }
+    $game = if ($given) { $given } else { Get-SquadalaProfileGame $profileDir $pj }
+    # (a stored path is checked before it is used: the start asks for a moved file and stores it, longshot-install.ps1
+    # Resolve-SquadalaGame)
+    if (-not $game -or -not (Test-Path -LiteralPath $game)) {
+        Write-Host "Your game file is not at $(if ($game) { $game } else { 'the place Squadala knows' }) any more: start ""Start Squadala.bat"" (it asks for the file and keeps its new place), then make the pack again." -ForegroundColor Yellow
+        exit 1
+    }
     $m = Start-SquadalaPackMake $kit $sq $profileDir $game -Force
     if ($m -and (Wait-SquadalaPackMake $m)) { Write-Host ''; Write-Host 'Done: the puppet pack is made. Start "Start Squadala.bat" to play.' -ForegroundColor Green; exit 0 }
     exit 1
