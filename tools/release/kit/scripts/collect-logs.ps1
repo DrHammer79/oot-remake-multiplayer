@@ -137,7 +137,8 @@ foreach ($inst in @($nucInst | Where-Object { $_ -and (Test-Path -LiteralPath $_
     $picked += @(Get-GameCrashPicks $inst $to)
 }
 # Row 508 F8: Nucleus's own debug-log.txt (in its folder, <root>\content\OoTCoopLongshot\InstanceN up three; the
-# instances' roots, else its usual folders): the one file that says which step of its set-up got "Access is denied".
+# instances' roots, else its usual folders): GenericGameHandler's "HANDLER:" lines, only when its debug log is on
+# ("Symlinking game folder..." with nothing after it = its link step failed). Our handler's own lines are in app.log, below.
 $nucRoots = @($nucInst | Where-Object { $_ } | ForEach-Object { Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $_)) }) +
     @('C:\NucleusApp', 'C:\Nucleus', 'C:\Nucleus Coop')
 $nucN = 0
@@ -148,6 +149,18 @@ foreach ($root in @($nucRoots | Where-Object { $_ } | Select-Object -Unique)) {
         $picked += @($dl, $(if ($nucN -eq 1) { 'nucleus\debug-log.txt' } else { "nucleus\debug-log-$nucN.txt" }))
     }
 }
+# Row 508 (review of fix-508-nucleus): our handler's Context.Log lines ("Game.Play reached": absent after a Play = Nucleus's
+# own link step failed before our script; "preflight failed: <step>") and Nucleus's "ERROR - ..." line are in Nucleus's
+# app.log (%APPDATA%\Nucleus Coop, or <Nucleus>\content), not debug-log.txt: its newest one, bounded (kit-paths.ps1
+# Get-KitNucleusAppLog), masked like the rest; and its newest error files (the error dialog's stack trace: which step threw).
+$nucDirs = @(Get-KitNucleusLogDirs @($nucRoots | Where-Object { $_ } | Select-Object -Unique))
+$nucApp = Get-KitNucleusAppLog $nucDirs
+if ($nucApp) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'nucleus') | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $stage 'nucleus\app.log'), (Protect-LogText $nucApp.Text $mask), $utf8)
+    Write-Host "  nucleus\app.log (its last lines; the whole file is $(Format-KitSize $nucApp.File.Length))"
+}
+$picked += @(Get-KitNucleusErrorFiles $nucDirs | ForEach-Object { @($_.FullName, "nucleus\error-$($_.Name)") })
 # Local co-op (Start Squadala with 2 to 4 players on this PC, scripts\local-coop.ps1): games 2 to 4 run from
 # <game>\local-players\playerN, each with its own logs and coop.ini / coop-player.ini (game 1 is the kit's own game, above).
 foreach ($hsExe2 in $hsExes) {
@@ -240,6 +253,8 @@ try {
         "gpu: $($_.Name), driver $($_.DriverVersion), $shows"
     }
 } catch {}
+# (row 508 B2: each game of a local co-op session needs its own graphics memory; Win32_VideoController stops at 4 GB)
+$about += Get-KitGpuMemory | ForEach-Object { "gpu memory: $($_.Name), $($_.GB) GB" }
 # For low frame rates (docs/setup.md, "Low frame rate"): the CPU, memory, battery and power plan.
 try { $about += Get-CimInstance Win32_Processor -ErrorAction Stop | ForEach-Object { "cpu: $($_.Name.Trim()), $($_.NumberOfCores) cores, $($_.NumberOfLogicalProcessors) threads" } } catch {}
 try { $about += Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | ForEach-Object { 'memory: {0:N1} GB' -f ($_.TotalPhysicalMemory / 1GB) } } catch {}
@@ -315,6 +330,10 @@ function Get-KitEventLines([hashtable]$Filter, [int]$Max, [string]$Must, [int]$L
 }
 $events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1123, 1124; StartTime = $weekAgo } 50 '' 12
 $events += Get-KitEventLines @{ LogName = 'Application'; Id = 1000, 1001, 1002; StartTime = $weekAgo } 200 '(?i)longshot' 20
+# (row 508 N0: Defender found / acted on Nucleus's StartGame.exe, the game or the kit: 1116 detected, 1117 action taken.
+# Nucleus's "Access is denied" before its handler runs is most probably its StartGame.exe start refused: then app.log, above,
+# has no "Game.Play reached" line. Other antiviruses log elsewhere.)
+$events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $weekAgo } 50 '(?i)startgame|nucleus|longshot|squadala|coop_server' 12
 [System.IO.File]::WriteAllLines((Join-Path $stage 'windows-events.txt'), [string[]]@($events | Select-Object -First 60))
 
 # A standard zip on every PC ('/' names, one entry per file; log-mask.ps1). Not tar.exe or

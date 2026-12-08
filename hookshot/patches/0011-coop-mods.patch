@@ -44,18 +44,18 @@ at most 180 s, its lines in the log; it never stops the start. Not for the
 Original game. Switch: OOT_COOP_START_MERGE (1 on, 0 off; default
 HOS_COOP_MODS_START_MERGE_DEFAULT in hos_coop_mods.h).
 ---
- host/hos_coop_mods.h | 318 +++++++++++++++++++++++++++++++++++++++++++
+ host/hos_coop_mods.h | 324 +++++++++++++++++++++++++++++++++++++++++++
  host/hos_relaunch.c  |  22 +++
  host/mods.c          | 245 ++++++++++++++++++++++++++++++++-
- 3 files changed, 580 insertions(+), 5 deletions(-)
+ 3 files changed, 586 insertions(+), 5 deletions(-)
  create mode 100644 host/hos_coop_mods.h
 
 diff --git a/host/hos_coop_mods.h b/host/hos_coop_mods.h
 new file mode 100644
-index 00000000..2b9445f2
+index 00000000..4511be2c
 --- /dev/null
 +++ b/host/hos_coop_mods.h
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,324 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 +   The mods list between the co-op module's Mods tab and Hookshot's mod loader (oot-remake-multiplayer, docs/mods.md).
 +
@@ -340,18 +340,24 @@ index 00000000..2b9445f2
 +   downloaded mod could bring) or a variable names. Windows: <kit>\tools\puppet_pack\merge_tables.py and the kit's own
 +   Python, <kit>\hookshot\tools\python\python.exe. Linux (the kit is its data folder): <kit>/tools/puppet_pack/
 +   merge_tables.py, the builder's Python <kit>/builder/image/usr/python/bin/python3, else the system's
-+   /usr/bin/python3 (as start.sh, by its fixed path). 1, or 0 when there is no such file here or it does not fit. */
++   /usr/bin/python3 (as start.sh, by its fixed path). 1, or 0 when there is no such file here or it does not fit.
++   HOS_COOP_MODS_KIT_PYTHON_HOME (Longshot 4, design-v4-kit-mods P2): `kit` is then the MODULE HOME (<version>\squadala)
++   and the answer the pinned Python the v4 start keeps in Squadala home (puppet-pack.ps1 Get-SquadalaPackPython):
++   <home>\..\..\python\python.exe; Linux <home>/../../python/bin/python3. */
 +#define HOS_COOP_MODS_KIT_TOOL 0
 +#define HOS_COOP_MODS_KIT_PYTHON 1
 +#define HOS_COOP_MODS_KIT_PYTHON_SYSTEM 2
++#define HOS_COOP_MODS_KIT_PYTHON_HOME 3
 +static inline int hos_coop_mods_kit_file(const char *kit, int which, char *out, size_t cap) {
 +    static const char *const tool[] = {"tools", "puppet_pack", "merge_tables.py", NULL};
 +#ifdef _WIN32
 +    static const char *const python[] = {"hookshot", "tools", "python", "python.exe", NULL};
++    static const char *const home_python[] = {"..", "..", "python", "python.exe", NULL};
 +#else
 +    static const char *const python[] = {"builder", "image", "usr", "python", "bin", "python3", NULL};
++    static const char *const home_python[] = {"..", "..", "python", "bin", "python3", NULL};
 +#endif
-+    const char *const *parts = which == HOS_COOP_MODS_KIT_TOOL ? tool : python;
++    const char *const *parts = which == HOS_COOP_MODS_KIT_TOOL ? tool : which == HOS_COOP_MODS_KIT_PYTHON_HOME ? home_python : python;
 +    size_t n = strlen(kit), i;
 +    if (which == HOS_COOP_MODS_KIT_PYTHON_SYSTEM) {
 +#ifdef _WIN32
@@ -360,7 +366,7 @@ index 00000000..2b9445f2
 +        return snprintf(out, cap, "/usr/bin/python3") < (int)cap;
 +#endif
 +    }
-+    if (which != HOS_COOP_MODS_KIT_TOOL && which != HOS_COOP_MODS_KIT_PYTHON) return 0;
++    if (which != HOS_COOP_MODS_KIT_TOOL && which != HOS_COOP_MODS_KIT_PYTHON && which != HOS_COOP_MODS_KIT_PYTHON_HOME) return 0;
 +    if (!n || n >= cap) return 0;
 +    memcpy(out, kit, n + 1);
 +    for (i = 0; parts[i]; i++) {

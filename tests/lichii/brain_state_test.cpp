@@ -298,6 +298,37 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
     CHECK(kCctMoveKey.id == KeyId("Coop_PhysicsCctMoveState"));
 }
 
+TEST_CASE("design-boss-sync-child P1: Gohma's egg drop, leave and climb end are carried, Barinade's arms are not") {
+    const std::vector<Key> gohma = KeysOf("Enemy_DungeonBoss_Gohma");
+    const auto find = [&](const std::vector<Key>& keys, std::string_view name) -> const Key* {
+        for (const Key& k : keys) {
+            if (k.id == KeyId(name)) return &k;
+        }
+        return nullptr;
+    };
+    for (const char* name : {"DungeonBossGohma_IsStartSpawnEgg", "DungeonBossGohma_IsLeaveMove",
+                             "DungeonBossGohma_IsFinishClimb"}) {
+        CAPTURE(name);
+        const Key* k = find(gohma, name);
+        REQUIRE(k != nullptr);
+        CHECK(k->name == std::string_view(name));  // the full name: the short one hashes to another KeyId
+        CHECK(k->kind == Kind::boolean);
+    }
+    // Gohma's 10 keys and her CCT move state fit one component.
+    CHECK(gohma.size() == 11);
+    CHECK(gohma.size() <= kMaxBrainValues);
+    // Keys with no writer of their own, or set and reset by one state the copy runs itself: never carried.
+    const std::vector<Key> barinade = KeysOf("Enemy_DungeonBoss_Barinade");
+    CHECK(find(barinade, "RemainArmCount") == nullptr);
+    CHECK(find(barinade, "IsDisableCounterAt") == nullptr);
+    CHECK(find(barinade, "CurrentFormType") != nullptr);
+    CHECK(find(KeysOf("Enemy_DungeonBoss_Dodongo"), "DungeonBossDodongo_IsInvincible") == nullptr);
+    CHECK(find(gohma, "DungeonBossGohma_IsEnabledGuard") == nullptr);
+    for (const Key& k : kKeys) {
+        CHECK(std::string_view(k.name) != "RemainArmCount");
+    }
+}
+
 TEST_CASE("row 149: the plan puts in only what differs, only carried and read keys, bools as 0 or 1") {
     const std::vector<Key> king = KeysOf(kKing);
     const BrainState ours = State({C(0), R(0), S(1)});
@@ -450,8 +481,10 @@ TEST_CASE("row 361: King Dodongo's roll target place goes with him: a game made 
     }
     Publish(t, Theirs());
     t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
-    CHECK(Frame(t, g).size() == 1);  // (the block; a copy writes nothing of its own game)
-    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 9.2f);
+    CHECK(Frame(t, g).size() == 1);  // (the block; no setter call of a copy's)
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);  // (SH2: a copy aims at the owner's place)
+    // Its own roll leg set its stale corner again just before the hand-over.
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
     // Made ours (its old owner loaded, left or was handed past mid-roll): the place is in our slot in the frame of
     // the hand-over, before any call (the corner goes in through the setter as before).
     Publish(t, Ours());
@@ -481,6 +514,8 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
         Publish(t, Theirs());
         t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
         (void)Frame(t, g);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);  // (SH2 neither)
+        CHECK(t.GetCounts().aims_unplaced == 1);
         Publish(t, Ours());
         CHECK(Frame(t, g).empty());
         CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 0.0f);
@@ -489,7 +524,9 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
     }
     SUBCASE("only the place differs: written, no re-choice asked (TakeChanged empty)") {
         RollTarget(g, 9.2f, 73.4f, -77.6f);
-        Publish(t, Theirs());
+        Member own = Theirs();
+        own.runs_own = true;  // (no SH2 aim while it runs its own: the hand-over's put-in is what is looked at)
+        Publish(t, own);
         t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
         (void)Frame(t, g);
         Publish(t, Ours());
@@ -497,6 +534,107 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
         CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
         CHECK(t.GetCounts().targets == 2);
         CHECK(t.TakeChanged().empty());
+    }
+}
+
+namespace {
+std::size_t AimNotes(Table& t, const std::string& with = {}) {
+    std::size_t n = 0;
+    for (const std::string& note : t.TakeNotes()) {
+        n += note.find("aim slot 1:") != std::string::npos && note.find(with) != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+float Pos(FakeGuest& g, int axis) { return g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 4 * axis); }
+}  // namespace
+
+TEST_CASE("SH2: the aim rows are King Dodongo's slot 1 only, on his carried place keys") {
+    REQUIRE(kAimSlots.size() == 1);
+    CHECK(kAimSlots[0].actor == kKing);
+    CHECK(kAimSlots[0].slot == 1u);
+    const auto x = AimAxisOf(kKing, KeyId("Coop_RollTargetPosX"));
+    const auto z = AimAxisOf(kKing, KeyId("Coop_RollTargetPosZ"));
+    REQUIRE(x);
+    REQUIRE(z);
+    CHECK((x->slot == 1u && x->axis == 0u && z->axis == 2u));
+    CHECK_FALSE(AimAxisOf("Enemy_DungeonBoss_Barinade", KeyId("Coop_RollTargetPosX")));
+    CHECK_FALSE(AimAxisOf(kKing, KeyId("DungeonBossDodongo_CurrentTargetCornerNum")));
+}
+
+TEST_CASE("SH2: a copy's aim slot is set to its owner's place, only a slot that holds one, never while it runs its own") {
+    Table t;
+    FakeGuest g;
+    King(g, 3, true);
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
+    SUBCASE("the owner's place is written as it is, once per change, and a new aim of the owner's is noted") {
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        CHECK(Frame(t, g).size() == 1);  // (the block only: the aim is no call)
+        CHECK((Pos(g, 0) == 38.0f && Pos(g, 1) == 73.4f && Pos(g, 2) == -48.2f));
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == (addr::kTargetHasPos | 1));
+        CHECK(t.GetCounts().aims == 1);
+        CHECK(t.GetCounts().targets == 0);  // (a hand-over's count, not this)
+        CHECK(AimNotes(t, "owner (38.0, 73.4, -48.2), ours before (9.2, 73.4, -77.6): written") == 1);
+        // Its own roll leg sets its stale corner again: put back, no second line (the owner's place did not change).
+        RollTarget(g, 9.2f, 73.4f, -77.6f);
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 38.0f);
+        CHECK(t.GetCounts().aims == 2);
+        CHECK(AimNotes(t) == 0);
+        (void)Frame(t, g);  // (the same: nothing written)
+        CHECK(t.GetCounts().aims == 2);
+        // The owner's next aim (his fire): written, one line naming what ours held.
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(1.0f, 2.0f, 3.0f)));
+        (void)Frame(t, g);
+        CHECK((Pos(g, 0) == 1.0f && Pos(g, 1) == 2.0f && Pos(g, 2) == 3.0f));
+        CHECK(AimNotes(t, "owner (1.0, 2.0, 3.0), ours before (38.0, 73.4, -48.2): written") == 1);
+        // No place in the owner's slot (its keys not sent): ours is left as it is.
+        t.Receive(kDodongo, State({C(3), R(1), S(0)}));
+        RollTarget(g, 5.0f, 5.0f, 5.0f);
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 5.0f);
+        CHECK(t.GetCounts().aims == 3);
+    }
+    SUBCASE("a copy slot with no place is never turned on, one line per owner place") {
+        RollTarget(g, 0.0f, 0.0f, 0.0f, false);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        (void)Frame(t, g);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);
+        CHECK(Pos(g, 0) == 0.0f);
+        CHECK(t.GetCounts().aims == 0);
+        CHECK(t.GetCounts().aims_unplaced == 1);
+        CHECK(AimNotes(t, "ours: no place: not written") == 1);
+    }
+    SUBCASE("while the copy runs its own changes (our event, our hit): nothing written") {
+        Member own = Theirs();
+        own.runs_own = true;
+        Publish(t, own);
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 9.2f);
+        CHECK(t.GetCounts().aims == 0);
+        CHECK(AimNotes(t) == 0);
+    }
+    SUBCASE("before any value of the owner's: nothing written") {
+        Publish(t, Theirs());
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 9.2f);
+        CHECK(t.GetCounts().aims == 0);
+    }
+}
+
+TEST_CASE("SH2: with 3 players, both copies aim at the owner's same place") {
+    for (const float stale : {9.2f, -20.0f}) {
+        Table t;
+        FakeGuest g;
+        King(g, 3, true);
+        RollTarget(g, stale, 73.4f, stale);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        CHECK((Pos(g, 0) == 38.0f && Pos(g, 1) == 73.4f && Pos(g, 2) == -48.2f));
     }
 }
 
@@ -1115,7 +1253,7 @@ namespace {
 constexpr char kVolvagia[] = "Enemy_DungeonBoss_Volvagia";
 constexpr char kHole[] = "DungeonBossVolvagia_HoldingAppearHoleIndex";
 constexpr std::uint32_t kHoleId = KeyId(kHole);
-static_assert(Watched(kHoleId) && !Watched(kCornerId));
+static_assert(CopyWatched(kHoleId) && !CopyWatched(kCornerId));
 BrainValue Hole(std::int32_t hole) { return {kHoleId, hole}; }
 
 // Volvagia's blackboard (the held hole is s32 index 2), a copy of her, the owner's first sample at hole `owner`, and
@@ -1366,4 +1504,115 @@ TEST_CASE("boss-sync-adult1 r8 L4: two entries' summaries are each their own, th
     CHECK(Saying(t.TakeNotes(), one) == 1);
     t.Publish(std::vector<Member>{});
     CHECK(Saying(t.TakeNotes(), one) == 1);
+}
+
+namespace {
+
+// design-boss-sync-adult2: Bongo Bongo's blackboard: the attack he is forced to (s32 0), each hand's last order (s32 1
+// left, s32 2 right), and his weak point (bool 0, a watched key: no row).
+constexpr std::uint64_t kBongo = 0x8000000;
+constexpr std::uint64_t kBongoBoard = 0x9000000;
+constexpr char kBongoName[] = "Enemy_DungeonBoss_BongoBongo";
+constexpr char kLeftHand[] = "Enemy_DungeonBoss_BongoBongo_LeftHandState";
+constexpr char kRightHand[] = "Enemy_DungeonBoss_BongoBongo_RightHandState";
+constexpr char kWeakpoint[] = "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable";
+BrainValue L(std::int32_t order) { return {KeyId(kLeftHand), order}; }
+BrainValue Rh(std::int32_t order) { return {KeyId(kRightHand), order}; }
+void Bongo(FakeGuest& g, std::int32_t left, std::int32_t right, bool weakpoint) {
+    g.Blackboard(kBongo, kBongoBoard,
+                 {{"Enemy_DungeonBoss_BongoBongo_ForceAttackCommand", 0}, {kLeftHand, left}, {kRightHand, right}},
+                 {{kWeakpoint, weakpoint ? 1 : 0}});
+}
+
+std::uint64_t g_now_us = 1'000'000;
+std::uint64_t TestNow() { return g_now_us; }
+
+bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+}  // namespace
+
+TEST_CASE("design-boss-sync-adult2 P1: Bongo Bongo's hand orders are s32 rows, his weak point only watched") {
+    const std::vector<Key> keys = KeysOf(kBongoName);
+    for (const char* name : {kLeftHand, kRightHand}) {
+        const auto it = std::find_if(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; });
+        REQUIRE(it != keys.end());
+        CHECK(it->kind == Kind::s32);
+        CHECK(it->id == KeyId(name));
+    }
+    CHECK(keys.size() == 7);  // (forced attack, three forced flags, two hand orders, the CCT move state)
+    const std::vector<Key> watch = WatchKeysOf(kBongoName);
+    CHECK(watch.size() == 2);
+    CHECK(std::none_of(keys.begin(), keys.end(), [](const Key& k) { return k.name == kWeakpoint; }));
+    CHECK(std::any_of(watch.begin(), watch.end(), [](const Key& k) { return k.name == kWeakpoint; }));
+    // A hand's order its copy wrote by itself is put back to the owner's after kCopyBackFrames.
+    std::map<std::uint32_t, std::uint64_t> differ;
+    CHECK(CopyPlan(keys, State({L(2), Rh(1)}), State({L(3), Rh(1)}), differ, 5).empty());
+    CHECK(CopyPlan(keys, State({L(2), Rh(1)}), State({L(3), Rh(1)}), differ, 5 + kCopyBackFrames) ==
+          std::vector<BrainValue>{L(2)});
+}
+
+TEST_CASE("design-boss-sync-adult2 P1: a copy's hand order is put back, and a game made his owner goes on with the old owner's") {
+    Table t;
+    t.SetClock(TestNow);
+    FakeGuest g;
+    Bongo(g, 3, 1, false);
+    Publish(t, Theirs(kBongo, kBongoName));
+    t.Receive(kBongo, State({L(2), Rh(1)}));
+    CHECK(Frame(t, g).size() == 1);  // (the value block)
+    for (std::uint64_t i = 1; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.S32(kBongoBoard, 1) == 2);
+    CHECK(g.S32(kBongoBoard, 2) == 1);
+    CHECK(t.GetCounts().copy_back == 1);
+    // The turn: the old owner's last orders (the right hand down, order 4) go in before his brain decides.
+    t.Receive(kBongo, State({L(2), Rh(4)}));
+    Publish(t, Ours(kBongo, kBongoName));
+    (void)Frame(t, g);
+    CHECK(g.S32(kBongoBoard, 1) == 2);
+    CHECK(g.S32(kBongoBoard, 2) == 4);
+    CHECK_FALSE(g.Bool(kBongoBoard, 0));  // (a watched key is never put in)
+}
+
+TEST_CASE("design-boss-sync-adult2 P0: the fight line names each row, each watched key and each row's put-backs") {
+    Member none{1, Role::owner, 0, "X", false};
+    CHECK(FightLine(none, {}, {}, {}, {}, {}) == "X owner p0: rows -; watch -; back -");
+    const std::vector<Key> keys = KeysOf(kKing);
+    const std::map<std::uint32_t, std::uint64_t> back{{kCornerId, 3}};
+    const std::string line = FightLine(Theirs(), keys, State({C(2), R(1)}), {}, {}, back);
+    CHECK(Has(line, std::string(kKing) + " copy p2: rows "));
+    CHECK(Has(line, std::string(kCorner) + "=2"));
+    CHECK(Has(line, std::string(kReverse) + "=1"));
+    CHECK_FALSE(Has(line, std::string(kSpawn) + "="));  // (not read: not named)
+    CHECK(Has(line, "; watch -; back " + std::string(kCorner) + "=3"));
+
+    // In the table: a line at once, then one each kFightLineUs, owner and copy alike; its put-backs counted by row.
+    g_now_us = 10'000'000;
+    Table t;
+    t.SetClock(TestNow);
+    FakeGuest g;
+    Bongo(g, 3, 1, true);
+    t.Publish(std::vector<Member>{Theirs(kBongo, kBongoName), Theirs(0x5000000, "Enemy_Other")});
+    t.Receive(kBongo, State({L(2), Rh(1)}));
+    (void)Frame(t, g);
+    std::vector<std::string> lines = t.TakeFightLines();
+    REQUIRE(lines.size() == 1);  // (an actor with no row and no watched key in a blackboard: no line)
+    CHECK(Has(lines[0], std::string(kBongoName) + " copy p2: rows "));
+    CHECK(Has(lines[0], std::string(kLeftHand) + "=3"));
+    CHECK(Has(lines[0], "; watch " + std::string(kWeakpoint) + "=1"));
+    CHECK(Has(lines[0], "; back -"));
+    for (std::uint64_t i = 0; i < kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(t.TakeFightLines().empty());  // (not yet: kFightLineUs)
+    g_now_us += kFightLineUs;
+    (void)Frame(t, g);
+    lines = t.TakeFightLines();
+    REQUIRE(lines.size() == 1);
+    CHECK(Has(lines[0], std::string(kLeftHand) + "=2"));
+    CHECK(Has(lines[0], "; back " + std::string(kLeftHand) + "=1"));
+    CHECK(g.Bool(kBongoBoard, 0));  // (the watched weak point stays the copy's own)
+    const std::vector<std::string> notes = t.TakeNotes();  // (the lines are not notes)
+    CHECK(std::none_of(notes.begin(), notes.end(), [](const std::string& n) { return Has(n, "; watch "); }));
 }

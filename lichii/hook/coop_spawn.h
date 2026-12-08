@@ -30,6 +30,7 @@
 #include "coop_bomb_share.h"
 #include "coop_enemy_shots.h"
 #include "coop_lift_player.h"
+#include "coop_pose.h"  // anim-sync-all P2: CopyTarget
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
 
@@ -164,6 +165,10 @@ struct Copy {
     // director makes it as the game's own bomb when that player's real Player can hold it (object_hold::
     // HeldBombIsGameBomb) and hands it to that Lifter (CoopPuppet::SetBombHolders); no place of ours while held.
     std::uint8_t holder = std::uint8_t(CoopLiftPlayer::object_hold::kPlayers);
+    // anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): the player whose poses of this
+    // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's hookshot tip, not held
+    // (PoseStandIn: the chain). Its AS command then waits (CoopPose::DrivesCopyActor).
+    std::uint8_t pose_of = 0;
 };
 
 class Sync {
@@ -256,6 +261,10 @@ public:
     // Issue 151: where our own cast lures are (CoopProjectiles::IsLure), as
     // of the last walk.
     std::vector<Vec3> OwnLures() const;
+    // anim-sync-all P2: our hookshot tips on the list this walk (PoseStandIn: their model is the whole chain), newest
+    // first (CoopPose sends one per skeleton id: the newest, B2). No other shot: CoopPose would send all its bones
+    // (never-sent first, then each refresh) though none moves.
+    std::vector<std::uint64_t> PoseSources() const;
     std::size_t Copies() const { return copies_.size(); }
     // Our bombs' fuse as learnt so far (coop_projectiles.h).
     const CoopProjectiles::FuseClock& Fuse() const { return fuse_; }
@@ -564,6 +573,15 @@ private:
 // (no physics, sensor, attack or AI), so it is drawn wherever it is put, and
 // it can hit nothing. Empty when the actor has none.
 std::string_view StandIn(std::string_view actor);
+// anim-sync-all P2: the shots whose bones go as poses (Sync::PoseSources) and whose copies take them (Copy::pose_of):
+// the hookshot tips, whose model is the 128-bone chain the game animates (ChainExtend). Not the seed, arrow, lures or
+// boomerang: no animation set on their stand-in and no bone shown to move, and CoopPose sends every bone of a source
+// (never-sent first, all again each kBoneRefreshMs) whether it moves or not. The boomerang's spin is the copy's turn.
+bool PoseStandIn(std::string_view actor);
+// anim-sync-all P2: the copies in `live` (key to actor) whose key has a player in `pose_of` (Copy::pose_of), as
+// CoopPose targets (Director::PoseTargets).
+std::vector<CoopPose::CopyTarget> PoseTargetsOf(const std::map<std::uint64_t, std::uint8_t>& pose_of,
+                                                const std::map<std::uint64_t, std::uint64_t>& live);
 // Issue 151: shared actors whose copy is only ever the stand-in. A lure made
 // as the game's own Weapon_Lure would be a lure the fish here can bite, so
 // with no stand-in in the pack (or after it failed) no copy is made at all.
@@ -668,6 +686,9 @@ public:
     void SetBlowOwn(const std::vector<Doomed>& blow);
     std::size_t Deleted() const;  // enemy shots deleted so far
     std::map<std::uint64_t, std::uint64_t> Live() const;  // key to actor
+    // anim-sync-all P2: the live copies another player's poses drive (Copy::pose_of of the last SetInput), as
+    // CoopPose targets (order: the key; Sync's keys grow, so the newest shot of one model wins, B2).
+    std::vector<CoopPose::CopyTarget> PoseTargets() const;
     // Present thread: the stand-ins the installed puppet pack has
     // (StandInsIn). None (the default): every copy is the game's own actor.
     void SetStandIns(std::set<std::string> names);
@@ -757,6 +778,7 @@ private:
     std::uint64_t next_form_copy_base_ = 0;  // guarded
     std::vector<Copy> next_form_copies_;     // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
+    std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 
     std::uint64_t base_ = 0;
     std::vector<Copy> copies_;

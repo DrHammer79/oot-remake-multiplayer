@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace CoopNativeGuard {
@@ -52,6 +53,72 @@ std::uint64_t CopyTable(std::size_t i);
 std::uint64_t SeatTable(std::size_t i);
 // Whether `table` is a listed copy's (0 never is). Any thread.
 bool IsCopy(std::uint64_t table);
+
+// Row 521 seat case (design-fix-seat-area phase 1, patch-v4 0030, hos_coop_seat_bodies.h): the game's player-only areas
+// (LocationArea, LocationArea_LonLonRanch, DungeonRoomArea, TemporarySaveArea, ForbidSetWarpPointArea) ask their AINB
+// query QueryPhysicsIsAnyHitSensorCheckLayer (main+0x8307c0) "does ANY body on layer Player touch me"; a seat's Link is
+// a real Player_<Age>, so a seat walking into Lon Lon Ranch moved the shared map name, banner, floor and saves. Patch
+// 0030's site in that query skips a contact whose body is one of these words for those five areas only (exits, doors,
+// camera/BGM areas still see every local Link). kSeatBodySlots words per seat (seat k-1 at (k-1) * kSeatBodySlots):
+// the seat Link's rigid bodies, entities and sensors (the query's 0x830a70 gives any body and the layer compare does
+// not tell the two lists apart: review-design-fix-seat-area note 1), 0 = none. Set each Director pass (a re-made Link
+// has new bodies); cleared with the seat (Clear, ClearSeats, a SetSeat that lists nothing).
+inline constexpr std::size_t kSeatBodySlots = 32;  // = HOS_COOP_SEAT_BODY_SLOTS
+// A body list's sanity bound (as coop_form_anchor.h addr::kMaxBodyList) and the lowest real address.
+inline constexpr std::int32_t kMaxBodyList = 64;
+inline constexpr std::uint64_t kMinAddress = 0x100000;
+// The physics lists: [[table + kTablePhysics] + kPhysicsBodies] = the lists (coop_form_anchor.h addr, as the game's
+// OneshotChangeForceNoHitMode main+0x295f0d0 walks them): entities s32 n +0x18, list +0x20; sensors s32 n +0x38,
+// list +0x40; each entry [+8] a group of s32 n +0x10, 0x18-byte items at +0x18, the body at item +8.
+inline constexpr std::uint64_t kTablePhysics = 0x50;
+inline constexpr std::uint64_t kPhysicsBodies = 0x20;
+inline constexpr std::uint64_t kEntityCount = 0x18, kEntityList = 0x20;
+inline constexpr std::uint64_t kSensorCount = 0x38, kSensorList = 0x40;
+// Every rigid body (entities, then sensors) of the Player whose component table is `table`; empty on a failed read of
+// the table's lists. A list or group with a count outside 1..kMaxBodyList, a null entry/group/body or one below
+// kMinAddress is skipped. `read(address, out, size)` reads guest memory. Any thread.
+template <typename Read>
+std::vector<std::uint64_t> SeatBodies(const Read& read, std::uint64_t table) {
+    std::vector<std::uint64_t> out;
+    std::uint64_t physics = 0, lists = 0;
+    if (table < kMinAddress || !read(table + kTablePhysics, &physics, sizeof physics) || physics < kMinAddress ||
+        !read(physics + kPhysicsBodies, &lists, sizeof lists) || lists < kMinAddress) {
+        return out;
+    }
+    for (const auto& [count_at, list_at] : {std::pair{kEntityCount, kEntityList}, std::pair{kSensorCount, kSensorList}}) {
+        std::int32_t n = 0;
+        std::uint64_t list = 0;
+        if (!read(lists + count_at, &n, sizeof n) || n <= 0 || n > kMaxBodyList ||
+            !read(lists + list_at, &list, sizeof list) || list < kMinAddress) {
+            continue;
+        }
+        for (std::int32_t i = 0; i < n; ++i) {
+            std::uint64_t entry = 0, group = 0, items = 0;
+            std::int32_t m = 0;
+            if (!read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry < kMinAddress ||
+                !read(entry + 8, &group, sizeof group) || group < kMinAddress ||
+                !read(group + 0x10, &m, sizeof m) || m <= 0 || m > kMaxBodyList ||
+                !read(group + 0x18, &items, sizeof items) || items < kMinAddress) {
+                continue;
+            }
+            for (std::int32_t j = 0; j < m; ++j) {
+                std::uint64_t body = 0;
+                if (read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &body, sizeof body) &&
+                    body >= kMinAddress) {
+                    out.push_back(body);
+                }
+            }
+        }
+    }
+    return out;
+}
+// Lists seat Link `number`'s bodies (the first kSeatBodySlots; the rest of its words 0). Nothing for a number outside
+// the seats. Returns how many were listed. Any thread.
+std::size_t SetSeatBodies(std::uint8_t number, const std::vector<std::uint64_t>& bodies);
+// Whether `body` is a listed seat body (0 never is). Any thread.
+bool IsSeatBody(std::uint64_t body);
+// The kSeatSlots * kSeatBodySlots words for Hookshot (hos_coop_seat_bodies). Valid for the module's life.
+const std::uint64_t* SeatBodyWords();
 // The kSlots words for Hookshot (hos_coop_native_copies). Valid for the module's life.
 const std::uint64_t* Words();
 

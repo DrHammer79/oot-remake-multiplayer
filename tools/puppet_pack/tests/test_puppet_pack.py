@@ -4391,6 +4391,36 @@ class FullBuildTest(unittest.TestCase):
             f.write("coop-mods 1\noff OoT Character Select\n")
         self.assertTrue(build.charsel_native_wanted(pack))   # switched off: ours
 
+    def test_charsel_native_wanted_v4_profile(self):
+        # Row 530 round 2: on Longshot 4 (<profile>/mods/coop-puppet, one root) Character Select with his code switched
+        # off in profile.json wants co-op's own tab, as find_characters leaves him out and the kit's
+        # Test-KitCharselNative (Get-KitCharacterSelectSeen -Folder, Test-KitModListOff) says: one off test
+        # (build.py mod_switched_off), so the pack's "charsel_native_wanted" and the kit agree (no remake every start).
+        prof = os.path.join(self.dir, "v4native")
+        cs = os.path.join(prof, "mods", "OoT CS")
+        os.makedirs(os.path.join(cs, "exefs"))
+        with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "mod": "OoT Character Select", "characters": [{"number": 0}]}, f)
+        with open(os.path.join(cs, "exefs", "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips"), "wb") as f:
+            f.write(b"IPS32EEOF")
+        pack = os.path.join(prof, "mods", "coop-puppet")
+        os.makedirs(pack)
+        self.assertFalse(build.charsel_native_wanted(pack))   # no profile.json: on, his code: his tab
+        def profile(on):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": on}]}, f)
+        profile(False)
+        self.assertTrue(build.charsel_native_wanted(pack))    # switched off in profile.json: ours
+        self.assertTrue(build.charsel_native_wanted(os.path.join(prof, "mods", "_coop-puppet.new")))  # its make folder too
+        profile(True)
+        self.assertFalse(build.charsel_native_wanted(pack))   # on again: his
+        # The same off test for both: a mod switched off is left out of find_characters and of the tab's decision.
+        roots = build.mod_roots(pack)
+        self.assertEqual(roots, [os.path.join(prof, "mods")])
+        profile(False)
+        self.assertTrue(build.mod_switched_off(roots, roots[0], "OoT CS"))
+        self.assertEqual(list(build.character_select_mods(pack)), [])
+
     def test_build_cloth(self):
         # Row 313: every puppet has a Physics of its own with Link's cloth only, sized in the table; a character of the
         # Character Select mod names its own cloth file when the mod has one (Player_<Age>_C<two letters>), else Link's.

@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -413,4 +414,26 @@ TEST_CASE("epona-sync: the others draw a free Epona where her owner's game has h
     CoopPuppet::Remote child = Rider({48.0f, 1.0f, 60.0f}, Yaw(90.0f), "Wait");
     child.adult = false;
     CHECK(rides.Plan(scene, false, {child}, kP2Live, 2'120'000).empty());
+}
+
+TEST_CASE("anim-sync-all: each player's live horse copy is a pose target, the newest mount first, no other copy") {
+    const std::uint64_t ride = CoopRide::Rides::kKeyBit;
+    const std::map<std::uint64_t, std::uint64_t> live{
+        {ride | (std::uint64_t{2} << 32) | 5, 0x1000},     // P2's horse, mount 5
+        {ride | (std::uint64_t{16} << 32) | 1, 0x2000},    // P16's
+        {ride | (std::uint64_t{0} << 32) | 1, 0x3000},     // no player 0
+        {ride | (std::uint64_t{3} << 32) | 1, 0},          // not made yet
+        {(1ull << 63) | (std::uint64_t{2} << 32), 0x4000},  // an enemy copy
+        {(1ull << 62) | (std::uint64_t{2} << 32), 0x5000},  // a drop
+        {(1ull << 59) | (std::uint64_t{2} << 32), 0x6000},  // a form
+        {ride | (1ull << 58) | (std::uint64_t{2} << 32), 0x7000},  // not a ride key
+        {std::uint64_t{7}, 0x8000},                          // a shared object
+    };
+    const auto targets = CoopRide::PoseTargets(live);
+    REQUIRE(targets.size() == 2);
+    CHECK(targets[0].number == 2);
+    CHECK(targets[0].actor == 0x1000);
+    CHECK(targets[0].order == 5);
+    CHECK(targets[1].number == 16);
+    CHECK(targets[1].actor == 0x2000);
 }

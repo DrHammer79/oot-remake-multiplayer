@@ -183,6 +183,14 @@ struct Shared {
     float move_x = 0, move_y = 0;       // (pad_mutex)
     // A pressed in a form, for the frame's Session (World::a_pressed: a do-action prompt ends the form only with A).
     std::atomic<bool> a_leave{false};
+    // fix-493 R3.3 (CoopFormAnchor::GroundWindow): the Anchor's ground window as told by it (on / close waiting for
+    // Free), and the pad side's answer: neutral reads in a row, input seen while on (kPad*, cleared at each open), the
+    // read count (the Anchor's "pad side unread" guard).
+    std::atomic<bool> ground_on{false};
+    std::atomic<bool> ground_closing{false};
+    std::atomic<int> ground_neutral{0};
+    std::atomic<std::uint8_t> ground_close{0};
+    std::atomic<std::uint64_t> pad_reads{0};
 
     // The kind (coop_enemy_forms_kinds.h kKinds row): `chosen` by ChooseKind (any thread), `form_kind` the one the
     // frame asked the current form copy as (with `key`), read by the caller when the key changes.
@@ -236,6 +244,17 @@ struct Shared {
 Shared& TheShared() {
     static Shared s;
     return s;
+}
+
+// fix-493 R4.1: the Anchor's ground window, told to the pad thread (before the open's call is made). An open starts
+// with no input seen.
+void GroundOut(bool on, bool closing) {
+    Shared& s = TheShared();
+    if (on) {
+        s.ground_close.store(0, std::memory_order_release);
+    }
+    s.ground_closing.store(closing, std::memory_order_release);
+    s.ground_on.store(on, std::memory_order_release);
 }
 
 // The frame to the gameplay view hook (row 458: CameraEvent): an event or cutscene runs.
@@ -606,8 +625,14 @@ private:
             // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
             // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
             const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
-            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(),
-                                                         CoopNaviState::NaviTarget(read, main, {}).navi_id));
+            const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
+            anchor_.SetLiveLock(CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id));
+            // fix-493 R3.2 / R3.3: the same id for the ground window (enemies, P2 or nothing near alike), and the
+            // pad side's answer for it.
+            anchor_.SetNaviTarget(navi_id);
+            anchor_.SetGroundPad({s.ground_neutral.load(std::memory_order_acquire),
+                                  s.ground_close.load(std::memory_order_acquire),
+                                  s.pad_reads.load(std::memory_order_acquire)});
         }
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
         PublishView(form);
@@ -1316,7 +1341,7 @@ private:
     std::uint64_t link_ = 0;
     bool child_ = false;
     bool prompt_hidden_ = false;  // carry-form: FormHides' last word (for its log line)
-    CoopFormAnchor::Anchor anchor_{Say};  // our Link carried on the form (design-form-move P1 (1))
+    CoopFormAnchor::Anchor anchor_{Say, GroundOut};  // our Link carried on the form (design-form-move P1 (1))
     CoopFormAnchor::FirstAnchor first_{anchor_};
     std::uint64_t key_ = 0;
     std::uint64_t form_ = 0;
@@ -1649,6 +1674,18 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
+    // fix-493 R3.3: the ground window first (a read it eats is nobody's: not the strip's, the form's or Link's).
+    {
+        const bool on = s.ground_on.load(std::memory_order_acquire);
+        const auto g = pad::Ground(buttons, stick, on, s.ground_closing.load(std::memory_order_acquire));
+        buttons = g.buttons;
+        const int n = s.ground_neutral.load(std::memory_order_relaxed);
+        s.ground_neutral.store(g.neutral ? std::min(n + 1, 1 << 20) : 0, std::memory_order_release);
+        if (g.close != 0 && s.ground_close.load(std::memory_order_acquire) == 0) {
+            s.ground_close.store(g.close, std::memory_order_release);
+        }
+        s.pad_reads.fetch_add(1, std::memory_order_release);
+    }
     // design-ootrr-buttons: the forms button is the left stick press; no D-pad bit is ours unless the strip is open.
     const bool held = (buttons & pad::stick_l) != 0;
     const bool armed = s.armed.load(std::memory_order_acquire);

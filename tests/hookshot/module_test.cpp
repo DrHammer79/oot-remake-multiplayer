@@ -2748,6 +2748,26 @@ TEST_CASE("hookshot: patch 0078 (row 509): the seat Links' header is the module'
           std::string::npos);
 }
 
+TEST_CASE("hookshot: patch-v4 0030 (row 521 seat case): the seat bodies' header is the module's, the export and the five areas are there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0030-coop-v4-area-own-link.patch");
+    CHECK(NewFile(patch, "host/hos_coop_seat_bodies.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_seat_bodies.h"));
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_seat_bodies(void) {") != std::string::npos);
+    // The site: main+0x830988 in f_808507c0 (the query's execute), the 8 words 0x830978-0x830994 (unique in main).
+    CHECK(patch.find("signature = \"f940a808 f9401a69 b9400908 927ef529 b9400129 12001508 6b09011f 540000a1\"") !=
+          std::string::npos);
+    CHECK(patch.find("offset = 0x1c8\n") != std::string::npos);
+    CHECK(patch.find("builds.e0f3ccfa = { fn = \"f_808507c0\" }") != std::string::npos);
+    // Only the five map/room/save areas; never an exit's, a camera's or AreaCanCallPierre.
+    for (const char* area : {"\"LocationArea\"", "\"LocationArea_LonLonRanch\"", "\"DungeonRoomArea\"",
+                             "\"TemporarySaveArea\"", "\"ForbidSetWarpPointArea\""}) {
+        CHECK_MESSAGE(patch.find(area) != std::string::npos, area);
+    }
+    CHECK(patch.find("\"AreaCanCallPierre\"") == std::string::npos);
+    CHECK(patch.find("c->x[9] = 0xffffffffu;") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Player-component contact loads with the module's copy list") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0053-coop-native-guard.patch");
     CHECK(NewFile(patch, "host/hos_coop_native_guard.h") ==
@@ -2835,8 +2855,20 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
          at = module.find("CoopPauseWorld::OurInputOff()", at + 1)) {
         ++input_reads;
     }
-    CHECK(input_reads == 2);
-    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
+    // design-carry-free-actions P1: the third read is HeldFreeHere (held free never under a menu over a running world).
+    CHECK(input_reads == 3);
+    CHECK(module.find("return CoopLiftPlayerGame::HeldFree() && !CoopPauseWorld::OurInputOff();") != std::string::npos);
+    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);") !=
+          std::string::npos);
+    // design-pause-live-world C2 / review B2: the "row hidden by us" bit comes from the atomic, never g_hidden.
+    CHECK(src.find("const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&") != std::string::npos);
+    // C5: per update no game call; the lookup only for screens allowed now, never under a held world.
+    CHECK(src.find("now = ReadScreens(g_cache, game, UiMgr(), NowUs(), may_live ? all : ScreensOf(g_hidden));") !=
+          std::string::npos);
+    CHECK(src.find("FindBackdropPane") == std::string::npos);
+    // G5: a line per open, capped; no once-a-session gate.
+    CHECK(src.find("g_said_kinds") == std::string::npos);
+    CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
