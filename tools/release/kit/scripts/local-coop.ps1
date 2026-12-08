@@ -1224,8 +1224,11 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     }
 }
 
-# Notes the games of this session for collect-logs.cmd: <game>\local-players\instances.txt ("<player>=<folder>").
+# Notes the games of this session for collect-logs.cmd: <game>\local-players\instances.txt ("<player>=<folder>"); game 1's
+# module reads its highest player as the session's games (coop_pause.cpp Init, CoopLocalStart::GamesListed). Longshot 4:
+# $Game is the module home (<version>\squadala, the module's game folder: patch-v4 0027) and each folder a profile.
 function Write-KitLocalInstances([string]$Game, [string[]]$Folders) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Game 'local-players') | Out-Null
     $lines = @()
     for ($i = 0; $i -lt $Folders.Count; $i++) { $lines += "$($i + 2)=$($Folders[$i])" }
     [System.IO.File]::WriteAllText((Join-Path $Game 'local-players\instances.txt'), (($lines -join "`r`n") + "`r`n"))
@@ -1654,6 +1657,8 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
         if ($lp.GameDir -ne $l1.GameDir) { Write-Host "Local co-op: player $p's profile plays another game folder ($($lp.GameDir)); it may build first." -ForegroundColor Yellow }
         $layouts += $lp
     }
+    # (game 1's module counts the session's games from it: Start missing games and the page's count)
+    try { Write-KitLocalInstances $l1.ModuleHome @($layouts | Select-Object -Skip 1 | ForEach-Object { $_.Profile }) } catch { Write-Host "Local co-op: instances.txt not written: $($_.Exception.Message)" }
     Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
     Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
     Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
@@ -1920,6 +1925,10 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $script:KitLocalPadNumbers = $null   # (Longshot 4: no controller claim, review #357: the builder hands each game its pads with no path, so the launcher's key is never the game's)
     $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false
+    # (before game 1's restart: its module reads the session's games from it at its start, as Add-KitLocalCoop on v3;
+    # players past $Players that run stay listed, so the page counts them)
+    $last = @(@($Players) + $running | Measure-Object -Maximum)[0].Maximum   # (Write-KitLocalInstances numbers them from 2)
+    try { Write-KitLocalInstances $l1.ModuleHome @(2..$last | ForEach-Object { Get-KitV4ProfileDir $Install $_ }) } catch { Write-Host "Local co-op: instances.txt not written: $($_.Exception.Message)" }
     # (no restart when player 1's part has no shape of its own, e.g. it is the whole screen: it would change nothing)
     if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $place 1 $l1.GameDir)['HOS_ASPECT']) {
         $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place

@@ -263,14 +263,15 @@ try {
     Remove-Item env:OOT_COOP_LOCAL_SETUP
     $env:OOT_COOP_LOCAL_PLAYERS = '3'
     Check ((Get-SquadalaV4LocalPlayers $kit3 -Ask) -eq 3 -and (Get-SquadalaV4LocalPlayers $kit3) -eq 3 -and $script:setupCalls -eq 0) 'v4 (c): .bat 3 -> 3 (with and without -Ask), no window'
+    Check ((Get-SquadalaV4LocalPlayers $kit3 -Restart) -eq 1 -and $script:setupCalls -eq 0) 'v4 (c2): a restart from the game''s menu with OOT_COOP_LOCAL_PLAYERS=3 inherited -> 1 game, as v3 (fix-v4-local-restart)'
     Remove-Item env:OOT_COOP_LOCAL_PLAYERS
     $liText = Read-File (Join-Path $scripts 'longshot-install.ps1')
     $fnAt = $liText.IndexOf('function Get-SquadalaV4LocalPlayers'); $fnEnd = $liText.IndexOf('function Invoke-SquadalaV4Start')
     $outside = $liText.Substring(0, $fnAt) + $liText.Substring($fnEnd)
     $outside = @($outside -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"   # (code, not comments)
-    Check ($fnAt -ge 0 -and -not $outside.Contains('OOT_COOP_LOCAL_PLAYERS') -and $liText.Contains('$players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal')) 'v4 (d): longshot-install.ps1 reads OOT_COOP_LOCAL_PLAYERS only in Get-SquadalaV4LocalPlayers'
+    Check ($fnAt -ge 0 -and -not $outside.Contains('OOT_COOP_LOCAL_PLAYERS') -and $liText.Contains('$players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal -Restart:$Restart')) 'v4 (d): longshot-install.ps1 reads OOT_COOP_LOCAL_PLAYERS only in Get-SquadalaV4LocalPlayers'
     $playText = Read-File (Join-Path $scripts 'play.ps1')
-    Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard'
+    Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0) -Restart:($RestartOf -gt 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard, and a restart starts one game'
     # fix-win-delta-wire: a kit with the release's list only (make_kit_hookshot -Builders) is a Longshot 4 kit too
     $kitL = Join-Path $root 'kit-list'
     Write-File (Join-Path $kitL 'scripts\squadala-builders.json') ('{"v": 1, "url": "https://example.invalid/", "platforms": {"windows-x64": {"program": "Longshot.exe", "full": {"sha256": "' + ('a' * 64) + '"}}}}')
