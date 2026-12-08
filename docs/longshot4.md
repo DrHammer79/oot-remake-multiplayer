@@ -1,6 +1,6 @@
 # Co-op on Longshot 4 (0.14.0)
 
-How Squadala gets onto a player's Longshot 4.0.0, where its menus live, how the engine patches were carried over, and
+How Squadala gets onto a player's Longshot 4.1.0, where its menus live, how the engine patches were carried over, and
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
@@ -40,7 +40,7 @@ with the v3 build.
 
 ### Install 1: what the player gets
 
-A player who has Longshot 4.0 double-clicks `Start Squadala.bat` (Linux: `start-squadala.sh`). Squadala is installed
+A player who has Longshot 4 double-clicks `Start Squadala.bat` (Linux: `start-squadala.sh`). Squadala is installed
 **beside** their Longshot, built on the files their PC already built, and their Longshot, its profiles and its saves are
 left exactly as they were. Nothing compiles the engine's Rust on the player's PC, and no game code is ever downloaded.
 Player-facing text: [setup.md](setup.md), [setup-linux.md](setup-linux.md).
