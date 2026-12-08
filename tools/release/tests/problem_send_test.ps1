@@ -1,5 +1,5 @@
-# Tests for sending problem reports (tools/release/kit/scripts/problem-send.ps1): the question (No by default, no key in
-# time is No), the answer kept with a random install id, a report queued only when the sessions had a problem or a crash
+# Tests for sending problem reports (tools/release/kit/scripts/problem-send.ps1): the question (Yes by default, owner
+# 2026-12-08: Enter, no key in time or no console is Yes; asked once per question version), the answer kept with a random install id, a report queued only when the sessions had a problem or a crash
 # record is new (never the same problem twice), the crash record masked, the gate before an upload, the queue (sent,
 # tried again later, held), and one real upload to a listener on this PC (headers, the bot's answer). Made-up lines only.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\tests\problem_send_test.ps1
@@ -50,11 +50,11 @@ function New-Log([string]$Name, [string]$RunId, [string[]]$Lines) {
 function Key([string]$K) { $k2 = $K; { [pscustomobject]@{ Key = $k2 } }.GetNewClosure() }
 Check ((Read-ProblemSendAnswer 5 (Key 'Y')) -eq $true) 'Y sends'
 Check ((Read-ProblemSendAnswer 5 (Key 'N')) -eq $false) 'N does not'
-Check ((Read-ProblemSendAnswer 5 (Key 'Enter')) -eq $false) 'Enter is No (the default)'
+Check ((Read-ProblemSendAnswer 5 (Key 'Enter')) -eq $true) 'Enter is Yes (the default, owner 2026-12-08)'
 $shown = @(& { [void](Read-ProblemSendAnswer 5 (Key 'N')) } 6>&1 | ForEach-Object { "$_" } | Where-Object { $_.Trim() -and $_.Trim() -ne 'n' -and $_ -notmatch 'no key in \d' })
-Check ($shown.Count -eq 2 -and $shown[0] -match '\(y/n\)' -and $shown[1] -match 'problem-report\.cmd off') 'the question is one line and one line under it'
+Check ($shown.Count -eq 2 -and $shown[0] -match '\(Y/n\)' -and $shown[1] -match 'problem-report\.cmd off') 'the question is one line and one line under it'
 $t0 = Get-Date
-Check ((Read-ProblemSendAnswer 1 { $null }) -eq $false) 'no key in time is No'
+Check ((Read-ProblemSendAnswer 1 { $null }) -eq $true) 'no key in time is Yes'
 Check (((Get-Date) - $t0).TotalSeconds -lt 4) 'the question does not wait past its time'
 
 # The address
@@ -261,16 +261,23 @@ function Invoke-Kit([string]$Script, [string[]]$KitArgs) {
 }
 $sf2 = Get-ProblemSendStateFile $kit2
 $out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
-Check ([bool]($out -match '^Send automatic problem reports to the Squadala team\? \(y/n\)$')) 'run as the kit: -AtStart asks'
-Check ([bool]($out -match 'no console') -and -not (Test-Path -LiteralPath $sf2)) 'no console: nothing sent, the question stays unanswered (asked again)'
-$null = Invoke-Kit 'problem-report.ps1' @('send')
-Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-report.cmd send turns sending on'
+Check ([bool]($out -match '^Send automatic problem reports to the Squadala team\? \(Y/n\)$')) 'run as the kit: -AtStart asks'
+$st = Read-ProblemSendState $sf2
+Check ([bool]($out -match 'no console: yes') -and $st.send -eq 'on' -and $st.ask -eq 2 -and $st.install) 'no console: yes (the default), kept'
 $out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
-Check (-not ($out -match '\(y/n\)')) 'answered: not asked again'
+Check (-not ($out -match '\(Y/n\)')) 'answered: not asked again'
 $null = Invoke-Kit 'problem-report.ps1' @('off')
 Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-report.cmd off turns sending off too'
-$null = Invoke-Kit 'problem-send.ps1' @('send')
-Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-send.ps1 send'
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check (-not ($out -match '\(Y/n\)') -and (Read-ProblemSendState $sf2).send -eq 'off') 'off by hand: stays off, not asked again'
+$null = Invoke-Kit 'problem-report.ps1' @('send')
+Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-report.cmd send turns sending on'
+$null = Invoke-Kit 'problem-send.ps1' @('nosend')
+Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-send.ps1 nosend'
+# a kit that answered the old default-no question (no 'ask' kept) is asked once again
+[System.IO.File]::WriteAllText($sf2, '{"send":"off","install":"","asked":"2026-12-01","crashes":[]}')
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check ([bool]($out -match '\(Y/n\)') -and (Read-ProblemSendState $sf2).send -eq 'on') 'an old answer: asked once again'
 $env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = $saved
 
 # No kit script dot-sources a script whose param() names one of its own parameters (that rebinds the caller's).

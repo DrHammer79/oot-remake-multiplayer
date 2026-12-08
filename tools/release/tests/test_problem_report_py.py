@@ -108,9 +108,7 @@ class Kit(unittest.TestCase):
         f.write_text("http://reports.example.org/v1/problem-report\n")
         self.assertEqual(self.kit.url(), "")
 
-    def test_at_start_without_terminal_stays_unanswered(self):
-        # the menu entry (Terminal=false) has no terminal: up to fix-auto-reports that was a kept No, never asked again
-        (self.root / "kit" / "scripts" / "problem-send-url.txt").write_text("https://kit.example.org/v1/problem-report\n")
+    def at_start(self):
         env = {k: os.environ.get(k) for k in ("OOT_COOP_PROBLEM_ADDRESS_LOOKUP", "OOT_COOP_PROBLEM_SEND_URL")}
         os.environ["OOT_COOP_PROBLEM_ADDRESS_LOOKUP"] = "off"
         os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
@@ -118,7 +116,7 @@ class Kit(unittest.TestCase):
         sys.stdin, sys.stdout = io.StringIO(""), io.StringIO()
         try:
             pr.main(["--kit", str(self.root / "kit"), "at-start"])
-            shown = sys.stdout.getvalue()
+            return sys.stdout.getvalue()
         finally:
             sys.stdin, sys.stdout = old_in, old_out
             for k, v in env.items():
@@ -126,8 +124,23 @@ class Kit(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        self.assertIn("(y/n)", shown)
-        self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "")
+
+    def test_at_start_asks_once_with_yes_by_default(self):
+        # the menu entry (Terminal=false) has no terminal: yes (owner 2026-12-08), kept, not asked again
+        (self.root / "kit" / "scripts" / "problem-send-url.txt").write_text("https://kit.example.org/v1/problem-report\n")
+        self.assertIn("(Y/n)", self.at_start())
+        s = pr.read_send_state(self.kit.send_state)
+        self.assertEqual((s["send"], s["ask"]), ("on", pr.SEND_ASK_VERSION))
+        self.assertRegex(s["install"], r"^[0-9a-f]{32}$")
+        self.assertNotIn("(Y/n)", self.at_start())
+        # an answer by hand counts: off stays off
+        pr.set_choice(self.kit, False)
+        self.assertNotIn("(Y/n)", self.at_start())
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "off")
+        # an answer to the old default-no question (no "ask") is asked once again
+        self.kit.send_state.write_text(json.dumps({"send": "off", "install": "", "asked": "2026-12-01", "crashes": []}))
+        self.assertIn("(Y/n)", self.at_start())
+        self.assertEqual(pr.read_send_state(self.kit.send_state)["send"], "on")
 
     def test_address_lookup(self):
         f = self.root / "kit" / "scripts" / "problem-send-url.txt"
@@ -166,18 +179,20 @@ class Kit(unittest.TestCase):
         self.assertEqual(self.kit.url(), "https://kit.example.org/v1/problem-report")
 
     def test_ask(self):
+        # owner 2026-12-08: Yes is the default (y, Enter, nothing in time, no terminal); n is no
         self.assertTrue(pr.ask("https://x.org/p", 1, lambda s: "y\n", out=lambda *a: None))
-        self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: "\n", out=lambda *a: None))
-        self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: None, out=lambda *a: None))
-        # no terminal (the menu entry): not an answer, asked again at a start in a terminal
-        self.assertIsNone(pr.ask("https://x.org/p", 1, out=lambda *a: None, isatty=lambda: False))
+        self.assertTrue(pr.ask("https://x.org/p", 1, lambda s: "\n", out=lambda *a: None))
+        self.assertTrue(pr.ask("https://x.org/p", 1, lambda s: None, out=lambda *a: None))
+        self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: "n\n", out=lambda *a: None))
+        self.assertFalse(pr.ask("https://x.org/p", 1, lambda s: "No\n", out=lambda *a: None))
+        self.assertTrue(pr.ask("https://x.org/p", 1, out=lambda *a: None, isatty=lambda: False))
 
     def test_ask_is_one_question_and_one_line(self):
         lines = []
         pr.ask("https://x.org/p", 1, lambda s: "n\n", out=lines.append)
         text = [l for l in lines if l.strip() and l.strip() not in ("y", "n")]
         self.assertEqual(len(text), 2)
-        self.assertIn("(y/n)", text[0])
+        self.assertIn("(Y/n)", text[0])
         self.assertIn("problem-reports off", text[1])
 
     def test_choice(self):

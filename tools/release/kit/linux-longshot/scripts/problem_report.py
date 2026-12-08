@@ -5,11 +5,11 @@ problem-send.ps1, in one file. Standard library only.
 The co-op module's problems from the finished game sessions (its warnings and errors, lines saying something failed,
 was refused, gave up, timed out or was lost, faults the guard caught, crashes), masked as collect-logs masks its zip
 (addresses, MAC addresses, the user and PC names, invite codes, passwords) and players' names, each problem in one
-report only. With sending on (asked at a start, No by default), the report of a game that had a problem or a crash
+report only. With sending on (asked at the first start, Yes by default), the report of a game that had a problem or a crash
 (and Longshot's new crash records, masked the same way) goes to the Squadala! report bot after the game closes, never
 to Longshot. A quiet session sends nothing.
 
-  problem_report.py at-start      start.sh: asks once (No in 20 s), then the local report or the queue (sent in the
+  problem_report.py at-start      start.sh: asks once (Yes in 20 s), then the local report or the queue (sent in the
                                   background)
   problem_report.py after-game-bg start.sh, once the game closed (a crash too): after-game in the background
   problem_report.py after-game    the report of those sessions, queued and sent
@@ -59,6 +59,9 @@ NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
+# The question's version kept with the answer ("ask" in problem-send.json): 2 = the default-yes question (owner
+# 2026-12-08). A kit whose answer is older (none, or the default-no question's) is asked once again.
+SEND_ASK_VERSION = 2
 SEND_TIMEOUT = 15
 # The address can change without a release: docs/problem-send-address.txt on main (first line not a # comment).
 ADDRESS_LOOKUP = "https://raw.githubusercontent.com/daurosk/oot-remake-multiplayer/main/docs/problem-send-address.txt"
@@ -254,12 +257,13 @@ def read_send_state(path):
     install = str(j.get("install") or "")
     return {"send": j.get("send") if j.get("send") in ("on", "off") else "",
             "install": install if re.fullmatch(r"[0-9a-f]{32}", install) else "",
-            "asked": str(j.get("asked") or ""), "crashes": [str(c) for c in j.get("crashes") or []]}
+            "asked": str(j.get("asked") or ""), "crashes": [str(c) for c in j.get("crashes") or []],
+            "ask": j.get("ask") if isinstance(j.get("ask"), int) and not isinstance(j.get("ask"), bool) else 0}
 
 
 def write_send_state(path, state):
     _write_json(path, {"send": state["send"], "install": state["install"], "asked": state["asked"],
-                       "crashes": state["crashes"][-200:]})
+                       "ask": int(state.get("ask") or 0), "crashes": state["crashes"][-200:]})
 
 
 class Lock:
@@ -565,6 +569,7 @@ def set_choice(kit, on):
     s = read_send_state(kit.send_state)
     s["send"] = "on" if on else "off"
     s["asked"] = time.strftime("%Y-%m-%d")
+    s["ask"] = SEND_ASK_VERSION   # (an answer by hand, --problem-reports send/nosend/off, counts as one too)
     if on and not s["install"]:
         s["install"] = secrets.token_hex(16)
     write_send_state(kit.send_state, s)
@@ -804,24 +809,23 @@ def send_queue(kit, url=None, send=upload, user="", pc=""):
 
 
 def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print, isatty=None):
-    """The question: y is yes; n, Enter or nothing in time is no. No terminal (the menu entry is Terminal=false): None,
-    nothing is sent this time and the question stays unanswered (asked again at a start in a terminal). read: tests
-    (returns a line or None); isatty: tests."""
-    q = "Send automatic problem reports to the Squadala team? (y/n)"
+    """The question (owner 2026-12-08: Yes is the default): n is no; y, Enter or nothing in time is yes; no terminal (the
+    menu entry is Terminal=false) is yes. read: tests (returns a line or None); isatty: tests."""
+    q = "Send automatic problem reports to the Squadala team? (Y/n)"
     out("")
     out(q)
     out("  Masked, only after a game with a problem. Turn off any time: bash start-squadala.sh --problem-reports off")
     if read is None:
         if not (isatty() if isatty else (sys.stdin.isatty() and sys.stdout.isatty())):
-            out("  n (no terminal: not sent; asked again at a start in a terminal)")
-            return None
-        sys.stdout.write(f"  (press y to send, n not to; no key in {seconds} s: no) ")
+            out("  y (no terminal: yes)")
+            return True
+        sys.stdout.write(f"  (press n and Enter not to send; Enter or nothing in {seconds} s: yes) ")
         sys.stdout.flush()
         ready, _, _ = select.select([sys.stdin], [], [], seconds)
         line = sys.stdin.readline() if ready else None
     else:
         line = read(seconds)
-    yes = bool(line) and line.strip().lower() in ("y", "yes")
+    yes = not (line and line.strip().lower() in ("n", "no"))
     out("y" if yes else "n")
     return yes
 
@@ -886,14 +890,15 @@ def main(argv=None):
         send_queue(kit, user=user, pc=pc)
         return 0
     if cmd == "at-start":
-        kit.update_address(send=ss["send"])
+        # asked once per question version: never answered, or answered the default-no question, is asked again
+        to_ask = ss["ask"] < SEND_ASK_VERSION
+        kit.update_address(send="" if to_ask else ss["send"])
         url = kit.url()
-        if not ss["send"] and url:
+        if to_ask and url:
             yes = ask(url)
-            if yes is not None:   # (no terminal: not an answer, see ask)
-                ss = set_choice(kit, yes)
-                print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes
-                      else "Not sent. bash start-squadala.sh --problem-reports send turns sending on later.")
+            ss = set_choice(kit, yes)
+            print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes
+                  else "Not sent. bash start-squadala.sh --problem-reports send turns sending on later.")
         if ss["send"] == "on":
             last = kit.send_dir / "result.txt"
             try:
