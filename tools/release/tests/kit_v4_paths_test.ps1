@@ -167,6 +167,41 @@ try {
     Check (((Get-KitV4LocalSet 2 0) -join ' ') -notmatch 'frame_rate_cap') 'local set: no cap'
     $cmds = @("Longshot.exe play --profile $p1 --output user", "Longshot.exe play --profile `"$(Get-KitV4ProfileDir $inst 3)`" --set a=b --output user")
     Check ((@(Get-KitV4LocalRunning $inst 4 $cmds) -join ',') -eq '3') 'running: profileC found, profile is not profileB'
+
+    # --- player N's mods: a real folder of hard links of player 1's, never a junction (Longshot 4 does not follow one)
+    $m1 = Join-Path $tmp 'mirror\profile\mods'
+    $mB = Join-Path $tmp 'mirror\profileB\mods'
+    Write-Text (Join-Path $m1 'coop-puppet\a.txt') 'one'
+    Write-Text (Join-Path $m1 'coop-puppet\sub\b.txt') 'two'
+    Write-Text (Join-Path $m1 'gone.txt') 'x'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mB) | Out-Null
+    New-Item -ItemType Junction -Path $mB -Target $m1 | Out-Null
+    $said = @(Sync-KitV4LocalMods $m1 $mB)
+    $isLink = [bool]((Get-Item -LiteralPath $mB -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    Check (-not $isLink -and -not $said -and (Test-Path -LiteralPath (Join-Path $m1 'coop-puppet\sub\b.txt'))) 'mods: the junction is a real folder, player 1''s files kept'
+    [System.IO.File]::WriteAllText((Join-Path $m1 'coop-puppet\a.txt'), 'ONE')   # (the same file written over: a hard link shows it)
+    Check ([System.IO.File]::ReadAllText((Join-Path $mB 'coop-puppet\a.txt')) -eq 'ONE' -and [System.IO.File]::ReadAllText((Join-Path $mB 'coop-puppet\sub\b.txt')) -eq 'two') 'mods: files are hard links'
+    Remove-Item -LiteralPath (Join-Path $m1 'coop-puppet\sub\b.txt'), (Join-Path $m1 'gone.txt')
+    Write-Text (Join-Path $m1 'coop-puppet\sub\b.txt') 'changed'   # (a new file in its place: linked again)
+    Write-Text (Join-Path $mB 'extra\c.txt') 'mine'
+    $said = @(Sync-KitV4LocalMods $m1 $mB)
+    Check (-not $said -and [System.IO.File]::ReadAllText((Join-Path $mB 'coop-puppet\sub\b.txt')) -eq 'changed' -and
+        -not (Test-Path -LiteralPath (Join-Path $mB 'gone.txt')) -and -not (Test-Path -LiteralPath (Join-Path $mB 'extra'))) 'mods: a changed file linked again, a removed one and a stray folder removed'
+
+    # --- row 446 on v4: game 1 closed and played again with player 1's host variables; kept when the close is not taken
+    $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
+    $lr = @{ GameExe = $ping; GameDir = (Split-Path -Parent $ping); Profile = (Join-Path $tmp 'mirror\profile'); RunLog = 'run.log' }
+    $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $env:OOT_COOP_LOCAL_HOST = $null
+    $script:seen = ''
+    $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:seen = $env:OOT_COOP_LOCAL_HOST; 'new game' }
+    Check ($r.State -eq 'restarted' -and $r.Game -eq 'new game' -and $script:seen -eq '50123:pw' -and -not $env:OOT_COOP_LOCAL_HOST) 'restart v4: closed, played again as the host, variables put back'
+    $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -Close { param($g) $false } -Launch { 'never' }
+    Check ($r.State -eq 'kept' -and -not $old.HasExited) 'restart v4: a close not taken keeps the game'
+    $old.Kill()
+    $r = Restart-KitLocalHostV4 @{ GameExe = (Join-Path $tmp 'other.exe') } $PID 1 'pw' 0 @{} -Close { $true } -Launch { 'never' }
+    Check ($r.State -eq 'kept') 'restart v4: another program''s process is not closed'
 } finally {
     $script:KitV4InfoRun = $null
     $script:KitV4PlayRun = $null
