@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 
 #include "coop/net/client.hpp"
 #include "coop/protocol/messages.hpp"
@@ -654,6 +657,7 @@ Rows RowsOf(const LocalMtx& b) {
 }
 
 struct Skeleton {
+    std::uint64_t object = 0;  // the skeleton object (the world build's x0)
     std::uint64_t local = 0;
     std::uint32_t count = 0;
     std::string model;  // "Player_Child", "Player_Adult"
@@ -676,6 +680,7 @@ std::optional<Skeleton> FindSkeleton(CoopPuppet::Guest& guest, std::uint64_t act
         return std::nullopt;
     }
     Skeleton s;
+    s.object = at;
     std::uint16_t count = 0;
     if (!ReadValue(guest, at + addr::kBoneCount, count) ||
         !ReadValue(guest, at + addr::kLocalArray, s.local) || s.local == 0 || count == 0 ||
@@ -767,6 +772,40 @@ struct Written {
     std::uint16_t bone = 0;
     float rows[12]{};
 };
+
+// anim-sync P4: one posed bone as the world build's wrap writes it into the skeleton's locals (the parts the pose has;
+// the flag bits always, as WritePose writes them: the calc skips rotation/translation/scale by those bits).
+struct PosedBone {
+    std::uint16_t index = 0;
+    std::uint32_t flag_bits = 0;  // already shifted (kFlagShift)
+    bool rotation = false, translation = false, scale = false;
+    float rows[9]{};
+    float t[3]{};
+    float s[3]{};
+};
+// One skeleton's prepared write: the object (the wrap's x0), and the local array + bone count it was prepared from.
+struct SnapTarget {
+    std::uint64_t object = 0, local = 0, actor = 0;
+    std::uint32_t count = 0;
+    std::uint8_t number = 0;  // whose pose (0: the debug puppet)
+    bool copy = false;        // a copy of another body (WriteCopies), not a puppet or piece
+    std::string model;
+    std::vector<PosedBone> bones;
+};
+// What PublishPoses hands the game threads: immutable once published; built[i] set by the wrap that wrote targets[i].
+struct Snapshot {
+    std::uint64_t made_ms = 0;
+    std::vector<SnapTarget> targets;
+    std::unique_ptr<std::atomic<std::uint8_t>[]> built;
+};
+SnapshotRcu<Snapshot> g_snapshots;  // published by PublishPoses, read by the wraps (ApplyAtWorldBuild); coop_pose.h
+std::atomic<bool> g_world_wrap{false};
+
+std::uint64_t SteadyMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
 
 // Everything but the lock, so ResetForTests can put it all back to a fresh start at once.
 struct StateData {
@@ -865,6 +904,20 @@ struct StateData {
     // carry-fable-5 (TakeWritesOf): the one watched actor and its counts.
     std::uint64_t watch_actor = 0;
     ActorWrites watch;
+    // anim-sync P4 (AtWorldBuild): the frame's prepared writes (WritePose), one per skeleton object; the snapshots
+    // published before and not freed yet (a wrap was inside); per actor, frames published and built from them this
+    // second; actors whose 'not built' line was said (once each).
+    std::vector<SnapTarget> staged;
+    bool retired_said = false;   // (the replaced snapshots themselves: g_snapshots)
+    struct BuiltCount {
+        unsigned published = 0, built = 0;
+        std::uint8_t number = 0;
+        bool copy = false;
+        std::string model;
+    };
+    std::map<std::uint64_t, BuiltCount> built_counts;
+    std::set<std::uint64_t> not_built_said;
+    std::uint64_t built_ms = 0;
 };
 struct State : public StateData {
     std::mutex mutex;
@@ -1031,10 +1084,46 @@ std::vector<std::uint64_t> HeldPieces(CoopPuppet::Guest& guest, std::uint64_t ac
 
 // Calc thread, under the lock: the pose onto a puppet's skeleton.
 // `as_id` (row 316, a fairy): the id the actor's skeleton counts as, in place of its own model's.
+// anim-sync P4: with the world wrap (AtWorldBuild) and no as_id (Navi's stays direct) the pose is only prepared here,
+// written by ApplyAtWorldBuild at the skeleton's world build after its AS (PublishPoses); the old kept/overwritten
+// probe is blind to the AS (probe-anim-p4) and is not run then (PublishPoses counts built instead).
 bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose,
-               std::optional<std::uint32_t> as_id = std::nullopt) {
+               std::optional<std::uint32_t> as_id = std::nullopt, std::uint8_t number = 0, bool copy = false) {
     const auto skel = FindSkeleton(guest, actor);
     if (!skel || (as_id ? *as_id : SkeletonId(skel->count, skel->model)) != pose.skeleton) return false;
+    if (!as_id && g_world_wrap.load(std::memory_order_relaxed)) {
+        SnapTarget t{skel->object, skel->local, actor, skel->count, number, copy, skel->model, {}};
+        t.bones.reserve(pose.bones.size());
+        for (const BonePose& b : pose.bones) {
+            if (b.bone >= skel->count) continue;
+            PosedBone p;
+            p.index = b.bone;
+            p.flag_bits = (std::uint32_t{b.flags} << addr::kFlagShift) & addr::kFlagMask;
+            if (b.rotation) {
+                const Rows r = QuatToRows(*b.rotation);
+                std::copy_n(r.data(), 9, p.rows);
+                p.rotation = true;
+            }
+            if (b.translation) {
+                std::copy_n(b.translation->data(), 3, p.t);
+                p.translation = true;
+            }
+            if (b.scale) {
+                std::copy_n(b.scale->data(), 3, p.s);
+                p.scale = true;
+            }
+            t.bones.push_back(p);
+        }
+        // (one write per skeleton a frame, the last as the direct write's last would have been)
+        const auto same = std::find_if(s.staged.begin(), s.staged.end(),
+                                       [&](const SnapTarget& o) { return o.object == t.object; });
+        if (same != s.staged.end()) {
+            *same = std::move(t);
+        } else {
+            s.staged.push_back(std::move(t));
+        }
+        return true;
+    }
     std::vector<LocalMtx> bones(skel->count);
     if (!guest.Read(skel->local, bones.data(), bones.size() * sizeof(LocalMtx))) return false;
 
@@ -1114,6 +1203,8 @@ void ResetForTests() {
     std::lock_guard lock(s.mutex);
     static_cast<StateData&>(s) = StateData();
     g_as_shown.store(0, std::memory_order_relaxed);
+    g_snapshots.Reset();
+    g_world_wrap.store(false);
 }
 
 bool AsShown(std::uint8_t number) {
@@ -1207,7 +1298,7 @@ Wrote WriteFor(State& s, CoopPuppet::Guest& guest, std::uint8_t number, std::uin
         }
     }
     if (!pose) return Wrote::none;
-    return WritePose(s, guest, actor, *pose) ? Wrote::written : Wrote::refused;
+    return WritePose(s, guest, actor, *pose, std::nullopt, number) ? Wrote::written : Wrote::refused;
 }
 
 }  // namespace
@@ -1318,8 +1409,10 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                    " written/s, " + std::to_string(s.refused) + " refused/s; held pieces " +
                    std::to_string(s.pieces_outbox.size()) + " ours, " +
                    std::to_string(s.pieces_sent_n) + " sent/s, " + std::to_string(s.pieces_written) +
-                   " written/s; Navi " + std::to_string(s.navi_sent_n) + " sent/s; last write kept " +
-                   std::to_string(s.kept) + ", overwritten " + std::to_string(s.overwritten) +
+                   " written/s; Navi " + std::to_string(s.navi_sent_n) + " sent/s; " +
+                   // anim-sync P4: at the world build, built from ours or not (the old probe is blind to the AS)
+                   (AtWorldBuild() ? "at the world build: built " : "last write kept ") + std::to_string(s.kept) +
+                   (AtWorldBuild() ? ", not built " : ", overwritten ") + std::to_string(s.overwritten) +
                    // anim-sync-all P1 (N1, B4): our copies' poses sent (bones in the newest), theirs written on our
                    // copies, whether the copy's game kept them, and copies still waiting for a whole track (B3).
                    "; copies " + std::to_string(s.copies_outbox.size()) + " ours, " +
@@ -1455,7 +1548,7 @@ void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& target
         const auto pose = track->At(now_ms, CoopShowDelay::Us(t.number) / 1000);
         if (!pose) continue;
         const unsigned kept = s.kept, overwritten = s.overwritten;
-        if (WritePose(s, guest, t.actor, *pose)) {
+        if (WritePose(s, guest, t.actor, *pose, std::nullopt, t.number, true)) {
             ++s.copies_written;
             s.copies_kept += s.kept - kept;
             s.copies_overwritten += s.overwritten - overwritten;
@@ -1482,6 +1575,126 @@ bool DrivesCopyActor(std::uint64_t actor, std::uint64_t now_ms) {
     std::lock_guard lock(s.mutex);
     const auto it = s.copy_targets.find(actor);
     return it != s.copy_targets.end() && DrivesCopyLocked(s, it->second.number, it->second.skeleton, now_ms);
+}
+
+void SetWorldWrap(bool in) { g_world_wrap.store(in); }
+
+bool AtWorldBuild() { return g_world_wrap.load(std::memory_order_relaxed); }
+
+bool FormPoseOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_FORM_POSE");
+        return v == nullptr || std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
+namespace {
+
+// Calc thread, under the lock: a snapshot taken back from the game threads, counted per actor (published, built).
+void Tally(State& s, const Snapshot& old) {
+    for (std::size_t i = 0; i < old.targets.size(); ++i) {
+        const SnapTarget& t = old.targets[i];
+        const bool built = old.built[i].load(std::memory_order_relaxed) != 0;
+        auto& c = s.built_counts[t.actor];
+        ++c.published;
+        c.built += built ? 1 : 0;
+        c.number = t.number;
+        c.copy = t.copy;
+        c.model = t.model;
+        // (the old kept/overwritten counts now mean: drawn from ours or not, the blind probe being off)
+        ++(built ? s.kept : s.overwritten);
+        if (t.copy) ++(built ? s.copies_kept : s.copies_overwritten);
+        if (t.actor == s.watch_actor) ++(built ? s.watch.kept : s.watch.overwritten);
+    }
+}
+
+}  // namespace
+
+void PublishPoses() {
+    if (!g_world_wrap.load(std::memory_order_relaxed)) return;
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    // Nothing staged: nothing published (null), so every skeleton build takes the fast path again (audit v4-17 #2).
+    std::unique_ptr<Snapshot> snap;
+    if (!s.staged.empty()) {
+        snap = std::make_unique<Snapshot>();
+        snap->made_ms = SteadyMs();
+        snap->targets = std::move(s.staged);
+        snap->built = std::make_unique<std::atomic<std::uint8_t>[]>(snap->targets.size());
+        for (std::size_t i = 0; i < snap->targets.size(); ++i) snap->built[i].store(0, std::memory_order_relaxed);
+    }
+    s.staged.clear();
+    // (SnapshotRcu, coop_pose.h: a replaced snapshot is freed once every wrap that may hold it has left)
+    // (Tally runs on the replaced snapshot inside Publish, before its Reclaim can free it: audit v4-17 round 2)
+    g_snapshots.Publish(std::move(snap), [&s](const Snapshot& old) { Tally(s, old); });
+    if (g_snapshots.Held() > 64 && !s.retired_said) {
+        s.retired_said = true;
+        Say(s, "the world build's wraps held a snapshot over 64 frames (" + std::to_string(g_snapshots.Held()) +
+                   " not freed yet)");
+    }
+    const std::uint64_t now = SteadyMs();
+    if (now - std::min(now, s.built_ms) < 1000) return;
+    s.built_ms = now;
+    // design-anim-sync-p4-r3 step 4 (case b): a copy published a whole second and never built from its skeleton (the
+    // skeleton we write is not the one drawn): said once per actor, debug or not.
+    for (const auto& [actor, c] : s.built_counts) {
+        if (c.published == 0 || c.built != 0 || !s.not_built_said.insert(actor).second) continue;
+        if (s.log) {
+            s.log("pose: P" + std::to_string(c.number) + "'s " + (c.model.empty() ? std::string("?") : c.model) +
+                  (c.copy ? " copy" : " puppet") + " was not built from its skeleton this second (published " +
+                  std::to_string(c.published) + ", built 0): culled, or the skeleton written is not the one drawn");
+        }
+    }
+    s.built_counts.clear();
+}
+
+bool ApplyAtWorldBuild(CoopPuppet::Guest& guest, std::uint64_t skeleton) {
+    if (skeleton == 0 || g_snapshots.Empty()) return false;  // (the fast path)
+    const auto pin = g_snapshots.Enter();
+    const Snapshot* snap = pin.snap;
+    bool wrote = false;
+    if (snap != nullptr) {
+        for (std::size_t i = 0; i < snap->targets.size(); ++i) {
+            const SnapTarget& t = snap->targets[i];
+            if (t.object != skeleton) continue;
+            // review-design-anim-sync-p4-r3 item 2: a snapshot is up to a frame old; a freed actor's skeleton address
+            // reused by another model must get nothing of ours: its local array and bone count must still be ours.
+            std::uint64_t local = 0;
+            std::uint16_t count = 0;
+            const std::uint64_t now = SteadyMs();
+            if (now - std::min(now, snap->made_ms) > kSnapshotMaxMs ||
+                !guest.Read(skeleton + addr::kLocalArray, &local, sizeof local) || local != t.local ||
+                !guest.Read(skeleton + addr::kBoneCount, &count, sizeof count) || count != t.count) {
+                break;
+            }
+            for (const PosedBone& b : t.bones) {
+                if (b.index >= t.count) continue;
+                const std::uint64_t at = t.local + std::uint64_t{b.index} * addr::kLocalStride;
+                LocalMtx m;
+                if (!guest.Read(at, &m, sizeof m)) continue;
+                m.flags = (m.flags & ~addr::kFlagMask) | b.flag_bits;
+                if (b.rotation) {
+                    for (std::size_t row = 0; row < 3; ++row) {
+                        for (std::size_t col = 0; col < 3; ++col) m.rows[row * 4 + col] = b.rows[row * 3 + col];
+                    }
+                }
+                if (b.translation) std::copy_n(b.t, 3, m.translation);
+                if (b.scale) std::copy_n(b.s, 3, m.scale);
+                wrote = guest.Write(at, &m, sizeof m) || wrote;
+            }
+            snap->built[i].store(1, std::memory_order_relaxed);
+            break;
+        }
+    }
+    g_snapshots.Leave(pin);
+    return wrote;
+}
+
+std::size_t RetiredForTests() {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    return g_snapshots.Held();
 }
 
 namespace {

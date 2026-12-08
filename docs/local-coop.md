@@ -52,6 +52,10 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
   screen on the wrong monitor the launcher puts it back as a window filling its monitor and says to set
   that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
 - Every game still starts windowed, so several games never stack full screen on one monitor.
+- Longshot 4: a game restarted from its own settings (Output resolution, then Restart now) comes back in
+  the same session, in its place (full screen on its own monitor, or its part of the shared screen), with
+  the launcher's run values (they are never saved); a setting you changed in that game is yours. A window
+  you dragged or resized by hand comes back in its launcher place.
 - The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
   (a monitor in `local_monitors` that is gone, fewer monitors than players for `monitors`). The start
   still goes on with a Problem: the shared or other monitor it says.
@@ -60,6 +64,28 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
 - A game that moves to a monitor with another scale (DPI) is sized for that monitor's scale.
 - `local_players` (2-4, the window's count; a 0.13.x `hookshot\local-players.txt` is still read once
   for it and no longer written).
+
+## Two monitors
+
+Own monitor each: every player's game opens full screen on its own monitor, at that monitor's size.
+Choose it **before the games open**, in the setup window of `Start Squadala Local Co-op.bat`:
+
+1. Open the setup window (Enter on the bat; or **S** while `Start Squadala.bat` starts).
+2. Set **a game each** and the layout **Own monitor each** (`local_layout = monitors`). The picture of your
+   monitors shows each player's box; pick the monitor for each player (`local_monitors`).
+3. Press **Enter**. Each game opens on its monitor. The picture's shape follows that monitor, so a full
+   screen is not a narrow band: a game takes the shape of its part of the screen when it starts, which is why the
+   choice has to be made before the games open.
+
+If you pick a shared layout (side by side, top and bottom, quarters) the games share one monitor in windows.
+
+Use **Start Squadala Local Co-op** for this, not Nucleus Co-op. Nucleus Co-op is for 0.13.x kits only; on
+0.14.0 the kit's own local co-op does the same job and also has this setup window.
+
+Changing the resolution in a game (Insert menu, Output resolution, Restart now): in 0.14.0 the game comes
+back in the same session, and the run's values the kit gave it (resolution, frame rate cap, field of view,
+Skip title) outlive Longshot's own restart. They are never saved to `settings.toml`: a setting the player
+changes in game wins. A window dragged or resized by hand comes back in the place the kit gave it.
 
 ## How it is built
 

@@ -227,11 +227,17 @@ try {
         $res = Join-Path $tmp 'result4.txt'
         $null = @(Add-KitLocalCoopV4 $kit4 $inst 3 50123 'pw' 4242 $res -Restart -PlaceSeconds 2 -Settle 0 6>$null)
         $txt = if (Test-Path -LiteralPath $res) { [System.IO.File]::ReadAllText($res) } else { '' }
+        $inst4 = Join-Path $inst.Version 'squadala\local-players\instances.txt'
+        $listed = if (Test-Path -LiteralPath $inst4) { [System.IO.File]::ReadAllText($inst4) } else { '' }
+        Check ($listed -match "(?m)^2=$([regex]::Escape($p2))\r?$" -and $listed -match "(?m)^3=$([regex]::Escape((Get-KitV4ProfileDir $inst 3)))\r?$") "add v4: instances.txt in the module home lists the session's profiles for game 1's page [$($listed -replace '\r?\n', ' | ')]"
+        Remove-Item -LiteralPath $inst4 -Force -ErrorAction SilentlyContinue
         Check ($script:plays.Count -eq 0 -and $txt -match 'failed=2,3' -and $txt -match 'problem=Local co-op: game 1 \(the host\) closed right after its start' -and ($script:notes -join ' ') -match 'closed after its restart') "add v4: a restarted game 1 that closed at once fails the others [$($txt -replace '\r?\n', ' | ')]"
         $script:plays = @()
         $script:KitLocalClosed = @()
         $out = @(Start-KitLocalCoopV4 $kit4 $inst 3 -PlaceSeconds 2 -Settle 0 6>$null)
         Check ($out.Count -eq 0 -and ($script:plays -join ',') -eq $p1 -and ($script:KitLocalClosed -join ',') -eq '1') "start v4: a game 1 that closed at once starts no other game [$($script:plays -join ',')]"
+        $listed = if (Test-Path -LiteralPath $inst4) { [System.IO.File]::ReadAllText($inst4) } else { '' }
+        Check (@($listed -split "\r?\n" | Where-Object { $_ }).Count -eq 2 -and $listed -match "(?m)^3=$([regex]::Escape((Get-KitV4ProfileDir $inst 3)))\r?$") "start v4: instances.txt lists players 2-3 (game 1 counts 3 games, not 2) [$($listed -replace '\r?\n', ' | ')]"
         # (fix-354 round 2: game 1 up through Wait-KitV4LocalHost, then closed while 2..N are placed: said as a closed game,
         # no error. The old `1 + @(...)` threw op_Addition here: no closed line, no KitLocalClosed, no games returned)
         $live2 = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru

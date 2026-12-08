@@ -784,6 +784,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.race_dropped;
     return;
   }
+  if (const auto* ride = std::get_if<PlayerRide>(&message)) {
+    // anim-sync-all P3: whose horse is out (HORSE_HIT); relayed as before below.
+    c.ride_us = now_us;
+    c.ride_flags = ride->flags;
+  }
   if (std::holds_alternative<LocalJoin>(message) || std::holds_alternative<LocalLeave>(message) ||
       std::holds_alternative<LocalSample>(message) || std::holds_alternative<LocalMessage>(message)) {
     on_local(id, c, message, now_us);
@@ -914,6 +919,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (std::holds_alternative<PvpStrike>(message)) {
     on_pvp_strike(id, c, message, now_us);
+    return;
+  }
+  if (std::holds_alternative<HorseHit>(message)) {
+    on_horse_hit(id, c, message, now_us);
     return;
   }
   if (std::holds_alternative<PvpResult>(message)) {
@@ -1460,6 +1469,40 @@ void Session::on_pvp_strike(ConnectionId id, Connection& c, Message& message,
   pending.push_back({c.number, m.seq, now_us});
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_strikes_relayed;
+  ++stats_.relayed;
+}
+
+namespace {
+// anim-sync-all P3: at most this many horse hits a second from one hitter, and a PLAYER_RIDE older than this is no
+// horse out (the rider's game sends one at least every 150 ms while she is out; CoopRide::Rides::kStaleUs).
+constexpr std::size_t kHorseHitsPerSecond = 10;
+constexpr std::uint64_t kHorseRideFreshUs = 1'000'000;
+}  // namespace
+
+// A horse hit goes to the horse's player only, in the hitter's scene, while that player's PLAYER_RIDE is fresh
+// (its horse is out). A ridden horse can throw its rider, so a hit on one passes only while PvP is on (Q1); a free
+// horse always. The owner's game decides what the hit does.
+void Session::on_horse_hit(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
+  const auto target = connection_of(std::get<HorseHit>(message).owner);
+  const auto it = target ? connections_.find(*target) : connections_.end();
+  const bool out = it != connections_.end() && it->second.ride_us != 0 &&
+                   now_us - it->second.ride_us < kHorseRideFreshUs &&
+                   (it->second.ride_flags & (kRideRiding | kRideFree)) != 0;
+  const bool ridden = out && (it->second.ride_flags & kRideRiding) != 0;
+  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_) ||
+      !set_sender(message, c.number)) {
+    ++stats_.horse_hits_dropped;
+    return;
+  }
+  auto& times = c.horse_hit_times;
+  while (!times.empty() && now_us - times.front() >= kPvpSecondUs) times.pop_front();
+  if (times.size() >= kHorseHitsPerSecond) {
+    ++stats_.horse_hits_flood;
+    return;
+  }
+  times.push_back(now_us);
+  send(*target, kChannelOwnership, message);
+  ++stats_.horse_hits_relayed;
   ++stats_.relayed;
 }
 
@@ -4038,6 +4081,7 @@ std::string rate_limited_text(const Stats& stats, std::size_t most) {
       case MessageType::navi_sample: return "NAVI_SAMPLE";
       case MessageType::navi_state: return "NAVI_STATE";
       case MessageType::player_ride: return "PLAYER_RIDE";
+      case MessageType::horse_hit: return "HORSE_HIT";
       case MessageType::lift_place: return "LIFT_PLACE";
       case MessageType::form_moves: return "FORM_MOVES";
       case MessageType::local_sample: return "LOCAL_SAMPLE";

@@ -598,6 +598,29 @@ A player test: B saw A's slingshot pulled back with a seed in it, and it stayed 
 - `LICHII_COOP_DEBUG_POSE=1` adds `held pieces <n> ours, <n> sent/s, <n> written/s` to the line it logs each second.
 - Not run in a game yet: that the band is a bone animation (and not, say, a material swap) and that the game does not undo the write.
 
+### Write point: the world build (anim-sync P4)
+
+probe-anim-p4 showed the world matrices (skeleton +0x20) are built from the locals (+0x18), and that an actor with an AS
+running rewrites its locals after the first-SVC write and before that build, so its own AS was drawn ('world follows
+ours 1/60'): every form copy, a carrying real Player, a `LICHII_COOP_POSE_AS=1` puppet. design-anim-sync-p4-r3 moves the
+write to the entry of the skeleton's world build (nn::g3d's world calc, five variants: main+0x14e0720, +0x14e0960,
++0x14e0a80, +0x14e0d00, +0x14e0ff0), where the locals are final and no matrix is made yet: v3 patch 0082 (wrap 12), v4
+patches-v4 0033 (entry sites `coop.poseWorld1..5` beside Longshot's own `actors.pose*`, run after them).
+
+- **Prepared, then applied.** With the wrap (the world hello's bit 12; log `coop: pose: the skeletons' world build
+  wrapped`), `WritePose` only prepares the posed bones of each skeleton (puppets, held pieces, the holder real Player,
+  Epona/shot/form copies); `Director::PoseFrame` publishes them once a frame (`CoopPose::PublishPoses`, one immutable
+  snapshot, no lock the game waits on), and the wrap writes them into the locals (`ApplyAtWorldBuild`) only while the
+  skeleton's local array and bone count (+0x18, u16 +0x48) are still the ones prepared from and the snapshot is under
+  250 ms old (a reused skeleton address gets nothing). Navi's pose stays a direct write (row 316, proved there).
+- **Forms.** Our live form is a pose source (`SourceKind::form`); each other game writes it on its form copy
+  (`CoopFormCopiesGame::PoseTargets`), only with the wrap; the copy's own AS keeps playing FORM_MOVES' moves (sounds,
+  effects, sensors) under it. `LICHII_COOP_FORM_POSE=0` turns the form part off.
+- **Proof lines.** `LICHII_COOP_DEBUG_POSE=1`: `at the world build: built <n>, not built <n>` in the line a second; the
+  carry line says `its world was built from them <n>, not <n>`. Without the debug switch, once per actor: `P<n>'s <model>
+  copy was not built from its skeleton this second (published <p>, built 0)` (culled, or not the drawn skeleton).
+- Without the wrap (an older game exe): the first-SVC writes as before, and no form copy is written.
+
 ### Not done (pose)
 
 1. The AS commands stop only while poses arrive and are written on the puppet (`Drives` and `Writes`). puppet-anim (player reports #36, #41: puppets stuck in one animation): before, a stream that stopped left its last pose written on the puppet every frame for ever, and poses of a skeleton the puppet does not have (refused) still kept its AS commands off, so it stood frozen. Now a body track older than `kFreshMs` (1 s) is not written, the director goes by `Drives && Writes`, and while the copy drives it forgets the slot's last played command, so the handover plays their current command at once. A backstop beside it (Hot Onion's idea): on the AS path the director reads the command the puppet's own slot 0 plays (slot +0x10) every 750 ms (`kBackstopMs`); when two reads in a row find another command than its player's (a play the game dropped, a one-shot it ended), it is played again through 0x2022a0 and its frame set, and the log says `P<n> backstop: its own animation is '<x>', not '<y>': played again (<n> so far)` (the first three, then every 20th). In their cutscene (hold) the puppet no longer only freezes: their command (the event's, such as holding up a chest's item, player report #36) is played as in show, and the next frame the puppet's slot 0 is read back; when it does not name that command (the puppet has no such animation), the log says `P<n> has no '<x>' (their cutscene, its own is '<y>'): held at its frame`, that command is not tried again in this hold, and the puppet is held at its frame as before (issue 194).
@@ -770,11 +793,14 @@ Log lines: the rider's game `coop: ride: we ride Animal_Epona_Adult, sending PLA
 | Lon Lon quest, Ingo's race | A game that has not won her (`Get_Epona` below `Complete`) sends only while it rides, as before: the ranch's Epona is every game's own placement, and a free copy would stand inside the real one. Copies have no AI, physics or riding, so nothing of another player's horse reaches the quest (row 150's fix is the quest catch-up, [flags.md](flags.md)) |
 | A player without Epona (child, or before the quest) | Sees the others' Eponas as copies; has none of their own to send. A child owner is in the past: no adult Epona is drawn for them |
 | Horseback archery | The rider's game only; the others see rider and horse |
-| Bumping | The copy has no body: it cannot push another game's Link or its Epona |
+| Bumping | The copy has no body to stand on or push with (its only physics is her target sensor, below): it cannot push another game's Link or its Epona |
+| Hitting her (anim-sync-all P3) | The copy has Epona's target sensor (`TgtBody` on the Animal layer, tracking `Spine_1`), her `SensorHitRef` (`Horse`) and a Life of its own (her `Animal_Horse` one with no calculator extension and no save sync, as the `_Pvp` copies'), all cut from her pack (`tools/puppet_pack` `ride_hit`). Our Link's sword, a held piece or our shot hits it as it hits her in the owner's game; the hook keeps its Life up and sends the hit as `HORSE_HIT` ([protocol.md](protocol.md), "Horse hits") to her player, whose game replays it on the real Epona. A ridden horse only while PvP is on. A pack built before this has a copy that cannot be hit (make-puppet-pack.cmd again) |
 | Solo, or co-op idle | Nothing is sent or read without a session (`Frame` returns before the walk) |
 | Race mode | The horse is part of how a player looks, like the puppet, not world state: it is drawn wherever that player's puppet is drawn, and nothing of it is kept or shared |
 
 Whether the game has won her is asked once a second from the save's own horse list (`OwnedHorseList.ActorName` holds `Animal_Epona_Adult`; row 294, [flags.md](flags.md): a shared `Get_Epona` `Complete` now comes with her). Log lines: `coop: ride: Epona is ours (Get_Epona Complete)...`, `coop: ride: our Epona is out with nobody on her at X Y Z, sending PLAYER_RIDE free`, `our Epona has us on her again`, `our Epona is gone, off sent`; the other games `coop: ride: P<n>'s Animal_Epona_Adult is here, nobody on her (horse copy CoopRide_Epona)`, `P<n> rides Animal_Epona_Adult (horse copy CoopRide_Epona, the same copy)`, `P<n>'s Animal_Epona_Adult waits, nobody on her (the same copy)`, `P<n>'s horse gone (copy deleted)`.
+
+Horse hit log lines: the hitter's game `coop: horse hit: horse copy hit (P<n>'s Epona, counted <a>, attack ...): HORSE_HIT ...` (or `... not sent: <why>`); the owner's `coop: horse hit: P<n> hit our Epona (...): the game's hit replayed on her, amount <a> ...` or `P<n>'s hit for P<m>'s Epona dropped (<why>)`. Not checked in game: that our Link's blade hits the copy's sensor (N3) and that a replayed hit makes the real Epona react as in solo (N4).
 
 Not checked in game: that the rider's place while riding is the saddle (the offset copes either way), that `Animal_Epona_Adult` is the horse you ride (Epona's adult pack; the child one cannot be ridden), and that the stand-in plays the horse's commands by the names slot 0 shows.
 

@@ -83,6 +83,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
+#include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_life_gauge.h"
@@ -176,6 +177,7 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -210,6 +212,7 @@
 #include "hos_coop_pane_text.h"
 #include "hos_coop_host.h"
 #include "hos_coop_world.h"
+#include "hos_coop_pose_world.h"
 #include "hos_coop_view.h"
 #include "hos_coop_turn.h"
 #include "coop_export_guard.h"
@@ -607,9 +610,11 @@ void SetBossOrders() {
         return;
     }
     t.SetOn(on);
-    LOG_INFO(Core, "coop: bosses: battle manager orders {} ({})", on ? "shared" : "each game's own",
+    LOG_INFO(Core, "coop: bosses: battle manager orders {} ({}; Ganondorf's floor tiles {})",
+             on ? "shared" : "each game's own",
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
-                                              : "not wrapped in this hookshot.exe");
+                                              : "not wrapped in this hookshot.exe",
+             WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
 }
 
 // Rows 222, 286 (coop_boss_shooter_table.h): the owner's game decides a boss's shots, when this hookshot.exe wraps
@@ -3175,6 +3180,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_KILL_COUNT)
                          ? "wrapped (no kill counts in the Boss Rush hall, for a copy, or with another enemy's hit)"
                          : "not wrapped in this hookshot.exe (patch 0070): every death the game counts adds a kill");
+            CoopPose::SetWorldWrap(WrapIn(HOS_COOP_WRAP_POSE_WORLD));
+            LOG_INFO(Core, "coop: pose: the skeletons' world build {}",
+                     WrapIn(HOS_COOP_WRAP_POSE_WORLD)
+                         ? "wrapped (the others' poses are written after the copies' own AS, before their matrices)"
+                         : "not wrapped in this game (patch 0082, patches-v4 0033): poses at the first SVC, form copies none");
             LOG_INFO(Core, "coop: navi pos: Navi's fly-to point {}",
                      WrapIn(HOS_COOP_WRAP_NAVI_POS)
                          ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
@@ -3455,6 +3465,22 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 CoopPvpNative::TheCopySteps().Note(hit);
             }
         }
+        // anim-sync-all P3 (coop_horse_hit.h): another player's horse copy's hits, noted here as a _Pvp copy's are.
+        if (taken_copy && CoopHorseHit::TheLives().Holds(a) &&
+            CoopHorseHit::TheSteps().Moved(a, CoopHitReplay::Fingerprint(*taken_copy),
+                                           replay_taken != CoopHitReplay::kNoId)) {
+            CoopPvpNative::CopyStepHit hit;
+            hit.life = a;
+            hit.sum = *sum;
+            if (std::int32_t hurt = 0; CoopRuntime::Read(a + CoopPvpNative::kCopyLifeHurt, &hurt, sizeof hurt)) {
+                hit.sum = hurt;
+            }
+            if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, hit.record.data(), sizeof hit.record) &&
+                CoopPvpNative::RecordHasAttack(hit.record)) {
+                hit.attacker = CoopHitReplay::ResolveAttacker(hit.record, CoopRuntimeRead);
+                CoopHorseHit::TheSteps().Note(hit);
+            }
+        }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
@@ -3524,6 +3550,15 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (CoopPvpNative::TheCopyLives().Holds(a)) {
             if (const auto life = life_now()) {
                 if (const auto held = CoopPvpNative::TheCopyLives().Step(a, *life, *sum)) {
+                    *sum = *held;
+                }
+            }
+        }
+        // anim-sync-all P3: a horse copy takes the hit and its reaction (the hitter's spark), never its death; her
+        // owner's game decides what the hit does to her (HORSE_HIT).
+        if (CoopHorseHit::TheLives().Holds(a)) {
+            if (const auto life = life_now()) {
+                if (const auto held = CoopHorseHit::TheLives().Step(a, *life, *sum)) {
                     *sum = *held;
                 }
             }
@@ -3716,6 +3751,18 @@ void SayOurRefusedRequest(std::uint64_t arg, const char* name) {
 
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_POSE_WORLD) {
+        // anim-sync P4 (patch 0082 / patches-v4 0033, hos_coop_pose_world.h): a skeleton's world build (x0 the skeleton
+        // object), its locals final (the AS wrote them). The newest published poses for that skeleton are written into
+        // its locals here, so the world the game draws is built from the sender's pose (CoopPose::ApplyAtWorldBuild:
+        // the local array and bone count must still be the ones prepared from). The game's function always runs.
+        // Hottest of all (every skeleton, every frame, job threads): first here, one atomic load when nothing is posed.
+        if (phase == 0) {
+            BridgeGuest guest;
+            CoopPose::ApplyAtWorldBuild(guest, x[0]);
+        }
         return 0;
     }
     if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {
@@ -4119,6 +4166,37 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         x[0] = 1;
         return 1;
     }
+    if (id == HOS_COOP_WRAP_BOSS_TILE && phase == 0) {
+        // Ganondorf's floor tiles (P3, coop_boss_orders.h): a tile's handler (x0 its node, x1 the message: +4 type).
+        // A mark feeds this game's sweep (the tile's placement hash, as the walk reads it); a copy's own fall is
+        // skipped once the owner's matching mask came (1: the handler does not run; x0 1, what it always returns).
+        CoopBossOrders::Table& t = CoopBossOrders::TheTable();
+        namespace oa = CoopBossOrders::addr;
+        std::uint32_t type = 0;
+        if (x[1] == 0 || !CoopRuntime::Read(x[1] + oa::kMessageType, &type, sizeof type) ||
+            !CoopBossOrders::IsTileMessage(type) || !t.On()) {
+            return 0;
+        }
+        std::uint64_t context = 0, owner = 0, actor = 0;
+        if (!CoopRuntime::Read(x[0] + oa::kNodeContext, &context, sizeof context) || context == 0 ||
+            !CoopRuntime::Read(context + oa::kContextOwner, &owner, sizeof owner) || owner == 0 ||
+            !CoopRuntime::Read(owner + oa::kOwnerActor, &actor, sizeof actor)) {
+            actor = 0;
+        }
+        std::uint64_t hash = 0;
+        if (type == oa::kTypeTileMark && actor != 0) {
+            std::uint64_t placement = 0;
+            if (!CoopRuntime::Read(actor + oa::kActorPlacement, &placement, sizeof placement) || placement == 0 ||
+                !CoopRuntime::Read(placement + oa::kPlacementHash, &hash, sizeof hash)) {
+                hash = 0;  // (a zero hash makes the sweep unsound: not synced, as before)
+            }
+        }
+        if (!t.OnTileReceive(x[0], actor, type, hash, t_own_call)) {
+            return 0;
+        }
+        x[0] = 1;
+        return 1;
+    }
     if (id == HOS_COOP_WRAP_ATTENTION_PICK && phase == 0) {
         // Row 337 root fix (patch 0051, hos_coop_attention_pick.h): an attention receiver's pick (x0 the receiver,
         // x1 the ActionType mask, w2 / w3). For our downed child's receiver and (0, -1, -1) the dbno body answers the
@@ -4259,14 +4337,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // read and a compare for every other actor. Row 44 (patch 0057, hos_coop_pose_play2.h): the game's other
         // play request main+0xace1b0 takes the same request and answer; the Player's own 'Move' (and the adult's
         // 'DamageS') play through it, so without it the held Link was drawn upright every frame (rc17d).
-        // lift-anim-0131 (coop_carried_pose.h): the same for our carried Link held in the carried pose, and for a third
-        // game's carriers' real Players held in their carry (TheCarriers, only while one is held).
+        // lift-anim-0131 (coop_carried_pose.h): the same for a third game's carriers' real Players held in their carry
+        // (TheCarriers, only while one is held). Our own carried Link is no longer held in a pose here
+        // (design-carry-free-actions P3: it plays the game's own Wait and items in the hands).
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
-        const std::uint64_t carried = CoopCarriedPose::TheBody().HeldActor();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
         std::uint64_t actor = 0;
-        if ((held == 0 && carried == 0 && !carriers) || !CoopRuntime::Read(x[0], &actor, sizeof actor) || actor == 0 ||
-            (actor != held && actor != carried && !carriers)) {
+        if ((held == 0 && !carriers) || !CoopRuntime::Read(x[0], &actor, sizeof actor) || actor == 0 ||
+            (actor != held && !carriers)) {
             return 0;
         }
         std::int32_t slot = -1;
@@ -4277,10 +4355,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             !CoopRuntime::Read(text, name, sizeof name - 1)) {
             return 0;
         }
-        if (actor == held      ? CoopDbno::Body::TheCrawl().SkipPlay(actor, slot, std::string_view(name))
-            : actor == carried ? CoopCarriedPose::TheBody().SkipPlay(actor, slot, std::string_view(name))
-                               : CoopCarriedPose::TheCarriers().SkipPlay(actor, slot, std::string_view(name),
-                                                                         CoopCarriedPose::SteadyMs())) {
+        if (actor == held ? CoopDbno::Body::TheCrawl().SkipPlay(actor, slot, std::string_view(name))
+                          : CoopCarriedPose::TheCarriers().SkipPlay(actor, slot, std::string_view(name),
+                                                                    CoopCarriedPose::SteadyMs())) {
             x[0] = 1;
             return 1;
         }
@@ -4301,8 +4378,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // straight, past 0049's and 0057's requests: rc17f, a held downed Link drawn upright, 0 skips). On our downed
         // Link held in a lying pose (his controller), slot 0, the game's own command is answered "played" (1) and not
         // played. Fast: one compare for every other controller.
-        // lift-anim-0131: the same for our carried Link's controller and a third game's held carriers'
-        // (coop_carried_pose.h).
+        // lift-anim-0131: the same for a third game's held carriers' controllers (coop_carried_pose.h; our own
+        // carried Link is not held since design-carry-free-actions P3).
         const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
         // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy is a body (phase 6:
         // a boss's and its parts' too). Its
@@ -4330,9 +4407,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
-        const std::uint64_t carried = CoopCarriedPose::TheBody().HeldController();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
-        if (x[0] == 0 || (x[0] != held && x[0] != carried && !carriers) || slot != 0) {
+        if (x[0] == 0 || (x[0] != held && !carriers) || slot != 0) {
             return 0;
         }
         std::uint64_t text = 0;
@@ -4341,10 +4417,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             !CoopRuntime::Read(text, name, sizeof name - 1)) {
             return 0;
         }
-        if (x[0] == held      ? CoopDbno::Body::TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))
-            : x[0] == carried ? CoopCarriedPose::TheBody().SkipSlotPlay(x[0], slot, std::string_view(name))
-                              : CoopCarriedPose::TheCarriers().SkipSlotPlay(x[0], slot, std::string_view(name),
-                                                                            CoopCarriedPose::SteadyMs())) {
+        if (x[0] == held ? CoopDbno::Body::TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))
+                         : CoopCarriedPose::TheCarriers().SkipSlotPlay(x[0], slot, std::string_view(name),
+                                                                       CoopCarriedPose::SteadyMs())) {
             x[0] = 1;
             return 1;
         }

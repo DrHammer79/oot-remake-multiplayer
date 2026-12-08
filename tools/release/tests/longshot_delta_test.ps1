@@ -160,7 +160,7 @@ try {
             $script:server = $Files
             $outR = Join-Path $tmp 'real-home\longshot-4.0.0'
             $r = Install-SquadalaBuilder -Manifest $rm -OutDir $outR -Zstd $Zstd -Base $real -BaseSha256 $realSha -Platform 'windows-x64' -Download $fetch -Say { param($l) Write-Host "  said: $l" }
-            Check ($r.Via -eq 'delta') "the real stock v4.0.0 program becomes ours by the delta ($([Math]::Round($r.Downloaded / 1MB, 1)) MB of $([Math]::Round($rp.full.size / 1MB, 1)) MB)"
+            Check ($r.Via -eq 'delta') "the real stock program (PIN-v4's first base) becomes ours by the delta ($([Math]::Round($r.Downloaded / 1MB, 1)) MB of $([Math]::Round($rp.full.size / 1MB, 1)) MB)"
             Check ($null -ne (Get-SquadalaReleasedBytes (Join-Path $outR 'Longshot.exe') $rp.full.sha256)) 'the result is the released Squadala builder (made windowed)'
         }
     }

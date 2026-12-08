@@ -1,12 +1,12 @@
 coop: v4 world sync wraps (v3 0005 0013 0014 0024 0036 0041 0042 0045 0046 0051 0052 0054 0055 0056 0058 0064 0066 0067 0069 0070 0075): 31 coop.wrap.* wrap sites, hos_coop_wrap_<id> phase 0/1 as v3's lift
 
-Base: Longshot v4.0.0 + patches-v4 0001-0013. Apply with: git apply hookshot/patches-v4/0014-coop-v4-world-wraps.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0013. Apply with: git apply hookshot/patches-v4/0014-coop-v4-world-wraps.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index e35900c88..463dffe2c 100644
+index f00e840c5..5ecc2f36f 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -356,3 +356,34 @@ coop.bowGuard	core
+@@ -363,3 +363,34 @@ coop.bowGuard	core
  coop.posePlay	core
  coop.posePlay2	core
  coop.poseSlot	core
@@ -42,10 +42,10 @@ index e35900c88..463dffe2c 100644
 +coop.wrap.killCount	core
 +coop.wrap.naviPos	core
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index bce30d5b4..3e2b9d481 100644
+index b681f67d5..988ac0a44 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -4566,3 +4566,351 @@ args = ["x0:ptr:controller"]
+@@ -4672,3 +4672,351 @@ args = ["x0:ptr:controller"]
  signature_offset = 8
  signature = "6d0523e9 a9067bfd a90767fa a9085ff8 a90957f6 a90a4ff4 910183fd 2a1f03f8"   # (the prologue)
  builds.e0f3ccfa = { fn = "f_802228f0" }

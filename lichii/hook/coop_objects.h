@@ -131,6 +131,13 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
 // (Mover::Hit, D10): `amount` (the hitter's game applied the enemy's defence; the form takes it as it is, N6), at `at`
 // from `from`, with the strike's kind words and strength word; no attacker (another game's). Its reaction and death are
 // the enemy's own. Link's hearts are never touched. Any thread.
+// anim-sync-all P3 (coop_horse_hit.h): another player's hit on our Epona `horse` (HORSE_HIT), given as the game's own
+// hit on her Life as an enemy copy's replay is (Mover::Hit): `amount` (what the hitter's game counted on her copy),
+// at `at` from `from`, with the hitter's game's record (its kind: CoopHitReplay::WithHitKind) and strength word; no
+// attacker (another game's). What she does then (rear, run off, throw her rider) is her own AI's. Any thread.
+void ReplayOnHorse(std::uint64_t horse, std::int32_t amount, const std::array<float, 3>& at,
+                   const std::array<float, 3>& from, const std::array<std::uint32_t, 0x98 / 4>& record,
+                   std::uint32_t strength);
 void HurtOurForm(std::uint64_t form, std::int32_t amount, const std::array<float, 3>& at,
                  const std::array<float, 3>& from, const std::array<std::uint32_t, kPvpKindWords>& kind);
 

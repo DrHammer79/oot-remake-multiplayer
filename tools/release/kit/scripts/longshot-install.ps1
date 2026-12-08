@@ -2,7 +2,7 @@
 # Dot-source it (with longshot-find.ps1, coop-ini.ps1, kit-paths.ps1) and call Invoke-SquadalaV4Start, or the steps one by one (tests).
 #
 # The ONE mechanism (design section 2): Squadala is a version folder of its own, <Squadala home>\longshot-<tag>\ with
-# OUR Longshot.exe (v4.0.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
+# OUR Longshot.exe (v4.1.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
 # the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0027). It builds with
 # LONGSHOT_CACHE = the player's own builder cache, so only our changed files are compiled again (p0: 147 s vs 664 s).
 # Nothing under a Longshot folder is written (section 4.1); the cache is only named to the builder, never touched.
@@ -20,13 +20,13 @@ if (Test-Path -LiteralPath $script:SquadalaPackScript) { . $script:SquadalaPackS
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'upscalers-v4.ps1')) { . (Join-Path $PSScriptRoot 'upscalers-v4.ps1') }
 
 # The program the kit carries and what it is made from: $null when this kit has no v4 program (the 0.13 start then).
-#   { Exe; MadeFor ('v4.0.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
+#   { Exe; MadeFor ('v4.1.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
 # The release's list of Squadala's program (longshot-delta.ps1: Read-SquadalaBuilders, Install-SquadalaBuilder).
 $script:SquadalaDeltaScript = Join-Path $PSScriptRoot 'longshot-delta.ps1'
 if (Test-Path -LiteralPath $script:SquadalaDeltaScript) { . $script:SquadalaDeltaScript }
 
 # Where Squadala's program comes from: $null when this kit has none (the 0.13 start then).
-#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.0.0'); Bases (released SHA-256s of the Longshot
+#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.1.0'); Bases (released SHA-256s of the Longshot
 #     it is made from); Manifest, List, Zstd (scripts\squadala-builders.json read, its path, the kit's zstd.exe) or $null }
 # A kit with the list takes it first (its tag; its windows-x64 deltas' bases), the carried program then only as fallback.
 function Get-SquadalaProgramSource([string]$Kit) {
@@ -597,8 +597,11 @@ function Update-SquadalaRandoSeeds([string]$SqHome, [string]$ProfileDir, [string
 # How many games this v4 start opens (design-local-coop-layouts phase 2, Round 4). No -Ask (kit-mode autotest, a restart
 # from the game's menu): OOT_COOP_LOCAL_PLAYERS 2-4, else 1, as before. -Ask: local-coop.ps1 Read-KitLocalPlayers, the
 # same choice as the 0.13 start (play.ps1): OOT_COOP_LOCAL_PLAYERS answers outright, OOT_COOP_LOCAL_SETUP=1 opens the
-# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup.
-function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
+# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup. -Restart (the game's
+# menu restarted one game, play.ps1 -RestartOf): 1, as the 0.13 start (play.ps1): one game restarts, whatever
+# OOT_COOP_LOCAL_PLAYERS the old game had (a local session's games 2-4 restart on their own: CoopLocalStart::LocalSeat).
+function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask, [switch]$Restart) {
+    if ($Restart) { return 1 }
     if (-not $Ask) {
         if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { return [int]$env:OOT_COOP_LOCAL_PLAYERS }
         return 1
@@ -608,7 +611,8 @@ function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
 }
 
 # $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
-function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal) {
+# $Restart: a restart from the game's menu (play.ps1 -RestartOf): one game, Get-SquadalaV4LocalPlayers -Restart.
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -778,7 +782,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
-    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal
+    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal -Restart:$Restart
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)

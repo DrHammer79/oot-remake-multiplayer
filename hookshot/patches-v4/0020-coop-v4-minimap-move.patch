@@ -1,12 +1,12 @@
 coop: v4 minimap move (v3 0068): the minimap's groups take one move up and down on a picture narrower than 16:9
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015 and 0019. Apply with: git apply hookshot/patches-v4/0020-coop-v4-minimap-move.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0015 and 0019. Apply with: git apply hookshot/patches-v4/0020-coop-v4-minimap-move.patch
 
 diff --git a/game/mods/widescreen/src/panes.rs b/game/mods/widescreen/src/panes.rs
-index a64706581..21a1b6278 100644
+index bcc8a090b..12bc12d71 100644
 --- a/game/mods/widescreen/src/panes.rs
 +++ b/game/mods/widescreen/src/panes.rs
-@@ -301,7 +301,18 @@ impl Ui {
+@@ -304,7 +304,18 @@ impl Ui {
                  mem.mark_rect(pane);
              }
          }

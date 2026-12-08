@@ -31,6 +31,7 @@ TEST_CASE("race mode: world messages stay in each game, the players' own do not"
   CHECK_FALSE(proto::race_private(proto::PlayerLook{}));
   CHECK_FALSE(proto::race_private(proto::VoiceFrame{}));
   CHECK_FALSE(proto::race_private(proto::PvpHit{}));
+  CHECK_FALSE(proto::race_private(proto::HorseHit{}));  // her horse is part of how a player looks
   CHECK_FALSE(proto::race_private(proto::ModSettings{}));
   CHECK_FALSE(proto::race_private(proto::Host{}));
 }
@@ -59,7 +60,8 @@ using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pon
                     PvpHurt, RejoinToken, RejoinClaim, PlayerRide, OcarinaNote, DbnoMode, DbnoStatus, DbnoRevive,
                     DbnoThreat, Difficulty, VoiceFrame, ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                     LocalJoin, LocalJoined, LocalLeave, LinkSound, LinkEffect, PlayerLook, JoinKnock, JoinAllow, PvpStrike,
-                    PvpResult, PvpNative, Emote, PartyWaitMode, NaviSample, NaviState, PlayerInput, PlayerForm, FormMoves, KillCredit>;
+                    PvpResult, PvpNative, Emote, PartyWaitMode, NaviSample, NaviState, PlayerInput, PlayerForm, FormMoves, KillCredit,
+                    HorseHit>;
 using Envelope = List<LocalSample, LocalMessage>;   // judged by what they carry
 
 template <std::size_t I>

@@ -1,9 +1,11 @@
-# Installs the WSL Linux runners (docs/ci-runner.md, "Linux runners in WSL"): 3 runners squadala-wsl-1..3 in the
+# Installs the WSL Linux runners (docs/ci-runner.md, "Linux runners in WSL"): -Runners (6) runners squadala-wsl-N in the
 # WSL distro squadala-ci (its own Ubuntu 24.04, made here if missing; the owner's Ubuntu-24.04 with the local-CI
 # user lci is never touched), label squadala-wsl. Runs as the owner, NOT elevated, from a checkout of this repo:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci-runner\wsl\install-wsl.ps1
-# Safe to run again (it skips registered runners). What it does:
-#  1. checks gh is daurosk, %UserProfile%\.wslconfig caps WSL (memory <= 20GB, processors <= 12) and free commit >= 40 GB;
+# Safe to run again (it skips registered runners; a larger -Runners adds the new ones). It restarts the distro, so it
+# refuses while a runner has a job. What it does:
+#  1. checks gh is daurosk, %UserProfile%\.wslconfig caps WSL (memory <= 48GB, processors <= 28), no runner is busy
+#     and free commit >= 40 GB;
 #  2. copies tools\ci-runner\wsl into the distro over stdin and runs setup.sh as root (packages, user squadala-ci
 #     without sudo, wsl.conf without interop or Windows drives, hooks, runner folders, systemd units);
 #  3. restarts the distro so wsl.conf applies, then checks /mnt/c is gone and Windows programs do not start;
@@ -11,7 +13,7 @@
 #  5. registers the logon task 'squadala-ci status feed' (status-feed.ps1) and starts it.
 param(
     [string]$Distro = 'squadala-ci',
-    [int]$Runners = 3,
+    [ValidateRange(1, 9)][int]$Runners = 6,
     [string]$Repo = 'daurosk/oot-remake-multiplayer',
     [string]$Gh = 'C:\Program Files\GitHub CLI\gh.exe'
 )
@@ -39,8 +41,12 @@ function Invoke-WslStdin([string]$Arguments, [byte[]]$Bytes) {
 $login = (& $Gh api user --jq .login)
 if ($login -ne 'daurosk') { throw "gh is signed in as '$login', not daurosk." }
 $cfg = Get-Content -Raw (Join-Path $env:USERPROFILE '.wslconfig') -ErrorAction SilentlyContinue
-if (-not ($cfg -match '(?m)^\s*memory\s*=\s*(\d+)GB' -and [int]$Matches[1] -le 20)) { throw '.wslconfig must cap memory at <= 20GB (docs/ci-runner.md).' }
-if (-not ($cfg -match '(?m)^\s*processors\s*=\s*(\d+)' -and [int]$Matches[1] -le 12)) { throw '.wslconfig must cap processors at <= 12 (of 32: the test-lane games keep the rest).' }
+if (-not ($cfg -match '(?m)^\s*memory\s*=\s*(\d+)GB' -and [int]$Matches[1] -le 48)) { throw '.wslconfig must cap memory at <= 48GB (docs/ci-runner.md).' }
+if (-not ($cfg -match '(?m)^\s*processors\s*=\s*(\d+)' -and [int]$Matches[1] -le 28)) { throw '.wslconfig must cap processors at <= 28 (of 32: Windows keeps the rest).' }
+# Step 3 terminates the distro, which would kill running jobs.
+$busy = @(& $Gh api "repos/$Repo/actions/runners" --jq '.runners[] | select(.busy) | .name')
+if ($LASTEXITCODE -ne 0) { throw 'could not list the runners.' }
+if ($busy.Count) { throw "runner(s) busy: $($busy -join ', '). Run this again when their jobs are done." }
 $free = [math]::Floor((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB)
 if ($free -lt 40) { throw "free commit is $free GB (< 40 GB): a game test is running; run this later (jobs keep their own 75 GB guard)." }
 if (-not ((& $wsl -l -q) -replace "`0", '' | Where-Object { $_.Trim() -eq $Distro })) {
@@ -95,7 +101,8 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
 Register-ScheduledTask -TaskName 'squadala-ci status feed' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName 'squadala-ci status feed'
 Start-Sleep -Seconds 40
-& $wsl -d $Distro -u root -- sh -c 'echo status time/commit GB/C: GB/lanes busy: $(cat /run/squadala-ci/status); systemctl is-active squadala-ci-runner@1 squadala-ci-runner@2 squadala-ci-runner@3'
+$units = (1..$Runners | ForEach-Object { "squadala-ci-runner@$_" }) -join ' '
+& $wsl -d $Distro -u root -- sh -c ('echo status time/commit GB/C: GB/lanes busy: $(cat /run/squadala-ci/status); systemctl is-active ' + $units)
 # (no quotes inside the jq filter: Windows PowerShell 5.1 splits a native argument at embedded quotes)
 & $Gh api "repos/$Repo/actions/runners" --jq '.runners[] | [.name, .status] | @tsv'
 "WSL runners installed. Linux jobs use them only while the repo variable COOP_SELF_HOSTED_LINUX is on (docs/ci-runner.md)."
