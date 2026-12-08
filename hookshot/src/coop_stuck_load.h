@@ -5,7 +5,9 @@
 // good, the world stayed black, and nothing told the player or the log why, solo or co-op. Solo and co-op alike
 // (every frame of the module): one log line, a record in bug-reports/coop-stuck (CoopProblemAsk::StuckName), so the
 // next title asks for /bugreport once, and one chat line in a session. A load that ends after all (a slow PC) takes
-// its record back.
+// its record back. A marked load the player leaves for the title (quit or reset from the black screen) never ended:
+// its record is kept for good, so no later Link (a save loaded, a retry, a new file) can take it back
+// (review-fix-stuck-load-path); one record a run until a load ends after all.
 //
 // Keyed on the game's own load state, never on "no Link" alone: cutscenes without Link (the New Game intro, the Deku
 // Tree, the staff roll, the title demo, the collapse, warp cutscenes) are not a scene load, so they never count.
@@ -58,14 +60,15 @@ public:
             title_seen_ = true;
             load_since_ = unclear_since_ = 0;
             loading_ = unclear_said_ = false;
-            return Step::none;   // (a marked load stays marked: the player quit to the title from a black screen)
+            marked_ = false;     // (the player quit to the title from a black screen: that load never ended, its
+            return Step::none;   //  record stays; recorded_ stays set, so no second record this run)
         }
         if (!title_seen_) return Step::none;
         if (s.loading) {
             unclear_since_ = 0, unclear_said_ = false;
             if (!loading_) loading_ = true, load_since_ = now_ms;
-            if (!marked_ && now_ms - load_since_ >= kStuckMs) {
-                marked_ = true;
+            if (!recorded_ && now_ms - load_since_ >= kStuckMs) {
+                marked_ = recorded_ = true;
                 return Step::stuck;
             }
             return Step::none;
@@ -74,7 +77,7 @@ public:
         if (s.link) {
             unclear_since_ = 0, unclear_said_ = false;
             if (marked_) {
-                marked_ = false;
+                marked_ = recorded_ = false;   // (its record goes: a later stuck load makes a new one)
                 return Step::ended;
             }
             return Step::none;
@@ -88,7 +91,10 @@ public:
     }
     // How long the current load has run in the game's running time (0: none), for the log line.
     std::uint64_t LoadMs() const { return loading_ ? run_ms_ - load_since_ : 0; }
+    // The current load was marked stuck and may still end (Step::ended takes its record back).
     bool Marked() const { return marked_; }
+    // A record of this run's stuck load is on disk and stays (marked, or left for the title).
+    bool Recorded() const { return recorded_; }
 
 private:
     bool sampled_ = false;
@@ -96,7 +102,8 @@ private:
     std::uint64_t run_ms_ = 0;   // the game's running time: the samples' steps, each at most kMaxStepMs
     bool title_seen_ = false;
     bool loading_ = false;
-    bool marked_ = false;
+    bool marked_ = false;     // the load marked stuck is still the current one (only it can give Step::ended)
+    bool recorded_ = false;   // a stuck record was made this run and not taken back
     bool unclear_said_ = false;
     std::uint64_t load_since_ = 0;
     std::uint64_t unclear_since_ = 0;
