@@ -119,6 +119,9 @@ struct Glue {
     // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
     // that is over, EndOurLift puts back everything the lift set, whatever ended it (present thread).
     CoopLiftPlayer::AfterLift after_lift;
+    // interactions-smooth P3 (KnownRefusal): when each player's game (or the server for it) last answered our lift
+    // not_sharing (SteadyUs as the frame's now; 0 never); a yes clears it (present thread).
+    std::array<std::uint64_t, 32> not_sharing_us{};
     // interactions-smooth P2 (ShownLetGo): a landed place held until our copy of its lifter shows the let-go: our
     // carrier's, and per lifter the watched carries' (present thread).
     ShownLetGo our_let_go;
@@ -383,6 +386,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         ShowLifts(g.lifter, 0, {});
         EndOurLift(g);  // row 408: the same reset as every other end path
         g.after_lift.Reset();
+        // interactions-smooth P3: nothing known of any player's answer once not connected (a new session asks anew).
+        g.not_sharing_us.fill(0);
+        for (std::uint8_t n = 1; n < g.not_sharing_us.size(); ++n) {
+            CoopPuppet::SetLiftKnownNo(n, proto::LiftRefusal::none);
+        }
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -420,6 +428,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const std::uint16_t lift = g.lifter.Lift();
         if (g.lifter.Answer(a, now_us)) {
             LOG_INFO(Core, "coop: lift: P{} answered our lift {}: {}", a.player_number, lift, RefusalText(a.refusal));
+            if (a.player_number < g.not_sharing_us.size()) {
+                // interactions-smooth P3: a known not_sharing (kKnownNotSharingUs) puts no copy of theirs in our hands.
+                if (a.refusal == proto::LiftRefusal::not_sharing) {
+                    g.not_sharing_us[a.player_number] = now_us == 0 ? 1 : now_us;
+                } else if (a.refusal == proto::LiftRefusal::none) {
+                    g.not_sharing_us[a.player_number] = 0;
+                }
+            }
             if (a.refusal == proto::LiftRefusal::not_sharing) {
                 // Row 511 G2: their game cannot hold their Link in our hands, so the copy is put back now (no 2 s
                 // carry that ends in a snap back). The cause is named in THEIR log ('cannot carry our Link here').
@@ -448,15 +464,47 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     {
         std::vector<CopyView> copies;
         std::map<std::uint8_t, Vec3> copy_facings;  // lift-view-0131: the game's facing of each copy (HoldOf)
+        // interactions-smooth P3 (CoopLiftPlayer::KnownRefusal): what each drawn copy's game is KNOWN to answer a lift
+        // now, for the director's LiftYield: a known refusal never puts that copy in our Link's hands (no rise then
+        // drop). Only known values: an age, status or place not had yet is today's path (asked; put back on a
+        // refusal). From the same Remotes() as the young check (Collect hands each player's sounds out once).
+        std::array<proto::LiftRefusal, 32> known_no{};
+        known_no.fill(proto::LiftRefusal::none);
+        const Vec3 our_feet = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
+                                      : Vec3{};
         if (reading && scene) {
             for (const auto& p : CoopPuppet::GamePlaces()) {
                 if (p.facing) copy_facings[p.number] = *p.facing;
                 bool young = false;
                 for (const auto& r : Remotes()) {
-                    if (r.number == p.number) young = r.young;
+                    if (r.number != p.number) continue;
+                    young = r.young;
+                    if (r.number == 0 || r.number >= known_no.size()) continue;
+                    CoopLiftPlayer::KnownOfCopy k;
+                    if (r.young) {
+                        k.young = true;
+                    } else if (r.adult) {
+                        k.young = false;
+                    }
+                    k.status = r.status;
+                    const auto dbno = CoopDbno::StateOfPlayer(r.number);
+                    k.dbno_out = dbno == CoopDbno::State::out || dbno == CoopDbno::State::spectating;
+                    k.dbno_downed = dbno == CoopDbno::State::downed;
+                    if (r.scene) {
+                        if (coop::protocol::same_place(*r.scene, *scene)) {
+                            k.distance = Distance(Vec3{r.position[0], r.position[1], r.position[2]}, our_feet);
+                        } else {
+                            k.other_place = true;
+                        }
+                    }
+                    k.not_sharing_us = g.not_sharing_us[r.number];
+                    known_no[r.number] = CoopLiftPlayer::KnownRefusal(k, now_us);
                 }
                 copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left, p.held});
             }
+        }
+        for (std::size_t n = 1; n < known_no.size(); ++n) {
+            CoopPuppet::SetLiftKnownNo(static_cast<std::uint8_t>(n), known_no[n]);
         }
         const Vec3 our_link = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
                                       : Vec3{};
@@ -719,6 +767,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 460: the game's own thrown state of our Link's Liftable (a landing needs it over, or Land held kLandHoldUs).
     g.victim.SetThrownState(static_cast<CoopLiftPlayer::ThrownState>(CoopPuppet::OurLinkThrownState()));
     const auto step = g.victim.Frame(local, now_us);
+    if (step.held_after_us) {
+        // interactions-smooth P3 (design N3): how long a yes waits for the carrier copy's Lifter to hold our Link.
+        LOG_INFO(Core, "coop: lift: our Link held {} ms after the ask (carrier ready waited {} frames)",
+                 *step.held_after_us / 1000, CoopPuppet::OurCarrierWaitFrames());
+    }
     // carry-fable S3: the throw's measured velocity, for the director's one call once our Link is off the seat.
     // throw-fable-2 (carry-design-a's note): held and not thrown (every pick-up) the stored vector is cleared, so a
     // throw before this one can never be given (0 is no throw: ThrowVelocityUsable).
