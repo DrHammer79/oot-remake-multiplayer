@@ -80,7 +80,7 @@ void Table::SetOn(bool on) {
     on_ = on;
     if (!on) {
         entries_.clear();
-        NewSweep(false);
+        NewSweep();
     }
 }
 
@@ -437,25 +437,27 @@ bool Table::WriteBlock(CoopPuppet::Guest& guest, std::uint32_t sender, std::uint
 
 // ---- Floor tiles (P3) ----
 
-void Table::NewSweep(bool keep_tiles) {
-    Sweep next;
+void Table::NewSweep() {
+    Sweep next;  // cleared first (r4:16, r5:7): no tile of an old sweep is ever kept
     next.gen = sweep_.gen + 1;
-    if (keep_tiles) {
-        next.tiles = std::move(sweep_.tiles);
-    }
     sweep_ = std::move(next);
 }
 
 void Table::MarkTile(std::uint64_t node, std::uint64_t actor, std::uint64_t hash) {
-    const bool known = std::any_of(sweep_.tiles.begin(), sweep_.tiles.end(),
-                                   [node](const Tile& t) { return t.node == node; });
-    if (known && sweep_.status == Sweep::Status::building && frame_ == sweep_.last_mark_frame) {
-        return;  // (the same tile twice in one enter: one tile)
-    }
-    if (known) {
-        NewSweep(false);  // his next enter: a new sweep
-    } else if (sweep_.status != Sweep::Status::building) {
-        NewSweep(true);  // a tile after the ranks were fixed: they change, so the masks of the old ones go
+    // His enter marks every tile in one frame (C4); the ranks are fixed the frame after. So a mark in the frame of the
+    // last one adds to this sweep, and any later mark is his next enter (death/continue, the room entered again, a new
+    // fight): a new sweep with the table cleared first. Old tiles are never kept: after a reload the new tile actors
+    // (new nodes, the SAME hashes) would sit beside the old ones and every hash would be twice there (sweep fault).
+    const bool same_enter = sweep_.status == Sweep::Status::building && !sweep_.tiles.empty() &&
+                            frame_ == sweep_.last_mark_frame;
+    if (same_enter) {
+        const bool known = std::any_of(sweep_.tiles.begin(), sweep_.tiles.end(),
+                                       [node](const Tile& t) { return t.node == node; });
+        if (known) {
+            return;  // (the same tile twice in one enter: one tile)
+        }
+    } else if (!sweep_.tiles.empty() || sweep_.status != Sweep::Status::building) {
+        NewSweep();
     }
     sweep_.tiles.push_back(Tile{node, actor, hash});
     sweep_.last_mark_frame = frame_;
@@ -678,7 +680,7 @@ void Table::DropGame() {
     pending_replay_ = false;
     pending_tile_gen_ = 0;
     pending_tile_bit_ = 0;
-    NewSweep(false);
+    NewSweep();
     noted_no_tile_entry_ = false;
 }
 
