@@ -2123,6 +2123,7 @@ void Menu::Decide(Act act) {
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
     case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
     case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
+    case Act::kDifficultyNow: break;   // (read only: the values in force)
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
         custom_from_ = page_;
         Go(Page::kCustomDifficulty);
@@ -2312,6 +2313,8 @@ void Menu::Decide(Act act) {
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
     case Act::kDifficultyCount:
+    case Act::kDifficultyBossLife:
+    case Act::kDifficultyBossDamage:
     case Act::kCharChild:
     case Act::kCharAdult:
     case Act::kLocalLayout:
