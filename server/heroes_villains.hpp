@@ -59,7 +59,9 @@ class HeroesVillains {
   // Downed, away (a text box, an event, a menu, a load, dead) or just back: no Villain hits them.
   bool shielded(std::uint8_t player, std::uint64_t now_us) const;
   // The enemy a Villain is in took a hit.
-  void hit(std::uint8_t player, std::uint64_t now_us);
+  HvResult hit(std::uint8_t player, std::uint64_t now_us);
+  // A hit landed between this player and another: a Villain in an enemy is revealed (POSSESS_STATE to all, once).
+  HvResult reveal(std::uint8_t player);
   // An enemy died for the server: one left a moment ago costs its leaver a life.
   HvResult removed(const protocol::ObjectId& id, std::uint64_t now_us);
   std::uint8_t left(std::uint8_t player) const;  // respawns or lives left, kHvUnlimited
@@ -101,6 +103,7 @@ class HeroesVillains {
     bool out = false;  // a Hero spectating with no respawn left
     std::optional<protocol::ObjectId> taken;
     std::uint16_t epoch = 0;
+    bool revealed = false;  // this take: a hit has landed either way
     std::uint64_t cooldown_until = 0;
     std::uint64_t hit_until = 0;   // no leave before this
     std::optional<protocol::ObjectId> left;  // the enemy last left, and when

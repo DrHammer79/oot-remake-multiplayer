@@ -4009,6 +4009,7 @@ Error check_possess_state(const PossessState& m) {
   if (m.killer != 0 && (m.status != PossessStatus::died || !valid_player(m.killer) || m.killer == m.player_number)) {
     return Error::bad_value;
   }
+  if (m.revealed && m.status != PossessStatus::possessed) return Error::bad_value;
   return check_object_id(m.id);
 }
 
@@ -4021,6 +4022,7 @@ Error encode_body(const PossessState& m, Writer& w) {
   w.u8(static_cast<std::uint8_t>(m.reason));
   w.u8(m.killer);
   w.u16(m.cooldown_tenths);
+  w.u8(m.revealed ? 1 : 0);
   return Error::none;
 }
 
@@ -4035,6 +4037,10 @@ Error decode_body(Reader& r, PossessState& m) {
   COOP_READ(r.u8(reason));
   COOP_READ(r.u8(m.killer));
   COOP_READ(r.u16(m.cooldown_tenths));
+  std::uint8_t revealed = 0;
+  COOP_READ(r.u8(revealed));
+  if (revealed > 1) return Error::bad_value;
+  m.revealed = revealed == 1;
   m.status = static_cast<PossessStatus>(status);
   m.reason = static_cast<PossessReason>(reason);
   return check_possess_state(m);

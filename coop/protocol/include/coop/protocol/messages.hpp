@@ -2792,7 +2792,8 @@ inline constexpr std::uint8_t kMaxPossessReason = 14;
 // POSSESS_STATE (583): a possession began, ended or was refused. `player_number` is the Villain. From the server to
 // all on a take (possessed) and to the asker on a refusal; from the Villain's game on a release or a death (killer: the
 // Hero, 1 to kMaxPlayers; else 0), relayed to all. `epoch` the object's owner epoch after the take. `cooldown_tenths`
-// the Villain's wait before the next take. Channel 0.
+// the Villain's wait before the next take. `revealed` (possessed only): a hit has landed between this Villain and a
+// Hero, either way; the server sends the state again when it first does. Channel 0.
 struct PossessState {
   std::uint8_t player_number = kPlayerSelf;
   ObjectId id;
@@ -2801,6 +2802,7 @@ struct PossessState {
   PossessReason reason = PossessReason::none;
   std::uint8_t killer = 0;
   std::uint16_t cooldown_tenths = 0;
+  bool revealed = false;
   bool operator==(const PossessState&) const = default;
 };
 

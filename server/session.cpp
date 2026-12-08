@@ -1386,7 +1386,8 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::
     ++stats_.pvp_hits_dropped;
     return;
   }
-  hv_.hit(victim, now_us);
+  hv_send(hv_.hit(victim, now_us));
+  hv_send(hv_.reveal(c.number));
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_hits_relayed;
   ++stats_.relayed;
@@ -1521,6 +1522,8 @@ void Session::on_pvp_strike(ConnectionId id, Connection& c, Message& message,
     pending.pop_front();
   }
   pending.push_back({c.number, m.seq, now_us});
+  hv_send(hv_.reveal(c.number));
+  hv_send(hv_.reveal(it->second.number));
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_strikes_relayed;
   ++stats_.relayed;
@@ -2162,7 +2165,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     note_attack(o, sample->epoch, sample->state, now_us);
     if (life_changed || says_fight) mark_fight(o, now_us);
     if (o.possessed_by == id && life_changed && sample->state.life->life < o.last_state->life->life) {
-      hv_.hit(c.number, now_us);
+      hv_send(hv_.hit(c.number, now_us));
     }
     // The owner's own hit: its life fell with no DAMAGE from another player
     // just before (issue 150, boss_owner_hit_hold_us).

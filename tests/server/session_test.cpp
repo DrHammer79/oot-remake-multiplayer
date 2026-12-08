@@ -10068,6 +10068,8 @@ TEST_CASE("heroes villains: a take locks the enemy to the Villain against the ne
   h.clear();
   h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
   CHECK(messages_to<PvpHit>(h, 1).size() == 1);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].revealed);  // its first hit names it
   // A second ask for it from the host (a Hero) is refused.
   h.clear();
   h.receive(1, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);

@@ -154,7 +154,8 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
   for (const auto& [n, other] : players_) {  // takes already running: who is in which enemy
     if (!other.taken) continue;
     r.out.push_back(
-        {player, PossessState{n, *other.taken, other.epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
+        {player, PossessState{n, *other.taken, other.epoch, PossessStatus::possessed, PossessReason::none, 0, 0,
+                              other.revealed}});
   }
   return r;
 }
@@ -280,6 +281,7 @@ HvResult HeroesVillains::took(std::uint8_t player, const ObjectId& id, std::uint
   Player& p = players_[player];
   p.taken = id;
   p.epoch = epoch;
+  p.revealed = false;
   p.hit_until = 0;
   for (auto& [n, other] : players_) {
     if (other.left == id) other.left.reset();  // someone's again
@@ -304,7 +306,8 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
   Player& p = it->second;
   // Its own press (reason none) just after a hit: it stays in. Told so, to that game alone.
   if (m.status == PossessStatus::released && m.reason == PossessReason::none && now_us < p.hit_until) {
-    r.out.push_back({player, PossessState{player, m.id, p.epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
+    r.out.push_back(
+        {player, PossessState{player, m.id, p.epoch, PossessStatus::possessed, PossessReason::none, 0, 0, p.revealed}});
     return true;
   }
   PossessState out = m;
@@ -457,9 +460,20 @@ bool HeroesVillains::shielded(std::uint8_t player, std::uint64_t now_us) const {
   return p.dbno != DbnoState::up || (p.status & protocol::status::away) != 0 || now_us < p.grace_until;
 }
 
-void HeroesVillains::hit(std::uint8_t player, std::uint64_t now_us) {
+HvResult HeroesVillains::hit(std::uint8_t player, std::uint64_t now_us) {
   auto it = players_.find(player);
   if (it != players_.end() && it->second.taken) it->second.hit_until = now_us + kLeaveHitUs;
+  return reveal(player);
+}
+
+HvResult HeroesVillains::reveal(std::uint8_t player) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (it == players_.end() || !it->second.taken || it->second.revealed) return r;
+  Player& p = it->second;
+  p.revealed = true;
+  r.out.push_back({0, PossessState{player, *p.taken, p.epoch, PossessStatus::possessed, PossessReason::none, 0, 0, true}});
+  return r;
 }
 
 HvResult HeroesVillains::removed(const ObjectId& id, std::uint64_t now_us) {

@@ -282,6 +282,26 @@ TEST_CASE("heroes villains: a player joining mid-take is told who is in what") {
   const auto told = all_of<PossessState>(hv.join(4, 0), 4);
   REQUIRE(told.size() == 1);
   CHECK(told[0] == PossessState{2, kEnemy, 4, PossessStatus::possessed, PossessReason::none, 0, 0});
+  // A hit lands: everyone is told once, and a later joiner too.
+  const auto revealed = all_of<PossessState>(hv.reveal(2));
+  REQUIRE(revealed.size() == 1);
+  CHECK(revealed[0].revealed);
+  CHECK(all_of<PossessState>(hv.hit(2, 0)).empty());
+  const auto late = all_of<PossessState>(hv.join(5, 0), 5);
+  REQUIRE(late.size() == 1);
+  CHECK(late[0].revealed);
+}
+
+TEST_CASE("heroes villains: Show Villain names, the old switch included") {
+  const auto names = [](const char* v) { return hv_settings_of({{"coop", "hv_show_names", v}}).show_names; };
+  CHECK(HvSettings{}.show_names == HvNames::after_hit);
+  CHECK(names("on") == HvNames::always);
+  CHECK(names("off") == HvNames::never);
+  CHECK(names("never") == HvNames::never);
+  CHECK(names("x") == HvNames::after_hit);
+  HvSettings s;
+  s.show_names = HvNames::always;
+  CHECK(hv_settings_of(hv_setting_entries(s)) == s);
 }
 
 TEST_CASE("heroes villains: who may hit whom") {

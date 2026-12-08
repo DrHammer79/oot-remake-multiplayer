@@ -39,14 +39,19 @@ TEST_CASE("hv side: Villains see Hero name tags unless the host turns it off") {
     CHECK(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::hero));
 }
 
-TEST_CASE("hv side: a Villain in an enemy is named to Heroes, or only through the Lens") {
+TEST_CASE("hv side: when a Villain in an enemy is named to Heroes") {
     proto::HvSettings s;
     s.on = true;
-    CHECK(s.show_names);
+    CHECK(s.show_names == proto::HvNames::after_hit);
     const auto hero = proto::HvSide::hero;
     const auto villain = proto::HvSide::villain;
+    CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false));
+    CHECK(CoopHvSide::TagShown(s, hero, villain, true, false, true));  // a hit has landed
+    CHECK(CoopHvSide::MapShown(s, hero, villain, true, false, true));
+    s.show_names = proto::HvNames::always;
     CHECK(CoopHvSide::TagShown(s, hero, villain, true, false));
-    s.show_names = false;
+    s.show_names = proto::HvNames::never;
+    CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false, true));
     CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false));
     CHECK_FALSE(CoopHvSide::MapShown(s, hero, villain, true, false));
     CHECK(CoopHvSide::TagShown(s, hero, villain, true, true));    // the Lens
@@ -58,6 +63,11 @@ TEST_CASE("hv side: a Villain in an enemy is named to Heroes, or only through th
     p.status = proto::PossessStatus::possessed;
     book.OnPossess(p);
     CHECK(book.Possessing(2));
+    CHECK_FALSE(book.Revealed(2));
+    p.revealed = true;
+    book.OnPossess(p);
+    CHECK(book.Revealed(2));
+    p.revealed = false;
     p.status = proto::PossessStatus::refused;
     book.OnPossess(p);
     CHECK(book.Possessing(2));

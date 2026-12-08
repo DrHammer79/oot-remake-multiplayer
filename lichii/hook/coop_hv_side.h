@@ -55,6 +55,7 @@ public:
     // POSSESS_STATE: who is in an enemy.
     void OnPossess(const coop::protocol::PossessState& p);
     bool Possessing(std::uint8_t player) const;
+    bool Revealed(std::uint8_t player) const;   // in an enemy a hit has landed on or from
     bool AnyVillain() const;   // (a round needs one to start)
     // Of `players`, those who are not Villains (at least 1): what the automatic difficulty counts.
     std::size_t Heroes(std::size_t players) const;
@@ -67,6 +68,7 @@ public:
 private:
     std::array<coop::protocol::HvSide, coop::protocol::kMaxPlayers + 1> sides_{};   // [player], 0 unused
     std::array<bool, coop::protocol::kMaxPlayers + 1> possessing_{};
+    std::array<bool, coop::protocol::kMaxPlayers + 1> revealed_{};
     bool told_ = false;   // a SIDE_STATE came since the Reset
     coop::protocol::RoundState round_{};
 };
@@ -74,10 +76,10 @@ private:
 // Whether `viewer` sees the name tag of `other`. Tags are drawn over everything (no wall test), so a Villain who sees
 // Heroes' tags sees them through walls.
 bool TagShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer, coop::protocol::HvSide other,
-              bool other_possessing = false, bool viewer_lens = false);
+              bool other_possessing = false, bool viewer_lens = false, bool other_revealed = false);
 // Whether `viewer` sees `other` on the maps: a Villain in an enemy is not marked for a Hero who may not know of it.
 bool MapShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer, coop::protocol::HvSide other,
-              bool other_possessing, bool viewer_lens);
+              bool other_possessing, bool viewer_lens, bool other_revealed = false);
 
 // "3:05" for 185 seconds.
 std::string Clock(std::uint16_t seconds);

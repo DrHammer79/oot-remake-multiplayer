@@ -20,6 +20,9 @@ inline constexpr std::uint8_t kHvUnlimited = 255;  // a count with no limit (as 
 inline constexpr std::uint8_t kHvByMode = 254;     // Hero respawns not set: unlimited in free play, 3 in rounds
 inline constexpr std::uint8_t kHvRoundRespawns = 3;
 
+// When Heroes see who is in an enemy (the Lens of Truth shows it whatever this says).
+enum class HvNames : std::uint8_t { always = 0, after_hit = 1, never = 2 };
+
 // Each value in its range; a value out of range is clamped, one that is not a
 // number (or the text "unlimited" for the two counts) keeps the default.
 struct HvSettings {
@@ -37,7 +40,7 @@ struct HvSettings {
   std::uint8_t hop_s = 3;                 // hv_hop_s: 0 to 30, between two hops of a spirit (the games')
   std::uint8_t near_m = 6;                // hv_near_m: 0 to 30, no take of an enemy this near a Hero (0: off)
   bool see_heroes = true;                  // hv_see_heroes: Villains see the Heroes' name tags (the games')
-  bool show_names = true;                  // hv_show_names: Heroes see who is in an enemy (else the Lens only)
+  HvNames show_names = HvNames::after_hit;  // hv_show_names: "always" / "after_hit" / "never" (the games')
   bool operator==(const HvSettings&) const = default;
 };
 

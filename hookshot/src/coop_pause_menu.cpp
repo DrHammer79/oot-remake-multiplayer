@@ -627,8 +627,13 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "No takes this near a Hero (0 to 30 m). A downed or away Hero keeps 6 m, even when Off.");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
                "On: Villains see the Heroes' name tags, through walls too. Off: Villains see no Hero name tags.");
-        toggle("Show Villain names", s.show_names, Act::kHvShowNames,
-               "On: Heroes see the name of the Villain in an enemy. Off: only through the Lens of Truth.");
+        choice("Show Villain names",
+               s.show_names == proto::HvNames::always  ? "Always"
+               : s.show_names == proto::HvNames::never ? "Never"
+                                                       : "After first hit",
+               Act::kHvShowNames,
+               "When Heroes see who is in an enemy. After first hit: once a hit lands either way. The Lens always "
+               "shows it.");
         return;
     }
     toggle("Rounds", s.rounds, Act::kHvRounds,
@@ -2623,7 +2628,9 @@ void Menu::Change(Act act, int step) {
         case Act::kHvEject: s.eject_s = std::uint8_t(next({0, 3, 5, 10, 15, 20, 30, 45, 60}, s.eject_s)); break;
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
         case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
-        case Act::kHvShowNames: flip(s.show_names); break;
+        case Act::kHvShowNames:
+            s.show_names = coop::protocol::HvNames(next({0, 1, 2}, int(s.show_names)));
+            break;
         case Act::kHvSeeHeroes: flip(s.see_heroes); break;
         case Act::kHvNear: s.near_m = std::uint8_t(next({0, 3, 4, 5, 6, 8, 10, 15, 20, 30}, s.near_m)); break;
         default: break;

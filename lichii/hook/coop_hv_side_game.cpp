@@ -168,7 +168,7 @@ bool TagShown(std::uint8_t player) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     return CoopHvSide::TagShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
-                                CoopLinkSound::LensOn());
+                                CoopLinkSound::LensOn(), g.book.Revealed(player));
 }
 
 bool MapShown(std::uint8_t player) {
@@ -176,7 +176,7 @@ bool MapShown(std::uint8_t player) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     return CoopHvSide::MapShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
-                                CoopLinkSound::LensOn());
+                                CoopLinkSound::LensOn(), g.book.Revealed(player));
 }
 
 }  // namespace CoopHvSideGame

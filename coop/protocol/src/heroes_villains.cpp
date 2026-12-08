@@ -58,7 +58,14 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
     } else if (k == "hv_see_heroes") {
       s.see_heroes = v == "on";
     } else if (k == "hv_show_names") {
-      s.show_names = v == "on";
+      // "on" and "off": the setting when it was a switch.
+      if (v == "always" || v == "on") {
+        s.show_names = HvNames::always;
+      } else if (v == "never" || v == "off") {
+        s.show_names = HvNames::never;
+      } else if (v == "after_hit") {
+        s.show_names = HvNames::after_hit;
+      }
     }
   }
   return s;
@@ -82,7 +89,9 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
       {id, "hv_hop_s", std::to_string(s.hop_s)},
       {id, "hv_near_m", std::to_string(s.near_m)},
       {id, "hv_see_heroes", onoff(s.see_heroes)},
-      {id, "hv_show_names", onoff(s.show_names)},
+      {id, "hv_show_names", s.show_names == HvNames::always  ? "always"
+                            : s.show_names == HvNames::never ? "never"
+                                                             : "after_hit"},
   };
   if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
   return out;
