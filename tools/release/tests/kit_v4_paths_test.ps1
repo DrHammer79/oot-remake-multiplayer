@@ -215,7 +215,7 @@ try {
     $script:answer[$p2] = $script:answer[$p1]
     $script:answer[(Get-KitV4ProfileDir $inst 3)] = $script:answer[$p1]
     $saveFn = @{}
-    foreach ($n in 'Restart-KitLocalHostV4', 'Get-KitLocalPlayerShape', 'Get-KitV4GameProcess') { $saveFn[$n] = (Get-Item "function:$n").ScriptBlock }
+    foreach ($n in 'Restart-KitLocalHostV4', 'Get-KitLocalPlayerShape', 'Get-KitV4GameProcess', 'Wait-KitV4LocalHost') { $saveFn[$n] = (Get-Item "function:$n").ScriptBlock }
     $script:plays = @()
     $script:KitV4PlayRun = { param($exe, $a, $run) $script:plays += $a[2]; [pscustomobject]@{ Id = 0; HasExited = $true; Profile = $a[2] } }
     $script:notes = @()
@@ -232,6 +232,20 @@ try {
         $script:KitLocalClosed = @()
         $out = @(Start-KitLocalCoopV4 $kit4 $inst 3 -PlaceSeconds 2 -Settle 0 6>$null)
         Check ($out.Count -eq 0 -and ($script:plays -join ',') -eq $p1 -and ($script:KitLocalClosed -join ',') -eq '1') "start v4: a game 1 that closed at once starts no other game [$($script:plays -join ',')]"
+        # (fix-354 round 2: game 1 up through Wait-KitV4LocalHost, then closed while 2..N are placed: said as a closed game,
+        # no error. The old `1 + @(...)` threw op_Addition here: no closed line, no KitLocalClosed, no games returned)
+        $live2 = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+        try {
+            Set-Item function:Wait-KitV4LocalHost { $true }
+            Set-Item function:Get-KitV4GameProcess { param($Builder, $Seconds) if ($Builder.Profile -eq $p1) { $dead } elseif ($Builder.Profile -eq $p2) { $live2 } else { $null } }
+            $script:plays = @()
+            $script:KitLocalClosed = @()
+            $said = @(); $err = ''
+            try { $said = @(Start-KitLocalCoopV4 $kit4 $inst 3 -PlaceSeconds 1 -Settle 0 6>&1) } catch { $err = $_.Exception.Message }
+            $text = (@($said | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" }) -join ' | ')
+            $games = @($said | Where-Object { $_ -is [System.Diagnostics.Process] })
+            Check (-not $err -and $script:plays.Count -eq 3 -and ($script:KitLocalClosed -join ',') -eq '1,3' -and $games.Count -eq 2 -and $text -match 'game 1 \(the host\) closed' -and $text -match 'game 3 did not start') "start v4: a game 1 that closed after its wait is said as closed, no error [$err] [$($script:KitLocalClosed -join ',')] [$text]"
+        } finally { try { $live2.Kill() } catch { } }
     } finally {
         foreach ($n in $saveFn.Keys) { Set-Item "function:$n" $saveFn[$n] }
         $script:KitV4PlayRun = $null

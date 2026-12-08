@@ -1569,7 +1569,10 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $placing = Set-KitLocalWindows $rest $PlaceSeconds $place $restWho
     $gone1 = $false
     try { $gone1 = [bool]$g1.HasExited } catch { }
-    $closedNow = @($(if ($gone1) { 1 }) + @($placing.Closed) | Where-Object { $_ })
+    # (an array from the start: `1 + @(...)` is a number plus an array and throws, so game 1 is added to an empty array)
+    $closedNow = @()
+    if ($gone1) { $closedNow += 1 }
+    $closedNow = @($closedNow + @($placing.Closed) | Where-Object { $_ })
     Write-Host "Local co-op: $($placing.Placed + [int](-not $gone1)) of $Players windows placed."
     foreach ($p in $closedNow) {
         $lines = @(Get-KitLocalClosedLine $p $games[[array]::IndexOf($who, $p)] $layouts[$p - 1].GameExe $began $layouts[$p - 1].RunLog -Layout v4)
