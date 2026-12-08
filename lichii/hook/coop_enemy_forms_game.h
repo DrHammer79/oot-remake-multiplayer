@@ -109,6 +109,35 @@ constexpr std::uint64_t LinkInForm(std::uint64_t buttons) {
 constexpr std::uint64_t StunnedInForm(std::uint64_t buttons) {
     return buttons & (plus | minus | stick_r_dirs | zl);
 }
+// fix-493 R3.3 (reports/fix-493-ztarget.md, CoopFormAnchor::GroundWindow): one pad read against the ground window.
+// Neutral = no button but ZL and the camera stick's directions, and the left stick under kGroundStill of full in each
+// axis (the right stick moves the camera only). Eaten (the window on and this read not neutral, or a close waiting
+// for Free): the read is cut to LinkInForm's bits and the left stick zeroed, so neither Link nor the form acts on it
+// (a held press reaches the form on the first uneaten read: delayed, not lost).
+inline constexpr float kGroundStill = 0.15f;
+struct GroundRead {
+    std::uint64_t buttons = 0;
+    bool neutral = false;
+    bool eaten = false;
+    std::uint8_t close = 0;  // CoopFormAnchor::GroundWindow::kPadButton / kPadStick when the window was on
+};
+inline GroundRead Ground(std::uint64_t buttons, std::int32_t stick[4], bool window_on, bool closing) {
+    const float still = kGroundStill * kStickMax;
+    const float sx = static_cast<float>(stick[0]), sy = static_cast<float>(stick[1]);
+    const bool stick_still = (sx < 0 ? -sx : sx) < still && (sy < 0 ? -sy : sy) < still;
+    const bool keys_still = (buttons & ~(zl | stick_r_dirs)) == 0;
+    GroundRead r;
+    r.neutral = stick_still && keys_still;
+    r.eaten = closing || (window_on && !r.neutral);
+    if (window_on && !r.neutral) {
+        r.close = keys_still ? 2 : 1;  // (stick only: kPadStick; any button: kPadButton)
+    }
+    r.buttons = r.eaten ? LinkInForm(buttons) : buttons;
+    if (r.eaten) {
+        stick[0] = stick[1] = 0;
+    }
+    return r;
+}
 }  // namespace pad
 
 // design-form-actions-all P1 step 3: the caller's request block is the 0x60 request bytes, then one name slot per
