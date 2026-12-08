@@ -197,6 +197,75 @@ MoveState::Do MoveState::Step(bool in_form, std::optional<std::int32_t> now) {
     return *now == addr::kStateFree ? Do::back : Do::none;
 }
 
+GroundWindow::Do GroundWindow::Step(const GroundIn& in) {
+    if (closing_) {
+        if (in.state && *in.state == addr::kStateFree) {
+            closing_ = false;  // (Free is back: the pad is the form's again, Link is set on the form again)
+        } else if (++close_wait_ >= kCloseFrames) {
+            closing_ = false;  // (review-design-fix-493-ztarget-4 note 1: a Free ask that keeps failing never eats on)
+            close_timed_out_ = true;
+        }
+    }
+    if (on_) {
+        ++frames_;
+        if (in.navi_id && *in.navi_id != addr::kNoLock && !target_) {
+            target_ = new_target_ = *in.navi_id;
+        }
+        if (in.pad_reads && *in.pad_reads != last_pad_) {
+            last_pad_ = *in.pad_reads;
+            pad_quiet_ = 0;
+        } else {
+            ++pad_quiet_;
+        }
+        const char* why = nullptr;
+        if (in.pad_close == kPadStick) {
+            why = "stick";
+        } else if (in.pad_close != 0) {
+            why = "button";
+        } else if (in.drift_m && *in.drift_m > kDriftM) {
+            why = "drift";
+        } else if (in.drop_m && *in.drop_m > kDropM) {
+            why = "drop";
+        } else if (in.state && *in.state != addr::kStateGround) {
+            why = "state";
+        } else if (pad_quiet_ > kPadQuietFrames) {
+            why = "pad unread";
+        }
+        if (why == nullptr) {
+            return Do::hold;
+        }
+        on_ = false;
+        closing_ = latched_ = true;
+        close_wait_ = 0;
+        why_ = why;
+        return Do::close;
+    }
+    if (latched_ || closing_ || in.formed < kFormedFrames || !in.ours || !in.state || *in.state != addr::kStateFree ||
+        !in.navi_id || *in.navi_id != addr::kNoLock || !in.neutral_reads || *in.neutral_reads < kNeutralReads ||
+        !in.pad_reads) {
+        return Do::none;
+    }
+    on_ = true;
+    frames_ = 0;
+    pad_quiet_ = 0;
+    last_pad_ = *in.pad_reads;
+    target_.reset();
+    new_target_.reset();
+    why_ = "";
+    return Do::open;
+}
+
+void GroundWindow::OpenFailed() {
+    on_ = closing_ = false;
+    latched_ = true;
+    why_ = "open failed";
+}
+
+void GroundWindow::Clear() {
+    on_ = closing_ = false;
+    new_target_.reset();
+}
+
 std::array<std::uint8_t, FakeNode::kSize> FakeNode::Build(std::uint64_t at, std::uint64_t actor) {
     std::array<std::uint8_t, kSize> out{};
     Put64(out, 0x08, at + 0x40);
@@ -212,6 +281,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     calls_.clear();
     lock_.reset();
     const std::optional<std::uint32_t> live_lock = std::exchange(live_lock_, std::nullopt);  // (this Begin's only)
+    navi_ = std::exchange(navi_set_, std::nullopt);  // fix-493 (this Begin's only)
+    pad_ = std::exchange(pad_set_, std::nullopt);
     const bool placed_last = std::exchange(placed_, false);
     malloc_tried_ = state_done_ = false;
     if (main != main_) {
@@ -237,6 +308,10 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         form_rows_ = form_rows;
     }
     if (form_ != was) {
+        // fix-493 R4.2: form end or swap with the window on: off, nothing eaten, NO call here (a form end leaves Link
+        // on the ground state, MoveState's leave path sees Ours(); a swap's new form asks Free by MoveState's own ask).
+        GroundOff(form_ == 0 ? "form end" : "form swap");
+        formed_ = 0;
         form_entities_.Reset();  // design-forms-0433 F4: another form (or none): its bodies are new
         form_entities_said_ = false;
         layers_said_ = false;  // another form (or none): its sensor layers are logged afresh (design-form-attack A1 step 4)
@@ -247,6 +322,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         return;
     }
     if (form_ != 0) {
+        ++formed_;
         Hide(guest);
         CheckSelfLock(guest, live_lock);
         std::array<float, 3> link_at{};
@@ -354,7 +430,20 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
             }
         } else {
             state_done_ = true;
-            switch (state_.Step(form_ != 0, StateNow(guest))) {
+            const auto now = StateNow(guest);
+            // fix-493 R4.1: the ground window first. Open: the pad side told BEFORE the call (it eats from the first
+            // ground read), then the ground state; state_ is not stepped (ours_ stays true). Held: no state_ step, no
+            // call (else MoveState would ask Free back at once). Close: falls through to MoveState's own Free ask.
+            const auto g = form_ != 0 ? GroundStep(guest, now) : GroundWindow::Do::none;
+            if (g == GroundWindow::Do::open) {
+                if (auto c = FreeCall(guest, addr::kFreeLeave)) {
+                    return c;
+                }
+                ground_.OpenFailed();  // (review-4 note 2: off in the same frame, the session's window spent)
+                GroundPublish();
+                say_("anchor lock: ground window: the ground move state call could not be written: off for the session");
+            }
+            if (g != GroundWindow::Do::hold) switch (state_.Step(form_ != 0, now)) {
             case MoveState::Do::free:
                 if (frees_++ < 4) {
                     say_("anchor: our Link's controller to the game's Free move state (" + std::to_string(frees_) +
@@ -373,12 +462,13 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
             case MoveState::Do::none:
                 break;
             }
-            if (form_ != 0 && !StateNow(guest)) {
+            if (form_ != 0 && !now) {
                 Failed(kFailState, "his move state (no Free asked)");
             }
         }
     }
-    if (form_ != 0 && !placed_) {
+    // fix-493 R3.3 / R4.1: no set while the ground window is on or its close waits for Free (Link stands still).
+    if (form_ != 0 && !placed_ && !ground_.On() && !ground_.Closing()) {
         placed_ = true;
         // Our Link on the form's place (its actor place: its ground point, no height added), through the game's own
         // setter (as ExecuteActorForceSetMtx): he keeps the camera, the loading zones and the attention there.
@@ -418,6 +508,82 @@ std::optional<CoopPuppet::Call> Anchor::FreeCall(CoopPuppet::Guest& guest, std::
     c.x[0] = block_;
     pending_ = Pending::call;
     return c;
+}
+
+GroundWindow::Do Anchor::GroundStep(CoopPuppet::Guest& guest, std::optional<std::int32_t> state) {
+    GroundIn in;
+    in.formed = formed_;
+    in.ours = state_.Ours();
+    in.state = state;
+    in.navi_id = navi_;
+    if (pad_) {
+        in.neutral_reads = pad_->neutral_reads;
+        in.pad_close = pad_->close;
+        in.pad_reads = pad_->reads;
+    }
+    std::array<float, 3> at{};
+    if (guest.Read(link_ + kActorPosition, at.data(), sizeof at)) {
+        const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2], dy = form_at_[1] - at[1];
+        const float off = std::sqrt(dx * dx + dz * dz);
+        if (std::isfinite(off) && std::isfinite(dy)) {
+            in.drift_m = off;
+            in.drop_m = dy;
+        }
+    }
+    const auto g = ground_.Step(in);
+    if (ground_.TakeCloseTimedOut()) {
+        say_("anchor lock: ground window: no Free move state read " + std::to_string(GroundWindow::kCloseFrames) +
+             " frames after the close: the pad is the form's again");
+    }
+    if (const auto t = ground_.TakeNewTarget()) {
+        say_("anchor lock: ground window f" + std::to_string(formed_) + ": navi target " + Hex(*t) + " after " +
+             std::to_string(ground_.Frames()) + " frames");
+    }
+    switch (g) {
+    case GroundWindow::Do::open:
+        say_("anchor lock: ground window on f" + std::to_string(formed_) +
+             ": no target, pad still; our Link's controller on the ground move state, Link held still (R3)");
+        break;
+    case GroundWindow::Do::close:
+        say_("anchor lock: ground window off (" + std::string(ground_.Why()) + ") after " +
+             std::to_string(ground_.Frames()) + " frames: Free asked again, no window again this session");
+        GroundNoTarget();
+        break;
+    case GroundWindow::Do::none:
+    case GroundWindow::Do::hold:
+        break;
+    }
+    GroundPublish();
+    return g;
+}
+
+void Anchor::GroundNoTarget() {
+    if (!ground_.Target()) {
+        say_("anchor lock: ground window f" + std::to_string(formed_) + ": no target in " +
+             std::to_string(ground_.Frames()) + " frames");
+    }
+}
+
+void Anchor::GroundOff(const char* why) {
+    if (ground_.On()) {
+        say_("anchor lock: ground window off (" + std::string(why) + ") after " + std::to_string(ground_.Frames()) +
+             " frames: no call");
+        GroundNoTarget();
+    }
+    ground_.Clear();
+    GroundPublish();
+}
+
+void Anchor::GroundPublish() {
+    const bool on = ground_.On(), closing = ground_.Closing();
+    if (on == out_on_ && closing == out_closing_) {
+        return;
+    }
+    out_on_ = on;
+    out_closing_ = closing;
+    if (ground_out_) {
+        ground_out_(on, closing);
+    }
 }
 
 CoopCharColours::Game Anchor::GameOf(CoopPuppet::Guest& guest) const {
@@ -873,6 +1039,8 @@ void Anchor::Drop() {
     form_entities_said_ = false;
     state_.Reset();
     calls_.clear();
+    GroundOff("game or Link change");  // fix-493 R4.2 (no call; the latch stays: one window a session)
+    formed_ = 0;
 }
 
 // Link's sensor bodies as the game's Life invincibility walks them, each with its no-hit map value's address

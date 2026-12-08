@@ -17,6 +17,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 
@@ -554,6 +555,14 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     CoopPose::OnCalcFrame(guest, input_.main_base, puppets, now_ms);
+    // anim-sync-all P1/P2: each player's copies of their other bodies (their Epona, their shots' stand-ins: the
+    // hookshot chain) take those bodies' poses.
+    {
+        auto targets = CoopRide::PoseTargets(CoopSpawn::TheDirector().Live());
+        auto shots = CoopSpawn::TheDirector().PoseTargets();
+        targets.insert(targets.end(), shots.begin(), shots.end());
+        CoopPose::WriteCopies(guest, targets, now_ms);
+    }
     // carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): the proof the holder's poses take. A
     // line when a real Player starts taking its player's poses, then one a second: frames written, and whether the
     // game kept the bone written the frame before (kept) or its own animation put its bone over it (overwritten).
@@ -925,7 +934,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
             slot.seat_said = false;
-            slot.seat_velocity_owed = false;
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -1221,6 +1229,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
                             if (CoopNativeGuard::SetSeat(slot.number, table, local_table)) {
                                 clear_sets_room(table, local_table);  // row 521
+                                // Row 521 seat case (patch-v4 0030): the seat Link's bodies, which the game's
+                                // player-only map/room/save areas skip (only our Link enters them). Every pass: a
+                                // re-made Link has new bodies.
+                                const auto bodies = CoopNativeGuard::SeatBodies(read, table);
+                                const std::size_t listed = CoopNativeGuard::SetSeatBodies(slot.number, bodies);
+                                static int s_bodies_said = 0;  // first 4 a run
+                                if (s_bodies_said < 4 && log_) {
+                                    ++s_bodies_said;
+                                    log_("coop: area: P" + std::to_string(slot.number) + "'s Link " +
+                                         Hex(slot.actor) + ": " + std::to_string(listed) + " of " +
+                                         std::to_string(bodies.size()) +
+                                         " bodies listed (the map, room and save areas see only our Link)");
+                                }
                             }
                         } else {
                             CoopNativeGuard::Clear(slot.number);
@@ -1359,7 +1380,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (slot.seen == Show::hide) {
                         slot.meter_skip = true;  // issue 194: it was parked, not drawn
                     }
-                    if (seen == Show::hide) slot.throw_left.Reset();  // carry-smooth-0121: parked: no throw left
+                    if (seen == Show::hide) slot.release_left.Reset();  // carry-smooth-0121: parked: no throw left
                     Say("P" + std::to_string(slot.number) + " " + ShowText(slot.seen) + " -> " + ShowText(seen) +
                         (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.seen = seen;
@@ -2491,7 +2512,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.carry_replay = false;
     slot.carry_follow = false;
     slot.after_lift.Reset();   // (row 408: a new actor is the pre-lift state; no fresh copy owed)
-    slot.throw_left.Reset();   // (carry-smooth-0121: a new actor is no thrown copy)
+    slot.release_left.Reset();   // (carry-smooth-0121: a new actor is no thrown copy)
     slot.lift_fresh = false;
     slot.fresh_frames = 0;
     slot.fresh_old = false;
@@ -3241,7 +3262,8 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
 
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
-    // re-read right before it; the same guards (3 steady frames, same known scene, no local event, our Link only).
+    // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
+    // #346, the slot is taken back inside our cutscene too (HealGuard::Step through_event; coop_puppet.h).
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
@@ -3284,17 +3306,18 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
         id_seen_ = view->cur;
         id_seen_valid_ = true;
         say("player id slot: M+0x480 = " + Hex(view->cur) + " (ours: " +
-            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose + ")");
+            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
+            (input_.local_event ? ", in our event" : "") + ")");
     }
     if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
         Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
     }
     SayOurWear(guest, now_ms, view->kind == HealTargetKind::ours);
-    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event, true) || !WriteHealTarget(guest, *view)) return;
     id_seen_ = view->ours;
     say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
-        " put back (row 522)");
+        " put back (row 522" + std::string(input_.local_event ? "; in our event, #346" : "") + ")");
 }
 
 void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
@@ -4220,7 +4243,7 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     g_our_main_verb.store(own_lift_ ? main : -1, std::memory_order_relaxed);  // (own_lift_: the verbs were read)
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
-    if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
+    if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ReleaseLeft's start)
     // (release: OurLinkLiftRead takes the lift and the throw of one read)
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_release);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
@@ -5401,12 +5424,12 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     }
     // KILL SWITCH: off (the default), nothing here ever runs: no bind, no ride call (P0b: the call crashed the game).
     const std::optional<std::int32_t> seat_on = CarrySeat();
-    if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;
+    if (!seat_on && !slot.seat_ride.Bound()) return std::nullopt;
     const std::uint8_t a = PlayerOf(slot.number);
     const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
     const bool carry_held = seat_on && !ending && our_carrier && our_carry == OurCarry::held;
-    if (!carry_held && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) {
+    if (!carry_held && !slot.seat_ride.Bound()) {
         slot.seat_said = false;
         return std::nullopt;
     }
@@ -5510,11 +5533,10 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     case CoopLiftPlayer::SeatRide::Do::unbind:
         if (slot.seat_ride.GotOff()) {
             const bool thrown = our_carrier && our_carry == OurCarry::thrown;
-            Say("our Link is off " + who + "'s copy" + (thrown ? " (thrown: its velocity is given next)" : ""));
-            if (thrown) {
-                slot.seat_velocity_owed = true;
-                g_our_got_off.store(true, std::memory_order_relaxed);
-            }
+            // interactions-smooth P1 (r2 C2): no velocity call after the get-off any more (it never flew a Player,
+            // throw-dist-fable); the game's own fall flies our Link. The mark's velocity is read by ThrowVector only.
+            Say("our Link is off " + who + "'s copy" + (thrown ? " (thrown: the game's own fall flies it)" : ""));
+            if (thrown) g_our_got_off.store(true, std::memory_order_relaxed);
         }
         if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
         c.function = input_.main_base + th::kUnbind;
@@ -5529,39 +5551,6 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
         Say("our Link still rides after " + std::to_string(st::kOffTries) +
             " get-off calls (rider state " + std::to_string(rider_state) + "): left to the game, the cell stays bound");
         break;
-    }
-    if (slot.seat_velocity_owed && !slot.seat_ride.Bound()) {
-        // carry-fable S3: thrown and off the seat: the carrier game's measured velocity, once, through our Link's
-        // controller's own SetLinearVelocity (only the proven class: VelocityCallOk); its own fall does the rest.
-        slot.seat_velocity_owed = false;
-        namespace tv = CoopLiftPlayer::thrown_velocity;
-        const std::array<float, 4> v{g_our_throw_velocity[0].load(std::memory_order_relaxed),
-                                     g_our_throw_velocity[1].load(std::memory_order_relaxed),
-                                     g_our_throw_velocity[2].load(std::memory_order_relaxed), 0.0f};
-        std::uint64_t p = ours;
-        for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
-            if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
-        }
-        std::uint64_t vtable = 0, function = 0;
-        if (p != 0 && ReadValue(guest, p, vtable) && vtable != 0) {
-            ReadValue(guest, vtable + tv::kSlotSetLinearVelocity, function);
-        }
-        const bool thrown = our_carrier && our_carry == OurCarry::thrown;
-        char text[96];
-        std::snprintf(text, sizeof text, "%.2f %.2f %.2f", static_cast<double>(v[0]), static_cast<double>(v[1]),
-                      static_cast<double>(v[2]));
-        if (!thrown || !CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)) {
-            Say(std::string("our Link's throw velocity ") + text + " not given (" +
-                (!thrown ? "the throw is over" : "its controller is not the proven class") + "): it falls from the seat");
-            return std::nullopt;
-        }
-        WriteValue(guest, slot.block + block::kSeatVelocity, v);
-        Say(std::string("our Link thrown: velocity ") + text + " m/s given once (" + who +
-            "'s game measured it; its own fall flies it, carry-fable S3)");
-        c.function = function;
-        c.x[0] = p;
-        c.x[1] = slot.block + block::kSeatVelocity;
-        return c;
     }
     return std::nullopt;
 }
@@ -5747,7 +5736,7 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
     const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
                          slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
                          g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
-                         ThirdHeld(slot) || carrier || slot.throw_left.Active();  // (carry-smooth-0121)
+                         ThirdHeld(slot) || carrier || slot.release_left.Active();  // (carry-smooth-0121)
     if (in_lift && slot.lift_fresh) {
         slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
         Say("P" + std::to_string(slot.number) + " lift again before its fresh copy: made after this lift");
@@ -6244,15 +6233,14 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                     // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
-                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and its
-                    // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
+                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and is
+                    // handed back to its player's samples (show-delay late, still in our hands now): ReleaseLeft.
                     const std::uint64_t steady = SteadyMs();
                     if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
                                                   CoopLiftPlayer::kThrowLeftUs / 1000) {
-                        slot.throw_left.Start(game_read, now_ms);
-                        if (slot.throw_left.Active()) {
-                            Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
-                                      "its samples catch up");
+                        slot.release_left.Start(game_read, now_ms);
+                        if (slot.release_left.Active()) {
+                            Say(who + " lift: thrown by our Link: left to the game's own throw until it lands");
                         }
                     }
                 }
@@ -6295,19 +6283,27 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
         // carry-smooth-0121 (a): a copy our Link threw stays the game's (its own throw) until handed back.
         bool thrown = false;
-        if (slot.throw_left.Active()) {
+        if (slot.release_left.Active()) {
             if (holds || yields) {
-                slot.throw_left.Reset();  // taken again (a new lift): the lift's own rules
+                slot.release_left.Reset();  // taken again (a new lift): the lift's own rules
             } else {
-                thrown = slot.throw_left.Frame(game_read, target.position, now_ms);
+                thrown = slot.release_left.Frame(game_read, target.position, target.velocity, now_ms);
                 if (!thrown) {
                     const float off = game_read ? CoopLiftPlayer::Distance(*game_read, target.position) : -1.0f;
-                    char buf[160];
-                    std::snprintf(buf, sizeof(buf),
-                                  " lift: our thrown copy handed back to its samples (%s; flown %.2f m, %.2f m "
-                                  "from its samples)",
-                                  CoopLiftPlayer::ThrowLeftText(slot.throw_left.Ended()), slot.throw_left.Flown(),
-                                  off);
+                    const auto why = slot.release_left.Ended();
+                    char buf[192];
+                    if (game_read && CoopLiftPlayer::ReleaseEases(why)) {
+                        // interactions-smooth P1: eased from the game's place to the samples (no sit, no jump).
+                        slot.smooth.EaseFrom(*game_read, CoopLiftPlayer::kHandEaseMs);
+                        std::snprintf(buf, sizeof(buf),
+                                      " lift: thrown copy eased %.2f m to its samples (%s; flown %.2f m)", off,
+                                      CoopLiftPlayer::ReleaseLeftText(why), slot.release_left.Flown());
+                    } else {
+                        std::snprintf(buf, sizeof(buf),
+                                      " lift: our thrown copy handed back to its samples (%s; flown %.2f m, %.2f m "
+                                      "from its samples)",
+                                      CoopLiftPlayer::ReleaseLeftText(why), slot.release_left.Flown(), off);
+                    }
                     Say(who + buf);
                 }
             }

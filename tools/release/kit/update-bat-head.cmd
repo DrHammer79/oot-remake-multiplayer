@@ -1,4 +1,6 @@
 @echo off
+rem Windows PowerShell 5.1 must not get a PowerShell 7 parent's module list: it then finds no Get-FileHash.
+setlocal & set "PSModulePath="
 rem Updates this co-op kit to the newest release (SETUP.md, "Updating"). Your saves, keys,
 rem settings, puppet pack and coop-options.ini are kept. It must sit in the kit folder,
 rem beside "Start Squadala.bat" (Host.bat in an older emulator kit). This one file is all it needs: the PowerShell script that does the

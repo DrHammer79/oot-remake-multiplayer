@@ -396,6 +396,13 @@ void Start() {
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };
     rando.game_dir = CoopRuntime::GameDir();
+    // Longshot 4: Squadala home, two folders above the module home (<version>\squadala; design-v4-kit-mods P2). v3 (the
+    // module home is the game folder itself): none.
+    if (!Profile().empty()) {
+        if (const std::filesystem::path home = CoopStartMerge::Home(rando.game_dir); home != rando.game_dir) {
+            rando.squadala_home = home.parent_path().parent_path();
+        }
+    }
     rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {
         return CoopRando::RunProgram(program, args, log, kOotrrLimit, &g_stop_ootrr);

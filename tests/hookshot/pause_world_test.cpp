@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "coop_pause_world.h"
 
@@ -264,50 +265,213 @@ TEST_CASE("pause world: the world runs only while screen updates keep coming") {
     CHECK_FALSE(P::Fresh(2000, 1000));   // (a clock that went back: not fresh)
 }
 
-// design-pause-run phase 1: the live picture follows WorldRuns (BackdropPlan), for every menu kind x world runs x what
-// we already hold hidden; the restore on every drop is the same table's world_runs false rows.
-TEST_CASE("pause world: BackdropPlan, the live picture iff the world runs") {
+// design-pause-live-world phase 1: the picture follows the world per open SCREEN (PicturePlan), for every menu kind x
+// world runs x world free x layer read x open screens x what we already hold hidden; every drop restores every row.
+TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidden") {
     using K = P::MenuKind;
-    const P::PaneSet menu = P::PanesOf(K::kMenu), quick = P::PanesOf(K::kQuick);
-    const auto all = static_cast<P::PaneSet>(menu | quick);
-    CHECK(menu == 0x1);    // MenuBG_00 P_Capture_00
-    CHECK(quick == 0x6);   // ShortCutBG_00 P_CaptureBG_00 + P_CaptureClearBG_00
-    CHECK(P::PanesOf(K::kForms) == 0);
-    CHECK(P::PanesOf(K::kNone) == 0);
-    CHECK(P::PanesOf(K::kOcarina) == quick);   // (design-pause-run-v2 phase 1a: the item choice's picture rule)
+    constexpr auto kAllScreens = static_cast<P::ScreenSet>((1u << P::kPictureScreens.size()) - 1u);
+    const P::PaneSet all = P::RowsOf(kAllScreens);
+    CHECK(all == 0x3ff);   // (10 rows, phase 1)
+    CHECK(P::RowsOf(0x1) == 0x9);     // MenuBG_00: P_Capture_00 + P_Noise_00
+    CHECK(P::RowsOf(0x2) == 0x16);    // ShortCutBG_00: P_CaptureBG_00, P_CaptureClearBG_00, P_Grad_00
+    CHECK(P::EssentialRows() == 0x7);  // (the menus' own frozen pictures: the session's fallback if not found)
+    CHECK(P::BackdropScreens(K::kMenu) == 0x1);
+    CHECK(P::BackdropScreens(K::kQuick) == 0x2);
+    CHECK(P::BackdropScreens(K::kOcarina) == 0x2);   // (design-pause-run-v2 phase 1a: the item choice's backdrop)
+    CHECK(P::BackdropScreens(K::kForms) == 0);
+    CHECK(P::BackdropScreens(K::kNone) == 0);
+    // hidden sets: per screen, and each row alone
+    std::vector<P::PaneSet> hiddens;
+    for (unsigned s = 0; s <= kAllScreens; ++s) hiddens.push_back(P::RowsOf(static_cast<P::ScreenSet>(s)));
+    for (std::size_t i = 0; i < P::kPicturePanes.size(); ++i) hiddens.push_back(static_cast<P::PaneSet>(1u << i));
     for (const K kind : {K::kNone, K::kMenu, K::kQuick, K::kForms, K::kOcarina}) {
+        const bool menu_front = kind == K::kMenu || kind == K::kQuick || kind == K::kOcarina;
         for (const bool runs : {false, true}) {
-            for (unsigned hidden = 0; hidden <= all; ++hidden) {
-                if ((hidden & ~all) != 0) continue;
-                const auto h = static_cast<P::PaneSet>(hidden);
-                const P::Backdrop b = P::BackdropPlan(runs, kind, h);
-                const bool live = runs && (kind == K::kMenu || kind == K::kQuick || kind == K::kOcarina);
-                const P::PaneSet want = live ? P::PanesOf(kind) : P::PaneSet{0};
-                CAPTURE(static_cast<int>(kind));
-                CAPTURE(runs);
-                CAPTURE(hidden);
-                CHECK(b.layer_on == live);   // (forms: no layer call, its menu makes none in a session)
-                CHECK(b.hide == (want & ~h));
-                CHECK(b.restore == (h & ~want));
-                CHECK((b.hide & b.restore) == 0);
-                // After the plan we hold exactly the panes the menu's live picture wants: nothing left hidden
-                // behind a menu whose world stopped, nor behind another menu's backdrop.
-                CHECK(static_cast<P::PaneSet>((h | b.hide) & ~b.restore) == want);
-                if (!runs) CHECK(b.restore == h);   // (every drop of WorldRuns shows every pane again)
-                // Owner question 3 answer a: a page that keeps the game's picture is the world-stopped row.
-                const P::Backdrop kept = P::BackdropPlan(runs, kind, h, true);
-                CHECK_FALSE(kept.layer_on);
-                CHECK(kept.hide == 0);
-                CHECK(kept.restore == h);
+            for (const bool free : {false, true}) {
+                for (const int layer : {-1, 0, 1}) {
+                    for (unsigned screens = 0; screens <= kAllScreens; ++screens) {
+                        const P::PaneSet open = P::RowsOf(static_cast<P::ScreenSet>(screens));
+                        for (const P::PaneSet h : hiddens) {
+                            const P::PictureOut out = P::PicturePlan(P::PictureIn{runs, kind, free, layer, open, h, false});
+                            const bool layer_on = runs && menu_front;
+                            P::PaneSet want = 0;
+                            if (layer_on) want = static_cast<P::PaneSet>(open | P::RowsOf(P::BackdropScreens(kind)));
+                            else if (!menu_front && free && layer == 1) want = open;
+                            CAPTURE(static_cast<int>(kind));
+                            CAPTURE(runs);
+                            CAPTURE(free);
+                            CAPTURE(layer);
+                            CAPTURE(screens);
+                            CAPTURE(h);
+                            CHECK(out.layer_on == layer_on);   // (forms / none: never a layer write, design C2)
+                            CHECK(out.hide == (want & ~h));
+                            CHECK(out.restore == (h & ~want));
+                            // After the plan we hold exactly what the live picture wants: nothing left hidden behind a
+                            // screen whose world stopped, that shut, or whose layer reads hidden.
+                            CHECK(static_cast<P::PaneSet>((h | out.hide) & ~out.restore) == want);
+                            if (!runs && !free) CHECK(out.restore == h);   // (every drop of the world restores all)
+                            // Owner question 3 answer a: a page that keeps the game's picture is the world-stopped row.
+                            const P::PictureOut kept = P::PicturePlan(P::PictureIn{runs, kind, free, layer, open, h, true});
+                            CHECK_FALSE(kept.layer_on);
+                            CHECK(kept.hide == 0);
+                            CHECK(kept.restore == h);
+                        }
+                    }
+                }
             }
         }
     }
-    // The table: one source, names as the romfs layouts give them.
-    CHECK(std::string(P::kBackdropPanes[0].screen) == "MenuBG_00");
-    CHECK(std::string(P::kBackdropPanes[0].pane) == "P_Capture_00");
-    CHECK(P::kBackdropPanes[1].screen_hash == 0xc5a49707u);
-    CHECK(P::kBackdropPanes[0].screen_hash == 0xf5b7168bu);
+    // A screen with no menu kind (design C2): hidden only over a layer that READS visible, with the world free.
+    const P::PaneSet system = P::RowsOf(0x4);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, true, 1, system, 0, false}).hide == system);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, true, 0, system, 0, false}).hide == 0);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, true, -1, system, 0, false}).hide == 0);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, false, 1, system, 0, false}).hide == 0);   // (a load: held)
+    // The + menu's System dialog over the live world: the + menu's own rows and the dialog's.
+    CHECK(P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, system, 0, false}).hide ==
+          static_cast<P::PaneSet>(system | P::RowsOf(0x1)));
+    // The table: one source, names and hashes as the romfs layouts give them (design section 2; hashes recomputed).
+    CHECK(std::string(P::kPictureScreens[0].name) == "MenuBG_00");
+    CHECK(P::kPictureScreens[0].hash == 0xf5b7168bu);
+    CHECK(P::kPictureScreens[1].hash == 0xc5a49707u);
+    CHECK(P::kPictureScreens[2].hash == 0x41d368beu);
+    CHECK(P::kPictureScreens[3].hash == 0x8f87396du);
+    CHECK(P::kPictureScreens[4].hash == 0x94d1edb3u);
+    CHECK(std::string(P::kPicturePanes[0].pane) == "P_Capture_00");
+    CHECK(std::string(P::kPicturePanes[4].pane) == "P_Grad_00");
+    for (const P::PicturePane& r : P::kPicturePanes) {
+        CHECK(std::string(r.pane).rfind("C_", 0) != 0);   // (a capture source pane is never touched)
+        CHECK(std::string(r.pane) != "P_Bg_00");          // (the dialog's backing stays, design C4)
+        CHECK(std::string(r.pane) != "P_Black_00");
+    }
+    static_assert(sizeof(P::PaneSet) * 8 >= P::kPicturePanes.size());
     CHECK(std::string(P::MenuName(K::kQuick)) == "quick");
+}
+
+TEST_CASE("pause world: our Link's input is off under a dialog we made sharp, never under the ocarina's notes") {
+    using K = P::MenuKind;
+    CHECK(P::InputOff(false, K::kNone, true));    // (SystemBG_00 / MessageLog_01 / EnemyInfo_00 hidden by us)
+    CHECK_FALSE(P::InputOff(false, K::kNone, false));
+    CHECK_FALSE(P::InputOff(true, K::kOcarina, true));
+    CHECK(P::InputOff(true, K::kMenu, false));
+}
+
+namespace {
+// A fake UI manager: `mgr` with its screen array; each table screen s at slot 2 + s, screen 0x9000 + 0x1000 s, layout
+// 0x50000 + 0x1000 s. The lookup and the pane search count their calls.
+struct FakeUi {
+    Memory m;
+    std::uint64_t mgr = 0x7000, screens = 0x7800;
+    int lookups = 0, finds = 0;
+    std::uint32_t missing_hash = 0;
+    void Screen(std::size_t s, std::uint64_t screen, std::uint64_t layout, std::uint8_t state) {
+        m.Put64(screens + 8ull * (2 + s), screen);
+        if (screen == 0) return;
+        m.Put64(screen + P::kBackdropLayout, layout);
+        m.Put(screen + P::kScreenState, &state, 1);
+    }
+    FakeUi() {
+        m.Put64(mgr + P::kUiMgrScreens, screens);
+        m.Put32(mgr + P::kUiMgrCount, 16);
+        for (std::size_t s = 0; s < P::kPictureScreens.size(); ++s) Screen(s, 0x9000 + 0x1000 * s, 0x50000 + 0x1000 * s, 0);
+    }
+    P::ScreenGame Game() {
+        P::ScreenGame g;
+        g.read = m.Reader();
+        g.index_of = [this](std::uint64_t, std::uint32_t hash) -> std::int32_t {
+            ++lookups;
+            if (hash == missing_hash) return -1;
+            for (std::size_t s = 0; s < P::kPictureScreens.size(); ++s) {
+                if (P::kPictureScreens[s].hash == hash) return static_cast<std::int32_t>(2 + s);
+            }
+            return -1;
+        };
+        g.find_pane = [this](std::uint64_t layout, const char* pane) -> std::uint64_t {
+            ++finds;
+            return layout + std::string(pane).size();
+        };
+        return g;
+    }
+};
+constexpr auto kAll = static_cast<P::ScreenSet>((1u << P::kPictureScreens.size()) - 1u);
+}  // namespace
+
+// design C5 + review B1: resolve once, then reads only; a changed slot pointer or layout re-resolves; a failed read or a
+// missing screen skips its rows.
+TEST_CASE("pause world: the screen cache resolves once and reads only after") {
+    FakeUi ui;
+    P::ScreenCache c;
+    const P::ScreenGame g = ui.Game();
+    ui.Screen(2, 0xb000, 0x52000, 2);   // (SystemBG_00 open)
+    P::ScreensNow n = P::ReadScreens(c, g, ui.mgr, 1, kAll);
+    CHECK(n.ok);
+    CHECK(n.valid == kAll);
+    CHECK(n.open == P::RowsOf(0x4));
+    CHECK(ui.lookups == 5);
+    for (int i = 0; i < 50; ++i) n = P::ReadScreens(c, g, ui.mgr, 2 + i, kAll);
+    CHECK(ui.lookups == 5);   // (cache filled once over N updates: no game call per update)
+    CHECK(P::PaneOf(c, g, 5) != 0);
+    CHECK(P::PaneOf(c, g, 5) == P::PaneOf(c, g, 5));
+    CHECK(ui.finds == 1);   // (a pane found once, kept with its layout)
+    // The layout made anew: same screen, the pane found again on the new layout, no new lookup.
+    ui.Screen(2, 0xb000, 0x62000, 1);
+    n = P::ReadScreens(c, g, ui.mgr, 100, kAll);
+    CHECK((n.valid & 0x4) != 0);
+    CHECK(n.dropped == 0);
+    CHECK(c.slots[2].layout == 0x62000);
+    CHECK(P::PaneOf(c, g, 5) == 0x62000 + std::string("P_Capture_00").size());
+    CHECK(ui.finds == 2);
+    CHECK(ui.lookups == 5);
+    // B1: the slot's pointer changes (a non-Resident screen freed and re-made): dropped, nothing kept on the old one,
+    // looked up again by hash on the next update.
+    ui.Screen(4, 0xe000, 0x54000, 2);
+    n = P::ReadScreens(c, g, ui.mgr, 200, kAll);
+    CHECK((n.dropped & 0x10) != 0);
+    CHECK((n.valid & 0x10) == 0);
+    CHECK((n.open & P::RowsOf(0x10)) == 0);
+    CHECK(c.panes[9] == 0);
+    n = P::ReadScreens(c, g, ui.mgr, 201, kAll);
+    CHECK(ui.lookups == 6);
+    CHECK((n.open & P::RowsOf(0x10)) == P::RowsOf(0x10));
+    // A read that fails: the screen dropped, its rows skipped (not open), tried again only after the retry time.
+    ui.m.bytes.erase(0xe000 + P::kBackdropLayout);
+    n = P::ReadScreens(c, g, ui.mgr, 300, kAll);
+    CHECK((n.valid & 0x10) == 0);
+    CHECK((n.open & P::RowsOf(0x10)) == 0);
+    const int before = ui.lookups;
+    n = P::ReadScreens(c, g, ui.mgr, 301, kAll);
+    CHECK(ui.lookups == before);   // (no lookup per update while it fails)
+    ui.Screen(4, 0xe000, 0x54000, 2);
+    n = P::ReadScreens(c, g, ui.mgr, 300 + P::kResolveRetryUs, kAll);
+    CHECK(ui.lookups == before + 1);
+    CHECK((n.valid & 0x10) != 0);
+    // Lookups only for the screens allowed now (never under a held world): a fresh cache with none allowed reads nothing.
+    P::ScreenCache held;
+    const int was = ui.lookups;
+    n = P::ReadScreens(held, g, ui.mgr, 1, 0);
+    CHECK(n.ok);
+    CHECK(n.valid == 0);
+    CHECK(ui.lookups == was);
+    // A new manager (a title reload): everything resolved anew.
+    P::ReadScreens(c, g, ui.mgr + 0x10, 400, kAll);
+    CHECK(c.mgr == ui.mgr + 0x10);
+}
+
+TEST_CASE("pause world: a screen not found by its hash is skipped and said once, the others work") {
+    FakeUi ui;
+    ui.missing_hash = P::kPictureScreens[4].hash;
+    ui.Screen(3, 0xc000, 0x53000, 2);
+    P::ScreenCache c;
+    const P::ScreenGame g = ui.Game();
+    P::ScreensNow n = P::ReadScreens(c, g, ui.mgr, 1, kAll);
+    CHECK(n.missing == 0x10);
+    CHECK(n.valid == 0x0f);
+    CHECK(n.open == P::RowsOf(0x8));
+    n = P::ReadScreens(c, g, ui.mgr, 1 + P::kResolveRetryUs, kAll);
+    CHECK(n.missing == 0);   // (said once)
+    CHECK(ui.lookups == 6);  // (tried again after the retry time only)
+    // No manager / no screen array: nothing read, nothing open.
+    CHECK_FALSE(P::ReadScreens(c, g, 0, 5, kAll).ok);
 }
 
 TEST_CASE("pause world: the menu layer's index, as SeqOneShotSetLayerVisible's run searches the registry") {

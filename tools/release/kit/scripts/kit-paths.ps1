@@ -1937,12 +1937,13 @@ function Set-KitCharacterSelectChoice([string]$Kit, [string]$Value) {
 
 # Every key the kit reads or throws away while it starts (row 302): a 2, 3 or 4 is kept for local co-op's question in
 # the file Show-KitLocalPlayersHint named ($env:OOT_COOP_LOCAL_PRESSED; local-coop.ps1 Receive-KitLocalDigit takes it).
-# No hint said (a solo-only start, no console, OOT_COOP_LOCAL_PLAYERS set, or past the question): nothing kept. $true
-# when it was such a digit. It never answers a question by itself (C2-2). Never fails.
+# Also L (last setup) and S (the setup window), kept upper case (design-local-coop-layouts phase 2). No hint said (a
+# solo-only start, no console, OOT_COOP_LOCAL_PLAYERS or OOT_COOP_LOCAL_SETUP set, or past the question): nothing kept.
+# $true when it was such a key. It never answers a question by itself (C2-2). Never fails.
 function Save-KitLocalDigit($Key) {
-    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4]$') { return $false }
+    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4LlSs]$') { return $false }
     $file = "$env:OOT_COOP_LOCAL_PRESSED"
-    if ($file) { try { [System.IO.File]::WriteAllText($file, "$($Key.KeyChar)`r`n") } catch { } }
+    if ($file) { try { [System.IO.File]::WriteAllText($file, "$("$($Key.KeyChar)".ToUpperInvariant())`r`n") } catch { } }
     return $true
 }
 
@@ -3504,7 +3505,30 @@ function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
 # kept there moves it back. The newest $Keep stay.
 function Get-KitPackKeepRoot([string]$Kit) { return (Join-Path $Kit 'hookshot\pack-variants') }
 
-function Get-KitPackKeepText([string]$Tool, [string]$Characters) { return "tool=$Tool`ncharacters=$Characters" }
+# Row 530: and whether it was made with co-op's own Characters tab (Get-KitPackNativeTab; '' for a pack that does not say).
+function Get-KitPackKeepText([string]$Tool, [string]$Characters, [string]$Tab = '') {
+    $t = "tool=$Tool`ncharacters=$Characters"
+    if ($Tab) { $t += "`ntab=$Tab" }
+    return $t
+}
+
+# Row 530: whether the pack was made for co-op's own Characters tab (build.py charsel_native_wanted, its manifest's
+# "charsel_native_wanted"): 'own' (made for it), 'his' (made for Character Select's own tab), '' when the pack does not
+# say (made before row 530: then only a pack that HAS the tab's files says 'own'; an empty list is also a tab that could
+# not be made, so it says nothing). $Json: coop_puppet.json read.
+function Get-KitPackNativeTab($Json) {
+    if ($null -eq $Json) { return '' }
+    if ($Json.PSObject.Properties['charsel_native_wanted']) { return $(if ($Json.charsel_native_wanted -eq $true) { 'own' } else { 'his' }) }
+    if ($Json.PSObject.Properties['charsel_native'] -and @($Json.charsel_native | Where-Object { $_ }).Count) { return 'own' }
+    return ''
+}
+
+# Row 530: the tab the pack at $Manifest would be made for now ('own' / 'his', Test-KitCharselNative), '' when the pack
+# is not in a mods folder (nothing to compare).
+function Get-KitWantedNativeTab([string]$Manifest) {
+    if ($null -eq (Get-KitCharacterSelectSeen $Manifest -Folder)) { return '' }
+    return $(if (Test-KitCharselNative $Manifest) { 'own' } else { 'his' })
+}
 
 # A folder moved, or copied and then removed where a move cannot (another drive). $true when done. $false, nothing
 # touched, when $To is there already: Move-Item / Copy-Item -Recurse would put $From INSIDE it (and the copy's clean-up
@@ -3553,7 +3577,7 @@ function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]
     if (-not (Test-Path -LiteralPath $manifest)) { return '' }
     try { $json = [System.IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop } catch { return '' }
     if (-not $json.tool_sha256 -or $json.sound -ne $true -or @(Get-KitPuppetPackGaps $manifest $json).Count) { return '' }
-    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json)
+    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json) (Get-KitPackNativeTab $json)
     $root = if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }
     $dir = Join-Path $root (Get-KitVariantKey $text)
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -3619,12 +3643,17 @@ function Get-KitPuppetPackKept([string]$Kit, [string]$Mod, [string]$ToolDir, [st
     $cs = Get-KitCharacterSelectSeen $manifest
     $tool = Get-PuppetToolHash $ToolDir
     if ($null -eq $cs -or -not $tool) { return '' }
-    $text = Get-KitPackKeepText $tool $cs
-    $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
-    $key = Join-Path $dir 'key.txt'
-    if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
-        -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
-    return $dir
+    # (row 530: the one kept for the tab it would be made for now; else one kept before packs said their tab, which
+    # Restore-KitPuppetPack checks with Get-PuppetPackHint once it is back)
+    $tab = Get-KitWantedNativeTab $manifest
+    foreach ($text in @($(if ($tab) { Get-KitPackKeepText $tool $cs $tab }), (Get-KitPackKeepText $tool $cs))) {
+        if (-not $text) { continue }
+        $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
+        $key = Join-Path $dir 'key.txt'
+        if ((Test-Path -LiteralPath $key) -and [System.IO.File]::ReadAllText($key) -eq $text -and
+            (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return $dir }
+    }
+    return ''
 }
 
 # A puppet pack to make (again) before the game starts: none there, or one Get-PuppetPackHint calls old (no sound,
@@ -3794,6 +3823,16 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
             if ($packedKey -ne $cs) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
+        }
+        # Row 530: the Characters tab the pack was made for is not the one wanted now. Character Select put in with only
+        # his default part (no NPC models: the characters key above stays '' both ways) brings his own tab and code, so
+        # the pack must leave co-op's own out (build.py charsel_native_wanted); a pack made before he came kept its tab's
+        # files (its saved values list adds his values too: merge_tables.py refused both lists, "room twice"). And the
+        # other way: he is gone or switched off, so co-op's own tab is wanted and the pack has none.
+        $packTab = Get-KitPackNativeTab $json
+        $wantTab = Get-KitWantedNativeTab $Manifest
+        if ($packTab -and $wantTab -and $packTab -ne $wantTab) {
+            return "Puppet pack: made $(if ($packTab -eq 'own') { "with co-op's own Characters tab while Character Select's own is in mods now" } else { "for Character Select's Characters tab, which is not in mods any more" }). $script:KitPackRemake"
         }
         # A pack made with lifting (0.13.0 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
         # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.
@@ -4451,6 +4490,81 @@ $script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pip
     'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
 function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
 function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
+
+# Row 508 (review of fix-508-nucleus): Nucleus Co-op's own log. Our handler's Context.Log lines (OoTCoop.js: "OoT Co-op:
+# player N: Game.Play reached", "OoT Co-op: preflight failed: <step>") and Nucleus's "ERROR - <message> | Stacktrace" line
+# go to LogManager's app.log (Nucleus.Gaming IO/Logging/LogManager.cs GetLogPath: %APPDATA%\Nucleus Coop\app.log; ALPHA
+# builds <Nucleus>\content\app.log), not debug-log.txt (GenericGameHandler's "HANDLER:" lines, only with its debug log on).
+# Nucleus empties app.log at each of its starts (FileMode.Create) and lets it grow to 1 GB; LogExceptionFile writes the
+# error dialog's message and stack trace (which step threw) beside it as DDMMYYYY_HHMMSS.log.
+# $Roots: Nucleus's folders. The log folders of those that exist.
+function Get-KitNucleusLogDirs([string[]]$Roots) {
+    $dirs = @()
+    if ($env:APPDATA) { $dirs += Join-Path $env:APPDATA 'Nucleus Coop' }
+    $dirs += @($Roots | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'content' })
+    return @($dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
+# The newest app.log of $Dirs, bounded: only its last $Bytes are read (with sharing: Nucleus may still write it), and of
+# those our handler's lines and Nucleus's errors (the last 200) plus its last $Tail lines, in file order ('...' between
+# parts). @{ File; Text } (Text not masked yet), $null when there is none; never throws.
+function Get-KitNucleusAppLog([string[]]$Dirs, [long]$Bytes = 2MB, [int]$Tail = 300) {
+    $f = @($Dirs | Where-Object { $_ } | ForEach-Object { Get-Item -LiteralPath (Join-Path $_ 'app.log') -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_ } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    if (-not $f) { return $null }
+    $cut = $false
+    try {
+        $in = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            if ($in.Length -gt $Bytes) { $cut = $true; [void]$in.Seek(-$Bytes, [System.IO.SeekOrigin]::End) }
+            $text = (New-Object System.IO.StreamReader($in, (New-Object System.Text.UTF8Encoding($false)), $true)).ReadToEnd()
+        } finally { $in.Dispose() }
+    } catch { return [pscustomobject]@{ File = $f; Text = "(Nucleus app.log not readable: $($_.Exception.Message))" } }
+    $lines = @($text -split "`r?`n")
+    if ($cut -and $lines.Count) { $lines = @($lines | Select-Object -Skip 1) }   # (the first line read is cut)
+    $keep = New-Object bool[] ($lines.Count)
+    $hits = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '(?i)OoT Co-op|ERROR|Exception|denied') { $i } })
+    foreach ($i in @($hits | Select-Object -Last 200)) { $keep[$i] = $true }
+    for ($i = [Math]::Max(0, $lines.Count - $Tail); $i -lt $lines.Count; $i++) { $keep[$i] = $true }
+    $out = @("(Nucleus app.log, $($f.Length) bytes, last written $($f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) local time: our handler's lines, Nucleus's errors and its last $Tail lines$(if ($cut) { ", of its last $Bytes bytes" }))")
+    $prev = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if (-not $keep[$i]) { continue }
+        if ($i -gt $prev + 1) { $out += '...' }
+        $out += $lines[$i]; $prev = $i
+    }
+    return [pscustomobject]@{ File = $f; Text = ($out -join "`r`n") }
+}
+
+# Nucleus's error files in $Dirs (LogExceptionFile: DDMMYYYY_HHMMSS.log, the dialog's message and stack trace), newest $Max.
+function Get-KitNucleusErrorFiles([string[]]$Dirs, [int]$Max = 3) {
+    return @($Dirs | Where-Object { $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*_*.log' -File -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_.Name -match '^\d{8}_\d{6}\.log$' } | Sort-Object LastWriteTime -Descending | Select-Object -First $Max)
+}
+
+# Row 508 (cause B2): each graphics adapter's name and dedicated memory (VRAM) in GB, from the display class's
+# HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
+# throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
+$script:KitGpuMemoryOf = $null
+function Get-KitGpuMemory {
+    if ($script:KitGpuMemoryOf) { return @(& $script:KitGpuMemoryOf) }
+    $out = @()
+    try {
+        $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        # (SilentlyContinue: the class's Properties key refuses a plain user; Stop would end the whole list there)
+        foreach ($key in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+            $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            if (-not $p -or -not $p.DriverDesc) { continue }
+            $m = $p.'HardwareInformation.qwMemorySize'
+            if ($null -eq $m) { $m = $p.'HardwareInformation.MemorySize' }
+            if ($m -is [byte[]]) { $m = if ($m.Length -ge 8) { [BitConverter]::ToUInt64($m, 0) } elseif ($m.Length -ge 4) { [BitConverter]::ToUInt32($m, 0) } else { 0 } }
+            $gb = 0
+            try { $gb = [math]::Round([double]$m / 1GB, 1) } catch { }
+            if ($gb -gt 0) { $out += [pscustomobject]@{ Name = [string]$p.DriverDesc; GB = $gb } }
+        }
+    } catch { }
+    return @($out)
+}
 
 
 # ---- The start window's lines in a file (player report 266: what the start and the update said was not in the logs) ----

@@ -1604,12 +1604,18 @@ TEST_CASE("lift-throw-0131-2 / carry-fable S3: thrown, one flying place from the
     CHECK(out.thrown);
     CHECK(l.Held() == 0);
     CHECK(l.Now() == Lifter::State::idle);
-    // No more places for that lift, wherever the copy goes; it is not asked again while it flies.
+    // interactions-smooth P1: the same mark on the next kMarkRepeat-1 frames; then no more places for that lift,
+    // wherever the copy goes; it is not asked again while it flies.
     l.SetOurLift(OurLift::none);
     l.SetOurThrow(false);
     for (int i = 0; i < 30; ++i) {
         out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f * i, 1.0f, 0.0f})}, now += kFrame);
-        CHECK_FALSE(out.place);
+        CHECK(out.place.has_value() == (i < kMarkRepeat - 1));
+        if (out.place) {
+            CHECK(out.repeat);
+            CHECK(out.thrown);
+            CHECK(out.place->position == Vec3{0.0f, 1.2f, 0.0f});
+        }
         CHECK_FALSE(out.ask);
     }
 }
@@ -2398,7 +2404,8 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(fn.find("if (slot.native ||") != std::string::npos);  // a copy only, never a real Player
     CHECK(fn.find("CoopPose::FindPlayer(guest, input_.main_base)") != std::string::npos);  // our REAL Link rides
     CHECK(fn.find("c.function = input_.main_base + st::kRide;") != std::string::npos);
-    CHECK(fn.find("CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)") != std::string::npos);
+    // interactions-smooth P1 (r2 C2): no velocity call on the seat path any more (VelocityCallOk was its gate)
+    CHECK(fn.find("VelocityCallOk") == std::string::npos);
     CHECK(fn.find("kSetMatrix") == std::string::npos);  // no put of ours
     CHECK(seat::kRide == 0x2e9d5c0);
     CHECK(seat::kRideArgGot == 0x4c7e618);
@@ -2418,7 +2425,11 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(seat::SeatOfEnv("1") == 1);
     CHECK(seat::SeatOfEnv("0") == 0);
     // off: the call returns before any read, bind or ride call
-    const auto off = fn.find("if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;");
+    const auto off = fn.find("if (!seat_on && !slot.seat_ride.Bound()) return std::nullopt;");
+    // interactions-smooth P1 (r2 C2): the seat path gives no velocity call after the get-off (it never flew a Player).
+    CHECK(src.find("seat_velocity_owed") == std::string::npos);
+    CHECK(fn.find("kSlotSetLinearVelocity") == std::string::npos);
+    CHECK(fn.find("g_our_throw_velocity") == std::string::npos);
     REQUIRE(off != std::string::npos);
     CHECK(off < fn.find("CoopPose::FindPlayer(guest, input_.main_base)"));
     CHECK(off < fn.find("th::kBind"));
@@ -3085,13 +3096,13 @@ TEST_CASE("carry-edge-0121: Race mode shares no lift (LiftsShared)") {
 
 // carry-smooth-0121 (a): the copy our Link threw stays the game's own throw until it lands and its player's samples
 // (show-delay late: still in our hands at the let-go) catch up; never pulled back into the hands.
-TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands and its samples catch up (ThrowLeft)") {
+TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands and its samples catch up (ReleaseLeft)") {
     const Vec3 hands{0.0f, 1.0f, 0.0f};
     // The game flies it 0.1 m a frame for 20 frames to x = 2 m, then rests; the samples follow the same arc 12 frames
     // late (show delay + latency).
     auto game_at = [&](int f) { return Vec3{0.1f * static_cast<float>(std::min(f, 20)), f < 20 ? 1.0f : 0.0f, 0.0f}; };
     auto sample_at = [&](int f) { return f < 12 ? hands : game_at(f - 12); };
-    ThrowLeft t;
+    ReleaseLeft t;
     std::uint64_t now = 10'000;
     t.Start(game_at(0), now);
     REQUIRE(t.Active());
@@ -3099,26 +3110,27 @@ TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands
     int handed = -1;
     for (f = 1; f < 120; ++f) {
         now += 16;
-        if (!t.Frame(game_at(f), sample_at(f), now)) {
+        if (!t.Frame(game_at(f), sample_at(f), std::nullopt, now)) {
             handed = f;
             break;
         }
     }
     REQUIRE(handed > 0);
-    CHECK(t.Ended() == ThrowLeft::End::caught_up);
+    CHECK(t.Ended() == ReleaseLeft::End::caught_up);
+    CHECK_FALSE(ReleaseEases(t.Ended()));
     CHECK(handed >= 20 + kRestFrames);                                    // not before it landed and rested
     CHECK(Distance(sample_at(handed), game_at(handed)) <= kThrowHandM);  // the hand-over eases at most this far
     CHECK(t.Flown() == doctest::Approx(Distance(game_at(20), game_at(0))));
 }
 
-TEST_CASE("lift player: a thrown copy the game did not fly is handed back at once to its samples (ThrowLeft)") {
+TEST_CASE("lift player: a thrown copy the game did not fly is handed back at once to its samples (ReleaseLeft)") {
     const Vec3 hands{0.0f, 1.0f, 0.0f};
-    ThrowLeft t;
+    ReleaseLeft t;
     std::uint64_t now = 10'000;
     t.Start(hands, now);
     int f = 0;
-    while (t.Frame(hands, Vec3{0.5f * static_cast<float>(f), 1.0f, 0.0f}, now += 16)) ++f;
-    CHECK(t.Ended() == ThrowLeft::End::not_flown);
+    while (t.Frame(hands, Vec3{0.5f * static_cast<float>(f), 1.0f, 0.0f}, std::nullopt, now += 16)) ++f;
+    CHECK(t.Ended() == ReleaseLeft::End::not_flown);
     CHECK(f + 1 == kRestFrames);  // as soon as it reads at rest: no longer than before this window, ~8 frames
 }
 
@@ -3126,43 +3138,220 @@ TEST_CASE("lift player: a thrown copy whose samples land elsewhere, or never res
     const Vec3 hands{0.0f, 1.0f, 0.0f};
     const Vec3 landed{2.0f, 0.0f, 0.0f};
     {
-        // Landed by a wall on our screen, the samples 1.5 m away: kThrowRestWaitMs after the rest.
-        ThrowLeft t;
+        // interactions-smooth P1 (d): landed by a wall on our screen, the samples elsewhere and still moving, their
+        // speed not known: kHandBackWaitMs after the rest, eased (no sit then jump).
+        ReleaseLeft t;
         std::uint64_t now = 10'000;
         t.Start(hands, now);
-        t.Frame(landed, hands, now += 16);  // the throw's one big step
+        t.Frame(landed, hands, std::nullopt, now += 16);  // the throw's one big step
         std::uint64_t rested = 0;
         int frames = 1;
-        while (t.Frame(landed, Vec3{3.5f, 0.0f, 0.0f}, now += 16)) {
+        float x = 3.5f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, std::nullopt, now += 16)) {
             if (++frames == kRestFrames + 1) rested = now;  // (the frame it reads at rest)
         }
-        CHECK(t.Ended() == ThrowLeft::End::rest_wait);
-        CHECK(now - rested >= kThrowRestWaitMs);
-        CHECK(now - rested <= kThrowRestWaitMs + 16);
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(now - rested >= kHandBackWaitMs);
+        CHECK(now - rested <= kHandBackWaitMs + 16);
     }
     {
         // Never at rest (sliding down a slope): the time cap.
-        ThrowLeft t;
+        ReleaseLeft t;
         std::uint64_t now = 10'000;
         t.Start(hands, now);
         float x = 0.0f;
-        while (t.Frame(Vec3{x += 0.05f, 0.0f, 0.0f}, hands, now += 16)) {
+        while (t.Frame(Vec3{x += 0.05f, 0.0f, 0.0f}, hands, std::nullopt, now += 16)) {
         }
-        CHECK(t.Ended() == ThrowLeft::End::cap);
+        CHECK(t.Ended() == ReleaseLeft::End::cap);
         CHECK(now - 10'000 >= kThrowLeftMaxMs);
         CHECK(now - 10'000 <= kThrowLeftMaxMs + 16);
     }
     {
-        ThrowLeft t;
+        ReleaseLeft t;
         t.Start(hands, 10'000);
-        CHECK_FALSE(t.Frame(std::nullopt, hands, 10'016));
-        CHECK(t.Ended() == ThrowLeft::End::not_read);
+        CHECK_FALSE(t.Frame(std::nullopt, hands, std::nullopt, 10'016));
+        CHECK(t.Ended() == ReleaseLeft::End::not_read);
         CHECK_FALSE(t.Active());
-        ThrowLeft u;
+        ReleaseLeft u;
         u.Start(std::nullopt, 10'000);
         CHECK_FALSE(u.Active());
-        CHECK_FALSE(u.Frame(hands, hands, 10'016));
+        CHECK_FALSE(u.Frame(hands, hands, std::nullopt, 10'016));
     }
+}
+
+// interactions-smooth P1 (b)/(c): the copy is never held for samples that are out of the hands and at rest, or whose
+// flight is over; samples still in the hands never end it early (no pull back into the hands).
+TEST_CASE("interactions-smooth P1: ReleaseLeft hands back on the samples' rest or landing, eased, never to the hands") {
+    const Vec3 hands{0.0f, 1.0f, 0.0f};
+    const Vec3 landed{2.0f, 0.0f, 0.0f};
+    SUBCASE("(b) samples at rest out of the hands, 1.5 m off: at the copy's rest, eased") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        int frames = 1;
+        while (t.Frame(landed, Vec3{3.5f, 0.0f, 0.0f}, std::nullopt, now += 16)) ++frames;
+        CHECK(t.Ended() == ReleaseLeft::End::samples_rest);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(frames <= kRestFrames + 1);  // within a frame of the copy's rest (the samples read at rest too)
+    }
+    SUBCASE("(c) samples keep moving after landing (sliding), their up/down speed ~0: eased within 0.6 s") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        const std::uint64_t start = now;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, Vec3{3.0f, 0.1f, 0.0f}, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::samples_landed);
+        CHECK(ReleaseEases(t.Ended()));
+        CHECK(now - start <= 600);
+    }
+    SUBCASE("samples still in the hands (late), at rest and level: not handed back to the hands until (d)") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        int frames = 1;
+        while (t.Frame(landed, hands, Vec3{0.0f, 0.0f, 0.0f}, now += 16)) ++frames;
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+        CHECK(frames > kRestFrames + 30);
+    }
+    SUBCASE("(c) needs the samples' speed: not known -> skipped") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, std::nullopt, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+    }
+    SUBCASE("mid-flight samples (falling fast) do not end it") {
+        ReleaseLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, std::nullopt, now += 16);
+        float x = 3.0f;
+        while (t.Frame(landed, Vec3{x += 0.05f, 0.0f, 0.0f}, Vec3{3.0f, -4.0f, 0.0f}, now += 16)) {
+        }
+        CHECK(t.Ended() == ReleaseLeft::End::wait);
+    }
+}
+
+namespace {
+// A carried copy at the hands, our Link facing +z.
+Lifter CarryingFacing(std::uint64_t& now, std::optional<Vec3> facing) {
+    Lifter l = Carrying(now);
+    l.SetOurFacing(facing);
+    return l;
+}
+}  // namespace
+
+TEST_CASE("interactions-smooth P1: the throw mark on the let-go frame, our facing x kMarkSpeed, 4 times, same lift") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{0.0f, 0.0f, 1.0f});
+    const std::uint16_t lift = l.Lift();
+    REQUIRE(lift != 0);
+    l.SetOurLift(OurLift::releasing);
+    l.SetOurThrow(true);
+    auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // The let-go frame itself: the mark (no 30 ms wait).
+    out = l.Frame(kLink, {LetGoCopy()}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.thrown);
+    CHECK_FALSE(out.repeat);
+    CHECK_FALSE(out.measured);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    CHECK(out.place->position == Vec3{0.0f, 1.2f, 0.0f});
+    CHECK(out.place->lift == lift);
+    REQUIRE(out.place->velocity);
+    CHECK(*out.place->velocity == Vec3{0.0f, 0.0f, kMarkSpeed});
+    CHECK(third_hold::ThrowVelocityUsable(*out.place->velocity));
+    CHECK(l.Held() == 0);
+    const proto::LiftPlace mark = *out.place;
+    int repeats = 0;
+    for (int i = 0; i < 10; ++i) {
+        out = l.Frame(kLink, {LetGoCopy(Vec3{0.0f, 1.0f, 0.3f * i})}, now += kFrame);
+        if (!out.place) continue;
+        ++repeats;
+        CHECK(out.repeat);
+        CHECK(out.place->position == mark.position);
+        CHECK(out.place->lift == lift);
+        CHECK(out.place->velocity == mark.velocity);
+    }
+    CHECK(repeats == kMarkRepeat - 1);
+}
+
+TEST_CASE("interactions-smooth P1: the mark on the late latch frame (46 read after the let-go), from the hands") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{1.0f, 0.0f, 0.0f});
+    l.SetOurLift(OurLift::none);
+    l.SetOurThrow(false);
+    auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK_FALSE(out.thrown);  // plain flying: still held on the thrown game
+    for (int i = 0; i < 2; ++i) {
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.1f * (i + 1), 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK_FALSE(out.thrown);
+    }
+    l.SetOurThrow(true);  // row 507: 46 read late
+    out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.3f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.thrown);
+    CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});
+    REQUIRE(out.place->velocity);
+    CHECK(*out.place->velocity == Vec3{kMarkSpeed, 0.0f, 0.0f});
+}
+
+TEST_CASE("interactions-smooth P1: no repeat of the mark once a new lift is asked") {
+    std::uint64_t now = 0;
+    Lifter l = CarryingFacing(now, Vec3{0.0f, 0.0f, 1.0f});
+    l.SetOurLift(OurLift::none);
+    l.SetOurThrow(true);
+    auto out = l.Frame(kLink, {LetGoCopy()}, now += kFrame);
+    REQUIRE(out.thrown);
+    const std::uint16_t old = out.place->lift;
+    // A new lift starts at once (another copy rises into the hands): its ask, and no old mark after it.
+    l.SetOurThrow(false);
+    l.SetOurLift(OurLift::picking);
+    bool asked = false;
+    int repeats_after_ask = 0;
+    for (int i = 0; i < 12; ++i) {
+        auto c = Copy(3, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 0.2f * static_cast<float>(i + 1), 0.0f});
+        c.held = true;
+        out = l.Frame(kLink, {c}, now += kFrame);
+        if (out.ask) {
+            asked = true;
+            CHECK(out.ask->lift != old);
+        }
+        if (out.place && out.place->lift == old && asked) ++repeats_after_ask;
+        if (asked) CHECK_FALSE(out.repeat);
+    }
+    CHECK(repeats_after_ask == 0);
+}
+
+TEST_CASE("interactions-smooth P1: the thrown game takes the first mark and ignores its repeats, ThrowVector heading") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{0.0f, 0.0f, kMarkSpeed});
+    REQUIRE(v.ThrowVelocity());
+    CHECK(*v.ThrowVelocity() == Vec3{0.0f, 0.0f, kMarkSpeed});
+    for (int i = 0; i < kMarkRepeat - 1; ++i) {
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {1, 2, 3}, 4, Vec3{kMarkSpeed, 0.0f, 0.0f}, {}},
+                now += kFrame);
+    }
+    CHECK(*v.ThrowVelocity() == Vec3{0.0f, 0.0f, kMarkSpeed});  // the first one kept
+    // The game's own vector keeps its sizes (forward 120 units, up 170); only the heading turns to the mark's.
+    const Vec3 game{120.0f, 170.0f, 0.0f};
+    const Vec3 thrown = third_hold::ThrowVector(game, Vec3{0.0f, 0.0f, kMarkSpeed});
+    CHECK(thrown[0] == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(thrown[1] == 170.0f);
+    CHECK(thrown[2] == doctest::Approx(120.0f));
 }
 
 TEST_CASE("carry-hold-rc13 (row 430): the carrier's Lifter waits while parked, settling or busy, no try spent") {
@@ -3951,4 +4140,225 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     CHECK(src.rfind("if (!t_own_call && crawl.IsOurs(x[0])) {", a) > src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
     const std::string puppet = SourceOf("coop_puppet.cpp");
     CHECK(puppet.find("== OurCarry::held &&\n           g_our_lifter_holds.load(") != std::string::npos);
+}
+
+
+TEST_CASE("carry-free P1: a held Link's own move/air asks become Wait (or taken), items/attacks/shield pass") {
+    using CoopLiftPlayer::HeldAsk;
+    using CoopLiftPlayer::HeldVerb;
+    namespace verb = CoopLiftPlayer::verb;
+    // design section 3.1, every denied verb (Land/WaterDive/Swim decided -> Wait; LockOnMove below).
+    const std::vector<std::int32_t> denied{1,  4,  8,  10, 13, 18, 24,  28,  25,  29,  68,  70,  71, 32,
+                                           33, 34, 35, 36, 82, 84, 99, 105, 114, 118, 175, 234, 253};
+    for (const std::int32_t v : denied) {
+        CAPTURE(v);
+        CHECK(HeldVerb(v, 33) == HeldAsk::to_wait);  // held in the air: Fall -> the game's Wait
+        CHECK(HeldVerb(v, 40) == HeldAsk::taken);    // in Wait already: the ask is taken, Wait stays
+        CHECK(HeldVerb(v, 121) == HeldAsk::to_wait); // an item ended and asks to move: Wait
+    }
+    CHECK(denied.size() + 1 == CoopLiftPlayer::kHeldMoveVerbs.size());  // + LockOnMove 66
+    // LockOnMove: the lock-on (65) stays, never walks.
+    CHECK(HeldVerb(verb::kLockOnMove, verb::kLockOnWait) == HeldAsk::taken);
+    CHECK(HeldVerb(verb::kLockOnMove, verb::kWait) == HeldAsk::taken);
+    CHECK(HeldVerb(verb::kLockOnMove, 33) == HeldAsk::to_wait);
+    // Pass: HookshotShoot, Crouch, Wait, PreLift, Throw, Put, LockOnWait, BasicAttack, ChargeAttack, RangedAttack,
+    // PlayMusic, UseItem, and the rest of the design's pass list, whatever the main verb is.
+    for (const std::int32_t v : {5, 12, 40, 42, 46, 49, 52, 61, 65, 112, 119, 121, 220, 235, 237, 238, 243, 244, 245,
+                                 246, 247, 258, 156}) {
+        CAPTURE(v);
+        CHECK(HeldVerb(v, 33) == HeldAsk::pass);
+        CHECK(HeldVerb(v, 40) == HeldAsk::pass);
+    }
+    CHECK(verb::kWait == 40);
+    CHECK(verb::kRangedAttack == 121);
+    CHECK(verb::kHookshotShoot == 5);
+}
+
+TEST_CASE("carry-free P1: RequestToWait writes Wait 40, no plug, no start-over, no place, keeps the rest") {
+    std::array<std::uint8_t, 0x60> r{};
+    for (std::size_t i = 0; i < r.size(); ++i) r[i] = static_cast<std::uint8_t>(i + 1);
+    const std::int32_t walk = 1;
+    std::memcpy(r.data() + 0x4c, &walk, sizeof walk);
+    const std::uint16_t flags = 0x0103;  // start-over + other bits
+    std::memcpy(r.data() + 0x50, &flags, sizeof flags);
+    r[0x40] = 1;
+    const auto before = r;
+    CoopLiftPlayer::RequestToWait(r);
+    std::int32_t v = 0;
+    std::memcpy(&v, r.data() + 0x4c, sizeof v);
+    CHECK(v == 40);
+    std::uint16_t f = 0;
+    std::memcpy(&f, r.data() + 0x50, sizeof f);
+    CHECK(f == 0x0003);
+    CHECK(r[0x40] == 0);
+    float place = 0.0f;
+    std::memcpy(&place, r.data(), sizeof place);
+    CHECK(std::isnan(place));
+    for (std::size_t i = 4; i < r.size(); ++i) {  // slot 0x48, kinds, plug pointer, asking node 0x58: as the game made them
+        if (i == 0x40 || (i >= 0x4c && i < 0x50) || (i >= 0x50 && i < 0x52)) continue;
+        CAPTURE(i);
+        CHECK(r[i] == before[i]);
+    }
+}
+
+TEST_CASE("carry-free P1: the pad site lets buttons and camera stick through held free, the move stick never") {
+    using CoopLiftPlayer::HeldPad;
+    using CoopLiftPlayer::PadWhileOff;
+    // held free: buttons + camera stick reach our Link; the move stick does not
+    CHECK(PadWhileOff(false, false, true, false) == HeldPad{false, true, false});
+    // the aim fallback (AIMSTICK=1, aiming): the move stick passes too
+    CHECK(PadWhileOff(false, false, true, true) == HeldPad{false, false, false});
+    // a game menu over a running world: everything zeroed, held or not
+    CHECK(PadWhileOff(true, false, true, false) == HeldPad{true, true, true});
+    CHECK(PadWhileOff(true, true, false, false) == HeldPad{true, true, true});
+    // thrown (throw-fable-2): buttons only; input off without held free: nothing
+    CHECK(PadWhileOff(false, true, false, false) == HeldPad{false, true, true});
+    CHECK(PadWhileOff(false, false, false, false) == HeldPad{true, true, true});
+}
+
+TEST_CASE("carry-free P1: struggle by the move stick only while held free, none while the aim fallback aims (B1)") {
+    using CoopLiftPlayer::StruggleMask;
+    constexpr std::uint64_t a = 1ull << 0, b = 1ull << 1, x = 1ull << 2, y = 1ull << 3;
+    constexpr std::uint64_t sticks = (1ull << 16) | (1ull << 17) | (1ull << 18) | (1ull << 19);
+    CHECK(StruggleMask(false, false) == (a | b | x | y | sticks));  // not held free: as before (row 312)
+    CHECK(StruggleMask(true, false) == sticks);                    // held free: no A/B/X/Y
+    CHECK((StruggleMask(true, false) & (a | b | x | y)) == 0);
+    CHECK(StruggleMask(true, true) == 0);  // aiming with the move stick never fills the meter
+    // Victim::Struggle counts new pushes of those bits only.
+    CHECK(CoopLiftPlayer::AimStickPass(true, true, 121));
+    CHECK(CoopLiftPlayer::AimStickPass(true, true, 5));
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(true, true, 40));
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(false, true, 121));  // AIMSTICK off (default): no pass
+    CHECK_FALSE(CoopLiftPlayer::AimStickPass(true, false, 121));
+}
+
+TEST_CASE("carry-free P1: HeldFree only in the hands: not thrown, not down, no menu, kill switch") {
+    using CoopLiftPlayer::HeldFreeRule;
+    //                 on    off   flight carried flying down  menu
+    CHECK(HeldFreeRule(true, true, false, true, false, false, false));
+    CHECK_FALSE(HeldFreeRule(false, true, false, true, false, false, false));  // LICHII_COOP_CARRY_FREE=0
+    CHECK_FALSE(HeldFreeRule(true, false, false, true, false, false, false));  // input not off by the lift
+    CHECK_FALSE(HeldFreeRule(true, true, true, true, false, false, false));    // OurFlightButtons: thrown
+    CHECK_FALSE(HeldFreeRule(true, true, false, false, false, false, false));  // not carried (solo: always)
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, true, false, false));    // flying
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, true, false));    // down
+    CHECK_FALSE(HeldFreeRule(true, true, false, true, false, false, true));    // a menu over a running world
+}
+
+TEST_CASE("carry-free P1: the wrap's branch order, the pad site, the struggle mask, the pose off, wrap 18") {
+    const std::string src = SourceOf("../../hookshot/src/coop_hookshot.cpp");
+    const auto stun = src.find("if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {");
+    const auto held = src.find("if (!t_own_call && crawl.IsOurs(x[0]) && HeldFreeHere()) {");
+    REQUIRE(stun != std::string::npos);
+    REQUIRE(held != std::string::npos);
+    const auto actions = src.find("if (!t.ActionsOn()) {", held);
+    REQUIRE(actions != std::string::npos);
+    CHECK(stun < held);  // after the PvP stun's skip (and so after held PreAbyss and the crawl)
+    CHECK(src.find("if (!t.ActionsOn()) {", stun) == actions);  // before the boss table
+    CHECK(src.find("CoopLiftPlayer::HeldVerb(ask->verb, main_now)", held) < actions);
+    CHECK(src.find("CoopLiftPlayer::RequestToWait(r);", held) < actions);
+    CHECK(src.find("CoopLiftPlayer::PadWhileOff(") != std::string::npos);
+    CHECK(src.find("CoopLiftPlayerGame::NotePad(b & CoopLiftPlayer::StruggleMask(held_free, HeldAimPass(held_free)));") !=
+          std::string::npos);
+    CHECK(src.find("CoopLiftPlayerGame::OurInputOff() && !held_free) ||") != std::string::npos);
+    const std::string objects = SourceOf("coop_objects.cpp");
+    CHECK(objects.find("CoopPuppet::OurLinkLifterHeld() &&\n                                     !CoopLiftPlayerGame::HeldFree();") !=
+          std::string::npos);
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    CHECK(glue.find("\"coop: lift: held free: verb {} passed") != std::string::npos);
+    CHECK(glue.find("\"coop: lift: held free: {} asks to Wait, {} taken, wrap18 {} in this hold\"") != std::string::npos);
+    CHECK(glue.find("\"coop: lift: held free: freed by event (verb {})\"") != std::string::npos);
+}
+
+TEST_CASE("interactions-smooth P2: an early landed waits until our copy shows the let-go (mark), then the place") {
+    // Victim lifted by P1; the landed arrives L = 40 ms after the let-go, the copy is drawn D = 100 ms behind.
+    Victim v;
+    std::uint64_t now = 1'000'000;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+    const std::uint64_t t_let = 50'000'000;   // server time of the let-go sample (mark)
+    std::uint64_t server = t_let + 40'000;    // arrival, server time
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 0, {}, {}}, t_let, now, 100'000);
+    CHECK(s.Pending());
+    // Shown = server - D is before the mark for D - L = 60 ms: nothing due, our Link stays held.
+    for (int i = 0; i < 3; ++i) {
+        CHECK_FALSE(s.Take(server - 100'000, now).has_value());
+        CHECK(v.Frame(Here(), now).input_off);
+        CHECK(v.Carried());
+        now += kFrame;
+        server += kFrame;
+    }
+    server += 20'000;  // shown passes the mark
+    const auto d = s.Take(server - 100'000, now);
+    REQUIRE(d);
+    CHECK(d->by_mark);
+    CHECK(d->place.phase == proto::LiftPhase::landed);
+    CHECK_FALSE(s.Pending());
+    v.Place(d->place, now);
+    CHECK_FALSE(v.Frame(Here(), now += kFrame).input_off);
+    CHECK(v.By() == 0);
+}
+
+TEST_CASE("interactions-smooth P2: early landed + show delay D, no samples: OurCarry stays held D ms, then none (cap)") {
+    ShownLetGo s;
+    const std::uint64_t at = 2'000'000;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 0, {}, {}}, std::nullopt, at, 250'000);
+    CHECK_FALSE(s.Take(std::nullopt, at).has_value());
+    CHECK_FALSE(s.Take(99'999'999, at + 249'999).has_value());  // no mark: a shown time alone never releases it
+    const auto d = s.Take(std::nullopt, at + 250'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->by_mark);
+    CHECK(d->held_us == 250'000);
+    // D grown past the presence cap (stalled samples): clamped, so the cap stays under kPlaceWaitUs.
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 0, {}, {}}, std::nullopt, at, 5'000'000);
+    CHECK_FALSE(s.Take(std::nullopt, at + ShownLetGo::kMaxShowUs - 1).has_value());
+    CHECK(s.Take(std::nullopt, at + ShownLetGo::kMaxShowUs).has_value());
+    CHECK(ShownLetGo::kMaxShowUs < kPlaceWaitUs);
+}
+
+TEST_CASE("interactions-smooth P2: a late landed (its let-go already shown) is due at once") {
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 0, {}, {}}, 10'000'000, 3'000'000, 100'000);
+    const auto d = s.Take(10'000'000 + 33'000, 3'000'000);  // the copy shows a frame after the mark
+    REQUIRE(d);
+    CHECK(d->by_mark);
+    CHECK(d->held_us == 0);
+}
+
+TEST_CASE("interactions-smooth P2: Clear (freed/struggled during the wait) leaves nothing, a newer landed replaces") {
+    ShownLetGo s;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 5, {}, {}}, 1'000, 0, 100'000);
+    s.Clear();
+    CHECK_FALSE(s.Pending());
+    CHECK_FALSE(s.Take(1'000'000, 1'000'000).has_value());
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 5, {}, {}}, 1'000, 0, 100'000);
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {}, 6, {}, {}}, 9'000, 10'000, 100'000);
+    CHECK_FALSE(s.Take(5'000, 10'000).has_value());  // the older mark is gone with its place
+    const auto d = s.Take(9'000, 10'000);
+    REQUIRE(d);
+    CHECK(d->place.lift == 6);
+    CHECK_FALSE(s.Take(9'000, 10'000).has_value());  // handed out once
+}
+
+TEST_CASE("interactions-smooth P2: a watched landed is held until shown: the carry stays listed, then erased") {
+    Watcher w;
+    std::uint64_t now = 1'000'000;
+    w.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 7, {}, {}}, 3, now);
+    REQUIRE(w.HolderOf(2) == 1);
+    ShownLetGo s;
+    const std::uint64_t mark = 40'000'000;
+    s.Hold(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {1, 0, 7}, 7, {}, {}}, mark, now, 100'000);
+    for (int i = 0; i < 4; ++i) {
+        CHECK_FALSE(s.Take(mark - 60'000 + i * 10'000, now).has_value());
+        w.Frame(now);
+        CHECK(w.HolderOf(2) == 1);
+        REQUIRE(w.Carries().size() == 1);
+        CHECK(w.Carries()[0].phase == proto::LiftPhase::held);
+        now += kFrame;
+    }
+    const auto d = s.Take(mark, now);
+    REQUIRE(d);
+    w.Place(d->place, 3, now);
+    CHECK(w.Carries().empty());
 }
