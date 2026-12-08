@@ -82,6 +82,7 @@ void HeroesVillains::refill() {
 void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, std::uint64_t /*now_us*/) {
   Player& p = players_[player];
   if (side == HvSide::villain && p.side != HvSide::villain) p.villain_since = ++order_;
+  if (side != p.side) p.out = false;  // taken out as the other side says nothing now
   p.side = side;
   p.reason = why;
   p.wants.reset();

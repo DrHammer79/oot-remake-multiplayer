@@ -560,3 +560,45 @@ TEST_CASE("heroes villains: Infection, a Hero taken out joins the Villains until
   CHECK(all_of<RoundState>(r).back().winner == RoundWinner::heroes);
   CHECK(hv.side(2) == HvSide::hero);
 }
+
+TEST_CASE("heroes villains: Infection, back by the host, a Villain asked for, and no Hero to take out") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  s.infection = true;
+  s.hero_respawns = 0;
+  s.host_sides = true;
+  HeroesVillains hv = with(3, s);
+  for (std::uint8_t p : {1, 2, 3}) hv.assign(p, 1, 0);
+  HvResult r;
+  CHECK_FALSE(hv.round_from(true, 1, 0, r));  // everyone a Villain
+  hv.assign(2, 0, 0);
+  hv.assign(3, 0, 0);
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  // Spectating when infected, then moved back by the host: a Hero in play, not a lost one.
+  hv.dbno(2, DbnoState::spectating, kS);
+  REQUIRE(hv.side(2) == HvSide::villain);
+  hv.dbno(2, DbnoState::up, 2 * kS);
+  hv.assign(2, 0, 3 * kS);
+  hv.dbno(3, DbnoState::downed, 4 * kS);  // the other one is taken out: player 2 still holds the round
+  CHECK(hv.side(2) == HvSide::hero);
+  CHECK(hv.phase() == RoundPhase::running);
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 5 * kS, r));
+
+  // A Hero who asked to be a Villain next round, then taken out: still one after the round.
+  s.host_sides = false;
+  s.villains = 2;
+  hv.set_settings(s, 6 * kS);
+  for (std::uint8_t p : {1, 2, 3}) hv.dbno(p, DbnoState::up, 6 * kS);
+  hv.pick(2, 0, 6 * kS);
+  hv.pick(3, 0, 6 * kS);
+  REQUIRE(hv.side(1) == HvSide::villain);
+  r = {};
+  REQUIRE(hv.round_from(true, 1, 7 * kS, r));
+  hv.pick(2, 1, 8 * kS);
+  hv.dbno(2, DbnoState::downed, 9 * kS);
+  REQUIRE(hv.side(2) == HvSide::villain);
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 10 * kS, r));
+  CHECK(hv.side(2) == HvSide::villain);
+}
