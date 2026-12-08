@@ -8200,7 +8200,8 @@ TEST_CASE("objects: a copy boss whose death has begun gets its owner's refused k
 
 TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other actors are each game's own") {
     // From the game's Pack/Actor (fable-g2-bosses): Ganondorf has no part actors; Volvagia's appear sign, breath,
-    // breath field and cutscene actor are not enemies, so never shared and never owned.
+    // breath field and cutscene actor are not enemies, so never shared and never owned. Boss props receive their own
+    // game's boss messages: each game's own (design r6), so Phantom Ganon's painting is own too.
     using CoopObjects::IsBoss;
     using CoopObjects::IsShared;
     using CoopObjects::PartOf;
@@ -8211,10 +8212,12 @@ TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other a
     }
     CHECK_FALSE(IsBoss("Enemy_DungeonBoss_Ganondorf_Dictionary"));
     for (const char* own : {"Dm_Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_Appear_Sign",
-                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField"}) {
+                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField",
+                            "Obj_ForestTemple_PhantomGanonPainting_A_01"}) {
         CHECK_FALSE(IsShared(own));
         CHECK(PartOf(own) == nullptr);
     }
+    CHECK(IsShared("Enemy_GhostPicturePerformer_PhantomGanon"));  // the riders stay shared (r6)
 }
 
 TEST_CASE("objects: the test stun makes our boss copy say a stun to its owner, never for our own boss") {
