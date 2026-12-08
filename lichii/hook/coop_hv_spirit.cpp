@@ -2,6 +2,7 @@
 #include "coop_hv_spirit.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "coop_enemy_forms.h"
@@ -73,6 +74,10 @@ Output Spirit::Step(const Input& in) {
     if (hurt) {
         to_nearest_ = true;
         retry_at_ = 0;
+    }
+    // In a boss room before any Hero: out again. (A refused move keeps its wait.)
+    if (in.boss_room_alone && !in.formed && !asked_auto_) {
+        to_nearest_ = true;
     }
     if (in.moved) {
         if (!*in.moved && asked_auto_) {
@@ -147,18 +152,45 @@ Output Spirit::Step(const Input& in) {
     return out;
 }
 
-bool AReachesGame(std::uint32_t do_action, bool locked, bool boss_door) {
-    namespace action = CoopEnemyForms::action;
-    switch (do_action) {
-    case action::kOpenDoor:
-    case action::kOpenShutter:
-        return !locked && !boss_door;
-    case action::kCrawl:
-    case action::kClimb:
-        return true;
-    default:
-        return false;
+CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down) {
+    const float push = std::sqrt(stick_x * stick_x + stick_y * stick_y);
+    CoopDbno::Vec3 v{};
+    if (push >= kStickDead) {
+        const float scale = kFlyMps / std::max(push, 1.0f);
+        // (right of the camera: forward turned a quarter, Y up)
+        v[0] = (forward_x * stick_y - forward_z * stick_x) * scale;
+        v[2] = (forward_z * stick_y + forward_x * stick_x) * scale;
     }
+    v[1] = (up ? kRiseMps : 0.0f) - (down ? kRiseMps : 0.0f);
+    return v;
+}
+
+std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& at, const CoopDbno::Vec3& asked,
+                                       bool hero_in_boss_room) {
+    const float dx = at[0] - door.foot[0];
+    const float dy = at[1] - door.foot[1];
+    const float dz = at[2] - door.foot[2];
+    const float depth = dx * door.face_x + dz * door.face_z;
+    const float side = dz * door.face_x - dx * door.face_z;
+    const float into = asked[0] * door.face_x + asked[2] * door.face_z;
+    if (std::abs(depth) > kDoorReachM || std::abs(side) > kDoorHalfM || dy < -1.0f || dy > kDoorHighM) {
+        return std::nullopt;
+    }
+    // Flying at the doorway, not along it or away.
+    if (std::abs(into) < 0.5f || depth * into > 0.0f) {
+        return std::nullopt;
+    }
+    if (door.boss && !hero_in_boss_room) {
+        return std::nullopt;
+    }
+    const float out = into > 0.0f ? kDoorOutM : -kDoorOutM;
+    return CoopDbno::Vec3{door.foot[0] - side * door.face_z + out * door.face_x, at[1],
+                          door.foot[2] + side * door.face_x + out * door.face_z};
+}
+
+bool AReachesGame(std::uint32_t do_action) {
+    namespace action = CoopEnemyForms::action;
+    return do_action == action::kCrawl || do_action == action::kClimb;
 }
 
 }  // namespace CoopHvSpirit

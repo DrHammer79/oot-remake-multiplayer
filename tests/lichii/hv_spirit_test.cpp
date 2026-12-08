@@ -117,15 +117,62 @@ TEST_CASE("hv spirit: a fall costs no life and goes back to a Hero") {
     CHECK(s.Step(in).hop_to == 0);
 }
 
-TEST_CASE("hv spirit: A opens plain doors, climbs and crawls only") {
-    CHECK(sp::AReachesGame(action::kOpenDoor, false, false));
-    CHECK(sp::AReachesGame(action::kOpenShutter, false, false));
-    CHECK(sp::AReachesGame(action::kClimb, false, false));
-    CHECK(sp::AReachesGame(action::kCrawl, false, false));
-    CHECK_FALSE(sp::AReachesGame(action::kOpenDoor, true, false));   // a lock on it
-    CHECK_FALSE(sp::AReachesGame(action::kOpenDoor, false, true));   // a boss door, unlocked or not
-    CHECK_FALSE(sp::AReachesGame(action::kTalk, false, false));
-    CHECK_FALSE(sp::AReachesGame(action::kOpen, false, false));      // a chest
-    CHECK_FALSE(sp::AReachesGame(action::kOpenForEvent, false, false));
-    CHECK_FALSE(sp::AReachesGame(action::kNone, false, false));      // a roll
+TEST_CASE("hv spirit: A reaches climbs and crawls only") {
+    CHECK(sp::AReachesGame(action::kClimb));
+    CHECK(sp::AReachesGame(action::kCrawl));
+    CHECK_FALSE(sp::AReachesGame(action::kOpenDoor));  // flown through, never opened
+    CHECK_FALSE(sp::AReachesGame(action::kOpenShutter));
+    CHECK_FALSE(sp::AReachesGame(action::kTalk));
+    CHECK_FALSE(sp::AReachesGame(action::kOpen));      // a chest
+    CHECK_FALSE(sp::AReachesGame(action::kOpenForEvent));
+    CHECK_FALSE(sp::AReachesGame(action::kNone));      // a roll
+}
+
+TEST_CASE("hv spirit: flies along the camera, X up and B down") {
+    // The camera looks down -Z: forward on the stick goes -Z, right goes +X.
+    const CoopDbno::Vec3 ahead = sp::Velocity(0.0f, 1.0f, 0.0f, -1.0f, true, false);
+    CHECK(ahead[2] == doctest::Approx(-sp::kFlyMps));
+    CHECK(ahead[1] == doctest::Approx(sp::kRiseMps));
+    CHECK(sp::Velocity(1.0f, 0.0f, 0.0f, -1.0f, false, false)[0] == doctest::Approx(sp::kFlyMps));
+    const CoopDbno::Vec3 still = sp::Velocity(0.1f, 0.0f, 0.0f, -1.0f, true, true);
+    CHECK(still[0] == 0.0f);
+    CHECK(still[1] == 0.0f);
+}
+
+TEST_CASE("hv spirit: flies through a door, either way, and a boss door only after a Hero") {
+    sp::Door door;
+    door.foot = {10.0f, 0.0f, 20.0f};
+    door.face_x = 1.0f;
+    door.face_z = 0.0f;
+    const CoopDbno::Vec3 at{9.0f, 1.0f, 20.5f};
+    const CoopDbno::Vec3 in{5.0f, 0.0f, 0.0f};
+    const auto through = sp::PassDoor(door, at, in, false);
+    REQUIRE(through);
+    CHECK((*through)[0] == doctest::Approx(10.0f + sp::kDoorOutM));
+    CHECK((*through)[1] == 1.0f);
+    CHECK((*through)[2] == doctest::Approx(20.5f));
+    CHECK_FALSE(sp::PassDoor(door, *through, in, false));  // flying on: not back again
+    const auto back = sp::PassDoor(door, {11.0f, 1.0f, 20.5f}, {-5.0f, 0.0f, 0.0f}, false);
+    REQUIRE(back);
+    CHECK((*back)[0] == doctest::Approx(10.0f - sp::kDoorOutM));
+    CHECK_FALSE(sp::PassDoor(door, at, {0.0f, 0.0f, 5.0f}, false));             // along it
+    CHECK_FALSE(sp::PassDoor(door, {9.0f, 1.0f, 23.0f}, in, false));            // the wall beside it
+    CHECK_FALSE(sp::PassDoor(door, {9.0f, 6.0f, 20.0f}, in, false));            // the wall over it
+    door.boss = true;
+    CHECK_FALSE(sp::PassDoor(door, at, in, false));
+    CHECK(sp::PassDoor(door, at, in, true));
+}
+
+TEST_CASE("hv spirit: in a boss room with no Hero it goes back to one") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 70.0f)};
+    sp::Spirit s;
+    CHECK(s.Step(At(0, heroes)).hop_to == 2);
+    auto moved = At(100, heroes);
+    moved.moved = true;
+    s.Step(moved);
+    auto in = At(5000, heroes);
+    in.boss_room_alone = true;
+    CHECK(s.Step(in).hop_to == 2);
+    in.now_ms = 5016;
+    CHECK(s.Step(in).hop_to == 0);  // asked once
 }

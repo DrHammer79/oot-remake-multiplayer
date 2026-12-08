@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Heroes vs Villains (docs/heroes-villains.md "The spirit's movement"), the pure part: when the spirit goes to a Hero,
-// the hop button, what a fall costs it (nothing) and which doors its A may open. No game: the glue (MVP step 3, not
-// built) feeds each frame in, ends the form on `release`, moves our Link with CoopTeleport::Beside(hop_to) and writes
-// `set_life` back. The spirit is our real Link, so the game's walls and floors hold it as they do Link.
+// Heroes vs Villains (docs/heroes-villains.md "The spirit: a fairy" and "The spirit's movement"), the pure part: when
+// the spirit goes to a Hero, the hop button, what a fall costs it (nothing), its flight, its way through doors and what
+// its A reaches. No game: the glue (MVP step 3, not built) feeds each frame in, ends the form on `release`, moves our
+// Link with CoopTeleport::Beside(hop_to) and writes `set_life` back. The fairy is drawn where our hidden Link is: his
+// own controller flies, so the game's walls and floors hold the spirit as they do Link.
 #pragma once
 
 #include <cstdint>
@@ -18,6 +19,14 @@ namespace CoopHvSpirit {
 inline constexpr std::uint64_t kHoldMs = 500;    // the leaving press still held this long: also hop to a Hero
 inline constexpr std::uint64_t kRetryMs = 2000;  // a move refused or failed (the Hero is busy): again after this
 inline constexpr float kBesideM = 8.0f;          // this near a Hero in our scene, a spirit is beside one already
+inline constexpr float kFlyMps = 7.0f;           // flight along the ground
+inline constexpr float kRiseMps = 4.0f;          // flight up or down
+inline constexpr float kStickDead = 0.15f;
+// A door is flown through from this near its middle plane, this far to each side and this high over its foot.
+inline constexpr float kDoorReachM = 1.2f;
+inline constexpr float kDoorHalfM = 2.0f;
+inline constexpr float kDoorHighM = 4.0f;
+inline constexpr float kDoorOutM = 1.8f;         // put this far past the plane (over kDoorReachM: no pass back)
 
 struct Input {
     std::uint64_t now_ms = 0;
@@ -27,6 +36,7 @@ struct Input {
     bool button = false;     // the forms button (left stick pressed in), as held
     bool thrown_out = false; // one frame: the enemy we were in died
     bool void_out = false;   // one frame: our Link fell out of the world
+    bool boss_room_alone = false;  // our Link is in a boss room that no Hero is in
     std::optional<std::int32_t> life;  // our Link's
     // How the last move asked went, once known (CoopTeleport::TakeRespawnMove).
     std::optional<bool> moved;
@@ -63,10 +73,25 @@ private:
     std::uint8_t at_ = 0;
 };
 
-// Whether a spirit's A reaches the game, by what the game says A would do (CoopEnemyForms::action): a plain door or
-// shutter, a climb or a crawl. `locked`: a chain lock (Obj_DoorChainLock_*, small key, boss key or a shop's night
-// lock) is on the door we face; `boss_door`: it is a boss's door. Never a talk, a chest, a lift or an event's door,
-// and never a roll (no prompt), so a spirit uses no key and breaks nothing.
-bool AReachesGame(std::uint32_t do_action, bool locked, bool boss_door);
+// The speed the stick (x right, y forward, each -1..1), X (`up`) and B (`down`) ask for, in m/s. `forward_x`,
+// `forward_z`: the camera's way along the ground, length 1.
+CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down);
+
+struct Door {
+    CoopDbno::Vec3 foot{};              // the middle of the doorway, at its floor
+    float face_x = 0.0f, face_z = 1.0f; // through the doorway, along the ground, length 1
+    bool boss = false;                  // a boss door, or a boss room beyond
+};
+
+// Where a spirit flying into `door` comes out, or nothing. `at`: our Link; `asked`: the speed the pad asks for (the
+// closed door has stopped the real one). The door itself is never touched. A boss door lets it through only while a
+// Hero is in that boss room.
+std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& at, const CoopDbno::Vec3& asked,
+                                       bool hero_in_boss_room);
+
+// Whether a spirit's A reaches the game, by what the game says A would do (CoopEnemyForms::action): a climb or a
+// crawl only. Doors are flown through, never opened; never a talk, a chest, a lift or an event's door, and never a
+// roll (no prompt), so a spirit uses no key and breaks nothing.
+bool AReachesGame(std::uint32_t do_action);
 
 }  // namespace CoopHvSpirit
