@@ -250,7 +250,8 @@ Hard or not possible now, and why:
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
   spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
   (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
-  AI where the form stood.
+  AI where the form stood. The game sends such a leave as reason 14 (forced), which the server always takes; reason 0
+  is the Villain's own press only.
 - **No leaving to dodge a loss** (human 2026-12-08): the press does nothing for 3 s after a hit on the enemy (the
   server refuses such a leave too and answers `possessed`), and an enemy that dies within 10 s of being left costs the
   Villain the life as if they had been in it.
@@ -451,6 +452,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     up; the next `/round` starts with the counts full.
 11. Desync case (the rule exception): a third game C joins while B possesses and a round runs: C sees the
     Stalchild, not B's Link, and the round's time left.
+12. Away: A opens a text box (reads a sign) next to B's Stalchild: B's swing does not hurt A and B cannot take an
+    enemy within 6 m of A. This shows that a text box sets the status bit the server reads (`in_cutscene`).
 
 ## Later phases
 
