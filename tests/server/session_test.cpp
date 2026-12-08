@@ -10106,6 +10106,28 @@ TEST_CASE("heroes villains: a take needs 4 m of reach, no event, no boss room") 
   CHECK(refusal() == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: no take of an enemy that is fighting or has noticed a Hero") {
+  OwnerHarness h;  // player 1 (a Hero) owns enemy 7
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  const auto refusal = [&] {
+    h.clear();
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    const auto got = messages_to<PossessState>(h, 2);
+    REQUIRE(got.size() == 1);
+    return got[0].reason;
+  };
+  ObjectPresent p = present_in("Field", {placed(7)});
+  p.objects[0].flags = object_presence::targeting;  // its owner, a Hero: it has noticed them
+  h.receive(1, p, kChannelOwnership);
+  CHECK(refusal() == PossessReason::engaged);
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.run(13 * kSecond);  // past the fight lock
+  h.stand(2, 2);
+  CHECK(refusal() == PossessReason::none);
+}
+
 TEST_CASE("heroes villains: off while the session is a race") {
   OwnerHarness h;
   h.receive(1, ModSettings{0, {{"coop", "race", "on"}, {"coop", "heroes_villains", "on"}}}, kChannelSession);

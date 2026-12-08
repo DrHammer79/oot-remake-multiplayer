@@ -240,11 +240,13 @@ Hard or not possible now, and why:
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
   there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
-  in its scene (the server measures it; a Hero's sight is U16, not checked yet). A refused enemy is not asked again for 2 s.
+  in its scene (the server measures it), or the enemy is in a fight (hit or hitting in the last 12 s, or its own game
+  says so) or has noticed a Hero. The server knows both from what the games already send. A refused enemy is not asked again for 2 s.
 - **Shielded Heroes** (human 2026-12-08): a Hero who is downed, in a text box, event, menu or load, dead, or less than
   5 s back up (or alive again) takes no Villain's hit (the server drops it), and no enemy within 6 m of them is taken,
   even with "No takes near a Hero" off.
-- An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
+- Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
+  an enemy must not notice a Villain's spirit, or it counts as in a fight.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
   spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
   (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
@@ -487,8 +489,6 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   no fall damage or odd camera after it.
 - **U15**: a door pass loads the room beyond (floor and walls there, nothing to fall through) and the door stays shut
   and locked for the Heroes, with the same small keys.
-- **U16**: a line of sight from a Hero's camera to an enemy, so a take in a Hero's view can be refused too: find a cheap
-  ray test in the game. Until then only the distance is kept (the server's).
 - **U17**: our Lens of Truth, read from the sounds the game starts on our Link (`GlassTruth_On`, `_MP_On`, the `_Off`
   ones): which play when it is put on, taken off, when magic runs out and on a load; the log must show on and off in step
   with the screen.
@@ -512,7 +512,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 12. The spirit is a fairy and flies (it replaces the unseen spirit of answer 1).
 13. The fairy passes through doors, not walls, without opening or unlocking them.
 14. Villain fairies are seen by every player and cannot be hit, targeted, caught or interacted with.
-15. No takeover within a few metres of a Hero (6 m, a host setting) or in a Hero's sight.
+15. No takeover within a few metres of a Hero (6 m, a host setting) or in a Hero's sight. Later the same day the sight part
+    was replaced: no takeover of an enemy that is in a fight or has noticed a player.
 16. The Lens of Truth shows possessed mobs.
 17. Villains see Heroes' name tags through walls (a host setting, on).
 18. "Show Villain names": a host setting, on.

@@ -37,6 +37,7 @@ struct HvTarget {
   bool boss_room = false;  // the asker is in a boss room whose fight runs: nothing is takeable
   std::optional<double> hero_m;  // metres from it to the nearest Hero there (none known: nothing)
   std::optional<double> shielded_m;  // the same to the nearest shielded Hero (shielded())
+  bool engaged = false;  // in a fight (the fight lock), or a Hero's copy of it targets them
 };
 
 class HeroesVillains {
