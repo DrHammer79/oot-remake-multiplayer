@@ -8887,6 +8887,22 @@ TEST_CASE("row 149: a boss part first listed by another game takes its root's ow
   CHECK(told.back().owner == 1);
 }
 
+TEST_CASE("SH5: a fresh own_owner part keeps its own player at the link (no move to its root's owner)") {
+  // review-fix-boss-sync-adult1-p1 CHANGES 1, the server side of BossPartRoot: row 149's fresh-part rule would move a
+  // tentacle player 2 listed first to Morpha's owner (player 1), and part_owner would pick it back: two hand-overs.
+  OwnerHarness h;
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.receive(2, present_in("Field", {placed(7), placed(8)}), kChannelOwnership);
+  h.receive(1, present_in("Field", {placed(7), placed(8)}), kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 0));
+  h.clear();
+  h.receive(1, ObjectGroup{0, {{placed(8), placed(7), object_group::boss | object_group::own_owner}}},
+            kChannelOwnership);
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 0));
+  CHECK(h.session.stats().parts_to_root == 0);
+  CHECK(messages_to<ObjectOwner>(h, 2).empty());
+}
+
 TEST_CASE("row 149: an older part, or one whose root's owner does not have it, goes by the hand-over ask as before") {
   {
     OwnerHarness h;
