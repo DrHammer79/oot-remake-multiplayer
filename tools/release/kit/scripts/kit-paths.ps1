@@ -3206,7 +3206,7 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
         }
     }
     # (Longshot 4, design-v4-kit-mods P4: a profile's mods are switched by its profile.json, not coop-mods.list:
-    # Test-KitModListOff reads that list, an entry "on": false is off, no entry is on)
+    # Test-KitModListOff reads that list by Longshot's rule; the start's step switches the kit's copy on before this)
     $v4List = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $ModsDir) 'profile.json') -PathType Leaf
     $walk = {
         param([string]$dir, [int]$depth)
@@ -3282,7 +3282,11 @@ function Resolve-KitCharacterSelectCopies([string]$Kit, [string]$ModsDir) {
 # then follow from their stamps). $GameDir: longshot.exe's folder.
 # Longshot 4 (design-v4-kit-mods P4: one step, two callers): -ModsDir <Squadala profile>\mods and -Tools (Install-
 # KitCharacterSelect's) from longshot-install.ps1 Invoke-SquadalaCharacterSelect; $GameDir is then not read.
-function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null) {
+# -Enable (Longshot 4): called with the pin's folder once the kit's copy is in place, before the one-copy check: it
+# switches the kit's copy on in profile.json as the start leaves it (Enable-SquadalaMods). Under Longshot's rule
+# (Test-KitModListOff) a copy the list does not name yet is off once the list is recorded, so read before that, the
+# kit's fresh copy looked switched off by the player and a hand copy stayed on beside it (two code patches).
+function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null, [scriptblock]$Enable = $null) {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return $false }
     $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
@@ -3324,6 +3328,8 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
     }
     $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' }) $Tools
     foreach ($l in $r.Lines) { Write-Host $l -ForegroundColor $(if ($r.Ok -or $r.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
+    # (Longshot 4: the kit's copy switched on first, unless the player switched it off; see -Enable above)
+    if ($Enable) { & $Enable ([string]$op.folder) }
     # (black-cs-01112: one copy of his mod in the game, after the kit's own is in place)
     $two = Resolve-KitCharacterSelectCopies $Kit $mods
     foreach ($l in $two.Lines) { Write-Host $l -ForegroundColor Yellow }

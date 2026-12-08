@@ -575,6 +575,10 @@ public static class FakeLongshot {
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
     $env:FAKE_BUILD_EXIT = ''; $env:FAKE_BUILD_MAKES = ''; $env:FAKE_ENABLE_FAIL = ''; $env:FAKE_BUILD_TABLE = ''
     Start-Sleep -Milliseconds 300
+    # (the fake Longshot.exe kept for P4's one-copy step below, in its folder, removed with it)
+    $fakeP4Dir = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "oot-p4-cs-$PID\fake"
+    New-Item -ItemType Directory -Force -Path $fakeP4Dir | Out-Null
+    Copy-Item -LiteralPath $fakeExe -Destination (Join-Path $fakeP4Dir 'Longshot.exe') -Force
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 # --- I6: the puppet pack beside the build (puppet-pack.ps1, design-longshot4-install phase I6; design-fix-526) ---------
@@ -861,16 +865,33 @@ public static class FakePy { public static int Main(string[] a) {
     Remove-Item -LiteralPath $pyLog -Force -ErrorAction SilentlyContinue
     $csText = (@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 6>&1) | ForEach-Object { "$_" }) -join ' '
     Check (-not (Test-Path -LiteralPath $pyLog) -and $csText -match '\(there already\)') "p4 next start: there already, nothing run [$csText]"
-    # (f) one copy: a hand copy switched off in profile.json is left; switched on it is set aside
+    # (f) one copy (P3 x P4, round 6): under Longshot's rule (Test-KitModListOff) the kit's fresh copy, with no entry in a
+    # recorded list, reads off; the start's step switches it on (Enable-SquadalaMods, -Exe) before its one-copy check, so
+    # that check reads the state the game is built with. A hand copy off is left; on is set aside; the kit's copy switched
+    # off by the player (an entry off, not "copied") or not switched on (enable refused) leaves the hand copy as the one.
     $hand = Join-Path $modsP4 'My CS'
     Write-File (Join-Path $hand 'romfs\Sequence\CharacterMenu.module.ainb') 'his page'
     New-Item -ItemType Directory -Force -Path (Join-Path $hand 'exefs') | Out-Null
-    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": false}]}'
+    $pjP4 = Join-Path $profP4 'profile.json'
+    $kitOn = { -not (Test-KitModListOff $modsP4 'OoT Character Select') }
+    $stepP4 = { (@(Invoke-SquadalaCharacterSelect $ck $sqP4 $profP4 $nupP4 (Join-Path $csRoot 'fake\Longshot.exe') 'c' @{} 6>&1) | ForEach-Object { "$_" }) -join ' ' }
+    $handP4 = { param([string]$On, [string]$Kit = '') Write-File $pjP4 ('{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [' + $Kit + '{"id": "local/My CS", "path": "mods/My CS", "on": ' + $On + '}]}') }
+    & $handP4 'false'
+    Check (-not (& $kitOn)) 'p4 one copy: the kit''s copy with no entry in a recorded list reads off before the step (Longshot''s rule)'
     $offSeen = @(Get-KitCharacterSelectCopies $modsP4 'OoT Character Select' | Where-Object { $_.Dir -eq 'My CS' -and $_.Off }).Count
-    $rOff = Resolve-KitCharacterSelectCopies $ck $modsP4
-    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": true}]}'
-    $rOn = Resolve-KitCharacterSelectCopies $ck $modsP4
-    Check ($offSeen -eq 1 -and -not $rOff.Changed -and $rOn.Changed -and -not (Test-Path -LiteralPath $hand) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_My CS'))) 'p4 one copy: off in profile.json -> left; on -> set aside as _My CS'
+    $csText = & $stepP4
+    Check ($offSeen -eq 1 -and (Test-Path -LiteralPath $hand) -and (& $kitOn) -and $csText -match 'OoT Character Select: switched on' -and $csText -notmatch 'set aside') "p4 one copy: a hand copy off -> left; the kit's copy switched on by the step [$csText]"
+    & $handP4 'true' '{"id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": false}, '
+    $csText = & $stepP4
+    Check ((Test-Path -LiteralPath $hand) -and -not (& $kitOn) -and $csText -match 'left off' -and $csText -notmatch 'set aside') "p4 one copy: the kit's copy switched off by the player stays off, his hand copy on is left [$csText]"
+    & $handP4 'true'
+    $env:FAKE_ENABLE_FAIL = 'local/OoT Character Select'
+    $csText = & $stepP4
+    $env:FAKE_ENABLE_FAIL = ''
+    Check ((Test-Path -LiteralPath $hand) -and -not (& $kitOn) -and $csText -match 'needs_trust' -and $csText -notmatch 'set aside') "p4 one copy: the kit's copy not switched on (enable refused) -> the hand copy on is the one, left [$csText]"
+    & $handP4 'true'
+    $csText = & $stepP4
+    Check (-not (Test-Path -LiteralPath $hand) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_My CS')) -and (& $kitOn) -and $csText -match 'set aside as _My CS') "p4 one copy: no entry for the kit's copy in a recorded list -> switched on, the hand copy on -> set aside as _My CS [$csText]"
     Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 kit mods: a hand copy is never listed'
     # (g) Uninstall / Reinstall Character Select.bat on a v4 kit: character-select.ps1 acts on Squadala's profile mods
     $vk = Join-Path $csRoot 'kitv4'
