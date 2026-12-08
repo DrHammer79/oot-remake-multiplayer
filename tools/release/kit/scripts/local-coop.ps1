@@ -336,21 +336,123 @@ function Get-KitLocalSetupStart([string]$Kit, [int]$Players = 0) {
 # ($script:KitLocalSetupLooks; '' = keep): player 1's colour is the kit's own color (the file the game's look row writes
 # for game 1, coop_title.cpp LookFile) and LICHII_COOP_COLOR (play.ps1 read it before; the start hands it to game 1);
 # player 1's name: Set-KitLocalPlayer1Name at the start; players 2-4: Write-KitLocalPlayer.
+# '' = saved, else why not (nothing written: Read-KitLocalIniFile / Write-KitLocalIniFile).
 function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     $file = Join-Path $Kit 'coop-options.ini'
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText($file) } catch { }
+    $script:KitLocalSetupLooks = @($Choice.Looks)
+    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
+    if ($c1) { $env:LICHII_COOP_COLOR = $c1 }   # (this start's, saved or not)
+    $read = Read-KitLocalIniFile $file
+    if ($read.Error) { return $read.Error }
+    $text = $read.Text
     $mon = @($Choice.Monitors | ForEach-Object { "$_".Trim() })
     while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
     $set = @(, @('local_players', "$($Choice.Players)"))
     if (-not (Test-KitLocalV4 $Kit)) { $set += , @('local_split', $(if ($Choice.Split) { 'on' } else { 'off' })) }
     $set += @(@('local_layout', "$($Choice.Layout)"), @('local_monitors', ($mon -join ',')), @('local_share', "$($Choice.Share)"), @('local_fit', "$($Choice.Fit)"))
     if ($Choice.ContainsKey('Pads')) { $set += , @('local_pads', (@($Choice.Pads | Select-Object -First ([int]$Choice.Players) | ForEach-Object { "$_".Trim() }) -join ',')) }   # (local-pads.ps1)
-    $script:KitLocalSetupLooks = @($Choice.Looks)
-    $c1 = "$((Get-KitLocalSetupLook 1).Color)"
-    if ($c1) { $set += , @('color', $c1); $env:LICHII_COOP_COLOR = $c1 }
+    if ($c1) { $set += , @('color', $c1) }
     foreach ($kv in $set) { $text = Set-KitLocalIniValue $text $kv[0] $kv[1] -Spaced }
-    [System.IO.File]::WriteAllText($file, $text)
+    return (Write-KitLocalIniFile $file $text)
+}
+
+# ---- Named setups (design-local-display-361 row R4, issue #361: "Desk", "TV"...) ----
+# Up to $script:KitLocalPresetMax setups the setup window's "Save as" keeps in the kit's coop-options.ini, one line each:
+#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads=
+# (N = 1..3; the keys as Save-KitLocalSetup's local_* keys; a key it does not know is skipped, so a later kit may add one).
+# Nothing is written until a player presses Save as; the last setup (local_layout..., the hint's L) stays what Start
+# saves, as before. Looks (names, tunics) are not part of a setup: each player keeps their own.
+$script:KitLocalPresetMax = 3
+
+# A setup's name as kept: letters, digits, space, - _ . (no | # ; =: the line's own marks), at most 20; '' = none.
+function Get-KitLocalPresetName([string]$Name) {
+    $n = (("$Name" -replace '[^\p{L}\p{N} _\-\.]', '') -replace '\s+', ' ').Trim()
+    if ($n.Length -gt 20) { $n = $n.Substring(0, 20).Trim() }
+    return $n
+}
+
+# The line's value for $Choice (@{ Players; Split; Layout; Monitors; Share; Fit; Pads }, the window's) named $Name.
+function ConvertTo-KitLocalPresetLine([string]$Name, [hashtable]$Choice) {
+    $n = [Math]::Min(4, [Math]::Max(2, [int]$Choice.Players))
+    $mon = @(@($Choice.Monitors) | Select-Object -First $n | ForEach-Object { "$_".Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $parts = @((Get-KitLocalPresetName $Name), "players=$n", "split=$(if ($Choice.Split) { 'on' } else { 'off' })", "layout=$("$($Choice.Layout)".ToLowerInvariant())",
+        "monitors=$($mon -join ',')", "share=$("$($Choice.Share)".ToLowerInvariant())", "fit=$("$($Choice.Fit)".ToLowerInvariant())")
+    if ($Choice.ContainsKey('Pads')) { $parts += "pads=$((@($Choice.Pads) | Select-Object -First $n | ForEach-Object { "$_".Trim() }) -join ',')" }
+    return ($parts -join ' | ')
+}
+
+# A line's setup: @{ Name; Choice = @{ Players; Split; Layout; Monitors; Share; Fit; Pads } }, $null when it is not one
+# (no name, players not 2-4, a layout this kit does not have). A share or fit it does not know: the window's default.
+function ConvertFrom-KitLocalPresetLine([string]$Line) {
+    $parts = @("$Line" -split '\|' | ForEach-Object { $_.Trim() })
+    $name = Get-KitLocalPresetName $parts[0]
+    if (-not $name -or $name -ne $parts[0]) { return $null }
+    $kv = @{}
+    foreach ($p in @($parts | Select-Object -Skip 1)) { $eq = $p.IndexOf('='); if ($eq -gt 0) { $kv[$p.Substring(0, $eq).Trim().ToLowerInvariant()] = $p.Substring($eq + 1).Trim() } }
+    if ("$($kv['players'])" -notmatch '^[2-4]$') { return $null }
+    $layout = "$($kv['layout'])".ToLowerInvariant()
+    if (-not $script:KitLocalLayoutWords.Contains($layout)) { return $null }
+    $share = "$($kv['share'])".ToLowerInvariant(); if ($share -notin @('side', 'stacked', 'quarters')) { $share = 'side' }
+    $fit = "$($kv['fit'])".ToLowerInvariant(); if ($fit -notin @('fill', '16:9')) { $fit = 'fill' }
+    $mon = @(("$($kv['monitors'])" -split ',') | ForEach-Object { $_.Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $c = @{ Players = [int]$kv['players']; Split = ("$($kv['split'])" -ieq 'on'); Layout = $layout; Monitors = $mon; Share = $share; Fit = $fit }
+    if ($kv.ContainsKey('pads')) { $c.Pads = @(("$($kv['pads'])" -split ',') | ForEach-Object { $_.Trim() }) }
+    return @{ Name = $name; Choice = $c }
+}
+
+# The kit's named setups, slot order: @(@{ Slot (1..3); Name; Choice }). A line that is not a setup is left out (and its
+# slot is free for the next Save as).
+function Get-KitLocalPresets([string]$Kit) {
+    $text = ''
+    if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
+    $out = @()
+    for ($i = 1; $i -le $script:KitLocalPresetMax; $i++) {
+        $p = ConvertFrom-KitLocalPresetLine (Get-KitLocalIniValue $text "local_preset_$i")
+        if ($p) { $out += , @{ Slot = $i; Name = $p.Name; Choice = $p.Choice } }
+    }
+    return $out   # (callers: @(Get-KitLocalPresets ...))
+}
+
+# The named setup $Name (any case), $null when the kit has none by that name.
+function Find-KitLocalPreset([string]$Kit, [string]$Name) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return $null }
+    foreach ($p in @(Get-KitLocalPresets $Kit)) { if ($p.Name -ieq $n) { return $p } }
+    return $null
+}
+
+# Save as: $Choice kept as $Name. The same name (any case) is replaced; else the first free slot; all 3 taken: nothing
+# is written (the window says Delete one, or use a saved name). Only that one line is written. @{ Slot; Name; Error ('' = saved) }.
+# coop-options.ini not readable or not writable: Error says why, Slot 0, the file as it was.
+function Save-KitLocalPreset([string]$Kit, [string]$Name, [hashtable]$Choice) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return @{ Slot = 0; Name = ''; Error = 'Type a name for this setup first (letters, digits, spaces).' } }
+    $have = @(Get-KitLocalPresets $Kit)
+    $slot = 0
+    foreach ($p in $have) { if ($p.Name -ieq $n) { $slot = $p.Slot } }
+    if (-not $slot) { for ($i = 1; $i -le $script:KitLocalPresetMax -and -not $slot; $i++) { if (-not @($have | Where-Object { $_.Slot -eq $i })) { $slot = $i } } }
+    if (-not $slot) { return @{ Slot = 0; Name = $n; Error = "$($script:KitLocalPresetMax) setups are saved already: Delete one, or Save as one of their names to replace it." } }
+    $file = Join-Path $Kit 'coop-options.ini'
+    $read = Read-KitLocalIniFile $file
+    $err = $read.Error
+    if (-not $err) { $err = Write-KitLocalIniFile $file (Set-KitLocalIniValue $read.Text "local_preset_$slot" (ConvertTo-KitLocalPresetLine $n $Choice) -Spaced) }
+    if ($err) { return @{ Slot = 0; Name = $n; Error = $err } }
+    return @{ Slot = $slot; Name = $n; Error = '' }
+}
+
+# Delete: the named setup's line taken out of coop-options.ini (every other line as it was). @{ Removed; Name; Error }:
+# Removed when its line went; none by that name: neither; the file not readable or not writable: Error, the file as it was.
+function Remove-KitLocalPreset([string]$Kit, [string]$Name) {
+    $file = Join-Path $Kit 'coop-options.ini'
+    $read = Read-KitLocalIniFile $file   # (first: a file that cannot be read lists no setups, which is not "none by that name")
+    if ($read.Error) { return @{ Removed = $false; Name = ''; Error = $read.Error } }
+    $p = Find-KitLocalPreset $Kit $Name
+    if (-not $p) { return @{ Removed = $false; Name = ''; Error = '' } }
+    $keep = @(($read.Text -split "`r?`n") | Where-Object { $t = $_.Trim(); -not ($t -notmatch '^[#;]' -and $t -match "^local_preset_$($p.Slot)\s*=") })
+    $err = Write-KitLocalIniFile $file ($keep -join "`r`n")
+    return @{ Removed = -not $err; Name = $p.Name; Error = $err }
 }
 
 # Player $Player's look from the setup window at this start: @{ Name; Color } ('' = keep that player's own). A name the
@@ -365,12 +467,14 @@ function Get-KitLocalSetupLook([int]$Player) {
 
 # Player 1's name from the setup window into game 1's own coop.ini ($CoopIni: v3 beside the game's exe, v4 profile 1's,
 # Get-KitV4Layout CoopIni), where the game reads its name (Options::Read). Nothing when the window left it empty.
+# The file not readable or not writable: one console line, the file as it was (game 1 keeps its own name).
 function Set-KitLocalPlayer1Name([string]$CoopIni) {
     $name = (Get-KitLocalSetupLook 1).Name
     if (-not $name -or -not $CoopIni) { return }
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText($CoopIni) } catch { }
-    [System.IO.File]::WriteAllText($CoopIni, (Set-KitLocalIniValue $text 'name' $name -Spaced))
+    $read = Read-KitLocalIniFile $CoopIni
+    $err = $read.Error
+    if (-not $err) { $err = Write-KitLocalIniFile $CoopIni (Set-KitLocalIniValue $read.Text 'name' $name -Spaced) }
+    if ($err) { Write-Host "Player 1's name '$name' was not saved: $err" -ForegroundColor Yellow }
 }
 
 # The setup window for $Players games (0: the saved count), $Problems said at its top (why it opened). Start: the keys
@@ -390,13 +494,17 @@ function Invoke-KitLocalSetup([string]$Kit, [int]$Players, [string[]]$Problems =
         $a = Read-KitLocalPlayersAnswer (Get-KitLocalPlayersLast $Kit) $Seconds $ReadKey
         if ($a.Answered) {
             $file = Join-Path $Kit 'coop-options.ini'
-            try { $t = ''; try { $t = [System.IO.File]::ReadAllText($file) } catch { }; [System.IO.File]::WriteAllText($file, (Set-KitLocalIniValue $t 'local_players' "$($a.Players)" -Spaced)) } catch { }
+            $read = Read-KitLocalIniFile $file
+            $err = $read.Error
+            if (-not $err) { $err = Write-KitLocalIniFile $file (Set-KitLocalIniValue $read.Text 'local_players' "$($a.Players)" -Spaced) }
+            if ($err) { Write-Host "The answer was not saved for the next start: $err" -ForegroundColor Yellow }
         }
         if ($a.Players -gt 1) { Write-Host "Starting $($a.Players) games (local co-op)." } else { Write-Host 'Starting 1 game (just you).' }
         return $a.Players
     }
     if (-not $choice -or [int]$choice.Players -lt 2) { Write-Host 'Starting 1 game (just you).'; return 1 }
-    Save-KitLocalSetup $Kit $choice
+    $err = Save-KitLocalSetup $Kit $choice
+    if ($err) { Write-Host "This setup was not saved, so L at the next start does not have it: $err" -ForegroundColor Yellow }
     Write-Host "Starting $($choice.Players) games (local co-op: $(Get-KitLocalSetupSummary $Kit)). Next start: L = this setup again, S = change it."
     return [int]$choice.Players
 }
@@ -418,6 +526,29 @@ function New-KitLocalPassword {
 }
 
 # The value of $Key in an ini text (the last active line), '' when none.
+# A kit file the player keeps (coop-options.ini, a game's coop.ini or coop-player.ini), read before one change to it:
+# @{ Text ('' when there is no file); Error }. A file that is there but cannot be read (open in another program, no
+# right to read it) gives Error, and the caller then writes NOTHING: writing only the new lines would lose every other
+# setting in it (the name, the colour, the last setup).
+function Read-KitLocalIniFile([string]$File) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Text = ''; Error = '' } }
+    try { return @{ Text = [System.IO.File]::ReadAllText($File); Error = '' } }
+    catch { return @{ Text = ''; Error = "$(Split-Path -Leaf $File) could not be read ($(Get-KitLocalIoWhy $_)), so nothing was changed in it. Is it open in another program?" } }
+}
+
+# The file written ('' = done, else why not; the file is then as it was). Never throws: the setup window's buttons call it.
+function Write-KitLocalIniFile([string]$File, [string]$Text) {
+    try { [System.IO.File]::WriteAllText($File, $Text); return '' }
+    catch { return "$(Split-Path -Leaf $File) could not be saved ($(Get-KitLocalIoWhy $_)). Is the kit folder read-only, or the file open in another program?" }
+}
+
+# The .NET reason itself ('Access to the path ... is denied.'), not PowerShell's 'Exception calling "WriteAllText" ...' around it.
+function Get-KitLocalIoWhy($Record) {
+    $e = $Record.Exception
+    if ($e.InnerException) { $e = $e.InnerException }
+    return $e.Message
+}
+
 function Get-KitLocalIniValue([string]$Text, [string]$Key) {
     $v = ''
     foreach ($l in ($Text -split "`r?`n")) {
@@ -552,8 +683,10 @@ function Test-KitLocalLinks([string]$Game, [string]$Inst) {
 function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$Port, [string]$Password, [int]$Fps, [switch]$V4, [int]$Pad = -1) {
     New-Item -ItemType Directory -Force -Path $Inst | Out-Null
     $ini = Join-Path $Inst 'coop.ini'
-    $before = ''
-    try { $before = [System.IO.File]::ReadAllText($ini) } catch { }
+    # (a file that is there but cannot be read: stop here, never write it without its name and look; Read-KitLocalIniFile)
+    $read = Read-KitLocalIniFile $ini
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $before = $read.Text
     $name = Get-KitLocalIniValue $before 'name'
     $want = Get-KitLocalSetupLook $Player   # (the setup window's, this start)
     if ($want.Name) { $name = $want.Name }
@@ -564,8 +697,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     [System.IO.File]::WriteAllText($ini, $text)
 
     $own = Join-Path $Inst 'coop-player.ini'
-    $mine = ''
-    try { $mine = [System.IO.File]::ReadAllText($own) } catch { }
+    $read = Read-KitLocalIniFile $own
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $mine = $read.Text
     if (-not $mine) {
         $mine = "# This player's own co-op settings (controller, keyboard, look) on a PC where several games share one kit.`r`n" +
             "# Everything else is in the kit's coop-options.ini. Written by the game.`r`n"
@@ -585,8 +719,9 @@ function Write-KitLocalPlayer([string]$Inst, [string]$Kit, [int]$Player, [int]$P
     }
     if ($V4) { return }
     $ls = Get-KitV3OptionsFile $Inst
-    $o = ''
-    try { $o = [System.IO.File]::ReadAllText($ls) } catch { }
+    $read = Read-KitLocalIniFile $ls
+    if ($read.Error) { throw "Player $($Player): $($read.Error)" }
+    $o = $read.Text
     # (fullscreen_monitor_id empty = Auto: a full-screen slot fills the monitor its window is on, not player 1's saved one,
     # design-local-coop-layouts R1)
     $set = @(@('fullscreen', '0'), @('fullscreen_monitor_id', ''), @('discord_status', '0'), @('mouse_camera', '0'))
