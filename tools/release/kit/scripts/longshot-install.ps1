@@ -318,7 +318,21 @@ function Set-SquadalaShortcut([string]$Kit) {
 # -Repair (Start Squadala.bat -Repair, design 4.4 "Repair"): our program written again from the kit and, after the
 # build, the builder's own `verify --profile <ours> --repair` (build.md: every file the build put in the game folder
 # checked, a damaged one put back).
-function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
+# How many games this v4 start opens (design-local-coop-layouts phase 2, Round 4). No -Ask (kit-mode autotest, a restart
+# from the game's menu): OOT_COOP_LOCAL_PLAYERS 2-4, else 1, as before. -Ask: local-coop.ps1 Read-KitLocalPlayers, the
+# same choice as the 0.13 start (play.ps1): OOT_COOP_LOCAL_PLAYERS answers outright, OOT_COOP_LOCAL_SETUP=1 opens the
+# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup.
+function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
+    if (-not $Ask) {
+        if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { return [int]$env:OOT_COOP_LOCAL_PLAYERS }
+        return 1
+    }
+    . (Join-Path $PSScriptRoot 'local-coop.ps1')
+    return [int](Read-KitLocalPlayers $Kit)
+}
+
+# $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -437,8 +451,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
     }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
-    $players = 0
-    if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { $players = [int]$env:OOT_COOP_LOCAL_PLAYERS }
+    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
