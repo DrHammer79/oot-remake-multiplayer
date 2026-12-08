@@ -51,7 +51,10 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-inline constexpr std::uint16_t kProtocolVersion = 21;
+// 22: Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). A protocol 21 game would skip
+// POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and a protocol 21 server would not keep
+// sides apart in PvP, so mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 22;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -238,6 +241,11 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 585 to 589 kept)
+  side_state = 581,
+  possess_ask = 582,
+  possess_state = 583,
+  round_state = 584,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2711,6 +2719,109 @@ struct KillCredit {
   bool operator==(const KillCredit&) const = default;
 };
 
+// Heroes vs Villains (docs/heroes-villains.md). Sides: 0 Hero, 1 Villain.
+enum class HvSide : std::uint8_t { hero = 0, villain = 1 };
+inline constexpr std::uint8_t kHvSideOther = 2;  // SIDE_PICK only: the side the player is not on
+
+// SIDE_PICK (580): a player asks for a side (the Side row or /side): 0 Hero, 1 Villain, kHvSideOther. Channel 0,
+// client only, never relayed; the server answers with SIDE_STATE.
+struct SidePick {
+  std::uint8_t side = 0;
+  bool operator==(const SidePick&) const = default;
+};
+
+// Why a player is on the side SIDE_STATE gives.
+enum class SideReason : std::uint8_t {
+  taken = 0,          // asked for, or joined as a Hero
+  villains_full = 1,  // asked for Villain past the host's number: still a Hero
+  mode_off = 2,       // the mode is off: everyone a Hero
+  downed = 3,         // a downed Hero asked: switches once up
+  lowered = 4,        // the host lowered the number: the newest Villains became Heroes
+};
+
+struct SideEntry {
+  std::uint8_t player = 1;  // 1 to kMaxPlayers
+  HvSide side = HvSide::hero;
+  SideReason reason = SideReason::taken;
+  bool operator==(const SideEntry&) const = default;
+};
+
+// SIDE_STATE (581): every player's side, the session's truth. Server only, channel 0, to all on each change and to a
+// player at join. At most kMaxPlayers entries, each player once.
+struct SideState {
+  std::vector<SideEntry> players;
+  bool operator==(const SideState&) const = default;
+};
+
+// POSSESS_ASK (582): a Villain's spirit touched an enemy and asks to take it. `kind` its actor name (1 to 64), `at` its
+// place (finite), `life` its Life at the take. Client only, channel 0; the server answers with POSSESS_STATE.
+struct PossessAsk {
+  std::uint8_t player_number = kPlayerSelf;
+  ObjectId id;
+  std::string kind;
+  Vec3 at{};
+  std::uint16_t life = 0;
+  bool operator==(const PossessAsk&) const = default;
+};
+
+enum class PossessStatus : std::uint8_t { released = 0, possessed = 1, died = 2, refused = 3 };
+
+// Why a take was refused or a possession released (0 when neither).
+enum class PossessReason : std::uint8_t {
+  none = 0,
+  not_villain = 1,
+  mode_off = 2,
+  cooldown = 3,
+  kind = 4,
+  boss_or_group = 5,
+  taken = 6,
+  dead_or_gone = 7,
+  range = 8,
+  event_or_boss_room = 9,
+  leash = 10,  // released: too far from the take place
+  lives_spent = 11,  // refused: the Villain has no life left
+};
+inline constexpr std::uint8_t kMaxPossessReason = 11;
+
+// POSSESS_STATE (583): a possession began, ended or was refused. `player_number` is the Villain. From the server to
+// all on a take (possessed) and to the asker on a refusal; from the Villain's game on a release or a death (killer: the
+// Hero, 1 to kMaxPlayers; else 0), relayed to all. `epoch` the object's owner epoch after the take. `cooldown_tenths`
+// the Villain's wait before the next take. Channel 0.
+struct PossessState {
+  std::uint8_t player_number = kPlayerSelf;
+  ObjectId id;
+  std::uint16_t epoch = 0;
+  PossessStatus status = PossessStatus::released;
+  PossessReason reason = PossessReason::none;
+  std::uint8_t killer = 0;
+  std::uint16_t cooldown_tenths = 0;
+  bool operator==(const PossessState&) const = default;
+};
+
+enum class RoundPhase : std::uint8_t { none = 0, running = 1, ended = 2 };
+enum class RoundWinner : std::uint8_t { none = 0, heroes = 1, villains = 2 };
+enum class RoundGoal : std::uint8_t { survive = 0, banish = 1 };
+inline constexpr std::uint16_t kMaxRoundSeconds = 3600;
+inline constexpr std::uint8_t kRoundUnlimited = 255;  // RoundEntry::left: no limit
+
+struct RoundEntry {
+  std::uint8_t player = 1;               // 1 to kMaxPlayers
+  std::uint8_t left = kRoundUnlimited;   // Hero respawns or Villain lives left
+  bool operator==(const RoundEntry&) const = default;
+};
+
+// ROUND_STATE (584): the round. From the server to all on start, each count change, the end and every 10 s while it
+// runs, and to a player at join. From a client (the host only; the server refuses others): phase running starts a
+// round, none stops it; the rest is not read. Channel 0, never relayed as sent.
+struct RoundState {
+  RoundPhase phase = RoundPhase::none;
+  RoundWinner winner = RoundWinner::none;
+  RoundGoal goal = RoundGoal::survive;
+  std::uint16_t seconds_left = 0;  // 0 to kMaxRoundSeconds
+  std::vector<RoundEntry> players;
+  bool operator==(const RoundState&) const = default;
+};
+
 // Split screen (docs/protocol.md, "Local players"): the extra players of one
 // game, seats 1 to kMaxLocalSeats (seat 0 is the connection's own player).
 inline constexpr std::uint8_t kMaxLocalSeats = 3;
@@ -2772,7 +2883,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit,
+                             SidePick, SideState, PossessAsk, PossessState, RoundState>;
 
 MessageType type_of(const Message& message);
 
