@@ -223,7 +223,7 @@ private:
     // Tiles (mutex_ held).
     void MarkTile(std::uint64_t node, std::uint64_t actor, std::uint64_t hash);
     void FinishSweep();
-    void NewSweep(bool keep_tiles);
+    void NewSweep();  // gen + 1, table cleared
     void SyncGen(Entry& e);
     void ClearTiles(Entry& e);
     void PushTiles(Entry& e);

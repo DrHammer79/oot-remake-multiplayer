@@ -717,6 +717,61 @@ TEST_CASE("floor tiles: a new sweep ends the old mask (owner and copy), a call i
     CHECK(TileCalls(Frame(t, g)) == std::vector<std::uint64_t>{TileNode(0)});
 }
 
+TEST_CASE("floor tiles: death/continue or the room entered again: new tile nodes with the same hashes are a new sweep, cleared") {
+    // Review CHANGE 1 (049ddc3c9 kept the old tiles: every hash twice, "sweep fault", the retried fight never synced).
+    Table t;
+    FakeGuest g;
+    t.SetOn(true);
+    std::vector<Member> members{Ganon(Role::copy, 2)};
+    t.Publish(members);
+    const auto hashes = Hashes(4);
+    Sweep(t, g, hashes);  // nodes A, ranks fixed
+    (void)t.TakeNotes();
+    const auto node_b = [](std::size_t i) { return TileNode(i) + 0x800; };
+    const auto actor_b = [](std::size_t i) { return TileActor(i) + 0x800; };
+    for (std::size_t i = 0; i < hashes.size(); ++i) {  // the reloaded room: new actors, the same placement hashes
+        g.Node(node_b(i), actor_b(i));
+        CHECK_FALSE(t.OnTileReceive(node_b(i), actor_b(i), addr::kTypeTileMark, hashes[i], false));
+    }
+    (void)Frame(t, g);
+    CHECK_FALSE(AnyNote(t, "sweep fault"));
+    t.Receive(kGanon, TileOrders(1, hashes, MaskOf({0, 2})));  // the owner's (4, fold): ours again
+    CHECK(TileCalls(Frame(t, g)) == std::vector<std::uint64_t>{node_b(0), node_b(2)});
+    CHECK(t.GetCounts().restarts == 0);
+
+    // The heap gives a new tile an old tile's node: the first mark still clears, so nothing old mixes in.
+    for (std::size_t i = 0; i < hashes.size(); ++i) {
+        const std::uint64_t node = i == 1 ? node_b(3) : TileNode(i) + 0x400;  // tile 1 at an old node of tile 3
+        const std::uint64_t actor = TileActor(i) + 0x400;
+        g.Node(node, actor);
+        CHECK_FALSE(t.OnTileReceive(node, actor, addr::kTypeTileMark, hashes[i], false));
+    }
+    (void)Frame(t, g);
+    CHECK_FALSE(AnyNote(t, "sweep fault"));
+    t.Receive(kGanon, TileOrders(2, hashes, MaskOf({1})));
+    CHECK(TileCalls(Frame(t, g)) == std::vector<std::uint64_t>{node_b(3)});
+
+    // The owner: the retried fight's falls are synced (a mask of the new sweep's n and fold).
+    members = {Ganon(Role::owner, 1)};
+    t.Publish(members);
+    for (std::size_t i = 0; i < hashes.size(); ++i) {
+        g.Node(TileNode(i), TileActor(i));
+        CHECK_FALSE(t.OnTileReceive(TileNode(i), TileActor(i), addr::kTypeTileMark, hashes[i], false));
+    }
+    (void)Frame(t, g);
+    CHECK_FALSE(AnyNote(t, "sweep fault"));
+    CHECK_FALSE(Fall(t, 2));
+    const auto mine = t.OwnerOrders(kGanon);
+    REQUIRE(mine);
+    std::uint8_t n = 0;
+    std::uint8_t fold = 0;
+    TileMask m;
+    TileOfPayload(mine->recent.back().payload, n, fold, m);
+    CHECK(n == 4);
+    CHECK(m == MaskOf({2}));
+    CHECK(mine->recent.back().payload == TileOrders(mine->seq, hashes, MaskOf({2})).recent.back().payload);
+}
+
 TEST_CASE("floor tiles T5: put in through the tile's own node and actor, a node no longer its is dropped") {
     Table t;
     FakeGuest g;
