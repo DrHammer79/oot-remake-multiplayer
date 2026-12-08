@@ -255,6 +255,16 @@ TEST_CASE("heroes villains: no leave just after a hit, a left enemy's death cost
   CHECK(hv.check_take(2, kEnemy, "Enemy_Stalfos", t, 90 * kS) == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: a player joining mid-take is told who is in what") {
+  HeroesVillains hv = with(2, on(1));
+  hv.pick(2, 1, 0);
+  CHECK(all_of<PossessState>(hv.join(3, 0), 3).empty());
+  hv.took(2, kEnemy, 4, 0);
+  const auto told = all_of<PossessState>(hv.join(4, 0), 4);
+  REQUIRE(told.size() == 1);
+  CHECK(told[0] == PossessState{2, kEnemy, 4, PossessStatus::possessed, PossessReason::none, 0, 0});
+}
+
 TEST_CASE("heroes villains: who may hit whom") {
   HeroesVillains off;
   CHECK(off.hit_allowed(1, 2, 0));  // mode off: the session's PvP rules
