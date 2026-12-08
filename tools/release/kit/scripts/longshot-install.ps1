@@ -314,7 +314,7 @@ function Set-SquadalaShortcut([string]$Kit) {
 }
 
 # The kit's own mods in the profile (design-v4-kit-mods P1): the folders under <profile>\mods the kit puts there, by
-# folder name; Longshot names such a folder (no mod.toml) row local/<folder> (loader find_mods). One source per name:
+# folder name; Longshot names such a folder's row by its id (Get-KitModId: its mod.toml's, else local/<folder>). One source per name:
 # the pack's folder is puppet-pack.ps1's (Get-SquadalaPackPaths); Character Select's is the pin's (kit-paths.ps1
 # Get-KitCharacterSelectPin, P4), only when the copy there is the kit's (its stamp coop-charsel.txt): a copy the player
 # put in by hand is theirs to switch.
@@ -328,14 +328,17 @@ function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir, [string
 }
 
 # profile.json's entry for the manual mod <profile>\mods\$Folder: { On; Copied } (an entry without "on" is on, as
-# Test-KitModListOff reads it), or $null when the list has none (or no readable profile.json).
+# Test-KitModListOff reads it), or $null when the list has none (or no readable profile.json). Its entry is the first
+# whose "id" is exactly the folder's id (Get-KitModId; loader/mod.rs:1849): one for the folder under another id (a stale
+# local/<folder>, or only its "path") is not Longshot's switch for it, so it is not taken here either.
 function Get-SquadalaModEntry([string]$ProfileDir, [string]$Folder) {
     $pj = Join-Path $ProfileDir 'profile.json'
     if (-not (Test-Path -LiteralPath $pj -PathType Leaf)) { return $null }
     try { $j = [System.IO.File]::ReadAllText($pj) | ConvertFrom-Json } catch { return $null }
+    $id = Get-KitModId (Join-Path $ProfileDir 'mods') $Folder
     foreach ($e in @($j.mods)) {
         if (-not $e) { continue }
-        if ("$($e.id)" -ieq "local/$Folder" -or "$($e.path)" -ieq "mods/$Folder") {
+        if ("$($e.id)" -ceq $id) {
             return [pscustomobject]@{ On = ($null -eq $e.on -or $e.on -eq $true); Copied = ($e.copied -eq $true) }
         }
     }
@@ -362,7 +365,7 @@ function Invoke-SquadalaModTool([string]$Exe, [string[]]$Arguments, [string]$Cac
 }
 
 # Switches the kit's own mods on in Longshot's list with Longshot's own command (design-v4-kit-mods P1, round 2 R1-R4):
-# `Longshot.exe mod --profile <p> --output json enable local/<folder>` (the builder's flags before the subcommand,
+# `Longshot.exe mod --profile <p> --output json enable <id>` (id: Get-KitModId, local/<folder> without a mod.toml; the builder's flags before the subcommand,
 # main.rs split_mod_args; enable records first, then switches on under the profile lock: modtool service.rs Enable).
 # The cause it mends: a folder the list does not name is entered OFF ("on": false, "copied": true) once
 # mods_recorded is set (record.rs), so a pack switched in after a build stayed off and its ExeFS was not applied.
@@ -384,7 +387,7 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
             Write-Host "  ${name}: left off (switched off in Squadala's Mods tab; switch it on there to have it in the game)." -ForegroundColor Yellow
             continue
         }
-        $id = "local/$f"
+        $id = Get-KitModId (Join-Path $ProfileDir 'mods') $f
         $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'enable', $id) $Cache
         if ($r.Code -eq 0) {
             $why = if ($e) { "it was off in Longshot's list" } else { "it was not in Longshot's list yet" }
@@ -445,6 +448,58 @@ function Complete-SquadalaCharacterSelect([string]$Kit, [string]$ModsDir, [int]$
         if ($Code -eq 0) { Confirm-KitCharacterSelect $Kit $ModsDir }
         elseif (Undo-KitCharacterSelect $Kit $ModsDir) { Write-Host 'Character Select: the game could not be built with it, so it is taken back out for now (the next start tries again).' -ForegroundColor Yellow }
     } catch { }
+}
+
+# Longshot's own `mod remove` for one manual mod: `Longshot.exe mod --profile <p> --output json remove <id>` (Get-KitModId:
+# an OOTRR 0.9.1 seed's mod.toml id local/randomizer-<lower>, else local/<folder>; modtool service.rs remove: the entry
+# AND its folder go). A folder with no entry (remove answers not_found for its id) leaves nothing stale in the list, so it is deleted here. '' when it is gone, else '<code>: <text>'.
+function Remove-SquadalaModFolder([string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Folder) {
+    $dir = Join-Path $ProfileDir "mods\$Folder"
+    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'remove', (Get-KitModId (Join-Path $ProfileDir 'mods') $Folder)) $Cache
+    $code = ''; $text = ''
+    if ($r.Code -ne 0) {
+        foreach ($l in @("$($r.Out)" -split "`n")) {
+            $t = $l.Trim()
+            if (-not $t.StartsWith('{')) { continue }
+            try { $j = $t | ConvertFrom-Json } catch { continue }
+            if ($j.error) { $code = "$($j.error.code)"; $text = "$($j.error.text)" }
+        }
+        if (-not $code) { $code = "exit $($r.Code)" }
+        if (-not $text) { $text = (("$($r.Err)" -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) -as [string]).Trim() }
+        if ($code -eq 'not_found' -and -not (Get-SquadalaModEntry $ProfileDir $Folder)) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            $code = ''
+        }
+    }
+    if ($code) { return "${code}: $text" }
+    if (Test-Path -LiteralPath $dir) { return 'its folder is still there' }
+    return ''
+}
+
+# The randomizer on Longshot 4 (design-v4-kit-mods P3; 0.13 does the same in hookshot-build.ps1's module step):
+# OOTRR (hookshot\OOTRR.txt) into <Squadala home>\tools\ootrr, where the module finds it (coop_rando.cpp FindOotrr);
+# another release than the one there before: the seeds this PC can make again go with Longshot's `mod remove` (the game
+# makes them again); seeds older than the other mods' size tables are built again in their own folders, from the
+# profile's game file AFTER the build (Update-SquadalaRandoSeeds below). Runs before the build, while the game is closed.
+function Invoke-SquadalaRandoStep([string]$Kit, [string]$SqHome, [string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Game) {
+    $o = Install-KitOotrr $Kit $SqHome
+    foreach ($l in $o.Lines) { Write-Host "  $l" -ForegroundColor $(if ($o.Ok -or $o.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
+    $mods = Join-Path $ProfileDir 'mods'
+    if ($o.Ok -and $o.Had -and $o.Had -ne $o.Release) {
+        # (run inside Remove-KitRandoSeeds: $Exe, $ProfileDir and $Cache are this function's)
+        $remove = { param([string]$Name) Remove-SquadalaModFolder $Exe $ProfileDir $Cache $Name }
+        foreach ($l in @(Remove-KitRandoSeeds $SqHome $o.Release $o.Had $mods $remove)) { Write-Host "  $l" }
+    }
+}
+
+# Seeds older than the other mods' size tables built again in their own folders (entry and switch kept), from the
+# profile's game file. Only once every size-table mod of this start is in place: the puppet pack made beside the build
+# is switched in after it (Wait-SquadalaPackMake; Get-KitOtherSizeTables skips mods\_coop-puppet.new), and the
+# Character Select step before it; compared earlier, a seed is built beside the old pack's table and the game aborts
+# while it loads it (review fix-v4-kit-mods-p3 CHANGES 1; 0.13: hookshot-build.ps1, the pack step, then this). The build
+# never reads the profile's mods (build.md "Excluded"), so this runs after it, before play, while the game is closed.
+function Update-SquadalaRandoSeeds([string]$SqHome, [string]$ProfileDir, [string]$Game) {
+    foreach ($l in @(Update-KitRandoSeeds $SqHome (Join-Path $SqHome 'tools\ootrr\ootrr.exe') (Join-Path $ProfileDir 'mods') $Game)) { Write-Host "  $l" }
 }
 
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
@@ -555,6 +610,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
     $csMods = Invoke-SquadalaCharacterSelect $Kit $sq $profileDir $game   # (P4: before the pack and the build, his ExeFS in this build)
+    [void](Invoke-SquadalaRandoStep $Kit $sq $exe $profileDir $cache $game)
     # The puppet pack beside the build (design-longshot4-install I6; puppet-pack.ps1): made from the same game file into
     # the profile's mods\_coop-puppet.new while the builder compiles; the game is started only once it is in place.
     $pack = $null
@@ -587,6 +643,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         if (Test-Path -LiteralPath "$exe.previous") { Write-Host 'Squadala''s program from before this update is kept beside it until the new game is built.' }
         return 1
     }
+    # (the pack and every other size-table mod in place now, the game not started: Update-SquadalaRandoSeeds above)
+    Update-SquadalaRandoSeeds $sq $profileDir $game
     if (Complete-SquadalaProgram $versionDir) { Write-Host 'The new game is built: the program from before this update was removed.' }
     $r = Get-SquadalaProgramRecord $Source.Exe $exe
     foreach ($k in $r.Keys) { $record[$k] = $r[$k] }
