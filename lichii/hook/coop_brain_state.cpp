@@ -29,6 +29,25 @@ const BrainValue* ValueOf(const BrainState& board, std::uint32_t id) {
     return nullptr;
 }
 
+// design-boss-sync-adult1 r7 (L1): a carried key in a note, by its name when the entry has it, and its number.
+template <typename Slots>
+std::string KeyText(const Slots& slots, std::uint32_t id) {
+    for (const auto& s : slots) {
+        if (s.key.id == id) {
+            return std::string(s.key.name) + " (" + Hex(id) + ")";
+        }
+    }
+    return Hex(id);
+}
+
+// A value as CopyPlan compares it: a bool as 0 or 1.
+template <typename Slots>
+std::int32_t Compared(const Slots& slots, std::uint32_t id, std::int32_t value) {
+    const bool boolean =
+        std::any_of(slots.begin(), slots.end(), [id](const auto& s) { return s.key.id == id && s.key.kind == Kind::boolean; });
+    return boolean ? (value != 0 ? 1 : 0) : value;
+}
+
 std::string Text(std::span<const Key> keys, const std::vector<BrainValue>& values) {
     std::string out;
     for (const BrainValue& v : values) {
@@ -180,6 +199,13 @@ void Table::Publish(std::span<const Member> members) {
         e.member = m;
         next.emplace(m.actor, std::move(e));
     }
+    // design-boss-sync-adult1 r8 (L4): a boss no longer listed (its fight is over): its copy put-backs' summary. (A
+    // listed one's entry was moved into `next`.)
+    for (const auto& [actor, e] : entries_) {
+        if (next.count(actor) == 0) {
+            SayCounts(e);
+        }
+    }
     entries_ = std::move(next);
 }
 
@@ -190,6 +216,20 @@ void Table::Receive(std::uint64_t actor, const BrainState& board) {
         return;
     }
     Entry& e = it->second;
+    // design-boss-sync-adult1 r9 (C): the owner's value of a watched key changed: the copy may not have chosen yet and
+    // still hold the previous one; its next put-back is then a catch-up (Step). Not on the first sample (no previous).
+    for (const std::uint32_t key : kCopyWatchKeys) {
+        const BrainValue* was = ValueOf(e.in, key);
+        const BrainValue* now = ValueOf(board, key);
+        if (was == nullptr || now == nullptr) {
+            continue;
+        }
+        const std::int32_t before = Compared(e.slots, key, was->value);
+        if (before != Compared(e.slots, key, now->value)) {
+            e.owner_prev[key] = before;
+            e.catch_up_armed[key] = true;
+        }
+    }
     e.in = board;
     // boss-copy-sync (review-b213-1): a value the game refused is asked again only when the owner's value of THAT key
     // changed. The board changes much more often (its CCT move state, its target place): a locked key is not asked
@@ -449,14 +489,62 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 const BrainValue* have = now ? ValueOf(*now, asked.key) : nullptr;
                 if (e.copy_todo) {
                     // boss-copy-sync: a copy's own write put back to its owner's value.
+                    const auto own_at = e.copy_own.find(asked.key);
+                    const std::optional<std::int32_t> own =
+                        own_at != e.copy_own.end() ? std::optional(own_at->second) : std::nullopt;
+                    // design-boss-sync-adult1 r7 (L2): a watched key's note, with its values (a put-back's numbered).
+                    const auto watched = [&](const std::string& number) {
+                        return e.member.name + ": blackboard: a copy: watched key " + KeyText(e.slots, asked.key) +
+                               number + " own " + (own ? std::to_string(*own) : std::string("?")) + " -> owner's " +
+                               std::to_string(asked.value) + " (frame " + std::to_string(frame_) + ")";
+                    };
                     if (have != nullptr && have->value == asked.value) {
                         ++counts_.copy_back;
-                        if (!std::exchange(e.copy_said, true)) {
-                            Note(e.member.name + ": blackboard: a copy: its own AI's write of key " + Hex(asked.key) +
+                        ++counts_.per_key[asked.key].back;
+                        ++e.key_counts[asked.key].back;
+                        if (Watched(asked.key)) {
+                            // design-boss-sync-adult1 r8 (L3) + r9 (C): the lag test first (the second half of a
+                            // lag pair also holds the owner's previous value: our own put-back), then a catch-up.
+                            Entry::Watch w{++e.watch_n, own.value_or(0), asked.value, frame_, false};
+                            std::string tail;
+                            const auto last = e.last_watch.find(asked.key);
+                            const auto prev = e.owner_prev.find(asked.key);
+                            if (own && last != e.last_watch.end() && !last->second.paired &&
+                                frame_ - last->second.frame <= kCopyLagFrames && *own == last->second.owner &&
+                                asked.value == last->second.own) {
+                                last->second.paired = true;
+                                w.paired = true;
+                                ++counts_.per_key[asked.key].lag;
+                                ++e.key_counts[asked.key].lag;
+                                tail = " (lag: cancels #" + std::to_string(last->second.n) + " at frame " +
+                                       std::to_string(last->second.frame) + ")";
+                            } else if (own && e.catch_up_armed[asked.key] && prev != e.owner_prev.end() &&
+                                       *own == prev->second) {
+                                w.paired = true;
+                                ++counts_.per_key[asked.key].catch_up;
+                                ++e.key_counts[asked.key].catch_up;
+                                tail = " (catch-up: the copy had not chosen yet; owner's previous " +
+                                       std::to_string(prev->second) + ")";
+                            }
+                            e.catch_up_armed[asked.key] = false;  // (only the first put-back after a change)
+                            e.last_watch[asked.key] = w;
+                            Note(watched(" #" + std::to_string(w.n)) + tail);
+                        } else if (e.copy_said.insert(asked.key).second) {
+                            Note(e.member.name + ": blackboard: a copy: its own AI's write of key " +
+                                 KeyText(e.slots, asked.key) +
                                  " put back to its owner's value (a copy runs on its owner's move state)");
                         }
                     } else {
                         ++counts_.copy_refused;
+                        ++counts_.per_key[asked.key].refused;
+                        ++e.key_counts[asked.key].refused;
+                        // (a refusal wrote nothing: a catch-up stays armed for the next try)
+                        if (Watched(asked.key)) {
+                            Note(watched("") + ": left alone, a locked key");
+                        } else if (e.refused_said.insert(asked.key).second) {
+                            Note(e.member.name + ": blackboard: a copy: its own AI's write of key " +
+                                 KeyText(e.slots, asked.key) + " left alone: a locked key");
+                        }
                         e.left.push_back(asked);  // (a locked key: the game's own rule; not asked again for it)
                         if (have != nullptr) {
                             e.left_own[asked.key] = have->value;  // (our value then: its change ends the entry)
@@ -547,6 +635,23 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 std::erase_if(e.todo, [&e](const BrainValue& v) {
                     return std::find(e.left.begin(), e.left.end(), v) != e.left.end();
                 });
+                // design-boss-sync-adult1 r8 (L3): a watched key's own value as planned, for its note. Review r9
+                // CHANGES 1: a catch-up needs the copy to have held the owner's previous value ever since the owner's
+                // change; a plan that reads anything else (the owner's new value: no put-back; or another) disarms it.
+                for (const std::uint32_t key : kCopyWatchKeys) {
+                    const BrainValue* mine = ValueOf(*ours, key);
+                    if (mine == nullptr) {
+                        continue;
+                    }
+                    const std::int32_t value = Compared(e.slots, key, mine->value);
+                    if (const auto armed = e.catch_up_armed.find(key); armed != e.catch_up_armed.end() && armed->second) {
+                        const auto prev = e.owner_prev.find(key);
+                        armed->second = prev != e.owner_prev.end() && prev->second == value;
+                    }
+                    if (std::any_of(e.todo.begin(), e.todo.end(), [key](const BrainValue& v) { return v.key == key; })) {
+                        e.copy_own[key] = value;
+                    }
+                }
                 e.copy_todo = !e.todo.empty();
             }
             if (e.todo.empty() || block_ == 0) {
@@ -706,7 +811,28 @@ std::optional<CoopPuppet::Call> Table::SetCall(CoopPuppet::Guest& guest, std::ui
     return c;
 }
 
+void Table::SayCounts(const Entry& e) {
+    for (const auto& [key, c] : e.key_counts) {
+        if (c.back == 0 && c.refused == 0) {
+            continue;
+        }
+        std::string line = e.member.name + ": copy key " + KeyText(e.slots, key) + ": " + std::to_string(c.back) +
+                           " put back";
+        if (Watched(key)) {
+            // design-boss-sync-adult1 r9 pass rule: U = N - 2L - C (a note unpaired when this is taken stays in U).
+            const auto u = static_cast<long long>(c.back) - 2 * static_cast<long long>(c.lag) -
+                           static_cast<long long>(c.catch_up);
+            line += ", " + std::to_string(c.lag) + " lag pairs, " + std::to_string(c.catch_up) + " catch-ups, " +
+                    std::to_string(u) + " uncancelled";
+        }
+        Note(line + ", " + std::to_string(c.refused) + " refused");
+    }
+}
+
 void Table::DropGame() {
+    for (const auto& [actor, e] : entries_) {
+        SayCounts(e);  // (design-boss-sync-adult1 r8 L4)
+    }
     entries_.clear();
     block_ = 0;
     allocating_ = false;

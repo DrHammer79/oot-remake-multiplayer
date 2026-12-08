@@ -1249,8 +1249,12 @@ next samples (50 ms apart) bring the same change first, so there is no tug of wa
 and the roll target place (the copy's body follows the owner's motion), a key either side did not read, a key the
 game refuses (locked: asked again only when the owner's values change), and anything while the copy runs its own
 changes (`Member::runs_own`, from `CoopBossNative::Table::CopiesRunningOwn`). A copy still sends nothing; made ours,
-the hand-over's plan goes on as before. Log, once per boss: `<boss>: blackboard: a copy: its own AI's write of key
-0x... put back to its owner's value`; counts `copy_back`, `copy_refused`.
+the hand-over's plan goes on as before. Log, once per boss and key: `<boss>: blackboard: a copy: its own AI's write of
+key <name> (0x...) put back to its owner's value` (a refused key: `... left alone: a locked key`); a watched key
+(`kCopyWatchKeys`: Volvagia's `HoldingAppearHoleIndex`) every time, numbered, with `own <a> -> owner's <b> (frame <f>)`
+and a `(lag: cancels #n ...)` or `(catch-up: ...)` tag; when the boss is no longer listed (or a new game), one line per
+key: `<boss>: copy key <name> (0x...): N put back[, L lag pairs, C catch-ups, U uncancelled], M refused` (design
+boss-sync-adult1 r7-r9). Counts `copy_back`, `copy_refused`, `per_key`.
 
 **Every case with the same cause.** Every boss with carried keys (the table above: King Dodongo, Volvagia, Gohma,
 Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),
