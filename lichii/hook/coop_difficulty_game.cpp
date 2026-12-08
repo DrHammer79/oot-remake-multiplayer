@@ -41,7 +41,6 @@ struct Glue {
     std::atomic<std::uint32_t> boss{0};
     std::uint64_t boss_steps_told = 0;  // Frame: Kinds::BossSteps() as of the last hit we told
     std::chrono::steady_clock::time_point boss_told_at{};
-    std::atomic<bool> hit_cap{false};      // the session's choice has the per-hit cap (HitCap)
     std::atomic<int> damage_taken{100};    // our own setting: kept through sessions
     std::optional<Choice> wish;     // Set -> Frame
     std::optional<Choice> kept;     // the file's, read once
@@ -137,10 +136,6 @@ int DamageTakenNow() {
     return TheGlue().damage_taken.load();
 }
 
-std::int32_t HitCapNow(std::int32_t max_quarters) {
-    return TheGlue().hit_cap.load() ? HitCap(Choice{}, max_quarters) : 0;
-}
-
 bool Set(const Choice& choice) {
     Glue& g = TheGlue();
     {
@@ -187,7 +182,6 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.now.store(PackValues(Values{}));
         g.told.store(false);
         g.boss.store(0);
-        g.hit_cap.store(false);
         g.wish.reset();
         g.offered = false;
         return;
@@ -228,7 +222,6 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
     g.told.store(true);
-    g.hit_cap.store(HitCap(g.state.choice, 2) > 0);
     const std::size_t players = client.players().size();  // (this client included)
     if (changed) {
         g.Line("Difficulty: " + Describe(g.state.choice, m->values, players));

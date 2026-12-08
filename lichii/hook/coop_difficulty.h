@@ -144,15 +144,6 @@ inline constexpr std::int32_t kEnemyFirstCarry = 50;
 // (quarter hearts), the parts of a quarter carried in `carry` (hundredths,
 // below 100) to his next hit from an enemy.
 std::int32_t LinkTakes(std::int32_t sum, std::uint16_t damage_pct, std::int32_t& carry);
-// No one-shots: the most one enemy hit takes of our Link, in quarter hearts,
-// is half of his maximum (`max_quarters`), so full hearts take two hits.
-// Easy, Normal, and Custom with Enemy damage at 100% or less have the cap;
-// Hard and a higher Custom damage ask for more and have none. 0: no cap
-// (also when the maximum is not known).
-std::int32_t HitCap(const Choice& choice, std::int32_t max_quarters);
-// HitCap for the session's choice now (the game's side,
-// coop_difficulty_game.cpp): 0 until the server has said the difficulty.
-std::int32_t HitCapNow(std::int32_t max_quarters);
 
 // "Damage taken": each player's own setting (coop-options.ini damage_taken), percent of what an enemy's hit would
 // take from their own Link. Only in their own game: nothing of it crosses the wire.
@@ -243,11 +234,10 @@ public:
 
     // One Life step of `component` with `sum` (the frame's damage): what the
     // game takes at `values`. `attacker()` reads the hit's attacker actor;
-    // called only for our Link's component. `hit_cap`: the most an enemy's
-    // hit takes of our Link (HitCap; 0: none). Counts what it scaled.
+    // called only for our Link's component. Counts what it scaled.
     template <class AttackerOf>
     std::int32_t Step(std::uint64_t component, std::int32_t sum, const Values& values, std::uint64_t now_ms,
-                      AttackerOf&& attacker, std::int32_t hit_cap = 0, int damage_taken = 100) noexcept {
+                      AttackerOf&& attacker, int damage_taken = 100) noexcept {
         if (sum <= 0) {
             return sum;
         }
@@ -283,8 +273,7 @@ public:
                                        : Folded(values.damage_pct,
                                                 FoldCount(a->fold_key.load(std::memory_order_acquire), values.count_pct));
                 const auto own = static_cast<std::uint16_t>(pct * damage_taken / 100);   // (our "Damage taken")
-                const std::int32_t took = Scaled(*s, sum, own, &LinkTakes, 0, link_hits_);  // (100: unchanged)
-                return hit_cap > 0 ? std::min(took, hit_cap) : took;
+                return Scaled(*s, sum, own, &LinkTakes, 0, link_hits_);  // (100: unchanged)
             }
         }
         return sum;

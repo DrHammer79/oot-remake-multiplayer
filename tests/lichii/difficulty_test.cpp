@@ -62,43 +62,19 @@ TEST_CASE("difficulty: our own Damage taken changes only what enemies take from 
   CHECK(kinds->Mark(kEnemyLife, Kind::enemy_life));
   CHECK(kinds->Mark(kLinkLife, Kind::our_link_life));
   auto attacker_of = [&] { return kEnemy; };
-  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 0, 50) == 4);
-  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 0, 150) == 12);
-  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 6, 150) == 6);  // the cap still holds
-  CHECK(kinds->Step(kEnemyLife, 8, Values{}, 0, attacker_of, 0, 50) == 8);  // enemies' life: untouched
+  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 50) == 4);
+  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 150) == 12);
+  CHECK(kinds->Step(kEnemyLife, 8, Values{}, 0, attacker_of, 50) == 8);  // enemies' life: untouched
 }
 
-TEST_CASE("difficulty: one enemy hit takes at most half of Link's maximum, unless Hard or Custom asks for more") {
-  Choice c;
-  CHECK(CoopDifficulty::HitCap(c, 12) == 6);   // 3 hearts: 1.5
-  CHECK(CoopDifficulty::HitCap(c, 80) == 40);  // 20 hearts: 10
-  CHECK(CoopDifficulty::HitCap(c, 0) == 0);    // the maximum is not known
-  c.preset = Preset::easy;
-  CHECK(CoopDifficulty::HitCap(c, 12) == 6);
-  c.preset = Preset::hard;
-  CHECK(CoopDifficulty::HitCap(c, 12) == 0);
-  c.preset = Preset::custom;
-  c.custom = {100, 100, 100};
-  CHECK(CoopDifficulty::HitCap(c, 12) == 6);
-  c.custom.damage_pct = 125;
-  CHECK(CoopDifficulty::HitCap(c, 12) == 0);
-
-  // In the Life step: our Link, an enemy's hit, scaled or not. Anyone else's damage is not capped.
+TEST_CASE("difficulty: a big enemy hit at Normal takes its full scaled damage") {
   auto kinds = std::make_unique<CoopDifficulty::Kinds>();
-  constexpr std::uint64_t kLink = 0x1000, kEnemy = 0x2000, kLife = 0x3000;
+  constexpr std::uint64_t kLink = 0x1000, kEnemy = 0x2000;
   kinds->Mark(kLink, CoopDifficulty::Kind::our_link_life);
   kinds->Mark(kEnemy, CoopDifficulty::Kind::enemy);
-  kinds->Mark(kLife, CoopDifficulty::Kind::enemy_life);
   const auto enemy = [] { return kEnemy; };
-  const auto nobody = [] { return std::uint64_t{0}; };
-  Values v{100, 100, 100, 100, 100};
-  CHECK(kinds->Step(kLink, 16, v, 0, enemy, 6) == 6);   // at 100%: capped
-  CHECK(kinds->Step(kLink, 4, v, 0, enemy, 6) == 4);    // below: as it is
-  CHECK(kinds->Step(kLink, 16, v, 0, enemy) == 16);     // no cap
-  CHECK(kinds->Step(kLink, 16, v, 0, nobody, 6) == 16);  // a fall, not an enemy
-  CHECK(kinds->Step(kLife, 16, v, 0, nobody, 6) == 16);  // damage to an enemy
-  v.damage_pct = 200;
-  CHECK(kinds->Step(kLink, 4, v, 0, enemy, 6) == 6);
+  CHECK(kinds->Step(kLink, 16, Values{}, 0, enemy) == 16);  // 4 hearts, more than half of 3
+  CHECK(kinds->Step(kLink, 16, proto::auto_difficulty(6), 0, enemy) == 20);  // 6 players: 125%
 }
 
 TEST_CASE("difficulty: without scaling the level is fixed, whatever the number of players") {
@@ -216,7 +192,6 @@ TEST_CASE("difficulty: the host's choice is kept as text and read back") {
   Choice bosses = *old_file;
   bosses.custom.boss_damage_pct = 200;
   CHECK(proto::difficulty_in_force(bosses, 1) == Values{300, 50, 100, 300, 200});
-  CHECK(CoopDifficulty::HitCap(bosses, 12) == 0);   // (harder boss hits asked for: no cap)
   CHECK(CoopDifficulty::ParseChoice(CoopDifficulty::FormatChoice(bosses)) == bosses);
   CHECK(CoopDifficulty::ParseChoice(CoopDifficulty::FormatChoice(Choice{})) == Choice{});
   const Choice easy = CoopDifficulty::WithPreset(Choice{}, Preset::easy);
