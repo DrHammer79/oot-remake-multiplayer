@@ -1,12 +1,12 @@
 coop: v4 camera view and close for the module (design-longshot4-ui rows 0019 + 0072): camera.view asks hos_coop_view first; hos_coop_set_quit hands hos_quit
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015 (0016 and 0017 when present). Apply with: git apply hookshot/patches-v4/0018-coop-v4-view.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0015 (0016 and 0017 when present). Apply with: git apply hookshot/patches-v4/0018-coop-v4-view.patch
 
 diff --git a/game/crates/game-core/src/debug.rs b/game/crates/game-core/src/debug.rs
-index b1fde6f64..61cf4d79b 100644
+index 0fb239704..81e1568b0 100644
 --- a/game/crates/game-core/src/debug.rs
 +++ b/game/crates/game-core/src/debug.rs
-@@ -1005,6 +1005,28 @@ fn mod_view(view: u64) -> bool {
+@@ -1053,6 +1053,28 @@ fn mod_view(view: u64) -> bool {
      true
  }
  
@@ -35,7 +35,7 @@ index b1fde6f64..61cf4d79b 100644
  /// The view matrix the frame is drawn with, once every writer has had its turn (the game's, the free camera's or a
  /// mod's), for the mods' world roots and projections (`game_record_matrix`). With nothing watched, one load.
  fn record_matrix(view: u64) {
-@@ -1020,15 +1042,15 @@ fn record_matrix(view: u64) {
+@@ -1068,15 +1090,15 @@ fn record_matrix(view: u64) {
  }
  
  /// camera.view (`hos_game_free_view`): each view the game builds, after its own camera update. Only camera zero's
@@ -55,10 +55,10 @@ index b1fde6f64..61cf4d79b 100644
      } else {
          fc.step(if free_camera() { view } else { 0 }, out);
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 5ae7abd65..994f57a4a 100644
+index 9332eae7d..925539796 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
-@@ -161,6 +161,9 @@ unsafe extern "C" {
+@@ -167,6 +167,9 @@ unsafe extern "C" {
      pub fn hos_coop_site_pose_play2(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.poseSlot`, the co-op module's pose play (wrap 40); 1 returns with x0 as the module set it.
      pub fn hos_coop_site_pose_slot(c: *mut Ctx) -> c_int;
@@ -69,10 +69,10 @@ index 5ae7abd65..994f57a4a 100644
      pub fn hos_coop_site_counter_start(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.actor.createRequest` (patches-v4 0015, world sync).
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
-index 8e1dd12fb..01babeec1 100644
+index 542ba43bd..c8a6d2cfd 100644
 --- a/game/crates/host-sys/src/sites.rs
 +++ b/game/crates/host-sys/src/sites.rs
-@@ -159,3 +159,21 @@ site_fns! {
+@@ -169,3 +169,21 @@ site_fns! {
      /// (host/nvn_native.c, which keeps that state).
      defer_native_output_rebuild => hos_defer_native_output_rebuild;
  }
@@ -95,7 +95,7 @@ index 8e1dd12fb..01babeec1 100644
 +    }
 +}
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..e63b353ee 100644
+index f94871b1b..8ecf91d7c 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -44,6 +44,8 @@ static hos_coop_start_fn coop_start;
@@ -107,7 +107,7 @@ index 13b3f9999..e63b353ee 100644
  static char game_dir[COOP_PATH_MAX];      /* (UTF-8) */
  static char module_path[COOP_PATH_MAX];   /* (UTF-8, for the log) */
  
-@@ -233,10 +235,33 @@ static void start(void) {
+@@ -241,10 +243,33 @@ static void start(void) {
          return;
      }
      atexit(at_exit);
@@ -142,10 +142,10 @@ index 13b3f9999..e63b353ee 100644
      int s = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
      if (s == 0) {
 diff --git a/host/game_host.h b/host/game_host.h
-index 59ee516ac..af4c5fde5 100644
+index 520697073..0740538d8 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -211,6 +211,8 @@ int hos_coop_site_bow_guard(Ctx *c);
+@@ -224,6 +224,8 @@ int hos_coop_site_bow_guard(Ctx *c);
  int hos_coop_site_pose_play(Ctx *c);
  int hos_coop_site_pose_play2(Ctx *c);
  int hos_coop_site_pose_slot(Ctx *c);

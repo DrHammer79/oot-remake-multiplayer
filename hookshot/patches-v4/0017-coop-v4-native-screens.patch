@@ -1,9 +1,10 @@
 coop: v4 native screens (v3 0004 0030 0018): the title menu's three sites and the pad first, every menu screen to the module, co-op's fifth pause tab for the mouse, the menu state exported
 
-Base: Longshot v4.0.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
+v4.1.0 port: Longshot #3428 (tab spread, tab boxes measured again) and #3501 (screens tracked on Linux with the pointing off, MAP_PAGE only where the menus point): the five-tab strip takes the spread and the new boxes; our every-platform tracking goes into #3501's branch; MAP_SHOWN (every platform) is the module's map_page.
 
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
-index 5a3f12e71..627face85 100644
+index 457163dd8..b1f9d3b67 100644
 --- a/builder/crates/build-compile/src/lib.rs
 +++ b/builder/crates/build-compile/src/lib.rs
 @@ -1134,6 +1134,10 @@ fn links(
@@ -18,10 +19,10 @@ index 5a3f12e71..627face85 100644
              ]);
              cmd.extend(linux_file_wraps());
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index ea665f885..48276960e 100644
+index 089acd743..c09724880 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -405,3 +405,6 @@ coop.prompt.lift	core
+@@ -412,3 +412,6 @@ coop.prompt.lift	core
  coop.guide.choice	core
  coop.guide.remove	core
  coop.screens.fadeKeep	core
@@ -47,7 +48,7 @@ index 33f28f6e5..d1d6b930c 100644
  pub fn item_refresh(c: &mut impl Caller, screen: u64) -> Result<(), GameCallError> {
      let f = call::fixed(layout::ITEM_REFRESH, "Key Items' refresh")?;
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index ad742e037..6aa76f5fb 100644
+index 16b4ab171..ef3c70509 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
 @@ -179,6 +179,10 @@ pub fn callbacks() -> Vec<EngineCallback> {
@@ -62,10 +63,10 @@ index ad742e037..6aa76f5fb 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/game-core/src/layout/menus.rs b/game/crates/game-core/src/layout/menus.rs
-index d1b112f2d..b144fc3eb 100644
+index 18d75f6da..4d2fe4a0f 100644
 --- a/game/crates/game-core/src/layout/menus.rs
 +++ b/game/crates/game-core/src/layout/menus.rs
-@@ -136,6 +136,9 @@ pub const LAYOUT_PANE: GameFn = GameFn(0x8078_e2b0);
+@@ -140,6 +140,9 @@ pub const LAYOUT_PANE: GameFn = GameFn(0x8078_e2b0);
  pub const PANE_POS: GameFn = GameFn(0x8078_fcb0);
  /// Key Items' refresh (f_833fda00: screen, its key buffer): the cursor's key and the item's name and description.
  pub const ITEM_REFRESH: GameFn = GameFn(0x833f_da00);
@@ -76,10 +77,10 @@ index d1b112f2d..b144fc3eb 100644
  // ---- the sites ----
  
 diff --git a/game/crates/game-core/src/menus.rs b/game/crates/game-core/src/menus.rs
-index d015e938b..6fe76156e 100644
+index f2e28aa1e..832e10186 100644
 --- a/game/crates/game-core/src/menus.rs
 +++ b/game/crates/game-core/src/menus.rs
-@@ -450,18 +450,62 @@ fn hit_test(screen: u64, h: &mut Hit) {
+@@ -573,10 +573,10 @@ fn hit_test(screen: u64, h: &mut Hit) {
      }
  }
  
@@ -91,9 +92,12 @@ index d015e938b..6fe76156e 100644
 -const TAB_R: i32 = 5;
 +const TAB_R: i32 = 9;
  
- /// The tab bar across the top (no buttons of the screen's list: the pages' names and the L and R signs), measured from
- /// the menu as shown: the names centred at about -696, -228, 240, 708, L at -1002 and R at 1014; the boxes meet
- /// halfway between. -1: none.
+ /// How far the tab bars (the pause menu's and the panel's) are spread across, the bits of an f32: 1 as the game draws
+ /// them; the Widescreen mod's factor while it draws each tab and the L and R signs that many times their places across,
+@@ -598,11 +598,56 @@ fn tab_spread() -> f32 {
+ /// highlight measured from the menu as shown (21:9 at Centred, 2 units a pixel): Collection -917 to -462, Equipment
+ /// -457 to -2, Items 3 to 458, System 463 to 918; the boxes meet in the gaps between, and the L and R signs (at -990
+ /// and 990) take the bar past them. A spread bar's places are taken back to these ([`set_tab_spread`]). -1: none.
 +#[cfg(test)]
  fn tab_at(x: f32, y: f32) -> i32 {
 +    tab_at_strip(x, y, 4, -2)
@@ -118,18 +122,20 @@ index d015e938b..6fe76156e 100644
      if !(900.0..=1080.0).contains(&y) {
          return -1;
      }
+     let x = x / tab_spread();
 +    if tabs == 5 {
-+        if (-1100.0..-926.0).contains(&x) {
++        // (co-op's five: the four and L as the game's below; the fifth from System's end, 918, to 1267, R past it)
++        if (-1100.0..-917.0).contains(&x) {
 +            return TAB_L;
 +        }
-+        if (-926.0..1267.0).contains(&x) {
-+            return if x < -462.0 {
++        if (-917.0..1267.0).contains(&x) {
++            return if x < -460.0 {
 +                0
-+            } else if x < 6.0 {
++            } else if x < 0.0 {
 +                1
-+            } else if x < 474.0 {
++            } else if x < 460.0 {
 +                2
-+            } else if x < 916.0 {
++            } else if x < 918.0 {
 +                3
 +            } else if coop >= -1 {
 +                4
@@ -142,11 +148,16 @@ index d015e938b..6fe76156e 100644
 +        }
 +        return -1;
 +    }
-     if (-1100.0..-926.0).contains(&x) {
+     if (-1100.0..-917.0).contains(&x) {
          return TAB_L;
      }
-@@ -497,6 +541,19 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
+@@ -657,8 +702,24 @@ static PAUSE_SCREEN: AtomicU64 = AtomicU64::new(0);
+ static TICKS: AtomicU32 = AtomicU32::new(0);
+ /// The panel's frame runs, and neither other page nor the pause menu: the Map page is shown.
  static MAP_PAGE: AtomicBool = AtomicBool::new(false);
++/// (co-op, oot-remake-multiplayer patches-v4 0017) The Map page shown, on every platform: what the co-op module's menu state
++/// reads. [`MAP_PAGE`] is the pointing's and is told only where the menus point (Windows; #3501).
++static MAP_SHOWN: AtomicBool = AtomicBool::new(false);
  /// The game's HUD screen, kept as the screens are seen.
  static HUD_SCREEN: AtomicU64 = AtomicU64::new(0);
 +// (co-op, oot-remake-multiplayer patches-v4 0017 = v3 0018: the map state for the co-op module, [`coop_menu_state`])
@@ -165,7 +176,7 @@ index d015e938b..6fe76156e 100644
  
  fn pause_screen() -> u64 {
      PAUSE_SCREEN.load(Ordering::Relaxed)
-@@ -906,6 +963,13 @@ impl Mouse {
+@@ -1043,6 +1104,13 @@ impl Mouse {
              self.ldrag = false;
              return;
          };
@@ -179,7 +190,7 @@ index d015e938b..6fe76156e 100644
          let (mut px, mut py, w, h, mut pressed, wheel) = (p.x, p.y, p.width, p.height, p.pressed, p.wheel);
          // (the cursor hidden while the pad is in use: the wheel only, no pointing)
          let hidden = p.hidden;
-@@ -1113,25 +1177,28 @@ impl Mouse {
+@@ -1250,25 +1318,28 @@ impl Mouse {
              }
          }
          // a click on the tabs: L or R pressed as many times as the pages between (one at a time, as the pages slide)
@@ -214,7 +225,7 @@ index d015e938b..6fe76156e 100644
          if cur != self.last_cur {
              self.last_cur = cur;
              self.arrive_ns = now;
-@@ -1528,9 +1595,22 @@ impl Screens {
+@@ -1655,9 +1726,22 @@ impl Screens {
              }
          }
          let vt = peek64(screen);
@@ -237,7 +248,7 @@ index d015e938b..6fe76156e 100644
          }
          if trace() {
              let ctl = layout::SCREEN_CONTROLLER.read(screen).unwrap_or(0);
-@@ -1558,6 +1638,9 @@ impl Screens {
+@@ -1687,6 +1771,9 @@ impl Screens {
              }
          }
          self.seen[me].seen_ns = now;
@@ -247,7 +258,15 @@ index d015e938b..6fe76156e 100644
          // (a screen with no update for 200 ms has stopped)
          for s in &mut self.seen {
              if s.running && now - s.seen_ns > 200_000_000 {
-@@ -1619,6 +1702,9 @@ impl Screens {
+@@ -1729,6 +1816,7 @@ impl Screens {
+             other |= s.vt == layout::KEY_ITEMS_VTABLE || s.vt == layout::THREADS_VTABLE || s.screen == pause_screen();
+         }
+         let map = frame && !other;
++        MAP_SHOWN.store(map, Ordering::Relaxed);
+         if pointing && MAP_PAGE.swap(map, Ordering::Relaxed) != map && trace() {
+             host_sys::log::info(&format!("menu: the panel's Map page {}", if map { "shown" } else { "gone" }));
+         }
+@@ -1751,6 +1839,9 @@ impl Screens {
                  front = Some(i);
              }
          }
@@ -257,27 +276,32 @@ index d015e938b..6fe76156e 100644
          let front_screen = front.map_or(0, |f| self.seen[f].screen);
          if trace() && front.is_some() && front_screen != self.front_was {
              host_sys::log::info(&format!("menu: the mouse is for screen {}", hex(front_screen)));
-@@ -1648,14 +1734,17 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
-     }
-     sprint_menu_tick(screen);
-     title_tick(screen);
-+    // (co-op, oot-remake-multiplayer patches-v4 0017 = v3 0018: the screens are tracked on every platform, so the co-op
-+    // module knows the Map page, the HUD screen and a menu in front on Linux too; only the mouse's parts are Windows')
-+    let now = host_sys::time::now_ns();
-+    let (mine, gone, panel) = lock(&SCREENS).update(screen, now);
-+    hud_refresh_at(c, screen);
-     if !MOUSE_MENUS {
-         return;
-     }
+@@ -1789,6 +1880,8 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
      if peek64(screen) == layout::ITEM_CHOICE_VTABLE {
          host_sys::mouse::item_choice_shown();
      }
--    let now = host_sys::time::now_ns();
--    let (mine, gone, panel) = lock(&SCREENS).update(screen, now);
++    // (co-op, oot-remake-multiplayer patches-v4 0017 = v3 0018: the screens are tracked on every platform, so the co-op
++    // module knows the Map page, the HUD screen and a menu in front on Linux too; only the mouse's parts are Windows')
+     if !MOUSE_MENUS {
+         // (no pointing in the game's menus here, but the host hears a screen in front or none, as `mouse_tick` and the
+         //  gone below tell it on Windows: a mouse the camera holds is let go on a screen, so a mod window there takes
+@@ -1797,6 +1890,7 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
+         let (mine, gone, _) = screens.update(screen, host_sys::time::now_ns(), false);
+         let carousel = screens.front_is_item_choice();
+         drop(screens);
++        hud_refresh_at(c, screen);
+         if mine && !carousel {
+             host_sys::mouse::game_menu();
+         }
+@@ -1807,6 +1901,7 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
+     }
+     let now = host_sys::time::now_ns();
+     let (mine, gone, panel) = lock(&SCREENS).update(screen, now, true);
++    hud_refresh_at(c, screen);
      // (a turn dropped even when no screen owns the mouse, so it cannot survive closing and reopening the panel)
      if !panel || host_sys::movie::playing() {
          PANEL_CANCEL.store(true, Ordering::Relaxed);
-@@ -1683,6 +1772,118 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
+@@ -1834,6 +1929,118 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
      }
  }
  
@@ -367,7 +391,7 @@ index d015e938b..6fe76156e 100644
 +    let ran = HUD_SEEN_NS.load(Ordering::Relaxed);
 +    let mut out = CoopMenuState {
 +        size,
-+        map_page: i32::from(MAP_PAGE.load(Ordering::Relaxed)),
++        map_page: i32::from(MAP_SHOWN.load(Ordering::Relaxed)),
 +        menu_open: i32::from(front != 0 && now - front < 150_000_000),
 +        reserved: 0,
 +        hud_screen,
@@ -396,7 +420,7 @@ index d015e938b..6fe76156e 100644
  /// menu.focus (entry): the screen, the pane and the caller's return address, before the handler runs.
  pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
      let g = cx.guest();
-@@ -1694,6 +1895,10 @@ pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
+@@ -1845,6 +2052,10 @@ pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
  pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
      let g = cx.guest();
      let screen = g.x(layout::UPDATE_SCREEN_REG);
@@ -407,12 +431,14 @@ index d015e938b..6fe76156e 100644
      tick(g, screen);
      if trace() {
          trace_prompts();
-@@ -1825,6 +2030,98 @@ mod tests {
-         assert!(!on_back_prompt(1700.0, -900.0));
+@@ -2046,6 +2257,100 @@ mod tests {
+         set_tab_spread(1.0);
      }
  
 +    #[test]
 +    fn co_op_s_fifth_tab_is_a_tab_only_while_the_module_has_its_page() {
++        let _alone = lock(&MENU_STATE);
++        set_tab_spread(1.0);
 +        // (patches-v4 0017 = v3 0030: the four and L where they were, the fifth 410 after System, R 390 further right)
 +        for coop in [-2, -1, 4] {
 +            assert_eq!(tab_at_strip(-1000.0, 1000.0, 5, coop), TAB_L);
@@ -506,6 +532,14 @@ index d015e938b..6fe76156e 100644
      #[test]
      fn an_item_key_ends_where_a_name_cannot_go_on() {
          assert_eq!(item_of_key(b"Item_Medal_Fire"), Some(8));
+@@ -2355,6 +2660,7 @@ mod tests {
+         let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
+         s.update(panel, 10_000_000_000, false);
+         assert!(!MAP_PAGE.load(Ordering::Relaxed), "the panel's frame alone: no Map page told with no pointing");
++        assert!(MAP_SHOWN.load(Ordering::Relaxed), "(co-op) ... but the module's Map page is told on every platform");
+         s.update(panel, 10_000_000_000, true);
+         assert!(MAP_PAGE.load(Ordering::Relaxed), "... and told where the menus point (Windows)");
+         MAP_PAGE.store(false, Ordering::Relaxed);
 diff --git a/game/crates/host-sys/src/coop_menu.rs b/game/crates/host-sys/src/coop_menu.rs
 new file mode 100644
 index 000000000..c5c5c13f4
@@ -563,7 +597,7 @@ index 000000000..c5c5c13f4
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 06e6fbee6..0008f2304 100644
+index 9bde912b0..9332eae7d 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -197,6 +197,18 @@ unsafe extern "C" {
@@ -617,7 +651,7 @@ index 2c4974df5..542ba43bd 100644
      null_b8_x0_23 => hos_coop_site_null_b8_x0_23;
      /// A co-op guard (host/coop_bridge.c).
 diff --git a/game/crates/longshot-game/src/input.rs b/game/crates/longshot-game/src/input.rs
-index f058b5d3a..426d01bc7 100644
+index 46528374c..c4b1580a5 100644
 --- a/game/crates/longshot-game/src/input.rs
 +++ b/game/crates/longshot-game/src/input.rs
 @@ -51,6 +51,40 @@ pub extern "C" fn game_menu_input(buttons: u64) {
@@ -662,10 +696,10 @@ index f058b5d3a..426d01bc7 100644
  
  /// The host's `GetSystemTick` was called (`host/hos_thread.c`), returning to `lr` with `x19` as the caller left it:
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index adf998f2a..415220ab9 100644
+index acac16dba..c9054dabb 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -5149,3 +5149,45 @@ signature_offset = 0x224
+@@ -5255,3 +5255,45 @@ signature_offset = 0x224
  offset = 0x228
  at = "replace"
  builds.e0f3ccfa = { fn = "f_82e8e640" }
@@ -871,10 +905,10 @@ index 000000000..4129e10c8
 +/* the HUD screen's own refresh, asked once: it runs at that screen's next update, never on a stored pointer. 1: asked */
 +COOP_EXPORT int hos_coop_hud_refresh(void) { return game_coop_hud_refresh(); }
 diff --git a/host/game_host.h b/host/game_host.h
-index 3e3ea0f09..4b54c28e3 100644
+index 4e97f7a62..520697073 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -191,6 +191,14 @@ uint64_t hos_rt_pool_size(uint64_t game);
+@@ -194,6 +194,14 @@ uint64_t hos_rt_pool_size(uint64_t game);
  /* ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not */
  /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
  int hos_zstd_stream(Ctx *c);
@@ -890,10 +924,10 @@ index 3e3ea0f09..4b54c28e3 100644
  int hos_coop_site_frame_rare(Ctx *c);
  int hos_coop_site_frame(Ctx *c);
 diff --git a/host/nn_hid.c b/host/nn_hid.c
-index 5f1e94567..6b2ad670a 100644
+index 73c7d0d76..6377eee98 100644
 --- a/host/nn_hid.c
 +++ b/host/nn_hid.c
-@@ -1548,6 +1548,8 @@ static void npad_states(Ctx *c) {
+@@ -1736,6 +1736,8 @@ static void npad_states(Ctx *c) {
      if (connected && !played) buttons = hos_title_input(buttons);
      uint64_t hos_frame_step_buttons(uint64_t buttons);   /* nn_vi.c: the frame step of the wheel and quick menus */
      if (connected && !played) buttons = hos_frame_step_buttons(buttons);

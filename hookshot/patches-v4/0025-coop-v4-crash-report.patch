@@ -1,6 +1,7 @@
 coop: v4 crash report, nothing to Longshot (v3 0027): no report address, no performance statistics, no build report, co-op's page instead of Longshot's issues, co-op's own log lines out of every report, release label off, Save my pipeline list never shown
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0025-coop-v4-crash-report.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0025-coop-v4-crash-report.patch
+v4.1.0 port: Longshot #3451/#3447 (settings_before, the run's lines from its start, [longshot pre-crash] lines): co-op's filter before them; coop::private reads through the pre-crash mark.
 
 A co-op build is not Longshot's to support (owner's decision, 2026-11-17): it sends nothing to Longshot's services,
 files nothing with Longshot and never says it is a Longshot release (design-longshot4-p4 2.7, G5).
@@ -261,10 +262,10 @@ index 06fcbaf30..88cfff50c 100644
  }
 diff --git a/builder/crates/crash/src/coop.rs b/builder/crates/crash/src/coop.rs
 new file mode 100644
-index 000000000..b6c13ecda
+index 000000000..7d5c9f4c9
 --- /dev/null
 +++ b/builder/crates/crash/src/coop.rs
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,70 @@
 +//! (oot-remake-multiplayer's patch-v4 0025) Co-op's own log lines, kept out of everything that leaves the PC.
 +//!
 +//! The co-op module logs through hos_log (host/coop_bridge.c's bridge_log), so a run's log holds the server's address
@@ -287,8 +288,10 @@ index 000000000..b6c13ecda
 +    }
 +}
 +
-+/// Whether `line` is one of co-op's own lines (its end of line or not).
++/// Whether `line` is one of co-op's own lines (its end of line or not), also as the crash writer drains it
++/// (host/hos_thread.c's `[longshot pre-crash] ` before the line, store.rs RunLog::crash_lines).
 +pub fn private(line: &str) -> bool {
++    let line = line.strip_prefix("[longshot pre-crash] ").unwrap_or(line);
 +    let mut p = skip_tag(skip_tag(line));
 +    for level in ["warning: ", "error: ", "critical: "] {
 +        if let Some(rest) = p.strip_prefix(level) {
@@ -313,6 +316,8 @@ index 000000000..b6c13ecda
 +            "[hos coop] critical: coop: lost the session",
 +            "coop: no tags at all",
 +            "[hos Main] error: coop voice: dauro joined",
++            "[longshot pre-crash] [hos Main] [error] warning: coop: server 203.0.113.5:9000 did not answer",
++            "[longshot pre-crash] [hos coop] coop: lost the session",
 +        ] {
 +            assert!(private(line), "{line:?} is co-op's");
 +        }
@@ -322,6 +327,7 @@ index 000000000..b6c13ecda
 +            "[hos Main] [warn] vk: coop: not at the text's start",
 +            "[hos Main] cooperative: not co-op's word",
 +            "[hos Main] [error] coopx: another word",
++            "[longshot pre-crash] [hos Main] map: Kokiri Forest",
 +            "[hos Main] info: coop: info is not a level word the module writes",
 +            "[hos Main",
 +            "",
@@ -379,10 +385,10 @@ index 09c38205a..8376606f9 100644
 +    }
  }
 diff --git a/builder/crates/crash/src/facts.rs b/builder/crates/crash/src/facts.rs
-index 0f994665b..e38dd7cb2 100644
+index 5a1c149ce..a6e0ad71d 100644
 --- a/builder/crates/crash/src/facts.rs
 +++ b/builder/crates/crash/src/facts.rs
-@@ -643,8 +643,8 @@ pub fn message(v: Verdict, stage: Stage, cause: Cause, send: bool) -> String {
+@@ -652,8 +652,8 @@ pub fn message(v: Verdict, stage: Stage, cause: Cause, send: bool) -> String {
          headline(if v == Verdict::Start { "Longshot stopped" } else { "Longshot closed unexpectedly" }, stage);
      format!(
          "{headline}.\n\nWhat went wrong: {}\n\n{}Report manually copies a report to your clipboard (the error, your PC's hardware \
@@ -437,7 +443,7 @@ index d28652863..2ff6bc68f 100644
  fn the_box_after_report_never_says_copied_when_nothing_took_it() {
      use names::{Copied, clip_tools, ready_text};
 diff --git a/builder/crates/crash/src/flow.rs b/builder/crates/crash/src/flow.rs
-index 3061af46a..b87ddc1da 100644
+index 1ec028198..b1b40ef57 100644
 --- a/builder/crates/crash/src/flow.rs
 +++ b/builder/crates/crash/src/flow.rs
 @@ -158,7 +158,8 @@ fn send_report(s: &Shown, ui: &mut dyn Pages, desk: &mut Desk) -> bool {
@@ -460,7 +466,7 @@ index 3061af46a..b87ddc1da 100644
      let m = names::ready_text(copied, opened, saved.then_some(local.as_str()));
      let buttons: &[&str] = if saved { &["Open the report", "Done"] } else { &["Done"] };
 diff --git a/builder/crates/crash/src/lib.rs b/builder/crates/crash/src/lib.rs
-index 9ac1839a4..f35b2011a 100644
+index 167313e45..341e0fa40 100644
 --- a/builder/crates/crash/src/lib.rs
 +++ b/builder/crates/crash/src/lib.rs
 @@ -17,6 +17,7 @@
@@ -595,10 +601,10 @@ index e1a5cd3e5..053e8c9b2 100644
      if let Some(path) = saved {
          s.push_str(&format!("\n\nIt is saved as {path}."));
 diff --git a/builder/crates/crash/src/report.rs b/builder/crates/crash/src/report.rs
-index a5e116249..871a28e8b 100644
+index 5f0790e8f..e1197a1eb 100644
 --- a/builder/crates/crash/src/report.rs
 +++ b/builder/crates/crash/src/report.rs
-@@ -194,7 +194,11 @@ impl Shown {
+@@ -206,7 +206,11 @@ impl Shown {
              .find_map(|l| l.strip_prefix("source="))
              .map(|s| s.trim_end_matches('\r').split([' ', '\t']).next().unwrap_or("").to_string())
              .unwrap_or_default();
@@ -608,10 +614,10 @@ index a5e116249..871a28e8b 100644
 +        // matches (build_driver::folder::version_text writes the same tree's fingerprint), so the label is forced off.
 +        let _ = facts::release(&c.bare_version, &source, &stamp_source);
 +        c.release = false;
-         let (rows, had_file, _) = settings_rows(&self.paths);
+         let (rows, had_file, _) = settings_rows(&self.paths, self.settings_before.as_deref());
          c.settings = rows.len();
          if had_file.is_some() {
-@@ -289,9 +293,10 @@ impl Shown {
+@@ -301,9 +305,10 @@ impl Shown {
      pub fn manual_text(&self, card: &Card, now: i64) -> String {
          let f = &self.log.facts;
          let mut b = format!(
@@ -625,7 +631,7 @@ index a5e116249..871a28e8b 100644
          );
          let message = facts::message(self.verdict, self.stage, self.cause, false);
          b.push_str(&format!("{}\nWhat went wrong: {}\n", message.split('\n').next().unwrap_or(""), self.cause.text()));
-@@ -452,43 +457,6 @@ impl Shown {
+@@ -464,43 +469,6 @@ impl Shown {
          }
      }
  
@@ -670,11 +676,11 @@ index a5e116249..871a28e8b 100644
      pub fn send_offered(&self) -> bool {
          names::send_offered(
 diff --git a/builder/crates/crash/src/store.rs b/builder/crates/crash/src/store.rs
-index 92aa162b7..568c7a2fe 100644
+index f55d33417..89594ff07 100644
 --- a/builder/crates/crash/src/store.rs
 +++ b/builder/crates/crash/src/store.rs
-@@ -453,6 +453,9 @@ impl RunLog {
-         let mut r = RunLog { path: Some(path.to_path_buf()), ..RunLog::default() };
+@@ -473,6 +473,9 @@ impl RunLog {
+         let mut r = RunLog { path: Some(path.to_path_buf()), from, ..RunLog::default() };
          let mut ring = std::collections::VecDeque::with_capacity(LOG_LINES);
          for (at, line) in log_lines(path).into_iter().flatten() {
 +            if crate::coop::private(&line) {
@@ -683,17 +689,17 @@ index 92aa162b7..568c7a2fe 100644
              let clean = who.redact(&line);
              if at >= from {
                  r.facts.line(clean.trim_end_matches(['\n', '\r']));
-@@ -480,6 +483,9 @@ impl RunLog {
-         for (_, line) in log_lines(self.path.as_deref()?)? {
-             let line = line.trim_end_matches(['\n', '\r']);
-             let line = &line[..line.find(['\r', '\n']).unwrap_or(line.len())];
-+            if crate::coop::private(line) {
-+                continue; // (patch-v4 0025)
-+            }
-             if !found && crate::clean::starts(line) {
-                 found = true;
+@@ -506,6 +509,9 @@ impl RunLog {
+             if found && line.starts_with("[hos host] run_id: ") {
+                 break;
              }
-@@ -497,3 +503,33 @@ impl RunLog {
++            if crate::coop::private(line) {
++                continue; // (patch-v4 0025; a pre-crash line's too, coop::private)
++            }
+             // (host/hos_thread.c marks each drained line, even when the batch cannot finish)
+             let pre_crash = line.strip_prefix("[longshot pre-crash] ");
+             if pre_crash.is_none() && !found && crate::clean::starts(line) {
+@@ -528,3 +534,33 @@ impl RunLog {
          found.then(|| (crash, tail.into()))
      }
  }
@@ -728,10 +734,10 @@ index 92aa162b7..568c7a2fe 100644
 +    }
 +}
 diff --git a/builder/crates/longshot-builder/src/after.rs b/builder/crates/longshot-builder/src/after.rs
-index 4e6b1b2ad..62d8322d3 100644
+index 41b472ff2..23dae4485 100644
 --- a/builder/crates/longshot-builder/src/after.rs
 +++ b/builder/crates/longshot-builder/src/after.rs
-@@ -175,7 +175,8 @@ static SENDING: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new())
+@@ -364,7 +364,8 @@ static SENDING: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new())
  /// `--send-build-statistics` taken out of `args`: the player's yes to statistics, which a launcher passes (off by
  /// default).
  pub fn take_statistics(args: &mut Vec<String>) {
@@ -741,7 +747,7 @@ index 4e6b1b2ad..62d8322d3 100644
          STATISTICS.store(true, std::sync::atomic::Ordering::SeqCst);
      }
  }
-@@ -314,7 +315,7 @@ pub fn build_ended(result: &Result<(), String>, release: Option<&str>, builder:
+@@ -503,7 +504,7 @@ pub fn build_ended(result: &Result<(), String>, release: Option<&str>, builder:
          });
          SENDING.lock().unwrap_or_else(|e| e.into_inner()).push(t);
      }
@@ -750,7 +756,7 @@ index 4e6b1b2ad..62d8322d3 100644
          let json = report(outcome, why, release, builder, false).json(&who.home, &[who.user.as_str()]);
          build_core::report::Reporter::stdout(build_core::report::Format::Json)
              .send(build_core::report::Event::BuildReport { report: json, address: br::ADDRESS.into() });
-@@ -347,8 +348,14 @@ pub fn error_window(text: &str) -> bool {
+@@ -548,8 +549,14 @@ pub fn error_window(text: &str) -> bool {
          (s.out.clone(), s.log.clone())
      };
      let built = !out.as_os_str().is_empty();

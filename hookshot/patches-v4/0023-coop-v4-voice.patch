@@ -1,6 +1,6 @@
 coop: v4 voice (v3 0009 coop-voice + 0033 coop-sdl-audio-once, design-longshot4-p4 G2)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0023-coop-v4-voice.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0023-coop-v4-voice.patch
 
 Proximity voice chat (docs/voice.md) as v3 had it: nn_audio.c render_frame hands the final mix's buffers, before its
 effects and volume, to host/coop_voice.c every 5 ms, which attaches the module (hos_coop_voice_attach with
@@ -11,10 +11,10 @@ its own, and each call into it is counted in for the close wait (hos_coop_call_e
 game's close never stops the module while the mixer's thread is in it. Linux: not attached yet (as v3).
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 13b3f9999..8095f52e7 100644
+index c81951511..680f5ca6c 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -131,6 +131,15 @@ static int enter(void) {
+@@ -197,6 +197,15 @@ static int enter(void) {
  }
  static void leave(void) { __atomic_sub_fetch(&inflight, 1, __ATOMIC_ACQ_REL); }
  
@@ -237,10 +237,10 @@ index 000000000..6873d47c8
 +
 +#endif
 diff --git a/host/hos_sdl.c b/host/hos_sdl.c
-index 05addf61a..aa37d9d57 100644
+index d8c1e7719..1a573a897 100644
 --- a/host/hos_sdl.c
 +++ b/host/hos_sdl.c
-@@ -1220,10 +1220,20 @@ static struct {
+@@ -1247,10 +1247,20 @@ static struct {
      void *GetDevices, *DeviceName, *Available, *GetData, *Clear, *Destroy;   /* (SDL3) */
      void *NumDevices, *DeviceName2, *CloseDevice, *LockDevice, *UnlockDevice;   /* (SDL2) */
      int tried, ok;
@@ -261,7 +261,7 @@ index 05addf61a..aa37d9d57 100644
      if (!rec.tried) {
          rec.tried = 1;
          HMODULE m = load_one(version == 3 ? "SDL3.dll" : "SDL2.dll");   /* (the one loaded: the same handle back) */
-@@ -1240,7 +1250,10 @@ static int rec_ready(void) {
+@@ -1267,7 +1277,10 @@ static int rec_ready(void) {
          }
          if (!rec.ok) hos_log("sdl: no recording functions: no microphone");
      }
@@ -274,10 +274,10 @@ index 05addf61a..aa37d9d57 100644
  #undef REC_GET
  /* SDL2: the capture callback fills a ring of about a second, the oldest dropped when full; read under the device's lock */
 diff --git a/host/nn_audio.c b/host/nn_audio.c
-index 5ad6d4e62..f30448e51 100644
+index 51bf372f0..d561582f2 100644
 --- a/host/nn_audio.c
 +++ b/host/nn_audio.c
-@@ -754,6 +754,18 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
+@@ -1380,6 +1380,18 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
      float out[6][FRAME];
      memset(out, 0, sizeof out);
      if (sink_mix >= 0 && mixes[sink_mix].used) {

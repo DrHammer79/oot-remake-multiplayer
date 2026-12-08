@@ -2,7 +2,7 @@
 # Dot-source it (with longshot-find.ps1, coop-ini.ps1, kit-paths.ps1) and call Invoke-SquadalaV4Start, or the steps one by one (tests).
 #
 # The ONE mechanism (design section 2): Squadala is a version folder of its own, <Squadala home>\longshot-<tag>\ with
-# OUR Longshot.exe (v4.0.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
+# OUR Longshot.exe (v4.1.0 + hookshot/patches-v4), its own profile (<home>\profile, seeded once from the player's), and
 # the co-op module in <version>\squadala\ (the bridge loads it there: patch-v4 0027). It builds with
 # LONGSHOT_CACHE = the player's own builder cache, so only our changed files are compiled again (p0: 147 s vs 664 s).
 # Nothing under a Longshot folder is written (section 4.1); the cache is only named to the builder, never touched.
@@ -18,13 +18,13 @@ $script:SquadalaPackScript = Join-Path $PSScriptRoot 'puppet-pack.ps1'
 if (Test-Path -LiteralPath $script:SquadalaPackScript) { . $script:SquadalaPackScript }
 
 # The program the kit carries and what it is made from: $null when this kit has no v4 program (the 0.13 start then).
-#   { Exe; MadeFor ('v4.0.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
+#   { Exe; MadeFor ('v4.1.0', PIN-v4 tag); Bases (released SHA-256s of the Longshot it is made from, PIN-v4) }
 # The release's list of Squadala's program (longshot-delta.ps1: Read-SquadalaBuilders, Install-SquadalaBuilder).
 $script:SquadalaDeltaScript = Join-Path $PSScriptRoot 'longshot-delta.ps1'
 if (Test-Path -LiteralPath $script:SquadalaDeltaScript) { . $script:SquadalaDeltaScript }
 
 # Where Squadala's program comes from: $null when this kit has none (the 0.13 start then).
-#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.0.0'); Bases (released SHA-256s of the Longshot
+#   { Exe (the kit-carried longshot4\Longshot.exe, or $null); MadeFor ('v4.1.0'); Bases (released SHA-256s of the Longshot
 #     it is made from); Manifest, List, Zstd (scripts\squadala-builders.json read, its path, the kit's zstd.exe) or $null }
 # A kit with the list takes it first (its tag; its windows-x64 deltas' bases), the carried program then only as fallback.
 function Get-SquadalaProgramSource([string]$Kit) {
