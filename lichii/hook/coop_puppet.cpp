@@ -67,6 +67,8 @@ std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2
 // Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
 // real Player slot, cleared on its delete and with the director.
 std::array<std::atomic<std::uint8_t>, 32> g_carrier_here{};
+std::array<std::atomic<std::uint8_t>, 32> g_lift_known_no{};  // interactions-smooth P3: LiftKnownNo, by player
+std::atomic<std::uint32_t> g_our_carrier_wait{0};             // interactions-smooth P3: OurCarrierWaitFrames
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
@@ -5390,6 +5392,15 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             "): no lift call until it stands and its Lifter is free");
     }
     if (!want) slot.third_busy_said = false;
+    if (self) {
+        // interactions-smooth P3 (N3): the frames our carrier waited on CarrierReady in this carry (the Victim's
+        // 'held N ms after the ask' line names them).
+        if (!want) {
+            g_our_carrier_wait.store(0, std::memory_order_relaxed);
+        } else if (!held && !carrier_ready) {
+            g_our_carrier_wait.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     const auto step = slot.third_hold.Frame(want, held, other, busy);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
@@ -6272,8 +6283,19 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             if (own_held_ && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
                 game_held = CoopLiftPlayer::HeldOf(*own_held_, copy_id);
             }
+            // interactions-smooth P3: a lift its player's game is KNOWN to refuse is never left to the game (no rise).
+            const auto known_no = LiftKnownNo(PlayerOf(slot.number));
             yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
-                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held);
+                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held,
+                                           known_no != coop::protocol::LiftRefusal::none);
+            const auto said = slot.lift_yield.KnownNo() ? known_no : coop::protocol::LiftRefusal::none;
+            if (said != slot.lift_known_no_said) {
+                slot.lift_known_no_said = said;
+                if (said != coop::protocol::LiftRefusal::none) {
+                    Say(who + " lift: our Link's lift would take it, but its game is known to refuse (" +
+                        CoopLiftPlayer::KnownRefusalText(said) + "): not left to the game, placed again (no rise, no ask)");
+                }
+            }
             if (game_held && *game_held != slot.lift_held_said) {
                 // Row 400: our Lifter let go of this copy (its drop or throw, asked or not): the copy's AS follows
                 // its player's commands again (UnderPose following), from its command now, not the game's carry clip.
@@ -8351,6 +8373,20 @@ bool OurLinkLifterHeld() {
 CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player) {
     if (player >= g_carrier_here.size()) return CoopLiftPlayer::CarrierHere::none;
     return static_cast<CoopLiftPlayer::CarrierHere>(g_carrier_here[player].load(std::memory_order_relaxed));
+}
+
+void SetLiftKnownNo(std::uint8_t player, coop::protocol::LiftRefusal why) {
+    if (player >= g_lift_known_no.size()) return;
+    g_lift_known_no[player].store(static_cast<std::uint8_t>(why), std::memory_order_relaxed);
+}
+
+coop::protocol::LiftRefusal LiftKnownNo(std::uint8_t player) {
+    if (player >= g_lift_known_no.size()) return coop::protocol::LiftRefusal::none;
+    return static_cast<coop::protocol::LiftRefusal>(g_lift_known_no[player].load(std::memory_order_relaxed));
+}
+
+std::uint32_t OurCarrierWaitFrames() {
+    return g_our_carrier_wait.load(std::memory_order_relaxed);
 }
 
 bool OurLinkHeldInHands() {

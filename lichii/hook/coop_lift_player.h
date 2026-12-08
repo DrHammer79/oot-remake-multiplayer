@@ -1338,8 +1338,9 @@ public:
     // is allowed while our Link picks up and for kRiseFrames, then the yield is undone.
     bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
                std::optional<OurLift> lift, std::optional<OurLift> before, bool anim_lifts, bool held,
-               bool nearest, std::optional<HeldBy> game_held = std::nullopt) {
+               bool nearest, std::optional<HeldBy> game_held = std::nullopt, bool known_no = false) {
         yielding_ = false;
+        known_no_ = false;
         const bool lifting = lift ? *lift != OurLift::none : anim_lifts;  // our Link's lift goes on
         const bool starts = lift ? Lifts(*lift) : anim_lifts;            // it may take something now
         if (held) {
@@ -1378,6 +1379,13 @@ public:
             frames_ = -1;
             return false;
         }
+        // interactions-smooth P3 (KnownRefusal): `known_no`: its player's game is KNOWN to refuse this lift now. A yield
+        // never STARTS then: the copy is placed again (no rise, no ask; the game's Lifter lets go by LetGoFirst). A
+        // yield already running is never cut by it (the lift's own rules end it).
+        if (frames_ < 0 && known_no) {
+            known_no_ = true;
+            return false;
+        }
         if (frames_ < 0 && !taken) {
             if (lift && !starts) return false;  // moved while our Link does not take anything: not our lift
             // Round 6: not this lift's thing: our Link already carried something the frame before (a pot), the
@@ -1414,6 +1422,8 @@ public:
     }
     bool Yielding() const { return yielding_; }
     bool Confirmed() const { return confirmed_; }  // round 7: the game's Lifter held THIS copy in this yield
+    // interactions-smooth P3: this frame a yield would have been tried but its player's game is known to refuse.
+    bool KnownNo() const { return known_no_; }
 
 private:
     int frames_ = -1;  // frames left to the game since the move began; -1 none
@@ -1422,7 +1432,46 @@ private:
     bool relift_ = false;  // carry-hold-rc13: spent, and our Link's lift was over since: a new take is a new lift
     bool was_held_ = false;
     bool yielding_ = false;
+    bool known_no_ = false;
 };
+
+// interactions-smooth P3 (design-interactions-smooth Phase 3, r2 C4): what the lifter's game already KNOWS of one
+// player whose young copy our Link's lift may take. Only a KNOWN value refuses; anything not known yet (a join, first
+// samples, a game that never answered) is today's path: asked, and put back on a refusal.
+inline constexpr std::uint64_t kKnownNotSharingUs = 5'000'000;  // a not_sharing answer counts this long (LIFT_SHARE's period)
+struct KnownOfCopy {
+    std::optional<bool> young;           // its presence's age: true child, false adult; nothing: not known
+    std::optional<std::uint8_t> status;  // its presence's PLAYER_STATUS flags; nothing: not known
+    bool dbno_out = false;               // its DBNO state is out or watching (downed is liftable, row 317)
+    bool dbno_downed = false;            // its DBNO state is downed (its dead bit is that down then, not a death)
+    std::optional<float> distance;       // its presence place to our Link's feet, both in one place; nothing: not known
+    bool other_place = false;            // its presence is known in another place than ours
+    std::uint64_t not_sharing_us = 0;    // when its game (or the server for it) last answered not_sharing; 0: never
+};
+// The refusal Victim::Ask (or the server) would give, in Victim::Ask's order, from known values only; none: ask.
+inline proto::LiftRefusal KnownRefusal(const KnownOfCopy& k, std::uint64_t now_us) {
+    if (k.young.has_value() && !*k.young) return proto::LiftRefusal::not_young;
+    if (k.not_sharing_us != 0 && now_us >= k.not_sharing_us && now_us - k.not_sharing_us < kKnownNotSharingUs) {
+        return proto::LiftRefusal::not_sharing;
+    }
+    if (k.dbno_out) return proto::LiftRefusal::down;
+    if (k.status) {
+        if ((*k.status & proto::status::dead) != 0 && !k.dbno_downed) return proto::LiftRefusal::down;
+        if ((*k.status & (proto::status::away & ~proto::status::dead)) != 0) return proto::LiftRefusal::event;
+    }
+    if (k.other_place || (k.distance && *k.distance > kFarM)) return proto::LiftRefusal::too_far;
+    return proto::LiftRefusal::none;
+}
+inline const char* KnownRefusalText(proto::LiftRefusal r) {
+    switch (r) {
+    case proto::LiftRefusal::not_young: return "an adult by its presence";
+    case proto::LiftRefusal::not_sharing: return "its game answered: cannot be carried";
+    case proto::LiftRefusal::down: return "down by its DBNO state or status";
+    case proto::LiftRefusal::event: return "in an event, a load, a menu or paused by its status";
+    case proto::LiftRefusal::too_far: return "too far by its presence";
+    default: return "known to refuse";
+    }
+}
 
 // carry-edge-0121 (Race mode, docs/world.md): LIFT_ASK / LIFT_ANSWER / LIFT_PLACE / LIFT_SHARE are race_private (a racer
 // sends none and drops those that come), so in a race nobody is asked and nobody can be lifted: the lift glue runs as
@@ -1783,6 +1832,9 @@ public:
         // jump attack out of Fall); the sticks stay off with `input_off` (the throw is not steered).
         bool buttons = false;
         bool attacking = false;  // flying in the game's own JumpAttack (its landing ends the flight)
+        // interactions-smooth P3 (design N3): the first frame of this lift the carrier copy's Lifter holds our Link:
+        // the time since our yes (the ask's arrival). Said once a lift.
+        std::optional<std::uint64_t> held_after_us;
     };
 
     // A LIFT_ASK; `lifter_at` is the lifter's Link as presence has it in our place, either era (unset: not known, or
@@ -1816,6 +1868,8 @@ public:
             lift_ = m.lift;
             place_us_ = now_us;
             hold_us_ = now_us;
+            ask_us_ = now_us;      // interactions-smooth P3: the ask -> hold time (Step::held_after_us)
+            held_said_ = false;
             landed_ = false;
             meter_ = 0.0f;
             meter_us_ = now_us;
@@ -1937,6 +1991,10 @@ public:
         }
         held_last_ = local.lifter_holds.value_or(true);
         if (held_last_) hold_us_ = now_us;
+        if (!held_said_ && local.lifter_holds.value_or(false)) {
+            held_said_ = true;  // interactions-smooth P3 (N3): known held, once a lift
+            s.held_after_us = now_us >= ask_us_ ? now_us - ask_us_ : 0;
+        }
         proto::LiftRefusal why = proto::LiftRefusal::none;
         if (!local.young) {
             why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
@@ -2003,6 +2061,8 @@ private:
     std::uint16_t lift_ = 0;  // lift-model: the number of the lift we took
     std::uint64_t place_us_ = 0;
     std::uint64_t hold_us_ = 0;    // carry-edge-0121: the yes, or the last frame the carrier copy's Lifter held us
+    std::uint64_t ask_us_ = 0;     // interactions-smooth P3: this lift's yes
+    bool held_said_ = true;        // interactions-smooth P3: Step::held_after_us given in this lift
     bool landed_ = false;
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;

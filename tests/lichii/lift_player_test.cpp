@@ -4373,3 +4373,115 @@ TEST_CASE("design-carry-free-actions P2: a carried Link held free sends what it 
     CHECK(CoopCarriedPose::ShownCommand("Wait", true) == "Wait");
     CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, true) == CoopCarriedPose::kHeld);  // older builds
 }
+
+// interactions-smooth P3 (design-interactions-smooth Phase 3, r2 C4): a lift the lifted game is KNOWN to refuse is
+// never left to our Link's lift (no rise then drop); every unknown is today's path.
+TEST_CASE("lift player: interactions-smooth P3: KnownRefusal refuses on known values only") {
+    const std::uint64_t now = 10'000'000;
+    KnownOfCopy unknown;  // a join: nothing known yet
+    CHECK(KnownRefusal(unknown, now) == proto::LiftRefusal::none);
+    KnownOfCopy child;
+    child.young = true;
+    child.status = 0;
+    child.distance = 1.0f;
+    CHECK(KnownRefusal(child, now) == proto::LiftRefusal::none);
+    SUBCASE("an adult by presence") {
+        KnownOfCopy k = child;
+        k.young = false;
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::not_young);
+    }
+    SUBCASE("a not_sharing answer counts kKnownNotSharingUs, then the next lift asks again") {
+        KnownOfCopy k = child;
+        k.not_sharing_us = now - 1'000'000;
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::not_sharing);
+        CHECK(KnownRefusal(k, k.not_sharing_us + kKnownNotSharingUs) == proto::LiftRefusal::none);
+    }
+    SUBCASE("out or watching, or dead and not downed: down, downed is lifted (row 317)") {
+        KnownOfCopy k = child;
+        k.dbno_out = true;
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::down);
+        KnownOfCopy dead = child;
+        dead.status = proto::status::dead;
+        CHECK(KnownRefusal(dead, now) == proto::LiftRefusal::down);
+        dead.dbno_downed = true;
+        CHECK(KnownRefusal(dead, now) == proto::LiftRefusal::none);
+    }
+    SUBCASE("paused, in a menu, a load or a cutscene by status: event, typing is not") {
+        for (const std::uint8_t bit : {proto::status::paused, proto::status::loading, proto::status::in_cutscene,
+                                       proto::status::in_menu}) {
+            KnownOfCopy k = child;
+            k.status = bit;
+            CHECK(KnownRefusal(k, now) == proto::LiftRefusal::event);
+        }
+        KnownOfCopy typing = child;
+        typing.status = proto::status::typing;
+        CHECK(KnownRefusal(typing, now) == proto::LiftRefusal::none);
+    }
+    SUBCASE("known beyond kFarM, or in another place: too_far, distance not known: ask") {
+        KnownOfCopy k = child;
+        k.distance = kFarM + 0.5f;
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::too_far);
+        k.distance.reset();
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::none);
+        k.other_place = true;
+        CHECK(KnownRefusal(k, now) == proto::LiftRefusal::too_far);
+    }
+}
+
+TEST_CASE("lift player: interactions-smooth P3: a known refusal never starts a yield, a running yield is not cut") {
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 across{0.1f, 0.15f, 0.0f};
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto fresh = std::optional<OurLift>(OurLift::none);
+    SUBCASE("moved at the pick-up: placed again, said as KnownNo, without it the same frame is left to the game") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, fresh, false, false, true, std::nullopt, true));
+        CHECK(y.KnownNo());
+        CHECK_FALSE(y.Yielding());
+        LiftYield n;
+        CHECK(n.Frame(across, floor, ours, picking, fresh, false, false, true, std::nullopt, false));
+        CHECK_FALSE(n.KnownNo());
+    }
+    SUBCASE("the game's Lifter takes THIS copy on the pick-up frame (row 378): still not left") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(floor, floor, ours, picking, fresh, false, false, true, HeldBy::this_copy, true));
+        CHECK(y.KnownNo());
+        LiftYield n;
+        CHECK(n.Frame(floor, floor, ours, picking, fresh, false, false, true, HeldBy::this_copy, false));
+    }
+    SUBCASE("known only once the yield runs (e.g. its status came late): the lift's own rules go on") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true, std::nullopt, false));
+        CHECK(y.Frame(across, floor, ours, carrying, fresh, false, false, true, std::nullopt, true));
+        CHECK_FALSE(y.KnownNo());
+    }
+    SUBCASE("no longer known (a not_sharing aged out): the next press is left to the game") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, fresh, false, false, true, std::nullopt, true));
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true, std::nullopt, false));
+    }
+}
+
+TEST_CASE("lift player: interactions-smooth P3 (N3): the victim says once a lift how long after the ask it was held") {
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    const std::uint64_t t0 = 5'000'000;
+    Victim v;
+    Local l = Here();
+    REQUIRE(v.Ask(ask, l, close_by, t0).refusal == proto::LiftRefusal::none);
+    l.lifter_holds = false;  // the carrier copy is still unparking (CarrierReady)
+    CHECK_FALSE(v.Frame(l, t0 + kFrame).held_after_us);
+    l.lifter_holds = true;
+    const auto held = v.Frame(l, t0 + 200'000);
+    REQUIRE(held.held_after_us);
+    CHECK(*held.held_after_us == 200'000);
+    CHECK_FALSE(v.Frame(l, t0 + 200'000 + kFrame).held_after_us);  // once a lift
+    SUBCASE("not known (no read): never said") {
+        Victim u;
+        Local m = Here();
+        REQUIRE(u.Ask(ask, m, close_by, t0).refusal == proto::LiftRefusal::none);
+        CHECK_FALSE(u.Frame(m, t0 + kFrame).held_after_us);
+    }
+}
