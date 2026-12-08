@@ -39,6 +39,33 @@ TEST_CASE("hv side: Villains see Hero name tags unless the host turns it off") {
     CHECK(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::hero));
 }
 
+TEST_CASE("hv side: a Villain in an enemy is named to Heroes, or only through the Lens") {
+    proto::HvSettings s;
+    s.on = true;
+    CHECK(s.show_names);
+    const auto hero = proto::HvSide::hero;
+    const auto villain = proto::HvSide::villain;
+    CHECK(CoopHvSide::TagShown(s, hero, villain, true, false));
+    s.show_names = false;
+    CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false));
+    CHECK_FALSE(CoopHvSide::MapShown(s, hero, villain, true, false));
+    CHECK(CoopHvSide::TagShown(s, hero, villain, true, true));    // the Lens
+    CHECK(CoopHvSide::TagShown(s, hero, villain, false, false));  // a spirit
+    CHECK(CoopHvSide::TagShown(s, villain, villain, true, false));
+    Book book;
+    proto::PossessState p;
+    p.player_number = 2;
+    p.status = proto::PossessStatus::possessed;
+    book.OnPossess(p);
+    CHECK(book.Possessing(2));
+    p.status = proto::PossessStatus::refused;
+    book.OnPossess(p);
+    CHECK(book.Possessing(2));
+    p.status = proto::PossessStatus::died;
+    book.OnPossess(p);
+    CHECK_FALSE(book.Possessing(2));
+}
+
 TEST_CASE("hv side: sides as the server tells them, and their lines") {
     Book b;
     b.Reset();

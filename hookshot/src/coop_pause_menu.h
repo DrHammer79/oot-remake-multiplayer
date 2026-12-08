@@ -425,7 +425,7 @@ private:
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
-        kHvRoundMin, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes
+        kHvRoundMin, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;

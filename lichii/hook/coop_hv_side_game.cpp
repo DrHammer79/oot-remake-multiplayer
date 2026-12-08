@@ -14,6 +14,7 @@
 #include "coop/net/client.hpp"
 #include "coop_hv_mode.h"
 #include "coop_hv_side.h"
+#include "coop_link_sound.h"
 
 namespace CoopHvSideGame {
 namespace {
@@ -120,6 +121,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         LOG_INFO(Core, "coop: hv: sides told ({} players), ours {}", s->players.size(),
                  static_cast<int>(g.book.SideOf(g.self)));
+    } else if (const auto* ps = std::get_if<proto::PossessState>(&event.message)) {
+        std::lock_guard lock(g.mutex);
+        g.book.OnPossess(*ps);
     } else if (const auto* r = std::get_if<proto::RoundState>(&event.message)) {
         std::lock_guard lock(g.mutex);
         const bool phase_change = r->phase != g.book.Round().phase;
@@ -157,7 +161,16 @@ bool TagShown(std::uint8_t player) {
     const proto::HvSettings hv = CoopHvMode::InForce();
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
-    return CoopHvSide::TagShown(hv, g.book.SideOf(g.self), g.book.SideOf(player));
+    return CoopHvSide::TagShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
+                                CoopLinkSound::LensOn());
+}
+
+bool MapShown(std::uint8_t player) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return CoopHvSide::MapShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
+                                CoopLinkSound::LensOn());
 }
 
 }  // namespace CoopHvSideGame
