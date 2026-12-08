@@ -353,6 +353,101 @@ function Save-KitLocalSetup([string]$Kit, [hashtable]$Choice) {
     [System.IO.File]::WriteAllText($file, $text)
 }
 
+# ---- Named setups (design-local-display-361 row R4, issue #361: "Desk", "TV"...) ----
+# Up to $script:KitLocalPresetMax setups the setup window's "Save as" keeps in the kit's coop-options.ini, one line each:
+#   local_preset_N = Desk | players=2 | split=off | layout=monitors | monitors=\\.\DISPLAY1,\\.\DISPLAY2 | share=side | fit=fill | pads=
+# (N = 1..3; the keys as Save-KitLocalSetup's local_* keys; a key it does not know is skipped, so a later kit may add one).
+# Nothing is written until a player presses Save as; the last setup (local_layout..., the hint's L) stays what Start
+# saves, as before. Looks (names, tunics) are not part of a setup: each player keeps their own.
+$script:KitLocalPresetMax = 3
+
+# A setup's name as kept: letters, digits, space, - _ . (no | # ; =: the line's own marks), at most 20; '' = none.
+function Get-KitLocalPresetName([string]$Name) {
+    $n = (("$Name" -replace '[^\p{L}\p{N} _\-\.]', '') -replace '\s+', ' ').Trim()
+    if ($n.Length -gt 20) { $n = $n.Substring(0, 20).Trim() }
+    return $n
+}
+
+# The line's value for $Choice (@{ Players; Split; Layout; Monitors; Share; Fit; Pads }, the window's) named $Name.
+function ConvertTo-KitLocalPresetLine([string]$Name, [hashtable]$Choice) {
+    $n = [Math]::Min(4, [Math]::Max(2, [int]$Choice.Players))
+    $mon = @(@($Choice.Monitors) | Select-Object -First $n | ForEach-Object { "$_".Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $parts = @((Get-KitLocalPresetName $Name), "players=$n", "split=$(if ($Choice.Split) { 'on' } else { 'off' })", "layout=$("$($Choice.Layout)".ToLowerInvariant())",
+        "monitors=$($mon -join ',')", "share=$("$($Choice.Share)".ToLowerInvariant())", "fit=$("$($Choice.Fit)".ToLowerInvariant())")
+    if ($Choice.ContainsKey('Pads')) { $parts += "pads=$((@($Choice.Pads) | Select-Object -First $n | ForEach-Object { "$_".Trim() }) -join ',')" }
+    return ($parts -join ' | ')
+}
+
+# A line's setup: @{ Name; Choice = @{ Players; Split; Layout; Monitors; Share; Fit; Pads } }, $null when it is not one
+# (no name, players not 2-4, a layout this kit does not have). A share or fit it does not know: the window's default.
+function ConvertFrom-KitLocalPresetLine([string]$Line) {
+    $parts = @("$Line" -split '\|' | ForEach-Object { $_.Trim() })
+    $name = Get-KitLocalPresetName $parts[0]
+    if (-not $name -or $name -ne $parts[0]) { return $null }
+    $kv = @{}
+    foreach ($p in @($parts | Select-Object -Skip 1)) { $eq = $p.IndexOf('='); if ($eq -gt 0) { $kv[$p.Substring(0, $eq).Trim().ToLowerInvariant()] = $p.Substring($eq + 1).Trim() } }
+    if ("$($kv['players'])" -notmatch '^[2-4]$') { return $null }
+    $layout = "$($kv['layout'])".ToLowerInvariant()
+    if (-not $script:KitLocalLayoutWords.Contains($layout)) { return $null }
+    $share = "$($kv['share'])".ToLowerInvariant(); if ($share -notin @('side', 'stacked', 'quarters')) { $share = 'side' }
+    $fit = "$($kv['fit'])".ToLowerInvariant(); if ($fit -notin @('fill', '16:9')) { $fit = 'fill' }
+    $mon = @(("$($kv['monitors'])" -split ',') | ForEach-Object { $_.Trim() })
+    while ($mon.Count -and -not $mon[-1]) { $mon = @($mon | Select-Object -First ($mon.Count - 1)) }
+    $c = @{ Players = [int]$kv['players']; Split = ("$($kv['split'])" -ieq 'on'); Layout = $layout; Monitors = $mon; Share = $share; Fit = $fit }
+    if ($kv.ContainsKey('pads')) { $c.Pads = @(("$($kv['pads'])" -split ',') | ForEach-Object { $_.Trim() }) }
+    return @{ Name = $name; Choice = $c }
+}
+
+# The kit's named setups, slot order: @(@{ Slot (1..3); Name; Choice }). A line that is not a setup is left out (and its
+# slot is free for the next Save as).
+function Get-KitLocalPresets([string]$Kit) {
+    $text = ''
+    if ($Kit) { try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { } }
+    $out = @()
+    for ($i = 1; $i -le $script:KitLocalPresetMax; $i++) {
+        $p = ConvertFrom-KitLocalPresetLine (Get-KitLocalIniValue $text "local_preset_$i")
+        if ($p) { $out += , @{ Slot = $i; Name = $p.Name; Choice = $p.Choice } }
+    }
+    return $out   # (callers: @(Get-KitLocalPresets ...))
+}
+
+# The named setup $Name (any case), $null when the kit has none by that name.
+function Find-KitLocalPreset([string]$Kit, [string]$Name) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return $null }
+    foreach ($p in @(Get-KitLocalPresets $Kit)) { if ($p.Name -ieq $n) { return $p } }
+    return $null
+}
+
+# Save as: $Choice kept as $Name. The same name (any case) is replaced; else the first free slot; all 3 taken: nothing
+# is written (the window says Delete one, or use a saved name). Only that one line is written. @{ Slot; Name; Error ('' = saved) }.
+function Save-KitLocalPreset([string]$Kit, [string]$Name, [hashtable]$Choice) {
+    $n = Get-KitLocalPresetName $Name
+    if (-not $n) { return @{ Slot = 0; Name = ''; Error = 'Type a name for this setup first (letters, digits, spaces).' } }
+    $have = @(Get-KitLocalPresets $Kit)
+    $slot = 0
+    foreach ($p in $have) { if ($p.Name -ieq $n) { $slot = $p.Slot } }
+    if (-not $slot) { for ($i = 1; $i -le $script:KitLocalPresetMax -and -not $slot; $i++) { if (-not @($have | Where-Object { $_.Slot -eq $i })) { $slot = $i } } }
+    if (-not $slot) { return @{ Slot = 0; Name = $n; Error = "$($script:KitLocalPresetMax) setups are saved already: Delete one, or Save as one of their names to replace it." } }
+    $file = Join-Path $Kit 'coop-options.ini'
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($file) } catch { }
+    [System.IO.File]::WriteAllText($file, (Set-KitLocalIniValue $text "local_preset_$slot" (ConvertTo-KitLocalPresetLine $n $Choice) -Spaced))
+    return @{ Slot = $slot; Name = $n; Error = '' }
+}
+
+# Delete: the named setup's line taken out of coop-options.ini (every other line as it was). $true when one went.
+function Remove-KitLocalPreset([string]$Kit, [string]$Name) {
+    $p = Find-KitLocalPreset $Kit $Name
+    if (-not $p) { return $false }
+    $file = Join-Path $Kit 'coop-options.ini'
+    $lines = @(([System.IO.File]::ReadAllText($file)) -split "`r?`n")
+    $keep = @($lines | Where-Object { $t = $_.Trim(); -not ($t -notmatch '^[#;]' -and $t -match "^local_preset_$($p.Slot)\s*=") })
+    [System.IO.File]::WriteAllText($file, ($keep -join "`r`n"))
+    return $true
+}
+
 # Player $Player's look from the setup window at this start: @{ Name; Color } ('' = keep that player's own). A name the
 # game would not take (coop-ini.ps1 Test-CoopName) is kept as the player's own.
 function Get-KitLocalSetupLook([int]$Player) {
