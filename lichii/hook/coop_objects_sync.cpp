@@ -426,9 +426,13 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_GhostPicturePerformer_PhantomGanonHorse_Imitation"},
              kAny);
         boss("Enemy_DungeonBoss_Morpha",
-             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin",
-              "Enemy_DungeonBoss_Morpha_Tentacle"},
-             kAny);
+             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}, kAny);
+        // design-boss-sync-adult1 Phase 4: each tentacle has a player of its own (SH5 own_owner, the server's
+        // part_owner), not Morpha's owner: its target search, swarm draw and grab (PredationEatDamage, Ridable) are
+        // real only in the game that runs it, so with every tentacle in Morpha's owner's game only that player was
+        // ever grabbed. Morpha's copy in game i still sends tentacle i the owner's attack (carried keys, M1).
+        // An older server ignores the bit: the tentacles follow Morpha's owner as before.
+        r.push_back({"Enemy_DungeonBoss_Morpha_Tentacle", GroupPart{{"Enemy_DungeonBoss_Morpha"}, kAny, true, true}});
         boss("Enemy_DungeonBoss_BongoBongo",
              {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"},
              kAny);
