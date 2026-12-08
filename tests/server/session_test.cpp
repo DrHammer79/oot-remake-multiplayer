@@ -9955,3 +9955,71 @@ TEST_CASE("SH5 r5: at the root's finish every own part goes to the dying boss's 
   h.run(10 * kSecond);  // player 1 holds all three, 2 and 3 none: part_owner would spread them, the finish keeps them
   CHECK(h.asks() == 0);
 }
+
+namespace {
+HorseHit horse_hit_on(std::uint8_t owner, std::uint32_t seq) {
+  HorseHit m;
+  m.owner = owner;
+  m.seq = seq;
+  m.amount = 4;
+  m.at = {1, 2, 3};
+  m.from = {0, 2, 2};
+  return m;
+}
+PlayerRide ride_flags(std::uint8_t flags) {
+  PlayerRide r;
+  r.flags = flags;
+  r.horse = flags != 0 ? "Animal_Epona_Adult" : "";
+  return r;
+}
+}  // namespace
+
+TEST_CASE("horse hits: to the horse's player only, while her ride is fresh, in the hitter's scene") {
+  Harness h;
+  pvp_three(h, false);
+  // No PLAYER_RIDE from 2 yet: no horse out.
+  h.receive(1, horse_hit_on(2, 1), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().horse_hits_dropped == 1);
+  h.receive(2, ride_flags(kRideFree), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 2), kChannelOwnership);
+  HorseHit want = horse_hit_on(2, 2);
+  want.player_number = 1;
+  CHECK(only_message_to<HorseHit>(h, 2) == want);
+  CHECK(h.to(1).empty());
+  CHECK(h.to(3).empty());
+  CHECK(h.session.stats().horse_hits_relayed == 1);
+  // Stale ride, off, another scene: dropped.
+  h.now += 2'000'000;
+  h.receive(1, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 3), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(2, ride_flags(0), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 4), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(2, ride_flags(kRideFree), kChannelPlayerSamples);
+  h.receive(2, sample_at("Kakariko", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 5), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().horse_hits_dropped == 4);
+}
+
+TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second from one hitter") {
+  Harness h;
+  pvp_three(h, false);
+  h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 1), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(1, PvpMode{0, true}, kChannelSession);
+  h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.clear();
+  for (std::uint32_t i = 0; i < 12; ++i) h.receive(1, horse_hit_on(2, 2 + i), kChannelOwnership);
+  CHECK(messages_to<HorseHit>(h, 2).size() == 10);
+  CHECK(h.session.stats().horse_hits_flood == 2);
+}

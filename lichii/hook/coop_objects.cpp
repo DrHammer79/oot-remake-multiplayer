@@ -77,6 +77,8 @@
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
+#include "coop_horse_hit.h"
+#include "coop_ride.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun.h"  // kPvpHitWaitMs (shared with the boomerang's stun, design-pvp-nut-stun phase 4)
 #include "coop_pvp_stun_game.h"
@@ -2375,6 +2377,20 @@ private:
             }
         }
         CoopPvpNative::TheCopyLives().Publish(live);
+        // anim-sync-all P3 (coop_horse_hit.h): each player's horse copy (CoopRide's) is held alive the same way, and
+        // its Life step notes our hits on her.
+        std::array<u64, coop::protocol::kMaxPlayers + 1> horses{};
+        if (CoopHorseHitGame::On()) {
+            for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
+                u64 table = 0;
+                u64 life = 0;
+                if (t.number < horses.size() && t.actor != 0 && guest.Read(t.actor + kActorComponents, &table, 8) &&
+                    table != 0 && guest.Read(table + kComponentLife, &life, 8)) {
+                    horses[t.number] = life;
+                }
+            }
+        }
+        CoopHorseHitGame::SetCopyLives(horses);
         if (live.size() != published_) {
             LOG_INFO(Core, "coop: pvp native: {} _Pvp copy Life component(s) held alive in the Life step (gap 7)",
                      live.size());
@@ -5781,6 +5797,7 @@ private:
                     if (known.first == "Player_Child" || known.first == "Player_Adult") {
                         GivePvp(r, a, value->first + 8, life);  // PvP (coop_pvp_game.cpp)
                         ReadPvpCopies(r, a);  // PvP on real bodies (coop_pvp_native_game.cpp)
+                        ReadHorseCopies(r, a);  // anim-sync-all P3: our hits on the others' horses
                     }
                     if (known.first == "Player_Child" || known.first == "Player_Adult") {
                         GiveDbno(r, a, value->first + 8, life,
@@ -6430,6 +6447,44 @@ private:
             return std::nullopt;
         }
         return std::pair{*value, *max};
+    }
+
+    // anim-sync-all P3 (coop_horse_hit.h): the hits the horse copies' own Life steps took since the last walk. Ours
+    // (our Link or a piece it holds, a shot we made, or a record whose attacker stood where our Link stands, as row
+    // 388 reads a _Pvp copy's) go to CoopHorseHitGame, which sends them to the horse's player.
+    void ReadHorseCopies(Reader& r, u64 link) {
+        const auto steps = CoopHorseHit::TheSteps().Take();
+        for (const CoopPvpNative::CopyStepHit& step : steps) {
+            CoopHorseHit::Caught c;
+            c.owner = CoopHorseHitGame::OwnerOfLife(step.life);
+            if (c.owner == 0) {
+                continue;  // (a copy gone since)
+            }
+            c.record = step.record;
+            c.amount = step.sum;
+            ReaderGuest guest(r);
+            c.ours = step.attacker != 0 && IsOrHolds(guest, link, step.attacker);
+            if (!c.ours && step.attacker != 0) {
+                c.ours = CoopProjectiles::TheOwnShots().Find(step.attacker, CoopEvery::NowUs()).has_value();
+            }
+            if (!c.ours) {
+                bool other = false;
+                for (std::uint8_t m = 1; step.attacker != 0 && !other && m <= coop::protocol::kMaxPlayers; ++m) {
+                    for (const u64 body : {CoopPuppet::TheDirector().LivePvpActor(m),
+                                           CoopPuppet::TheDirector().LivePvpParkedActor(m)}) {
+                        other = other || (body != 0 && IsOrHolds(guest, body, step.attacker));
+                    }
+                }
+                std::optional<CoopPvpNative::Vec3> our_at;
+                if (CoopPvpNative::Vec3 at{}; r.Read(link + kActorPosition, at.data(), sizeof at)) {
+                    our_at = at;
+                }
+                CoopPvpNative::Vec3 from{};
+                std::memcpy(from.data(), &step.record[CoopHitReplay::kRecFrom], sizeof from);
+                c.ours = CoopPvpNative::OursByPlace(from, our_at, other);
+            }
+            CoopHorseHitGame::NoteCaught(c);
+        }
     }
 
     // Native puppets phase 4 (docs/native-puppets.md 5.4): each live _Pvp copy's Life component, read once a
@@ -8795,6 +8850,24 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
     hit.exact = true;
     hit.record = KindRecord(kind);
     hit.strength = CoopPvpNative::KindStrength(kind);  // pvp-knockdown: every screen shows the same reaction
+    TheMover().AddHit(hit);
+}
+
+void ReplayOnHorse(std::uint64_t horse, std::int32_t amount, const std::array<float, 3>& at,
+                   const std::array<float, 3>& from, const std::array<std::uint32_t, 0x98 / 4>& record,
+                   std::uint32_t strength) {
+    if (horse == 0) {
+        return;
+    }
+    Mover::Hit hit;
+    hit.actor = horse;
+    hit.attacker = 0;  // none (Hit::attacker): the hitter is another game's player
+    hit.amount = std::max<std::int32_t>(0, amount);
+    hit.at = at;
+    hit.from = from;
+    hit.exact = true;
+    hit.record = record;      // its kind (WithHitKind): a sword, an arrow, a bomb as in the hitter's game
+    hit.strength = strength;  // and its strength (ReplayStrength)
     TheMover().AddHit(hit);
 }
 

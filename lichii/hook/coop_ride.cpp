@@ -254,6 +254,15 @@ void Rides::Forget(std::uint8_t number) {
     rides_.erase(number);
 }
 
+std::uint8_t Rides::FlagsOf(std::uint8_t number, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    const auto it = rides_.find(number);
+    if (it == rides_.end() || it->second.at_us == 0 || now_us >= it->second.at_us + kStaleUs) {
+        return 0;
+    }
+    return it->second.message.flags;
+}
+
 std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live) {
     // Ride keys: kKeyBit | number << 32 | mount (Plan); the other copy kinds have other bits of 58-63 set.
     constexpr unsigned kKindShift = 58;
@@ -382,6 +391,7 @@ std::vector<std::string> Rides::Changes() {
 #include "core/memory.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop_horse_hit.h"
 
 namespace CoopRide {
 namespace {
@@ -545,6 +555,9 @@ public:
         // anim-sync-all P1: the horse we send PLAYER_RIDE for is a pose source too (every bone: her gears, head,
         // tail, saddle), so the others' copy of her moves as she does here.
         SetSource((rider_.Riding() || rider_.Free()) ? rider_.Horse() : 0);
+        // anim-sync-all P3 (coop_horse_hit.h): our hits on their horses go out; theirs on ours are replayed on her.
+        CoopHorseHitGame::Frame(session, (rider_.Riding() || rider_.Free()) ? rider_.Horse() : 0,
+                                [this, now_us](std::uint8_t n) { return rides_.FlagsOf(n, now_us); });
         // Theirs: a horse under each riding puppet.
         if (!CoopPuppet::LivePuppets() && !drawing_) {
             return;
@@ -569,6 +582,8 @@ public:
         }
         if (const auto* r = std::get_if<proto::PlayerRide>(&event.message)) {
             rides_.Receive(*r, now_us);
+        } else if (const auto* h = std::get_if<proto::HorseHit>(&event.message)) {
+            CoopHorseHitGame::Receive(*h);  // anim-sync-all P3
         }
     }
 
