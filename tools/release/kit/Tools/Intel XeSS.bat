@@ -6,5 +6,5 @@ rem has Intel XeSS; it needs only Intel's library (libxess.dll) beside the game:
 rem once, then downloads it into the game folder (no game build). Every later build of this kit keeps it.
 rem Then: in the game, Graphics, Upscaler: Intel XeSS (or Intel XeSS Native AA).
 rem Off again: "Intel XeSS.bat" -NoXess
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\hookshot-build.ps1" -Xess %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Squadala files\scripts\hookshot-build.ps1" -Xess %*
 pause

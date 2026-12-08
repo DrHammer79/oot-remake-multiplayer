@@ -77,8 +77,12 @@ function Get-KitMoveTarget([string[]]$Bases = @("$env:SystemDrive\Squadala", "$e
 function Get-KitMissingFiles([string]$Kit) {
     $manifest = Join-Path $Kit 'MANIFEST.txt'
     if (-not (Test-Path -LiteralPath $manifest)) { return @() }
-    @(Get-Content -LiteralPath $manifest | Where-Object { $_ -and $_ -notmatch '^#' } |
-        Where-Object { -not (Test-Path -LiteralPath (Join-Path $Kit $_)) })
+    $lines = @(Get-Content -LiteralPath $manifest | Where-Object { $_ -and $_ -notmatch '^#' })
+    # (a clean kit's MANIFEST.txt, in its home "Squadala files", is TOP-relative: "Squadala files\scripts\start.ps1",
+    # "Tools\Revert.bat"; design-kit-cleanup K2)
+    $base = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')
+    if ((Split-Path -Leaf $base) -ieq 'Squadala files' -and @($lines | Where-Object { $_ -like 'Squadala files\*' }).Count) { $base = Split-Path -Parent $base }
+    @($lines | Where-Object { -not (Test-Path -LiteralPath (Join-Path $base $_)) })
 }
 
 function Get-KitMissingFilesText([string[]]$Missing) {

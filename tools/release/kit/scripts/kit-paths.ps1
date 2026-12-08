@@ -7,6 +7,16 @@
 # kit's emulator\user folder at this copy's own; a folder the player chose elsewhere
 # is left as it is.
 
+# The kit folder the player sees (design-kit-cleanup K2): for a clean kit's home ("Squadala files", the parent of
+# scripts\) the folder above it, which holds Start Squadala.bat and Tools\; an old-layout kit is its own top
+# (kit-layout.ps1 Resolve-KitTop; without that file beside this one, $Kit itself).
+function Get-KitTop([string]$Kit) {
+    $layout = Join-Path $PSScriptRoot 'kit-layout.ps1'
+    if (-not (Test-Path -LiteralPath $layout)) { return $Kit }
+    . $layout
+    return (Resolve-KitTop $Kit)
+}
+
 function Repair-KitPaths([string]$User) {
     $ini = Join-Path $User 'config\qt-config.ini'
     if (-not (Test-Path -LiteralPath $ini)) { return @() }

@@ -303,9 +303,10 @@ function Set-SquadalaShortcut([string]$Kit) {
     try {
         $desk = if ($env:OOT_COOP_DESKTOP) { $env:OOT_COOP_DESKTOP } else { [Environment]::GetFolderPath('Desktop') }
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk 'Squadala.lnk'))
-        $bat = Join-Path $Kit 'Start Squadala.bat'
+        $top = if (Get-Command Get-KitTop -ErrorAction SilentlyContinue) { Get-KitTop $Kit } else { $Kit }   # (kit-paths.ps1)
+        $bat = Join-Path $top 'Start Squadala.bat'
         if ($s.TargetPath -ine $bat) {
-            $s.TargetPath = $bat; $s.WorkingDirectory = $Kit
+            $s.TargetPath = $bat; $s.WorkingDirectory = $top
             $ico = Join-Path $Kit 'scripts\squadala.ico'
             if (Test-Path -LiteralPath $ico) { $s.IconLocation = $ico }
             $s.Save()
