@@ -21,6 +21,7 @@
 #include "coop_ui_ipc_codec.h"
 #include "coop_ui_restart.h"
 #include "hos_coop_restart.h"
+#include "../test_temp.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -748,7 +749,7 @@ TEST_CASE("squadala ui: the module's restart goes through the kit only in a kit 
     CHECK_FALSE(CoopUiRestart::Restart(nullptr));
     CHECK(g_quit_code == -1);
 
-    const std::filesystem::path kit = std::filesystem::temp_directory_path() / "squadala-ui-restart-test";
+    const std::filesystem::path kit = ModTestDir("squadala-ui-restart-test");   // (its own per process: ctest -j)
     std::filesystem::create_directories(kit);
     SetEnv(HOS_COOP_RESTART_KIT_START_ENV, "1");
     SetEnv(HOS_COOP_RESTART_KIT_ENV, kit.string().c_str());

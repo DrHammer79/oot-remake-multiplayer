@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=2.338.2
 SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
-RUNNERS=${RUNNERS:-3}
+RUNNERS=${RUNNERS:-6}
+# One digit: register.sh and hooks/job-completed.sh match runner-[0-9].
+[[ "$RUNNERS" =~ ^[1-9]$ ]] || { echo "RUNNERS must be 1..9"; exit 1; }
 CI=/opt/squadala-ci
 U=squadala-ci
 HOSTNAME_CI=squadala-ci
@@ -72,7 +74,7 @@ for i in $(seq 1 "$RUNNERS"); do
     fi
     printf '%s\n' "LANG=C.UTF-8" "ACTIONS_RUNNER_HOOK_JOB_STARTED=$CI/hooks/job-started.sh" \
         "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$CI/hooks/job-completed.sh" "RUNNER_TOOL_CACHE=$CI/toolcache" \
-        "AGENT_TOOLSDIRECTORY=$CI/toolcache" "CCACHE_DIR=/var/cache/squadala-ccache" > "$d/.env"
+        "AGENT_TOOLSDIRECTORY=$CI/toolcache" "CCACHE_DIR=/var/cache/squadala-ccache" "SQUADALA_RUNNERS=$RUNNERS" > "$d/.env"
     echo "$PATHLINE" > "$d/.path"
 done
 
@@ -89,6 +91,8 @@ WorkingDirectory=/opt/squadala-ci/runner-%i
 # Runner.Listener itself, as the runner's own service script starts it: run.sh would copy run-helper.sh into the
 # root-owned runner folder, which squadala-ci cannot write.
 ExecStart=/opt/squadala-ci/runner-%i/bin/Runner.Listener run --startuptype service
+# As root ('+'): the job user cannot read vm.mmap_rnd_bits, which the sudo shim checks for the TSan job.
+ExecStartPre=+/bin/sh -c 'sysctl -q -w vm.mmap_rnd_bits=28; sysctl -n vm.mmap_rnd_bits > /run/squadala-ci/vm.mmap_rnd_bits'
 # The shim sudo first (the runner reads .path only through runsvc.sh, which this unit does not use: the first proof
 # Build 46083381220 ran /usr/bin/sudo and failed on NoNewPrivileges). Same line as .path.
 Environment=PATH=/opt/squadala-ci/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

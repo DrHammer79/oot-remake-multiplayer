@@ -4,10 +4,14 @@
 // nothing, a busy lock writes nothing, a failed write keeps the .bak and the saved list.
 #include <doctest/doctest.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#ifdef _WIN32
+#include <share.h>
+#endif
 
 #include "coop_mods_edits.h"
 #include "coop_profile_mods.h"
@@ -336,7 +340,7 @@ TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python,
     TakeBootLog();
     p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
     hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
-    CHECK(LastLine(home / kOutFile) == "no kit");
+    CHECK(LastLine(OutFile(home, p.profile)) == "no kit");
     REQUIRE(CoopProfileMods::Boot());
     CHECK(CoopProfileMods::Boot()->entries.size() == 1);   // (the boot read)
     const fs::path kit = p.root / "kit";
@@ -346,7 +350,7 @@ TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python,
     CHECK(*FindKit(game, home) == kit);
 #ifdef _WIN32
     hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
-    CHECK(LastLine(home / kOutFile) == "no python");   // (the kit's own Python only)
+    CHECK(LastLine(OutFile(home, p.profile)) == "no python");   // (the kit's own Python only)
     // Longshot 4 (design-v4-kit-mods P2): the pinned Python the v4 start keeps in Squadala home, <home>\..\..\python
     // (here p.root/python), is found: the merge is started with it. A fake program cannot start, so the out file says
     // "no python" again, but the log names that Python ("could not be started (<home>\..\..\python\python.exe)").
@@ -369,10 +373,10 @@ TEST_CASE("start merge: the boot call: no profile, no kit, a kit without Python,
     // Original game on (the kit's coop-options.ini beside its tool): the fix-up, no merge
     Put(home / kKitFile, U8(kit) + "\n");
     Put(kit / "coop-options.ini", "original_game = on\n");
-    fs::remove(home / kOutFile);
+    fs::remove(OutFile(home, p.profile));
     hos_coop_before_mods(U8(game).c_str(), U8(p.profile).c_str());
     CHECK_FALSE(p.On("local/grass"));
-    CHECK_FALSE(fs::exists(home / kOutFile));
+    CHECK_FALSE(fs::exists(OutFile(home, p.profile)));
     bool said = false;
     for (const auto& l : TakeBootLog()) said = said || l.find("put in step") != std::string::npos;
     CHECK(said);
@@ -402,10 +406,40 @@ TEST_CASE("start merge: a confined game starts no merge and says confined") {
 #else
     if (had) setenv(kSandboxEnv, before.c_str(), 1); else unsetenv(kSandboxEnv);
 #endif
-    CHECK(LastLine(home / kOutFile) == "confined");
+    CHECK(LastLine(OutFile(home, p.profile)) == "confined");
     bool said = false;
     for (const auto& l : TakeBootLog()) said = said || l == "coop: merge: not run, the game is confined";
     CHECK(said);
+}
+
+TEST_CASE("start merge: two games of one install (v4 local co-op) each write their own out file, one held by a merge") {
+    // Audit finding 5: Home(game) is one folder for every game of an install; the out file there was shared, and Spawn
+    // holds it unshared for writing for the whole merge, so a second game's merge could not start ("could not be started").
+    Profile a("start-merge-two-a"), b("start-merge-two-b");
+    const fs::path game = a.root / "longshot-4.0.0" / "builds" / "default";
+    fs::create_directories(game);
+    const fs::path home = Home(game);
+    CHECK(OutFile(home, {}) == home / kOutFile);   // (no profile: no merge is started, only "no profile")
+    CHECK(OutFile(home, a.profile) == a.profile / "squadala" / kOutFile);
+    CHECK(OutFile(home, a.profile) != OutFile(home, b.profile));
+    a.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
+    b.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}");
+    fs::remove_all(SavedHome(a.profile));   // (made by the boot call itself)
+    hos_coop_before_mods(U8(game).c_str(), U8(a.profile).c_str());
+    REQUIRE(LastLine(OutFile(home, a.profile)) == "no kit");
+#ifdef _WIN32
+    // a's merge runs: its out file held as Spawn holds it (writes not shared) while b starts
+    FILE* held = _wfsopen(OutFile(home, a.profile).c_str(), L"ab", _SH_DENYWR);
+    REQUIRE(held != nullptr);
+#endif
+    hos_coop_before_mods(U8(game).c_str(), U8(b.profile).c_str());
+    CHECK(LastLine(OutFile(home, b.profile)) == "no kit");
+#ifdef _WIN32
+    std::fclose(held);
+#endif
+    CHECK(LastLine(OutFile(home, a.profile)) == "no kit");   // (b's word never lands in a's file)
+    CHECK_FALSE(fs::exists(home / kOutFile));
+    TakeBootLog();
 }
 
 TEST_CASE("start merge: the boot call puts back the list saved in the profile's own squadala folder") {

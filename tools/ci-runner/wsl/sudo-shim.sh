@@ -22,7 +22,8 @@ case "${1:-}" in
     sysctl)
         if [ "${2:-}" = "-w" ] && [[ "${3:-}" =~ ^([a-z_.]+)=([0-9]+)$ ]]; then
             key=${BASH_REMATCH[1]}; want=${BASH_REMATCH[2]}
-            have=$(cat "/proc/sys/${key//.//}" 2>/dev/null)
+            # vm.mmap_rnd_bits is root-only in /proc/sys: the runner units publish it in /run (setup.sh).
+            have=$(cat "/proc/sys/${key//.//}" 2>/dev/null || cat "/run/squadala-ci/$key" 2>/dev/null)
             [ "$have" = "$want" ] && { say "$key is already $want"; exit 0; }
             say "$key is $have, not $want; set it in setup.sh's sysctl file"; exit 1
         fi ;;

@@ -76,7 +76,7 @@ try {
     # --- A start: saved in coop-options.ini, claimed in the table, written for each game ---
     $script:KitLocalPadsFake = @($pa, $pb)
     $script:KitLocalSetupLooks = $null
-    Save-KitLocalSetup $kit @{ Players = 2; Layout = 'auto'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @(); Pads = @('keyboard', 'bbbbbbbbbbbbbbbb', 'aaaaaaaaaaaaaaaa') }
+    $null = Save-KitLocalSetup $kit @{ Players = 2; Layout = 'auto'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @(); Pads = @('keyboard', 'bbbbbbbbbbbbbbbb', 'aaaaaaaaaaaaaaaa') }
     $ini = [System.IO.File]::ReadAllText((Join-Path $kit 'coop-options.ini'))
     Check ($ini -match '(?m)^local_pads = keyboard,bbbbbbbbbbbbbbbb\r?$') 'Start saves local_pads (the players in play only, keys not paths)'
     Check ((@((Get-KitLocalChoice $kit).Pads) -join ',') -eq 'keyboard,bbbbbbbbbbbbbbbb') 'local_pads read back'

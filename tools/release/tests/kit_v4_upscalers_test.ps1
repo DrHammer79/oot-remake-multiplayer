@@ -181,7 +181,7 @@ try {
     $script:builderCode = 1
     $script:builderLog = "error: https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt could not be downloaded (timed out). Check the connection and build again, or build without that upscaler."
     $c = Invoke-Bat 'dlss'
-    Check ($c -eq 1 -and $script:said -match 'NVIDIA DLSS needs the internet once' -and $script:said -match '-NoDlss to build without it') 'offline: needs the internet once, or -NoDlss'
+    Check ($c -eq 1 -and $script:said -match 'NVIDIA DLSS needs the internet once' -and $script:said -match 'runtimes import <that zip>' -and $script:said -notmatch 'NoDlss') 'offline: needs the internet once, or runtimes import (no -NoDlss)'
     $buildLog = Join-Path $cache 'work\w1\build.log'
     Write-Text $buildLog "error: https://raw.githubusercontent.com/NVIDIA-RTX/Streamline/x/y could not be downloaded (timed out)."
     Check (-not (Get-SquadalaUpscalerFailLine $cache @('dlss'))) 'Streamline''s download line is not DLSS''s'
@@ -199,6 +199,89 @@ try {
     Set-Profile @('fsr4', 'dlss') @{ amd = $d.fsr4.Pin; nvidia = $d.dlss.Pin }
     Check (@(Get-SquadalaUpscalerArgs $prof @('dlss') @()).Count -eq 0) 'args: nothing changes -> none'
     Check ((@(Get-SquadalaUpscalerArgs $prof @() @('fsr4', 'dlss')) -join ' ') -eq '--upscaler none') 'args: all removed -> --upscaler none'
+
+    # --- P2: Get-SquadalaBaseUpscalers, a port of play.rs installed_upscalers
+    $vd = Join-Path $tmp 'their-version'
+    Check ($null -eq (Get-SquadalaBaseUpscalers $vd)) 'base: no version.json -> no answer'
+    Write-Text (Join-Path $vd 'version.json') 'not json'
+    Check ($null -eq (Get-SquadalaBaseUpscalers $vd)) 'base: not JSON -> no answer'
+    Write-Text (Join-Path $vd 'version.json') '{"format":2,"id":"a","version":"4.0.0","dlss":true}'
+    Check ($null -eq (Get-SquadalaBaseUpscalers $vd)) 'base: format not 1 -> no answer'
+    Write-Text (Join-Path $vd 'version.json') '{"format":1,"id":"","version":"4.0.0","dlss":true}'
+    Check ($null -eq (Get-SquadalaBaseUpscalers $vd)) 'base: empty id -> no answer'
+    Write-Text (Join-Path $vd 'version.json') '{"format":1,"id":"a","version":"4.0.0","dlss":true,"fsr":false,"xess":true}'
+    Check (((Get-SquadalaBaseUpscalers $vd) -join ',') -eq 'dlss,xess') 'base: the flags (dlss, xess)'
+    Write-Text (Join-Path $vd 'version.json') '{"format":1,"id":"a","version":"4.0.0","dlss":false,"fsr":false,"xess":false}'
+    Write-Text (Join-Path $vd 'builds\default\longshot_build.json') '{"format":1,"builder":"4.0.0","game":{},"upscalers":["fsr4"]}'
+    $none = Get-SquadalaBaseUpscalers $vd
+    Check ($null -ne $none -and @($none).Count -eq 0) 'base: all false -> an empty answer, not the record'
+    Write-Text (Join-Path $vd 'version.json') '{"format":1,"id":"a","version":"4.0.0"}'
+    Check (((Get-SquadalaBaseUpscalers $vd) -join ',') -eq 'fsr4') 'base: no flags -> the default build''s record'
+    Write-Text (Join-Path $vd 'builds\default\longshot_build.json') '{"format":9,"builder":"4.0.0","game":{},"upscalers":["fsr4"]}'
+    $bad = Get-SquadalaBaseUpscalers $vd
+    Check ($null -ne $bad -and @($bad).Count -eq 0) 'base: a record of another format -> none'
+    # (Read-LongshotInstall: no version.json answer -> the managed instance's upscalers)
+    Remove-Item -LiteralPath (Join-Path $vd 'version.json')
+    Write-Text (Join-Path $vd 'Longshot.exe') 'x'
+    Write-Text (Join-Path $vd 'launcher-instance.json') (@{ format = 1; profiles = (Join-Path $tmp 'their-profiles'); cache = (Join-Path $tmp 'their-cache'); upscalers = @('xess') } | ConvertTo-Json)
+    $ri = Read-LongshotInstall $vd 'test'
+    Check ((@($ri.Upscalers) -join ',') -eq 'xess') 'find: no version.json answer -> the managed instance''s upscalers'
+    Write-Text (Join-Path $vd 'version.json') '{"format":1,"id":"a","version":"4.0.0","dlss":true}'
+    $ri = Read-LongshotInstall $vd 'test'
+    Check ((@($ri.Upscalers) -join ',') -eq 'dlss') 'find: version.json''s answer wins over the instance'
+
+    # --- P2: the start's question (Get-SquadalaStartUpscalerArgs): asked once, a yes on this build's arguments
+    Set-Profile @() @{}
+    $script:asks = @()
+    $script:SquadalaLicenseAnswer = { param($n) $script:asks += $n; if ($n -eq 'dlss') { 'yes' } else { '' } }
+    $askedH = @{}
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp ([pscustomobject]@{ Upscalers = @('dlss') }) $prof $askedH)
+    Check (($a -join ' ') -eq '--upscaler dlss --accept-licenses nvidia' -and ($script:asks -join ',') -eq 'dlss' -and $askedH.dlss) 'start: dlss asked once, yes -> --upscaler dlss --accept-licenses nvidia, recorded'
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp ([pscustomobject]@{ Upscalers = @('dlss') }) $prof $askedH)
+    Check ($a.Count -eq 0 -and $script:asks.Count -eq 1) 'start: asked before -> no question, no arguments'
+    Write-Text (Join-Path $tmp 'kit13\hookshot\fsr4.txt') 'yes'
+    $askedH = @{}
+    Set-Profile @('dlss') @{ nvidia = $d.dlss.Pin }
+    $a = @(Get-SquadalaStartUpscalerArgs (Join-Path $tmp 'kit13') ([pscustomobject]@{ Upscalers = @('dlss') }) $prof $askedH)
+    Check ($a.Count -eq 0 -and ($script:asks -join ',') -eq 'dlss,fsr4' -and $askedH.fsr4 -and -not $askedH.dlss) 'start: in the profile -> not asked; the 0.13 kit''s fsr4.txt asked, no -> no arguments'
+    # (dropped by the builder: profile.json keeps dlss with the old pin's license -> asked again, yes -> the same list + license)
+    Set-Profile @('dlss') @{ nvidia = 'oldpin' }
+    $askedH = @{}
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp $null $prof $askedH)
+    Check (($a -join ' ') -eq '--upscaler dlss --accept-licenses nvidia' -and ($script:asks -join ',') -eq 'dlss,fsr4,dlss' -and $askedH.dlss) 'start: in the profile with an old license -> asked again; yes -> --upscaler dlss --accept-licenses nvidia'
+    # (dropped -> no: off the profile's list, so two more starts ask nothing and the builder drops nothing)
+    Set-Profile @('dlss', 'fsr4') @{ nvidia = 'oldpin'; amd = $d.fsr4.Pin }
+    $askedH = @{}
+    $script:asks = @()
+    $script:SquadalaLicenseAnswer = { param($n) $script:asks += $n; '' }
+    $theirs = [pscustomobject]@{ Upscalers = @('dlss') }
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH)
+    Check (($a -join ' ') -eq '--upscaler fsr4' -and ($script:asks -join ',') -eq 'dlss' -and $askedH.dlss) "start: dropped, no -> '--upscaler fsr4' ($($a -join ' '))"
+    [void](Invoke-SquadalaBuilder 'x' (@('build', '--profile', $prof) + $a) $cache 'Building')
+    $more = @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH) + @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH)
+    Check ($more.Count -eq 0 -and $script:asks.Count -eq 1 -and ((Get-SquadalaUpscalers $prof) -join ',') -eq 'fsr4') 'start: after the no, two more starts: no question, no arguments, dlss off the list'
+    $script:SquadalaLicenseAnswer = $null
+
+    # --- P2: a build.log from before this start's builder call is not read (the game was current: no new log)
+    $oldLog = Join-Path $cache 'work\w1\build.log'
+    Write-Text $oldLog 'warning: dlss is left out of this update: its license is not accepted.'
+    (Get-Item -LiteralPath $oldLog).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-1)
+    $began = Get-SquadalaBuildBegan
+    Check (@(Get-SquadalaUpscalerEvents $cache @() '' $began).Count -eq 0) 'since: an older build.log -> no events'
+    Write-Text $oldLog 'warning: dlss is left out of this update: its license is not accepted.'
+    Check (@(Get-SquadalaUpscalerEvents $cache @() '' $began).Count -eq 1) 'since: a build.log written by this build -> read'
+
+    # --- P2: the fail lines from a --output json log (codes) as well as the text one
+    $buildLog = Join-Path $cache 'work\w1\build.log'
+    Write-Text $buildLog ('{"v":1,"type":"warning","code":"upscaler_dropped","text":"dlss is left out of this update: its license is not accepted."}' + "`n" +
+        '{"v":1,"type":"error","code":"download_failed","text":"https://raw.githubusercontent.com/intel/xess/x/LICENSE.txt could not be downloaded (offline)."}')
+    $ev = @(Get-SquadalaUpscalerEvents $cache)
+    Check ((($ev | ForEach-Object { "$($_.Name)=$($_.Code)" }) -join ',') -eq 'dlss=upscaler_dropped,xess=download_failed' -and $ev[0].Line -match 'NVIDIA DLSS was left out' -and $ev[1].Line -match 'Intel XeSS needs the internet once') 'json log: dropped dlss, xess offline'
+    # (Longshot v4.1: download failed -> upscaler_left_out warning, exit 0; the line names the zip and runtimes import)
+    Write-Text $buildLog ('warning: NVIDIA DLSS is left out of this build: its files could not be downloaded (offline). The game is built without it. It is built in at the next play once its files are on this PC: connected, choose Rebuild. With no connection to GitHub here, download https://github.com/NVIDIA/DLSS/archive/abc.zip on any device, then add it: `Longshot.exe runtimes import <that zip>`.')
+    $ev = @(Get-SquadalaUpscalerEvents $cache @() 'C:\sq\Longshot.exe')
+    Check ($ev.Count -eq 1 -and $ev[0].Name -eq 'dlss' -and $ev[0].Code -eq 'upscaler_left_out' -and $ev[0].Line.Contains('download https://github.com/NVIDIA/DLSS/archive/abc.zip on any device') -and $ev[0].Line.Contains('"C:\sq\Longshot.exe" runtimes import <that zip>') -and $ev[0].Line -notmatch 'NoDlss') "v4.1 left out: the zip and runtimes import named, no -NoDlss [$($ev[0].Line)]"
+    Write-Text $buildLog 'info: built'
 
     # --- hookshot-build.ps1: the v4 branch (a fake v4 kit), before the 0.13 path; -DlssSdk refused on v4
     $kit = Join-Path $tmp 'kit'
