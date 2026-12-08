@@ -1524,6 +1524,20 @@ void Bongo(FakeGuest& g, std::int32_t left, std::int32_t right, bool weakpoint) 
                  {{kWeakpoint, weakpoint ? 1 : 0}});
 }
 
+// design-boss-sync-adult2 P2: Twinrova's blackboard: her element streak (s32 0), her last element (s32 1), and the
+// streak's most (s32 2, a watched key: no row).
+constexpr std::uint64_t kTwinrova = 0xa000000;
+constexpr std::uint64_t kTwinrovaBoard = 0xb000000;
+constexpr char kTwinrovaName[] = "Enemy_DungeonBoss_Twinrova";
+constexpr char kStreak[] = "Twinrova_SameElementBulletContinuityNum";
+constexpr char kPrevElement[] = "Twinrova_PrevElement";
+constexpr char kStreakMax[] = "Twinrova_SameElementBulletContinuityMaxNum";
+BrainValue Streak(std::int32_t n) { return {KeyId(kStreak), n}; }
+BrainValue Element(std::int32_t e) { return {KeyId(kPrevElement), e}; }
+void Twinrova(FakeGuest& g, std::int32_t streak, std::int32_t element) {
+    g.Blackboard(kTwinrova, kTwinrovaBoard, {{kStreak, streak}, {kPrevElement, element}, {kStreakMax, 3}}, {});
+}
+
 std::uint64_t g_now_us = 1'000'000;
 std::uint64_t TestNow() { return g_now_us; }
 
@@ -1573,6 +1587,53 @@ TEST_CASE("design-boss-sync-adult2 P1: a copy's hand order is put back, and a ga
     CHECK(g.S32(kBongoBoard, 1) == 2);
     CHECK(g.S32(kBongoBoard, 2) == 4);
     CHECK_FALSE(g.Bool(kBongoBoard, 0));  // (a watched key is never put in)
+}
+
+TEST_CASE("design-boss-sync-adult2 P2: Twinrova's element streak and last element are s32 rows, the streak's most only watched") {
+    const std::vector<Key> keys = KeysOf(kTwinrovaName);
+    for (const char* name : {kStreak, kPrevElement}) {
+        const auto it = std::find_if(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; });
+        REQUIRE(it != keys.end());
+        CHECK(it->kind == Kind::s32);
+        CHECK(it->id == KeyId(name));
+    }
+    CHECK(keys.size() == 3);  // (the streak, the last element, the CCT move state)
+    const std::vector<Key> watch = WatchKeysOf(kTwinrovaName);
+    CHECK(watch.size() == 10);
+    for (const char* name : {kStreak, kPrevElement}) {
+        CHECK(std::none_of(watch.begin(), watch.end(), [name](const Key& k) { return k.name == name; }));
+    }
+    CHECK(std::none_of(keys.begin(), keys.end(), [](const Key& k) { return k.name == kStreakMax; }));
+    CHECK(std::any_of(watch.begin(), watch.end(), [](const Key& k) { return k.name == kStreakMax; }));
+    // A streak its copy counted by itself is put back to the owner's after kCopyBackFrames.
+    std::map<std::uint32_t, std::uint64_t> differ;
+    CHECK(CopyPlan(keys, State({Streak(2), Element(1)}), State({Streak(0), Element(1)}), differ, 5).empty());
+    CHECK(CopyPlan(keys, State({Streak(2), Element(1)}), State({Streak(0), Element(1)}), differ, 5 + kCopyBackFrames) ==
+          std::vector<BrainValue>{Streak(2)});
+}
+
+TEST_CASE("design-boss-sync-adult2 P2: a copy's streak is put back, and a game made her owner goes on with the old owner's") {
+    Table t;
+    t.SetClock(TestNow);
+    FakeGuest g;
+    Twinrova(g, 0, 2);
+    Publish(t, Theirs(kTwinrova, kTwinrovaName));
+    t.Receive(kTwinrova, State({Streak(1), Element(2)}));
+    CHECK(Frame(t, g).size() == 1);  // (the value block)
+    for (std::uint64_t i = 1; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.S32(kTwinrovaBoard, 0) == 1);
+    CHECK(g.S32(kTwinrovaBoard, 1) == 2);
+    CHECK(t.GetCounts().copy_back == 1);
+    // The turn: the old owner's last streak (two shots of element 1) goes in before her brain shoots again.
+    t.Receive(kTwinrova, State({Streak(2), Element(1)}));
+    Publish(t, Ours(kTwinrova, kTwinrovaName));
+    (void)Frame(t, g);
+    CHECK(g.S32(kTwinrovaBoard, 0) == 2);
+    CHECK(g.S32(kTwinrovaBoard, 1) == 1);
+    CHECK(g.S32(kTwinrovaBoard, 2) == 3);  // (a watched key is never put in)
 }
 
 TEST_CASE("design-boss-sync-adult2 P0: the fight line names each row, each watched key and each row's put-backs") {
