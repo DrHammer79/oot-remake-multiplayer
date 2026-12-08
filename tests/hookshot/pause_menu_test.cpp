@@ -810,7 +810,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(m.page() == Page::kCommands);
     View v = m.view();
     CHECK(v.help_title == "Commands");
-    REQUIRE(v.rows.size() == 1 + Commands().size());
+    REQUIRE(v.rows.size() == 2 + Commands().size());
     CHECK(v.rows[0].name == "Open the chat");
     CHECK(v.rows[0].value == "Y");
     CHECK(v.help.find("Press Y") != std::string::npos);
@@ -820,6 +820,7 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     for (std::size_t i = 0; i < Commands().size(); ++i) {
         CHECK(v.rows[i + 1].name == Commands()[i].typed);
     }
+    CHECK(v.rows.back().name == "Villain: left stick");   // (Heroes vs Villains: leave and hop)
     const auto names = Names(m);
     for (const char* typed : {"/teleport <player>", "/tp <player>", "/pvp"}) {
         CHECK(std::find(names.begin(), names.end(), std::string(typed)) != names.end());
