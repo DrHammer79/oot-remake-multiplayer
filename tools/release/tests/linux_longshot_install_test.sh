@@ -59,7 +59,7 @@ cat >"$ours" <<'STUB'
 dir=$(cd "$(dirname "$0")" && pwd)
 printf '%s | cache=%s\n' "$*" "${LONGSHOT_CACHE-}" >>"$dir/calls.txt"
 case $1 in
-    info) printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
+    info) [[ -n ${FAKE_FAIL_INFO-} ]] && exit 3; printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
     build) [[ -f $dir/fail-build ]] && exit 7; mkdir -p "$dir/builds/sq/logs" ;;
 esac
 exit 0
@@ -132,6 +132,11 @@ export SQUADALA_HOME="$root/second home"
 out=$(inst); code=$?
 check 'the 0.13 saves are taken before Longshot'\''s, not the guest folder' bash -c '
     [[ $1 == 0 && $(cat "$2/saves/save/acct/slot_1") == v3 && ! -e $2/saves/save/acct-coop ]]' _ "$code" "$SQUADALA_HOME/profile"
+export SQUADALA_HOME="$root/third home"
+out=$(FAKE_FAIL_INFO=1 inst); code=$?
+check 'a program that does not say its game folder after the build: said, the start goes on' bash -c '[[ $1 == 0 && $2 == *"did not say where it built the game"* ]]' _ "$code" "$out"
+out=$(inst); code=$?
+check 'the next start gets the folder' eq "$(squadala_install_get game_dir)" "$SQUADALA_HOME/longshot-4.0.0/builds/sq"
 unset SQUADALA_HOME
 
 # --- A list with no Linux program ------------------------------------------------------------------------------------
