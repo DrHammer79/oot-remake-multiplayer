@@ -785,6 +785,7 @@ default), `hv_hero_respawns` (0 to 20 or `unlimited`; with no entry unlimited in
 default 10), `hv_leave_s` (0 to 30, default 3), `hv_hop_s` (0 to 30, default 3; used by the games, not the server), `hv_near_m` (0 to 30
 metres, default 6, 0 off),
 `hv_see_heroes` (on/off, default on; the games'),
+`hv_sides` (`pick`, the default, or `host`: who sets the sides),
 `hv_infection` (on/off, default off; in a round a Hero taken out joins the Villains),
 `hv_show_names` (`always`/`after_hit`/`never`, default `after_hit`; `on` and `off` read as `always` and `never`; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.

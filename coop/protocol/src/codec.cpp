@@ -3936,7 +3936,7 @@ Error decode_body(Reader& r, SideSet& m) {
   return m.player < 1 || m.player > kMaxPlayers || m.side > kHvSideOther ? Error::bad_value : Error::none;
 }
 
-// SIDE_STATE: u8 count (0 to kMaxPlayers), then per player u8 player, u8 side (0, 1), u8 reason (0 to 4); each player
+// SIDE_STATE: u8 count (0 to kMaxPlayers), then per player u8 player, u8 side (0, 1), u8 reason (0 to 7); each player
 // once.
 Error check_side_state(const SideState& m) {
   if (m.players.size() > kMaxPlayers) return Error::bad_value;
