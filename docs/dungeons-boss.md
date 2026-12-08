@@ -1183,7 +1183,7 @@ perception ids):
 | King Dodongo | `CurrentTargetCornerNum`, `IsReverse`, `IsAfterRollingSpawn` |
 | Volvagia | `BattleState`, `ContinuousGroundActionNum`, `HoldingAppearHoleIndex`, `ForceSkyAttackType`, `IsTurnLeft`, `IsActFirstSkyAttack`, `IsInfinitySkyAttack`, `IsAppearFromCenter`, `IsOnceAppearSign`, `IsActFallRockOnce` |
 | Gohma | `EggIndex`, `GroundModeEnterLife`, `IsForceLandBattle`, `IsForceClimb`, `IsForceCeilingBattle`, `IsClimbFromOutside`, `IsJumpOffImmediately`, `IsStartSpawnEgg`, `IsLeaveMove`, `IsFinishClimb` (all `DungeonBossGohma_`) |
-| Phantom Ganon | `Ganondorf_Common_ShootLioghtBallIndex`, `_CurrentDarknessAuraType`, `_IsCompletedFirstRally`, `_IsFirstAttackSecondHalfBattle`, `_IsDoFirstAttackAfterForceSpecialAttack`, `_IsForceSpecialAttack`, `DamageCountInLandBattle` |
+| Phantom Ganon | `Ganondorf_Common_ShootLioghtBallIndex`, `_CurrentDarknessAuraType`, `_IsCompletedFirstRally`, `_IsFirstAttackSecondHalfBattle`, `_IsDoFirstAttackAfterForceSpecialAttack`, `_IsForceSpecialAttack`, `DamageCountInLandBattle`, `IsFlyingBattleEnv`, `IsEstablishDisappear` (the sky or ground battle he is in, his ground fight's vanish; design-boss-sync-adult1 P6) |
 | Ganondorf | the same `Ganondorf_Common_` keys, his own `ShootLioghtBallIndex`, `FinalPhaseAttackActionNum`, `UseForceSpecialAttack`, `IsFinalPhaseStart`, `IsUnlockedBasicAttack` |
 | Morpha | `CheapCount`, `NextTentacleAttack`, `NowTentacleAttack`, `IsHalfPhase`, `IsHalfPhaseStart`, `IsHalfPhaseStartExecuted`, `IsFirstAttackExeced`, `IsSlamCleared`, `IsSpinCleared` |
 | Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait`, `LeftHandState`, `RightHandState` (the order each hand got last; design-boss-sync-adult2 P1) |
@@ -1249,8 +1249,12 @@ next samples (50 ms apart) bring the same change first, so there is no tug of wa
 and the roll target place (the copy's body follows the owner's motion), a key either side did not read, a key the
 game refuses (locked: asked again only when the owner's values change), and anything while the copy runs its own
 changes (`Member::runs_own`, from `CoopBossNative::Table::CopiesRunningOwn`). A copy still sends nothing; made ours,
-the hand-over's plan goes on as before. Log, once per boss: `<boss>: blackboard: a copy: its own AI's write of key
-0x... put back to its owner's value`; counts `copy_back`, `copy_refused`.
+the hand-over's plan goes on as before. Log, once per boss and key: `<boss>: blackboard: a copy: its own AI's write of
+key <name> (0x...) put back to its owner's value` (a refused key: `... left alone: a locked key`); a watched key
+(`kCopyWatchKeys`: Volvagia's `HoldingAppearHoleIndex`) every time, numbered, with `own <a> -> owner's <b> (frame <f>)`
+and a `(lag: cancels #n ...)` or `(catch-up: ...)` tag; when the boss is no longer listed (or a new game), one line per
+key: `<boss>: copy key <name> (0x...): N put back[, L lag pairs, C catch-ups, U uncancelled], M refused` (design
+boss-sync-adult1 r7-r9). Counts `copy_back`, `copy_refused`, `per_key`.
 
 **Every case with the same cause.** Every boss with carried keys (the table above: King Dodongo, Volvagia, Gohma,
 Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),

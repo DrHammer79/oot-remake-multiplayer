@@ -6,9 +6,18 @@ param([Parameter(Mandatory = $true)][ValidateSet('uninstall', 'reinstall')][stri
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'kit-paths.ps1')
 $kit = Split-Path -Parent $PSScriptRoot
-$exe = Get-KitHookshotExe (Get-KitHookshotGame $kit)
-$gameDir = if ($exe) { Split-Path -Parent $exe } else { '' }
-$why = Set-KitCharacterSelectFiles $kit $gameDir $Do
+# (Longshot 4, design-v4-kit-mods P4: a kit carrying Squadala's program acts on Squadala's profile mods, the folder its
+# start (longshot-install.ps1 Invoke-SquadalaCharacterSelect) puts his mod in; a game running from Squadala home is found)
+$modsDir = ''
+foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f)) { . (Join-Path $PSScriptRoot $f) } }
+if ((Get-Command Get-SquadalaProgramSource -ErrorAction SilentlyContinue) -and (Get-SquadalaProgramSource $kit)) {
+    $gameDir = Get-SquadalaHome
+    $modsDir = Join-Path $gameDir 'profile\mods'
+} else {
+    $exe = Get-KitHookshotExe (Get-KitHookshotGame $kit)
+    $gameDir = if ($exe) { Split-Path -Parent $exe } else { '' }
+}
+$why = Set-KitCharacterSelectFiles $kit $gameDir $Do $modsDir
 if ($why) { Write-Host "Nothing was changed: $why." -ForegroundColor Yellow; exit 1 }
 if ($Do -eq 'uninstall') {
     Write-Host 'Character Select (Snail''s mod) is taken out at this start: the game is built again without it (a few minutes),'

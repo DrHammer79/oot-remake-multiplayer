@@ -48,6 +48,24 @@ once from Desktop Mode (step 3) when a friend has a newer version. A kit older t
 one start file, `start-squadala.sh`: the update moves your menu entry and Steam entry over to it (if Steam was open,
 restart it once).
 
+## With your Longshot 4
+
+A kit made for Longshot 4 (it has `scripts/squadala-builders.json`) puts Squadala beside your own Longshot 4 instead of
+building the older game described on the rest of this page. **Your Longshot is only read, never changed.**
+
+- It looks for your Longshot (its launcher install first; from a terminal it can ask you for the folder). With none, or
+  another version, Squadala downloads its own copy of the program.
+- Squadala lives in `~/.local/share/squadala` (or `$SQUADALA_HOME`): the program and the co-op files in
+  `longshot-<version>/`, its own profile and saves in `profile/`. It uses Longshot's build cache, so a game you already
+  built there is mostly reused.
+- Saves are copied once: from this kit's older game (`data/game`) when it has one, else from your Longshot profile.
+  Both stay as they are.
+- `--rebuild` repairs: the program is written again and Longshot checks every file of the game folder.
+  `--game <your .nup>` names the game file. `--dlss`, `--fsr4` and `--pack` do nothing there yet, so other players show
+  as their names without a Link.
+- To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
+  (keep `squadala/profile/saves` if you want your saves).
+
 ## If something goes wrong
 
 The terminal says what happened and what to do. Common ones:
