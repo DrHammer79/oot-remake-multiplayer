@@ -27,6 +27,7 @@
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_side_game.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_hook.h"
@@ -428,6 +429,8 @@ CoopPauseMenu::Session SessionNow() {
         s.floor_switches = CoopSwitchStandMode::InForce();
         s.pause_world = CoopPauseWorldMode::InForce();
         s.hv = CoopHvMode::InForce();
+    s.side = CoopHvSideGame::MySide();
+    s.round_running = CoopHvSideGame::RoundRunning();
         s.dbno = rules.on;
         s.dbno_bleed_s = rules.bleed_s;
         s.dbno_revive_tenths = rules.revive_tenths;

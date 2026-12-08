@@ -251,10 +251,18 @@ at the next round. Only the host may change them, and only the host may start or
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has two pages of rows, turned by a "Page 1/2" row first (Find
-a game's): page 1 Villains, Villain lives, Hero respawns, Friendly fire; page 2 Bonus life, Wait after a loss, Wait
-after leaving, Rounds, and with rounds on Round goal and Round length. So no page passes 7 rows and none is more than
-three steps deep. The host's own values are kept in `coop-options.ini` (only the ones that differ from the defaults);
+Villains toggle. While Heroes vs Villains is on the page has three pages of rows, turned by a "Page 1/3" row first
+(Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
+Hero respawns; page 2 Friendly fire, Bonus life, Wait after a loss, Wait after leaving; page 3 Rounds, and with rounds
+on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`). So no page
+passes 7 rows and none is more than three steps deep. Race mode moved from Game rules into Game modes (an existing
+menu changed: to be agreed in review).
+
+Chat commands (built, `lichii/hook/coop_hv_side.{h,cpp}` the pure part, `coop_hv_side_game.cpp` the network):
+`/side` says your side; `/side hero`, `/side villain`, `/side switch` send `SIDE_PICK`; `/round` says the round;
+the host's `/round start` and `/round stop` send `ROUND_STATE`. The server's `SIDE_STATE` and `ROUND_STATE` come back
+as chat lines (your side, another player's change, a refusal's reason, a round's start, its last minute, its end and
+winner, a stop). The Commands page lists them. The host's own values are kept in `coop-options.ini` (only the ones that differ from the defaults);
 `lichii/hook/coop_hv_mode.{h,cpp}` holds the ones in force (the host's choice while hosting, what the host told a
 guest) and adds them to the shared `MOD_SETTINGS` list. A guest sees the host's values, fixed. Split-screen seats do
 not take part yet.

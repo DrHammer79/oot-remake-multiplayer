@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Heroes vs Villains (docs/heroes-villains.md "Sides" and "Winning and losing"), the pure part of the side pick and
+// the rounds: the `/side` and `/round` chat commands, and the session's sides and round as SIDE_STATE (581) and
+// ROUND_STATE (584) tell them, with the chat lines each change gives. No game, no network: coop_hv_side_game.cpp
+// sends SIDE_PICK (580) and the host's ROUND_STATE and feeds the server's answers in.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/messages.hpp"
+
+namespace CoopHvSide {
+
+struct Command {
+    enum class Kind {
+        side_show,    // "/side": this player's side
+        side,         // "/side hero", "/side villain", "/side switch": `side` (0, 1 or kHvSideOther)
+        side_bad,
+        round_show,   // "/round": the round
+        round_start,  // "/round start" (the host)
+        round_stop,   // "/round stop" (the host)
+        round_bad,
+    };
+    Kind kind = Kind::side_show;
+    std::uint8_t side = 0;
+    bool operator==(const Command&) const = default;
+};
+
+// "/side ..." or "/round ..." (case and spaces as the other commands: "/sidex" is not ours, it goes as chat).
+std::optional<Command> Parse(std::string_view text);
+
+// The session's sides and round, as the server last said. One per game (the glue keeps it under its mutex).
+class Book {
+public:
+    using Names = std::function<std::string(std::uint8_t)>;   // a player number's name ("P3" when none)
+
+    // A new connection: every player a Hero, no round.
+    void Reset();
+    // SIDE_STATE: the lines to show (`self` this game's player number). The first after a Reset says nothing of
+    // the others, only this player's own side when it is not a Hero.
+    std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name);
+    // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
+    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self);
+
+    coop::protocol::HvSide SideOf(std::uint8_t player) const;
+    const coop::protocol::RoundState& Round() const { return round_; }
+    bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
+
+    // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).
+    std::string SideLine(std::uint8_t self, bool mode_on) const;
+    std::string RoundLine(bool rounds_on) const;
+
+private:
+    std::array<coop::protocol::HvSide, coop::protocol::kMaxPlayers + 1> sides_{};   // [player], 0 unused
+    bool told_ = false;   // a SIDE_STATE came since the Reset
+    coop::protocol::RoundState round_{};
+};
+
+// "3:05" for 185 seconds.
+std::string Clock(std::uint16_t seconds);
+
+}  // namespace CoopHvSide
