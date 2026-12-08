@@ -507,6 +507,24 @@ while the sender's latest `PLAYER_FORM` is on, of the newest epoch, in the recei
 copy; it asks each move after its own newest once, in order, and starts from the newest move when it missed more
 than 8 or the epoch changed.
 
+### Horse hits (`HORSE_HIT`, anim-sync-all P3)
+
+Hitting another player's Epona ([puppet.md](puppet.md), [Riding](puppet.md#riding-issue-199)). Each game has its own
+Epona; the others see her as the stand-in `CoopRide_Epona`, which has her target sensor, her `SensorHitRef` and a
+Life of its own that the hook never lets reach 0 (`lichii/hook/coop_horse_hit.h`). When our own Link (or a piece he
+holds, or a shot we made) hits that copy, our game sends the hit to the horse's player, whose game replays it on its
+real Epona: her reaction (rearing, running off, throwing her rider) is her own game's, and the others see it through
+her pose and `PLAYER_RIDE`. No protocol bump: an older game skips the type. Types 575 to 579 are kept for it.
+
+| Type | Name | Channel | Body |
+|---|---|---|---|
+| 575 | `HORSE_HIT` | 2 | `u8` player field (the hitter), `u8` owner (the horse's player, 1 to 16, not the hitter), `u32` seq (the hitter's own count), `s32` amount (what the hitter's game counted on the copy, 0 or more), the hit record (38 x `u32`, as `DAMAGE`'s protocol 14 tail: the attacker pointer, words 0 and 1 and the present word 3 zero), 3 x `f32` where the hit landed, 3 x `f32` where the hitter stood (all finite). 186 bytes |
+
+- **To the owner only, while her horse is out.** The server passes a `HORSE_HIT` to the owner alone, with the hitter's number written in, only when the owner's latest `PLAYER_RIDE` is under 1 s old and says riding or free, and both are in the same scene. A hit naming its own sender as the owner is dropped.
+- **A ridden horse only with PvP on.** A hit can make Epona throw her rider, so a hit on a ridden horse passes only while PvP is on; a free horse always.
+- **10 a second per hitter.** More are dropped. Counted in `horse_hits_relayed`, `horse_hits_dropped` and `horse_hits_flood`.
+- **The owner decides.** Its game replays the record on its Epona through the game's own hit path (as a `DAMAGE` on an object); a game whose Epona is not out ignores it. `LICHII_COOP_HORSE_HIT=0` turns it off on that game (no Life held, nothing sent, nothing replayed).
+
 ### Emotes (`EMOTE`, protocol 17)
 
 `/wave`, `/yes`, `/no`, `/look`, `/here`, `/wow`, or `/emote <name>` in the chat box ([setup-emulator.md](setup-emulator.md#chat-commands), `lichii/hook/coop_emote.{h,cpp}`).

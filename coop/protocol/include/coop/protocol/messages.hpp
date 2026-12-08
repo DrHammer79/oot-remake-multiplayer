@@ -233,6 +233,7 @@ enum class MessageType : std::uint16_t {
   player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
   form_moves = 571,
   kill_credit = 572,
+  horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2602,6 +2603,23 @@ struct PvpStrike {
   bool operator==(const PvpStrike&) const = default;
 };
 
+// HORSE_HIT (anim-sync-all P3, docs/protocol.md "Horse hits"): the sender's own game hit `owner`'s Epona as its
+// copy (CoopRide_Epona, with her hit sensor and a Life its game never lets die). To the owner only; the owner's
+// game replays the hit on its real Epona, and her reaction (rearing, running off, throwing her rider) is its own.
+// record: the hit as the sender's game took it on the copy (as DAMAGE's protocol 14 tail: the attacker pointer,
+// words 0 and 1, and the present word 3 are zero). amount: what the sender's game counted on the copy (Life
+// +0x228), so the owner's damage step is given the same hit (as DAMAGE's amount).
+struct HorseHit {
+  std::uint8_t player_number = kPlayerSelf;  // the hitter: 0 from a client, 1 to 16 relayed
+  std::uint8_t owner = 0;                    // the horse's player, 1 to 16, not the hitter
+  std::uint32_t seq = 0;                     // the hitter's own count
+  std::int32_t amount = 0;                   // 0 or more
+  HitRecord record{};
+  Vec3 at{};    // where the hit landed (finite)
+  Vec3 from{};  // where the hitter stood (finite)
+  bool operator==(const HorseHit&) const = default;
+};
+
 // The victim's word on a strike (PVP_RESULT's result).
 enum class PvpOutcome : std::uint8_t {
   taken = 0,
@@ -2750,7 +2768,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit>;
 
 MessageType type_of(const Message& message);
 

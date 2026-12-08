@@ -4192,3 +4192,39 @@ TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's wo
   settings.settings[0].value += "A";
   CHECK(encode(settings, out) == Error::string_too_long);
 }
+
+TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
+  CHECK(static_cast<std::uint16_t>(MessageType::horse_hit) == 575);
+  CHECK(channel_of(MessageType::horse_hit) == kChannelOwnership);
+  HorseHit hit;
+  hit.owner = 2;
+  hit.seq = 9;
+  hit.amount = 4;
+  for (std::size_t i = 0; i < kHitRecordWords; ++i) hit.record[i] = 0x2000u + static_cast<std::uint32_t>(i);
+  hit.at = {1.0f, 2.0f, 3.0f};
+  hit.from = {0.0f, 2.0f, 2.0f};
+  const Message m = hit;
+  CHECK(check_received(m, Sender::client, kChannelOwnership) == Error::none);
+  CHECK(check_received(m, Sender::client, kChannelSession) == Error::wrong_channel);
+  Bytes b = must_encode(m);
+  CHECK(b.size() == kHeaderSize + 186);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<HorseHit>(back) == hit);
+  b[kHeaderSize + 1] = 0;  // no owner
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  HorseHit own = hit;
+  own.player_number = 2;
+  CHECK(encode(own, out) == Error::bad_value);  // nobody hits its own horse here
+  HorseHit nan = hit;
+  nan.from[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(nan, out) == Error::bad_value);
+  HorseHit less = hit;
+  less.amount = -1;
+  CHECK(encode(less, out) == Error::bad_value);
+  Message relayed = hit;
+  CHECK_FALSE(set_sender(relayed, 2));
+  CHECK(set_sender(relayed, 1));
+  CHECK(std::get<HorseHit>(relayed).player_number == 1);
+}

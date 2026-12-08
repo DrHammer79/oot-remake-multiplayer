@@ -83,6 +83,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
+#include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_life_gauge.h"
@@ -3455,6 +3456,22 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 CoopPvpNative::TheCopySteps().Note(hit);
             }
         }
+        // anim-sync-all P3 (coop_horse_hit.h): another player's horse copy's hits, noted here as a _Pvp copy's are.
+        if (taken_copy && CoopHorseHit::TheLives().Holds(a) &&
+            CoopHorseHit::TheSteps().Moved(a, CoopHitReplay::Fingerprint(*taken_copy),
+                                           replay_taken != CoopHitReplay::kNoId)) {
+            CoopPvpNative::CopyStepHit hit;
+            hit.life = a;
+            hit.sum = *sum;
+            if (std::int32_t hurt = 0; CoopRuntime::Read(a + CoopPvpNative::kCopyLifeHurt, &hurt, sizeof hurt)) {
+                hit.sum = hurt;
+            }
+            if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, hit.record.data(), sizeof hit.record) &&
+                CoopPvpNative::RecordHasAttack(hit.record)) {
+                hit.attacker = CoopHitReplay::ResolveAttacker(hit.record, CoopRuntimeRead);
+                CoopHorseHit::TheSteps().Note(hit);
+            }
+        }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
@@ -3524,6 +3541,15 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (CoopPvpNative::TheCopyLives().Holds(a)) {
             if (const auto life = life_now()) {
                 if (const auto held = CoopPvpNative::TheCopyLives().Step(a, *life, *sum)) {
+                    *sum = *held;
+                }
+            }
+        }
+        // anim-sync-all P3: a horse copy takes the hit and its reaction (the hitter's spark), never its death; her
+        // owner's game decides what the hit does to her (HORSE_HIT).
+        if (CoopHorseHit::TheLives().Holds(a)) {
+            if (const auto life = life_now()) {
+                if (const auto held = CoopHorseHit::TheLives().Step(a, *life, *sum)) {
                     *sum = *held;
                 }
             }
