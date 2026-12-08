@@ -230,7 +230,8 @@ Hard or not possible now, and why:
   banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs and the
-  enemy is not one of that boss's minions (below). A refused enemy is not asked again for 2 s.
+  enemy is not one of that boss's minions (below), or the enemy is within "Keep enemies near Heroes" metres (6) of a Hero
+  in its scene (the server measures it; a Hero's sight is U16, not checked yet). A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
   spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
@@ -297,10 +298,11 @@ setting:
 | Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
+| Keep enemies near Heroes (no take this close) | 6 m | 0 (off) to 30 m |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`, `hv_hop_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`, `hv_near_m`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -471,6 +473,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   no fall damage or odd camera after it.
 - **U15**: a door pass loads the room beyond (floor and walls there, nothing to fall through) and the door stays shut
   and locked for the Heroes, with the same small keys.
+- **U16**: a line of sight from a Hero's camera to an enemy, so a take in a Hero's view can be refused too: find a cheap
+  ray test in the game. Until then only the distance is kept (the server's).
 
 ## Human answers (2026-12-08)
 
@@ -489,3 +493,4 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 12. The spirit is a fairy and flies (it replaces the unseen spirit of answer 1).
 13. The fairy passes through doors, not walls, without opening or unlocking them.
 14. Villain fairies are seen by every player and cannot be hit, targeted, caught or interacted with.
+15. No takeover within a few metres of a Hero (6 m, a host setting) or in a Hero's sight.

@@ -4721,6 +4721,11 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     // Its own game's BOSS_ROOM says it is in the room; elsewhere in the dungeon the normal rules hold.
     t.boss_room = !c.boss_room_scene.empty() && c.boss_room_scene == c.scene &&
                   now_us - c.boss_room_us < kBossRoomFreshUs;
+    for (const auto& [other_id, other] : connections_) {
+      if (other.number == 0 || other.scene != o.scene || hv_.side(other.number) != protocol::HvSide::hero) continue;
+      const auto far = distance_to(other, o, now_us);
+      if (far && (!t.hero_m || *far < *t.hero_m)) t.hero_m = *far;
+    }
   }
   const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);
   if (why != PossessReason::none) {

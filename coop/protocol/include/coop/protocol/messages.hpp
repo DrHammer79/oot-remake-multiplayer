@@ -2781,8 +2781,9 @@ enum class PossessReason : std::uint8_t {
   event_or_boss_room = 9,
   leash = 10,  // released: too far from the take place
   lives_spent = 11,  // refused: the Villain has no life left
+  near_hero = 12,    // refused: the enemy is too near a Hero (hv_near_m)
 };
-inline constexpr std::uint8_t kMaxPossessReason = 11;
+inline constexpr std::uint8_t kMaxPossessReason = 12;
 
 // POSSESS_STATE (583): a possession began, ended or was refused. `player_number` is the Villain. From the server to
 // all on a take (possessed) and to the asker on a refusal; from the Villain's game on a release or a death (killer: the

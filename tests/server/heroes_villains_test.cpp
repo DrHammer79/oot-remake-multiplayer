@@ -78,7 +78,7 @@ TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ran
   CHECK(s.leave_s == 3);                 // another mod's key is not ours
   CHECK(s.hop_s == 3);                   // not sent: the default
   const HvSettings zero = hv_settings_of({{"coop", "hv_eject_s", "0"}, {"coop", "hv_leave_s", "0"},
-                                          {"coop", "hv_hop_s", "0"}});
+                                          {"coop", "hv_hop_s", "0"}, {"coop", "hv_near_m", "99"}});
   CHECK(zero.eject_s == 0);              // every wait can be off
   CHECK(zero.leave_s == 0);
   CHECK(zero.hop_s == 0);
@@ -190,6 +190,21 @@ TEST_CASE("heroes villains: every refused take, the lock's release, cooldowns, a
   hv.took(3, kOther, 2, 60 * kS);
   r = hv.leave(3, 60 * kS);
   CHECK(r.unlock == std::vector<ObjectId>{kOther});
+}
+
+TEST_CASE("heroes villains: no take of an enemy near a Hero, by the host's metres") {
+  HvTarget near = kFine;
+  near.hero_m = 6.0;
+  HvSettings s = on(1);
+  HeroesVillains hv = with(2, s);
+  hv.pick(2, 1, 0);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::near_hero);
+  near.hero_m = 6.5;
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::none);
+  s.near_m = 0;  // off
+  hv.set_settings(s, 0);
+  near.hero_m = 0.0;
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::none);
 }
 
 TEST_CASE("heroes villains: who may hit whom") {
