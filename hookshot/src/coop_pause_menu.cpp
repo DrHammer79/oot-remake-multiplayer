@@ -367,6 +367,7 @@ const char* PageWord(Page page) {
     case Page::kDownButNotOut: return "down-but-not-out";
     case Page::kSharedItems: return "shared-items";
     case Page::kDifficulty: return "difficulty";
+    case Page::kGameModes: return "game-modes";
     }
     return "unknown";
 }
@@ -531,6 +532,69 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     out.push_back({hearts, Act::kDbnoHearts,
                    mine ? std::string("The hearts a revived player gets back (0.5 to 20, as /dbno hearts).")
                         : dbno_help});
+}
+
+void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
+    // Heroes vs Villains (docs/heroes-villains.md "Host options"): the host's own values count at once (the server
+    // takes them; a change in a round at the next round); a guest sees the host's, fixed.
+    namespace proto = coop::protocol;
+    const proto::HvSettings& s = guest ? session_.hv : options_.hv;
+    const char* const kHostOnly = "Only the host changes this; it shows what the host chose.";
+    const auto help = [&](const char* mine) { return std::string(guest ? kHostOnly : mine); };
+    const auto count = [](int v) { return v == proto::kHvUnlimited ? std::string("Unlimited") : std::to_string(v); };
+    Row on = Toggle("Heroes vs Villains", s.on);
+    on.fixed = guest;
+    const auto choice = [&](const char* name, std::string value, Act act, const char* what) {
+        Row r = Choice(name, std::move(value));
+        r.fixed = guest;
+        r.left = r.right = !guest;
+        out.push_back({r, act, help(what)});
+    };
+    const auto toggle = [&](const char* name, bool v, Act act, const char* what) {
+        Row r = Toggle(name, v);
+        r.fixed = guest;
+        out.push_back({r, act, help(what)});
+    };
+    if (race != nullptr) out.push_back(*race);
+    out.push_back({on, Act::kHv,
+                   help("On: a player may pick the Villains (/side villain): a spirit no enemy sees, who takes over "
+                        "an enemy by touching it and fights the Heroes. Counts at once in a game you host.")});
+    if (!s.on) return;   // (its values only while it is on, so a dimmed list never runs on)
+    // Two pages of at most 7 rows, the Page row first (Find a game's): the page turns with Left, Right or A.
+    std::vector<Line> first(out.end() - (race != nullptr ? 2 : 1), out.end());
+    out.erase(out.end() - static_cast<std::ptrdiff_t>(first.size()), out.end());
+    const int page = std::clamp(hv_page_, 0, 1);
+    out.push_back({Choice("Page", std::to_string(page + 1) + "/2"), Act::kHvPage,
+                   "Left and Right (or A) turn the page of Heroes vs Villains values."});
+    if (page == 0) {
+        out.insert(out.end(), first.begin(), first.end());
+        choice("Villains", std::to_string(s.villains), Act::kHvVillains,
+               "How many players may be Villains at once (1 to 15). Lowered: the newest Villains become Heroes.");
+        choice("Villain lives", count(s.villain_lives), Act::kHvLives,
+               "How many taken enemies a Villain may lose (1 to 20, or Unlimited).");
+        choice("Hero respawns",
+               s.hero_respawns == proto::kHvByMode ? std::string("Automatic") : count(s.hero_respawns),
+               Act::kHvRespawns,
+               "How often a Hero may come back after being taken out (0 to 20, or Unlimited). Automatic: unlimited "
+               "in free play, 3 in rounds.");
+        toggle("Friendly fire", s.friendly_fire, Act::kHvFriendlyFire,
+               "On: Heroes can hurt each other. Villains never hurt each other.");
+        return;
+    }
+    choice("Bonus life", std::to_string(s.bonus_pct) + "%", Act::kHvBonus,
+           "Extra life a taken enemy gets, as a part of its own (0 to 400%).");
+    choice("Wait after a loss", std::to_string(s.eject_s) + " s", Act::kHvEject,
+           "How long a Villain waits to take another enemy after theirs was beaten (0 to 60 seconds).");
+    choice("Wait after leaving", std::to_string(s.leave_s) + " s", Act::kHvLeave,
+           "How long a Villain waits to take another enemy after leaving one (0 to 30 seconds).");
+    toggle("Rounds", s.rounds, Act::kHvRounds,
+           "Off: free play, no score. On: the host starts a round (/round start); the Heroes or the Villains win it.");
+    if (!s.rounds) return;
+    choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
+           "Survive: the Heroes win if one is up when the time runs out. Banish: the Heroes win when every Villain "
+           "has lost every life.");
+    choice("Round length", std::to_string(s.round_min) + " min", Act::kHvRoundMin,
+           "How long a round lasts (2 to 60 minutes).");
 }
 
 std::size_t Menu::HostRulesRow() const {
@@ -916,7 +980,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Action("Relay", options_.relay.empty() ? Ph("None") : options_.relay, true), Act::kRelay,
                        "The relay your next game uses: Settings > Hosting changes it."});
         break;
-    case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: {
+    case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
+    case Page::kGameModes: {
         // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
         // the design's order; Down but not out, Shared items and Difficulty are its child pages
         std::vector<Line> all;
@@ -936,6 +1001,12 @@ std::vector<Menu::Line> Menu::Lines() const {
             take({Act::kGoldSkulltulas, Act::kFloorSwitches});
             break;
         }
+        const bool hv_on = guest ? session_.hv.on : options_.hv.on;
+        if (page_ == Page::kGameModes) {
+            const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
+            HvLines(out, guest, race != all.end() ? &*race : nullptr);
+            break;
+        }
         std::vector<Line> difficulty;
         DifficultyLines(difficulty);
         if (page_ == Page::kDifficulty) {
@@ -950,7 +1021,13 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "revive hold and the hearts a revive gives."});
         out.push_back({PageRow("Difficulty", difficulty.empty() ? std::string() : difficulty.front().row.value),
                        Act::kOpenDifficulty, "How tough the enemies are: Automatic, Easy, Normal, Hard or Custom."});
-        take({Act::kRace, Act::kPartyWait, Act::kPauseWorld});
+        {
+            const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
+            const bool race_on = race != all.end() && race->row.on;
+            out.push_back({PageRow("Game modes", race_on ? "Race" : hv_on ? "Heroes vs Villains" : "Off"),
+                           Act::kOpenGameModes, "Race mode, and Heroes vs Villains."});
+        }
+        take({Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
                        "What the players share: Gold Skulltulas and floor switches."});
         break;
@@ -1182,7 +1259,8 @@ bool Menu::BackLeaves() const {
     case Page::kYourGame: case Page::kInvite: case Page::kConnection: case Page::kRules: case Page::kQuestion:
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
     case Page::kSetGame:
-    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: return true;
+    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
+    case Page::kGameModes: return true;
     }
     return true;
 }
@@ -1299,6 +1377,7 @@ void Menu::Open(Page page) {
     case Page::kDownButNotOut: Open(Page::kRules); Decide(Act::kOpenDownButNotOut); return;
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
+    case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
@@ -1894,6 +1973,7 @@ bool Menu::Press(Input input) {
         case Page::kDownButNotOut: Go(Page::kRules, Act::kOpenDownButNotOut); break;
         case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
+        case Page::kGameModes: Go(Page::kRules, Act::kOpenGameModes); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
@@ -2047,6 +2127,10 @@ void Menu::Decide(Act act) {
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
     case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
     case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
+    case Act::kOpenGameModes:
+        hv_page_ = 0;
+        Go(Page::kGameModes);
+        break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
@@ -2116,6 +2200,7 @@ void Menu::Decide(Act act) {
     case Act::kFindFilter:
     case Act::kFindSort:
     case Act::kFindPage:
+    case Act::kHvPage:
         Change(act, 1);
         break;
     case Act::kFindRefresh:   // (the list empties; the module asks again and hands the new one, SetFound)
@@ -2253,7 +2338,20 @@ void Menu::Decide(Act act) {
     case Act::kPvp:
     case Act::kPartyWait:
     case Act::kDbno:
+    case Act::kHv:
+    case Act::kHvFriendlyFire:
+    case Act::kHvRounds:
+    case Act::kHvGoal:
         Change(act, 0);   // (a toggle: A flips it)
+        break;
+    case Act::kHvVillains:
+    case Act::kHvLives:
+    case Act::kHvRespawns:
+    case Act::kHvBonus:
+    case Act::kHvRoundMin:
+    case Act::kHvEject:
+    case Act::kHvLeave:
+        Change(act, 1);
         break;
     case Act::kDbnoTime:
     case Act::kDbnoHold:
@@ -2316,6 +2414,10 @@ void Menu::Change(Act act, int step) {
     case Act::kFindSort:
         find_sort_ = (find_sort_ + (step < 0 ? CoopBrowse::kSorts - 1 : 1)) % CoopBrowse::kSorts;
         find_page_ = 0;
+        Clamp();
+        break;
+    case Act::kHvPage:   // (two pages: either way turns it)
+        hv_page_ = 1 - std::clamp(hv_page_, 0, 1);
         Clamp();
         break;
     case Act::kFindPage: {   // (round at both ends: ZR's rule, coop_list_pages.h)
@@ -2409,6 +2511,52 @@ void Menu::Change(Act act, int step) {
         options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kHv: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
+    case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
+    case Act::kHvLeave: {
+        if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
+        coop::protocol::HvSettings& s = options_.hv;
+        const auto flip = [&](bool& b) { b = step > 0 ? true : step < 0 ? false : !b; };
+        // The next value in `list` from `at` (wrapping; a value not in the list starts from the first).
+        const auto next = [&](std::initializer_list<int> list, int at) {
+            const std::vector<int> v(list);
+            auto i = std::find(v.begin(), v.end(), at);
+            const std::size_t n = v.size();
+            std::size_t k = i == v.end() ? 0 : std::size_t(i - v.begin());
+            k = step < 0 ? (k + n - 1) % n : (k + 1) % n;
+            return v[k];
+        };
+        constexpr int kU = coop::protocol::kHvUnlimited, kAuto = coop::protocol::kHvByMode;
+        switch (act) {
+        case Act::kHv: flip(s.on); break;
+        case Act::kHvFriendlyFire: flip(s.friendly_fire); break;
+        case Act::kHvRounds: flip(s.rounds); break;
+        case Act::kHvGoal:
+            s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
+                                                                  : coop::protocol::RoundGoal::survive;
+            break;
+        case Act::kHvVillains:
+            s.villains = std::uint8_t(next({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, s.villains));
+            break;
+        case Act::kHvLives:
+            s.villain_lives = std::uint8_t(next({kU, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20}, s.villain_lives));
+            break;
+        case Act::kHvRespawns:
+            s.hero_respawns = std::uint8_t(next({kAuto, kU, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20}, s.hero_respawns));
+            break;
+        case Act::kHvBonus:
+            s.bonus_pct = std::uint16_t(next({0, 25, 50, 75, 100, 150, 200, 300, 400}, s.bonus_pct));
+            break;
+        case Act::kHvRoundMin:
+            s.round_min = std::uint8_t(next({2, 3, 5, 10, 15, 20, 30, 45, 60}, s.round_min));
+            break;
+        case Act::kHvEject: s.eject_s = std::uint8_t(next({0, 3, 5, 10, 15, 20, 30, 45, 60}, s.eject_s)); break;
+        case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
+        default: break;
+        }
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
     case Act::kPvp: {
         const bool now = session_.rules ? session_.pvp : options_.pvp;
         const bool want = step > 0 ? true : step < 0 ? false : !now;
@@ -2867,6 +3015,7 @@ View Menu::view() const {
     case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
+    case Page::kGameModes: v.help_title = CoopI18n::Tr("Game modes"); break;
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:
@@ -3225,6 +3374,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenDownButNotOut: return Page::kDownButNotOut;
     case Act::kOpenSharedItems: return Page::kSharedItems;
     case Act::kOpenDifficulty: return Page::kDifficulty;
+    case Act::kOpenGameModes: return Page::kGameModes;
     default: return std::nullopt;
     }
 }

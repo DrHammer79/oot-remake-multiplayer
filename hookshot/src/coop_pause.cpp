@@ -26,6 +26,7 @@
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_hv_mode.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_hook.h"
@@ -426,6 +427,7 @@ CoopPauseMenu::Session SessionNow() {
         s.race = CoopRaceMode::InForce();
         s.floor_switches = CoopSwitchStandMode::InForce();
         s.pause_world = CoopPauseWorldMode::InForce();
+        s.hv = CoopHvMode::InForce();
         s.dbno = rules.on;
         s.dbno_bleed_s = rules.bleed_s;
         s.dbno_revive_tenths = rules.revive_tenths;
@@ -806,6 +808,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     CoopRaceMode::SetChoice(o.race);
     CoopSwitchStandMode::SetChoice(o.floor_switches);
     CoopPauseWorldMode::SetChoice(o.pause_world);
+    CoopHvMode::SetChoice(o.hv);
     HosCoopHostOptions h{};
     h.size = sizeof h;
     h.name = o.name.c_str();
@@ -1010,6 +1013,7 @@ void Save() {
     CoopVoice::SetMicrophone(g_menu.options().voice_mic);   // and its microphone
     MicRows();   // (voice just turned on: the Microphone row's list)
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
+    CoopHvMode::SetChoice(g_menu.options().hv);   // Heroes vs Villains: a host's change counts at once
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
     g_reconnect_on = g_menu.options().reconnect;

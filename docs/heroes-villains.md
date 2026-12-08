@@ -249,6 +249,16 @@ same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
 at the next round. Only the host may change them, and only the host may start or stop a round.
 
+In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
+"Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
+Villains toggle. While Heroes vs Villains is on the page has two pages of rows, turned by a "Page 1/2" row first (Find
+a game's): page 1 Villains, Villain lives, Hero respawns, Friendly fire; page 2 Bonus life, Wait after a loss, Wait
+after leaving, Rounds, and with rounds on Round goal and Round length. So no page passes 7 rows and none is more than
+three steps deep. The host's own values are kept in `coop-options.ini` (only the ones that differ from the defaults);
+`lichii/hook/coop_hv_mode.{h,cpp}` holds the ones in force (the host's choice while hosting, what the host told a
+guest) and adds them to the shared `MOD_SETTINGS` list. A guest sees the host's values, fixed. Split-screen seats do
+not take part yet.
+
 ### Bosses, cutscenes, dungeons and shared progress
 
 - **Bosses**: never possessed. A boss room (`BOSS_ROOM` active in the Villain's scene) releases a possession and
@@ -292,7 +302,7 @@ other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 | Piece | Game pane / texture / sound |
 |---|---|
 | Side pick | The `/side` chat command (chat box, as `/teleport`), and a Choice row "Side: Hero / Villain" on the co-op settings page (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row) and the same row in the Hookshot overlay. The game's move and decide sounds |
-| Host settings | Toggle and Choice rows under the PvP row, both menus |
+| Host settings | Game rules > Game modes: Toggle and Choice rows (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row), both menus |
 | Mob take | Nothing on screen: the spirit runs into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
 | HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
