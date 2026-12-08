@@ -1357,14 +1357,14 @@ try {
         [System.IO.File]::WriteAllBytes($csOwnStamp, $csOwnKept)
         $csMake = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\make_kit_hookshot.ps1')
         foreach ($csBat in 'Uninstall Character Select.bat', 'Reinstall Character Select.bat') {
-            $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
+            $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\Tools\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
             Check ($csCode.Count -eq 1 -and $csCode[0] -like '*scripts\character-select.ps1*' -and $csCode[0] -like '*Start Squadala.bat*' -and $csMake.Contains("'$csBat'")) "$($csBat): one command line (an update may replace it while it runs), runs the start, in the kit"
         }
         # "Start Squadala Local Co-op.bat" (0.13.0; phase 2 of design-local-coop-layouts): one line too, its own zip check,
         # no argument: OOT_COOP_LOCAL_SETUP=1 (Read-KitLocalPlayers opens the setup window), or the count as its first
         # argument handed to Read-KitLocalPlayers by OOT_COOP_LOCAL_PLAYERS, then the same start.
         $lcCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\kit\Start Squadala Local Co-op.bat') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
-        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0scripts\start.ps1" (*' -and
+        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0Squadala files\scripts\start.ps1" (*' -and
                $lcCode[0] -notmatch 'choice ' -and ([regex]::Matches($lcCode[0], 'call "%~dp0Start Squadala\.bat"')).Count -eq 4 -and
                ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_PLAYERS=[234]"')).Count -eq 3 -and ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_SETUP=1"')).Count -eq 1 -and
                $lcCode[0] -notmatch 'start\.ps1" %\*') 'Start Squadala Local Co-op.bat: one line, zip check, the setup window (or its argument 2/3/4), then Start Squadala.bat, in the kit'
@@ -2122,9 +2122,13 @@ exit 0
 # --- "Start Squadala.bat" (start.ps1, start-checks.ps1): the one entry point of the Hookshot-only kit and each
 # thing that could go wrong before the game starts. play.ps1 is a stub here: it writes what it was given.
 . (Join-Path $kitSrc 'scripts\start-checks.ps1')
-# (a short name: the kits made under it are checked against start-checks.ps1's 80-letter limit, and the TEMP of GitHub's
-# runners, C:\Users\runneradmin\AppData\Local\Temp\, is 40 letters already; "oot-start-test-<8>\kits\O'Brien's kit" made 82)
-$sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+# (a short base on the system drive, never under TEMP: the kits made under it are checked against start-checks.ps1's
+# 80-letter limit, and a TEMP is as long as the user's name (GitHub's runners: C:\Users\runneradmin\AppData\Local\Temp\,
+# 40 letters), so a kit there passed on one PC and was 'long' on another. The limit cases below are made to the letter.
+# A system drive that refuses a folder: TEMP, and the limit cases say so if it is too long for them.)
+$sk = Join-Path "$env:SystemDrive\" ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try { New-Item -ItemType Directory -Force -Path $sk -ErrorAction Stop | Out-Null }
+catch { $sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6)) }
 try {
     # Still in the zip: Windows' temp copy of an open zip, a folder named like the zip, anywhere under TEMP.
     Check (Test-KitInZip 'C:\Users\x\AppData\Local\Temp\Temp1_oot-coop-v1.zip\oot-coop-v1' '') 'in zip: Temp1_<zip> folder'
@@ -2137,6 +2141,8 @@ try {
     Check ((Get-KitPathProblem "C:\Spiele\Zelda $([char]0x00DC)berall" @()) -eq 'unicode') 'path: a letter outside ASCII'
     Check ((Get-KitPathProblem "C:\Users\x\$([char]0x5C71)$([char]0x7530)\oot-coop" @()) -eq 'unicode') 'path: a user folder in Japanese'
     Check ((Get-KitPathProblem ('C:\' + ('a' * 90)) @()) -eq 'long') 'path: too long'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 77)) @()) -eq '') 'path: 80 letters is the limit, still fine'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 78)) @()) -eq 'long') 'path: 81 letters is too long'
     Check ((Get-KitPathProblem 'C:\My Games\OoT Co-op' @()) -eq '') 'path: spaces are fine'
     foreach ($p in 'onedrive', 'unicode', 'long', 'readonly') { Check ([bool](Get-KitPathProblemText $p)) "path: '$p' has a plain-words text" }
     # The folder a kit is copied to: free, else the next name.
@@ -2201,10 +2207,13 @@ try {
         Check (-not $threw -and $n -eq '' -and $c -eq '') "row 505: a kit on a gone drive has no name and no game file to take (no throw) [$threw]"
     }
 
-    # Whole starts of a Hookshot-only kit, with a stub play.ps1.
+    # Whole starts of a Hookshot-only kit, with a stub play.ps1. A clean kit (design-kit-cleanup K2): $Dir is its home,
+    # "<top>\Squadala files"; the top holds Start Squadala.bat and Tools\ (TopOf).
+    function TopOf([string]$Dir) { if ((Split-Path -Leaf $Dir) -eq 'Squadala files') { Split-Path -Parent $Dir } else { $Dir } }
     function New-StartKit([string]$Dir) {
-        Copy-KitFile (Join-Path $kitSrc 'Start Squadala.bat') (Join-Path $Dir 'Start Squadala.bat')
-        foreach ($f in 'start.ps1', 'start-checks.ps1', 'kit-paths.ps1', 'windows-checks.ps1') { Copy-KitFile (Join-Path $kitSrc "scripts\$f") (Join-Path $Dir "scripts\$f") }
+        Copy-KitFile (Join-Path $kitSrc 'Start Squadala.bat') (Join-Path (TopOf $Dir) 'Start Squadala.bat')
+        New-Item -ItemType Directory -Force -Path (Join-Path (TopOf $Dir) 'Tools') | Out-Null
+        foreach ($f in 'start.ps1', 'start-checks.ps1', 'kit-paths.ps1', 'windows-checks.ps1', 'kit-layout.ps1') { Copy-KitFile (Join-Path $kitSrc "scripts\$f") (Join-Path $Dir "scripts\$f") }
         Write-File "$Dir\scripts\play.ps1" ("param([string]`$Mode, [switch]`$Hookshot, [switch]`$NoUpdate)`r`n" +
             "[System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent `$PSScriptRoot) 'played.txt'), `"`$Mode `$Hookshot `$NoUpdate `$env:OOT_COOP_KIT`")`r`n" +
             # (OOT_TEST_PLAY_GATE: the game "runs" until the test makes that file, so a start holds the kit's start lock for as long as
@@ -2229,30 +2238,46 @@ try {
         $in = Join-Path $sk 'answer.txt'
         [System.IO.File]::WriteAllText($in, "$Answer`r`n")
         Set-StartEnv $true
-        try { $o = (cmd /c "call `"$Kit\$Bat`" -NoUpdate < `"$in`"" 2>&1) -join '|'; $c = $LASTEXITCODE }
+        try { $o = (cmd /c "call `"$(TopOf $Kit)\$Bat`" -NoUpdate < `"$in`"" 2>&1) -join '|'; $c = $LASTEXITCODE }
         finally { Set-StartEnv $false }
         return @($c, $o)
     }
-    $k = Join-Path $sk 'kits\OoT Co-op'
+    $k = Join-Path $sk 'kits\OoT Co-op\Squadala files'
     New-StartKit $k
     $r = Start-Kit $k
     Check ($r[0] -eq 0 -and (Read-File "$k\played.txt") -eq "choose True True $k") "start: a good kit hands over to play.ps1 choose -Hookshot with the kit named [$($r[1])] [$(Read-File "$k\played.txt")]"
     # (kit-friction review) a ' in the kit's path: the Windows checks get the folder from a variable, never in their code
-    $ka = Join-Path $sk "kits\O'Brien's kit"
+    $ka = Join-Path $sk "kits\O'Brien's kit\Squadala files"
     New-StartKit $ka
     $r = Start-Kit $ka
     Check ($r[0] -eq 0 -and (Read-File "$ka\played.txt") -eq "choose True True $ka" -and (Test-Path -LiteralPath "$ka\logs\windows-checks.txt") -and $r[1] -notmatch 'Unexpected token') "start: a kit path with an apostrophe starts, the Windows checks ran [$($r[1])]"
-    Remove-Item -LiteralPath $ka -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (TopOf $ka) -Recurse -Force -ErrorAction SilentlyContinue
+    # The 80-letter limit on both sides, measured on the TOP the player picked (as up to 0.13.x; the home is 15 deeper):
+    # a top of exactly 80 starts with no copy offer, 81 is 'long' (answer no: no copy, says where to move it).
+    $lim = Join-Path $sk 'lim'
+    $pad = 80 - $lim.Length - 1
+    if ($pad -lt 1) { Check $false "start: the test base $sk is too long for the 80-letter limit cases" } else {
+        $t80 = Join-Path $lim ('k' * $pad); $k80 = Join-Path $t80 'Squadala files'
+        New-StartKit $k80
+        $r = Start-Kit $k80
+        Check ($t80.Length -eq 80 -and $r[0] -eq 0 -and (Read-File "$k80\played.txt") -eq "choose True True $k80" -and $r[1] -notmatch 'too long') "start: a top of exactly 80 letters (home $($k80.Length)) starts, no copy offer [$($r[1])]"
+        Remove-Item -LiteralPath $t80 -Recurse -Force -ErrorAction SilentlyContinue
+        $t81 = Join-Path $lim ('k' * ($pad + 1)); $k81 = Join-Path $t81 'Squadala files'
+        New-StartKit $k81
+        $r = Start-Kit $k81 'n'
+        Check ($t81.Length -eq 81 -and $r[0] -ne 0 -and $r[1] -match 'too long for the game build' -and $r[1] -match 'Move this kit folder' -and -not (Test-Path -LiteralPath "$k81\played.txt")) "start: a top of 81 letters is too long, answer no: no copy, says where to move it [$($r[1])]"
+        Remove-Item -LiteralPath $lim -Recurse -Force -ErrorAction SilentlyContinue
+    }
     # A desktop shortcut to another kit is moved to the kit started last; its name up to v0.11.2 ("Play OoT Co-op",
     # to "Start OoT Co-op.bat") becomes "Play Squadala".
     $sh = New-Object -ComObject WScript.Shell
     $l = $sh.CreateShortcut("$sk\desk\Play OoT Co-op.lnk"); $l.TargetPath = "$old\Start OoT Co-op.bat"; $l.Save()
     [void](Start-Kit $k)
     Check (-not (Test-Path -LiteralPath "$sk\desk\Play OoT Co-op.lnk") -and (Test-Path -LiteralPath "$sk\desk\Play Squadala.lnk")) 'start: the old desktop shortcut "Play OoT Co-op" is now "Play Squadala"'
-    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$k\Start Squadala.bat") 'start: the desktop shortcut follows the kit started last'
+    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$(TopOf $k)\Start Squadala.bat") 'start: the desktop shortcut follows the kit started last (the top of a clean kit)'
     $l = $sh.CreateShortcut("$sk\desk\Play Squadala.lnk"); $l.TargetPath = "$old\Start Squadala.bat"; $l.Save()
     [void](Start-Kit $k)
-    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$k\Start Squadala.bat") 'start: "Play Squadala" follows the kit started last too'
+    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$(TopOf $k)\Start Squadala.bat") 'start: "Play Squadala" follows the kit started last too'
     Remove-Item -LiteralPath "$sk\desk\Play Squadala.lnk" -Force
     # Started from inside the zip (only the .bat unpacked to a temp folder): the .bat itself says so.
     $z = Join-Path $sk 'Temp1_oot-coop.zip'
@@ -2260,7 +2285,7 @@ try {
     $r = Start-Kit $z
     Check ($r[0] -ne 0 -and $r[1] -match 'still inside its zip' -and $r[1] -match 'Extract All') "start: only the .bat (from an open zip): says unzip first [$($r[1])]"
     # The whole kit run from Windows' temp copy of the zip.
-    $zk = Join-Path $tmpFor 'Temp1_oot-coop.zip\oot-coop'
+    $zk = Join-Path $tmpFor 'Temp1_oot-coop.zip\oot-coop\Squadala files'
     New-StartKit $zk
     $r = Start-Kit $zk
     Check ($r[0] -ne 0 -and $r[1] -match 'still inside its zip' -and -not (Test-Path "$zk\played.txt")) "start: the kit in TEMP: says unzip first, no game [$($r[1])]"
@@ -2305,7 +2330,7 @@ try {
     $r = Start-Kit $k
     Check ($r[0] -eq 0) "start: after the first window ends, a start works again [$($r[1])]"
     # A folder the build cannot use (letters outside ASCII), no game yet: asked once; no -> what to do, no game.
-    $uk = Join-Path $sk "kits\Zelda $([char]0x00DC)ber"
+    $uk = Join-Path $sk "kits\Zelda $([char]0x00DC)ber\Squadala files"
     New-StartKit $uk
     $r = Start-Kit $uk 'n'
     Check ($r[0] -ne 0 -and $r[1] -match 'letters the game build cannot handle' -and $r[1] -match 'yourself' -and -not (Test-Path "$uk\played.txt")) "start: a unicode path, answer no: says where to move it [$($r[1])]"
@@ -2320,7 +2345,7 @@ try {
 $startLine = @(Get-Content (Join-Path $kitSrc 'Start Squadala.bat') | Where-Object { $_ -and $_ -notmatch '^(@echo off|rem )' })
 Check ($startLine.Count -eq 1 -and $startLine[0] -match 'scripts\\start\.ps1" %\*' -and $startLine[0] -match '& exit /b 0$') 'Start Squadala.bat: start.ps1, one line'
 Check (-not (Test-Path -LiteralPath (Join-Path $kitSrc 'Start OoT Co-op.bat'))) 'one start file: no Start OoT Co-op.bat (its old name, up to v0.11.3) in the kit'
-Check (@(Get-Content (Join-Path $kitSrc 'README.txt')).Count -le 10) 'README.txt: ten lines at most'
+Check (@(Get-Content (Join-Path $kitSrc 'Tools\README.txt')).Count -le 10) 'README.txt: ten lines at most'
 # --- hs-missing: Host-/Join-Hookshot.bat with no co-op Hookshot game say why in plain words and offer the build ---
 $hm = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-hs-missing-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 try {

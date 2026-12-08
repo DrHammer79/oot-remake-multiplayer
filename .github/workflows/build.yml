@@ -502,6 +502,8 @@ jobs:
       - name: Kit layout tests
         timeout-minutes: 10
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_layout_test.ps1
+      - name: Kit clean layout tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_clean_layout_test.ps1
       - name: Kit path check tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/paths_test.ps1
       - name: Kit Longshot 4 install tests
