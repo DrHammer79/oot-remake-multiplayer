@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Heroes vs Villains in the server (server/heroes_villains.hpp, docs/heroes-villains.md "Rules").
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <vector>
+
+#include "coop/protocol/heroes_villains.hpp"
+#include "heroes_villains.hpp"
+
+using namespace coop::protocol;
+using coop::server::HeroesVillains;
+using coop::server::HvResult;
+using coop::server::HvTarget;
+
+namespace {
+constexpr std::uint64_t kS = 1'000'000;
+const ObjectId kEnemy{ObjectKind::placed, 0, 7};
+const ObjectId kOther{ObjectKind::placed, 0, 8};
+const HvTarget kFine{true, false, false, true, false};
+
+template <typename T>
+std::vector<T> all_of(const HvResult& r, std::uint8_t to = 0) {
+  std::vector<T> out;
+  for (const auto& o : r.out) {
+    if (o.to != to) continue;
+    if (const auto* m = std::get_if<T>(&o.message)) out.push_back(*m);
+  }
+  return out;
+}
+
+std::optional<SideEntry> entry(const SideState& s, std::uint8_t player) {
+  for (const SideEntry& e : s.players) {
+    if (e.player == player) return e;
+  }
+  return std::nullopt;
+}
+
+HvSettings on(std::uint8_t villains = 1) {
+  HvSettings s;
+  s.on = true;
+  s.villains = villains;
+  return s;
+}
+
+// Players 1 to n in, the mode on with `s`.
+HeroesVillains with(std::uint8_t n, const HvSettings& s) {
+  HeroesVillains hv;
+  for (std::uint8_t p = 1; p <= n; ++p) hv.join(p, 0);
+  hv.set_settings(s, 0);
+  return hv;
+}
+
+PossessState from_game(PossessStatus status, std::uint8_t killer = 0, const ObjectId& id = kEnemy) {
+  return PossessState{0, id, 0, status, PossessReason::none, killer, 0};
+}
+}  // namespace
+
+TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ranges and back") {
+  CHECK(hv_settings_of({}) == HvSettings{});
+  CHECK(hv_hero_respawns(HvSettings{}) == kHvUnlimited);
+  HvSettings rounds;
+  rounds.rounds = true;
+  CHECK(hv_hero_respawns(rounds) == kHvRoundRespawns);
+  const HvSettings s = hv_settings_of({{"coop", "heroes_villains", "on"}, {"coop", "hv_villains", "40"},
+                                       {"coop", "hv_villain_lives", "unlimited"}, {"coop", "hv_hero_respawns", "0"},
+                                       {"coop", "hv_bonus_pct", "250"}, {"coop", "hv_round_min", "1"},
+                                       {"coop", "hv_eject_s", "x"}, {"coop", "hv_round_goal", "banish"},
+                                       {"other", "hv_leave_s", "9"}});
+  CHECK(s.on);
+  CHECK(s.villains == kMaxPlayers - 1);  // clamped
+  CHECK(s.villain_lives == kHvUnlimited);
+  CHECK(hv_hero_respawns(s) == 0);       // 0 is a number here: no respawn
+  CHECK(s.bonus_pct == 250);
+  CHECK(s.round_min == 2);               // clamped
+  CHECK(s.eject_s == 10);                // not a number: the default
+  CHECK(s.goal == RoundGoal::banish);
+  CHECK(s.leave_s == 3);                 // another mod's key is not ours
+  CHECK(hv_settings_of(hv_setting_entries(s)) == s);
+  CHECK(hv_kind("Enemy_Stalchild"));
+  CHECK_FALSE(hv_kind("Enemy_Gohma"));
+}
+
+TEST_CASE("heroes villains: sides, the host's number, a switch, a downed Hero, lowering and mode off") {
+  HeroesVillains off;
+  off.join(1, 0);
+  HvResult r = off.pick(1, 1, 0);
+  REQUIRE(all_of<SideState>(r, 1).size() == 1);
+  CHECK(entry(all_of<SideState>(r, 1)[0], 1)->reason == SideReason::mode_off);
+  CHECK(off.side(1) == HvSide::hero);
+
+  HeroesVillains hv = with(3, on(1));
+  r = hv.pick(2, 1, 0);
+  CHECK(hv.side(2) == HvSide::villain);
+  REQUIRE(all_of<SideState>(r).size() == 1);  // to all
+  r = hv.pick(3, kHvSideOther, 0);
+  CHECK(hv.side(3) == HvSide::hero);
+  CHECK(entry(all_of<SideState>(r, 3)[0], 3)->reason == SideReason::villains_full);
+  hv.pick(2, kHvSideOther, 0);  // back to Hero: a place frees
+  CHECK(hv.side(2) == HvSide::hero);
+
+  // A downed Hero switches once up.
+  hv.dbno(3, DbnoState::downed, 0);
+  r = hv.pick(3, 1, 0);
+  CHECK(entry(all_of<SideState>(r, 3)[0], 3)->reason == SideReason::downed);
+  CHECK(hv.side(3) == HvSide::hero);
+  hv.dbno(3, DbnoState::up, 0);
+  CHECK(hv.side(3) == HvSide::villain);
+
+  // The host lowers the number: the newest Villain goes, its possession released.
+  HvSettings two = on(2);
+  hv.set_settings(two, 0);
+  hv.pick(1, 1, 0);  // newest
+  hv.took(1, kEnemy, 4, 0);
+  r = hv.set_settings(on(1), 0);
+  CHECK(hv.side(1) == HvSide::hero);
+  CHECK(hv.side(3) == HvSide::villain);
+  CHECK(entry(all_of<SideState>(r)[0], 1)->reason == SideReason::lowered);
+  CHECK(r.unlock == std::vector<ObjectId>{kEnemy});
+  REQUIRE(all_of<PossessState>(r).size() == 1);
+  CHECK(all_of<PossessState>(r)[0].status == PossessStatus::released);
+
+  // Mode off: every Villain a Hero, every possession released.
+  hv.took(3, kOther, 2, 0);
+  r = hv.set_settings(HvSettings{}, 0);
+  CHECK(hv.side(3) == HvSide::hero);
+  CHECK(r.unlock == std::vector<ObjectId>{kOther});
+  CHECK(all_of<PossessState>(r)[0].reason == PossessReason::mode_off);
+  CHECK(entry(all_of<SideState>(r)[0], 3)->reason == SideReason::mode_off);
+}
+
+TEST_CASE("heroes villains: every refused take, the lock's release, cooldowns, a death and its kill") {
+  HvSettings s = on(2);
+  s.villain_lives = 2;
+  HeroesVillains hv = with(3, s);
+  CHECK(HeroesVillains{}.check_take(1, kEnemy, "Enemy_Stalchild", kFine, 0) == PossessReason::mode_off);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", kFine, 0) == PossessReason::not_villain);
+  hv.pick(2, 1, 0);
+  hv.pick(3, 1, 0);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Gohma", kFine, 0) == PossessReason::kind);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", HvTarget{}, 0) == PossessReason::dead_or_gone);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", {true, true, false, true, false}, 0) ==
+        PossessReason::dead_or_gone);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", {true, false, true, true, false}, 0) ==
+        PossessReason::boss_or_group);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", {true, false, false, false, false}, 0) == PossessReason::range);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", {true, false, false, true, true}, 0) ==
+        PossessReason::event_or_boss_room);
+  REQUIRE(hv.check_take(2, kEnemy, "Enemy_Stalchild", kFine, 0) == PossessReason::none);
+  HvResult r = hv.took(2, kEnemy, 5, 0);
+  CHECK(all_of<PossessState>(r)[0] == PossessState{2, kEnemy, 5, PossessStatus::possessed, PossessReason::none, 0, 0});
+  CHECK(hv.check_take(3, kEnemy, "Enemy_Stalchild", kFine, 0) == PossessReason::taken);  // another Villain's
+  CHECK(hv.check_take(2, kOther, "Enemy_Stalchild", kFine, 0) == PossessReason::taken);  // one at a time
+
+  // Not its possession: dropped.
+  CHECK_FALSE(hv.from_owner(2, from_game(PossessStatus::released, 0, kOther), 0, r));
+  CHECK_FALSE(hv.from_owner(3, from_game(PossessStatus::released), 0, r));
+
+  // A leave: the leave cooldown (3 s).
+  r = {};
+  REQUIRE(hv.from_owner(2, from_game(PossessStatus::released), 10 * kS, r));
+  CHECK(r.unlock == std::vector<ObjectId>{kEnemy});
+  CHECK(all_of<PossessState>(r)[0].cooldown_tenths == 30);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", kFine, 12 * kS) == PossessReason::cooldown);
+  r = hv.refused(2, kEnemy, PossessReason::cooldown, 12 * kS);
+  CHECK(all_of<PossessState>(r, 2)[0].cooldown_tenths == 10);
+
+  // A death: a life spent, the eject cooldown (10 s), the Hero's kill; a Villain's kill is nobody's.
+  hv.took(2, kEnemy, 6, 13 * kS);
+  r = {};
+  REQUIRE(hv.from_owner(2, from_game(PossessStatus::died, 1), 14 * kS, r));
+  CHECK(all_of<PossessState>(r)[0].killer == 1);
+  CHECK(all_of<PossessState>(r)[0].cooldown_tenths == 100);
+  CHECK(hv.left(2) == 1);
+  CHECK(all_of<RoundState>(r).size() == 1);  // the count changed
+  hv.took(2, kEnemy, 7, 30 * kS);
+  r = {};
+  REQUIRE(hv.from_owner(2, from_game(PossessStatus::died, 3), 31 * kS, r));
+  CHECK(all_of<PossessState>(r)[0].killer == 0);
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", kFine, 60 * kS) == PossessReason::lives_spent);
+
+  // A leaver's possession is released, its enemy unlocked; a gone enemy too.
+  hv.took(3, kOther, 2, 60 * kS);
+  r = hv.leave(3, 60 * kS);
+  CHECK(r.unlock == std::vector<ObjectId>{kOther});
+}
+
+TEST_CASE("heroes villains: who may hit whom") {
+  HeroesVillains off;
+  CHECK(off.hit_allowed(1, 2));  // mode off: the session's PvP rules
+  HvSettings s = on(2);
+  HeroesVillains hv = with(4, s);
+  hv.pick(3, 1, 0);
+  hv.pick(4, 1, 0);
+  CHECK_FALSE(hv.hit_allowed(1, 2));  // Hero to Hero, friendly fire off
+  CHECK_FALSE(hv.hit_allowed(1, 3));  // to a spirit
+  CHECK_FALSE(hv.hit_allowed(3, 1));  // from a spirit
+  hv.took(3, kEnemy, 1, 0);
+  hv.took(4, kOther, 1, 0);
+  CHECK(hv.hit_allowed(3, 1));
+  CHECK(hv.hit_allowed(1, 3));
+  CHECK_FALSE(hv.hit_allowed(3, 4));  // Villain to Villain: never
+  s.friendly_fire = true;
+  hv.set_settings(s, 0);
+  CHECK(hv.hit_allowed(1, 2));
+}
+
+TEST_CASE("heroes villains: rounds start and stop by the host, end each way, refill, and tell every 10 s") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  s.hero_respawns = 1;
+  s.round_min = 2;
+  HeroesVillains hv = with(2, s);
+  hv.pick(2, 1, 0);
+  HvResult r;
+  CHECK_FALSE(hv.round_from(false, 1, 0, r));  // not the host
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  REQUIRE(all_of<RoundState>(r).size() == 1);
+  CHECK(all_of<RoundState>(r)[0].phase == RoundPhase::running);
+  CHECK(all_of<RoundState>(r)[0].seconds_left == 120);
+  CHECK(hv.left(1) == 1);
+  CHECK(all_of<RoundState>(hv.tick(5 * kS)).empty());
+  CHECK(all_of<RoundState>(hv.tick(10 * kS)).size() == 1);
+
+  // A setting changed mid-round waits for the next round.
+  HvSettings more = s;
+  more.hero_respawns = 5;
+  hv.set_settings(more, 11 * kS);
+  CHECK(hv.left(1) == 1);
+
+  // The Hero is taken out twice with 1 respawn: the Villains win.
+  hv.took(2, kEnemy, 1, 12 * kS);
+  hv.dbno(1, DbnoState::downed, 12 * kS);
+  hv.dbno(1, DbnoState::spectating, 13 * kS);
+  CHECK(hv.left(1) == 0);
+  CHECK(hv.phase() == RoundPhase::running);  // the respawn brings it back
+  hv.dbno(1, DbnoState::up, 14 * kS);
+  r = hv.dbno(1, DbnoState::downed, 15 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);
+  REQUIRE_FALSE(all_of<RoundState>(r).empty());
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::villains);
+  CHECK(r.unlock == std::vector<ObjectId>{kEnemy});  // every possession released
+  CHECK(hv.left(1) == 5);                             // refilled, by the settings now
+
+  // Survive: the time runs out with a Hero up.
+  hv.dbno(1, DbnoState::up, 16 * kS);
+  r = {};
+  REQUIRE(hv.round_from(true, 1, 20 * kS, r));
+  r = hv.tick(20 * kS + 120 * kS);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::heroes);
+
+  // The host stops one: no winner.
+  r = {};
+  hv.round_from(true, 1, 200 * kS, r);
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 201 * kS, r));
+  CHECK(all_of<RoundState>(r).back().phase == RoundPhase::ended);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::none);
+
+  // Banish: every Villain's lives spent.
+  HvSettings banish = s;
+  banish.goal = RoundGoal::banish;
+  banish.villain_lives = 1;
+  hv.set_settings(banish, 300 * kS);
+  r = {};
+  hv.round_from(true, 1, 300 * kS, r);
+  hv.took(2, kEnemy, 2, 301 * kS);
+  r = {};
+  REQUIRE(hv.from_owner(2, from_game(PossessStatus::died, 1), 302 * kS, r));
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::heroes);
+
+  // Rounds off: the host's start is dropped.
+  hv.set_settings(on(1), 400 * kS);
+  r = {};
+  CHECK_FALSE(hv.round_from(true, 1, 400 * kS, r));
+}

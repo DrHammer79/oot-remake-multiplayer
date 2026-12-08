@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Heroes vs Villains in the server (docs/heroes-villains.md, "Rules"): sides,
+// the take rules, cooldowns, Hero respawns and Villain lives, rounds and the
+// PvP side filter. Pure: the Session feeds it players, messages and the clock
+// and sends what it returns. Players are their numbers (1 to kMaxPlayers).
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/heroes_villains.hpp"
+#include "coop/protocol/messages.hpp"
+
+namespace coop::server {
+
+struct HvOut {
+  std::uint8_t to = 0;  // 0: every player
+  protocol::Message message;
+};
+
+struct HvResult {
+  std::vector<HvOut> out;
+  std::vector<protocol::ObjectId> unlock;  // possessions that ended: the owner lock goes
+};
+
+// What the Session knows of the enemy a Villain asks to take.
+struct HvTarget {
+  bool known = false;          // the server has it (present in the asker's game)
+  bool dead = false;           // removed or dead
+  bool boss_or_group = false;  // a boss, a group's member or root
+  bool in_reach = false;          // same scene as the asker and within reach of its Link
+  bool busy = false;           // the asker is in an event or a boss room
+};
+
+class HeroesVillains {
+ public:
+  static constexpr std::uint64_t kRoundTellUs = 10'000'000;  // ROUND_STATE every 10 s while a round runs
+
+  bool on() const { return settings_.on; }
+  const protocol::HvSettings& settings() const { return settings_; }
+  protocol::HvSide side(std::uint8_t player) const;
+  bool possessing(std::uint8_t player) const;
+  std::optional<protocol::ObjectId> possession(std::uint8_t player) const;
+  protocol::RoundPhase phase() const { return phase_; }
+  std::uint8_t left(std::uint8_t player) const;  // respawns or lives left, kHvUnlimited
+
+  // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over.
+  HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
+  HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
+  HvResult leave(std::uint8_t player, std::uint64_t now_us);
+  HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
+  HvResult dbno(std::uint8_t player, protocol::DbnoState state, std::uint64_t now_us);
+
+  // POSSESS_ASK: none when it may be taken (then the Session gives the owner and calls took), else the reason.
+  protocol::PossessReason check_take(std::uint8_t player, const protocol::ObjectId& id, std::string_view kind,
+                                     const HvTarget& t, std::uint64_t now_us) const;
+  HvResult took(std::uint8_t player, const protocol::ObjectId& id, std::uint16_t epoch, std::uint64_t now_us);
+  HvResult refused(std::uint8_t player, const protocol::ObjectId& id, protocol::PossessReason why,
+                   std::uint64_t now_us) const;
+  // POSSESS_STATE from a Villain's game: released or died. False: not its possession (dropped).
+  bool from_owner(std::uint8_t player, const protocol::PossessState& m, std::uint64_t now_us, HvResult& r);
+  // The possessed enemy left the server (unloaded): released, as the Villain's game would.
+  HvResult gone(std::uint8_t player, std::uint64_t now_us);
+
+  // ROUND_STATE from a player: the host's start (1) or stop (0); false: dropped.
+  bool round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r);
+  HvResult tick(std::uint64_t now_us);
+
+  // PVP_STRIKE / PVP_HIT between two players: dropped when false (mode on only; off, the Session's PvP rules).
+  bool hit_allowed(std::uint8_t attacker, std::uint8_t victim) const;
+
+  void reset() { *this = HeroesVillains{}; }
+
+ private:
+  struct Player {
+    protocol::HvSide side = protocol::HvSide::hero;
+    protocol::SideReason reason = protocol::SideReason::taken;
+    std::uint64_t villain_since = 0;  // order of becoming a Villain (newest go first when the host lowers the number)
+    std::optional<protocol::HvSide> wants;  // a downed Hero's switch, once up
+    protocol::DbnoState dbno = protocol::DbnoState::up;
+    bool out = false;  // a Hero spectating with no respawn left
+    std::optional<protocol::ObjectId> taken;
+    std::uint16_t epoch = 0;
+    std::uint64_t cooldown_until = 0;
+    std::uint8_t hero_left = protocol::kHvUnlimited;
+    std::uint8_t villain_left = protocol::kHvUnlimited;
+  };
+
+  protocol::SideState side_state() const;
+  protocol::RoundState round_state(std::uint64_t now_us) const;
+  void tell_sides(HvResult& r) const;
+  void tell_round(HvResult& r, std::uint64_t now_us);
+  void refill();
+  void become(std::uint8_t player, protocol::HvSide side, protocol::SideReason why, std::uint64_t now_us);
+  void release(std::uint8_t player, protocol::PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
+               HvResult& r);
+  void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
+  void check_end(std::uint64_t now_us, HvResult& r);
+  std::uint8_t villains() const;
+  std::uint16_t cooldown_tenths(const Player& p, std::uint64_t now_us) const;
+  // The rules in force: a running round's frozen ones, else the host's now.
+  const protocol::HvSettings& rules() const;
+
+  protocol::HvSettings settings_;
+  protocol::HvSettings round_settings_;  // frozen at a round's start
+  std::map<std::uint8_t, Player> players_;
+  std::uint64_t order_ = 0;
+  protocol::RoundPhase phase_ = protocol::RoundPhase::none;
+  protocol::RoundWinner winner_ = protocol::RoundWinner::none;
+  std::uint64_t round_end_us_ = 0;
+  std::uint64_t round_told_us_ = 0;
+};
+
+}  // namespace coop::server

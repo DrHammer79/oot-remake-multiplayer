@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "heroes_villains.hpp"
+
+#include <algorithm>
+
+namespace coop::server {
+
+using namespace coop::protocol;
+
+namespace {
+constexpr std::uint64_t kSecondUs = 1'000'000;
+HvSide other(HvSide s) { return s == HvSide::hero ? HvSide::villain : HvSide::hero; }
+}  // namespace
+
+const HvSettings& HeroesVillains::rules() const {
+  return phase_ == RoundPhase::running ? round_settings_ : settings_;
+}
+
+HvSide HeroesVillains::side(std::uint8_t player) const {
+  auto it = players_.find(player);
+  return it == players_.end() ? HvSide::hero : it->second.side;
+}
+
+bool HeroesVillains::possessing(std::uint8_t player) const { return possession(player).has_value(); }
+
+std::optional<ObjectId> HeroesVillains::possession(std::uint8_t player) const {
+  auto it = players_.find(player);
+  return it == players_.end() ? std::nullopt : it->second.taken;
+}
+
+std::uint8_t HeroesVillains::left(std::uint8_t player) const {
+  auto it = players_.find(player);
+  if (it == players_.end()) return kHvUnlimited;
+  return it->second.side == HvSide::hero ? it->second.hero_left : it->second.villain_left;
+}
+
+std::uint8_t HeroesVillains::villains() const {
+  return static_cast<std::uint8_t>(
+      std::count_if(players_.begin(), players_.end(), [](const auto& e) { return e.second.side == HvSide::villain; }));
+}
+
+std::uint16_t HeroesVillains::cooldown_tenths(const Player& p, std::uint64_t now_us) const {
+  if (now_us >= p.cooldown_until) return 0;
+  return static_cast<std::uint16_t>(std::min<std::uint64_t>(65535, (p.cooldown_until - now_us + 99'999) / 100'000));
+}
+
+SideState HeroesVillains::side_state() const {
+  SideState s;
+  for (const auto& [n, p] : players_) s.players.push_back({n, p.side, p.reason});
+  return s;
+}
+
+RoundState HeroesVillains::round_state(std::uint64_t now_us) const {
+  RoundState s;
+  s.phase = phase_;
+  s.winner = phase_ == RoundPhase::ended ? winner_ : RoundWinner::none;
+  s.goal = rules().goal;
+  if (phase_ == RoundPhase::running && round_end_us_ > now_us) {
+    s.seconds_left = static_cast<std::uint16_t>(
+        std::min<std::uint64_t>(kMaxRoundSeconds, (round_end_us_ - now_us + kSecondUs - 1) / kSecondUs));
+  }
+  for (const auto& [n, p] : players_) s.players.push_back({n, left(n)});
+  return s;
+}
+
+void HeroesVillains::tell_sides(HvResult& r) const { r.out.push_back({0, side_state()}); }
+
+void HeroesVillains::tell_round(HvResult& r, std::uint64_t now_us) {
+  round_told_us_ = now_us;
+  r.out.push_back({0, round_state(now_us)});
+}
+
+void HeroesVillains::refill() {
+  const std::uint8_t respawns = hv_hero_respawns(rules());
+  for (auto& [n, p] : players_) {
+    p.hero_left = respawns;
+    p.villain_left = rules().villain_lives;
+    p.out = false;
+  }
+}
+
+void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, std::uint64_t /*now_us*/) {
+  Player& p = players_[player];
+  if (side == HvSide::villain && p.side != HvSide::villain) p.villain_since = ++order_;
+  p.side = side;
+  p.reason = why;
+  p.wants.reset();
+}
+
+void HeroesVillains::release(std::uint8_t player, PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
+                             HvResult& r) {
+  auto it = players_.find(player);
+  if (it == players_.end() || !it->second.taken) return;
+  Player& p = it->second;
+  p.cooldown_until = std::max(p.cooldown_until, now_us + cooldown_s * kSecondUs);
+  PossessState m{player, *p.taken, p.epoch, PossessStatus::released, why, 0, cooldown_tenths(p, now_us)};
+  r.unlock.push_back(*p.taken);
+  p.taken.reset();
+  r.out.push_back({0, m});
+}
+
+HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us) {
+  HvResult r;
+  const HvSettings was = settings_;
+  settings_ = s;
+  if (!s.on) {
+    if (!was.on) return r;
+    for (auto& [n, p] : players_) {
+      release(n, PossessReason::mode_off, 0, now_us, r);
+      become(n, HvSide::hero, SideReason::mode_off, now_us);
+    }
+    phase_ = RoundPhase::none;
+    winner_ = RoundWinner::none;
+    tell_sides(r);
+    tell_round(r, now_us);
+    return r;
+  }
+  if (!was.on) {  // on: everyone starts a Hero, with full counts
+    for (auto& [n, p] : players_) {
+      become(n, HvSide::hero, SideReason::taken, now_us);
+      p.cooldown_until = 0;
+    }
+    phase_ = RoundPhase::none;
+    winner_ = RoundWinner::none;
+    refill();
+    tell_sides(r);
+    tell_round(r, now_us);
+    return r;
+  }
+  // The host lowered the number: the newest Villains become Heroes.
+  bool lowered = false;
+  while (villains() > s.villains) {
+    auto newest = players_.end();
+    for (auto it = players_.begin(); it != players_.end(); ++it) {
+      if (it->second.side == HvSide::villain &&
+          (newest == players_.end() || it->second.villain_since > newest->second.villain_since)) {
+        newest = it;
+      }
+    }
+    release(newest->first, PossessReason::none, 0, now_us, r);
+    become(newest->first, HvSide::hero, SideReason::lowered, now_us);
+    lowered = true;
+  }
+  if (lowered) tell_sides(r);
+  // New counts take effect at once in free play, at the next round in a running one.
+  const bool counts = was.villain_lives != s.villain_lives || hv_hero_respawns(was) != hv_hero_respawns(s);
+  if (phase_ != RoundPhase::running && (counts || lowered)) {
+    if (counts) refill();
+    tell_round(r, now_us);
+  }
+  if (phase_ == RoundPhase::running) check_end(now_us, r);
+  return r;
+}
+
+HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
+  HvResult r;
+  Player p;
+  p.hero_left = hv_hero_respawns(rules());
+  p.villain_left = rules().villain_lives;
+  players_[player] = p;
+  if (!on()) return r;
+  tell_sides(r);
+  tell_round(r, now_us);
+  return r;
+}
+
+HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us) {
+  HvResult r;
+  if (!players_.contains(player)) return r;
+  release(player, PossessReason::none, 0, now_us, r);
+  players_.erase(player);
+  if (!on()) return r;
+  tell_sides(r);
+  const RoundPhase before = phase_;
+  check_end(now_us, r);
+  if (phase_ == before) tell_round(r, now_us);  // (an end told it)
+  return r;
+}
+
+HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (it == players_.end()) return r;
+  Player& p = it->second;
+  auto answer = [&](SideReason why) {
+    SideState s = side_state();
+    for (SideEntry& e : s.players) {
+      if (e.player == player) e.reason = why;
+    }
+    r.out.push_back({player, s});
+  };
+  if (!on()) {
+    answer(SideReason::mode_off);
+    return r;
+  }
+  const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
+  if (want == p.side) {
+    p.wants.reset();
+    answer(p.reason);
+    return r;
+  }
+  if (want == HvSide::villain && villains() >= settings_.villains) {
+    answer(SideReason::villains_full);
+    return r;
+  }
+  if (p.side == HvSide::hero && p.dbno != DbnoState::up) {  // a downed Hero switches once up
+    p.wants = want;
+    answer(SideReason::downed);
+    return r;
+  }
+  release(player, PossessReason::none, 0, now_us, r);
+  become(player, want, SideReason::taken, now_us);
+  tell_sides(r);
+  tell_round(r, now_us);
+  check_end(now_us, r);
+  return r;
+}
+
+HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_t now_us) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (it == players_.end()) return r;
+  Player& p = it->second;
+  const DbnoState before = p.dbno;
+  p.dbno = state;
+  if (!on() || p.side != HvSide::hero || before == state) return r;
+  if (state == DbnoState::spectating && p.hero_left != kHvUnlimited) {
+    if (p.hero_left == 0) {
+      p.out = true;  // spectates with no respawn
+    } else {
+      --p.hero_left;
+    }
+    tell_round(r, now_us);
+  }
+  if (state == DbnoState::up) {
+    p.out = false;
+    if (p.wants) {
+      const HvSide want = *p.wants;
+      p.wants.reset();
+      if (want != HvSide::villain || villains() < settings_.villains) {
+        become(player, want, SideReason::taken, now_us);
+        tell_sides(r);
+        tell_round(r, now_us);
+      }
+    }
+  }
+  check_end(now_us, r);
+  return r;
+}
+
+PossessReason HeroesVillains::check_take(std::uint8_t player, const ObjectId& id, std::string_view kind,
+                                         const HvTarget& t, std::uint64_t now_us) const {
+  if (!on()) return PossessReason::mode_off;
+  auto it = players_.find(player);
+  if (it == players_.end() || it->second.side != HvSide::villain) return PossessReason::not_villain;
+  const Player& p = it->second;
+  if (p.villain_left == 0) return PossessReason::lives_spent;
+  if (now_us < p.cooldown_until) return PossessReason::cooldown;
+  if (p.taken) return PossessReason::taken;
+  if (!hv_kind(kind)) return PossessReason::kind;
+  if (!t.known || t.dead) return PossessReason::dead_or_gone;
+  if (t.boss_or_group) return PossessReason::boss_or_group;
+  for (const auto& [n, other] : players_) {
+    if (other.taken == id) return PossessReason::taken;
+  }
+  if (!t.in_reach) return PossessReason::range;
+  if (t.busy) return PossessReason::event_or_boss_room;
+  return PossessReason::none;
+}
+
+HvResult HeroesVillains::took(std::uint8_t player, const ObjectId& id, std::uint16_t epoch, std::uint64_t /*now_us*/) {
+  HvResult r;
+  Player& p = players_[player];
+  p.taken = id;
+  p.epoch = epoch;
+  r.out.push_back({0, PossessState{player, id, epoch, PossessStatus::possessed, PossessReason::none, 0, 0}});
+  return r;
+}
+
+HvResult HeroesVillains::refused(std::uint8_t player, const ObjectId& id, PossessReason why,
+                                 std::uint64_t now_us) const {
+  HvResult r;
+  std::uint16_t tenths = 0;
+  if (auto it = players_.find(player); it != players_.end()) tenths = cooldown_tenths(it->second, now_us);
+  r.out.push_back({player, PossessState{player, id, 0, PossessStatus::refused, why, 0, tenths}});
+  return r;
+}
+
+bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std::uint64_t now_us, HvResult& r) {
+  auto it = players_.find(player);
+  if (!on() || it == players_.end() || !it->second.taken || *it->second.taken != m.id) return false;
+  if (m.status != PossessStatus::released && m.status != PossessStatus::died) return false;
+  Player& p = it->second;
+  PossessState out = m;
+  out.player_number = player;
+  out.epoch = p.epoch;
+  std::uint8_t cooldown_s = rules().leave_s;
+  if (m.status == PossessStatus::died) {
+    cooldown_s = rules().eject_s;
+    // The kill is a Hero's: anyone else is nobody.
+    auto killer = players_.find(m.killer);
+    if (killer == players_.end() || killer->second.side != HvSide::hero) out.killer = 0;
+    if (p.villain_left != kHvUnlimited && p.villain_left > 0) --p.villain_left;
+  } else {
+    out.killer = 0;
+  }
+  p.cooldown_until = std::max(p.cooldown_until, now_us + cooldown_s * kSecondUs);
+  out.cooldown_tenths = cooldown_tenths(p, now_us);
+  r.unlock.push_back(*p.taken);
+  p.taken.reset();
+  r.out.push_back({0, out});
+  if (m.status == PossessStatus::died && p.villain_left != kHvUnlimited) tell_round(r, now_us);
+  check_end(now_us, r);
+  return true;
+}
+
+HvResult HeroesVillains::gone(std::uint8_t player, std::uint64_t now_us) {
+  HvResult r;
+  release(player, PossessReason::dead_or_gone, rules().leave_s, now_us, r);
+  return r;
+}
+
+void HeroesVillains::end_round(RoundWinner w, std::uint64_t now_us, HvResult& r) {
+  phase_ = RoundPhase::ended;
+  winner_ = w;
+  for (auto& [n, p] : players_) release(n, PossessReason::none, 0, now_us, r);
+  refill();
+  tell_round(r, now_us);
+}
+
+void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
+  if (phase_ != RoundPhase::running) return;
+  bool heroes = false;
+  bool heroes_lost = true;
+  bool villains_any = false;
+  bool villains_banished = true;
+  for (const auto& [n, p] : players_) {
+    if (p.side == HvSide::hero) {
+      heroes = true;
+      const bool down = p.dbno == DbnoState::downed || p.dbno == DbnoState::out;
+      if (!(p.out || (down && p.hero_left == 0))) heroes_lost = false;
+    } else {
+      villains_any = true;
+      if (p.villain_left != 0 || p.taken) villains_banished = false;
+    }
+  }
+  if (heroes && heroes_lost) {
+    end_round(RoundWinner::villains, now_us, r);
+  } else if (rules().goal == RoundGoal::banish && villains_any && villains_banished) {
+    end_round(RoundWinner::heroes, now_us, r);
+  }
+}
+
+bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r) {
+  if (!host || !on() || !settings_.rounds) return false;
+  if (phase == static_cast<std::uint8_t>(RoundPhase::running)) {
+    if (phase_ == RoundPhase::running) return true;
+    round_settings_ = settings_;
+    phase_ = RoundPhase::running;
+    winner_ = RoundWinner::none;
+    round_end_us_ = now_us + std::uint64_t{settings_.round_min} * 60 * kSecondUs;
+    refill();
+    tell_round(r, now_us);
+    return true;
+  }
+  if (phase == static_cast<std::uint8_t>(RoundPhase::none)) {
+    if (phase_ == RoundPhase::running) end_round(RoundWinner::none, now_us, r);
+    return true;
+  }
+  return false;
+}
+
+HvResult HeroesVillains::tick(std::uint64_t now_us) {
+  HvResult r;
+  if (!on() || phase_ != RoundPhase::running) return r;
+  if (now_us >= round_end_us_) {
+    bool hero_up = false;
+    for (const auto& [n, p] : players_) {
+      if (p.side == HvSide::hero && p.dbno == DbnoState::up) hero_up = true;
+    }
+    // Survive: a Hero up when the time runs out; Banish: the Villains were not all banished in time.
+    const bool heroes = rules().goal == RoundGoal::survive && hero_up;
+    end_round(heroes ? RoundWinner::heroes : RoundWinner::villains, now_us, r);
+  } else if (now_us - round_told_us_ >= kRoundTellUs) {
+    tell_round(r, now_us);
+  }
+  return r;
+}
+
+bool HeroesVillains::hit_allowed(std::uint8_t attacker, std::uint8_t victim) const {
+  if (!on()) return true;
+  const HvSide a = side(attacker);
+  const HvSide v = side(victim);
+  if ((a == HvSide::villain && !possessing(attacker)) || (v == HvSide::villain && !possessing(victim))) {
+    return false;  // a spirit gives and takes no hit
+  }
+  if (a != v) return true;
+  return a == HvSide::hero && rules().friendly_fire;
+}
+
+}  // namespace coop::server

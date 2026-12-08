@@ -23,6 +23,7 @@
 
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/messages.hpp"
+#include "heroes_villains.hpp"
 #include "world.hpp"
 
 namespace coop::protocol {
@@ -625,6 +626,12 @@ struct Stats {
   std::uint64_t pvp_strikes_relayed = 0;  // PVP_STRIKE passed on to its victim
   std::uint64_t pvp_strikes_dropped = 0;  // PvP off, not native, other scene, no fresh place, not its object
   std::uint64_t pvp_strikes_flood = 0;    // past kPvpStrikesPerSecond from one attacker
+  // Heroes vs Villains (docs/heroes-villains.md).
+  std::uint64_t hv_hits_dropped = 0;      // PVP_STRIKE / PVP_HIT between one side, or from or to a spirit
+  std::uint64_t hv_dropped = 0;           // POSSESS_STATE not the sender's possession; ROUND_STATE not the host's
+  std::uint64_t hv_takes = 0;
+  std::uint64_t hv_take_refused = 0;
+  std::uint64_t kept_by_possession = 0;   // a hand-over refused: a Villain holds the enemy
   std::uint64_t horse_hits_relayed = 0;   // HORSE_HIT passed on to the horse's player
   std::uint64_t horse_hits_dropped = 0;   // no fresh ride, other scene, ridden with PvP off, to itself
   std::uint64_t horse_hits_flood = 0;     // past kHorseHitsPerSecond from one hitter
@@ -958,6 +965,9 @@ class Session {
     // one of them (ask_handover refuses the others; run_ownership asks it back; its owner leaving gives it to
     // another of them, or removes it when none is left).
     std::set<ConnectionId> own_logic;
+    // Heroes vs Villains: the Villain's game that took it. Owned only by that game until it is released
+    // (ask_handover refuses every other; run_ownership leaves it alone).
+    std::optional<ConnectionId> possessed_by;
     // A HANDOVER_ASK the owner has not answered yet.
     struct Ask {
       ConnectionId to = 0;
@@ -1117,6 +1127,11 @@ class Session {
   bool lobby_banned(const std::string& id, const std::string& nickname,
                     std::optional<std::uint32_t> address) const;
   void on_pvp_hit(ConnectionId id, Connection& c, protocol::Message& message);
+  // Heroes vs Villains (docs/heroes-villains.md): sides, takes and rounds in hv_.
+  void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
+  void hv_send(const HvResult& r);
+  // PvP between two players: the side rules with the mode on, else PvP on.
+  bool pvp_between(std::uint8_t attacker, std::uint8_t victim) const;
   void on_dbno_mode(ConnectionId id, Connection& c, const protocol::DbnoMode& m);
   void on_dbno_revive(ConnectionId id, Connection& c, protocol::Message& message);
   void on_boss_heart(ConnectionId id, Connection& c, const protocol::BossHeart& m);
@@ -1392,6 +1407,7 @@ class Session {
   // empties.
   std::optional<protocol::ModSettings> mod_settings_;
   bool race_ = false;  // race mode (coop/protocol/race.hpp): on until the session empties
+  HeroesVillains hv_;  // Heroes vs Villains: the host's settings from MOD_SETTINGS; reset when the session empties
   // Every shared flag value the host has sent, by key. Kept when
   // the host leaves; forgotten when the session empties.
   std::map<protocol::FlagKey, protocol::FlagEntry> flags_;

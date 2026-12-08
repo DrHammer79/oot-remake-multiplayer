@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop/protocol/heroes_villains.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <string>
+
+namespace coop::protocol {
+
+namespace {
+// A whole decimal number clamped to lo..hi, else `keep`.
+template <typename T>
+T number_or(const std::string& v, T lo, T hi, T keep) {
+  unsigned n = 0;
+  const char* end = v.data() + v.size();
+  auto [p, ec] = std::from_chars(v.data(), end, n);
+  if (v.empty() || ec != std::errc{} || p != end) return keep;
+  return static_cast<T>(std::clamp<unsigned>(n, lo, hi));
+}
+std::uint8_t count_or(const std::string& v, std::uint8_t lo, std::uint8_t hi, std::uint8_t keep) {
+  if (v == "unlimited") return kHvUnlimited;
+  return number_or<std::uint8_t>(v, lo, hi, keep);
+}
+}  // namespace
+
+HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
+  HvSettings s;
+  for (const ModSetting& e : settings) {
+    if (e.mod_id != kHvModId) continue;
+    const std::string& k = e.key;
+    const std::string& v = e.value;
+    if (k == "heroes_villains") {
+      s.on = v == "on";
+    } else if (k == "hv_villains") {
+      s.villains = number_or<std::uint8_t>(v, 1, kMaxPlayers - 1, s.villains);
+    } else if (k == "hv_villain_lives") {
+      s.villain_lives = count_or(v, 1, 20, s.villain_lives);
+    } else if (k == "hv_hero_respawns") {
+      s.hero_respawns = count_or(v, 0, 20, s.hero_respawns);
+    } else if (k == "hv_bonus_pct") {
+      s.bonus_pct = number_or<std::uint16_t>(v, 0, 400, s.bonus_pct);
+    } else if (k == "hv_friendly_fire") {
+      s.friendly_fire = v == "on";
+    } else if (k == "hv_rounds") {
+      s.rounds = v == "on";
+    } else if (k == "hv_round_goal") {
+      s.goal = v == "banish" ? RoundGoal::banish : RoundGoal::survive;
+    } else if (k == "hv_round_min") {
+      s.round_min = number_or<std::uint8_t>(v, 2, 60, s.round_min);
+    } else if (k == "hv_eject_s") {
+      s.eject_s = number_or<std::uint8_t>(v, 0, 60, s.eject_s);
+    } else if (k == "hv_leave_s") {
+      s.leave_s = number_or<std::uint8_t>(v, 0, 30, s.leave_s);
+    }
+  }
+  return s;
+}
+
+std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
+  const std::string id(kHvModId);
+  auto onoff = [](bool b) { return std::string(b ? "on" : "off"); };
+  auto count = [](std::uint8_t n) { return n == kHvUnlimited ? std::string("unlimited") : std::to_string(n); };
+  std::vector<ModSetting> out = {
+      {id, "heroes_villains", onoff(s.on)},
+      {id, "hv_villains", std::to_string(s.villains)},
+      {id, "hv_villain_lives", count(s.villain_lives)},
+      {id, "hv_bonus_pct", std::to_string(s.bonus_pct)},
+      {id, "hv_friendly_fire", onoff(s.friendly_fire)},
+      {id, "hv_rounds", onoff(s.rounds)},
+      {id, "hv_round_goal", s.goal == RoundGoal::banish ? "banish" : "survive"},
+      {id, "hv_round_min", std::to_string(s.round_min)},
+      {id, "hv_eject_s", std::to_string(s.eject_s)},
+      {id, "hv_leave_s", std::to_string(s.leave_s)},
+  };
+  if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
+  return out;
+}
+
+std::uint8_t hv_hero_respawns(const HvSettings& s) {
+  if (s.hero_respawns != kHvByMode) return s.hero_respawns;
+  return s.rounds ? kHvRoundRespawns : kHvUnlimited;
+}
+
+bool hv_kind(std::string_view actor) {
+  return std::find(kHvKinds.begin(), kHvKinds.end(), actor) != kHvKinds.end();
+}
+
+}  // namespace coop::protocol
