@@ -536,7 +536,7 @@ release and death of the enemy it took.
 | 580 | `SIDE_PICK` | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). Not relayed; the server answers with `SIDE_STATE` |
 | 581 | `SIDE_STATE` | server | `u8` count (0 to 16), then per player `u8` player (1 to 16, each once), `u8` side (0, 1), `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: switches at its end). To all on each change, to a player at join |
 | 582 | `POSSESS_ASK` | client | `u8` player field, object id, kind (string 1 to 64, the enemy's actor name), 3 x `f32` its place (finite), `u16` its life at the take. Not relayed |
-| 583 | `POSSESS_STATE` | both | `u8` player field (the Villain), object id, `u16` epoch, `u8` status (0 released, 1 possessed, 2 died, 3 refused), `u8` reason (0 none; refused or released: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place, 11 no life left; possessed: 0; refused: not 0), `u8` killer (died: 0 or the Hero, not the sender; else 0), `u16` cooldown left in tenths. Server to all on a take, to the asker on a refusal; the Villain's game on a release or death, relayed to all |
+| 583 | `POSSESS_STATE` | both | `u8` player field (the Villain), object id, `u16` epoch, `u8` status (0 released, 1 possessed, 2 died, 3 refused), `u8` reason (0 none; refused or released: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place, 11 no life left, 12 the enemy is too near a Hero; possessed: 0; refused: not 0), `u8` killer (died: 0 or the Hero, not the sender; else 0), `u16` cooldown left in tenths. Server to all on a take, to the asker on a refusal; the Villain's game on a release or death, relayed to all |
 | 584 | `ROUND_STATE` | both | `u8` phase (0 none, 1 running, 2 ended), `u8` winner (0 none, 1 Heroes, 2 Villains; not 0 only when ended), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (each once), `u8` left (Hero respawns or Villain lives; 255 unlimited). Server to all on start, each count change, the end and every 10 s while running, to a player at join. From the host: phase 1 starts a round, 0 stops it, the rest is not read; from another player it is dropped |
 
 ### Emotes (`EMOTE`, protocol 17)
@@ -781,8 +781,8 @@ that differ from their defaults: `hv_villains` (1 to 15, default 1), `hv_villain
 default), `hv_hero_respawns` (0 to 20 or `unlimited`; with no entry unlimited in free play, 3 in rounds),
 `hv_bonus_pct` (0 to 400, default 100), `hv_friendly_fire` (default `off`), `hv_rounds` (default `off`),
 `hv_round_goal` (`survive`, the default, or `banish`), `hv_round_min` (2 to 60, default 10), `hv_eject_s` (0 to 60,
-default 10), `hv_leave_s` (0 to 30, default 3), `hv_hop_s` (0 to 30, default 3; used by the games, not the server). No
-entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
+default 10), `hv_leave_s` (0 to 30, default 3), `hv_hop_s` (0 to 30, default 3; used by the games, not the server), `hv_near_m` (0 to 30
+metres, default 6, 0 off). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 
 ### Lobby (protocol 11, `LOBBY_ACTION`, `LOBBY_MUTES`, `LOBBY_RESULT`)
