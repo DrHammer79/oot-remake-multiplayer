@@ -87,6 +87,15 @@ $hs = Join-Path $kit 'hookshot'
 . (Join-Path $PSScriptRoot 'console-mode.ps1')   # (Read-KitPath: the questions for a path, pasted, dragged or typed)
 Set-KitTls   # (kit-mirror: Tls12 added to what Windows enables, and Tls13 where .NET has it; was Tls12 alone)
 [void](Update-KitNucleusHandler $kit)   # (every build and every Update.bat: Nucleus's copy of the handler is the kit's)
+# NVIDIA DLSS.bat, AMD FSR 4.bat and Intel XeSS.bat on a Longshot 4 kit (longshot4\ or scripts\squadala-builders.json):
+# the upscaler goes into Squadala's game on Longshot 4 (longshot-install.ps1 Invoke-SquadalaUpscalerChoice), never into
+# a 0.13 game built here.
+$upscalerAsk = @(@{ U = 'dlss'; On = $Dlss; Off = $NoDlss }, @{ U = 'fsr4'; On = $Fsr4; Off = $NoFsr4 }, @{ U = 'xess'; On = $Xess; Off = $NoXess }) |
+    Where-Object { $_.On -or $_.Off } | Select-Object -First 1
+if ($upscalerAsk -and ((Test-Path -LiteralPath (Join-Path $kit 'longshot4\squadala-program.json')) -or (Test-Path -LiteralPath (Join-Path $kit 'scripts\squadala-builders.json')))) {
+    foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { . (Join-Path $PSScriptRoot $f) }
+    exit (Invoke-SquadalaUpscalerChoice $kit $upscalerAsk.U ([bool]$upscalerAsk.On -and -not $upscalerAsk.Off))
+}
 if ($Repair) {
     # A Longshot 4 kit (0.14.0 on: longshot4\ or scripts\squadala-builders.json): no 0.13 game to repair; an older
     # kit's Update.bat runs this after it put such a kit in. Its start puts the co-op files in (longshot-install.ps1).

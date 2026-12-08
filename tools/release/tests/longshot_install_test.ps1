@@ -226,6 +226,18 @@ public static class FakeLongshot {
     $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
     Check ($ij.longshot_from -eq $v400 -and $ij.longshot_sha256 -eq $baseSha -and $ij.cache -eq (Join-Path $lad 'Longshot\cache\longshot-builder') -and $ij.program_sha256 -eq (Get-SquadalaSha256 $fakeExe) -and $ij.profile_from -eq (Join-Path $profs 'p-0a1b2c3d')) 'start: install.json keeps what was found and made'
     Check ($script:askedLongshot -eq 0 -and $script:askedGame -eq 0) 'start: nothing asked when Longshot is found'
+    # (NVIDIA DLSS.bat / AMD FSR 4.bat on a v4 kit: the start builds with the upscaler list and the vendor's license)
+    $pj = Get-Content -Raw -LiteralPath (Join-Path $prof 'profile.json') | ConvertFrom-Json
+    Check ((@($pj.upscalers) -join ',') -eq 'fsr4' -and $pj.licenses.nvidia -eq 'x') 'start: the profile takes their upscalers and the licenses they accepted'
+    $env:SQUADALA_UPSCALER = '+dlss'
+    $c1 = Invoke-SquadalaV4Start $kit $source
+    $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    $env:SQUADALA_UPSCALER = '-fsr4'
+    $c2 = Invoke-SquadalaV4Start $kit $source
+    $b2 = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    $env:SQUADALA_UPSCALER = ''
+    Check ($c1 -eq 0 -and ($b[4..9] -join '|') -eq "$theirGame|--upscaler|dlss,fsr4|--accept-licenses|nvidia|--output") "DLSS on: --upscaler dlss,fsr4 --accept-licenses nvidia ($($b[5..8] -join ' '))"
+    Check ($c2 -eq 0 -and ($b2[4..7] -join '|') -eq "$theirGame|--upscaler|none|--output") "FSR 4 off: --upscaler none, no license ($($b2[5..6] -join ' '))"
     $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:OOT_COOP_DESKTOP 'Squadala.lnk'))
     Check ($lnk.TargetPath -eq (Join-Path $kit 'Start Squadala.bat')) 'start: the desktop shortcut runs Start Squadala.bat, not Longshot.exe'
 
@@ -272,6 +284,7 @@ public static class FakeLongshot {
     Check ((Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0' -and (Read-Text (Join-Path $p3 "saves\save\$acct\account.sav")) -eq 'v3 account') 'I4: the 0.13 kit game''s slots copied into saves\save\<account>'
     Check (-not (Test-Path (Join-Path $p3 'saves\save\slot_01.bin')) -and -not (Test-Path (Join-Path $p3 "saves\save\$acct-coop"))) 'I4: the 0.13 saves come first: no Longshot profile saves, no guest folder'
     Check ((Test-Path (Join-Path $p3 'settings\settings.ini'))) 'I4: the Longshot settings still copied'
+    Check (-not (Test-Path (Join-Path $kit 'hookshot\game')) -and (Read-Text (Join-Path $env:SQUADALA_HOME "saves-0.13\$acct\slot_00")) -eq 'v3 slot 0' -and (Test-Path (Join-Path $kit 'hookshot\hookshot_coop.dll'))) 'I4: the 0.13 game removed, its saves kept aside, the kit''s files kept'
     $ij = Get-Content -Raw (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
     Check ($ij.kit_version -eq '0.14.0' -and $ij.module_sha256 -and $ij.program_size -gt 0 -and $ij.source_time -gt 0) 'I4: install.json keeps kit version, module, program size/time'
     Write-File (Join-Path $kit "hookshot\game\user\save\$acct\slot_00") 'v3 slot 0 played again'

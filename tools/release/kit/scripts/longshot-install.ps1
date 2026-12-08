@@ -146,6 +146,9 @@ function New-SquadalaProfile([string]$Dir, [string]$From, [string]$Game, [string
     if ($Game) { $p.game = $Game }
     $ups = if ($theirs -and $theirs.upscalers) { @($theirs.upscalers) } else { @($Upscalers | Where-Object { $_ }) }
     if ($ups.Count) { $p.upscalers = $ups }
+    # (the vendors' licenses the player accepted in Longshot go with the upscalers: the builder keeps an upscaler only
+    # when the profile accepted its vendor's license)
+    if ($ups.Count -and $theirs -and $theirs.licenses) { $p.licenses = $theirs.licenses }
     if ($theirs -and $theirs.language) { $p.language = [string]$theirs.language }
     if ($From) { $p.copy_of = (Split-Path -Leaf $From) }
     $saves = Join-Path $Dir 'saves'
@@ -313,6 +316,111 @@ function Set-SquadalaShortcut([string]$Kit) {
     } catch { }
 }
 
+# NVIDIA DLSS.bat, AMD FSR 4.bat and Intel XeSS.bat on a Longshot 4 kit (hookshot-build.ps1 -Dlss, -NoDlss, -Fsr4, ...):
+# the upscaler goes into the Squadala profile's game, built on this PC by Squadala's Longshot program. That builder
+# downloads the vendor's files itself into the player's builder cache (the same cache their Longshot uses, so files
+# their launcher already downloaded are used again) once the license is accepted (--accept-licenses). The profile keeps
+# the upscalers and the licenses, so every later start and update keeps them. The kit never builds a 0.13 game here.
+$script:SquadalaUpscalerVendors = @{ dlss = 'nvidia'; fsr4 = 'amd'; xess = 'intel' }
+
+# The builder's arguments for a change asked by one of those files: $Change '+dlss' (in) or '-dlss' (out), as
+# SQUADALA_UPSCALER carries it to the start. The whole list is given (the builder replaces the profile's list with it):
+# the profile's upscalers with this one put in or taken out, 'none' when no upscaler is left. @() for no change.
+function Get-SquadalaUpscalerArgs([string]$ProfileDir, [string]$Change) {
+    if ("$Change" -notmatch '^([+-])(dlss|fsr4|xess)$') { return @() }
+    $on = $Matches[1] -eq '+'
+    $u = $Matches[2]
+    $pj = Read-LongshotJson (Join-Path $ProfileDir 'profile.json')
+    $list = @()
+    if ($pj -and $pj.upscalers) { $list = @(@($pj.upscalers) | ForEach-Object { "$_".ToLowerInvariant() } | Where-Object { $_ -and $_ -ne $u }) }
+    if ($on) { $list += $u }
+    $a = @('--upscaler', $(if ($list.Count) { (@($list | Sort-Object -Unique)) -join ',' } else { 'none' }))
+    if ($on) { $a += @('--accept-licenses', $script:SquadalaUpscalerVendors[$u]) }
+    return $a
+}
+
+# The question for the vendor's license, then the start with the change. Returns the exit code for the .bat.
+# A profile that already holds the vendor's license (accepted in Longshot, copied with the profile) is not asked again.
+function Invoke-SquadalaUpscalerChoice([string]$Kit, [string]$Upscaler, [bool]$On) {
+    $names = @{ dlss = 'NVIDIA DLSS'; fsr4 = 'AMD FSR 4'; xess = 'Intel XeSS' }
+    $vendor = $script:SquadalaUpscalerVendors[$Upscaler]
+    $name = $names[$Upscaler]
+    if ($On) {
+        $pj = Read-LongshotJson (Join-Path (Join-Path (Get-SquadalaHome) 'profile') 'profile.json')
+        $held = [bool]($pj -and $pj.licenses -and $pj.licenses.$vendor)
+        if (-not $held) {
+            $tools = Join-Path $Kit 'hookshot\tools'
+            $url = switch ($Upscaler) { 'dlss' { Get-KitNgxLicenseUrl $tools } 'fsr4' { Get-KitFfxLicenseUrl $tools } default { Get-KitXessLicenseUrl $tools } }
+            Write-Host ''
+            Write-Host "${name}: Squadala's game is built again on this PC with files that $($vendor.ToUpperInvariant()) gives under its own license:" -ForegroundColor Yellow
+            Write-Host "  $url"
+            Write-Host '  The game folder then holds those files: never share it, and never post builds made with them.'
+            if (Get-Command Clear-KitKeysAhead -ErrorAction SilentlyContinue) { [void](Clear-KitKeysAhead) }
+            $answer = "$(Read-Host "  Accept the license and build with $name? (y/n)")".Trim()
+            if ($answer -notmatch '^(?i)(y|yes|j|ja)$') {
+                Write-Host "The license was not accepted: nothing changed (the game stays as it is, without $name)."
+                return 1
+            }
+        }
+        Write-Host "Building Squadala's game with $name, then starting it. Later starts and updates keep it."
+    } else {
+        Write-Host "Building Squadala's game without $name, then starting it."
+    }
+    $had = $env:SQUADALA_UPSCALER
+    $env:SQUADALA_UPSCALER = $(if ($On) { '+' } else { '-' }) + $Upscaler
+    try {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start.ps1') -NoUpdate
+        return $LASTEXITCODE
+    } finally { $env:SQUADALA_UPSCALER = $had }
+}
+
+# The 0.13 game this kit built before it was a Longshot 4 kit (hookshot\game, about 30 GB; Longshot 4 never uses it)
+# and its build's leftovers (hookshot\work, hookshot\downloads, build.log, the dlss/fsr4/xess and game-folder notes).
+# Only the kit's own hookshot\game: a game built elsewhere (-Out, game-folder.txt with a full path) is named, not
+# touched. Its save slots are copied first into <Squadala home>\saves-0.13\ (the start copied them into the profile
+# already; this copy is so nothing of the player's goes with the folder). When that copy fails, nothing is removed.
+# hookshot\tools stays (the puppet pack's Python) and so do the kit's own files. Returns the lines to show.
+function Remove-SquadalaV3Build([string]$Kit, [string]$SqHome) {
+    $hs = Join-Path $Kit 'hookshot'
+    $game = Join-Path $hs 'game'
+    $lines = @()
+    $where = Join-Path $hs 'game-folder.txt'
+    $other = ''
+    if (Test-Path -LiteralPath $where) {
+        $g = "$(Get-Content -LiteralPath $where -TotalCount 1)".Trim()
+        if ($g -and [System.IO.Path]::IsPathRooted($g) -and $g.TrimEnd('\') -ine $game -and (Test-Path -LiteralPath $g)) { $other = $g }
+    }
+    if ($other) { $lines += "The 0.13 game this kit built in $other is not used by Squadala on Longshot 4. Delete that folder yourself when you no longer want it." }
+    if (Test-Path -LiteralPath $game -PathType Container) {
+        $image = if (Get-Command Get-KitLongshotImageDir -ErrorAction SilentlyContinue) { Get-KitLongshotImageDir $game } else { '' }
+        $saves = if ($image) { Join-Path $image 'user\save' } else { '' }
+        if ($saves -and (Test-Path -LiteralPath $saves -PathType Container) -and @(Get-ChildItem -LiteralPath $saves -Recurse -File -Force -ErrorAction SilentlyContinue).Count) {
+            $keep = Join-Path $SqHome 'saves-0.13'
+            try {
+                New-Item -ItemType Directory -Force -Path $keep | Out-Null
+                Copy-Item -Path (Join-Path $saves '*') -Destination $keep -Recurse -Force -ErrorAction Stop
+            } catch {
+                return @($lines + "The 0.13 game this kit built ($game) is kept: its saves could not be copied aside ($($_.Exception.Message)).")
+            }
+            $lines += "The saves of the 0.13 game are kept in $keep."
+        }
+        $gb = 0
+        try { $gb = (@(Get-ChildItem -LiteralPath $game -Recurse -File -Force -ErrorAction SilentlyContinue) | Measure-Object -Property Length -Sum).Sum / 1GB } catch { }
+        try {
+            Remove-Item -LiteralPath $game -Recurse -Force -ErrorAction Stop
+            $lines = @(("Removed the 0.13 game this kit built ({0}, {1:N1} GB): Squadala on Longshot 4 does not use it." -f $game, $gb)) + $lines
+        } catch {
+            return @($lines + "The 0.13 game this kit built ($game) could not be removed now ($($_.Exception.Message)); the next start tries again.")
+        }
+    }
+    foreach ($n in 'work', 'downloads', 'build.log', 'dlss.txt', 'fsr4.txt', 'xess.txt') {
+        $f = Join-Path $hs $n
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $other -and (Test-Path -LiteralPath $where)) { Remove-Item -LiteralPath $where -Force -ErrorAction SilentlyContinue }
+    return $lines
+}
+
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
 # player's cache, play. Returns the exit code for start.ps1.
 # -Repair (Start Squadala.bat -Repair, design 4.4 "Repair"): our program written again from the kit and, after the
@@ -384,6 +492,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         }
         if ($base -and $base.Profile) { Write-Host "Your Longshot settings were copied once (from $($base.Profile))." }
     }
+    # (the 0.13 game this kit built, after its saves were copied into the profile above)
+    foreach ($l in @(Remove-SquadalaV3Build $Kit $sq)) { Write-Host $l }
     $cache = if ($base) { $base.Cache } else { Join-Path (Get-LongshotLocalAppData) 'Longshot\cache\longshot-builder' }
     $from = if ($base) { $base.Version } elseif ($asked) { $asked } else { '' }
     $record = @{
@@ -413,7 +523,9 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair) {
         try { $pack = Start-SquadalaPackMake $Kit $sq $profileDir $game }
         catch { Write-Host "  The puppet pack could not be started: $($_.Exception.Message)" -ForegroundColor Yellow }
     }
-    $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
+    # (NVIDIA DLSS.bat, AMD FSR 4.bat, Intel XeSS.bat: Invoke-SquadalaUpscalerChoice)
+    $ups = @(Get-SquadalaUpscalerArgs $profileDir $env:SQUADALA_UPSCALER)
+    $code = Invoke-SquadalaBuilder $exe (@('build', '--profile', $profileDir, '--game', $game) + $ups + @('--output', 'user')) $cache 'Building' $pack
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
