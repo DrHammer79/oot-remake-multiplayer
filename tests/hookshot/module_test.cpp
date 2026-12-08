@@ -1512,7 +1512,11 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     REQUIRE(wrap != std::string::npos);
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {", wrap);
     REQUIRE(from != std::string::npos);
-    CHECK(module.find("if (id == ", wrap) == from);  // the first branch (hot: every pause of every actor)
+    // The second branch (hot: every pause of every actor), right after anim-sync P4's pose branch (hotter: every
+    // skeleton, every frame; its own test checks it is first).
+    const std::size_t first = module.find("if (id == ", wrap);
+    CHECK(first == module.find("if (id == HOS_COOP_WRAP_POSE_WORLD) {", wrap));
+    CHECK(module.find("if (id == ", first + 1) == from);
     CHECK(module.find("return CoopEventRun::Wrap(id, phase, x);", from) < NextWrapBranch(module, from));
     CHECK(module.find("CoopEventRun::NoteRequest(name, x[0] != 0);") != std::string::npos);
     // The kept latch is sampled every frame right after the load flag (appendix B's load-end fallback; review nit of

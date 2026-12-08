@@ -1518,7 +1518,8 @@ public:
         last_ = *game;
         // The samples: out of the hands, at rest, or with their flight over.
         const bool out = Distance(target, from_) > kMovedM;
-        samples_still_ = samples_last_ && Distance(target, *samples_last_) < kRestM ? samples_still_ + 1 : 0;
+        samples_still_ = samples_seen_ && Distance(target, samples_last_) < kRestM ? samples_still_ + 1 : 0;
+        samples_seen_ = true;
         samples_last_ = target;
         samples_low_ = velocity && std::isfinite((*velocity)[1]) && std::fabs((*velocity)[1]) < kLandVy
                            ? samples_low_ + 1
@@ -1555,7 +1556,10 @@ private:
     Vec3 last_{};
     float flown_ = 0.0f;
     int still_ = 0;
-    std::optional<Vec3> samples_last_;
+    // A flag and a value, not std::optional<Vec3>: g++ 13 -O2 reads Reset()'s copy of an empty optional's array as a
+    // use of uninitialized memory (-Werror=uninitialized, fix-v4-17-red); every byte here is set.
+    bool samples_seen_ = false;
+    Vec3 samples_last_{};
     int samples_still_ = 0;
     int samples_low_ = 0;
     std::uint64_t since_ms_ = 0;
