@@ -480,8 +480,10 @@ TEST_CASE("row 361: King Dodongo's roll target place goes with him: a game made 
     }
     Publish(t, Theirs());
     t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
-    CHECK(Frame(t, g).size() == 1);  // (the block; a copy writes nothing of its own game)
-    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 9.2f);
+    CHECK(Frame(t, g).size() == 1);  // (the block; no setter call of a copy's)
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);  // (SH2: a copy aims at the owner's place)
+    // Its own roll leg set its stale corner again just before the hand-over.
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
     // Made ours (its old owner loaded, left or was handed past mid-roll): the place is in our slot in the frame of
     // the hand-over, before any call (the corner goes in through the setter as before).
     Publish(t, Ours());
@@ -511,6 +513,8 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
         Publish(t, Theirs());
         t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
         (void)Frame(t, g);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);  // (SH2 neither)
+        CHECK(t.GetCounts().aims_unplaced == 1);
         Publish(t, Ours());
         CHECK(Frame(t, g).empty());
         CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 0.0f);
@@ -519,7 +523,9 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
     }
     SUBCASE("only the place differs: written, no re-choice asked (TakeChanged empty)") {
         RollTarget(g, 9.2f, 73.4f, -77.6f);
-        Publish(t, Theirs());
+        Member own = Theirs();
+        own.runs_own = true;  // (no SH2 aim while it runs its own: the hand-over's put-in is what is looked at)
+        Publish(t, own);
         t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
         (void)Frame(t, g);
         Publish(t, Ours());
@@ -527,6 +533,107 @@ TEST_CASE("row 361: a slot with no place of ours is never turned on, and the pla
         CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
         CHECK(t.GetCounts().targets == 2);
         CHECK(t.TakeChanged().empty());
+    }
+}
+
+namespace {
+std::size_t AimNotes(Table& t, const std::string& with = {}) {
+    std::size_t n = 0;
+    for (const std::string& note : t.TakeNotes()) {
+        n += note.find("aim slot 1:") != std::string::npos && note.find(with) != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+float Pos(FakeGuest& g, int axis) { return g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 4 * axis); }
+}  // namespace
+
+TEST_CASE("SH2: the aim rows are King Dodongo's slot 1 only, on his carried place keys") {
+    REQUIRE(kAimSlots.size() == 1);
+    CHECK(kAimSlots[0].actor == kKing);
+    CHECK(kAimSlots[0].slot == 1u);
+    const auto x = AimAxisOf(kKing, KeyId("Coop_RollTargetPosX"));
+    const auto z = AimAxisOf(kKing, KeyId("Coop_RollTargetPosZ"));
+    REQUIRE(x);
+    REQUIRE(z);
+    CHECK((x->slot == 1u && x->axis == 0u && z->axis == 2u));
+    CHECK_FALSE(AimAxisOf("Enemy_DungeonBoss_Barinade", KeyId("Coop_RollTargetPosX")));
+    CHECK_FALSE(AimAxisOf(kKing, KeyId("DungeonBossDodongo_CurrentTargetCornerNum")));
+}
+
+TEST_CASE("SH2: a copy's aim slot is set to its owner's place, only a slot that holds one, never while it runs its own") {
+    Table t;
+    FakeGuest g;
+    King(g, 3, true);
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
+    SUBCASE("the owner's place is written as it is, once per change, and a new aim of the owner's is noted") {
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        CHECK(Frame(t, g).size() == 1);  // (the block only: the aim is no call)
+        CHECK((Pos(g, 0) == 38.0f && Pos(g, 1) == 73.4f && Pos(g, 2) == -48.2f));
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == (addr::kTargetHasPos | 1));
+        CHECK(t.GetCounts().aims == 1);
+        CHECK(t.GetCounts().targets == 0);  // (a hand-over's count, not this)
+        CHECK(AimNotes(t, "owner (38.0, 73.4, -48.2), ours before (9.2, 73.4, -77.6): written") == 1);
+        // Its own roll leg sets its stale corner again: put back, no second line (the owner's place did not change).
+        RollTarget(g, 9.2f, 73.4f, -77.6f);
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 38.0f);
+        CHECK(t.GetCounts().aims == 2);
+        CHECK(AimNotes(t) == 0);
+        (void)Frame(t, g);  // (the same: nothing written)
+        CHECK(t.GetCounts().aims == 2);
+        // The owner's next aim (his fire): written, one line naming what ours held.
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(1.0f, 2.0f, 3.0f)));
+        (void)Frame(t, g);
+        CHECK((Pos(g, 0) == 1.0f && Pos(g, 1) == 2.0f && Pos(g, 2) == 3.0f));
+        CHECK(AimNotes(t, "owner (1.0, 2.0, 3.0), ours before (38.0, 73.4, -48.2): written") == 1);
+        // No place in the owner's slot (its keys not sent): ours is left as it is.
+        t.Receive(kDodongo, State({C(3), R(1), S(0)}));
+        RollTarget(g, 5.0f, 5.0f, 5.0f);
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 5.0f);
+        CHECK(t.GetCounts().aims == 3);
+    }
+    SUBCASE("a copy slot with no place is never turned on, one line per owner place") {
+        RollTarget(g, 0.0f, 0.0f, 0.0f, false);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        (void)Frame(t, g);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);
+        CHECK(Pos(g, 0) == 0.0f);
+        CHECK(t.GetCounts().aims == 0);
+        CHECK(t.GetCounts().aims_unplaced == 1);
+        CHECK(AimNotes(t, "ours: no place: not written") == 1);
+    }
+    SUBCASE("while the copy runs its own changes (our event, our hit): nothing written") {
+        Member own = Theirs();
+        own.runs_own = true;
+        Publish(t, own);
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 9.2f);
+        CHECK(t.GetCounts().aims == 0);
+        CHECK(AimNotes(t) == 0);
+    }
+    SUBCASE("before any value of the owner's: nothing written") {
+        Publish(t, Theirs());
+        (void)Frame(t, g);
+        CHECK(Pos(g, 0) == 9.2f);
+        CHECK(t.GetCounts().aims == 0);
+    }
+}
+
+TEST_CASE("SH2: with 3 players, both copies aim at the owner's same place") {
+    for (const float stale : {9.2f, -20.0f}) {
+        Table t;
+        FakeGuest g;
+        King(g, 3, true);
+        RollTarget(g, stale, 73.4f, stale);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        CHECK((Pos(g, 0) == 38.0f && Pos(g, 1) == 73.4f && Pos(g, 2) == -48.2f));
     }
 }
 
