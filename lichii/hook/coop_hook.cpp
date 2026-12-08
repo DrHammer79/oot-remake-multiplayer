@@ -2979,7 +2979,9 @@ private:
                 menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
                     LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
-                             quick ? "is open: in a menu, paused for the others" : "closed");
+                             !quick                     ? "closed"
+                             : reading->menu_world_runs ? "is open: in a menu, the world runs"
+                                                        : "is open: in a menu, paused for the others");
                     quick_switch_ = quick;
                 }
             }
@@ -3003,7 +3005,7 @@ private:
                              reading->world_still ? "stands still with no menu named" : "runs again",
                              reading->animation ? reading->animation->name : std::string(),
                              reading->animation ? reading->animation->frame : 0.0f,
-                             reading->world_still ? "paused for the others (the quick-switch menu or a stall)"
+                             reading->world_still ? "standing still for the others (a stall)"
                                                   : "playing");
                 }
             }
