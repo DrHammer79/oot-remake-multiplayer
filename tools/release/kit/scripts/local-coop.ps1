@@ -1841,7 +1841,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
     Set-KitLocalPlayer1Name $l1.CoopIni
     $layouts = @($l1)
-    $script:KitLocalPadDir = $l1.GameDir   # (its SDL3, the one the builder reads the pads with: local-pads.ps1)
+    $script:KitLocalPadDir = Get-KitLocalV4PadDir $l1   # (the SDL3 the builder reads the pads with: local-pads.ps1)
     $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
     for ($p = 2; $p -le $Players; $p++) {
         $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
@@ -2134,7 +2134,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     # (a part of the screen for every running game too, also one past $Players)
     $parts = [math]::Min(4, (@($running) + $Players | Measure-Object -Maximum).Maximum)
     $place = Get-KitLocalLayout $parts -Kit $Kit
-    $script:KitLocalPadDir = $l1.GameDir
+    $script:KitLocalPadDir = Get-KitLocalV4PadDir $l1
     $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)   # (before a restart: game 1 started again takes player 1's number)
     $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false

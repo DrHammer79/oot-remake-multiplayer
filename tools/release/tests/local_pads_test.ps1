@@ -94,6 +94,13 @@ try {
     }
     Check ((Get-Command Start-KitLocalCoopV4).Definition -match 'KitLocalClosed = @\(1\)\s+Unlock-KitLocalPads \$Kit 0[^
 ]*\s+return @\(\)') 'Longshot 4 start, game 1 lost: Unlock before the early return'
+    $sd = Join-Path $root 'sdl'; $vd = Join-Path $sd 'ver'; $gd = Join-Path $sd 'game'
+    New-Item -ItemType Directory -Force -Path $vd, $gd | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $gd 'SDL3.dll'), '')
+    $d1 = Get-KitLocalV4PadDir ([pscustomobject]@{ Version = $vd; GameDir = $gd })
+    [System.IO.File]::WriteAllText((Join-Path $vd 'SDL3.dll'), '')
+    $d2 = Get-KitLocalV4PadDir ([pscustomobject]@{ Version = $vd; GameDir = $gd })
+    Check ($d1 -eq $gd -and $d2 -eq $vd) "Longshot 4: the SDL3 beside the builder first, else the game folder's"
     $v3src = (Get-Command Start-KitLocalCoop).Definition
     Check ($v3src -match 'KitLocalClosed = @\(1\)\s+Unlock-KitLocalPads \$Kit 0[^\r\n]*\s+return @\(\)') 'v3 start, game 1 lost: Unlock before the early return'
     Unlock-KitLocalPads $kit 0
