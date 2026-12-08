@@ -67,6 +67,8 @@ std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2
 // Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
 // real Player slot, cleared on its delete and with the director.
 std::array<std::atomic<std::uint8_t>, 32> g_carrier_here{};
+std::array<std::atomic<std::uint8_t>, 32> g_lift_known_no{};  // interactions-smooth P3: LiftKnownNo, by player
+std::atomic<std::uint32_t> g_our_carrier_wait{0};             // interactions-smooth P3: OurCarrierWaitFrames
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
@@ -5390,6 +5392,15 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             "): no lift call until it stands and its Lifter is free");
     }
     if (!want) slot.third_busy_said = false;
+    if (self) {
+        // interactions-smooth P3 (N3): the frames our carrier waited on CarrierReady in this carry (the Victim's
+        // 'held N ms after the ask' line names them).
+        if (!want) {
+            g_our_carrier_wait.store(0, std::memory_order_relaxed);
+        } else if (!held && !carrier_ready) {
+            g_our_carrier_wait.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     const auto step = slot.third_hold.Frame(want, held, other, busy);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
@@ -6272,8 +6283,19 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             if (own_held_ && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
                 game_held = CoopLiftPlayer::HeldOf(*own_held_, copy_id);
             }
+            // interactions-smooth P3: a lift its player's game is KNOWN to refuse is never left to the game (no rise).
+            const auto known_no = LiftKnownNo(PlayerOf(slot.number));
             yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
-                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held);
+                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held,
+                                           known_no != coop::protocol::LiftRefusal::none);
+            const auto said = slot.lift_yield.KnownNo() ? known_no : coop::protocol::LiftRefusal::none;
+            if (said != slot.lift_known_no_said) {
+                slot.lift_known_no_said = said;
+                if (said != coop::protocol::LiftRefusal::none) {
+                    Say(who + " lift: our Link's lift would take it, but its game is known to refuse (" +
+                        CoopLiftPlayer::KnownRefusalText(said) + "): not left to the game, placed again (no rise, no ask)");
+                }
+            }
             if (game_held && *game_held != slot.lift_held_said) {
                 // Row 400: our Lifter let go of this copy (its drop or throw, asked or not): the copy's AS follows
                 // its player's commands again (UnderPose following), from its command now, not the game's carry clip.
@@ -8134,10 +8156,7 @@ void OnEvent(const coop::net::Event& event) {
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
-        std::lock_guard lock(g_anim_mutex);
-        auto& queue = g_sounds[sound->player_number];
-        CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
-        queue.push_back(CoopLinkSound::Sound{sound->name, now_ms, false, false});
+        QueueSound(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false});
     } else if (const auto* effect = std::get_if<coop::protocol::LinkEffect>(&event.message);
                event.kind == EventKind::message && effect != nullptr) {
         // LINK_EFFECT (row 310): the same queue as the sounds, marked, played on the puppet's effect user.
@@ -8152,10 +8171,7 @@ void OnEvent(const coop::net::Event& event) {
         if (effect->piece != coop::protocol::kLinkEffectNavi) {  // row 316: her Navi's keys are not her Link's casts
             CoopLinkSound::NoteEffect(effect->player_number, effect->name, end, now_ms);
         }
-        std::lock_guard lock(g_anim_mutex);
-        auto& queue = g_sounds[effect->player_number];
-        CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
-        queue.push_back(CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece});
+        QueueSound(effect->player_number, CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece});
     } else if (const auto* emote = std::get_if<coop::protocol::Emote>(&event.message);
                event.kind == EventKind::message && emote != nullptr) {
         // EMOTE (coop_emote.h): the puppet holds the emote's animation (Collect); a call is said by its Navi (coop_emote_body.h). An id this
@@ -8351,6 +8367,20 @@ bool OurLinkLifterHeld() {
 CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player) {
     if (player >= g_carrier_here.size()) return CoopLiftPlayer::CarrierHere::none;
     return static_cast<CoopLiftPlayer::CarrierHere>(g_carrier_here[player].load(std::memory_order_relaxed));
+}
+
+void SetLiftKnownNo(std::uint8_t player, coop::protocol::LiftRefusal why) {
+    if (player >= g_lift_known_no.size()) return;
+    g_lift_known_no[player].store(static_cast<std::uint8_t>(why), std::memory_order_relaxed);
+}
+
+coop::protocol::LiftRefusal LiftKnownNo(std::uint8_t player) {
+    if (player >= g_lift_known_no.size()) return coop::protocol::LiftRefusal::none;
+    return static_cast<coop::protocol::LiftRefusal>(g_lift_known_no[player].load(std::memory_order_relaxed));
+}
+
+std::uint32_t OurCarrierWaitFrames() {
+    return g_our_carrier_wait.load(std::memory_order_relaxed);
 }
 
 bool OurLinkHeldInHands() {
@@ -8568,73 +8598,117 @@ void NativeUndressed(std::uint8_t number, std::uint32_t handles) {
     if (g_configured && g_director) g_director->SetNativeUndressed(number, handles);
 }
 
+namespace {
+
+using ShowTimes = std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1>;
+
+// Collect's presence half: every remote player presence shows at `server_now_us`, each one's own shown time in
+// `show_us`. Called with the presence lock held (Collect: with_presence), never with g_anim_mutex.
+std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t server_now_us, ShowTimes& show_us) {
+    std::vector<Remote> remotes;
+    // jitter-3: the animation at the place's own time; report 37: that time is each
+    // player's own (its delay follows its samples' ages: coop/presence show_delay.hpp).
+    for (const std::uint8_t n : p.players()) {
+        // The same time as the markers' collect() this frame.
+        const auto pose = p.shown(n, server_now_us);
+        if (!pose) {
+            continue;
+        }
+        if (n < show_us.size()) {
+            show_us[n] = pose->at_us;
+            CoopShowDelay::Set(n, server_now_us > pose->at_us ? server_now_us - pose->at_us : 0);
+        }
+        Remote r;
+        r.number = n;
+        r.position = pose->position;
+        r.velocity = pose->velocity;
+        r.rotation = pose->rotation;
+        r.fade = pose->fade;
+        if (const auto* player = p.player(n)) {
+            r.scene = player->scene();
+            r.status = player->flags();
+            r.adult = player->age() == coop::protocol::Age::adult;
+            r.young = player->age() == coop::protocol::Age::child;
+        }
+        remotes.push_back(std::move(r));
+    }
+    return remotes;
+}
+
+// Collect's other half: each player's animation, emote, gear and look. It reads only; the received sounds are not
+// handed out here (TakeSounds, Publish's alone), so any number of Collect callers a frame leave them to the puppets.
+void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
+    std::lock_guard lock(g_anim_mutex);
+    for (auto& r : remotes) {
+        if (r.number < g_anims.size()) {
+            if (const Received* a = g_anims[r.number].At(show_us[r.number])) {
+                r.anim = a->anim;
+                r.anim_serial = a->serial;
+                r.as_vars = a->as_vars;
+            }
+            // An emote in hand (coop_emote.h): its AS command, at a serial of its own so it plays once.
+            const auto emote_now_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
+            if (const CoopEmote::Def* e =
+                    g_emotes.Apply(r.number, r.anim ? std::string_view(r.anim->name) : std::string_view(),
+                                   emote_now_ms)) {
+                r.anim = Anim{e->command, 0.0f, 1.0f};
+                r.anim_serial = kEmoteSerialBase + g_emote_serials[r.number];
+            }
+        }
+        if (r.number < g_gear.size()) {
+            r.gear = g_gear[r.number];
+            r.drawn = g_drawn[r.number];
+            r.lit = g_lit[r.number];
+            r.color = g_color[r.number];
+            r.tunic_copy = TunicCopyOf(r.number);
+            r.ocarina = g_ocarina[r.number];
+        }
+        r.look_copy = CoopLookShare::CopyOf(r.number);
+        r.character = CoopLookShare::CharacterOf(r.number);
+        r.custom = CoopLookShare::CustomOf(r.number);
+    }
+}
+
+}  // namespace
+
+std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us) {
+    ShowTimes show_us{};
+    std::vector<Remote> remotes = CollectShown(presence, server_now_us, show_us);
+    CollectDressed(remotes, show_us);
+    return remotes;
+}
+
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us) {
     std::vector<Remote> remotes;
     if (session != nullptr && server_now_us != 0) {
-        // jitter-3: the animation at the place's own time; report 37: that time is each
-        // player's own (its delay follows its samples' ages: coop/presence show_delay.hpp).
-        std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> show_us{};
-        session->with_presence([&](coop::presence::Presence& p) {
-            for (const std::uint8_t n : p.players()) {
-                // The same time as the markers' collect() this frame.
-                const auto pose = p.shown(n, server_now_us);
-                if (!pose) {
-                    continue;
-                }
-                if (n < show_us.size()) {
-                    show_us[n] = pose->at_us;
-                    CoopShowDelay::Set(n, server_now_us > pose->at_us ? server_now_us - pose->at_us : 0);
-                }
-                Remote r;
-                r.number = n;
-                r.position = pose->position;
-                r.velocity = pose->velocity;
-                r.rotation = pose->rotation;
-                r.fade = pose->fade;
-                if (const auto* player = p.player(n)) {
-                    r.scene = player->scene();
-                    r.status = player->flags();
-                    r.adult = player->age() == coop::protocol::Age::adult;
-                    r.young = player->age() == coop::protocol::Age::child;
-                }
-                remotes.push_back(std::move(r));
-            }
-        });
-        std::lock_guard lock(g_anim_mutex);
-        for (auto& r : remotes) {
-            if (r.number < g_anims.size()) {
-                if (const Received* a = g_anims[r.number].At(show_us[r.number])) {
-                    r.anim = a->anim;
-                    r.anim_serial = a->serial;
-                    r.as_vars = a->as_vars;
-                }
-                // An emote in hand (coop_emote.h): its AS command, at a serial of its own so it plays once.
-                const auto emote_now_ms = static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch())
-                        .count());
-                if (const CoopEmote::Def* e =
-                        g_emotes.Apply(r.number, r.anim ? std::string_view(r.anim->name) : std::string_view(),
-                                       emote_now_ms)) {
-                    r.anim = Anim{e->command, 0.0f, 1.0f};
-                    r.anim_serial = kEmoteSerialBase + g_emote_serials[r.number];
-                }
-            }
-            if (r.number < g_gear.size()) {
-                r.gear = g_gear[r.number];
-                r.drawn = g_drawn[r.number];
-                r.lit = g_lit[r.number];
-                r.color = g_color[r.number];
-                r.tunic_copy = TunicCopyOf(r.number);
-                r.ocarina = g_ocarina[r.number];
-                r.sounds = std::exchange(g_sounds[r.number], {});
-            }
-            r.look_copy = CoopLookShare::CopyOf(r.number);
-            r.character = CoopLookShare::CharacterOf(r.number);
-            r.custom = CoopLookShare::CustomOf(r.number);
-        }
+        ShowTimes show_us{};
+        session->with_presence(
+            [&](coop::presence::Presence& p) { remotes = CollectShown(p, server_now_us, show_us); });
+        CollectDressed(remotes, show_us);   // after the presence lock, as before
     }
     return remotes;
+}
+
+void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound) {
+    if (number == 0 || number >= g_sounds.size()) {
+        return;
+    }
+    std::lock_guard lock(g_anim_mutex);
+    auto& queue = g_sounds[number];
+    CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
+    queue.push_back(std::move(sound));
+}
+
+void TakeSounds(std::vector<Remote>& remotes) {
+    std::lock_guard lock(g_anim_mutex);
+    for (auto& r : remotes) {
+        if (r.number < g_sounds.size()) {
+            r.sounds = std::exchange(g_sounds[r.number], {});
+        }
+    }
 }
 
 void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
@@ -8644,6 +8718,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         return;  // puppets are off
     }
     std::vector<Remote> remotes = Collect(session, server_now_us);
+    TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {
         // One log line when a puppet starts playing an emote (its serial is the emote's own: kEmoteSerialBase up).
         std::lock_guard lock(g_anim_mutex);

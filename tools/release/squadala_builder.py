@@ -16,6 +16,7 @@ the stock release's bytes. A player who has the stock program gets only a zstd d
     python -I tools/release/squadala_builder.py apply --base B --delta D --sha256 HEX --out O [--zstd ZSTD]
     python -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version V --platform P --full F
                                                      --deltas DIR --release-url URL --out JSON
+    python -I tools/release/squadala_builder.py release-action --assets JSON [--list JSON]
     python -I tools/release/squadala_builder.py zstd-pin --pin hookshot/PIN-v4 [--platform windows-x64]
     python -I tools/release/squadala_builder.py shaders --from STOCK_TREE --to CHECKOUT
 
@@ -37,6 +38,8 @@ the stock release's bytes. A player who has the stock program gets only a zstd d
   the kit's own zstd (CI's check that the kit decodes what CI encoded).
 - `manifest`: squadala-builders.json, the kit's one list of what it may download: per platform the full file's
   name, size and SHA-256 and, per base SHA-256 (PIN-v4's bases=), the delta's. A platform already in --out is kept.
+- `release-action`: what the tag's run may do with its release (never replace a file of it): prints `upload` (no builder
+  file there) or `keep` (the whole set its own squadala-builders.json names, sizes and SHA-256 equal); else exit 1.
 - `zstd-pin`: PIN-v4's zstd line for a platform as `<url> <sha256> <path in zip>`.
 - `shaders`: the base release's compiled shaders (gen/shaders/ and every `out` its STAMP names, from the stock pack
   unpacked) into the checkout, which tracks none of them (build-driver sources.rs generated_shaders): patches-v4 change
@@ -427,6 +430,38 @@ def cmd_manifest(a):
         "delta from %s %d bytes" % (d["base"], d["size"]) for d in deltas.values()) or "no delta"))
 
 
+def release_action(assets, listed):
+    """What a tag's run may do with its release: "upload" when it has no builder file, "keep" when it has the whole
+    set its own list names. assets: gh's `release view --json assets`; listed: that release's squadala-builders.json
+    (None when it has none). Anything between fails: the kits carry the release's list, so a file is never replaced."""
+    have = {x["name"]: x for x in assets if x["name"].startswith("squadala-builder")}
+    if not have:
+        return "upload"
+    if listed is None:
+        raise Fail("the release has builder files but no squadala-builders.json: %s" % ", ".join(sorted(have)))
+    bad = []
+    for plat in listed["platforms"].values():
+        for want in [plat["full"]] + list(plat["deltas"].values()):
+            got = have.get(want["name"])
+            if got is None:
+                bad.append("%s is missing" % want["name"])
+            elif got["size"] != want["size"] or got.get("digest") not in (None, "", "sha256:" + want["sha256"]):
+                bad.append("%s is not the listed file" % want["name"])
+    if bad:
+        raise Fail("the release does not match its own squadala-builders.json: %s" % "; ".join(bad))
+    return "keep"
+
+
+def cmd_release_action(a):
+    with open(a.assets, encoding="utf-8") as f:
+        assets = json.load(f)["assets"]
+    listed = None
+    if a.list and os.path.exists(a.list):
+        with open(a.list, encoding="utf-8") as f:
+            listed = json.load(f)
+    print(release_action(assets, listed))
+
+
 def cmd_zstd_pin(a):
     print(" ".join(zstd_pin(read_pin(a.pin), a.platform)))
 
@@ -504,6 +539,10 @@ def main(argv=None):
     c.add_argument("--release-url", required=True)
     c.add_argument("--out", required=True)
     c.set_defaults(fn=cmd_manifest)
+    c = s.add_parser("release-action")
+    c.add_argument("--assets", required=True)
+    c.add_argument("--list")
+    c.set_defaults(fn=cmd_release_action)
     c = s.add_parser("zstd-pin")
     c.add_argument("--pin", required=True)
     c.add_argument("--platform", choices=PLATFORMS, default="windows-x64")

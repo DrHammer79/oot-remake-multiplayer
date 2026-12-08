@@ -147,6 +147,24 @@ TEST_CASE("problem ask: stuck records in bug-reports/coop-stuck") {
     fs::remove_all(game, ec);
 }
 
+TEST_CASE("problem ask: a stuck load's record is taken back from the folder it was written to") {
+    // fix-stuck-load-path: the frame wrote it under the bug-reports folder and removed it from coop.ini's folder, so
+    // a load that ended after all left its record and the next title asked about it.
+    namespace fs = std::filesystem;
+    const fs::path game = ModTestDir("coop-stuck-take");
+    const fs::path reports = game / "diagnostics" / "bug-reports";
+    StuckRecord record;
+    CHECK(record.Take());   // (none written: nothing to do)
+    CHECK(record.Write(reports, StuckName(kNow), "a scene load ran 120 s\n"));
+    REQUIRE(StuckNames(reports).size() == 1);
+    CHECK(record.Take());
+    CHECK(StuckNames(reports).empty());   // (the next title does not ask)
+    CHECK(record.name().empty());
+    CHECK(record.Take());   // (taken already: fine)
+    std::error_code ec;
+    fs::remove_all(game, ec);
+}
+
 TEST_CASE("problem ask: where Longshot keeps its bug reports (v4 diagnostics/bug-reports, v3 beside the game)") {
     namespace fs = std::filesystem;
     const fs::path root = ModTestDir("coop-reports-folder");

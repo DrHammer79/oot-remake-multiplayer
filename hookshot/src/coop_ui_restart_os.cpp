@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "coop_local_start.h"
 #include "hos_coop_restart.h"
 
 #ifdef _WIN32
@@ -107,18 +108,27 @@ void SetQuit(QuitFn quit) {
     g_quit.store(quit);
 }
 
+// The rule's local_host: OOT_COOP_LOCAL_HOST (game 1 of a local session on this PC), else a mark for players 2 to 9
+// of a v4 local session (their profile, CoopLocalStart::LocalSeat): both restart as Longshot restarts them, never
+// through the kit's start file. v3's games 2 to 9 are Hookshot's (patch 0072's copy of the rule): not here.
+static const char* LocalMark() {
+    const char* local = std::getenv(HOS_COOP_RESTART_LOCAL_HOST_ENV);
+    if (local != nullptr && local[0] != '\0') return local;
+    return CoopLocalStart::LocalSeat(std::getenv(CoopLocalStart::kProfileEnv)) ? "local-seat" : nullptr;
+}
+
 int How() {
 #ifdef _WIN32
     bool file = false;
     const std::string kit = Utf8(KitDir(&file));
     return hos_coop_restart_how(std::getenv(HOS_COOP_RESTART_KIT_START_ENV), kit.empty() ? nullptr : kit.c_str(),
-                                std::getenv(HOS_COOP_RESTART_LOCAL_HOST_ENV), nullptr, file ? 1 : 0, 1);
+                                LocalMark(), nullptr, file ? 1 : 0, 1);
 #else
     const char* kit = std::getenv(HOS_COOP_RESTART_KIT_ENV);
     struct stat st {};
     const int dir = kit != nullptr && kit[0] != '\0' && stat(kit, &st) == 0 && S_ISDIR(st.st_mode) ? 1 : 0;
     return hos_coop_restart_how(std::getenv(HOS_COOP_RESTART_KIT_START_ENV), kit,
-                                std::getenv(HOS_COOP_RESTART_LOCAL_HOST_ENV), std::getenv(HOS_COOP_RESTART_LOOP_ENV), dir,
+                                LocalMark(), std::getenv(HOS_COOP_RESTART_LOOP_ENV), dir,
                                 0);
 #endif
 }

@@ -119,6 +119,9 @@ struct Glue {
     // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
     // that is over, EndOurLift puts back everything the lift set, whatever ended it (present thread).
     CoopLiftPlayer::AfterLift after_lift;
+    // interactions-smooth P3 (KnownRefusal): when each player's game (or the server for it) last answered our lift
+    // not_sharing (SteadyUs as the frame's now; 0 never); a yes clears it (present thread).
+    std::array<std::uint64_t, 32> not_sharing_us{};
     // interactions-smooth P2 (ShownLetGo): a landed place held until our copy of its lifter shows the let-go: our
     // carrier's, and per lifter the watched carries' (present thread).
     ShownLetGo our_let_go;
@@ -142,31 +145,27 @@ bool On() {
     return on;
 }
 
-void CarriedPose(std::optional<coop::host::PlayerReading>& reading) {
+void CarriedPose(const std::optional<coop::host::PlayerReading>& reading) {
     if (!On() || !reading) {
         return;
     }
     // The probe for our own screen (docs/native-puppets.md, UNKNOWN 7): what our own Link plays while carried,
-    // logged once per change (its own action AI picks it; the copies play the carried pose).
+    // logged once per change. design-carry-free-actions P3: the reading is sent as it is (no carried mark any more):
+    // held, thrown or landed, the copies play what our Link really plays.
     static std::string own_logged;
     const bool carried = TheGlue().carried.load(std::memory_order_relaxed);
     if (!carried) {
         own_logged.clear();
         return;
     }
-    // design-carry-free-actions P2: held free, its copies play what it plays (SendsCarriedMark).
-    const bool mark = SendsCarriedMark(carried, HeldFree());
+    const bool held_free = HeldFree();
     const std::string own = reading->animation ? reading->animation->name : std::string("(not read)");
-    const std::string said = own + (mark ? "" : " (free)");
+    const std::string said = own + (held_free ? " (free)" : "");
     if (said != own_logged) {
-        if (mark) {
-            LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (it sends '{}', the carried mark: its copies stand)", own, kCarriedPose);
-        } else {
-            LOG_INFO(Core, "coop: lift: carried: held free: our own Link plays '{}' and sends it (its copies play it)", own);
-        }
+        LOG_INFO(Core, "coop: lift: carried{}: our own Link plays '{}' and sends it (its copies play it)",
+                 held_free ? ": held free" : " (not held free: thrown, or out of the hands)", own);
         own_logged = said;
     }
-    if (mark) reading->animation = CarriedAnimation();
 }
 
 bool Carried() {
@@ -181,19 +180,9 @@ bool OurFlightButtons() {
     return On() && InputOffFresh(TheGlue().buttons_us.load(std::memory_order_relaxed), SteadyUs());
 }
 
-namespace {
-bool CarryFreeOn() {
-    // design-carry-free-actions: on by default; LICHII_COOP_CARRY_FREE=0 turns it off (P1-P2 only, removed in P3).
-    static const bool on = [] {
-        const char* v = std::getenv("LICHII_COOP_CARRY_FREE");
-        return v == nullptr || std::strcmp(v, "0") != 0;
-    }();
-    return on;
-}
-} // namespace
-
 bool HeldFree() {
-    return On() && CarryFreeOn() && InputOffFresh(TheGlue().held_free_us.load(std::memory_order_relaxed), SteadyUs()) &&
+    // design-carry-free-actions P3: always on (the P1-P2 kill switch LICHII_COOP_CARRY_FREE=0 is removed).
+    return On() && InputOffFresh(TheGlue().held_free_us.load(std::memory_order_relaxed), SteadyUs()) &&
            OurInputOff() && !OurFlightButtons();
 }
 
@@ -391,6 +380,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         ShowLifts(g.lifter, 0, {});
         EndOurLift(g);  // row 408: the same reset as every other end path
         g.after_lift.Reset();
+        // interactions-smooth P3: nothing known of any player's answer once not connected (a new session asks anew).
+        g.not_sharing_us.fill(0);
+        for (std::uint8_t n = 1; n < g.not_sharing_us.size(); ++n) {
+            CoopPuppet::SetLiftKnownNo(n, proto::LiftRefusal::none);
+        }
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -428,6 +422,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const std::uint16_t lift = g.lifter.Lift();
         if (g.lifter.Answer(a, now_us)) {
             LOG_INFO(Core, "coop: lift: P{} answered our lift {}: {}", a.player_number, lift, RefusalText(a.refusal));
+            if (a.player_number < g.not_sharing_us.size()) {
+                // interactions-smooth P3: a known not_sharing (kKnownNotSharingUs) puts no copy of theirs in our hands.
+                if (a.refusal == proto::LiftRefusal::not_sharing) {
+                    g.not_sharing_us[a.player_number] = now_us == 0 ? 1 : now_us;
+                } else if (a.refusal == proto::LiftRefusal::none) {
+                    g.not_sharing_us[a.player_number] = 0;
+                }
+            }
             if (a.refusal == proto::LiftRefusal::not_sharing) {
                 // Row 511 G2: their game cannot hold their Link in our hands, so the copy is put back now (no 2 s
                 // carry that ends in a snap back). The cause is named in THEIR log ('cannot carry our Link here').
@@ -456,15 +458,47 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     {
         std::vector<CopyView> copies;
         std::map<std::uint8_t, Vec3> copy_facings;  // lift-view-0131: the game's facing of each copy (HoldOf)
+        // interactions-smooth P3 (CoopLiftPlayer::KnownRefusal): what each drawn copy's game is KNOWN to answer a lift
+        // now, for the director's LiftYield: a known refusal never puts that copy in our Link's hands (no rise then
+        // drop). Only known values: an age, status or place not had yet is today's path (asked; put back on a
+        // refusal). From the same Remotes() as the young check (Collect hands each player's sounds out once).
+        std::array<proto::LiftRefusal, 32> known_no{};
+        known_no.fill(proto::LiftRefusal::none);
+        const Vec3 our_feet = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
+                                      : Vec3{};
         if (reading && scene) {
             for (const auto& p : CoopPuppet::GamePlaces()) {
                 if (p.facing) copy_facings[p.number] = *p.facing;
                 bool young = false;
                 for (const auto& r : Remotes()) {
-                    if (r.number == p.number) young = r.young;
+                    if (r.number != p.number) continue;
+                    young = r.young;
+                    if (r.number == 0 || r.number >= known_no.size()) continue;
+                    CoopLiftPlayer::KnownOfCopy k;
+                    if (r.young) {
+                        k.young = true;
+                    } else if (r.adult) {
+                        k.young = false;
+                    }
+                    k.status = r.status;
+                    const auto dbno = CoopDbno::StateOfPlayer(r.number);
+                    k.dbno_out = dbno == CoopDbno::State::out || dbno == CoopDbno::State::spectating;
+                    k.dbno_downed = dbno == CoopDbno::State::downed;
+                    if (r.scene) {
+                        if (coop::protocol::same_place(*r.scene, *scene)) {
+                            k.distance = Distance(Vec3{r.position[0], r.position[1], r.position[2]}, our_feet);
+                        } else {
+                            k.other_place = true;
+                        }
+                    }
+                    k.not_sharing_us = g.not_sharing_us[r.number];
+                    known_no[r.number] = CoopLiftPlayer::KnownRefusal(k, now_us);
                 }
                 copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left, p.held});
             }
+        }
+        for (std::size_t n = 1; n < known_no.size(); ++n) {
+            CoopPuppet::SetLiftKnownNo(static_cast<std::uint8_t>(n), known_no[n]);
         }
         const Vec3 our_link = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
                                       : Vec3{};
@@ -727,6 +761,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 460: the game's own thrown state of our Link's Liftable (a landing needs it over, or Land held kLandHoldUs).
     g.victim.SetThrownState(static_cast<CoopLiftPlayer::ThrownState>(CoopPuppet::OurLinkThrownState()));
     const auto step = g.victim.Frame(local, now_us);
+    if (step.held_after_us) {
+        // interactions-smooth P3 (design N3): how long a yes waits for the carrier copy's Lifter to hold our Link.
+        LOG_INFO(Core, "coop: lift: our Link held {} ms after the ask (carrier ready waited {} frames)",
+                 *step.held_after_us / 1000, CoopPuppet::OurCarrierWaitFrames());
+    }
     // carry-fable S3: the throw's measured velocity, for the director's one call once our Link is off the seat.
     // throw-fable-2 (carry-design-a's note): held and not thrown (every pick-up) the stored vector is cleared, so a
     // throw before this one can never be given (0 is no throw: ThrowVelocityUsable).
@@ -804,7 +843,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     g.carried.store(g.victim.Carried());
     // design-carry-free-actions P1: held in the hands and free to act (the menu term is the hookshot sites').
-    const bool held_free = CoopLiftPlayer::HeldFreeRule(CarryFreeOn(), step.input_off, step.buttons, g.victim.Carried(),
+    const bool held_free = CoopLiftPlayer::HeldFreeRule(step.input_off, step.buttons, g.victim.Carried(),
                                                         step.flying, local.down, false);
     g.held_free_us.store(held_free ? now_us : 0);
     HeldFreeLog(g, held_free, step.freed.has_value() && local.event);
