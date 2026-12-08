@@ -2011,7 +2011,7 @@ struct Difficulty {
   bool auto_scale = true;   // the level is multiplied by the player-count factor
   DifficultyPreset preset = DifficultyPreset::normal;  // the level
   DifficultyValues values;  // in force, each within its ends
-  DifficultyValues custom;  // the host's Custom level, chosen or not
+  DifficultyValues custom{};  // the host's Custom level, chosen or not
   bool operator==(const Difficulty&) const = default;
 };
 
