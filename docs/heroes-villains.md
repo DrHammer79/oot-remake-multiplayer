@@ -314,6 +314,13 @@ setting:
   takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
   up beside a Hero (the DBNO respawn path), lives and respawns refill, and the next round waits for the host.
+- **Bound to one area** (rounds only, host option, off; human 2026-12-08): the round belongs to the scene the host
+  starts it in (a dungeon's boss room is a room of the same scene). A Hero outside it for 30 seconds on end is out of
+  the round (it counts as no Hero up, and they cannot return to it); a Villain can take only enemies inside it (the
+  refusal is the "event or boss room" one). Villains are not made to stay.
+- **Swap sides** (rounds only, host option, off): when a round ends with a winner, the same number of Villain places
+  goes to the players who were Villain least recently (never first; ties by player number), so two rounds make two
+  halves. A switch asked for during the round is dropped. Not with Sides: Host assigns, and not after a stopped round.
 - **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
   Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
@@ -363,6 +370,8 @@ setting:
 | Takeover warning | Sound | Off / Sound / Sound + glow |
 | Takeover wind-up | 0 s | 0 to 3 s |
 | Spirit look | Fairy | Fairy / Navi |
+| Bound to one area (rounds) | off | on / off |
+| Swap sides (rounds) | off | on / off |
 | Malice spawns | on | on / off |
 | Starting raises | 1 | 0 to 3 |
 | A raise by time | 120 s | 0 (off) to 600 s |
@@ -381,7 +390,7 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
 `hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
-words for the newer switches: `navi`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+words for the newer switches: `navi`, `area`, `swap`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -391,13 +400,13 @@ other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has seven pages of rows, turned by a "Page 1/7" row first
+Villains toggle. While Heroes vs Villains is on the page has eight pages of rows, turned by a "Page 1/8" row first
 (Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
 lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
-on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
-Spirit look, the name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
-hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 the Malice rows (only "Malice spawns" while it is
-off); page 7 Sides, and for a host who assigns them one Hero / Villain row per player,
+on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
+Infection, Bound to one area, Swap sides; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
+hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 7 the Malice rows (only "Malice spawns" while it is
+off); page 8 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
 

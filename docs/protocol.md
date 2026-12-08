@@ -795,7 +795,8 @@ default `sound`; the games'), `hv_windup_s` (0 to 3, default 0; the games'),
 raise by time, default 120; 0 to 200 % of a raise for a lost enemy, default 50; 0 to 100 % for a hit on a Hero, default
 25, counted at most once a second; the default is `1,120,50,25`, on),
 `hv_more` (comma-separated words, a word not known is skipped; `navi`: the spirit looks like the Villain's Navi, the
-games'),
+games'; `area`: a round is bound to the scene the host starts it in; `swap`: the sides change over after a round with a
+winner),
 `hv_show_names` (`always`/`after_hit`/`never`, default `after_hit`; `on` and `off` read as `always` and `never`; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 

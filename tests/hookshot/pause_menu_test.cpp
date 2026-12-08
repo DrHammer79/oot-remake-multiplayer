@@ -3255,8 +3255,14 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     SelectRow(m, "Rounds");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.rounds);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length", "Infection"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length"});
     CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides"});
+    SelectRow(m, "Swap sides");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.swap_sides);
     SelectRow(m, "Infection");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.infection);
@@ -3323,7 +3329,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
         SelectRow(a, "Page");
         a.Press(Input::kLeft);   // (round to the last page)
         CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
-        CHECK(RowNamed(a.view(), "Page")->value == "8/8");
+        CHECK(RowNamed(a.view(), "Page")->value == "9/9");
         (void)a.TakeRequest();
         SelectRow(a, "P7");
         a.Press(Input::kRight);
@@ -3368,6 +3374,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Open(Page::kGameModes);
     SelectRow(m, "Page");
     m.Press(Input::kLeft);   // (round: from the first page back to the third)
+    m.Press(Input::kLeft);
     m.Press(Input::kLeft);
     m.Press(Input::kLeft);
     m.Press(Input::kLeft);

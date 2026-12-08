@@ -34,6 +34,28 @@ std::uint8_t HeroesVillains::left(std::uint8_t player) const {
   return it->second.side == HvSide::hero ? it->second.hero_left : it->second.villain_left;
 }
 
+void HeroesVillains::place(std::uint8_t player, const std::string& scene) {
+  auto it = players_.find(player);
+  if (it != players_.end()) it->second.scene = scene;
+}
+
+bool HeroesVillains::swap_sides(std::uint64_t now_us) {
+  std::size_t places = villains();
+  std::vector<std::pair<std::uint64_t, std::uint8_t>> order;
+  for (const auto& [n, p] : players_) order.emplace_back(p.villain_since, n);  // 0: never a Villain
+  std::sort(order.begin(), order.end());
+  bool changed = false;
+  for (const auto& [since, n] : order) {
+    const HvSide to = places > 0 ? HvSide::villain : HvSide::hero;
+    if (places > 0) --places;
+    players_[n].wants.reset();
+    if (players_[n].side == to) continue;
+    become(n, to, SideReason::taken, now_us);
+    changed = true;
+  }
+  return changed;
+}
+
 std::size_t HeroesVillains::villain_cap() const {
   if (settings_.villains != 0) return settings_.villains;
   return std::max<std::size_t>(1, players_.size() / 3);
@@ -81,6 +103,8 @@ void HeroesVillains::refill() {
     p.hero_left = respawns;
     p.villain_left = rules().villain_lives;
     p.out = false;
+    p.forfeit = false;
+    p.away_since.reset();
   }
 }
 
@@ -360,6 +384,7 @@ PossessReason HeroesVillains::check_take(std::uint8_t player, const ObjectId& id
   if (p.villain_left == 0) return PossessReason::lives_spent;
   if (now_us < p.cooldown_until) return PossessReason::cooldown;
   if (p.taken) return PossessReason::taken;
+  if (t.outside) return PossessReason::event_or_boss_room;
   if (t.boss_room) return PossessReason::event_or_boss_room;  // nothing there, the boss's minions later
   if (!hv_kind(kind)) return PossessReason::kind;
   if (!t.known || t.dead) return PossessReason::dead_or_gone;
@@ -485,7 +510,10 @@ void HeroesVillains::end_round(RoundWinner w, std::uint64_t now_us, HvResult& r)
     become(n, HvSide::hero, SideReason::taken, now_us);
     back = true;
   }
-  const bool switched = apply_wants(now_us);  // first: a Villain who asked out counts toward a lowered number
+  area_.clear();
+  const bool swap = round_settings_.swap_sides && !settings_.host_sides && w != RoundWinner::none;
+  // Else first: a Villain who asked out counts toward a lowered number.
+  const bool switched = swap ? swap_sides(now_us) : apply_wants(now_us);
   if (lower_villains(now_us, r) || switched || back) tell_sides(r);
   refill();
   tell_round(r, now_us);
@@ -501,7 +529,7 @@ void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
     if (p.side == HvSide::hero) {
       heroes = true;
       const bool down = p.dbno == DbnoState::downed || p.dbno == DbnoState::out;
-      if (!(p.out || (down && p.hero_left == 0))) heroes_lost = false;
+      if (!(p.out || p.forfeit || (down && p.hero_left == 0))) heroes_lost = false;
     } else {
       villains_any = true;
       if (p.villain_left != 0 || p.taken) villains_banished = false;
@@ -514,7 +542,8 @@ void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
   }
 }
 
-bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r) {
+bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r,
+                                const std::string& scene) {
   if (!host || !on()) return false;
   if (phase == static_cast<std::uint8_t>(RoundPhase::running)) {
     if (!settings_.rounds) return false;
@@ -522,6 +551,7 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     if (villains() == 0) return false;  // none could join once it runs
     if (settings_.infection && villains() == players_.size()) return false;  // no Hero to take out
     round_settings_ = settings_;
+    area_ = settings_.round_area ? scene : std::string();
     phase_ = RoundPhase::running;
     winner_ = RoundWinner::none;
     round_end_us_ = now_us + std::uint64_t{settings_.round_min} * 60 * kSecondUs;
@@ -540,10 +570,22 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
 HvResult HeroesVillains::tick(std::uint64_t now_us) {
   HvResult r;
   if (!on() || phase_ != RoundPhase::running) return r;
+  bool forfeited = false;
+  for (auto& [n, p] : players_) {
+    if (area_.empty() || p.side != HvSide::hero || p.scene.empty() || p.scene == area_) {
+      p.away_since.reset();
+    } else if (!p.away_since) {
+      p.away_since = now_us;
+    } else if (!p.forfeit && now_us - *p.away_since >= kAwayUs) {
+      p.forfeit = forfeited = true;
+    }
+  }
+  if (forfeited) check_end(now_us, r);
+  if (phase_ != RoundPhase::running) return r;
   if (now_us >= round_end_us_) {
     bool hero_up = false;
     for (const auto& [n, p] : players_) {
-      if (p.side == HvSide::hero && p.dbno == DbnoState::up) hero_up = true;
+      if (p.side == HvSide::hero && p.dbno == DbnoState::up && !p.forfeit) hero_up = true;
     }
     // Survive: a Hero up when the time runs out; Banish: the Villains were not all banished in time.
     const bool heroes = rules().goal == RoundGoal::survive && hero_up;
