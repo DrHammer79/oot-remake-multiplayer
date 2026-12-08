@@ -290,6 +290,94 @@ Write-Fake (Join-Path $p 'Squadala files\coop-options.ini') 'name = newer'
 Check ([System.IO.File]::ReadAllText((Join-Path $p 'Squadala files\coop-options.ini')) -eq 'name = newer' -and
     [System.IO.File]::ReadAllText((Join-Path $p 'Squadala files\leftovers\v0.13.7\coop-options.ini')) -eq 'name = dauro (v0.13.7)') 'a player file in both: the newer stays, the older in leftovers\v0.13.7\'
 
+# --- Two journal sections: a later start moves new top items (a player folder again, a download, an old own file);
+# Undo takes every section back (nothing left in home), forward -> undo -> forward ends as one forward.
+$s2o = Join-Path $root 'two orig'
+New-OldKit $s2o 'v0.13.7'
+$s2 = Join-Path $root 'two'
+Copy-Dir $s2o $s2
+Write-NewKit $s2
+[void](Invoke-KitLayoutMove $s2)
+Write-NewKit $s2 -Launchers -NoHome
+$extraOwn = @($KitOldTopFiles | Where-Object { $tops['v0.13.7'] -notcontains $_ -and $KitTopKeep -notcontains $_ -and $_ -notin 'Update.bat', 'Revert.bat', 'VERSION.txt', 'MANIFEST.txt' })[0]
+$added = @('logs\b.txt', 'Squadala-v0.14.0-windows.zip', $extraOwn)
+function Add-TwoItems([string]$Dir) { foreach ($rel in $added) { Write-Fake (Join-Path $Dir $rel) "added $rel" } }
+Add-TwoItems $s2
+$r2 = Invoke-KitLayoutMove $s2
+$secs = @([System.IO.File]::ReadAllLines((Join-Path $s2 'Squadala files\layout-move.txt')) | Where-Object { $_.StartsWith("begin$KitTab") })
+Check ($r2.Moved -gt 0 -and $secs.Count -eq 2 -and $secs[1] -eq "begin$($KitTab)v0.13.7" -and (Get-Top $s2) -eq $CleanTop) "two sections: the second start makes a 2nd section (old v0.13.7) and the top is clean"
+$h2 = Join-Path $s2 'Squadala files'
+Check ((Test-Path -LiteralPath (Join-Path $h2 'logs\b.txt')) -and (Test-Path -LiteralPath (Join-Path $h2 'logs\start.log')) -and
+    (Test-Path -LiteralPath (Join-Path $h2 'leftovers\v0.13.7\Squadala-v0.14.0-windows.zip')) -and (Test-Path -LiteralPath (Join-Path $h2 "previous\v0.13.7\$extraOwn"))) "two sections: logs\ merged into home\logs\, the zip in leftovers\, $extraOwn in previous\v0.13.7\"
+$s2u = Join-Path $root 'two undo'
+Copy-Dir $s2 $s2u
+Check (Undo-KitLayoutMove $s2u) 'two sections undo: runs'
+$exp = Join-Path $root 'two expected'
+Copy-Dir $s2o $exp
+Add-TwoItems $exp
+$skip2 = if (Test-Path -LiteralPath (Join-Path $exp 'previous')) { @('previous\v0.14.0') } else { @('previous') }
+$back = (Get-Tree $s2u $skip2) -eq (Get-Tree $exp)
+Check ($back -and -not (Test-Path -LiteralPath (Join-Path $s2u 'Squadala files')) -and -not $KitLayoutNotes.Count) 'two sections undo: the old tree plus the added items, byte for byte; Squadala files\ gone; nothing named'
+if (-not $back) { Compare-Object ((Get-Tree $exp) -split ([string][char]10)) ((Get-Tree $s2u $skip2) -split ([string][char]10)) | Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.SideIndicator) $($_.InputObject)" } }
+$f2 = Join-Path $root 'two fwd'
+Copy-Dir $s2u $f2
+$pf2 = Join-Path $f2 'previous\v0.14.0'
+foreach ($rel in @(Get-KitLayoutFiles $pf2 '.')) {
+    if ($rel -eq 'layout-move.txt' -or $NewTop -contains $rel) { continue }
+    $to = Join-Path $f2 $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+    Move-Item -LiteralPath (Join-Path $pf2 $rel) -Destination $to
+}
+foreach ($d in @(Get-ChildItem -LiteralPath $pf2 -Directory -Force)) { Remove-KitLayoutEmpty $d.FullName }
+[void](Invoke-KitLayoutMove $f2)
+foreach ($nm in $NewTop) { Move-Item -LiteralPath (Join-Path $f2 "Squadala files\previous\v0.14.0\$nm") -Destination (Join-Path $f2 $nm) -Force }
+Check ((Get-Tree $f2 @('Squadala files\previous\v0.14.0', 'Squadala files\layout-move.txt')) -eq (Get-Tree $s2 @('Squadala files\layout-move.txt'))) 'two sections: forward -> undo -> forward is the same tree as the two forwards'
+
+# --- Undo onto a folder that is back at the top with a file of the same name: merged, the one from home kept in
+# leftovers\undo\ and named (never overwritten, never left behind silently)
+$s2c = Join-Path $root 'two again'
+Copy-Dir $s2 $s2c
+Write-Fake (Join-Path $s2c 'logs\start.log') 'made again'
+Write-Fake (Join-Path $s2c 'logs\new.txt') 'new'
+[void](Undo-KitLayoutMove $s2c)
+Check ([System.IO.File]::ReadAllText((Join-Path $s2c 'logs\start.log')) -eq 'made again' -and (Test-Path -LiteralPath (Join-Path $s2c 'logs\b.txt')) -and
+    (Test-Path -LiteralPath (Join-Path $s2c 'logs\new.txt')) -and [System.IO.File]::ReadAllText((Join-Path $s2c 'Squadala files\leftovers\undo\logs\start.log')) -eq 'a log' -and
+    $KitLayoutNotes.Count -eq 1 -and $KitLayoutNotes[0] -match 'logs\\start\.log') 'undo onto a folder made again: merged; the same-name file from home in leftovers\undo\, named once'
+
+# --- Another volume (a junction inside the kit): ERROR_NOT_SAME_DEVICE is told from a held file; the copy fallback
+$ioOther = New-Object System.IO.IOException 'not same device', -2147024879
+$ioHeld = New-Object System.IO.IOException 'in use', -2147024864
+$rec = $null
+try { throw $ioOther } catch { $rec = $_ }
+Check ((Test-KitLayoutOtherVolume $ioOther) -and (Test-KitLayoutOtherVolume $rec) -and -not (Test-KitLayoutOtherVolume $ioHeld)) 'other volume: ERROR_NOT_SAME_DEVICE (0x80070011) is found (also in an ErrorRecord); a sharing error is not'
+$v = Join-Path $root 'volume'
+Write-Fake (Join-Path $v 'a\1.txt') 'one'
+Write-Fake (Join-Path $v 'a\sub\2.txt') 'two'
+Write-Fake (Join-Path $v 'b.part\stale.txt') 'an earlier try'
+$KitLayoutNotes.Clear()
+Copy-KitLayoutAcross (Join-Path $v 'a') (Join-Path $v 'b')
+Check (-not (Test-Path -LiteralPath (Join-Path $v 'a')) -and [System.IO.File]::ReadAllText((Join-Path $v 'b\sub\2.txt')) -eq 'two' -and
+    -not (Test-Path -LiteralPath (Join-Path $v 'b\stale.txt')) -and -not (Test-Path -LiteralPath (Join-Path $v 'b.part')) -and
+    $KitLayoutNotes.Count -eq 1 -and $KitLayoutNotes[0] -match 'another drive') 'other volume: copied (an old .part replaced), checked, source removed, named'
+$held = [System.IO.File]::Open((Join-Path $v 'b\1.txt'), 'Open', 'Read', 'None')
+$msg = ''
+try { Move-KitLayoutItem (Join-Path $v 'b') (Join-Path $v 'c') } catch { $msg = $_.Exception.Message } finally { $held.Close() }
+Check ($msg -match [regex]::Escape((Join-Path $v 'b')) -and $msg -match 'open in a program' -and (Test-Path -LiteralPath (Join-Path $v 'b\1.txt'))) 'a folder held open: tried for 3 s, then the error names it; nothing moved'
+$drive = [System.IO.Path]::GetPathRoot($root)
+$other = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -and $_.Root -ine $drive -and $_.Free -gt 10MB } | ForEach-Object { $_.Root }) | Select-Object -First 1
+$far = $null
+if ($other) { try { $far = Join-Path $other ("kit layout far " + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Path $far -ErrorAction Stop | Out-Null } catch { $far = $null } }
+if ($far) {
+    Write-Fake (Join-Path $far 'inner\x.txt') 'far'
+    $link = Join-Path $v 'linked'
+    cmd /c mklink /J "$link" "$far" | Out-Null
+    $KitLayoutNotes.Clear()
+    Move-KitLayoutItem (Join-Path $link 'inner') (Join-Path $v 'inner')
+    Check ([System.IO.File]::ReadAllText((Join-Path $v 'inner\x.txt')) -eq 'far' -and -not (Test-Path -LiteralPath (Join-Path $far 'inner')) -and $KitLayoutNotes.Count -eq 1) "other volume, real junction to $($other): the folder is copied, checked, removed, named"
+    [System.IO.Directory]::Delete($link)
+    Remove-Item -LiteralPath $far -Recurse -Force
+} else { Write-Host 'skip the real junction case: no second drive here (the CI runner has one)' }
+
 # --- update-in-progress.txt is the updater's: never moved
 $q = Join-Path $root 'marker'
 New-OldKit $q 'v0.13.7'

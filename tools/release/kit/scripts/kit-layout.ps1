@@ -11,7 +11,8 @@
 #     to home\previous\<old version>\, kept at their old-layout paths, so a Revert can put that version back;
 #   - downloads left at the top (release zips, .sha256, copies of Update.bat) go to home\leftovers\<old version>\;
 #   - anything else (the player's own files and folders) is left where it is and named once.
-# Nothing is deleted. Every step is a rename inside the kit folder (same volume), written to home\layout-move.txt
+# Nothing of the player's is deleted. Every step is a rename inside the kit folder (a folder on another volume, behind
+# a junction, is copied, checked, then removed, and named), written to home\layout-move.txt
 # BEFORE it is done, so a move that was stopped (window closed, power cut) is finished by the next run, an error
 # puts back the steps done so far, and Undo-KitLayoutMove (Revert to an old-layout version) runs it backwards.
 # update-in-progress.txt is never moved here: the updater owns it (it marks a stopped update at the top).
@@ -46,6 +47,11 @@ $KitOldTopFiles = @('AMD FSR 4.bat', 'Build-Hookshot-Coop.bat', 'check-hosting.c
 $KitLayoutDownloadPattern = '^(?i)((oot-coop|Squadala)-.*\.zip|.*\.sha256|Update.+\.bat)$'
 # Moved last when an old version's own files leave the top (R2 item 2: an Update.bat exists at every step).
 $KitLayoutLastNames = @('Update.bat', 'Revert.bat')
+
+# Lines for the player from the last move or undo: an item copied across volumes, an item that was back at its old place
+# when an undo moved it back (the copy from home is kept in home\leftovers\undo\, named here).
+$KitLayoutNotes = New-Object System.Collections.Generic.List[string]
+function Add-KitLayoutNote([string]$Text) { [void]$KitLayoutNotes.Add($Text) }
 
 class KitLayoutStop : System.Exception { KitLayoutStop([string]$m) : base($m) { } }
 
@@ -255,22 +261,45 @@ function New-KitLayoutDir([string]$Top, [string]$Rel) {
     New-Item -ItemType Directory -Path (Join-Path $Top $Rel) | Out-Null
 }
 
-# A rename; one held open (game, server, antivirus) is tried again for 3 s. On another volume (a junction inside the
-# kit): copy, compare the file count, delete.
+# True for Windows' ERROR_NOT_SAME_DEVICE (17, HRESULT 0x80070011): a folder renamed onto another volume. Both paths are
+# under the kit folder, so the drive letters match; a junction or a mounted folder inside the kit is what makes it.
+# (A file rename across volumes is copied by Windows itself; a folder rename is refused.)
+function Test-KitLayoutOtherVolume($Err) {
+    $e = if ($Err -is [System.Management.Automation.ErrorRecord]) { $Err.Exception } else { $Err }
+    for (; $e; $e = $e.InnerException) {
+        if ($e.HResult -eq -2147024879) { return $true }
+        if ($e -is [System.Management.Automation.RuntimeException] -and $e.ErrorRecord -and $e.ErrorRecord.Exception -ne $e -and
+            $e.ErrorRecord.Exception.HResult -eq -2147024879) { return $true }
+    }
+    return $false
+}
+
+# The other-volume move: copied to <to>.part, the file count and bytes compared, renamed to <to>, the source removed,
+# and a note for the player. A stop half way leaves the source whole (a .part from an earlier try is copied again).
+function Copy-KitLayoutAcross([string]$From, [string]$To) {
+    $part = "$To.part"
+    if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Recurse -Force }
+    Copy-Item -LiteralPath $From -Destination $part -Recurse -Force
+    $a = @(Get-ChildItem -LiteralPath $From -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $b = @(Get-ChildItem -LiteralPath $part -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $sa = ($a | Measure-Object -Property Length -Sum).Sum
+    $sb = ($b | Measure-Object -Property Length -Sum).Sum
+    if ($a.Count -ne $b.Count -or $sa -ne $sb) {
+        Remove-Item -LiteralPath $part -Recurse -Force -ErrorAction SilentlyContinue
+        throw "Could not move $From to another drive: the copy is not complete ($($b.Count) of $($a.Count) files); nothing was moved."
+    }
+    Move-Item -LiteralPath $part -Destination $To
+    Remove-Item -LiteralPath $From -Recurse -Force
+    Add-KitLayoutNote "$From is on another drive (a link inside the folder): it was copied to $To, checked, then removed."
+}
+
+# A rename; one held open (game, server, antivirus) is tried again for 3 s, then the error names the item. A folder on
+# another volume (a junction inside the kit) is copied (Copy-KitLayoutAcross).
 function Move-KitLayoutItem([string]$From, [string]$To) {
     for ($i = 0; ; $i++) {
         try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return }
         catch {
-            $a = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($From))
-            $b = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($To))
-            if ($a -ine $b) {
-                Copy-Item -LiteralPath $From -Destination $To -Recurse -Force
-                $n1 = @(Get-ChildItem -LiteralPath $From -Recurse -File -Force -ErrorAction SilentlyContinue).Count
-                $n2 = @(Get-ChildItem -LiteralPath $To -Recurse -File -Force -ErrorAction SilentlyContinue).Count
-                if ($n1 -ne $n2) { throw "The copy of $From to $To is not complete." }
-                Remove-Item -LiteralPath $From -Recurse -Force
-                return
-            }
+            if (Test-KitLayoutOtherVolume $_) { Copy-KitLayoutAcross $From $To; return }
             if ($i -ge 6) { throw "Could not move $From (is it open in a program?): $($_.Exception.Message)" }
             Start-Sleep -Milliseconds 500
         }
@@ -301,17 +330,37 @@ function Invoke-KitLayoutStep([string]$Top, $Step) {
     }
 }
 
-# The step back: moved back, the kept old launcher back over the top one, an emptied folder made again.
+# A move back (top-relative), merging when the old place is there again (a later section merged a new top logs\ into
+# home\logs\, or the player made the folder again): a folder's entries go in one by one, never over an existing file;
+# such a file (the one coming back) goes to home\leftovers\undo\<its old path> and is named. Nothing stays behind.
+function Move-KitLayoutBack([string]$Top, [string]$From, [string]$To) {
+    $src = Join-Path $Top $From
+    $dst = Join-Path $Top $To
+    if (-not (Test-Path -LiteralPath $dst)) {
+        $parent = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        Move-KitLayoutItem $src $dst
+        return
+    }
+    if ((Test-Path -LiteralPath $src -PathType Container) -and (Test-Path -LiteralPath $dst -PathType Container)) {
+        foreach ($c in @(Get-ChildItem -LiteralPath $src -Force | Sort-Object Name)) { Move-KitLayoutBack $Top (Join-Path $From $c.Name) (Join-Path $To $c.Name) }
+        if (-not @(Get-ChildItem -LiteralPath $src -Force).Count) { Remove-Item -LiteralPath $src }
+        return
+    }
+    $base = Join-Path $KitHomeName (Join-Path $KitLayoutLeftovers (Join-Path 'undo' $To))
+    $keep = $base
+    for ($n = 2; Test-Path -LiteralPath (Join-Path $Top $keep); $n++) { $keep = "$base ($n)" }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $Top $keep)) | Out-Null
+    Move-KitLayoutItem $src (Join-Path $Top $keep)
+    Add-KitLayoutNote "$To was already back in its place; the one from $KitHomeName is kept as $keep."
+}
+
+# The step back: moved back (merged, Move-KitLayoutBack), the kept old launcher back over the top one, an emptied folder made again.
 function Undo-KitLayoutStep([string]$Top, $Step) {
     $from = Join-Path $Top $Step[1]
     $to = if ($Step[2]) { Join-Path $Top $Step[2] } else { '' }
     switch ($Step[0]) {
-        'move' {
-            if (-not (Test-Path -LiteralPath $to) -or (Test-Path -LiteralPath $from)) { return }
-            $parent = Split-Path -Parent $from
-            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-            Move-KitLayoutItem $to $from
-        }
+        'move' { if (Test-Path -LiteralPath $to) { Move-KitLayoutBack $Top $Step[2] $Step[1] } }
         'copy' {
             if (-not (Test-Path -LiteralPath $to)) { return }
             if (Test-Path -LiteralPath $from) { Remove-Item -LiteralPath $from -Force }
@@ -336,10 +385,12 @@ function Remove-KitLayoutEmpty([string]$Dir) {
     if (-not @(Get-ChildItem -LiteralPath $Dir -Force).Count) { Remove-Item -LiteralPath $Dir }
 }
 
-# A section's steps back, newest first, then the folders it made. A made folder can sit inside an item an older step
+# A section's steps back, newest first (with -Count only its first $Count steps: the ones an error stopped after),
+# then the folders it made. A made folder can sit inside an item an older step
 # moved (home\previous\<old>\ inside the player's old previous\): its empty made folders go before that item moves back.
-function Undo-KitLayoutSteps([string]$Top, $Section) {
-    for ($i = $Section.Steps.Count - 1; $i -ge 0; $i--) {
+function Undo-KitLayoutSteps([string]$Top, $Section, [int]$Count = -1) {
+    $last = if ($Count -ge 0) { [Math]::Min($Count, $Section.Steps.Count) - 1 } else { $Section.Steps.Count - 1 }
+    for ($i = $last; $i -ge 0; $i--) {
         $st = $Section.Steps[$i]
         if ($st[0] -eq 'move' -and $st[2]) {
             $inside = @($Section.Made | Where-Object { $_.StartsWith($st[2] + '\', [StringComparison]::OrdinalIgnoreCase) })
@@ -350,10 +401,10 @@ function Undo-KitLayoutSteps([string]$Top, $Section) {
     Remove-KitLayoutMade $Top $Section.Made
 }
 
-# Every step of the journal's last section back (newest first), then the folders it made; the section leaves the
+# The journal's last section back (its first -Count steps: the ones done before an error; all by default), then the folders it made; the section leaves the
 # journal (the journal goes when it was the only one, and home too when that leaves it empty).
-function Undo-KitLayoutSection([string]$Top, $Journal) {
-    Undo-KitLayoutSteps $Top $Journal
+function Undo-KitLayoutSection([string]$Top, $Journal, [int]$Count = -1) {
+    Undo-KitLayoutSteps $Top $Journal $Count
     $lines = @([System.IO.File]::ReadAllLines($Journal.File))
     if ($Journal.Start -le 0) {
         Remove-Item -LiteralPath $Journal.File -Force
@@ -371,6 +422,7 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
     $homeDir = Get-KitHome $Top
     $count = 0
     $old = ''
+    $KitLayoutNotes.Clear()
     $unknown = @()
     for ($round = 0; $round -lt 3; $round++) {
         $j = Read-KitLayoutJournal $Top
@@ -384,16 +436,19 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
             $j = Read-KitLayoutJournal $Top
         }
         $old = $j.Old
+        $idx = 0
         try {
             foreach ($s in $j.Steps) {
                 Invoke-KitLayoutStep $Top $s
+                $idx++
                 $count++
                 if ($StopAfter -ge 0 -and $count -ge $StopAfter) { throw [KitLayoutStop]::new("stopped after $count steps") }
             }
         } catch [KitLayoutStop] { throw }
         catch {
             $err = $_
-            try { Undo-KitLayoutSection $Top (Read-KitLayoutJournal $Top) } catch { }
+            # Only the steps done (or found done) before the one that failed: a later step's target may be a file in the way.
+            try { Undo-KitLayoutSection $Top (Read-KitLayoutJournal $Top) $idx } catch { }
             throw $err
         }
         Add-KitLayoutLine $Top 'done'
@@ -404,6 +459,7 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
         $lines += 'Squadala tidied this folder: the tools are in Tools, everything else in Squadala files. Your saves, settings and game are where they were.'
         if ($unknown.Count) { $lines += "Not Squadala's, left as they are: $($unknown -join ', ')" }
     }
+    $lines += @($KitLayoutNotes)
     return @{ Moved = $count; Old = $old; Unknown = $unknown; Text = $lines }
 }
 
@@ -412,12 +468,15 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
 # updater can go forward again), every journal section runs backwards (newest first) (player items, previous\, backup-*\ back
 # at the top; the old own files back from previous\<old>\), the journal goes to previous\<new>\layout-move.txt (the
 # next forward move starts a fresh plan), and Tools\ and home are removed when empty (leftovers\ or the player's items
-# keep them; the next forward move merges into them). $false when no move was ever made.
+# keep them; the next forward move merges into them). A player item that is back at the top again is merged, never
+# overwritten (Move-KitLayoutBack); $KitLayoutNotes names what went to home\leftovers\undo\. $false when no move was
+# ever made.
 function Undo-KitLayoutMove([string]$Top) {
     $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
     $homeDir = Get-KitHome $Top
     $j = Read-KitLayoutJournal $Top
     if (-not $j) { return $false }
+    $KitLayoutNotes.Clear()
     $new = Get-KitLayoutVersion $homeDir
     if (-not $new) { $new = 'unknown' }
     $stage = Join-Path $homeDir "undo-$new"
@@ -442,17 +501,18 @@ function Undo-KitLayoutMove([string]$Top) {
         if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
         $dst = Join-Path $stage $rel
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Move-Item -LiteralPath $src -Destination $dst
+        Move-KitLayoutItem $src $dst
     }
     # Every section back, newest first (a later start can add a section, e.g. a stopped update finished later).
     for ($sec = $j; $sec; ) {
         Undo-KitLayoutSteps $Top $sec
         $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
     }
+    # The one delete: a top previous\<new>\ holds only the kit's own staged files of an earlier undo of the same version.
     $prevNew = Join-Path $Top "previous\$new"
     if (Test-Path -LiteralPath $prevNew) { Remove-Item -LiteralPath $prevNew -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Join-Path $Top 'previous') | Out-Null
-    if (Test-Path -LiteralPath $stage) { Move-Item -LiteralPath $stage -Destination $prevNew }
+    if (Test-Path -LiteralPath $stage) { Move-KitLayoutItem $stage $prevNew }
     else { New-Item -ItemType Directory -Path $prevNew | Out-Null }
     Move-Item -LiteralPath $j.File -Destination (Join-Path $prevNew $KitLayoutJournal)
     foreach ($d in (Join-Path $Top $KitToolsName), $homeDir) { Remove-KitLayoutEmpty $d }
