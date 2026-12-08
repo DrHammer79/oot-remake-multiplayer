@@ -124,9 +124,10 @@ Output Spirit::Step(const Input& in) {
     if (!to_nearest_ || !in.free || in.now_ms < retry_at_ || heroes.empty()) {
         return out;
     }
-    // Starting beside a Hero. Beside one already: nothing to move.
+    // Starting beside a Hero. Beside one already: nothing to move. Alone in a boss room, a Hero that near is the other
+    // side of the boss door (same scene): move all the same.
     for (const CoopDbno::Teammate* t : heroes) {
-        if (Beside(in, *t)) {
+        if (!in.boss_room_alone && Beside(in, *t)) {
             at_ = t->number;
             to_nearest_ = false;
             return out;
