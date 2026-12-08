@@ -58,7 +58,8 @@ is not changed. How `squadala-ci` is locked down:
 - Jobs run as `squadala-ci`: no password, no sudo (root in WSL could mount C:), systemd units with
   `NoNewPrivileges`. `/opt/squadala-ci/bin/sudo` answers the workflow's sudo lines: `apt-get update`
   is skipped, `apt-get install` passes only for preinstalled packages (`setup.sh` PACKAGES),
-  `sysctl -w vm.mmap_rnd_bits=28` only when it already is 28 (set at boot).
+  `sysctl -w vm.mmap_rnd_bits=28` only when it already is 28 (set at boot; root-only to read, so each runner unit
+  writes the value to `/run/squadala-ci/` as it starts).
 - Each runner folder `/opt/squadala-ci/runner-N` is root-owned; `squadala-ci` writes only `_work` and
   `_diag`. Shared: ccache `/var/cache/squadala-ccache` (20 GB cap) and the tool cache.
 - Left as is: the distro reaches the network (it must, for GitHub) and the Windows host's NAT address,
