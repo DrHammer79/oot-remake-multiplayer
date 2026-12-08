@@ -1621,7 +1621,8 @@ bool LocalRestartWanted() {
 }
 
 bool LocalOffered() {
-    static const bool offered = CoopLocalStart::Offered(CoopFiles::FindKit(), CoopRuntime::GameDir());
+    static const bool offered = CoopLocalStart::Offered(CoopFiles::FindKit(), CoopRuntime::GameDir(),
+                                                                std::getenv(CoopLocalStart::kProfileEnv));
     return offered;
 }
 
@@ -1665,12 +1666,13 @@ LocalOutside GatherLocal(std::uint64_t now) {
     if (!o.asked && !o.counted) return o;
     o.offered = LocalOffered();
     if (!o.offered) return o;
-    o.running = CoopLocalStart::RunningPlayers(game);
+    const char* profile = std::getenv(CoopLocalStart::kProfileEnv);   // (v4: the players are profiles)
+    o.running = CoopLocalStart::RunningPlayers(game, profile);
     if (!o.asked) return o;
     // (this game was closed and started again while the others ran: they keep their session, so this game hosts that
     // one again and they can join it again; else a new one)
     for (const int p : o.running) {
-        const auto old = CoopLocalStart::SessionOf(ReadText(LocalRoot() / ("player" + std::to_string(p)) / "coop.ini"));
+        const auto old = CoopLocalStart::SessionOf(ReadText(CoopLocalStart::PlayerCoopIni(game, profile, p)));
         if (old && CoopLocalStart::PortFree(old->port)) {
             o.session = *old;
             break;
@@ -1764,7 +1766,7 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
     if (!o.counted) return;
     g_local.counted_ms = now;
     CoopPauseMenu::LocalGames l;
-    const int player = CoopLocalStart::PlayerOf(CoopRuntime::GameDir());
+    const int player = CoopLocalStart::ThisPlayer(CoopRuntime::GameDir(), std::getenv(CoopLocalStart::kProfileEnv));
     l.player = player >= CoopPauseMenu::kLocalFewest ? player : 0;
     l.offered = l.player == 0 && o.offered;
     l.asked = g_local.games;

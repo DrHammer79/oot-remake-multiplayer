@@ -595,8 +595,11 @@ function Update-SquadalaRandoSeeds([string]$SqHome, [string]$ProfileDir, [string
 # How many games this v4 start opens (design-local-coop-layouts phase 2, Round 4). No -Ask (kit-mode autotest, a restart
 # from the game's menu): OOT_COOP_LOCAL_PLAYERS 2-4, else 1, as before. -Ask: local-coop.ps1 Read-KitLocalPlayers, the
 # same choice as the 0.13 start (play.ps1): OOT_COOP_LOCAL_PLAYERS answers outright, OOT_COOP_LOCAL_SETUP=1 opens the
-# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup.
-function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
+# setup window, a key pressed while Squadala started (2-4, L, S) asks, L starts the saved setup. -Restart (the game's
+# menu restarted one game, play.ps1 -RestartOf): 1, as the 0.13 start (play.ps1): one game restarts, whatever
+# OOT_COOP_LOCAL_PLAYERS the old game had (a local session's games 2-4 restart on their own: CoopLocalStart::LocalSeat).
+function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask, [switch]$Restart) {
+    if ($Restart) { return 1 }
     if (-not $Ask) {
         if ("$env:OOT_COOP_LOCAL_PLAYERS" -match '^[2-4]$') { return [int]$env:OOT_COOP_LOCAL_PLAYERS }
         return 1
@@ -606,7 +609,8 @@ function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask) {
 }
 
 # $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
-function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal) {
+# $Restart: a restart from the game's menu (play.ps1 -RestartOf): one game, Get-SquadalaV4LocalPlayers -Restart.
+function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
     $remembered = if ($was -and $was.longshot_from) { [string]$was.longshot_from } else { '' }
@@ -751,7 +755,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     # (the places after the build: asked again, kit-paths.ps1 Get-KitV4Layout -Fresh; every game's stderr in its profile's run log)
     $v4 = Get-KitV4Install $sq
-    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal
+    $players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal -Restart:$Restart
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
