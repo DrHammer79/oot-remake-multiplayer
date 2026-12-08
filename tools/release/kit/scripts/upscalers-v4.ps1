@@ -124,19 +124,22 @@ function Get-SquadalaWantedUpscalers([string]$Kit, $Base, [string]$ProfileDir = 
 
 # The start's one question per upscaler (design-v4-dlss P2 step 2): for each upscaler the player's Longshot builds
 # with that Squadala's profile does not have with its license held, and that was never asked, Read-SquadalaLicenseYes once. Returns the
-# arguments for THIS build (Get-SquadalaUpscalerArgs: the whole list, the yes vendors' licenses; none when no yes).
+# arguments for THIS build (Get-SquadalaUpscalerArgs: the whole list, the yes vendors' licenses; none when nothing changes).
+# A no for one the profile lists (license not held: the builder only leaves it out of its own copy, build.rs, and says
+# upscaler_dropped at every update) takes it off the list (--upscaler <the list minus it>), so the no sticks.
 # $Asked (Get-SquadalaUpscalersAsked) gets every upscaler someone answered for; a start nobody can type into asks
-# nothing and records nothing.
+# nothing, records nothing and changes nothing.
 function Get-SquadalaStartUpscalerArgs([string]$Kit, $Base, [string]$ProfileDir, [hashtable]$Asked) {
     $mine = @(Get-SquadalaUpscalers $ProfileDir)
     $yes = @()
+    $no = @()
     foreach ($n in @(Get-SquadalaWantedUpscalers $Kit $Base $ProfileDir)) {
         if (($mine -contains $n -and (Test-SquadalaLicenseHeld $ProfileDir $n)) -or $Asked[$n]) { continue }
         if (Read-SquadalaLicenseYes $n) { $yes += $n }
+        elseif ($script:SquadalaLicenseAsked -and $mine -contains $n) { $no += $n }
         if ($script:SquadalaLicenseAsked) { $Asked[$n] = $true }
     }
-    if (-not $yes) { return @() }
-    return @(Get-SquadalaUpscalerArgs $ProfileDir $yes @())
+    return @(Get-SquadalaUpscalerArgs $ProfileDir $yes $no)
 }
 
 # True when the game folder of $Layout holds the vendor's file the builder places (runtimes.rs place lists).
@@ -146,15 +149,20 @@ function Test-SquadalaUpscalerBuilt($Layout, [string]$Name) {
     return (Test-Path -LiteralPath (Join-Path $Layout.GameDir $u.Placed) -PathType Leaf)
 }
 
-# The newest build log in the cache (as Get-SquadalaShaderLines picks it). $null when none.
-function Get-SquadalaNewestBuildLog([string]$Cache) {
+# The newest build log in the cache (as Get-SquadalaShaderLines picks it) written at or after $Since. $null when none.
+# $Since: the caller's time before its builder call (Get-SquadalaBuildBegan): a build that found the game current writes
+# no log (build_cmd logs only inside run_build), and the newest one is then an older build's, ours or the player's own.
+function Get-SquadalaNewestBuildLog([string]$Cache, [datetime]$Since = [datetime]::MinValue) {
     $work = Join-Path $Cache 'work'
     if (-not $Cache -or -not (Test-Path -LiteralPath $work)) { return $null }
     return (Get-ChildItem -LiteralPath $work -Filter 'build.log' -File -Recurse -Depth 1 -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+        Where-Object { $_.LastWriteTimeUtc -ge $Since } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
 }
 
-# What the newest build.log says about the upscalers $Names (all three when none given): one { Name; Code; Line } per
+# Now, for -Since: 2 s early, for a drive that keeps file times that coarsely (FAT).
+function Get-SquadalaBuildBegan { return [DateTime]::UtcNow.AddSeconds(-2) }
+
+# What the newest build.log (written since $Since) says about the upscalers $Names (all three when none given): one { Name; Code; Line } per
 # upscaler it names, Line the kit's words (one place for them: the .bat path and the start, longshot-install.ps1).
 # build.log is what the builder's reporter wrote (longshot-builder main.rs run_build: log.rs Tee of its output). Our
 # builds use --output user, whose text has no codes (build-core report.rs: an Error is "error: <text>", a Warning
@@ -167,9 +175,9 @@ function Get-SquadalaNewestBuildLog([string]$Cache) {
 # (build.rs upscaler_left_out, runtimes.rs left_out_text: "<Label> is left out of this build: ... download <url> on any
 # device, then add it: `<program> runtimes import <that zip>`"): the ask is kept, a later start online builds it in.
 # $Exe: Squadala's Longshot.exe, named in the import hint ('' -> "Longshot.exe").
-function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @(), [string]$Exe = '') {
+function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @(), [string]$Exe = '', [datetime]$Since = [datetime]::MinValue) {
     if (-not $Names) { $Names = @($script:SquadalaUpscalers.Keys) }
-    $log = Get-SquadalaNewestBuildLog $Cache
+    $log = Get-SquadalaNewestBuildLog $Cache $Since
     if (-not $log) { return @() }
     $codes = @('download_failed', 'upscaler_left_out', 'license_not_accepted', 'upscaler_dropped')
     $seen = @()   # { Code; Text } per line that is one of $codes
@@ -212,8 +220,8 @@ function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @(), [str
 }
 
 # The kit's lines (Get-SquadalaUpscalerEvents) as one text, '' when the log says nothing about $Names.
-function Get-SquadalaUpscalerFailLine([string]$Cache, [string[]]$Names = @()) {
-    return ((@(Get-SquadalaUpscalerEvents $Cache $Names) | ForEach-Object { $_.Line }) -join [Environment]::NewLine)
+function Get-SquadalaUpscalerFailLine([string]$Cache, [string[]]$Names = @(), [datetime]$Since = [datetime]::MinValue) {
+    return ((@(Get-SquadalaUpscalerEvents $Cache $Names '' $Since) | ForEach-Object { $_.Line }) -join [Environment]::NewLine)
 }
 
 # The .bat's v4 action (design section 3): $Name on (asks the license, one build) or -Off (one build without it), on player 1's
@@ -252,9 +260,10 @@ function Set-SquadalaUpscaler([string]$Kit, [string]$Name, [switch]$Off) {
         if (-not $a) { $a = @('--accept-licenses', $u.Vendor) }   # (in the list, license held, file missing: the build puts it back)
         Write-Host "$($u.Label): building the game again with it (about 3 minutes; $($u.Company)'s files are downloaded once)."
     }
+    $began = Get-SquadalaBuildBegan
     $code = Invoke-SquadalaBuilder $inst.Program (@('build', '--profile', $prof) + $a + @('--output', 'user')) $inst.Cache $u.Label
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window): close it, then run this again.' -ForegroundColor Yellow; return 1 }
-    $why = Get-SquadalaUpscalerFailLine $inst.Cache @($Name)
+    $why = Get-SquadalaUpscalerFailLine $inst.Cache @($Name) $began
     if ($code -ne 0) {
         Write-Host "The game build did not finish (code $code). Longshot's window said why; its log is build.log in $($inst.Cache)\work." -ForegroundColor Yellow
         if ($why) { Write-Host $why -ForegroundColor Yellow }

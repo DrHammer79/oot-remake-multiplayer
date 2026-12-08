@@ -249,7 +249,27 @@ try {
     $askedH = @{}
     $a = @(Get-SquadalaStartUpscalerArgs $tmp $null $prof $askedH)
     Check (($a -join ' ') -eq '--upscaler dlss --accept-licenses nvidia' -and ($script:asks -join ',') -eq 'dlss,fsr4,dlss' -and $askedH.dlss) 'start: in the profile with an old license -> asked again; yes -> --upscaler dlss --accept-licenses nvidia'
+    # (dropped -> no: off the profile's list, so two more starts ask nothing and the builder drops nothing)
+    Set-Profile @('dlss', 'fsr4') @{ nvidia = 'oldpin'; amd = $d.fsr4.Pin }
+    $askedH = @{}
+    $script:asks = @()
+    $script:SquadalaLicenseAnswer = { param($n) $script:asks += $n; '' }
+    $theirs = [pscustomobject]@{ Upscalers = @('dlss') }
+    $a = @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH)
+    Check (($a -join ' ') -eq '--upscaler fsr4' -and ($script:asks -join ',') -eq 'dlss' -and $askedH.dlss) "start: dropped, no -> '--upscaler fsr4' ($($a -join ' '))"
+    [void](Invoke-SquadalaBuilder 'x' (@('build', '--profile', $prof) + $a) $cache 'Building')
+    $more = @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH) + @(Get-SquadalaStartUpscalerArgs $tmp $theirs $prof $askedH)
+    Check ($more.Count -eq 0 -and $script:asks.Count -eq 1 -and ((Get-SquadalaUpscalers $prof) -join ',') -eq 'fsr4') 'start: after the no, two more starts: no question, no arguments, dlss off the list'
     $script:SquadalaLicenseAnswer = $null
+
+    # --- P2: a build.log from before this start's builder call is not read (the game was current: no new log)
+    $oldLog = Join-Path $cache 'work\w1\build.log'
+    Write-Text $oldLog 'warning: dlss is left out of this update: its license is not accepted.'
+    (Get-Item -LiteralPath $oldLog).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-1)
+    $began = Get-SquadalaBuildBegan
+    Check (@(Get-SquadalaUpscalerEvents $cache @() '' $began).Count -eq 0) 'since: an older build.log -> no events'
+    Write-Text $oldLog 'warning: dlss is left out of this update: its license is not accepted.'
+    Check (@(Get-SquadalaUpscalerEvents $cache @() '' $began).Count -eq 1) 'since: a build.log written by this build -> read'
 
     # --- P2: the fail lines from a --output json log (codes) as well as the text one
     $buildLog = Join-Path $cache 'work\w1\build.log'
