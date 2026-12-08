@@ -4354,6 +4354,8 @@ class FullBuildTest(unittest.TestCase):
                  {"id": "local/oot cs", "path": "mods/OoT CS", "on": False}])
         self.assertTrue(build.profile_mod_off(mods, "seed"))      # a stale local/<folder> entry is not its switch
         self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # nor an entry in another case with its path
+        profile([{"id": "someone/old", "path": "mods/OoT CS", "on": False}])
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # nor a renamed mod's stale entry under another id
         profile([{"id": "local/randomizer-ab", "on": True}, {"id": "local/randomizer-ab", "on": False}])
         self.assertFalse(build.profile_mod_off(mods, "seed"))     # its own id: the first entry stands
         with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:

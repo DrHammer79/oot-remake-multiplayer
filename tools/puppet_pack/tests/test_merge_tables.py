@@ -3893,6 +3893,9 @@ class ProfileOrderTest(unittest.TestCase):
         self.write_profile([{"id": "local/randomizer-ab", "on": False}, {"id": "local/randomizer-ab"},
                             {"id": "local/plain", "path": "mods/plain"}], mods_recorded=1)
         self.assertEqual(self.order(), ["plain"])
+        # a renamed mod's stale entry (another id, this folder's path, off) is not the plain folder's switch: on, not recorded
+        self.write_profile([{"id": "someone/old", "path": "mods/plain", "on": False}])
+        self.assertEqual(self.order(), ["case", "empty", "plain"])
 
     def test_a_file_that_is_not_a_list_reads_as_none(self):
         self.put_table("b", {1: 1})

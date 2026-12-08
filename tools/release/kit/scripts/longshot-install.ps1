@@ -422,7 +422,10 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
 # Python is the pack's (Get-SquadalaPackPython); the game RomFS it reads is taken out of the .nup only when a tool runs
 # (kit-paths.ps1 Get-KitCharselRomfs) into <home>\downloads\charsel-romfs, removed here. Returns the mods folder when the
 # step ran (Complete-SquadalaCharacterSelect after the build), else ''.
-function Invoke-SquadalaCharacterSelect([string]$Kit, [string]$SqHome, [string]$ProfileDir, [string]$Game) {
+# $Exe/$Cache/$Failed (the start's): the kit's copy is switched on (Enable-SquadalaMods, its stamp's folder only:
+# Get-SquadalaKitModFolders) inside the step, before its one-copy check and before the pack make reads which copy is on
+# (build.py profile_mod_off). Without $Exe nothing is switched (the step's own tests).
+function Invoke-SquadalaCharacterSelect([string]$Kit, [string]$SqHome, [string]$ProfileDir, [string]$Game, [string]$Exe = '', [string]$Cache = '', [hashtable]$Failed = $null) {
     if (-not (Get-Command Invoke-KitCharacterSelectStep -ErrorAction SilentlyContinue) -or -not (Get-KitCharacterSelectPin $Kit)) { return '' }
     $mods = Join-Path $ProfileDir 'mods'
     $tools = @{ Python = ''; Nup = $Game; RomfsDir = (Join-Path $SqHome 'downloads\charsel-romfs'); Why = '' }
@@ -430,7 +433,13 @@ function Invoke-SquadalaCharacterSelect([string]$Kit, [string]$SqHome, [string]$
         $py = if (Get-Command Get-SquadalaPackPython -ErrorAction SilentlyContinue) { Get-SquadalaPackPython $Kit $SqHome } else { '' }
         $tools.Python = if ($py) { $py } else { Join-Path $SqHome 'python\python.exe' }
         New-Item -ItemType Directory -Force -Path $mods | Out-Null
-        [void](Invoke-KitCharacterSelectStep $Kit '' 15 -ModsDir $mods -Tools $tools)
+        # (run inside Invoke-KitCharacterSelectStep: $Exe, $ProfileDir, $Cache, $Failed and $SqHome are this function's)
+        $enable = if ($Exe) { {
+            param([string]$CsFolder)
+            $kitCs = @(Get-SquadalaKitModFolders $SqHome $ProfileDir $Kit | Where-Object { $_ -ceq $CsFolder })
+            if ($kitCs.Count) { [void](Enable-SquadalaMods $Exe $ProfileDir $Cache $kitCs $Failed) }
+        } } else { $null }
+        [void](Invoke-KitCharacterSelectStep $Kit '' 15 -ModsDir $mods -Tools $tools -Enable $enable)
     } catch {
         Write-Host "Character Select was not installed: $($_.Exception.Message). The game starts without it." -ForegroundColor Yellow
     } finally {
@@ -609,7 +618,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
-    $csMods = Invoke-SquadalaCharacterSelect $Kit $sq $profileDir $game   # (P4: before the pack and the build, his ExeFS in this build)
+    $modsFailed = @{}
+    $csMods = Invoke-SquadalaCharacterSelect $Kit $sq $profileDir $game $exe $cache $modsFailed   # (P4: before the pack and the build, his ExeFS in this build)
     [void](Invoke-SquadalaRandoStep $Kit $sq $exe $profileDir $cache $game)
     # The puppet pack beside the build (design-longshot4-install I6; puppet-pack.ps1): made from the same game file into
     # the profile's mods\_coop-puppet.new while the builder compiles; the game is started only once it is in place.
@@ -621,7 +631,6 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
-    $modsFailed = @{}
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
     if ($pack -and -not $pack.Done) {
