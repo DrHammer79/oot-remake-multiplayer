@@ -177,6 +177,32 @@ std::string Halves(int units, int per) {
     return std::to_string(twice / 2) + (twice % 2 ? ".5" : "");
 }
 
+// The Local co-op page's Layout row: coop-options.ini local_layout's words (local-coop.ps1), the row's short value
+// (it holds about 26 letters) and the whole words for its help. `shares`: parts of one monitor, which split screen
+// (local_split = on) leaves to the game's own views.
+struct LocalWord {
+    const char* word;
+    const char* value;
+    const char* words;
+    bool shares;
+};
+constexpr LocalWord kLocalLayouts[] = {
+    {"auto", "Auto", "Auto: own monitor each if there are enough, else shared", false},
+    {"monitors", "One monitor each", "Full screen, one monitor each", false},
+    {"side", "Side by side (one monitor)", "Side by side (one monitor)", true},
+    {"stacked", "Top and bottom", "Top and bottom (one monitor)", true},
+    {"quarters", "Quarters (one monitor)", "Quarters (one monitor)", true},
+    {"tile", "Shared monitor (as before)", "Shared monitor (as before)", false},
+    {"free", "Free", "Free: windows as the game opens them", false},
+};
+
+const LocalWord& LocalLayoutRow(const std::string& word, bool split) {
+    for (const LocalWord& w : kLocalLayouts) {
+        if (word == w.word && !(split && w.shares)) return w;
+    }
+    return kLocalLayouts[5];   // (no line: tile, as the launcher takes it; split screen: a one-monitor word too)
+}
+
 // A CoopInput label ("Controller: 2 - Xbox Wireless Controller") as a choice row: the words after ": " are the value.
 Row InputChoice(const char* name, const std::string& label) {
     const auto colon = label.find(": ");
@@ -1008,11 +1034,17 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         out.push_back({Note("Local co-op hosts a game of its own."), Act::kNone, {}});
         return;
     }
-    const int running = std::max(local_.running, local ? 1 : 0);
+    // (the games this PC sees, or the players in: Longshot 4's games are not told apart by their program, so only the
+    // session counts them there)
+    const int running = std::max(local_.running <= 1 ? std::max(local_.running, local_.joined) : local_.running,
+                                 local ? 1 : 0);
     const bool missing = !local || running < local_count_;
+    const bool place = !missing;   // (every game runs: the same Start puts their windows where the Layout row says)
     if (local_.starting) {
-        out.push_back({Action("Start the games", "Starting...", true), Act::kLocalStart,
-                       "The other games are starting. Each opens in its own window and joins this one."});
+        out.push_back({Action(place ? "Place the windows" : "Start the games", place ? "Placing..." : "Starting...", true),
+                       Act::kLocalStart,
+                       place ? "The windows of this PC's games are being placed."
+                             : "The other games are starting. Each opens in its own window and joins this one."});
     } else if (missing) {
         // (row 446: a game started alone keeps the picture shape it started with, bars in its half; Start restarts it
         // with its part's shape, after a second press: its progress since the last save is not kept)
@@ -1031,17 +1063,30 @@ void Menu::LocalLines(std::vector<Line>& out) const {
                             : "This game hosts a private game for this PC only, and the other games start beside it: "
                               "each its own window, controller, colour and name. Each player then loads a save or "
                               "presses Continue. About 10 GB of RAM a game.")});
+    } else {
+        out.push_back({Action("Place the windows", std::string()), Act::kLocalStart,
+                       (local_.problem.empty() ? std::string() : local_.problem + " ") +
+                       "Every game of this PC runs: puts each window where the Layout row says."});
     }
     // (design-menu-ux 3.1 / appendix G3c: the Start row first, so the page opens with the cursor on it, A starts;
     // the count is one Down away. While starting, the Start row is fixed (dim, "Starting...", A asks nothing).)
     out.push_back({Choice("Games on this PC", std::to_string(local_count_)), Act::kLocalGames,
                    "How many games run on this PC, this one included: a player and a controller each (2 to " +
                        std::to_string(kLocalMost) + "). This game is player 1 with controller 1 and the keyboard."});
+    const LocalWord& layout = LocalLayoutRow(options_.local_layout, options_.local_split);
+    out.push_back({Choice("Layout", layout.value), Act::kLocalLayout,
+                   std::string(layout.words) + ". Used when you press Start or Place the windows."});
+    if (!options_.local_split) {
+        const bool wide = options_.local_fit == "16:9";
+        out.push_back({Choice("Picture", wide ? "Keep 16:9 (black bars)" : "Fill my part"), Act::kLocalFit,
+                       "The picture's shape in each part of the screen. A game takes it when it starts."});
+    }
     if (local) {
         out.push_back({Note("Players in: " + std::to_string(std::max(local_.joined, 1)) + " of " +
                             std::to_string(std::max(local_.asked, local_count_))),
                        Act::kNone, {}});
-        out.push_back({Note("Closing this game ends the session."), Act::kNone, {}});
+        // (the list holds six rows: the launcher's note takes this line's place)
+        if (local_.note.empty()) out.push_back({Note("Closing this game ends the session."), Act::kNone, {}});
     }
     if (!local_.note.empty()) out.push_back({Note(local_.note), Act::kNone, {}});
 }
@@ -2233,6 +2278,8 @@ void Menu::Decide(Act act) {
     case Act::kDifficultyCount:
     case Act::kCharChild:
     case Act::kCharAdult:
+    case Act::kLocalLayout:
+    case Act::kLocalFit:
     case Act::kLocalGames:
         Change(act, 1);
         break;
@@ -2283,6 +2330,23 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kLocalLayout: {
+        std::vector<std::string> offered;
+        for (const LocalWord& w : kLocalLayouts) {
+            if (!options_.local_split || !w.shares) offered.push_back(w.word);
+        }
+        const std::string now = LocalLayoutRow(options_.local_layout, options_.local_split).word;   // (the one shown)
+        const auto at = std::find(offered.begin(), offered.end(), now);
+        const int n = static_cast<int>(offered.size());
+        const int i = at == offered.end() ? 0 : static_cast<int>(at - offered.begin()) + (step < 0 ? -1 : 1);
+        options_.local_layout = offered[static_cast<std::size_t>((i + n) % n)];
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
+    case Act::kLocalFit:
+        options_.local_fit = options_.local_fit == "16:9" ? "fill" : "16:9";
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kLocalGames: {   // (2, 3, 4, 2...: this page only, not saved; Start uses it)
         const int span = kLocalMost - kLocalFewest + 1;
         const int at = std::clamp(local_count_, kLocalFewest, kLocalMost) - kLocalFewest;

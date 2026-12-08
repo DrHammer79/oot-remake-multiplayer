@@ -616,7 +616,7 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     m.SetLocal(l);
     m.Open(Page::kLocal);
     // (design-menu-ux appendix G3c: Start first and under the cursor, so A starts; the count one Down away)
-    CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC"});
+    CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC", "Layout", "Picture"});
     CHECK(Selected(m) == "Start the games");
     m.Press(Input::kDown);
     CHECK(Selected(m) == "Games on this PC");
@@ -660,8 +660,8 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     l.joined = 2;
     l.note = "Did not start: player 3.";
     m.SetLocal(l);
-    CHECK(Names(m) == std::vector<std::string>{"Start missing games", "Games on this PC", "Players in: 2 of 3",
-                                               "Closing this game ends the session.", "Did not start: player 3."});
+    CHECK(Names(m) == std::vector<std::string>{"Start missing games", "Games on this PC", "Layout", "Picture",
+                                               "Players in: 2 of 3", "Did not start: player 3."});
     CHECK(Selected(m) == "Start missing games");   // (the same row kept under the cursor)
     m.Open(Page::kLocal);   // (opened again: Start missing games first and under the cursor)
     CHECK(Selected(m) == "Start missing games");
@@ -670,12 +670,25 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     r = m.TakeRequest();
     REQUIRE(r);
     CHECK(r->text == "3");
-    // every game runs: no Start row until the count is raised
+    // every game runs: Place the windows (the same Start) until the count is raised
     l.running = 3;
     l.joined = 3;
     l.note.clear();
     m.SetLocal(l);
-    CHECK(Names(m) == std::vector<std::string>{"Games on this PC", "Players in: 3 of 3", "Closing this game ends the session."});
+    CHECK(Names(m) == std::vector<std::string>{"Place the windows", "Games on this PC", "Layout", "Picture",
+                                               "Players in: 3 of 3", "Closing this game ends the session."});
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kLocalStart);
+    CHECK(r->text == "3");
+    // Longshot 4: only this game is seen as a program, the players in count the games
+    l.running = 1;
+    m.SetLocal(l);
+    CHECK(Names(m)[0] == "Place the windows");
+    l.running = 3;
+    m.SetLocal(l);
     SelectRow(m, "Games on this PC");
     m.Press(Input::kRight);
     CHECK(Selected(m) == "Games on this PC");   // (the Start row came back above it: the cursor stays on the count)
@@ -687,6 +700,68 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     m.Press(Input::kRight);
     // every row of the page fits a native list line
     for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
+}
+
+TEST_CASE("pause tab: Local co-op: the Layout and Picture rows cycle and are saved in coop-options.ini") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    LocalGames l;
+    l.offered = true;
+    l.running = 1;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    const auto saved = [&m](const std::string& before) {
+        const auto r = m.TakeRequest();
+        REQUIRE(r);
+        CHECK(r->kind == Request::Kind::kSave);
+        std::string coop, options = before;
+        m.options().Write(coop, options);
+        return options;
+    };
+    SelectRow(m, "Layout");
+    CHECK(SelectedValue(m) == "Shared monitor (as before)");   // (no line yet: what the launcher does)
+    std::string ini;
+    const std::pair<const char*, const char*> layouts[] = {
+        {"free", "Free"},          {"auto", "Auto"},
+        {"monitors", "One monitor each"}, {"side", "Side by side (one monitor)"},
+        {"stacked", "Top and bottom"},    {"quarters", "Quarters (one monitor)"},
+        {"tile", "Shared monitor (as before)"}};
+    for (const auto& [word, value] : layouts) {
+        m.Press(Input::kRight);
+        CHECK(SelectedValue(m) == value);
+        ini = saved(ini);
+        CHECK(CoopTitleMenu::IniGet(ini, "local_layout") == word);
+        CHECK(CoopTitleMenu::Options::Read("", ini).local_layout == word);
+        for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
+    }
+    m.Press(Input::kLeft);   // (and back)
+    CHECK(SelectedValue(m) == "Quarters (one monitor)");
+    CHECK(m.view().help.find("Quarters (one monitor)") != std::string::npos);
+    m.TakeRequest();
+    SelectRow(m, "Picture");
+    CHECK(SelectedValue(m) == "Fill my part");
+    m.Press(Input::kDecide);
+    CHECK(SelectedValue(m) == "Keep 16:9 (black bars)");
+    ini = saved(ini);
+    CHECK(CoopTitleMenu::IniGet(ini, "local_fit") == "16:9");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Fill my part");
+    ini = saved(ini);
+    CHECK(CoopTitleMenu::IniGet(ini, "local_fit") == "fill");
+    // split screen (local_split = on): the parts of one monitor and the picture's shape are the game's own views'
+    // (a saved one-monitor layout is not offered there, so not shown either)
+    m.Show(CoopTitleMenu::Options::Read("", "local_split = on\nlocal_layout = side\n"));
+    m.Open(Page::kLocal);
+    SelectRow(m, "Layout");
+    CHECK(SelectedValue(m) == "Shared monitor (as before)");
+    m.Show(CoopTitleMenu::Options::Read("", "local_split = on\nlocal_layout = tile\n"));
+    m.Open(Page::kLocal);
+    CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC", "Layout"});
+    SelectRow(m, "Layout");
+    for (const char* value : {"Free", "Auto", "One monitor each", "Shared monitor (as before)"}) {
+        m.Press(Input::kRight);
+        CHECK(SelectedValue(m) == value);
+    }
 }
 
 TEST_CASE("pause tab: Local co-op: row 446: a game started alone asks a second press, as it restarts to fill its part") {
@@ -752,7 +827,8 @@ TEST_CASE("pause tab: Local co-op: the launcher's count, another game's session,
     m.SetSession(hosting);
     m.SetLocal(l);
     CHECK(m.local_count() == 4);
-    CHECK(Names(m) == std::vector<std::string>{"Games on this PC", "Players in: 4 of 4", "Closing this game ends the session."});
+    CHECK(Names(m) == std::vector<std::string>{"Place the windows", "Games on this PC", "Layout", "Picture",
+                                            "Players in: 4 of 4", "Closing this game ends the session."});
     // a friend's game (or an online one of this game's): no local start here
     Menu g;
     g.Show(CoopTitleMenu::Options{});
