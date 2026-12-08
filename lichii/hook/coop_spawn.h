@@ -166,8 +166,8 @@ struct Copy {
     // HeldBombIsGameBomb) and hands it to that Lifter (CoopPuppet::SetBombHolders); no place of ours while held.
     std::uint8_t holder = std::uint8_t(CoopLiftPlayer::object_hold::kPlayers);
     // anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): the player whose poses of this
-    // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's shot made as its stand-in (the
-    // hookshot's chain, the boomerang). Its AS command then waits (CoopPose::DrivesCopyActor).
+    // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's hookshot tip, not held
+    // (PoseStandIn: the chain). Its AS command then waits (CoopPose::DrivesCopyActor).
     std::uint8_t pose_of = 0;
 };
 
@@ -261,8 +261,9 @@ public:
     // Issue 151: where our own cast lures are (CoopProjectiles::IsLure), as
     // of the last walk.
     std::vector<Vec3> OwnLures() const;
-    // anim-sync-all P2: our shots on the list this walk that the others draw as a stand-in (StandIn: the hookshot
-    // tips with their chain, the boomerang), newest first (CoopPose sends one per skeleton id: the newest, B2).
+    // anim-sync-all P2: our hookshot tips on the list this walk (PoseStandIn: their model is the whole chain), newest
+    // first (CoopPose sends one per skeleton id: the newest, B2). No other shot: CoopPose would send all its bones
+    // (never-sent first, then each refresh) though none moves.
     std::vector<std::uint64_t> PoseSources() const;
     std::size_t Copies() const { return copies_.size(); }
     // Our bombs' fuse as learnt so far (coop_projectiles.h).
@@ -572,6 +573,11 @@ private:
 // (no physics, sensor, attack or AI), so it is drawn wherever it is put, and
 // it can hit nothing. Empty when the actor has none.
 std::string_view StandIn(std::string_view actor);
+// anim-sync-all P2: the shots whose bones go as poses (Sync::PoseSources) and whose copies take them (Copy::pose_of):
+// the hookshot tips, whose model is the 128-bone chain the game animates (ChainExtend). Not the seed, arrow, lures or
+// boomerang: no animation set on their stand-in and no bone shown to move, and CoopPose sends every bone of a source
+// (never-sent first, all again each kBoneRefreshMs) whether it moves or not. The boomerang's spin is the copy's turn.
+bool PoseStandIn(std::string_view actor);
 // anim-sync-all P2: the copies in `live` (key to actor) whose key has a player in `pose_of` (Copy::pose_of), as
 // CoopPose targets (Director::PoseTargets).
 std::vector<CoopPose::CopyTarget> PoseTargetsOf(const std::map<std::uint64_t, std::uint8_t>& pose_of,
