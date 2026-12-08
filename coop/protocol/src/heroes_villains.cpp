@@ -52,7 +52,7 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
     if (k == "heroes_villains") {
       s.on = v == "on";
     } else if (k == "hv_villains") {
-      s.villains = number_or<std::uint8_t>(v, 1, kMaxPlayers - 1, s.villains);
+      s.villains = v == "auto" ? std::uint8_t{0} : number_or<std::uint8_t>(v, 1, kMaxPlayers - 1, s.villains);
     } else if (k == "hv_villain_lives") {
       s.villain_lives = count_or(v, 1, 20, s.villain_lives);
     } else if (k == "hv_hero_respawns") {
@@ -117,7 +117,7 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
   auto count = [](std::uint8_t n) { return n == kHvUnlimited ? std::string("unlimited") : std::to_string(n); };
   std::vector<ModSetting> out = {
       {id, "heroes_villains", onoff(s.on)},
-      {id, "hv_villains", std::to_string(s.villains)},
+      {id, "hv_villains", s.villains == 0 ? std::string("auto") : std::to_string(s.villains)},
       {id, "hv_villain_lives", count(s.villain_lives)},
       {id, "hv_bonus_pct", std::to_string(s.bonus_pct)},
       {id, "hv_friendly_fire", onoff(s.friendly_fire)},

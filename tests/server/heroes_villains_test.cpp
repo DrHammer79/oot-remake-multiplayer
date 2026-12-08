@@ -639,3 +639,19 @@ TEST_CASE("heroes villains: Malice starts with a raise, grows with time, losses 
   mine.malice_hit_pct = 50;
   CHECK(hv_settings_of(hv_wire_entries(mine)) == mine);
 }
+
+TEST_CASE("heroes villains: by default one Villain for every two Heroes, and nobody is put out when one leaves") {
+  HvSettings s;
+  s.on = true;
+  HeroesVillains hv = with(6, s);
+  hv.pick(2, 1, 0);
+  hv.pick(3, 1, 0);
+  hv.pick(4, 1, 0);
+  CHECK(hv.side(2) == HvSide::villain);
+  CHECK(hv.side(3) == HvSide::villain);
+  CHECK(hv.side(4) == HvSide::hero);  // 6 players: 2 Villains, 4 Heroes
+  hv.leave(6, 0);
+  CHECK(hv.side(3) == HvSide::villain);
+  CHECK(hv_settings_of({{"coop", "hv_villains", "auto"}}).villains == 0);
+  CHECK(hv_settings_of({{"coop", "hv_villains", "4"}}).villains == 4);
+}

@@ -230,7 +230,9 @@ Hard or not possible now, and why:
 ### Sides (human answer 4: the host sets the numbers, switching is easy)
 
 - The host turns the mode on (host setting, below). Off: nothing of this runs, the session is plain co-op.
-- The host sets how many Villains the session has (the Villains setting); everyone else is a Hero.
+- The host sets how many Villains the session has (the Villains setting); everyone else is a Hero. By default it is
+  Automatic: one for every two Heroes (players / 3, at least one). A player leaving puts no Villain out; the number
+  is applied at a pick, a change of the host's values and a round's end.
 - A player switches side at any time, with one press: the Side row in the Co-op settings page or the Hookshot
   overlay, or the `/side` chat command (`/side`, `/side hero`, `/side villain`). The server decides: a switch to
   Villain past the host's number is refused (banner: "All Villain places are taken"). A switch while possessing
@@ -337,7 +339,7 @@ setting:
 | Setting | Default | Range |
 |---|---|---|
 | Heroes vs Villains | off | on / off |
-| Villains (how many) | 1 | 1 to 15 |
+| Villains (how many) | Automatic: 1 per 2 Heroes | Automatic, 1 to 15 |
 | Villain lives (enemies a Villain may lose) | unlimited | 1 to 20, unlimited |
 | Hero respawns | unlimited (free play), 3 (rounds) | 0 to 20, unlimited |
 | Bonus life of a possessed enemy (on top of the difficulty's life) | 100 % | 0 to 400 % of the enemy's own max life |
@@ -366,6 +368,10 @@ setting:
 | Show Villain names | After first hit | Always / After first hit / Never |
 | Sides | Players pick | Players pick / Host assigns |
 
+A **Preset** row sets all of them but the mode and Sides at once (the menus only, no key of its own; it reads
+"Custom" when the values are none of these). **Casual**: the defaults. **Hunt**: bonus life 150 %, respawn time 5 s,
+Hero respawns 5, 2 starting raises, a raise every 60 s. **Match**: rounds on (survive, 10 minutes), Villain lives 5.
+
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
 `hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
@@ -381,8 +387,8 @@ other is on, and the server keeps the mode off in a race.
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
 Villains toggle. While Heroes vs Villains is on the page has seven pages of rows, turned by a "Page 1/7" row first
-(Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
-Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
+(Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
+lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
 name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 the Malice rows (only "Malice spawns" while it is

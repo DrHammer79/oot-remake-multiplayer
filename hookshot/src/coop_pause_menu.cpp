@@ -551,6 +551,34 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
 
 constexpr int kHvPages = 7;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
 
+namespace {
+// The Preset row: Casual (the defaults), Hunt (free play, tougher Villains), Match (rounds). A preset sets every
+// value but the mode itself and who picks the sides. No wire key: the row reads which one the values are.
+constexpr const char* kHvPresets[] = {"Casual", "Hunt", "Match"};
+coop::protocol::HvSettings HvPreset(int which, const coop::protocol::HvSettings& keep) {
+    coop::protocol::HvSettings s;
+    s.on = keep.on;
+    s.host_sides = keep.host_sides;
+    if (which == 1) {
+        s.bonus_pct = 150;
+        s.eject_s = 5;
+        s.hero_respawns = 5;
+        s.malice_start = 2;
+        s.malice_s = 60;
+    } else if (which == 2) {
+        s.rounds = true;
+        s.villain_lives = 5;
+    }
+    return s;
+}
+int HvPresetOf(const coop::protocol::HvSettings& s) {
+    for (int i = 0; i < 3; ++i) {
+        if (s == HvPreset(i, s)) return i;
+    }
+    return -1;
+}
+}  // namespace
+
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
 
 namespace {
@@ -602,6 +630,9 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                    "Left and Right (or A) turn the page of Heroes vs Villains values."});
     if (page == 0) {
         out.insert(out.end(), first.begin(), first.end());
+        const int preset = HvPresetOf(s);
+        choice("Preset", preset < 0 ? "Custom" : kHvPresets[preset], Act::kHvPreset,
+               "Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.");
         if (InSession()) {   // (every player's own pick, the host's too: SIDE_PICK, /side)
             Row side = Choice("Your side", session_.side == proto::HvSide::villain ? "Villain" : "Hero");
             side.fixed = s.host_sides;
@@ -612,18 +643,19 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                                           "enemy by running into it (as /side villain). The host sets how many may "
                                           "be Villains."});
         }
-        choice("Villains", std::to_string(s.villains), Act::kHvVillains,
-               "How many players may be Villains at once (1 to 15). Lowered: the newest Villains become Heroes.");
+        choice("Villains", s.villains == 0 ? std::string("Automatic") : std::to_string(s.villains), Act::kHvVillains,
+               "How many may be Villains at once (1 to 15). Automatic: one for every two Heroes. Lowered: the newest "
+               "Villains become Heroes.");
         choice("Villain lives", count(s.villain_lives), Act::kHvLives,
                "How many taken enemies a Villain may lose (1 to 20, or Unlimited).");
+        return;
+    }
+    if (page == 1) {
         choice("Hero respawns",
                s.hero_respawns == proto::kHvByMode ? std::string("Automatic") : count(s.hero_respawns),
                Act::kHvRespawns,
                "How often a Hero may come back after being taken out (0 to 20, or Unlimited). Automatic: unlimited "
                "in free play, 3 in rounds.");
-        return;
-    }
-    if (page == 1) {
         toggle("Friendly fire", s.friendly_fire, Act::kHvFriendlyFire,
                "On: Heroes can hurt each other. Villains never hurt each other.");
         choice("Bonus life", std::to_string(s.bonus_pct) + "%", Act::kHvBonus,
@@ -2478,6 +2510,7 @@ void Menu::Decide(Act act) {
     case Act::kHvMalice:
         Change(act, 0);   // (a toggle: A flips it)
         break;
+    case Act::kHvPreset:
     case Act::kHvVillains:
     case Act::kHvLives:
     case Act::kHvRespawns:
@@ -2678,7 +2711,7 @@ void Menu::Change(Act act, int step) {
         options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kHv: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
+    case Act::kHv: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
@@ -2709,8 +2742,13 @@ void Menu::Change(Act act, int step) {
             s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
                                                                   : coop::protocol::RoundGoal::survive;
             break;
+        case Act::kHvPreset: {
+            const int at = HvPresetOf(s);   // (Custom: Right and A to Casual, Left to Match)
+            s = HvPreset(at < 0 ? (step < 0 ? 2 : 0) : (at + (step < 0 ? 2 : 1)) % 3, s);
+            break;
+        }
         case Act::kHvVillains:
-            s.villains = std::uint8_t(next({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, s.villains));
+            s.villains = std::uint8_t(next({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, s.villains));
             break;
         case Act::kHvLives:
             s.villain_lives = std::uint8_t(next({kU, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20}, s.villain_lives));
