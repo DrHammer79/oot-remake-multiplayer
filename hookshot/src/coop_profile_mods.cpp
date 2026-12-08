@@ -2,6 +2,7 @@
 // profile.json's "mods" (coop_profile_mods.h).
 #include "coop_profile_mods.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -347,6 +348,72 @@ void SetBoot(List list) {
 std::optional<List> Boot() {
     const std::lock_guard lock(g_boot_mutex);
     return g_boot;
+}
+
+std::filesystem::path SwitchFile(const std::filesystem::path& profile) {
+    return profile / "squadala" / kSwitchFile;
+}
+
+std::vector<Switch> ParseSwitches(std::string_view text) {
+    std::vector<Switch> out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t end = text.find('\n', i);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(i, end - i);
+        i = end + 1;
+        while (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const std::size_t a = line.find('\t');
+        const std::size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
+        if (b == std::string_view::npos) continue;   // (a comment or a line that is not one)
+        const std::string_view word = line.substr(0, a);
+        if (word != "on" && word != "off") continue;
+        Switch s{std::string(line.substr(a + 1, b - a - 1)), std::string(line.substr(b + 1)), word == "on"};
+        if (s.id.empty()) continue;
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const Switch& x) { return x.id == s.id; }), out.end());
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+std::string SwitchesText(const std::vector<Switch>& switches) {
+    std::string s = "# Squadala: mods the game switched while no window could; the next start makes them\n";
+    for (const Switch& x : switches) s += (x.on ? "on\t" : "off\t") + x.id + "\t" + x.path + "\n";
+    return s;
+}
+
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile) {
+    std::ifstream in(SwitchFile(profile), std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return ParseSwitches(text);
+}
+
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error) {
+    std::vector<Switch> all = ReadSwitches(profile);
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const Switch& x) { return x.id == s.id; }), all.end());
+    all.push_back(s);
+    const std::filesystem::path file = SwitchFile(profile);
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::filesystem::path tmp = file;
+    tmp += ".new";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << SwitchesText(all);
+        out.flush();
+        if (!out) {
+            if (error != nullptr) *error = "could not write " + tmp.generic_string();
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) {
+        if (error != nullptr) *error = "could not write " + file.generic_string() + " (" + ec.message() + ")";
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace CoopProfileMods

@@ -27,6 +27,15 @@ bool Wanted(const Mod& m, const State& state) {
     return !m.folder_off && !state.IsOff(m.name);
 }
 
+void SetOffIn(State& state, const std::string& name, bool on) {
+    const auto at = std::find_if(state.off.begin(), state.off.end(), [&](const std::string& n) { return NameSame(n, name); });
+    if (on && at != state.off.end()) {
+        state.off.erase(at);
+    } else if (!on && at == state.off.end()) {
+        state.off.push_back(name);
+    }
+}
+
 // The mods in the tab's order: the state's, then the ones no list can name.
 std::vector<const Mod*> InOrder(const std::vector<Mod>& mods, const State& state) {
     std::vector<const Mod*> out;
@@ -133,6 +142,18 @@ void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
     }
     Normalize(state_, mods_);
     DropModuleOnlyLocked(state_);
+    ApplyAskedLocked();
+}
+
+void Loader::ApplyAskedLocked() {
+    for (auto it = asked_.begin(); it != asked_.end();) {
+        if (it->second != state_.IsOff(it->first)) {
+            it = asked_.erase(it);   // (profile.json has it now: the window made it, or the boot did)
+            continue;
+        }
+        SetOffIn(state_, it->first, it->second);
+        ++it;
+    }
 }
 
 bool Loader::ModuleOnlyLocked(const Mod& m) const {
@@ -220,6 +241,19 @@ void Loader::Start() {
         state_ = Load(root_, &problems);   // (v4: its settings; the order and switches are the profile's, below)
         if (v4_) {
             ReadProfileLocked(&problems);
+            // What AskOn saved for a start that the boot could not make (a confined game, a busy lock, a code mod):
+            // shown as asked and sent to a window that comes; the file stays until a boot makes it.
+            for (const CoopProfileMods::Switch& s : CoopProfileMods::ReadSwitches(p4_.profile)) {
+                for (const Mod& m : mods_) {
+                    if (IdOf(m.name) != s.id || ModuleOnlyLocked(m) || s.on != state_.IsOff(m.name)) {
+                        continue;
+                    }
+                    asked_.emplace_back(m.name, s.on);
+                    when_window_.emplace_back(m.name, s.on);
+                    break;
+                }
+            }
+            ApplyAskedLocked();
         }
         Normalize(state_, mods_);
         const Applied applied = v4_ ? Applied{} : LoadApplied(root_);
@@ -540,6 +574,70 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
         state_.off.push_back(m->name);
     }
     return SaveLocked(problem);
+}
+
+bool Loader::AskOn(std::string_view name, bool on, std::string* problem) {
+    if (!v4_) {
+        return SetOn(name, on, problem);
+    }
+    std::string said;
+    {
+        const std::lock_guard lock(mutex_);
+        const Mod* m = Find(name);
+        const auto fail = [&](const char* why) {
+            if (problem != nullptr) {
+                *problem = why;
+            }
+            return false;
+        };
+        if (m == nullptr) {
+            return fail("There is no such mod (any more).");
+        }
+        if (!m->listable || m->folder_off) {
+            return fail("This mod is switched by its folder's name.");
+        }
+        if (!on && Pinned(m->name)) {
+            return fail(kPinnedNote);
+        }
+        if (!list_ok_) {
+            return fail(kUnreadableLine);
+        }
+        if (ModuleOnlyLocked(*m)) {   // (no Longshot row: its own setting is the switch, never a request)
+            return on ? true : fail(kModuleOnlyLine);
+        }
+        if (on != state_.IsOff(m->name)) {
+            return true;   // (as asked already: the list has it, or an earlier ask the rows show)
+        }
+        const std::string id = IdOf(m->name);
+        asked_.erase(std::remove_if(asked_.begin(), asked_.end(),
+                                    [&](const std::pair<std::string, bool>& a) { return NameSame(a.first, m->name); }),
+                     asked_.end());
+        asked_.emplace_back(m->name, on);
+        SetOffIn(state_, m->name, on);
+        if (p4_.edits != nullptr && CanEditLocked(nullptr)) {
+            p4_.edits->SetMods({{id, on}});
+        } else {
+            // (no window that can edit now: the next start makes it, and a window that comes in this run does)
+            when_window_.erase(std::remove_if(when_window_.begin(), when_window_.end(),
+                                              [&](const std::pair<std::string, bool>& w) { return NameSame(w.first, m->name); }),
+                               when_window_.end());
+            when_window_.emplace_back(m->name, on);
+            std::string error;
+            const std::string path = "mods/" + ToUtf8(m->folder.filename());
+            if (!CoopProfileMods::AskAtStart(p4_.profile, CoopProfileMods::Switch{id, path, on}, &error)) {
+                said = id + " is to be switched " + (on ? "on" : "off") +
+                       " at the next start, but " + error + ": switch it in Squadala's Mods tab";
+            } else {
+                said = id + " switched " + (on ? "on" : "off") +
+                       " for the next start (no Squadala window to make it now; the start makes it before the game "
+                       "reads the list)";
+            }
+        }
+    }
+    if (!said.empty()) {
+        Say(said);
+    }
+    return true;
 }
 
 bool Loader::Move(std::string_view name, int by, std::string* problem) {
@@ -913,6 +1011,13 @@ std::vector<std::string> Loader::PollEdits() {
         };
         for (const CoopModsEdits::Result& r : results) {
             again = true;   // (every answer: the rows show profile.json as it is now, made or not)
+            if (!r.ok) {   // (an AskOn the window did not make: the row is profile.json's again)
+                asked_.erase(std::remove_if(asked_.begin(), asked_.end(),
+                                            [&](const std::pair<std::string, bool>& a) {
+                                                return std::find(r.ids.begin(), r.ids.end(), IdOf(a.first)) != r.ids.end();
+                                            }),
+                             asked_.end());
+            }
             if (r.ok) {
                 read_only_.clear();
             } else if (r.why == "refused") {
