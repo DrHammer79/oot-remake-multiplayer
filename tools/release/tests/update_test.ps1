@@ -393,6 +393,13 @@ try {
     Check (($out -join ' ') -match 'new version is out: v0\.1\.0-beta3') '-Check names the new version'
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $kit -Check -Api (Join-Path $tmp 'missing.json') 2>&1
     Check ($LASTEXITCODE -eq 0 -and ($out -join ' ') -match 'Could not check') '-Check says when the list cannot be read'
+    # A dated test kit (VERSION.txt with no release tag) is told nothing: no notice from -Check, no 'newer' from -Status.
+    $dkit = Join-Path $tmp 'kit-dated'; New-OldKit $dkit
+    Write-File "$dkit\VERSION.txt" "kit: oot-coop-20261109-1805`r`nbuilt: x`r`n"
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $dkit -Check -Api $good 2>&1
+    Check ($LASTEXITCODE -eq 0 -and -not (($out -join ' ') -match 'new version')) 'a dated test kit: -Check says no new version'
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $dkit -Status -Api $good 2>&1
+    Check (($out -join ' ').Trim() -eq 'current') 'a dated test kit: -Status says current, not newer'
 
     # A file that cannot be replaced: everything is put back.
     $kit = Join-Path $tmp 'kit3'; New-OldKit $kit
