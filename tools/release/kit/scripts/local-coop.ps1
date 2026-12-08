@@ -262,11 +262,16 @@ function Test-KitLocalSaved([string]$Kit) {
     return [bool]"$(Get-KitLocalIniValue $text 'local_layout')"
 }
 
-# Is this a Longshot 4 kit (the 0.14 start, longshot-install.ps1 Get-SquadalaProgramSource: longshot4\Longshot.exe and its
-# squadala-program.json)? Longshot 4 has no split screen (Start-KitLocalSplit is the 0.13 game's, patch 0047's views).
+# Is this a Longshot 4 kit (the 0.14 start, longshot-install.ps1 Get-SquadalaProgramSource: scripts\squadala-builders.json,
+# or longshot4\Longshot.exe and its squadala-program.json)? Longshot 4 has no split screen (Start-KitLocalSplit is the 0.13 game's, patch 0047's views).
 # (the same rule, read here: the hint at Start Squadala's start comes before longshot-install.ps1 is loaded)
 function Test-KitLocalV4([string]$Kit) {
     if (-not $Kit) { return $false }
+    # (the release's list, scripts\squadala-builders.json with a Windows program, comes first: a kit made with -Builders only)
+    try {
+        $list = Join-Path $Kit 'scripts\squadala-builders.json'
+        if ((Test-Path -LiteralPath $list -PathType Leaf) -and "$(([System.IO.File]::ReadAllText($list) | ConvertFrom-Json).platforms.'windows-x64'.full.sha256)") { return $true }
+    } catch { }
     $dir = Join-Path $Kit 'longshot4'
     if (-not (Test-Path -LiteralPath (Join-Path $dir 'Longshot.exe') -PathType Leaf)) { return $false }
     try { return [bool]"$(([System.IO.File]::ReadAllText((Join-Path $dir 'squadala-program.json')) | ConvertFrom-Json).made_for)" } catch { return $false }

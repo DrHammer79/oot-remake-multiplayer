@@ -271,6 +271,10 @@ try {
     Check ($fnAt -ge 0 -and -not $outside.Contains('OOT_COOP_LOCAL_PLAYERS') -and $liText.Contains('$players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal')) 'v4 (d): longshot-install.ps1 reads OOT_COOP_LOCAL_PLAYERS only in Get-SquadalaV4LocalPlayers'
     $playText = Read-File (Join-Path $scripts 'play.ps1')
     Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard'
+    # fix-win-delta-wire: a kit with the release's list only (make_kit_hookshot -Builders) is a Longshot 4 kit too
+    $kitL = Join-Path $root 'kit-list'
+    Write-File (Join-Path $kitL 'scripts\squadala-builders.json') ('{"v": 1, "url": "https://example.invalid/", "platforms": {"windows-x64": {"program": "Longshot.exe", "full": {"sha256": "' + ('a' * 64) + '"}}}}')
+    Check ((Test-KitLocalV4 $kitL) -and -not (Test-KitLocalV4 $kit3)) 'v4 (e): a kit with only scripts\squadala-builders.json is a Longshot 4 kit; one with neither is not'
     $lsText = Read-File (Join-Path $scripts 'local-setup.ps1')
     Check ($lsText.Contains('$f.AcceptButton = $go') -and $lsText.Contains('$f.CancelButton = $alone') -and $lsText.Contains('$f.TopMost = $true; $f.Activate(); $f.TopMost = $false')) 'phase 2: the window: Enter = Start, Esc = Start alone, opens in front'
     $mkText = Read-File (Join-Path $release 'make_kit_hookshot.ps1')
