@@ -229,7 +229,7 @@ void Sync::Receive(const proto::Message& message) {
 std::vector<std::uint64_t> Sync::PoseSources() const {
     std::vector<std::pair<std::uint64_t, std::uint64_t>> ours;  // made_at, address
     for (const auto& [address, m] : mine_) {
-        if (m.missed == 0 && !StandIn(m.name).empty()) {
+        if (m.missed == 0 && PoseStandIn(m.name)) {
             ours.emplace_back(m.made_at, address);
         }
     }
@@ -851,9 +851,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         Copy c;
         c.key = r.key;
         c.actor = r.actor;
-        // anim-sync-all P2: another player's shot shown as its stand-in (the hookshot tip draws the whole chain) takes
-        // its owner's poses of that skeleton; a held copy (the bomb stand-in) keeps its AS command.
-        if (!r.held && !StandIn(r.actor).empty()) c.pose_of = r.player;
+        // anim-sync-all P2: another player's hookshot tip (its model draws the whole chain, PoseStandIn) takes its
+        // owner's poses of that skeleton; every other shot copy (seed, arrow, lure, boomerang) and a held copy (the
+        // bomb stand-in) is no pose target.
+        if (!r.held && PoseStandIn(r.actor)) c.pose_of = r.player;
         // #239: as late as its sender's puppet (that player's show delay; 100 ms on a LAN, as before).
         const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
         const std::uint64_t held_behind = std::max(CoopProjectiles::kHeldBehindUs, CoopShowDelay::Us(r.player));
@@ -1684,6 +1685,10 @@ std::string_view StandIn(std::string_view actor) {
         }
     }
     return {};
+}
+
+bool PoseStandIn(std::string_view actor) {
+    return actor == "Shootable_Hook" || actor == "Shootable_HookLong";
 }
 
 std::string_view TrailStandIn(std::string_view actor) {
@@ -2762,8 +2767,9 @@ public:
                      f.velocity[1], f.velocity[2]);
         }
         CoopProjectiles::TheLures().Set(sync_.OwnLures());  // issue 151, for the objects sync
-        // anim-sync-all P2: our shots the others draw as stand-ins (hookshot chain, boomerang) go as poses of their
-        // own skeleton while they are on the list (a skeleton with no moving bone sends nothing).
+        // anim-sync-all P2: our hookshot tips (PoseStandIn: the chain) go as poses of their own skeleton while they
+        // are on the list. Only those: CoopPose sends every bone of a source (never-sent first, all again each
+        // kBoneRefreshMs) whether it moves or not, so a seed, arrow, lure or boomerang would only take the chain's share.
         CoopPose::SetSources(CoopPose::SourceKind::shot, sync_.PoseSources());
         if (const auto anchor = CoopDbno::Body::Anchor()) {
             // Issue 337: the game's own CrawlAnchor at our downed child (coop_dbno_body.h), ours only.

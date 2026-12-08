@@ -1478,3 +1478,34 @@ TEST_CASE("anim-sync-all P2: their chain's poses go on their newest hook copy, w
     CoopPose::WriteCopies(g, targets, t0 + CoopPose::kFreshMs + 300);
     CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0 + CoopPose::kFreshMs + 300));
 }
+
+TEST_CASE("anim-sync-all P2: of two live hook copies of one player only the newer (higher key) takes the poses") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t older = 0x710000000;
+    const std::uint64_t newer = 0x720000000;
+    const std::uint64_t older_local = MakeActor(g, older, kChainModel, kChainBones);
+    const std::uint64_t newer_local = MakeActor(g, newer, kChainModel, kChainBones);
+    CoopPose::SetLog({}, false);
+    coop::protocol::PlayerPose m;
+    m.player_number = 4;
+    m.skeleton = CoopPose::SkeletonId(kChainBones, kChainModel);
+    for (std::uint16_t i = 0; i < kChainBones; ++i) {
+        coop::protocol::PoseBone b;
+        b.bone = i;
+        b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+        b.translation = CoopPose::PackUnit({0.0f, i == 127 ? 0.75f : 0.0f, 0.0f});
+        b.scale = CoopPose::PackUnit({1.0f, 1.0f, 1.0f});
+        m.bones.push_back(b);
+    }
+    const std::uint64_t t0 = 900'000;
+    CoopPose::Receive(m, t0);
+    // The older copy first in the list: the order (Sync key), not the list place, picks (B2, receiver).
+    const std::vector<CoopPose::CopyTarget> targets{{4, older, 51}, {4, newer, 52}};
+    CoopPose::WriteCopies(g, targets, t0 + 200);
+    CHECK(Near(BoneY(g, newer_local, 127), 0.75f, 1e-3f));
+    CHECK_FALSE(Near(BoneY(g, older_local, 127), 0.75f, 1e-3f));
+    CHECK(CoopPose::DrivesCopyActor(newer, t0 + 200));
+    CHECK_FALSE(CoopPose::DrivesCopyActor(older, t0 + 200));  // it keeps its AS command
+}
