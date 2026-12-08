@@ -97,7 +97,7 @@ inline std::atomic<bool>& SeedTokensElsewhereFlag() {
 }
 inline void SetSeedTokensElsewhere(bool on) { SeedTokensElsewhereFlag().store(on, std::memory_order_relaxed); }
 inline bool SeedTokensElsewhere() { return SeedTokensElsewhereFlag().load(std::memory_order_relaxed); }
-// Whether this run's seed shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle; set by the module's randomizer
+// Whether this run's seed shuffles the adult trade items (OOTRR 0.9.0+ adult_trade_shuffle; set by the module's randomizer
 // at its start, CoopRando::SeedTradeShuffle; never in the emulator build). OOTRR settles the trade quest's step itself
 // then, so the hook's FollowTradeItem (row 117) leaves the step alone.
 inline std::atomic<bool>& SeedTradeShuffleFlag() {
