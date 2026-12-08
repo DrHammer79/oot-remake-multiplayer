@@ -1293,84 +1293,10 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     Move-Item -LiteralPath "$file.new" -Destination $file -Force
     $set = Join-Path $main 'settings'
     if ((Test-Path -LiteralPath $set) -and -not (Test-Path -LiteralPath (Join-Path $dir 'settings'))) { Copy-Item -LiteralPath $set -Destination (Join-Path $dir 'settings') -Recurse }
-    # (design-longshot4-install I6: the puppet pack is player 1's manual mod <profile>\mods\coop-puppet and the list copied
-    # above names player 1's mods by "path": mods/<name>. Player N's mods\ holds the same files as hard links of player
-    # 1's (Sync-KitV4LocalMods), so every game loads the same pack and Character Select without a copy each.)
-    foreach ($l in @(Sync-KitV4LocalMods (Join-Path $main 'mods') (Join-Path $dir 'mods'))) { Write-Host $l -ForegroundColor Yellow }
+    # (the puppet pack: player N's own copy, put there through Longshot's own `mod import` (the coordinator's
+    # decision of 2026-12-07, built on the module's lookup of the pack by its id). Never a junction: Longshot 4 never
+    # follows a link (api disk.rs: a link is EntryKind::Other), so a mods\ junction is "no mods" to the game.)
     return $dir
-}
-
-# Player N's mods\ ($To) made the same as player 1's ($From) at every start: a real folder whose files are hard links of
-# player 1's (one file on disk, no copy of the 700 MB pack), a copy where a link cannot be made. Never a junction or
-# link: Longshot 4 never follows one (api disk.rs: a link is EntryKind::Other, read_inside refuses a path through
-# one), so a mods\ junction is "no mods" to the game (its log: "mods: none in ...\profileB\mods"). A junction an
-# older kit made is removed (the link only, never what it names). A file of player 1's that changed (another size or
-# time: a file saved over by a rename is no longer the same file) is linked again; a file or folder player 1's mods# no longer has is removed. Returns the lines to say (a file neither linked nor copied), none when all went well.
-function Sync-KitV4LocalMods([string]$From, [string]$To) {
-    if (-not (Test-Path -LiteralPath $From -PathType Container)) { return }
-    if (-not ('KitLocalLink' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class KitLocalLink {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CreateHardLink(string link, string target, IntPtr security);
-}
-'@
-    }
-    $out = @()
-    if (Test-Path -LiteralPath $To) {
-        $item = Get-Item -LiteralPath $To -Force
-        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { [System.IO.Directory]::Delete($To, $false) }   # (the junction, not player 1's mods behind it)
-        elseif (-not $item.PSIsContainer) { Remove-Item -LiteralPath $To -Force }
-    }
-    New-Item -ItemType Directory -Force -Path $To | Out-Null
-    $from = (Get-Item -LiteralPath $From -Force).FullName.TrimEnd('')
-    $to = (Get-Item -LiteralPath $To -Force).FullName.TrimEnd('')
-    $want = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    $dirs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($f in @(Get-KitLocalTree $from)) {
-        $rel = $f.FullName.Substring($from.Length + 1)
-        if ($f -is [System.IO.DirectoryInfo]) { [void]$dirs.Add($rel); continue }
-        [void]$want.Add($rel)
-        $d = Join-Path $to $rel
-        $have = [System.IO.FileInfo]$d
-        if ($have.Exists -and $have.Length -eq $f.Length -and $have.LastWriteTimeUtc -eq $f.LastWriteTimeUtc) { continue }
-        try {
-            if ($have.Exists) { $have.Attributes = 'Normal'; $have.Delete() }
-            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $d))
-            if (-not [KitLocalLink]::CreateHardLink($d, $f.FullName, [IntPtr]::Zero)) { Copy-Item -LiteralPath $f.FullName -Destination $d -Force -ErrorAction Stop }
-        } catch { $out += "Local co-op: $d was not made from player 1's mods: $($_.Exception.Message)" }
-    }
-    # (what player 1's mods\ no longer has: files one by one, then the empty folders deepest first; never a recursive
-    # delete, which could go through a link)
-    $mine = @(Get-KitLocalTree $to -Links)
-    foreach ($f in @($mine | Where-Object { $_ -is [System.IO.FileInfo] })) {
-        if (-not $want.Contains($f.FullName.Substring($to.Length + 1))) { try { $f.Attributes = 'Normal'; $f.Delete() } catch { } }
-    }
-    foreach ($d in @($mine | Where-Object { $_ -is [System.IO.DirectoryInfo] } | Sort-Object { $_.FullName.Length } -Descending)) {
-        $link = [bool]($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
-        if ($link -or -not $dirs.Contains($d.FullName.Substring($to.Length + 1))) { try { [System.IO.Directory]::Delete($d.FullName, $false) } catch { } }
-    }
-    return $out
-}
-
-# Every file and folder under $Dir, never going through a link (a junction or symlink folder is not walked into; with
-# -Links it is listed, else left out).
-function Get-KitLocalTree([string]$Dir, [switch]$Links) {
-    $todo = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'
-    $todo.Push([System.IO.DirectoryInfo]$Dir)
-    while ($todo.Count) {
-        $at = $todo.Pop()
-        $items = @()
-        try { $items = $at.GetFileSystemInfos() } catch { continue }
-        foreach ($i in $items) {
-            $link = [bool]($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
-            if ($link -and -not $Links) { continue }
-            $i
-            if ($i -is [System.IO.DirectoryInfo] -and -not $link) { $todo.Push($i) }
-        }
-    }
 }
 
 # The whole v4 start: $Players games. Returns the game processes (longshot-game.exe, game 1 first).
