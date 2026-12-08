@@ -6,9 +6,9 @@ a game run; everything else is proven by unit tests.
 ## The idea
 
 A session mode in which each player is a **Hero** or a **Villain**. Heroes play the game as in co-op. A Villain has
-no body of their own in the fight: they move around as an unseen spirit, run into a live enemy and take control
+no body of their own in the fight: they fly around as a fairy spirit, fly into a live enemy and take control
 of it (**possess** it), and use that enemy's own moves to attack the Heroes. When the enemy dies, the Villain is
-thrown out and runs into another one.
+thrown out and flies into another one.
 
 ## What it builds on (already in the code)
 
@@ -48,7 +48,7 @@ Two ways were weighed:
 
 ### Steps (B)
 
-1. **Take** (human 2026-12-08: touch to possess, no menu). The spirit runs into a live enemy of a possessable kind:
+1. **Take** (human 2026-12-08: touch to possess, no menu). The spirit flies into a live enemy of a possessable kind:
    its place within the touch reach of the enemy's (flat distance at most the kind's museum radius
    `camera_radius_m` + 0.5 m, height within 2 m) for 0.2 s in a row. The game sends `POSSESS_ASK` (582). The server
    checks the rules (below; its range check is 4 m, for lag),
@@ -115,20 +115,41 @@ affiliation (`AffiliationRef` of the player's ActorParam, `enemy_forms.py`), so 
 - A Hero's hit lands on the Villain variant through PvP (design-form-damage D1); an enemy's stray hit on it is
   refused by the affiliation (an enemy's attack passes through its own affiliation).
 
-### The Villain's own Link: the spirit
+### The spirit: a fairy (human 2026-12-08)
 
-While a Villain possesses nothing, their Link is a **spirit**:
+While a Villain possesses nothing they are a **fairy**: the game's healing fairy (`Obj_Fairy`), flying. Every player
+sees it. Nobody can do anything to it.
 
-- shown on their own screen (so they can steer), hidden on every other game (the same rule that hides a formed player's Link copy, `HideFormed`, with the spirits added to its set);
-- no hit both ways: the form anchor's no-hit bit on his sensors (enemies and Heroes cannot hurt him), and the server
-  drops every PvP strike or hit from a Villain who is not possessing;
-- seen by nobody, also not by enemies (their perception of the Player sees no one; **[game]**, else they chase an
-  unseen spirit, harmless since it takes no hit);
-- the pad: move, jump, camera, Z-target, the pause buttons and the forms button (hop, below). B, Y, X, R items and the
-  shield are kept from the game (as the forms driver keeps them from Link). A is let through only for the doors, climbs
-  and crawls below, so a spirit can travel but never talk, open a chest, lift or pick up: a Villain changes no story
-  flag and no item;
-- can still warp to a partner and use loading zones as anyone.
+It is built as the forms are, with one difference: in a form the pad drives the enemy's actor and Link is carried
+under it; here **Link leads and the fairy follows**. Link's own controller is what has the proven walls and floors,
+loads dungeon rooms around him, takes loading zones and holds the camera; the fairy's own AI would only wander.
+
+- **Link**: hidden on every game as a formed player's is (our own screen: the form anchor's hide; the others: the Link
+  copy parked by `HideFormed` while the fairy copy is live), no hit on his sensors, and the server drops every PvP
+  strike or hit from a Villain who is not possessing. Enemies' perception of him is off (as U8; **[game]**, else they
+  chase him, harmless since he takes no hit).
+- **The fairy actor** (`tools/puppet_pack`, MVP step 3): `CoopSpiritFairy`, the game's own `Obj_Fairy` pack kept to its
+  model, animation, effects and sounds. Taken out of its ActorParam, so there is nothing to interact with
+  **[game, U13]**:
+  - `AttentionSenderRef` (its touch pickup `Item_Touch`, the bottle's aim, looking at it) and `TargetRef`: no
+    Z-target, no talk, no pickup;
+  - `CaptureRef`, `PouchContentRef`: it cannot be bottled;
+  - `SensorHitRef`: no hit either way, no heal;
+  - `PhysicsRef`: no body, so no collision with players, weapons or items;
+  - `BSARef`, `PerceptionEmitterRef`, `PerceptionReceiverRef`: no AI of its own, unseen by enemies;
+  - `ActorGameDataSetting`, `GameLifeConditionRef`: never in the save, never culled by its own rules.
+
+  If the stripped actor cannot be made or will not load, the other players' Navi actor (`Dm_Npc_Navi`, puppet.md
+  "Fairy": no AI, nothing to touch) is the stand-in.
+- **On every game**: put at the Villain's place (1 m up) each frame, our own from our Link and the others' from the
+  sampled place, the same path the enemy forms' copies use: `PLAYER_FORM` with the kind `Obj_Fairy`, no `FORM_MOVES`.
+  It has no Foe variant, so PvP has nothing to hit.
+- **Colour**: the healing fairy has no colour parameter (`ObjFairyParam` holds only its flying heights), so a Villain's
+  fairy looks like any other. A colour of its own would need painted texture copies, as the Navi colours are made
+  (puppet.md "Fairy"); not built.
+- **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
+  (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
+  prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
 
 ### The spirit's movement (human decisions 2026-12-08)
 
@@ -144,17 +165,25 @@ feeds them is MVP step 3.
 2. **Hop**: the forms button (left stick pressed in) moves the spirit to the next Hero by player number, the order the
    down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
    between hops (3 s; 0 is none).
-3. **No walls to walk through**: the spirit is the player's own Link, so the game's collision holds it.
-4. **Falls cost nothing**: a fall, a void-out, lava or deep water never takes life from a spirit (its life is put
+3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
+   ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
+   `SetGravityScale`, as for a carried player) and its speed is set each frame **[game, U14]**. Gravity is the game's
+   again in an enemy, on a ladder or crawl, and as a Hero.
+4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
    back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
-5. **Doors**: A opens a plain door or shutter, climbs and crawls. Never a door with a chain lock on it (small key,
-   boss key, a shop's night lock), never a boss door even once unlocked, never a chest, a talk or an event's door. So
-   a spirit spends no key and sets no flag **[game, U12]**.
+5. **Through doors, not walls**: a fairy that flies into any door (plain, locked, barred, a shutter, a cleared-room
+   door) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
+   game: nothing is asked of the door, our Link is only put 1.8 m past its middle (`CoopBoss::MoveLink`). The room
+   beyond loads as for Link, because the game loads rooms around him and that move is the one `/teleport` already
+   uses into another dungeon room **[game, U15]**. Crawlspaces and ladders are used as Link uses them.
+6. **Boss rooms** (the coordinator's default, for the human to change): a boss door lets a fairy through only while a
+   Hero is already in that boss room (`BOSS_ROOM`, states 1 to 3), so a Villain never gets there first. A fairy that
+   finds itself in a boss room with no Hero in it (a way in with no door, or the Heroes left) is moved to a Hero.
 
 ### Camera
 
 The form camera as for forms (museum radius per kind, the game's own camera for Link-sized kinds). The spirit has the
-game's normal camera.
+game's normal camera, on its hidden Link.
 
 ### First kinds
 
@@ -345,7 +374,7 @@ other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 |---|---|
 | Side pick | The `/side` chat command (chat box, as `/teleport`), and a Choice row "Side: Hero / Villain" on the co-op settings page (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row) and the same row in the Hookshot overlay. The game's move and decide sounds |
 | Host settings | Game rules > Game modes: Toggle and Choice rows (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row), both menus |
-| Mob take | Nothing on screen: the spirit runs into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
+| Mob take | Nothing on screen: the spirit flies into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
 | HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
 | The form's life | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
@@ -373,7 +402,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    the spirit's pad filter by do action, release triggers (a change of place), life hand-over with the bonus (enemy life to form,
    form life back, bonus spent first), eject and its credit, cooldowns, `/side` parsing.
    Test: `tests/lichii/heroes_villains_test.cpp`. The spirit's movement is in `coop_hv_spirit.{h,cpp}`.
-3. **Game glue** (`coop_heroes_villains_game.cpp`): the spirit (hide on others, no hit, pad), the take (form at the
+3. **Game glue** (`coop_heroes_villains_game.cpp`, and `CoopSpiritFairy` in the pack): the spirit fairy (Link hidden
+   and flown, no hit, pad, doors; the fairy on every game), the take (form at the
    enemy's place, hide the real enemy and carry it with the form), copies hidden from `POSSESS_STATE`, release, death.
 4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
@@ -384,8 +414,9 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 
 **Check in game** (MVP, two games, both child, Hyrule Field at night):
 
-1. Host turns the mode on; B picks Villain (Side row); A sees B's Link vanish; B still sees their own.
-2. B walks near a Stalchild that is not touched and takes a sword swing from A: nothing hurts either.
+1. Host turns the mode on; B picks Villain (Side row); both see a fairy where B was, and no Link.
+2. B flies near a Stalchild without touching it, and A swings, shoots and uses an empty bottle on the fairy and holds
+   Z at it: no hit, no catch, no target, no heal.
 3. B runs into a Stalchild: B is the Stalchild; on A the Stalchild stands where it was and moves as B moves it; only
    one Stalchild there on both screens.
 4. B's swing hits A: A's hearts drop, flinch, A's shield blocks it from the front.
@@ -430,8 +461,16 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   form left it (the default; if it runs home or breaks, it goes home instead).
 - **U11**: a spirit's fall or void-out: the life written back holds, the game puts Link on solid ground before the move
   to a Hero, and a spirit with little life left never gets a Game Over.
-- **U12**: from the do action and the lock actors the game tells a plain door from a locked or a boss door, and a
-  plain door a spirit opens sets no flag.
+- **U12**: which actors are the doors (candidates `Obj_Door_*`, `Obj_SwitchShutter_*`): the fairy's door pass finds
+  a plain, a locked, a barred and a boss door by name and takes its middle and facing from the actor; a boss door is
+  told by its lock (`CoopDungeon::LockDoors`) or by the boss room beyond it.
+- **U13**: the stripped `Obj_Fairy` actor loads and shows, stays where it is put, and moves on the other games; nothing
+  can hit, target, catch, bottle or talk to it, it gives no heal and it pushes nobody.
+- **U14**: flight: with gravity scale 0 and its speed set each frame, Link rises, sinks and flies, and walls, floors and
+  ceilings still hold him (the one speed set tried on a thrown player never flew it, so this may need another call);
+  no fall damage or odd camera after it.
+- **U15**: a door pass loads the room beyond (floor and walls there, nothing to fall through) and the door stays shut
+  and locked for the Heroes, with the same small keys.
 
 ## Human answers (2026-12-08)
 
@@ -447,3 +486,6 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 10. Purpose: Heroes fight smarter enemies while they play; Villains win by taking the Heroes out.
 11. An optional round mode (good for dungeons) next to free play; host options for Villain lives, Hero respawns,
     the number of Villains, friendly fire, bonus life, rounds on/off with goal and length.
+12. The spirit is a fairy and flies (it replaces the unseen spirit of answer 1).
+13. The fairy passes through doors, not walls, without opening or unlocking them.
+14. Villain fairies are seen by every player and cannot be hit, targeted, caught or interacted with.
