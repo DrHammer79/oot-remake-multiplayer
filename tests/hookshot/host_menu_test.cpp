@@ -172,10 +172,23 @@ bool wait_joined(const CoopHostMenu::Menu& host, std::size_t players, const std:
     return ok;
 }
 
+// A port nothing listens on now. The CI runners on one PC share the network, so a fixed port in a
+// test clashes with the same test (or coop_test) on another runner.
+std::uint16_t free_port() {
+    EnetLife enet;
+    const ENetSocket socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+    ENetAddress local = nat::to_enet(nat::Addr{0, 0});
+    REQUIRE(enet_socket_bind(socket, &local) == 0);
+    ENetAddress got{};
+    REQUIRE(enet_socket_get_address(socket, &got) == 0);
+    enet_socket_destroy(socket);
+    return got.port;
+}
+
 HosCoopHostOptions host_options() {
     HosCoopHostOptions o{};
     o.size = sizeof o;
-    o.port = 0;  // 27510, or one of the next few
+    o.port = free_port();  // (0 is the menu's default, 27510: only the first Host test asks for that)
     return o;
 }
 
@@ -186,7 +199,8 @@ TEST_CASE("host menu: Host makes a password, runs the server and points this gam
     Game game;
     CoopHostMenu::Menu menu(game.hooks());
     CHECK(status_of(menu).state == HOS_COOP_IDLE);
-    const HosCoopHostOptions o = host_options();
+    HosCoopHostOptions o = host_options();
+    o.port = 0;  // 27510, or one of the next few
     REQUIRE(menu.HostStart(&o) == 1);
     REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING && game.target().has_value(); }, 3000));
     const HosCoopStatus s = status_of(menu);
@@ -618,11 +632,12 @@ TEST_CASE("host menu: Host on a custom port: a manual IP and port join gets in w
     CoopHostMenu::Menu join_menu(join_game.hooks());
 
     HosCoopHostOptions ho = host_options();
-    ho.port = 38515;
+    ho.port = free_port();
+    const std::uint16_t asked = ho.port;
     ho.password = "pr230-secret";   // server_password; with none it is random, inside the invite code
     REQUIRE(host_menu.HostStart(&ho) == 1);
     REQUIRE(wait_for([&] { return status_of(host_menu).state == HOS_COOP_HOSTING; }, 3000));
-    CHECK(status_of(host_menu).port == 38515);
+    CHECK(status_of(host_menu).port == asked);
 
     const std::string addr = "127.0.0.1:" + std::to_string(status_of(host_menu).port);
     HosCoopJoinOptions jo{};
@@ -633,7 +648,7 @@ TEST_CASE("host menu: Host on a custom port: a manual IP and port join gets in w
     REQUIRE(join_menu.Join(&jo) == 1);
     REQUIRE(wait_for([&] { return status_of(join_menu).state == HOS_COOP_CONNECTED && join_game.target().has_value(); }, 3000));
     CHECK(join_game.target()->server == "127.0.0.1");
-    CHECK(join_game.target()->port == 38515);
+    CHECK(join_game.target()->port == asked);
     join_game.start_client();
     REQUIRE(wait_joined(host_menu, 1, {join_game.client.get()}, 5000, [&] { join_game.client->service(1); }));
 
