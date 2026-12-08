@@ -1,14 +1,14 @@
 # Heroes vs Villains (design, not built)
 
-Status: design only (2026-12-08). Nothing here is in the code yet. Every point marked **[game]** can only be proven by
+Status: design only (2026-12-08; updated with the human's answers the same day). Nothing here is in the code yet. Every point marked **[game]** can only be proven by
 a game run; everything else is proven by unit tests.
 
 ## The idea
 
 A session mode in which each player is a **Hero** or a **Villain**. Heroes play the game as in co-op. A Villain has
-no body of their own in the fight: they move around as an unseen spirit, pick a live enemy near them and take control
+no body of their own in the fight: they move around as an unseen spirit, run into a live enemy and take control
 of it (**possess** it), and use that enemy's own moves to attack the Heroes. When the enemy dies, the Villain is
-thrown out and picks another one.
+thrown out and runs into another one.
 
 ## What it builds on (already in the code)
 
@@ -47,13 +47,16 @@ Two ways were weighed:
 
 ### Steps (B)
 
-1. **Take.** The Villain Z-targets a live enemy (the game's own lock-on) within the possess range and holds the forms
-   button (left stick in, as for forms). The game sends `POSSESS_ASK` (582). The server checks the rules (below),
+1. **Take** (human 2026-12-08: touch to possess, no menu). The spirit runs into a live enemy of a possessable kind:
+   its place within the touch reach of the enemy's (flat distance at most the kind's museum radius
+   `camera_radius_m` + 0.5 m, height within 2 m) for 0.2 s in a row. The game sends `POSSESS_ASK` (582). The server
+   checks the rules (below; its range check is 4 m, for lag),
    moves the enemy to the Villain with the existing hand-over (state carried, epoch +1), locks its owner, and sends
    `POSSESS_STATE` (583) possessed to everyone.
 2. **The Villain's game** (now the owner):
    - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's; the form's
-     Life is set to the enemy's life (both are that enemy's own Life units);
+     Life is set to the enemy's life plus the host's bonus life (a share of the enemy's own max life, both in that
+     enemy's own Life units; human answer 8);
    - hides the real enemy and makes it harmless: first choice, its brain verb set to the one whose container is
      `EnemyBase_EventAIAndHidden` (the game's own "hidden during an event" state; its AI asks no move, enemy-forms.md
      rc3) **[game]**; fallback, the bits the form anchor uses on Link (model shown bit actor+0x4ac 0x800000, our
@@ -65,7 +68,8 @@ Two ways were weighed:
    Villain's Foe copy (PvP is on between the two sides, below). Its Link copy of the Villain stays hidden (it already is
    for a formed player, `HideFormed`).
 4. **Release** (the forms button again, a loading zone, an event, a door/ladder/crawlspace, the Villain leaving, the
-   host turning the mode off): the real enemy is put at the form's place with the form's life, shown, its brain verb
+   host turning the mode off, a side switch): the real enemy is put at the form's place with the form's life less the
+   bonus (the bonus is spent first; at most its life at the take, at least 1), shown, its brain verb
    given back; the form is deleted; the Villain is a spirit again at that place. `POSSESS_STATE` released. The owner
    lock ends: normal ownership rules from there (the hand-back hold of 15 s applies as for any change).
 5. **The form's life runs out** (a Hero's strikes): the Villain's game shows the real enemy at the form's place and
@@ -75,6 +79,23 @@ Two ways were weighed:
    enemy one game owns and another kills. The Villain is not hurt: thrown out as a spirit, possess cooldown starts.
    (Forms today down Link when the form dies, design-form-damage D1; in this mode that leave is the eject instead.)
 
+### Dungeons and room waits (human answer 5: dungeons on in the MVP)
+
+A dungeon room that waits for its enemies ("defeat all enemies" doors, chests that appear, shutters) counts them in
+its own logic. Possession never takes the real enemy out of that count:
+
+- the real enemy stays alive and loaded the whole time (hidden, carried), so the room keeps waiting while it is
+  possessed, as it would for any live enemy;
+- it dies only by the game's own death (step 5), so the room's wait sees the same death it sees when a Hero kills
+  an enemy no one possessed: shutters open, the chest appears, the room's clear flag is set by the game;
+- it never leaves its room: a door, a shutter, a ladder or a loading zone releases the possession first (the forms'
+  leave rules), so the enemy is put back in its room. Besides, a possession is released when the form goes more than
+  20 m from where the enemy was taken, the game's own room bounds not being known to us (**[game]**: is 20 m enough
+  for the largest rooms?);
+- a room the game has already cleared has no live enemy to take.
+
+Probe step U7 checks this in a real room before the MVP stands on it.
+
 ### The Villain's own Link: the spirit
 
 While a Villain possesses nothing, their Link is a **spirit**:
@@ -82,7 +103,10 @@ While a Villain possesses nothing, their Link is a **spirit**:
 - shown on their own screen (so they can steer), hidden on every other game (the same rule that hides a formed player's Link copy, `HideFormed`, with the spirits added to its set);
 - no hit both ways: the form anchor's no-hit bit on his sensors (enemies and Heroes cannot hurt him), and the server
   drops every PvP strike or hit from a Villain who is not possessing;
-- the pad: move, jump, camera, Z-target, the forms button and the pause buttons only. B, Y, X, R items and the
+- seen by nobody, also not by enemies (their perception of the Player sees no one; **[game]**, else they chase an
+  unseen spirit, harmless since it takes no hit);
+- the pad: move, jump, camera, Z-target and the pause buttons only (running into an enemy takes it; the forms button
+  is only for leaving). B, Y, X, R items and the
   shield are kept from the game (as the forms driver keeps them from Link). A works only when the game's do action
   (`kWorkDoAction`) is a door, a shutter, a climb or a crawl, so a spirit can travel but never talk, open a chest, lift
   or pick up: a Villain changes no story flag and no item;
@@ -96,14 +120,14 @@ game's normal camera.
 ### First kinds
 
 The possessable kinds are the forms kinds that have a Foe copy in the pack (`enemy_forms.py` KINDS, Foe from
-`make_foe_variant`; Like Like has none, `FOE_REFUSED`). MVP: two.
+`make_foe_variant`; Like Like has none, `FOE_REFUSED`). MVP: five.
 
 | Kind | Why | Where to meet it |
 |---|---|---|
 | **Stalchild** (MVP) | The first form, the most run; endless spawns at night, so a Villain always has a body | Hyrule Field, child, night |
 | **Moblin** (MVP) | Big, readable attacks (rush, dodge); both ages | Sacred Forest Meadow (child), Lost Woods |
-| Stalfos, Wolfos, Dinolfos, Iron Knuckles | Already kinds; good duel enemies | Dungeons mostly: needs dungeon play (phase 2) |
-| Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 2 |
+| Stalfos, Wolfos, Dinolfos (MVP), Iron Knuckles | Already kinds; good duel enemies; the dungeon cases | Stalfos, Wolfos, Dinolfos in the MVP (dungeons on); Iron Knuckles later |
+| Tektites, Dodongos, Freezard, Torch Slug, Gibdo, ReDead | Already kinds; ReDead and Gibdo grab (design-form-grab) | Phase 3 |
 
 Hard or not possible now, and why:
 
@@ -121,41 +145,42 @@ Hard or not possible now, and why:
 
 ## Rules
 
-### Sides
+### Sides (human answer 4: the host sets the numbers, switching is easy)
 
 - The host turns the mode on (host setting, below). Off: nothing of this runs, the session is plain co-op.
-- Each player picks Hero or Villain in the Co-op settings page or the Hookshot overlay. The server decides: a pick
-  past the Villain cap is refused (the player stays a Hero). New players join as Heroes.
-- A player may change side any time they are not possessing and not downed; a switch to Villain while possessing is
-  not possible, a switch to Hero first releases.
+- The host sets how many Villains the session has (the Villains setting); everyone else is a Hero.
+- A player switches side at any time, with one press: the Side row in the Co-op settings page or the Hookshot
+  overlay, or the `/side` chat command (`/side`, `/side hero`, `/side villain`). The server decides: a switch to
+  Villain past the host's number is refused (banner: "All Villain places are taken"). A switch while possessing
+  releases first; a downed Hero switches once revived or respawned.
+- New players join as Heroes. When the host lowers the number, the newest Villains become Heroes.
 - Mode off: every Villain is a Hero again, every possession released.
 
-### Picking, leaving and switching a mob
+### Taking, leaving and switching a mob
 
-- **Pick**: Z-target an enemy of a possessable kind, within the possess range (default 8 m, checked against the
-  Villain's last place on the server), then hold the forms button. Refused (reason in `POSSESS_STATE`) when: not a
-  Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a group member or root, is
-  already possessed, is dead, is in another scene, is out of range, or the Villain is in an event or a boss room.
+- **Take**: run into an enemy of a possessable kind (touch reach above). Refused (reason in `POSSESS_STATE`, one
+  banner line) when: not a Villain, the mode is off, cooldown, the enemy is not a possessable kind, is a boss, a
+  group member or root, is already possessed, is dead, is in another scene, is out of range, or the Villain is in an
+  event or a boss room. A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
-- **Leave**: the forms button again, or any of the forms' leave rules (loading zone, event, door, ladder, crawlspace,
-  talk prompt, deep water, void out). The enemy goes back to its own AI where the form stood.
-- **Switch**: leave, then pick another. A cooldown after a leave (default 3 s) and after an eject (default 10 s).
+- **Leave**: the forms button (left stick held in), or any of the forms' leave rules (loading zone, event, door,
+  ladder, crawlspace, talk prompt, deep water, void out), or 20 m from the take place. The enemy goes back to its own
+  AI where the form stood.
+- **Switch**: leave, then run into another. A cooldown after a leave (default 3 s) and after an eject (default 10 s).
 - **The mob dies**: eject, cooldown, the kill is the Hero's (above).
 
-### Winning and losing
+### Winning and losing (human answer 3)
 
-- MVP: free play, no rounds, no score. The game is the fight.
-- Later (phase 3): rounds. Heroes win when they reach the round's goal (default: survive N minutes, host setting);
-  Villains win when every Hero is down at once (down but not out: all downed, out or spectating). A running tally of
-  Hero downs and possessed kills on the banner.
+- Free play: no rounds, no score. The game is the fight.
+- Later, if wanted: rounds (Heroes survive N minutes, Villains down every Hero at once) and a tally on the banner.
 
 ### Hurting whom
 
-- With the mode on, PvP is on between the two sides only: Villain (possessing) to Hero, Hero to possessed Villain.
-- Hero to Hero: off unless the host's friendly fire setting is on. Villain to Villain: never.
+- With the mode on, PvP is on between the two sides: Villain (possessing) to Hero, Hero to possessed Villain.
+- Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
-  the same side, or from or to a spirit, are dropped and counted.
+  the same side (Heroes with friendly fire on excepted), or from or to a spirit, are dropped and counted.
 - Heroes downed by a Villain use down but not out as today; a Villain revives nobody.
 
 ### Host settings (both menus: Co-op settings rows and the Hookshot overlay)
@@ -163,16 +188,15 @@ Hard or not possible now, and why:
 | Setting | Default | Range |
 |---|---|---|
 | Heroes vs Villains | off | on / off |
-| Villains at most | 1 | 1 to 4 (later: 1 per 4 players) |
-| Possess range | 8 m | 4 to 20 m |
+| Villains | 1 | 1 to 15 |
+| Bonus life of a possessed enemy | 100 % | 0 to 400 % of the enemy's own max life |
 | Cooldown after an eject | 10 s | 0 to 60 s |
 | Cooldown after a leave | 3 s | 0 to 30 s |
 | Hero friendly fire | off | on / off |
-| Villains in dungeons | off (MVP) | on / off (phase 2) |
 
-They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains_max`, `hv_range_m`, `hv_eject_s`,
-`hv_leave_s`, `hv_friendly_fire`, `hv_dungeons`), the same path race mode uses, so no message of their own. The
-server holds the session's values and resets them when the session empties.
+They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_bonus_pct`, `hv_eject_s`,
+`hv_leave_s`, `hv_friendly_fire`), the same path race mode uses, so no message of their own. The server holds the
+session's values and resets them when the session empties.
 
 ### Bosses, cutscenes, dungeons and shared progress
 
@@ -180,26 +204,25 @@ server holds the session's values and resets them when the session empties.
   refuses new ones; Villains watch the boss fight as spirits.
 - **Cutscenes and events**: any event on the Villain's game releases the possession (the forms' event rule). A spirit
   watches events as any player.
-- **Dungeons**: MVP refuses possession in dungeon scenes (host setting off). Reason: in-room enemy waits ("defeat all
-  enemies" doors and chests) must see the possessed enemy's real death, which step 5 gives, but this is **[game]**
-  unproven. Phase 2 turns it on after that check.
-- **Shared progress**: Villains stay party members of the shared save. A spirit cannot talk, open, lift or use items
-  (pad rules above), and a form writes nothing to the save (no `ActorGameDataSetting`, forms rule). Enemy deaths are
-  real deaths, so kill counters and room clears follow the game. The only save change of the mode is `KILL_CREDIT`
-  (already the forms' one). The kill gate of forms is skipped for possession and writes nothing.
+- **Dungeons**: on (human answer 5); the room waits are kept by "Dungeons and room waits" above.
+- **Shared progress** (human answer 2): Villains stay party members of the shared save and change no progress. A
+  spirit cannot talk, open, lift or use items (pad rules above), and a form writes nothing to the save (no
+  `ActorGameDataSetting`, forms rule). Enemy deaths are real deaths, so kill counters and room clears follow the
+  game. The only save change of the mode is `KILL_CREDIT` (already the forms' one), and only on a Hero's game. The
+  kill gate of forms is skipped for possession and writes nothing.
 
 ## Protocol
 
 Types **580 to 584 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
-design, renumber if another branch takes them first). 584 is kept for the round score (phase 3).
+design, renumber if another branch takes them first). 584 is kept for a round score, if rounds come later.
 
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
-| 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain; others refused). A player's ask |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 cap, 2 mode off, 3 busy: possessing or downed). Sent to all on each change, and to a player at join. The session's truth |
-| 582 | `POSSESS_ASK` | 0 | client | `u8` player field, `u8` act (1 take, 0 release), object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite) |
-| 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 dungeon; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
-| 584 | (kept) | | | Round score, phase 3 |
+| 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number). Sent to all on each change, and to a player at join. The session's truth |
+| 582 | `POSSESS_ASK` | 0 | client | `u8` player field, `u8` act (1 take, 0 release), object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
+| 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release); else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
+| 584 | (kept) | | | Round score, if rounds come later |
 
 Owner-authoritative: the server decides sides, the take (rules, the owner lock) and the PvP filter. The Villain's game
 (the enemy's owner) decides release and death and the form's life, as it decides its enemy today; every other game
@@ -217,76 +240,81 @@ other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 
 | Piece | Game pane / texture / sound |
 |---|---|
-| Side pick | A Choice row "Side: Hero / Villain" on the co-op settings page (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row) and the same row in the Hookshot overlay. The game's move and decide sounds |
+| Side pick | The `/side` chat command (chat box, as `/teleport`), and a Choice row "Side: Hero / Villain" on the co-op settings page (`CoopMenu_00` rows, the game's `Pa_Button_` / `Pa_List_` parts as the PvP row) and the same row in the Hookshot overlay. The game's move and decide sounds |
 | Host settings | Toggle and Choice rows under the PvP row, both menus |
-| Mob pick | The game's own Z-target reticle on the enemy (no drawing of ours); a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
+| Mob take | Nothing on screen: the spirit runs into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
-| HUD marker: who is a Villain | Phase 2: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
+| HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
 | The form's life | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
 
-## MVP (phase 2 of this work, after the go)
+## MVP (phase 2 of this work)
 
-The smallest playable slice: host setting on/off, one Villain, Stalchild and Moblin, overworld only, free play.
+The smallest playable slice (human answers 2026-12-08): host setting on/off, the host's number of Villains, Stalchild
+and Moblin plus the dungeon kinds that already have a form and a Foe (Stalfos, Wolfos, Dinolfos), overworld and
+dungeons, free play, touch to possess, bonus life, friendly fire toggle.
 
-0. **Probe run** (one module-only lane run, one game, solo, behind `LICHII_COOP_HV_PROBE=1`): settles U1 to U4
-   below. Nothing else is built on a guess.
-1. **Protocol and server**: types 580-583, protocol 22, `SessionConfig` mode and settings from `MOD_SETTINGS`, side
-   pick and cap, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
+0. **Probe run** (one module-only kit, one game, solo, behind `LICHII_COOP_HV_PROBE=1`; the human runs it): settles
+   U1 to U5 and U7 below. Nothing else is built on a guess.
+1. **Protocol and server**: types 580-583, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
+   number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
    Tests: `tests/protocol/heroes_villains_codec_test.cpp` (each message round trip and every refused field),
-   `tests/server/heroes_villains_session_test.cpp` (cap, mode off resets sides, every refusal reason, the lock keeps
-   the owner against the chase / hit / distance rules, release ends the lock, a leaver's possession is released,
-   strikes dropped same side / spirit / friendly fire on).
-2. **Hook pure rules** (`lichii/hook/coop_heroes_villains.h`): eligibility of a target, the spirit's pad filter by
-   do action, release triggers, life hand-over (enemy life to form, form life back), eject and its credit, cooldowns.
+   `tests/server/heroes_villains_session_test.cpp` (the number, mode off resets sides, every refusal reason, the
+   lock keeps the owner against the chase / hit / distance rules, release ends the lock, a leaver's possession is
+   released, strikes dropped same side / spirit, kept with friendly fire on).
+2. **Hook pure rules** (`lichii/hook/coop_heroes_villains.h`): touch reach and its 0.2 s, eligibility of a target,
+   the spirit's pad filter by do action, release triggers (20 m), life hand-over with the bonus (enemy life to form,
+   form life back, bonus spent first), eject and its credit, cooldowns, `/side` parsing.
    Test: `tests/lichii/heroes_villains_test.cpp`.
 3. **Game glue** (`coop_heroes_villains_game.cpp`): the spirit (hide on others, no hit, pad), the take (form at the
    enemy's place, hide and carry the real enemy), copies hidden from `POSSESS_STATE`, release, death.
-4. **UI**: the side row and host rows in both menus, banner lines.
+4. **UI**: the side row and host rows in both menus, `/side` on the Commands page, banner lines.
 5. Docs: this file (from design to built), protocol.md (580-584, version 22), sync-coverage.md (possessed enemies),
    play-online.md (the mode), known-issues.md.
 
 **Check in game** (MVP, two games, both child, Hyrule Field at night):
 
-1. Host turns the mode on; B picks Villain in the Co-op settings; A sees B's Link vanish; B still sees their own.
-2. B walks through a Stalchild and a sword swing from A: nothing hurts either.
-3. B Z-targets a Stalchild, holds the left stick: B is the Stalchild; on A the Stalchild stands where it was and moves
-   as B moves it; only one Stalchild there on both screens.
+1. Host turns the mode on; B picks Villain (Side row); A sees B's Link vanish; B still sees their own.
+2. B walks near a Stalchild that is not touched and takes a sword swing from A: nothing hurts either.
+3. B runs into a Stalchild: B is the Stalchild; on A the Stalchild stands where it was and moves as B moves it; only
+   one Stalchild there on both screens.
 4. B's swing hits A: A's hearts drop, flinch, A's shield blocks it from the front.
-5. A kills B's Stalchild: it dies on both screens, drops as a Stalchild does; B is a spirit again; B cannot take a
-   new one for 10 s (banner).
-6. B takes another, then leaves with the button: the Stalchild walks on by itself on both screens.
-7. Moblin in Sacred Forest Meadow: 3 and 4 again.
-8. Desync case (the rule exception): a third game C joins while B possesses: C sees the Stalchild, not B's Link.
+5. A kills B's Stalchild (it takes more hits than a plain one: the bonus): it dies on both screens, drops as a
+   Stalchild does; B is a spirit again; B cannot take a new one for 10 s (banner).
+6. B takes another, then leaves with the left stick held in: the Stalchild walks on by itself on both screens.
+7. `/side` on B: B is a Hero again, sees and is seen as Link.
+8. Dungeon: in a room whose bars wait on its Stalfos (Forest Temple, adult) B takes the last Stalfos, A kills it: the bars open on
+   both screens.
+9. Desync case (the rule exception): a third game C joins while B possesses: C sees the Stalchild, not B's Link.
 
 ## Later phases
 
 | Phase | What | Check in game |
 |---|---|---|
-| 3 | More kinds (all form kinds with a Foe), dungeons on (after the room-clear check), up to 4 Villains, side on the HUD player block | A "defeat all enemies" room opens when a Hero kills the last enemy while a Villain possesses it |
-| 4 | Rounds and win/lose, the tally (584), balance settings (damage scale), real enemies do not attack a possessed enemy (a pack variant with the enemy's affiliation) | A round ends when every Hero is down |
+| 3 | More kinds (all form kinds with a Foe), side on the HUD player block, real enemies do not attack a possessed enemy as a setting (a pack variant with the enemy's affiliation) | Each kind once |
+| 4 | Rounds and win/lose and the tally (584), if wanted | A round ends when every Hero is down |
 | 5 | Turret driver (Deku Baba, Octorok, Deku Scrub), flying kinds after forms phase 4, mini-bosses behind a setting | Each kind once |
 
-## UNKNOWNs (game runs only)
+## UNKNOWNs (game runs only; the probe settles U1-U5 and U7)
 
 - **U1**: setting a placed enemy's brain verb to its event/hidden one hides it and stops its AI asking moves, with no
   fault; and giving the old verb back resumes it.
 - **U2**: the hidden enemy's attack sensors give no hit (else the fallback bits, and their effect on attack sensors).
 - **U3**: a form made at a place other than Link's (the anchor jumps there) starts and is driven as today.
 - **U4**: an enemy shown and taken to life 0 by our game's hit path in the same frame runs its whole death (drops,
-  kill counter); and in a dungeon room, that the room's wait sees it.
+  kill counter).
 - **U5**: carrying a hidden enemy with the setter each frame keeps it loaded when the form walks 50 m away.
 - **U6**: real enemies attacking the possessed form (it has the player's affiliation): fun or a problem (owner call).
+- **U7**: a dungeon room's "defeat all enemies" wait keeps waiting while its last enemy is hidden, and opens on its
+  death through U4's path.
 
-## Open questions for the human (proposed default first)
+## Human answers (2026-12-08)
 
-1. The Villain between possessions: **an unseen spirit that cannot hurt or be hurt** (default) / a visible Link that
-   Heroes can fight.
-2. Villains and the shared save: **stay in it, but a spirit cannot talk, open chests or use items** (default) / not
-   in the save at all (their own progress, as race mode's guest).
-3. Winning: **free play in the MVP, rounds later** (default) / rounds from the start (which goal?).
-4. How many Villains: **1 in the MVP, host setting up to 4 later** (default).
-5. Dungeons: **off in the MVP, on after the room-clear check** (default).
-6. Hero friendly fire: **off** (default) / on.
-7. Should real enemies attack a possessed enemy? **Yes in the MVP (as forms today), a setting later** (default).
-8. The possessed enemy's life: **the enemy's own** (default) / a fixed number of hearts for balance.
-9. The kill of a possessed enemy counts for the Hero who landed it: **yes** (default).
+1. Spirit: an unseen spirit that runs into a mob to take it over (touch to possess, not a menu pick).
+2. Villains stay in the shared save and cannot change progress.
+3. Free play.
+4. The host sets how many Villains; players switch side easily at any time.
+5. Dungeons on from the start; the room-clear case is solved in the MVP.
+6. Hero friendly fire off by default, host toggle.
+7. Default kept for now: real enemies may attack a possessed enemy (as they attack a form today).
+8. The enemy's own life plus a host-set bonus life.
+9. Default kept for now: the kill counts for the Hero who landed it.
