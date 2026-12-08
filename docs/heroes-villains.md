@@ -42,8 +42,9 @@ Two ways were weighed:
   on the Villain's game land on puppets, which have no body (objects.md "Damage"). None of the forms work (Foe
   copies, form life, copies of moves) would apply.
 - **B. The form takes the enemy's place** (chosen). Every hit path is the proven forms one. The real enemy stays
-  alive and owned by the Villain, hidden and harmless, carried under the form; it is shown again or killed for real
-  when the possession ends, so its death, drops, kill counter and any room-clear wait are the game's own.
+  alive and owned by the Villain, hidden and harmless, left where it was taken; it is put at the form's place and
+  shown again, or killed for real there, when the possession ends, so its death, drops, kill counter and any
+  room-clear wait are the game's own.
 
 ### Steps (B)
 
@@ -61,8 +62,10 @@ Two ways were weighed:
      `EnemyBase_EventAIAndHidden` (the game's own "hidden during an event" state; its AI asks no move, enemy-forms.md
      rc3) **[game]**; fallback, the bits the form anchor uses on Link (model shown bit actor+0x4ac 0x800000, our
      requester bit in the no-hit map) **[game]: do they also stop its attack sensors?**;
-   - carries the real enemy under the form each frame with the physics-aware setter, as the anchor carries Link, so
-     the game does not stream it out and its samples stay at the form's place.
+   - leaves the real enemy where it was taken (no carry each frame: no per-frame setter call, and its bodies never
+     touch the form). The form is held within 20 m of that place (the leash), so the enemy stays loaded **[game,
+     U5]**. On release or death the enemy is put at the form's place with the physics-aware setter (main+0x4c6580)
+     first.
    - Link: the form anchor as today (hidden, no hit, carried).
 3. **Every other game** hides its copy of that enemy the same way (from `POSSESS_STATE`, object id) and shows the
    Villain's Foe copy (PvP is on between the two sides, below). Its Link copy of the Villain stays hidden (it already is
@@ -84,7 +87,7 @@ Two ways were weighed:
 A dungeon room that waits for its enemies ("defeat all enemies" doors, chests that appear, shutters) counts them in
 its own logic. Possession never takes the real enemy out of that count:
 
-- the real enemy stays alive and loaded the whole time (hidden, carried), so the room keeps waiting while it is
+- the real enemy stays alive and loaded the whole time (hidden, where it was taken), so the room keeps waiting while it is
   possessed, as it would for any live enemy;
 - it dies only by the game's own death (step 5), so the room's wait sees the same death it sees when a Hero kills
   an enemy no one possessed: shutters open, the chest appears, the room's clear flag is set by the game;
@@ -300,7 +303,11 @@ dungeons, touch to possess, the Villain variant (one team with the real enemies)
 every host option above (Villain lives, Hero respawns, bonus life, friendly fire, round goal and length).
 
 0. **Probe run** (one module-only kit, one game, solo, behind `LICHII_COOP_HV_PROBE=1`; the human runs it): settles
-   U1 to U5, U7 and U8 below. Nothing else is built on a guess.
+   U1 to U5 and U7 below (U8 needs the Villain variant in the pack: checked with the MVP). Nothing else is built
+   on a guess. Code: `lichii/hook/coop_hv_probe.{h,cpp}` (log lines `coop: hv probe:`), touch rules in
+   `coop_heroes_villains.h`. The take runs into a live Stalchild, Moblin, Stalfos, Wolfos or Dinolfos for 0.2 s;
+   the form starts at Link's place (a touch away). `LICHII_COOP_HV_PROBE=kill` kills the enemy on every release,
+   so U4 and U7 are seen without a second player.
 1. **Protocol and server**: types 580-583, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
    number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
    Tests: `tests/protocol/heroes_villains_codec_test.cpp` (each message round trip and every refused field),
@@ -312,7 +319,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    form life back, bonus spent first), eject and its credit, cooldowns, `/side` parsing.
    Test: `tests/lichii/heroes_villains_test.cpp`.
 3. **Game glue** (`coop_heroes_villains_game.cpp`): the spirit (hide on others, no hit, pad), the take (form at the
-   enemy's place, hide and carry the real enemy), copies hidden from `POSSESS_STATE`, release, death.
+   enemy's place, hide the real enemy where it stands), copies hidden from `POSSESS_STATE`, release, death.
 4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
    `tests/lichii/dbno_test.cpp` (Villains not up; a round's all-down is no Game Over).
@@ -354,7 +361,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 - **U3**: a form made at a place other than Link's (the anchor jumps there) starts and is driven as today.
 - **U4**: an enemy shown and taken to life 0 by our game's hit path in the same frame runs its whole death (drops,
   kill counter).
-- **U5**: carrying a hidden enemy with the setter each frame keeps it loaded when the form walks 50 m away.
+- **U5**: a hidden enemy left where it was taken stays loaded while the form walks up to the 20 m leash away.
 - **U6**: real enemies attacking the possessed form (it has the player's affiliation): fun or a problem (owner call).
 - **U7**: a dungeon room's "defeat all enemies" wait keeps waiting while its last enemy is hidden, and opens on its
   death through U4's path.
