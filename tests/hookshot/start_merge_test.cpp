@@ -172,6 +172,24 @@ TEST_CASE("start merge: Original game on: a code-free mod found on is switched o
     CHECK(chat);
 }
 
+TEST_CASE("start merge: Original game on, no mods_recorded: an OOTRR 0.9.1 seed folder gets its mod.toml id, not local/<folder>") {
+    // Longshot 4 names a folder with a mod.toml by that file's id (loader/mod.rs find_mods) and matches entries by exact
+    // id (read_state): local/randomizer-AB would be a junk entry Longshot never applies.
+    Profile p("start-merge-toml");
+    Put(p.profile / "mods" / "randomizer-AB" / "romfs" / "a.bin", "s");
+    Put(p.profile / "mods" / "randomizer-AB" / "mod.toml", "id = \"local/randomizer-ab\"\nversion = \"0.9.1\"\n");
+    p.List("{\"id\": \"local/grass\", \"path\": \"mods/grass\", \"on\": true}", false);
+    FakeIo io;
+    BootOriginal(p.profile, p.home, true, false, io);
+    bool toml = false, junk = false;
+    for (const auto& e : p.Read().entries) {
+        toml = toml || (e.id == "local/randomizer-ab" && e.path == "mods/randomizer-AB" && !e.on);
+        junk = junk || e.id == "local/randomizer-AB";
+    }
+    CHECK(toml);
+    CHECK_FALSE(junk);
+}
+
 TEST_CASE("start merge: a busy edit lock writes nothing and keeps everything for the next start") {
     Profile p("start-merge-busy");
     p.List(kAll);
