@@ -296,7 +296,9 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     })
     $del.Add_Click({
         $n = "$($presetBox.Text)"
-        if (Remove-KitLocalPreset $Kit $n) { & $fillPresets ''; $why.Text = "Setup '$(Get-KitLocalPresetName $n)' deleted." }
+        $r = Remove-KitLocalPreset $Kit $n
+        if ($r.Error) { $why.Text = $r.Error }
+        elseif ($r.Removed) { & $fillPresets ''; $why.Text = "Setup '$($r.Name)' deleted. To keep it after all: type '$($r.Name)' and Save as (the window still shows it)." }
         else { $why.Text = 'Pick a saved setup in the list to delete it.' }
     })
     # (Enter while typing a name = Save as, not Start)
