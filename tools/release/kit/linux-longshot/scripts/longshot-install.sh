@@ -22,10 +22,14 @@ squadala_size() {   # BYTES
     else printf '%s KB\n' $((($1 + 1023) / 1024)); fi
 }
 
-# The system's zstd, else one the kit carries.
+# The kit's own zstd (the system's may be older than 1.4.5, which has no --patch-from), else the system's.
 squadala_zstd() {
-    command -v zstd 2>/dev/null && return 0
-    [[ -x $KIT/scripts/zstd ]] && printf '%s\n' "$KIT/scripts/zstd"
+    local own=$KIT/scripts/zstd
+    if [[ -f $own ]]; then
+        [[ -x $own ]] || chmod +x "$own" 2>/dev/null   # (an unzip that dropped the bit)
+        [[ -x $own ]] && { printf '%s\n' "$own"; return 0; }
+    fi
+    command -v zstd 2>/dev/null
 }
 
 # squadala_fetch_builder LIST OUTDIR [BASE BASE_SHA256]: OUTDIR/<program> as the list's full file: left when it is that

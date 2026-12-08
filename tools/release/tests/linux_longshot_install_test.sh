@@ -139,6 +139,11 @@ out=$(inst); code=$?
 check 'the next start gets the folder' eq "$(squadala_install_get game_dir)" "$SQUADALA_HOME/longshot-4.0.0/builds/sq"
 unset SQUADALA_HOME
 
+# --- The kit's own zstd ----------------------------------------------------------------------------------------------
+printf '#!/bin/sh\n' >"$kit/scripts/zstd"
+check 'the kit'\''s zstd comes before the system'\''s, also when the unzip dropped its executable bit' eq "$(KIT=$kit squadala_zstd)" "$kit/scripts/zstd"
+rm "$kit/scripts/zstd"
+
 # --- A list with no Linux program ------------------------------------------------------------------------------------
 printf '{"v": 1, "platforms": {"windows-x64": {"full": {"sha256": "x"}}}}\n' >"$tmp/win.json"
 check 'a list without linux-x64 is not for this kit' bash -c '. "$1/lib.sh"; . "$1/longshot-install.sh"; ! squadala_builders "$2"' _ "$scripts" "$tmp/win.json"
