@@ -1009,11 +1009,13 @@ function Set-KitLocalSlotWindow([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [ha
 }
 
 # A game that runs already goes where the plan says too (the Local co-op page's Start and Place the windows). What its
-# window needs: 'keep' (a free layout, or full screen already on its full-screen slot's monitor), 'leave' (full screen
+# window needs: 'keep' (a free layout; full screen with no saved layout ($Saved, Test-KitLocalSaved), as before the
+# rows; or full screen already on its full-screen slot's monitor), 'leave' (full screen
 # where the plan wants a window or another monitor: back to a window, then placed) or 'place'.
-function Get-KitLocalWindowMove([bool]$Free, [bool]$IsFull, [bool]$SlotFull, [bool]$OnSlotMonitor) {
+function Get-KitLocalWindowMove([bool]$Free, [bool]$IsFull, [bool]$SlotFull, [bool]$OnSlotMonitor, [bool]$Saved = $true) {
     if ($Free) { return 'keep' }
     if (-not $IsFull) { return 'place' }
+    if (-not $Saved) { return 'keep' }
     if ($SlotFull -and $OnSlotMonitor) { return 'keep' }
     return 'leave'
 }
@@ -1046,7 +1048,7 @@ function Set-KitLocalRunningWindow([int]$ProcessId, [int]$Player, [hashtable]$La
     $now = Get-KitLocalWindowState $h
     $m = $now.Monitor; $w = $slot.Screen
     $on = [bool]($m -and $w -and $m[0] -eq $w[0] -and $m[1] -eq $w[1] -and ($m[2] - $m[0]) -eq $w[2] -and ($m[3] - $m[1]) -eq $w[3])
-    $move = Get-KitLocalWindowMove (-not $rect) $now.Full ([bool]$slot.Full) $on
+    $move = Get-KitLocalWindowMove (-not $rect) $now.Full ([bool]$slot.Full) $on (Test-KitLocalSaved $Layout.Kit)
     if ($move -eq 'keep') { return }
     if ($move -eq 'leave' -and -not (Exit-KitLocalFullScreen $h)) {
         Write-Host "  window $Player stays full screen (the game did not leave it): F11 in that game, then place the windows again." -ForegroundColor Yellow

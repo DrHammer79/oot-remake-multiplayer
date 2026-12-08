@@ -71,7 +71,8 @@ are not offered: those belong to the game's own views.
 **Start the games** opens no window and uses the saved choice. When every game runs, the row reads
 **Place the windows** and puts each running game where the plan says. A full-screen window that the plan
 wants as a window, or on another monitor, leaves full screen first; one already right is left alone, and
-`free` moves nothing. A running game keeps its picture shape until it is started again.
+`free` moves nothing. With no saved layout, a full-screen window stays as it is. A running game keeps its
+picture shape until it is started again.
 
 ## How it is built
 

@@ -749,6 +749,11 @@ TEST_CASE("pause tab: Local co-op: the Layout and Picture rows cycle and are sav
     ini = saved(ini);
     CHECK(CoopTitleMenu::IniGet(ini, "local_fit") == "fill");
     // split screen (local_split = on): the parts of one monitor and the picture's shape are the game's own views'
+    // (a saved one-monitor layout is not offered there, so not shown either)
+    m.Show(CoopTitleMenu::Options::Read("", "local_split = on\nlocal_layout = side\n"));
+    m.Open(Page::kLocal);
+    SelectRow(m, "Layout");
+    CHECK(SelectedValue(m) == "Shared monitor (as before)");
     m.Show(CoopTitleMenu::Options::Read("", "local_split = on\nlocal_layout = tile\n"));
     m.Open(Page::kLocal);
     CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC", "Layout"});

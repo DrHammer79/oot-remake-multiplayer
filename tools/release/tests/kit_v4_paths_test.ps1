@@ -167,6 +167,13 @@ try {
     Check (((Get-KitV4LocalSet 2 0) -join ' ') -notmatch 'frame_rate_cap') 'local set: no cap'
     $cmds = @("Longshot.exe play --profile $p1 --output user", "Longshot.exe play --profile `"$(Get-KitV4ProfileDir $inst 3)`" --set a=b --output user")
     Check ((@(Get-KitV4LocalRunning $inst 4 $cmds) -join ',') -eq '3') 'running: profileC found, profile is not profileB'
+    & {
+        # (made-up builders: profile 3's runs a game; the running-window placement takes that game's process)
+        function Get-CimInstance { return @(@{ ProcessId = 101; CommandLine = $cmds[0] }, @{ ProcessId = 103; CommandLine = $cmds[1] }) }
+        function Get-KitV4GameProcess($Builder, $Seconds) { return @{ Id = $Builder.Id + 1000 } }
+        $ids = Get-KitV4LocalRunningIds $inst @(3)
+        Check ($ids.Count -eq 1 -and $ids[3] -eq 1103) "running ids: player 3 -> the game of profileC's builder"
+    }
 
     # --- row 446 on v4: game 1 closed and played again with player 1's host variables; kept when the close is not taken
     $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'

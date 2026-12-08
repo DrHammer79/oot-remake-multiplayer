@@ -693,9 +693,18 @@ try {
         function Exit-KitLocalFullScreen([IntPtr]$Handle, [int]$Seconds = 5) { $script:left += [int]$Handle; return $true }
         function Set-KitLocalSlotWindow([IntPtr]$Handle, [int[]]$Rect, [int]$Player, [hashtable]$Layout) { $script:moved += "$Player=$([int]$Handle)" }
         $r = Join-Path $root 'place-result.txt'
+        $ini = Join-Path $kit 'coop-options.ini'
+        $had = if (Test-Path -LiteralPath $ini) { [System.IO.File]::ReadAllText($ini) } else { $null }
+        [System.IO.File]::WriteAllText($ini, "local_layout = tile`n")
         $games = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' 11 $r 6>$null)
         Check ($games.Count -eq 0 -and ($script:moved -join ' ') -eq '1=11 2=22 3=33 4=44') "running windows: game 1 and every running game are placed ($($script:moved -join ' '))"
         Check (($script:left -join ',') -eq '33') 'running windows: only the full-screen one leaves full screen'
+        # (nothing saved: the full-screen game stays as it is, the others are placed)
+        [System.IO.File]::WriteAllText($ini, '')
+        $script:moved = @(); $script:left = @()
+        $null = Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' 11 $r 6>$null
+        Check (-not $script:left -and ($script:moved -join ' ') -eq '1=11 2=22 4=44') "running windows: nothing saved, a full-screen game stays as it is ($($script:moved -join ' '))"
+        if ($null -eq $had) { Remove-Item -LiteralPath $ini } else { [System.IO.File]::WriteAllText($ini, $had) }
     }
 
     # --- The start, the kit and collect-logs use it ---
