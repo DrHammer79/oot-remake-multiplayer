@@ -735,6 +735,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         $record.upscalers_asked = $upsAsked
         Write-SquadalaInstallJson $sq $record
     }
+    $began = [DateTime]::UtcNow
+    if (Get-Command Get-SquadalaBuildBegan -ErrorAction SilentlyContinue) { $began = Get-SquadalaBuildBegan }
     $code = Invoke-SquadalaBuilder $exe (@('build', '--profile', $profileDir, '--game', $game, '--output', 'user') + $upArgs) $cache 'Building' $pack
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
@@ -752,7 +754,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (design-v4-dlss P2: what the build.log says of the upscalers; dropped or license not accepted -> asked again)
     # (not on 123: another start holds the profile, the build.log is that one's or an older one)
     if ($code -ne 123 -and (Get-Command Get-SquadalaUpscalerEvents -ErrorAction SilentlyContinue)) {
-        $upEv = @(Get-SquadalaUpscalerEvents $cache @() $exe)
+        $upEv = @(Get-SquadalaUpscalerEvents $cache @() $exe $began)   # (this start's build.log only)
         foreach ($e in $upEv) {
             Write-Host $e.Line -ForegroundColor Yellow
             if ($e.Code -notin @('download_failed', 'upscaler_left_out')) { $upsAsked.Remove($e.Name) }
@@ -760,7 +762,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         $record.upscalers_asked = $upsAsked
         if ($upEv) { Write-SquadalaInstallJson $sq $record }
         $mine = @(Get-SquadalaUpscalers $profileDir)
-        $builtIn = @($mine | Where-Object { $n = $_; -not ($upEv | Where-Object { $_.Name -eq $n }) })
+        $builtIn = @($mine | Where-Object { $n = $_; (Test-SquadalaLicenseHeld $profileDir $n) -and -not ($upEv | Where-Object { $_.Name -eq $n }) })
         Write-Host ("  (upscalers: built in {0} | chosen {1})" -f $(if ($builtIn) { $builtIn -join ', ' } else { 'none' }), $(if ($mine) { $mine -join ', ' } else { 'none' }))
     }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }
