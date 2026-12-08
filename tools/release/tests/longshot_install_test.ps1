@@ -178,6 +178,23 @@ public static class FakeLongshot {
         File.AppendAllText(Path.Combine(dir, "calls.log"), args.Length + ":" + string.Join("|", args) + "\n");
         string prof = null;
         for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--profile") prof = args[i + 1];
+        if (what == "mod" && Array.IndexOf(args, "remove") >= 0) {
+            // (mod --profile P --output json remove ID, design-v4-kit-mods P3: the entry and its folder go, as Longshot's
+            // remove; an id with no entry answers not_found as remove_unlisted does for a local/ id)
+            string rid = args[args.Length - 1];
+            string rpj = Path.Combine(prof, "profile.json");
+            string rt = File.ReadAllText(rpj);
+            Regex entry = new Regex("\\{\"id\": \"" + Regex.Escape(rid) + "\"[^}]*\\}(, )?");
+            if (!entry.IsMatch(rt)) {
+                Console.WriteLine("{\"error\": {\"code\": \"not_found\", \"text\": \"" + rid + ": not installed\"}}");
+                return 1;
+            }
+            File.WriteAllText(rpj, entry.Replace(rt, "", 1));
+            string rdir = Path.Combine(prof, "mods", rid.Substring(rid.IndexOf('/') + 1));
+            if (Directory.Exists(rdir)) Directory.Delete(rdir, true);
+            Console.WriteLine("{\"ok\": true}");
+            return 0;
+        }
         if (what == "mod") {
             // (mod --profile P --output json enable ID: FAKE_ENABLE_FAIL's id answers needs_trust; any other is switched
             // on in profile.json as Longshot does: an off "copied" entry turns on, a missing one is added on)
@@ -437,6 +454,47 @@ public static class FakeLongshot {
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
     Check ($n -eq 1 -and $cl.Count -eq 2 -and $cl[1] -eq "7:mod|--profile|$p4|--output|json|enable|local/OoT Character Select") "p1 space id: one argument, the other id still on, an absent folder skipped [$($cl -join ' / ')]"
     Check ((Get-SquadalaModEntry $p4 'OoT Character Select').On -and $null -eq (Get-SquadalaModEntry $p4 'coop-puppet')) 'p1: the failed id is left as it was'
+    # --- 17. design-v4-kit-mods P3: the randomizer on Longshot 4 (OOTRR into <home>\tools\ootrr, seeds in profile\mods) ---
+    # (a stand-in ootrr.exe, compiled here: 'shuffle 1 1' ends with 0 as OOTRR's does; zipped as a release with its SHA-256)
+    $oSrc = Join-Path $root 'fake-ootrr'
+    $fakeOotrr = Join-Path $oSrc 'OOTRR-0.9.0-windows-x64-portable\ootrr.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeOotrr), (Join-Path $kit 'hookshot\downloads') | Out-Null
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $fakeOotrr -TypeDefinition 'public static class FakeOotrr { public static int Main(string[] a) { return (a.Length == 3 && a[0] == "shuffle") ? 0 : 2; } }'
+    $oZip = Join-Path $kit 'hookshot\downloads\OOTRR-test.zip'
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $oZip -C $oSrc 'OOTRR-0.9.0-windows-x64-portable'
+    $oSha = (Get-FileHash -LiteralPath $oZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-File (Join-Path $kit 'hookshot\OOTRR.txt') "release=v0.9.0`nurl=https://example.invalid/ootrr`nwindows=OOTRR-test.zip`nwindows_sha256=$oSha`n"
+    $sqTools = Join-Path $env:SQUADALA_HOME 'tools'
+    # (g) a whole start: OOTRR lands in <home>\tools\ootrr (the module's v4 place), says ok; the start's commands are unchanged
+    Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
+    $r = Invoke-P1Start
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'build,play') -and (Test-Path -LiteralPath (Join-Path $sqTools 'ootrr\ootrr.exe')) -and
+           (Read-Text (Join-Path $sqTools 'ootrr-setup.txt')).Trim() -eq 'ok v0.9.0' -and $r.Text -match 'randomizer: OOTRR v0\.9\.0 -> ') "p3 start: OOTRR in <home>\tools\ootrr, ok, one build [$($r.Calls -join ',')]"
+    # (h) another OOTRR release than the one there: each seed this PC can make again goes with Longshot's mod remove (entry and
+    # folder); one with no entry (not_found) is deleted by hand; a seed put in by hand and the pack stay
+    $pm = Join-Path $p4 'mods'
+    Set-P1Profile '{"id": "local/randomizer-AB", "path": "mods/randomizer-AB", "on": true}, {"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
+    foreach ($s in 'randomizer-AB', 'randomizer-NE') {
+        Write-File (Join-Path $pm "$s\coop-seed.txt") 'x'
+        Write-File (Join-Path $pm "$s\coop-rando.txt") 'default'
+        Write-File (Join-Path $pm "oot-remake-randomizer\$s.ootrr") '{}'
+    }
+    Write-File (Join-Path $pm 'randomizer-hand\coop-seed.txt') 'hand'
+    Write-File (Join-Path $sqTools 'ootrr\coop-ootrr.txt') "v0.8.2 $oSha"
+    $r = Invoke-P1Start
+    $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ -match '^\d+:mod\|' })
+    Check ($r.Code -eq '0' -and (($r.Calls -join ',') -eq 'mod,mod,build,play') -and $cl[0] -eq "7:mod|--profile|$p4|--output|json|remove|local/randomizer-AB" -and
+           $cl[1] -eq "7:mod|--profile|$p4|--output|json|remove|local/randomizer-NE") "p3 new OOTRR: mod remove per seed, then one build [$($cl -join ' / ')]"
+    Check (-not (Test-Path -LiteralPath (Join-Path $pm 'randomizer-AB')) -and $null -eq (Get-SquadalaModEntry $p4 'randomizer-AB') -and
+           -not (Test-Path -LiteralPath (Join-Path $pm 'randomizer-NE')) -and -not (Test-Path -LiteralPath (Join-Path $pm 'oot-remake-randomizer\randomizer-AB.ootrr')) -and
+           (Test-Path -LiteralPath (Join-Path $pm 'randomizer-hand\coop-seed.txt')) -and (Get-SquadalaModEntry $p4 'coop-puppet').On) 'p3 new OOTRR: seeds and their entries gone, the seed files gone, a hand-put seed and the pack stay'
+    Check (@([regex]::Matches($r.Text, 'seed randomizer-(AB|NE) removed for OOTRR v0\.9\.0')).Count -eq 2 -and (Read-Text (Join-Path $sqTools 'ootrr\coop-ootrr.txt')).Trim() -eq "v0.9.0 $oSha") 'p3 new OOTRR: said per seed, the new release in place'
+    # (i) a remove Longshot refuses: one line with its words (the start goes on)
+    Write-File (Join-Path $pm 'randomizer-ZZ\coop-seed.txt') 'x'; Write-File (Join-Path $pm 'randomizer-ZZ\coop-rando.txt') 'default'
+    Write-File (Join-Path $pm 'oot-remake-randomizer\randomizer-ZZ.ootrr') '{}'
+    $zl = @(Remove-KitRandoSeeds 'unused' 'v1' 'v0' $pm { param([string]$Name) "refused: $Name is busy" })
+    Check ($zl.Count -eq 1 -and $zl[0] -match 'randomizer-ZZ could not be removed for OOTRR v1 \(refused: randomizer-ZZ is busy\)') "p3 remove refused: said with Longshot's words [$($zl -join ' | ')]"
+    Remove-Item -LiteralPath (Join-Path $kit 'hookshot\OOTRR.txt') -Force
 } finally {
     $env:OOT_COOP_HS_CACHE = $had.V
     $env:SQUADALA_LOCALAPPDATA = $had.L; $env:SQUADALA_HOME = $had.H; $env:OOT_COOP_DESKTOP = $had.D; $env:LONGSHOT_CACHE = $had.C
@@ -621,3 +679,4 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
 }
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
+

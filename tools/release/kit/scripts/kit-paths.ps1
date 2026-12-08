@@ -1783,6 +1783,8 @@ function Test-KitOotrrRuns([string]$Exe, [int]$WaitMs = 1500) {
 # back first. Never touches saves, seeds or other mods. Returns @{ Ok; Why; Release; Had; Lines }:
 #   Ok  $true when the pinned OOTRR is in place (already, or now); Why '' or why not ('offline': no internet, no try)
 #   Had the release that was there before ('' for none); Lines what to show.
+# $ExeDir is the folder that gets tools\ootrr: the game folder on 0.13, the Squadala home on Longshot 4
+# (design-v4-kit-mods P3; the module looks there: coop_rando.cpp FindOotrr, OotrrMissingText).
 function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = '') {
     $r = @{ Ok = $false; Why = ''; Release = ''; Had = ''; Lines = @() }
     $pin = Join-Path $Kit 'hookshot\OOTRR.txt'
@@ -3242,9 +3244,12 @@ function Get-KitOtherSizeTables([string]$ModsDir) {
 # build of the game writes): a tab-built seed copied from another PC has none, so it is kept untouched, marked
 # (coop-seed-kept.txt, Get-KitStaleRandoSeeds) and said, never removed with a "makes it again" line that is false here.
 # Run while the game is closed (the module step). The lines to show.
-function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '') {
+# Longshot 4 (design-v4-kit-mods P3, round 2 R2): the seeds are in the profile's mods ($ModsDir) and each one is an entry
+# of Longshot's list, so $RemoveSeed (a scriptblock taking the seed folder's name, '' when gone, else why not) removes
+# it with Longshot's own `mod remove` (entry and folder together); deleting the folder by hand would leave a stale entry.
+function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '', [string]$ModsDir = '', [scriptblock]$RemoveSeed = $null) {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     foreach ($d in @(Get-ChildItem -LiteralPath $mods -Directory -Filter 'randomizer-*' -ErrorAction SilentlyContinue)) {
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'coop-seed.txt'))) { continue }
@@ -3254,10 +3259,12 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
             $lines += "randomizer: seed $($d.Name) kept (made with OOTRR $(if ($Was) { $Was } else { 'of before' }), and this PC has no seed file to make it again with $Release): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(Get-KitSeedWord $d.FullName) in Mods > Randomizer."
             continue
         }
-        Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $notGone = ''
+        if ($RemoveSeed) { $notGone = "$(& $RemoveSeed $d.Name)" }
+        else { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).ootrr") -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).spoiler.txt") -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $d.FullName) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release" }
+        if ($notGone -or (Test-Path -LiteralPath $d.FullName)) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release$(if ($notGone) { " ($notGone)" })" }
         else { $lines += "randomizer: seed $($d.Name) removed for OOTRR $Release`: the game makes it again at its next start (another world: start a new save)" }
     }
     return $lines
@@ -3276,8 +3283,9 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
 # empty note (kept this start, filled after the size-table merge by Complete-KitSeedKeptNotes) is not stale, a filled
 # one is stale only when it differs from Get-KitSeedTablesText. That note wins over coop-seed-tables.txt (a copy may
 # carry the other PC's).
-function Get-KitStaleRandoSeeds([string]$ExeDir) {
-    $mods = Join-Path $ExeDir 'mods'
+# $ModsDir: another mods folder than <ExeDir>\mods (Longshot 4: the profile's, design-v4-kit-mods P3).
+function Get-KitStaleRandoSeeds([string]$ExeDir, [string]$ModsDir = '') {
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $others = @(Get-KitOtherSizeTables $mods)
     if (-not $others) { return @() }
     $newest = ($others | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
@@ -3388,14 +3396,20 @@ function Get-KitSeedSettingsString([string]$SeedDir) {
 # byte-identical to the folder's spoiler.txt. The old folder is swapped out safely (renamed aside, put back on any
 # failure). A seed that cannot be built again here is KEPT untouched, never removed: marked (Set-KitSeedKeptMark;
 # merge_tables.py then merges it like a hand-put mod, so it cannot abort the game) and said. The lines to show.
-function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
+# Longshot 4 (design-v4-kit-mods P3): $ModsDir the profile's mods (the seeds and the control folder are there, each seed
+# rebuilt in its own folder: its entry and switch in Longshot's list stay), $Ootrr <Squadala home>\tools\ootrr\ootrr.exe,
+# and $Game the profile's game file (.nup): a v4 build leaves no romfs beside the game, and OOTRR (0.9.0+) reads the
+# .nup itself (`ootrr build <seed> <game> ...`).
+function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '', [string]$ModsDir = '', [string]$Game = '') {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     # (-Ootrr: another OOTRR program, for the kit tests; the game's own by default)
     $ootrr = if ($Ootrr) { $Ootrr } else { Join-Path $ExeDir 'tools\ootrr\ootrr.exe' }
-    $romfs = @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
-    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir)) {
+    $romfs = if ($Game -and (Test-Path -LiteralPath $Game -PathType Leaf)) { $Game } else {
+        @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
+    }
+    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir $mods)) {
         $seedDir = Join-Path $mods $name
         $seedFile = Join-Path $control "$name.ootrr"
         $stage = Join-Path $control '_seed-build'
