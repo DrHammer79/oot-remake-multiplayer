@@ -73,6 +73,8 @@ function Resolve-KitTop([string]$Dir) {
     if ($parent -and $leaf -ieq $KitToolsName -and (Test-Path -LiteralPath (Join-Path $parent $KitHomeName) -PathType Container)) { return $parent }
     if ($parent -and $leaf -ieq $KitHomeName -and (Test-Path -LiteralPath (Join-Path $d 'scripts\start.ps1')) -and
         (Test-Path -LiteralPath (Join-Path $parent $KitToolsName) -PathType Container)) { return $parent }
+    # (an old kit's own tools folder, the same name as Tools: the release Update.bat dropped in there finds its kit)
+    if ($parent -and $leaf -ieq $KitToolsName -and (Test-Path -LiteralPath (Join-Path $parent 'scripts\start.ps1') -PathType Leaf)) { return $parent }
     return $d
 }
 
@@ -528,6 +530,45 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
     return @{ Moved = $count; Old = $old; Unknown = $unknown; Text = $lines }
 }
 
+# Before an update writes the new top launchers over an old kit's (update.ps1, R2 item 2 step 3): the old launchers are
+# kept for Revert first, as the plan's 'copy' steps, in a journal section of their own (done at once; Undo-KitLayoutMove
+# puts them back). A stopped section is finished first (it only goes forward). Returns the number of launchers kept.
+function Save-KitLayoutLaunchers([string]$Top) {
+    $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
+    $homeDir = Get-KitHome $Top
+    $n = 0
+    $j = Read-KitLayoutJournal $Top
+    if ($j -and $j.UndoNew) { throw "Going back to an older version was stopped half way: run Revert.bat (in this folder or in Tools) again to finish it." }
+    if ($j -and -not $j.Done) { Complete-KitLayoutSection $Top $j ([ref]$n) }
+    $plan = Get-KitLayoutPlan $Top
+    $copies = @($plan.Steps | Where-Object { $_[0] -eq 'copy' })
+    if (-not $copies.Count) { return 0 }
+    if (-not (Test-Path -LiteralPath $homeDir)) { New-Item -ItemType Directory -Path $homeDir | Out-Null }
+    $text = "begin$KitTab$($plan.Old)" + [Environment]::NewLine + (($copies | ForEach-Object { ($_ -join $KitTab) + [Environment]::NewLine }) -join '')
+    [System.IO.File]::AppendAllText((Join-Path $homeDir $KitLayoutJournal), $text)
+    $n = 0
+    Complete-KitLayoutSection $Top (Read-KitLayoutJournal $Top) ([ref]$n)
+    return $copies.Count
+}
+
+# A clean kit that was never moved (unzipped as 0.14 or newer) going back to an old-layout version: a journal section
+# as if its player items had been moved into home from the top (done), so Undo-KitLayoutMove brings them to the top
+# like any other. Nothing moves here. $false when the kit has a journal already (Undo-KitLayoutMove uses that).
+function Add-KitLayoutHomeSection([string]$Top) {
+    $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
+    $homeDir = Get-KitHome $Top
+    if ((Read-KitLayoutJournal $Top) -or -not (Test-Path -LiteralPath $homeDir -PathType Container)) { return $false }
+    $text = "begin$($KitTab)unknown" + [Environment]::NewLine
+    foreach ($item in @(Get-ChildItem -LiteralPath $homeDir -Force | Sort-Object Name)) {
+        $n = $item.Name
+        if (-not ($KitLayoutPlayerItems -contains $n -or $n -match $KitLayoutPlayerPattern)) { continue }
+        if (Test-Path -LiteralPath (Join-Path $Top $n)) { continue }
+        $text += "move$KitTab$n$KitTab$(Join-Path $KitHomeName $n)" + [Environment]::NewLine
+    }
+    [System.IO.File]::AppendAllText((Join-Path $homeDir $KitLayoutJournal), $text + 'done' + [Environment]::NewLine)
+    return $true
+}
+
 # Back to the old layout (Revert to 0.13.x or older): the new version's own files (home\MANIFEST.txt, top-relative
 # lines; Tools\; the top launchers that call into home) go to top\previous\<new>\ at their clean-layout paths (so the
 # updater can go forward again), every journal section runs backwards (newest first) (player items, previous\, backup-*\ back
@@ -597,6 +638,17 @@ function Undo-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
         for ($sec = $j; $sec; ) {
             Undo-KitLayoutSteps $Top $sec
             $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
+        }
+        # What is left in home with no journal line goes to the top too, merged (Move-KitLayoutBack): player items made
+        # after the move (an update's backup-*\, stay-on-version.txt, a new previous\<version>\ ...; old updaters look for
+        # them at the top) and what the new version made inside its own folders (the staged own files are gone from them:
+        # hookshot\built\ and hookshot\logs\ of a kit unzipped clean, never moved). Then home can go. Before the journal
+        # leaves, so a stop here runs this again.
+        foreach ($item in @(Get-ChildItem -LiteralPath $homeDir -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $n = $item.Name
+            if (-not ($KitLayoutPlayerItems -contains $n -or $n -match $KitLayoutPlayerPattern -or ($item.PSIsContainer -and $KitOldDirs -contains $n))) { continue }
+            Move-KitLayoutBack $Top (Join-Path $KitHomeName $n) $n
+            Test-KitLayoutStop
         }
     } finally { $KitLayoutStopper.At = -1 }
     # The one delete: a top previous\<new>\ holds only the kit's own staged files of an earlier undo of the same version

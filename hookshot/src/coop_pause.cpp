@@ -222,13 +222,20 @@ bool LauncherLive() {
 // it is not. The client goes as the menu's own does (CoopHook::End; CoopHook::Begin may run again), and coop.ini's
 // server and join password lines are commented out, so the next start of this game by hand is solo (a launcher
 // writes them again at its own start).
+// A local co-op seat (player 2-9 of this PC's session, v4 profileB..): its coop.ini's session lines are player 1's game
+// on this PC (127.0.0.1 only), the one game it can join; they are kept, and its own Join goes there (Join).
+bool ThisLocalSeat() {
+    return CoopLocalStart::LocalSeat(std::getenv(CoopLocalStart::kProfileEnv));
+}
+
 void EndLauncher(const char* why) {
     if (!g_coop_on) return;
     g_coop_on = false;
     CoopHook::End();
     CoopLobby::Forget();   // (the Lobby tab shows nobody once co-op is left, as the menu's own Leave)
     const std::string before = ReadText(CoopIni());
-    const std::string after = CoopTitleMenu::IniUnset(CoopTitleMenu::IniUnset(before, "server"), "password");
+    const std::string after = ThisLocalSeat() ? before   // (kept: the way back to player 1's game; the kit writes them anyway)
+                                              : CoopTitleMenu::IniUnset(CoopTitleMenu::IniUnset(before, "server"), "password");
     const bool kept = after == before || WriteText(CoopIni(), after);
     LOG_INFO(Core, "coop: multiplayer tab: co-op that came with the game's start ended: {}{}", why,
              after == before ? "" : kept ? " (coop.ini's server line commented out)" : " (coop.ini could not be written)");
@@ -337,6 +344,7 @@ std::vector<std::string> StatusLines(const HosCoopStatus& st, const CoopLobby::S
     v.invite = st.invite;
     v.answer = st.answer;
     v.copied = g_copied;
+    v.local_seat = !v.host && ThisLocalSeat();
     if (v.host && v.state == HOS_COOP_HOSTING && !g_lan_lines.empty() && g_lan_password == st.password) {
         return g_lan_lines;
     }
@@ -463,8 +471,8 @@ const std::string& ExefsList() {
     return text;
 }
 
-// The Local co-op page's Start (below, with the local co-op host).
-void LocalAsked(int games);
+// The Local co-op page's Start (below, with the local co-op host): its kLocalStart text.
+void LocalAsked(std::string_view text);
 
 namespace {
 
@@ -847,7 +855,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     // A public game (the Host page's Game row): anyone joins with no password, relay only, always listed.
     h.public_game = o.public_game ? 1u : 0u;
     // The host's kept bans (by player key), beside coop.ini: a player banned once stays out of every game hosted here.
-    const std::string bans_file = CoopFiles::Utf8Path(CoopRuntime::GameDir() / "coop-bans.txt");
+    const std::string bans_file = CoopFiles::Utf8Path(CoopFiles::PlayerDir() / "coop-bans.txt");
     h.bans_file = bans_file.c_str();
     if (o.public_game) h.relay_list = shown.c_str();
     g_hosted_public = o.public_game;
@@ -895,6 +903,19 @@ bool Join(const std::string& text_in, bool keeps_game) {
     namespace nat = coop::server::nat;
     // A bare name ("mypc", "forest-gang"): a PC on the home network first, then a room on the relay.
     std::string text = text_in;
+    if (ThisLocalSeat() && !g_auto_join) {
+        // A local co-op seat joins player 1's game on this PC: it hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so
+        // game 1's code or address, pasted here, never reached it ("Your friend could not be reached", 0.14.0-rc1).
+        if (const auto seat = CoopTitleMenu::LocalSeatJoinLine(ReadText(CoopIni()))) {
+            const bool typed = !CoopTitleMenu::Trim(text).empty() && CoopTitleMenu::Trim(text) != *seat;
+            LOG_INFO(Core, "coop: multiplayer tab: join: a local co-op seat: player 1's game on this PC ({}){}",
+                     seat->substr(0, seat->find(' ')), typed ? " (what was typed is not used: game 1 takes only this PC's games)" : "");
+            text = *seat;
+        } else {
+            LOG_INFO(Core, "coop: multiplayer tab: join: a local co-op seat with no server line in {}: the typed text is joined",
+                     CoopFiles::Utf8Path(CoopIni()));
+        }
+    }
     std::string fallback;   // (a bare name joined as a PC: its room, should no game answer there)
     const auto bare = CoopTitleMenu::BareJoinName(text);
     const std::string relay(CoopTitleMenu::Trim(g_menu.options().relay));
@@ -1006,7 +1027,9 @@ void Save() {
     const bool kit = CoopTitle::KitOptionsFile() || CoopTitle::PlayerOptionsFile();
     std::string coop = ReadText(CoopIni());
     std::string options = kit ? CoopTitle::ReadKitOptions() : std::string();
-    g_menu.options().Write(coop, options);
+    // (only what this menu changed: games 2 to 4 and the setup window share the kit's coop-options.ini, so a line one of
+    // them wrote since this menu read it stays; audit-v4-21 finding 2)
+    g_menu.options().WriteChanges(g_menu.shown(), coop, options);
     bool ok = WriteText(CoopIni(), coop);
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options) && ok;
@@ -1061,6 +1084,7 @@ void Save() {
     if (!note.empty()) {
         g_menu.SetNote(note);
     }
+    if (ok) g_menu.Saved();   // (the next Save writes only what changes after this one)
 }
 
 // The Settings page's Controller and Keyboard rows (coop_input.h): none without patch 0015.
@@ -1468,7 +1492,7 @@ void Act(const Request& r) {
                                            : std::string("Who is in your game: the Lobby tab (L / R).")});
         break;
     case Request::Kind::kLocalStart:   // (the Local co-op page's Start: this PC's other games, into this game's session)
-        LocalAsked(std::atoi(r.text.c_str()));
+        LocalAsked(r.text);
         break;
     case Request::Kind::kNgPlus: {   // (Navi) New Game+ (coop_ngplus.h)
         CoopNgPlus::SetLevel(std::atoi(r.text.c_str()));
@@ -1588,6 +1612,7 @@ void LocalHostStep() {
 // (GatherLocal), and what it starts runs after (LocalOrder, LocalAct), as Gather and g_announce.
 struct LocalRun {
     std::optional<int> ask;           // Start was pressed for so many games: taken at the next Follow (LocalStep)
+    std::vector<int> ask_reshape;     // row R2: with Place's confirming press, the games it restarts
     int games = 0;                    // the local session's games, this one included (0: none in this game)
     CoopLocalStart::Session session;  // its port and password
     bool launch = false;              // the launcher runs once this game hosts
@@ -1596,6 +1621,11 @@ struct LocalRun {
     std::uint64_t asked_ms = 0;
     std::uint64_t counted_ms = 0;     // this PC's games last counted (every 2 s while the page shows)
     std::string note, problem;
+    // row R2: the launcher's last answer asked these games to restart to fit their part (restart=): the page's next
+    // Place press confirms them (CoopPauseMenu's local_reshape_); any later answer, or the page dropping it, clears it
+    std::vector<int> confirm;
+    std::vector<int> reshape;         // the launcher, once it runs, restarts these (-Reshape)
+    CoopLocalStart::AutoPlace auto_place;   // row R2 [R1]: a game of the session dropped and came back
 };
 LocalRun g_local;
 
@@ -1616,6 +1646,8 @@ struct LocalOrder {
     bool pad = false;      // this game reads controller 1 and the keyboard
     bool launch = false;   // the launcher runs, for `games` into `session`
     bool restart = false;  // row 446: -Restart (this game is closed and started again first, with its part's shape)
+    std::vector<int> reshape;   // row R2: -Reshape (Place's confirmed restarts)
+    bool place_only = false;    // row R2 [R1]: -PlaceOnly, the auto move-only order: no waiting, no answer read
     int games = 0;
     CoopLocalStart::Session session;
 };
@@ -1623,6 +1655,13 @@ LocalOrder g_local_order;
 
 std::filesystem::path LocalRoot() {
     return CoopRuntime::GameDir() / "local-players";
+}
+
+// "2,3" for the log (row R2's -Reshape list)
+std::string ReshapeText(const std::vector<int>& players) {
+    std::string out;
+    for (const int p : players) out += (out.empty() ? "" : ",") + std::to_string(p);
+    return out;
 }
 
 // Row 446: this game was started alone (no shape, no local session from the kit): Start restarts it to fill its part.
@@ -1652,8 +1691,10 @@ bool TestLocal() {
 }
 
 // The Local co-op page's Start: taken at the next Follow. g_mutex.
-void LocalAsked(int games) {
-    g_local.ask = games;
+void LocalAsked(std::string_view text) {
+    CoopLocalStart::Ask a = CoopLocalStart::ParseAsk(text);
+    g_local.ask = a.games;
+    g_local.ask_reshape = std::move(a.reshape);
 }
 
 // Not under g_mutex (Tick's thread, before LocalStep).
@@ -1694,8 +1735,9 @@ LocalOutside GatherLocal(std::uint64_t now) {
     return o;
 }
 
-void LocalStart(int games, const LocalOutside& o) {
+void LocalStart(int games, std::vector<int> reshape, const LocalOutside& o) {
     games = std::clamp(games, CoopPauseMenu::kLocalFewest, CoopPauseMenu::kLocalMost);
+    g_local.confirm.clear();   // (row R2: a press answers the ask, or drops it: the next answer asks again)
     if (!o.offered) {
         g_local.note = "This game cannot start the others.";
         return;
@@ -1724,13 +1766,16 @@ void LocalStart(int games, const LocalOutside& o) {
     }
     // (row 446: this game still hosts first, so a restart that fails leaves it hosting and the others join it as before)
     g_local.restart = !ours && LocalRestartWanted();
+    // (row R2: only into this game's own session; with kReshapeAsk off the kit's ask stays an ask)
+    g_local.reshape = ours && CoopLocalStart::kReshapeAsk ? std::move(reshape) : std::vector<int>{};
     g_local.games = games;
     g_local.launch = true;
     g_local.note.clear();
     g_local.problem.clear();
-    LOG_INFO(Core, "coop: multiplayer tab: local co-op: {} games on this PC asked ({}{})", games,
+    LOG_INFO(Core, "coop: multiplayer tab: local co-op: {} games on this PC asked ({}{}{}{})", games,
              ours ? "this game hosts them already" : "this game hosts them first",
-             g_local.restart ? "; then it restarts to fill its part of the screen" : "");
+             g_local.restart ? "; then it restarts to fill its part of the screen" : "",
+             g_local.reshape.empty() ? "" : "; restart to fit, confirmed: ", ReshapeText(g_local.reshape));
 }
 
 // Each Follow: a Start taken, the launcher ordered once this game hosts, its answer read, and this PC's games counted
@@ -1738,7 +1783,7 @@ void LocalStart(int games, const LocalOutside& o) {
 void LocalStep(std::uint64_t now, const LocalOutside& o) {
     if (o.test_ask) {
         LOG_INFO(Core, "coop: multiplayer tab: test: Start asked for {} games (local-start.now)", *o.test_ask);
-        LocalAsked(*o.test_ask);
+        LocalAsked(std::to_string(*o.test_ask));
     }
     if (g_local.games > 0 && !g_local_host) {
         const HosCoopStatus st = Status();
@@ -1749,6 +1794,7 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
             g_local.asked_ms = now;
             g_local_order.launch = true;
             g_local_order.restart = std::exchange(g_local.restart, false);
+            g_local_order.reshape = std::exchange(g_local.reshape, {});
             g_local_order.games = g_local.games;
             g_local_order.session = g_local.session;
         } else if (!hosting && !g_local.waiting) {   // (the host did not start, or was stopped: no local session)
@@ -1756,15 +1802,43 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
             g_local.games = 0;
             g_local.launch = false;
             g_local.restart = false;
+            g_local.reshape.clear();
+            g_local.confirm.clear();
+            g_local.auto_place.Reset();
+        }
+        // Row R2 [R1]: a game of this session dropped and came back (Longshot's own restart brings it back at the place
+        // its builder started it with, maybe over another game's part): the launcher moves the running windows into
+        // their parts again, nothing else (-PlaceOnly: no start, no restart, no answer; the page is not touched). The
+        // session's count, not this PC's: the kit's running games are builders, which outlive that restart. Longshot v4
+        // only (a v3 game comes back through the kit, placed).
+        static const bool v4 = [] {
+            const char* p = std::getenv(CoopLocalStart::kProfileEnv);
+            return p != nullptr && *p != 0;
+        }();
+        if (CoopLocalStart::kAutoPlace && v4 && hosting && g_local.games > 0) {
+            const bool allowed = !g_local.launch && !g_local.waiting && g_local.confirm.empty() && !g_local_order.launch;
+            if (g_local.auto_place.Step(now, static_cast<int>(st.players), allowed)) {
+                g_local_order.launch = true;
+                g_local_order.place_only = true;
+                g_local_order.games = g_local.games;
+                g_local_order.session = g_local.session;
+                LOG_INFO(Core, "coop: multiplayer tab: local co-op: auto place after a game came back ({} players in)",
+                         st.players);
+            }
         }
     }
     if (g_local.waiting && o.result) {
         if (const auto r = CoopLocalStart::ParseResult(*o.result)) {
             g_local.waiting = false;
             g_local.note = CoopLocalStart::ResultNote(*r);
-            g_local.problem = r->problem;
-            LOG_INFO(Core, "coop: multiplayer tab: local co-op: launcher: {} started, {} ran already, {} did not start{}{}",
-                     r->started.size(), r->running.size(), r->failed.size(), r->problem.empty() ? "" : ": ", r->problem);
+            const std::string help = CoopLocalStart::ResultHelp(*r);
+            g_local.problem = r->problem.empty() || help.empty() ? r->problem + help : r->problem + " " + help;
+            g_local.confirm = r->restart;   // (row R2: Place's next press confirms it; none: an earlier ask is gone)
+            LOG_INFO(Core, "coop: multiplayer tab: local co-op: launcher: {} started, {} ran already, {} did not start; "
+                           "restart asked [{}], restarted [{}], lost [{}], not refit [{}]{}{}",
+                     r->started.size(), r->running.size(), r->failed.size(), ReshapeText(r->restart),
+                     ReshapeText(r->restarted), ReshapeText(r->lost), ReshapeText(r->notrefit),
+                     r->problem.empty() ? "" : ": ", r->problem);
         } else if (now - g_local.asked_ms > CoopLocalStart::kAnswerMs) {
             g_local.waiting = false;
             g_local.note = "The launcher did not answer.";
@@ -1773,7 +1847,7 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
         }
     }
     if (g_local.ask && o.asked) {   // (one pressed since GatherLocal waits for the next Follow)
-        LocalStart(*std::exchange(g_local.ask, std::nullopt), o);
+        LocalStart(*std::exchange(g_local.ask, std::nullopt), std::exchange(g_local.ask_reshape, {}), o);
     }
     if (!o.counted) return;
     g_local.counted_ms = now;
@@ -1794,11 +1868,18 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
     l.restart = l.offered && g_local.games == 0 && LocalRestartWanted();
     l.note = g_local.note;
     l.problem = g_local.problem;
+    l.confirm = g_local.confirm;
     if (TestLocal() && !(l == g_menu.local())) {
         LOG_INFO(Core, "coop: multiplayer tab: test: local page: asked {} running {} joined {} starting {} note '{}' "
                        "problem '{}'", l.asked, l.running, l.joined, l.starting, l.note, l.problem);
     }
     g_menu.SetLocal(std::move(l));
+    // (row R2: the page dropped the ask (Back, or another Layout, Picture or count): so does the module, and the auto
+    // move-only order may run again)
+    if (!g_local.confirm.empty() && g_menu.local().confirm == g_local.confirm && !g_menu.local_reshape() &&
+        !g_local.ask) {
+        g_local.confirm.clear();
+    }
 }
 
 // Not under g_mutex (Tick's thread, after LocalStep): what it ordered.
@@ -1819,34 +1900,33 @@ void LocalAct(const LocalOrder& order) {
         std::error_code ec;
         std::filesystem::create_directories(LocalRoot(), ec);
         const std::filesystem::path result = LocalRoot() / CoopLocalStart::kResultFile;
-        std::filesystem::remove(result, ec);   // (before the next GatherLocal, this thread's too)
-        const std::string line = CoopLocalStart::CommandLine(*kit, exe, order.games, order.session,
-                                                             CoopLocalStart::ThisPid(), result, order.restart);
-        const std::string in_job = order.restart ? CoopLocalStart::CommandLine(*kit, exe, order.games, order.session,
-                                                                               CoopLocalStart::ThisPid(), result)
-                                                 : std::string();
-        if (!CoopLocalStart::Launch(line, in_job)) {
+        // (before the next GatherLocal, this thread's too; a move-only order writes none, and may not take one away)
+        if (!order.place_only) std::filesystem::remove(result, ec);
+        CoopLocalStart::LineFlags flags;
+        flags.restart = order.restart;
+        flags.reshape = order.reshape;
+        flags.place_only = order.place_only;
+        // (row R2 [C1]: inside this game's job the same line with -KeepHost: a launcher that may end with this game
+        // never closes it; the kit then says game 1 was not refit)
+        const CoopLocalStart::LauncherLines lines =
+            CoopLocalStart::Lines(*kit, exe, order.games, order.session, CoopLocalStart::ThisPid(), result, flags);
+        if (!CoopLocalStart::Launch(lines.line, lines.in_job)) {
             note = "The launcher did not start.";
             LOG_WARNING(Core, "coop: multiplayer tab: local co-op: powershell did not start (kit {})",
                         CoopFiles::Utf8Path(*kit));
         }
     }
+    if (order.place_only) {   // (row R2 [R1]: the page's note, problem and ask are never touched by it)
+        if (note.empty()) LOG_INFO(Core, "coop: multiplayer tab: local co-op: the launcher moves the windows only");
+        return;
+    }
     if (note.empty()) {
         LOG_INFO(Core, "coop: multiplayer tab: local co-op: the launcher starts the games of players 2 to {} that do "
                        "not run (port {}){}", order.games, order.session.port,
-                 order.restart ? "; it restarts this game first with its part of the screen's shape (row 446)" : "");
-        // Row 325: this game, player 1, takes local co-op's Field of view as the games the launcher starts do (they get
-        // HOS_FOV_DEFAULT), for this run only and where its player kept the row's own 100% (patch 0048 fov_default; the
-        // game reads it at each camera update, no restart).
-        int code = 0;
-        const bool set =
-            CoopLongshotSettings::Set(CoopLocalStart::kFovDefaultKey, CoopLocalStart::kLocalFov, &code).has_value();
-        LOG_INFO(Core, "coop: multiplayer tab: local co-op: Field of view {}% for this run: {}", CoopLocalStart::kLocalFov,
-                 set ? "set" : code == -2 ? "the player's own kept"
-                     // (Longshot v4: no Field of view for one run once started, design-longshot4-ui 0048 answer (a):
-                     // the games the launcher starts get it through LONGSHOT_SET; this one keeps its own, never saved)
-                     : "not set: this game has no Field of view for one run (Longshot v4: the games the launcher "
-                       "starts get it), it keeps its own");
+                 order.restart ? "; it restarts this game first with its part of the screen's shape (row 446)"
+                 : !order.reshape.empty() ? "; it restarts the confirmed games to fit their part (row R2)"
+                                          : "");
+        // (no Field of view set here: row 325's 150% is undone, every game keeps its player's own)
         return;
     }
     MenuLock lock(__func__);
@@ -2696,9 +2776,10 @@ bool ListRoom() {
 
 void SetListRoom(bool on) {
     MenuLock lock(__func__);
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.list_room = on;
-    g_menu.Show(o);   // (the menu's settings, as its own rows change them)
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     LOG_INFO(Core, "coop: multiplayer tab: this game's room {} the relay's public list when it hosts (from the pause "
                    "menu's Multiplayer page)", on ? "goes on" : "stays off");
     Save();
@@ -2716,9 +2797,10 @@ bool AutoRejoining() {
 bool SetHostPort(int port) {
     MenuLock lock(__func__);
     if (port < 1 || port > 65535) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.host_port = static_cast<std::uint16_t>(port);
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     const bool again = g_doing == "hosting" && !g_coop_on;
     LOG_INFO(Core, "coop: multiplayer tab: the port when hosting is {} now (from the pause menu's Multiplayer page){}", port,
@@ -2734,9 +2816,10 @@ std::string RoomName() {
 bool SetRoomName(const std::string& name) {
     MenuLock lock(__func__);
     if (!name.empty() && !CoopTitleMenu::RoomNameOk(name)) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.relay_room = name;
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     LOG_INFO(Core, "coop: multiplayer tab: the room name {} (from the pause menu's Multiplayer page; from the next "
                    "Host on)", name.empty() ? "cleared" : "set");
@@ -2746,9 +2829,10 @@ bool SetRoomName(const std::string& name) {
 bool SetRelay(const std::string& relay) {
     MenuLock lock(__func__);
     if (!relay.empty() && !CoopTitleMenu::RelayOk(relay)) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.relay = relay;
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     LOG_INFO(Core, "coop: multiplayer tab: the relay {} (from the pause menu's Multiplayer page)", relay.empty() ? "cleared" : "set");
     return true;
@@ -2756,9 +2840,10 @@ bool SetRelay(const std::string& relay) {
 
 void SetAutoRejoin(bool on) {
     MenuLock lock(__func__);
-    CoopTitleMenu::Options o = ReadOptions();   // (the files' settings: the menu's are defaults until it opens)
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.auto_rejoin = on;
-    g_menu.Show(o);   // (the menu's settings, as its own rows change them)
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     g_auto_rejoin_on = on;
     LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin {} from the pause menu's Multiplayer page", on ? "on" : "off");
     Save();

@@ -109,7 +109,7 @@ TEST_CASE("local start: the launcher's answer and the page's line for it") {
     // a game closed and started again: only the missing one; all running already
     const auto none = ParseResult("started=\r\nrunning=2,3\r\nfailed=\r\nproblem=\r\n");
     REQUIRE(none);
-    CHECK(ResultNote(*none) == "Every game runs already.");
+    CHECK(ResultNote(*none) == "Windows placed.");   // (row R2: Place's line when nothing else happened)
     const auto stopped = ParseResult("started=\r\nrunning=\r\nfailed=\r\nproblem=The launcher stopped: x\r\n");
     REQUIRE(stopped);
     CHECK(ResultNote(*stopped) == "Not started: see Start's help.");
@@ -157,9 +157,128 @@ TEST_CASE("local start: row 446: a game started alone restarts at Start to fill 
     Session s;
     s.port = 27560;
     s.password = "pw";
-    const std::string with = CommandLine("k", "e", 2, s, 4242, "r", true);
+    LineFlags restart;
+    restart.restart = true;
+    const std::string with = CommandLine("k", "e", 2, s, 4242, "r", restart);
     CHECK(with.size() >= 9);
     CHECK(with.compare(with.size() - 9, 9, " -Restart") == 0);
     CHECK(CommandLine("k", "e", 2, s, 4242, "r").find("-Restart") == std::string::npos);
-    CHECK(CommandLine("k", "e", 2, s, 0, "r", true).find("-Restart") == std::string::npos);   // (no pid: nothing to restart)
+    CHECK(CommandLine("k", "e", 2, s, 0, "r", restart).find("-Restart") == std::string::npos);   // (no pid: nothing to restart)
+}
+
+TEST_CASE("local start: row R2: the launcher's new answer keys, read by name") {
+    const auto ask = ParseResult("started=\nrunning=2,3\nfailed=\nproblem=\nrestart=1,2,3\nrestarted=\nlost=\nnotrefit=\n");
+    REQUIRE(ask);
+    CHECK(ask->restart == std::vector<int>{1, 2, 3});   // (game 1 can be one: 1..9 there)
+    CHECK(ask->restarted.empty());
+    const auto done = ParseResult("notrefit=1\nrestarted=2, 3\nstarted=4\nlost=\nrunning=\nfailed=\nproblem=\n");
+    REQUIRE(done);
+    CHECK(done->restarted == std::vector<int>{2, 3});
+    CHECK(done->notrefit == std::vector<int>{1});
+    CHECK(done->started == std::vector<int>{4});
+    const auto lost = ParseResult("started=\nlost=1\nrestarted=1\n");
+    REQUIRE(lost);
+    CHECK(lost->lost == std::vector<int>{1});
+    // an older launcher's answer (no new keys): all empty, as before
+    const auto old = ParseResult("started=2\nrunning=\nfailed=\nproblem=\n");
+    REQUIRE(old);
+    CHECK((old->restart.empty() && old->restarted.empty() && old->lost.empty() && old->notrefit.empty()));
+    // started=, running=, failed= stay 2..9 (game 1 is never started or counted there)
+    CHECK(ParseResult("started=1,2\n")->started == std::vector<int>{2});
+}
+
+TEST_CASE("local start: row R2: the note's order and every line within 46 letters") {
+    const auto note = [](const char* text) { return ResultNote(*ParseResult(text)); };
+    // lost > failed > ask > restarted (+started) > started > notrefit > placed
+    CHECK(note("started=4\nfailed=3\nrestart=2\nrestarted=2\nlost=2,3,4\nnotrefit=1\n") == "Did not come back: player 2, 3, 4.");
+    CHECK(note("started=4\nfailed=3\nrestart=2\nrestarted=2\nnotrefit=1\n") == "Did not start: player 3.");
+    CHECK(note("started=4\nrestart=2,3,4\nrestarted=2\nnotrefit=1\n") == "Everyone save, press again: restarts 2, 3, 4.");
+    CHECK(note("started=\nrestart=1,2,3\n") == "Everyone save, press again: all games restart.");
+    CHECK(note("started=4\nrestarted=2,3\nnotrefit=1\n") == "Restarted 2, 3; started 4. They join soon.");
+    CHECK(note("started=\nrestarted=2,3\nnotrefit=1\n") == "Restarted to fit: player 2, 3.");
+    CHECK(note("started=2\nnotrefit=1\n") == "Started: player 2. They join soon.");
+    CHECK(note("started=\nrunning=2\nnotrefit=2\n") == "Placed; not refit: 2 (see help).");
+    CHECK(note("started=\nrunning=2,3\n") == "Windows placed.");   // (Place with nothing else; was "Every game runs already.")
+    // the 46-letter table at its longest
+    for (const char* text :
+         {"started=\nlost=1,2,3,4\n", "started=\nfailed=2,3,4\n", "started=\nrestart=2,3,4\n", "started=\nrestart=1,2,3,4\n",
+          "started=\nrestarted=1,2,3,4\n", "started=3,4\nrestarted=1,2\n", "started=4\nrestarted=1,2,3\n",
+          "started=2,3,4\n", "started=\nnotrefit=1,2,3,4\n", "started=\nrunning=2\n", "started=\nproblem=x\n"}) {
+        CAPTURE(text);
+        CHECK(note(text).size() <= 46);
+    }
+    // the help: why not refit, and a whole-session restart's picture
+    CHECK(ResultHelp(*ParseResult("started=\nnotrefit=1\n")) == "Restart Squadala to refit game 1.");
+    CHECK(ResultHelp(*ParseResult("started=\nnotrefit=2\n")).find("Game 2 was not started by this Place") == 0);
+    CHECK(ResultHelp(*ParseResult("started=\nnotrefit=2,3\n")).find("Games 2 and 3 were not started") == 0);
+    CHECK(ResultHelp(*ParseResult("started=\nrestart=1,2\n")).find("When all games restart") == 0);
+    CHECK(ResultHelp(*ParseResult("started=\nrestart=2\n")).empty());
+    CHECK(ResultHelp(*ParseResult("started=\nrunning=2\n")).empty());
+}
+
+TEST_CASE("local start: row R2: Place's confirming press, -Reshape, -KeepHost in the job and -PlaceOnly") {
+    CHECK(ParseAsk("3").games == 3);
+    CHECK(ParseAsk("3").reshape.empty());
+    const Ask confirmed = ParseAsk("3 1,2,3");
+    CHECK(confirmed.games == 3);
+    CHECK(confirmed.reshape == std::vector<int>{1, 2, 3});
+    Session s;
+    s.port = 27560;
+    s.password = "pw";
+    LineFlags place;   // (a plain Place: the first press)
+    LauncherLines l = Lines("k", "e", 3, s, 4242, "r", place);
+    CHECK(l.line.find("-Reshape") == std::string::npos);
+    CHECK(l.line.find("-KeepHost") == std::string::npos);   // (out of the job: no -KeepHost)
+    CHECK(l.in_job == l.line + " -KeepHost");                // (in it: the same line, -KeepHost)
+    LineFlags again;
+    again.reshape = {2, 3};
+    l = Lines("k", "e", 3, s, 4242, "r", again);
+    CHECK(l.line.find(" -Reshape \"2,3\"") != std::string::npos);
+    CHECK(l.in_job.find(" -Reshape \"2,3\"") != std::string::npos);   // (the same list)
+    CHECK(l.in_job.find(" -KeepHost") != std::string::npos);
+    CHECK(l.line.find("-KeepHost") == std::string::npos);
+    LineFlags restart;   // (row 446's -Restart: the same rule, kept in the job and -KeepHost with it)
+    restart.restart = true;
+    l = Lines("k", "e", 2, s, 4242, "r", restart);
+    CHECK(l.line.find(" -Restart") != std::string::npos);
+    CHECK(l.in_job.find(" -Restart -KeepHost") != std::string::npos);
+    LineFlags only;   // (the auto move-only order: -PlaceOnly, never -Reshape or -Restart)
+    only.place_only = true;
+    only.reshape = {1, 2};
+    only.restart = true;
+    l = Lines("k", "e", 3, s, 4242, "r", only);
+    CHECK(l.line.find(" -PlaceOnly") != std::string::npos);
+    CHECK(l.line.find("-Reshape") == std::string::npos);
+    CHECK(l.line.find("-Restart") == std::string::npos);
+    CHECK(l.in_job.find(" -PlaceOnly -KeepHost") != std::string::npos);
+}
+
+TEST_CASE("local start: row R2 [R1]: the auto move-only order fires once when a game dropped and came back") {
+    AutoPlace a;
+    std::uint64_t t = 1000;
+    CHECK_FALSE(a.Step(t, 3, true));   // (the first count: the lowest)
+    CHECK_FALSE(a.Step(t += 5000, 3, true));   // (held, never rose: nothing)
+    CHECK_FALSE(a.Step(t += 100, 2, true));    // (game 2 dropped: Longshot's own restart)
+    CHECK_FALSE(a.Step(t += 2000, 3, true));   // (came back: not before kSettleMs)
+    CHECK_FALSE(a.Step(t += kSettleMs - 1, 3, true));
+    CHECK(a.Step(t += 1, 3, true));            // (held kSettleMs: one order)
+    CHECK_FALSE(a.Step(t += 10000, 3, true));  // (once a rise)
+    // a rise that does not hold long enough (dropped again) waits for the count to hold
+    CHECK_FALSE(a.Step(t += 100, 2, true));
+    CHECK_FALSE(a.Step(t += 100, 3, true));
+    CHECK_FALSE(a.Step(t += 1000, 2, true));
+    CHECK_FALSE(a.Step(t += 1000, 3, true));
+    CHECK(a.Step(t += kSettleMs, 3, true));
+    // never while the launcher is asked or awaited, or a restart ask stands: the count there is the new lowest
+    CHECK_FALSE(a.Step(t += 100, 2, true));
+    CHECK_FALSE(a.Step(t += 100, 3, false));   // (came back while not allowed)
+    CHECK_FALSE(a.Step(t += kSettleMs * 2, 3, false));
+    CHECK_FALSE(a.Step(t += kSettleMs * 2, 3, true));   // (allowed again: no rise since)
+    // a game closed for good: no rise, no order (it is never started again by it)
+    CHECK_FALSE(a.Step(t += 100, 2, true));
+    CHECK_FALSE(a.Step(t += kSettleMs * 5, 2, true));
+    // a new session forgets it
+    a.Reset();
+    CHECK_FALSE(a.Step(t += 100, 1, true));
+    CHECK_FALSE(a.Step(t += kSettleMs * 2, 1, true));
 }

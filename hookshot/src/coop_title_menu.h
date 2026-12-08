@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +47,13 @@ std::string IniUnset(std::string_view text, std::string_view key);
 // <game>\local-players\playerN, Nucleus Co-op's instances): coop-player.ini
 // beside that game's longshot.exe holds them, the kit's coop-options.ini the
 // rest, so a setting changed in the kit reaches every game.
+// PlayerOptionsDir: the folder of that coop-player.ini. v3: the game's folder
+// (game_dir). Longshot 4 (profile, LONGSHOT_PROFILE, set): the profile's own
+// <profile>\squadala, where the kit writes it (local-coop.ps1
+// Write-KitLocalPlayer), as every profile's game shares one game folder, the
+// module home. (Read beside the module home, player 2's pad 2 and keyboard off
+// were never seen: game 2 read every controller and the keyboard.)
+std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, const std::filesystem::path& profile);
 // Whether `key` is one of them: the controller, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // The kit's text with the player's lines over it: each player key as
@@ -100,6 +108,11 @@ struct Options {
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
+    std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
+    std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
+    bool local_split = false;      // local_split = on (one game, the game's own views); read only. Longshot 3 only: on
+                                   // Longshot 4 it is off whatever the line says (Read's longshot4; local-coop.ps1
+                                   // Get-KitLocalSetupPlan -V4 starts no split screen there)
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
@@ -140,12 +153,19 @@ struct Options {
     // (the time), so each call can offer another.
     static std::string RandomRoomName(std::uint64_t seed);
     // From the two files' texts (a missing file: "").
-    static Options Read(std::string_view coop_ini, std::string_view options_ini);
+    // `longshot4`: this game is a Longshot 4 game (LONGSHOT_PROFILE set): local_split = on does not count there, as the
+    // launcher has it (one owner of that rule: the launcher starts no split screen on Longshot 4, so neither do the rows).
+    static Options Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4 = false);
     // The in-game Host's router forward (HosCoopHostOptions::upnp): coop-options.ini upnp = no counts there too, as
     // Host.bat has it (defaults-0130: it asked the router whatever the line said); never for the autotest's host.
     bool HostAsksRouter(bool test) const { return upnp && !test; }
     // The two files with these settings in them.
     void Write(std::string& coop_ini, std::string& options_ini) const;
+    // Write, but in options_ini only the lines where these settings differ from `base` (the settings as this menu read
+    // them: the rows it changed since). Games 2 to 4 of a PC and the setup window share coop-options.ini: a line another
+    // of them wrote since this menu read the file stays (a stale copy never writes over a newer value). coop_ini (this
+    // game's own) as Write.
+    void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
     // launcher sets them from coop-options.ini (name, "" = not set), so they
     // count for this run when co-op has not started yet.
@@ -231,8 +251,13 @@ struct HostView {
     bool in_session = true;
     std::string refused;
     bool banned = false;    // refused by the host's ban: joining again cannot work
+    bool local_seat = false;   // a guest that is player 2-9 of a local co-op session on this PC (CoopLocalStart::LocalSeat)
 };
 std::vector<std::string> PlainStatus(const HostView& v);
+// A local co-op seat's join line (player 2-9 of this PC's session: the kit's coop.ini, local-coop.ps1
+// Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
+// Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.
+std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini);
 // The HOS_COOP_* state the menus show: a join told to connect is still joining until the session took it in, so
 // the Multiplayer tab and the Lobby tab agree.
 int ShownState(int state, bool host, bool in_session);

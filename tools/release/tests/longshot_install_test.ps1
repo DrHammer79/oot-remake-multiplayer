@@ -306,6 +306,12 @@ public static class FakeLongshot {
     Wait-P2Game
     $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
     Check ($o -match 'NVIDIA DLSS was left out' -and -not $ij.upscalers_asked.dlss -and $o -match 'upscalers: built in') 'p2 start: upscaler_dropped -> the line, the ask cleared (asked again next start), the start-log line'
+    Remove-Item -LiteralPath $upLog -Force
+    $asksBefore = $script:upAsks
+    [void](Invoke-SquadalaV4Start $kit $source -Restart 6>$null); Wait-P2Game
+    $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ($script:upAsks -eq $asksBefore -and $b.Count -gt 7 -and $b[7] -notlike '--upscaler*' -and -not $ij.upscalers_asked.dlss) 'p2 start: -Restart (the game menu''s restart) asks no upscaler and records nothing (the next plain start asks)'
     Remove-Item -LiteralPath (Join-Path $lad 'Longshot\cache\longshot-builder\work') -Recurse -Force
     Remove-Item -LiteralPath (Join-Path $v400 'version.json')
     $script:SquadalaLicenseAnswer = $null
@@ -333,6 +339,38 @@ public static class FakeLongshot {
     Check ($b[4] -eq $script:gameAnswer -and ($b -contains "CACHE=$(Join-Path $env:SQUADALA_LOCALAPPDATA 'Longshot\cache\longshot-builder')")) 'no Longshot: the game file asked, the per-user default cache (a later Longshot starts warm)'
     Check ($script:askedLongshot -eq 1 -and $script:askedGame -eq 1) 'no Longshot: "Where is your Longshot?" asked once'
     Check ((Invoke-SquadalaV4Start $kit $source) -eq 0 -and $script:askedLongshot -eq 1 -and $script:askedGame -eq 1) 'no Longshot: the next start asks nothing (install.json, the profile''s game)'
+
+    # --- 14b. The profile's game file gone (moved, or a reinstall after "Uninstall Squadala.bat" kept the profile): said,
+    # asked again, the new place stored in the profile, the next start asks nothing ---
+    $moved = Join-Path $root 'moved games\my game.nup'
+    Write-File $moved 'nup'
+    Remove-Item -LiteralPath $script:gameAnswer -Force
+    $script:gameAnswer = $moved
+    $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
+    $said = ($all | ForEach-Object { "$_" }) -join "`n"
+    $b = (Read-Text (Join-Path $vdir2 'build.txt')) -split "`n"
+    $pjDead = Join-Path $env:SQUADALA_HOME 'profile\profile.json'
+    $j = Get-Content -Raw -LiteralPath $pjDead | ConvertFrom-Json
+    Check ("$($all[-1])" -eq '0' -and $script:askedGame -eq 2 -and $said -match 'is not at .* any more' -and $b[4] -eq $moved) "dead game path: said, asked again, built from the new file [$($all[-1]) asked $($script:askedGame) $($b[4])]"
+    Check ($j.game -eq $moved -and $j.name -eq 'Squadala' -and $j.v -eq 1 -and -not (Test-Path (Join-Path $env:SQUADALA_HOME 'profile\profile.json.bak'))) 'dead game path: the new place stored in the profile, the rest kept'
+    Check ((Invoke-SquadalaV4Start $kit $source) -eq 0 -and $script:askedGame -eq 2) 'dead game path: the next start asks nothing'
+
+    # --- 14c. Set-SquadalaProfileGame: only the top-level "game" value changes ---
+    $pg = Join-Path $root 'pg'
+    $pgFile = Join-Path $pg 'profile.json'
+    Write-File $pgFile ("{`n  `"v`": 1,`n  `"mods`": [ { `"id`": `"local/x`", `"game`": `"keep`" } ],`n  `"game`": `"C:\\old.nup`",`n  `"name`": `"S`"`n}`n")
+    Check ((Set-SquadalaProfileGame $pg 'D:\new games\it''s.nup') -eq '') 'set game: written'
+    $txt = Read-Text $pgFile
+    $j = $txt | ConvertFrom-Json
+    Check ($j.game -eq "D:\new games\it's.nup" -and $j.mods[0].game -eq 'keep' -and $txt.StartsWith("{`n  `"v`": 1,`n  `"mods`": [ { `"id`": `"local/x`", `"game`": `"keep`" } ],`n  `"game`": ") -and $txt.EndsWith(",`n  `"name`": `"S`"`n}`n")) 'set game: the top-level value only, every other byte kept'
+    Write-File $pgFile '{ "v": 1 }'
+    [void](Set-SquadalaProfileGame $pg 'E:\g.nup')
+    Check ((Read-Text $pgFile) -eq '{"game": "E:\\g.nup",  "v": 1 }') "set game: put first when the profile had none [$(Read-Text $pgFile)]"
+    Write-File $pgFile '{}'
+    [void](Set-SquadalaProfileGame $pg 'E:\g.nup')
+    Check ((Read-Text $pgFile) -eq '{"game": "E:\\g.nup"}') 'set game: an empty object'
+    Write-File $pgFile 'not json'
+    Check ((Set-SquadalaProfileGame $pg 'E:\g.nup') -ne '' -and (Read-Text $pgFile) -eq 'not json') 'set game: an unreadable profile is said and left as it is'
 
     # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
     $env:SQUADALA_LOCALAPPDATA = $lad

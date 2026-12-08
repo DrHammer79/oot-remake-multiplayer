@@ -131,7 +131,8 @@ struct Request {
                       kDifficulty,     // kDifficulty: `text` the host's new choice (CoopDifficulty::FormatChoice)
                       kCharAges,       // kCharAges: "on", "off", "child=N" or "adult=N" (coop_char_ages.h)
                       // kLocalStart: `text` is how many games this PC runs (kLocalFewest to kLocalMost), this one
-                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones
+                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones;
+                      // "N 2,3": Place the windows' second press, confirming LocalGames::confirm (row R2)
                       kLocalStart,
                       // Seed gate (docs/seed-gate.md, SetSeedOffer): kSeedYes: the offer's Yes (build the host's seed,
                       // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
@@ -203,6 +204,8 @@ struct LocalGames {
                             // started with), with its part of the screen's shape; asks a second press
     std::string note;       // what the last start did ("" nothing yet)
     std::string problem;    // the launcher's one problem line ("" none): the Start row's help says it first
+    std::vector<int> confirm;   // row R2: the games the launcher's last answer asks to restart to fit their part
+                                // (restart=; "" none): Place the windows' next press restarts them
     bool operator==(const LocalGames&) const = default;
 };
 // The most games of one PC: a controller each and a quarter of the screen (the kit's scripts\local-coop.ps1).
@@ -302,6 +305,7 @@ public:
     // This PC's games (the Local co-op page's rows follow them).
     void SetLocal(LocalGames local);
     const LocalGames& local() const { return local_; }
+    bool local_reshape() const { return local_reshape_; }   // row R2: Place's next press confirms local().confirm
     int local_count() const { return local_count_; }
     // The answer to the last request, shown until the next press ("Settings
     // saved.", "Copy your friend's answer code first").
@@ -400,6 +404,13 @@ public:
     std::size_t selected() const { return selected_; }
     bool typing() const { return typing_; }
     const CoopTitleMenu::Options& options() const { return options_; }
+    // The settings as Show had them (the files' when it was read): Save writes only what differs from them
+    // (Options::WriteChanges), then Saved takes the saved ones as the new base.
+    const CoopTitleMenu::Options& shown() const { return shown_; }
+    void Saved() { shown_ = options_; }
+    // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
+    // Save; the base stays the one Show read.
+    void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
     const std::string& join_text() const { return join_; }
     const std::string& join_ip() const { return join_ip_; }
     const std::string& join_port() const { return join_port_; }
@@ -425,7 +436,7 @@ private:
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
         kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
-        kLocalGames, kLocalStart,
+        kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
         kSeedYes, kSeedNo, kSeedOk,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
@@ -439,6 +450,10 @@ private:
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
+    // The Local page: this PC's games that run (the session's count where the launcher cannot tell them apart), and
+    // whether every one of the page's count runs (Start places the windows then; else it starts the missing ones).
+    int LocalRunning() const;
+    bool LocalAllRun() const;
     void LauncherLines(std::vector<Line>& out) const;
     void TitleListLines(std::vector<Line>& out, bool off) const;
     void TitleCodeLines(std::vector<Line>& out, bool off) const;
@@ -482,6 +497,10 @@ private:
     bool drop_open_paste_ = false;  // a key was typed before that clipboard came (on Linux it can come late): unused
     bool replace_typed_ = false;   // the Join field was opened with a code in it: a typed character starts a new one
     bool confirm_restart_ = false;   // row 446: Start the games restarts this game: the next press does it
+    // row R2: LocalGames::confirm stands: Place the windows' next press confirms it (kLocalStart's " 2,3"). Kept
+    // while the menu closes (the players save in the game); forgotten when the page is left with Back or its Games on
+    // this PC, Layout or Picture row changes (another plan: the kit asks again).
+    bool local_reshape_ = false;
     Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
     Page question_from_ = Page::kMain;   // and No goes back here
     Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
@@ -489,6 +508,8 @@ private:
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
+    CoopTitleMenu::Options shown_;   // options_ as Show had them (shown())
+    bool local_placing_ = false;   // the Local page's Start was pressed while every game ran: Place the windows
     std::string name_before_;      // the name as it was when its typing began
     std::string port_text_;        // port buffer while typing Host / Join Port
     std::string join_;
