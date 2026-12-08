@@ -3,6 +3,16 @@
 // compiles it with -I <patched source>/gpu/vk (the Linux AppImage ships no tests/).
 #include "gpu_write_history.h"
 #include "drawn_parts.h"
+// (v4, patches-v4 0035) -DDRAWN_HISTORY_BTREE: the same cases on GpuWriteHistoryBTree (tex_btree_get_fast.h), the history
+// v4 runs by default (RX_VK_TEX_BTREE_GET_FAST unset = mode 1), and the parts kept across its bridge to the legacy one
+#ifdef DRAWN_HISTORY_BTREE
+#include "tex_btree_get_fast.h"
+using History = mkwvk::GpuWriteHistoryBTree;
+#define HISTORY_NAME "GpuWriteHistoryBTree"
+#else
+using History = mkwvk::GpuWriteHistory;
+#define HISTORY_NAME "GpuWriteHistory"
+#endif
 
 #include <cstdio>
 #include <utility>
@@ -19,7 +29,7 @@
 int main() {
     // A write reports the part of it over each live image the GPU drew, and only those: an image only made (never
     // drawn), a forgotten one and the bytes outside every image are not reported
-    mkwvk::GpuWriteHistory drawn_parts;
+    History drawn_parts;
     std::vector<std::pair<uint64_t, uint64_t>> drawn;
     drawn_parts.watch(1, 0x1000, 0x3000);   // drawn below
     drawn_parts.watch(2, 0x5000, 0x6000);   // only made
@@ -53,7 +63,7 @@ int main() {
     }
     {   // review-b212-2: a finalized target never drawn again, 1-3 writes per pause open: each upload drops the parts it
         // took, so 17 write + upload rounds never reach kMaxParts (never the whole image, the flash)
-        mkwvk::GpuWriteHistory rounds;
+        History rounds;
         std::vector<std::pair<uint64_t, uint64_t>> parts;
         rounds.watch(1, 0x100000, 0x200000);
         rounds.drew(1, 0x100000, 0x200000, 1);
@@ -74,7 +84,7 @@ int main() {
         CHECK(rounds.written_parts(0x100000, 0x200000, 1, v + 1, parts) && parts.size() == 1);
     }
     {   // more than kMaxParts writes between uploads: one part covering them all, still not the whole image
-        mkwvk::GpuWriteHistory many;
+        History many;
         std::vector<std::pair<uint64_t, uint64_t>> parts;
         many.watch(1, 0x100000, 0x200000);
         many.drew(1, 0x100000, 0x200000, 1);
@@ -85,7 +95,7 @@ int main() {
               parts[0].first == 0x10000 && parts[0].second == 0x10000 + 16 * 0x2000 + 0x100);
     }
     {   // row 322: an image drawn in this present is not reported for write-back; one drawn before is
-        mkwvk::GpuWriteHistory frames;
+        History frames;
         std::vector<std::pair<uint64_t, uint64_t>> wb;
         frames.watch(1, 0x10000, 0x20000);
         frames.drew(1, 0x10000, 0x20000, 1, 0, 7);
@@ -105,6 +115,27 @@ int main() {
         CHECK(rects.size() == 2 && rects[0].row == 0 && rects[0].col0 == 29 && rects[0].col1 == 30 && rects[1].row == 1 &&
               rects[1].col0 == 0 && rects[1].col1 == 1);
     }
-    std::puts("PASS drawn parts");
+#ifdef DRAWN_HISTORY_BTREE
+    {   // the bridge (a mode switch): parts, the present of the draw and parts_whole go both ways
+        mkwvk::GpuWriteHistory legacy;
+        History fast;
+        std::vector<std::pair<uint64_t, uint64_t>> parts, wb;
+        legacy.watch(1, 0x100000, 0x200000);
+        legacy.drew(1, 0x100000, 0x200000, 1, 0, 5);
+        legacy.record(0x101000, 0x102000, 2);
+        legacy.complete(2);
+        fast.sync_from(legacy);
+        CHECK(fast.written_parts(0x100000, 0x200000, 1, 2, parts) && parts.size() == 1 && parts[0].first == 0x1000);
+        fast.record(0x100000, 0x100800, 3, 0, &wb, 5);   // (drawn in present 5: not reported in it)
+        CHECK(wb.empty());
+        fast.complete(3);
+        mkwvk::GpuWriteHistory back;
+        fast.sync_to(back);
+        CHECK(back.written_parts(0x100000, 0x200000, 1, 3, parts) && parts.size() == 2);
+        back.record(0x100000, 0x100800, 4, 0, &wb, 6);
+        CHECK(wb.size() == 1);
+    }
+#endif
+    std::printf("PASS drawn parts (%s)\n", HISTORY_NAME);
     return 0;
 }
