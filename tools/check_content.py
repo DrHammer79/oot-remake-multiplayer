@@ -66,7 +66,9 @@ PLAYTEST_OUTPUT_FILES = ("calls.jsonl", "state-history.json", "session.json", ".
 PLAYTEST_OUTPUT_DIRS = ("playtest-logs", "sessions")
 
 # Files that may name a release because they cannot change ("path": "why").
-RELEASE_NAME_ALLOWED = {}
+RELEASE_NAME_ALLOWED = {
+    "README.md": "names the emulator release (the last one with an emulator), as the owner asked for GameBanana",
+}
 
 
 def tracked_files(root):
