@@ -52,6 +52,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -101,6 +103,20 @@ inline constexpr std::int32_t kJumpAttack = 114;
 // Row 461 (design-fix-460-461): main: PreAbyss (coop_dbno_body.h:199 verb::kPreAbyss), the game's void-out reaction
 // (AI node ExecutePlayerReactionPreAbyss: it asks the DmF_SY_FallDown event within 180 timer units).
 inline constexpr std::int32_t kPreAbyss = 156;
+// design-carry-free-actions P1 (owner 12-07: "let them do free actions like shooting their slingshot or boomerang or any
+// equipment while being carried, they just can't move"): the main-slot verbs a held Link's own AI may ask (romfs
+// Player_Base AI/Player.scheduler.*; dump/main.plain ActionVerb enum at 0x3eea566, empty entries skipped).
+inline constexpr std::int32_t kHookshotShoot = 5;
+inline constexpr std::int32_t kCrouch = 12;     // the shield (R / ZR)
+inline constexpr std::int32_t kLand = 32;
+inline constexpr std::int32_t kWait = 40;
+inline constexpr std::int32_t kLockOnWait = 65;
+inline constexpr std::int32_t kLockOnMove = 66;
+inline constexpr std::int32_t kBasicAttack = 112;
+inline constexpr std::int32_t kChargeAttack = 119;
+inline constexpr std::int32_t kRangedAttack = 121;  // slingshot, boomerang, nut, first-person aim
+inline constexpr std::int32_t kPlayMusic = 235;
+inline constexpr std::int32_t kUseItem = 238;
 }  // namespace verb
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
@@ -2162,6 +2178,104 @@ inline bool HeldGravityWanted(bool carried, bool lifter_holds) { return carried 
 // hands (thrown, set down, dropped) the game's PreAbyss runs as before.
 inline bool HeldSkipsVerb(bool held_in_hands, std::int32_t main_verb) {
     return held_in_hands && main_verb == verb::kPreAbyss;
+}
+
+// design-carry-free-actions P1: free actions in the hands. While the carrier's Lifter holds our Link (HeldFree), our
+// Link's own main-slot move/air asks on the action-verb wrap (coop_hookshot.cpp, wrap 5) become the game's own Wait, so
+// the held Link stays in Wait, whose own children start every item, attack and the shield (Player.scheduler.wait:
+// BasicAttack, RangedAttack, UseItem, Crouch, HookshotShoot, PlayMusic, ...). The game's Fall scheduler has no item
+// child, which is why a held Link (gravity 0, main verb Fall) could use nothing. The pad site lets the buttons and the
+// camera stick through and zeroes only the move stick; the struggle reads the move stick's four directions only.
+// kHeldMoveVerbs (design section 3.1): each moves Link, grabs a ledge/wall, rides, or is an air/slope/water state.
+inline constexpr std::array<std::int32_t, 28> kHeldMoveVerbs{
+    1,                   // Walk
+    4, 8, 10, 13,        // Run, SideStep, BackFlip, Jump (SideStep/BackFlip/Jump are A while targeting)
+    18,                  // WaterDive (-> Wait: the Lifter keeps us out of the water)
+    24, 28,              // Ride, GetOff
+    25, 29, 68, 70, 71,  // CliffHold, CliffHoldJump, Clamber, Climb, ClimbLadder
+    32,                  // Land (-> Wait: the grounded state we want; Land only replays a landing)
+    33, 34, 35, 36, 82,  // Fall, SlippingDown, Slide, SlideLand, AnimalGlide (held: gravity 0 at the hold point)
+    84,                  // Swim (-> Wait)
+    66,                  // LockOnMove (taken under LockOnWait 65 / Wait 40: the lock-on stays, never walks)
+    99, 105, 114, 118,   // Rolling, OpenDoor, JumpAttack, DodgeAttack (thrown: HeldFree is false, JumpAttack passes)
+    175, 234, 253,       // GrabPushPull, Crawl, StepOn
+};
+inline constexpr bool HeldMoveVerb(std::int32_t v) {
+    for (const std::int32_t m : kHeldMoveVerbs) {
+        if (m == v) return true;
+    }
+    return false;
+}
+enum class HeldAsk : std::uint8_t {
+    pass,     // not a move verb: the game's own ask goes on (items, attacks, shield, Wait, throw/put, damage, ...)
+    taken,    // a move verb while the main verb is already Wait (LockOnMove: also LockOnWait): answered as taken
+    to_wait,  // a move verb otherwise: the request is rewritten in place to Wait (RequestToWait) and let through
+};
+// asked: the main-slot request's verb; main_now: our Link's main-slot verb before it (ActionVerbAt(bsa, 0)).
+inline constexpr HeldAsk HeldVerb(std::int32_t asked, std::int32_t main_now) {
+    if (!HeldMoveVerb(asked)) return HeldAsk::pass;
+    if (main_now == verb::kWait) return HeldAsk::taken;
+    if (asked == verb::kLockOnMove && main_now == verb::kLockOnWait) return HeldAsk::taken;
+    return HeldAsk::to_wait;
+}
+// The action request's words the rewrite touches (CoopBossNative::addr; coop_hookshot.cpp static_asserts they agree).
+namespace held_request {
+inline constexpr std::size_t kSize = 0x60;
+inline constexpr std::size_t kPlaces = 0x00;   // 3 x Vec3; the first float NaN: no place
+inline constexpr std::size_t kHasPlug = 0x40;  // byte 1: the plug pointer at 0x38 names the places
+inline constexpr std::size_t kVerb = 0x4c;     // s32
+inline constexpr std::size_t kFlags = 0x50;    // u16
+inline constexpr std::uint16_t kStartOver = 0x100;
+}  // namespace held_request
+// The request rewritten to the game's own Wait: verb 40, no plug, no start-over, no place (the rest as the game made it:
+// slot, kinds, asking node).
+template <std::size_t N>
+inline void RequestToWait(std::array<std::uint8_t, N>& r) {
+    static_assert(N >= held_request::kSize);
+    namespace q = held_request;
+    const std::int32_t wait = verb::kWait;
+    std::memcpy(r.data() + q::kVerb, &wait, sizeof wait);
+    r[q::kHasPlug] = 0;
+    std::uint16_t flags = 0;
+    std::memcpy(&flags, r.data() + q::kFlags, sizeof flags);
+    flags = static_cast<std::uint16_t>(flags & ~q::kStartOver);
+    std::memcpy(r.data() + q::kFlags, &flags, sizeof flags);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(r.data() + q::kPlaces, &nan, sizeof nan);
+}
+// HeldFree's rule (CoopLiftPlayerGame::HeldFree, plus the hookshot sites' menu term): on, held in the hands (input off
+// by the lift, carried, not thrown/flying, the buttons not handed back for a throw's jump attack), not down, and no game
+// menu over a running world (that menu still zeroes everything: CoopPauseWorld::OurInputOff).
+inline constexpr bool HeldFreeRule(bool on, bool input_off, bool flight_buttons, bool carried, bool flying, bool down,
+                                   bool menu_off) {
+    return on && input_off && !flight_buttons && carried && !flying && !down && !menu_off;
+}
+// The first-person aim fallback (design N5; LICHII_COOP_CARRY_FREE_AIMSTICK=1, off by default): the move stick passes
+// while our Link aims (RangedAttack 121, HookshotShoot 5). Its place stays pinned (Lifter + gravity 0, moves denied).
+inline constexpr bool AimStickPass(bool aimstick_on, bool held_free, std::int32_t main_now) {
+    return aimstick_on && held_free && (main_now == verb::kRangedAttack || main_now == verb::kHookshotShoot);
+}
+// What the pad site zeroes for our Link while its input is off (true = zeroed).
+struct HeldPad {
+    bool buttons = true;
+    bool move_stick = true;    // s0/s1
+    bool camera_stick = true;  // s12/s11
+    bool operator==(const HeldPad&) const = default;
+};
+inline constexpr HeldPad PadWhileOff(bool menu_off, bool flight_buttons, bool held_free, bool aim_pass) {
+    if (menu_off) return HeldPad{true, true, true};  // a game menu over a running world: the pad works the menu
+    if (held_free) return HeldPad{false, !aim_pass, false};
+    // throw-fable-2: thrown and out of the hands, the buttons reach it (the game's own jump attack out of Fall)
+    return HeldPad{!flight_buttons, true, true};
+}
+// Break free (Victim::Struggle): the pad bits that count as struggle presses (hos_coop_pad's bits, coop_pause_tab.h:
+// A 0, B 1, X 2, Y 3, stick left 16, up 17, right 18, down 19; coop_hookshot.cpp static_asserts them). Held free: the
+// move stick only (the buttons are the items now), and none while the aim fallback lets the stick aim (review B1).
+inline constexpr std::uint64_t kStruggleFaceBits = 0xfull;
+inline constexpr std::uint64_t kStruggleStickBits = 0xfull << 16;
+inline constexpr std::uint64_t StruggleMask(bool held_free, bool aim_pass) {
+    if (!held_free) return kStruggleFaceBits | kStruggleStickBits;
+    return aim_pass ? 0 : kStruggleStickBits;
 }
 class HeldGravity {
 public:

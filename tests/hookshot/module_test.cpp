@@ -2855,7 +2855,9 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
          at = module.find("CoopPauseWorld::OurInputOff()", at + 1)) {
         ++input_reads;
     }
-    CHECK(input_reads == 2);
+    // design-carry-free-actions P1: the third read is HeldFreeHere (held free never under a menu over a running world).
+    CHECK(input_reads == 3);
+    CHECK(module.find("return CoopLiftPlayerGame::HeldFree() && !CoopPauseWorld::OurInputOff();") != std::string::npos);
     CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
 }
 
