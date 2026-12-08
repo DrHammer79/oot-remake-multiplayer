@@ -271,8 +271,13 @@ TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidd
     using K = P::MenuKind;
     constexpr auto kAllScreens = static_cast<P::ScreenSet>((1u << P::kPictureScreens.size()) - 1u);
     const P::PaneSet all = P::RowsOf(kAllScreens);
-    CHECK(all == 0x3ff);   // (10 rows, phase 1)
-    CHECK(P::RowsOf(0x1) == 0x9);     // MenuBG_00: P_Capture_00 + P_Noise_00
+    CHECK(all == 0xfff);   // (10 rows, phase 1; 2 rows, phase 2)
+    CHECK(P::RowsOf(0x1) == 0x409);   // MenuBG_00: P_Capture_00 + P_Noise_00 + P_Equipment3DFade_00 (phase 2)
+    CHECK(P::RowsOf(0x20) == 0x800);  // PlusMenu_00: P_Equipment3DFade_00 (phase 2)
+    CHECK(P::WithScreens() == 0x20);  // (PlusMenu_00 comes with the + menu: counted only by its own open state)
+    CHECK(P::WithScreens(K::kMenu) == 0x20);
+    CHECK(P::WithScreens(K::kQuick) == 0);
+    CHECK(P::WithScreens(K::kOcarina) == 0);
     CHECK(P::RowsOf(0x2) == 0x16);    // ShortCutBG_00: P_CaptureBG_00, P_CaptureClearBG_00, P_Grad_00
     CHECK(P::EssentialRows() == 0x7);  // (the menus' own frozen pictures: the session's fallback if not found)
     CHECK(P::BackdropScreens(K::kMenu) == 0x1);
@@ -294,9 +299,16 @@ TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidd
                         for (const P::PaneSet h : hiddens) {
                             const P::PictureOut out = P::PicturePlan(P::PictureIn{runs, kind, free, layer, open, h, false});
                             const bool layer_on = runs && menu_front;
+                            // (PlusMenu_00's row, screen 5, counts only under the + / - menu: phase 2)
+                            const P::PaneSet plus_rows = P::RowsOf(0x20);
+                            const P::PaneSet loose = static_cast<P::PaneSet>(open & ~plus_rows);
                             P::PaneSet want = 0;
-                            if (layer_on) want = static_cast<P::PaneSet>(open | P::RowsOf(P::BackdropScreens(kind)));
-                            else if (!menu_front && free && layer == 1) want = open;
+                            if (layer_on) {
+                                want = static_cast<P::PaneSet>(loose | P::RowsOf(P::BackdropScreens(kind)) |
+                                                               (kind == K::kMenu ? (open & plus_rows) : 0));
+                            } else if (!menu_front && free && layer == 1) {
+                                want = loose;
+                            }
                             CAPTURE(static_cast<int>(kind));
                             CAPTURE(runs);
                             CAPTURE(free);
@@ -337,6 +349,26 @@ TEST_CASE("pause world: PicturePlan, every row x open/shut x live x already hidd
     CHECK(P::kPictureScreens[2].hash == 0x41d368beu);
     CHECK(P::kPictureScreens[3].hash == 0x8f87396du);
     CHECK(P::kPictureScreens[4].hash == 0x94d1edb3u);
+    CHECK(std::string(P::kPictureScreens[5].name) == "PlusMenu_00");
+    CHECK(P::kPictureScreens[5].hash == 0xc0a4dec4u);   // (docs/game-ui.md:118)
+    CHECK(std::string(P::kPicturePanes[10].pane) == "P_Equipment3DFade_00");
+    CHECK(P::kPicturePanes[10].screen == 0);
+    CHECK(std::string(P::kPicturePanes[11].pane) == "P_Equipment3DFade_00");
+    CHECK(P::kPicturePanes[11].screen == 5);
+    CHECK_FALSE(P::kPicturePanes[10].essential);   // (not found: skipped and said once; the other rows work)
+    CHECK_FALSE(P::kPicturePanes[11].essential);
+    // Phase 2: the Equipment fills go under the + menu whose world runs, on every page (no page test: design C1 read);
+    // PlusMenu_00's row never under the R item choice, the ocarina or a screen with no menu kind.
+    const P::PaneSet plus = P::RowsOf(0x20);
+    CHECK(P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, plus, 0, false}).hide ==
+          static_cast<P::PaneSet>(plus | P::RowsOf(0x1)));
+    CHECK((P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, 0, 0, false}).hide & 0x400) == 0x400);
+    CHECK((P::PicturePlan(P::PictureIn{true, K::kQuick, true, -1, plus, 0, false}).hide & plus) == 0);
+    CHECK((P::PicturePlan(P::PictureIn{true, K::kOcarina, true, -1, plus, 0, false}).hide & plus) == 0);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, true, 1, plus, 0, false}).hide == 0);
+    CHECK(P::PicturePlan(P::PictureIn{false, K::kNone, true, 1, plus, plus, false}).restore == plus);
+    // Q3 a stays ready: a page that keeps the game's picture restores both fills too.
+    CHECK(P::PicturePlan(P::PictureIn{true, K::kMenu, true, -1, plus, 0xc00, true}).restore == 0xc00);
     CHECK(std::string(P::kPicturePanes[0].pane) == "P_Capture_00");
     CHECK(std::string(P::kPicturePanes[4].pane) == "P_Grad_00");
     for (const P::PicturePane& r : P::kPicturePanes) {
@@ -407,9 +439,9 @@ TEST_CASE("pause world: the screen cache resolves once and reads only after") {
     CHECK(n.ok);
     CHECK(n.valid == kAll);
     CHECK(n.open == P::RowsOf(0x4));
-    CHECK(ui.lookups == 5);
+    CHECK(ui.lookups == 6);   // (one per table screen: 6 with PlusMenu_00, phase 2)
     for (int i = 0; i < 50; ++i) n = P::ReadScreens(c, g, ui.mgr, 2 + i, kAll);
-    CHECK(ui.lookups == 5);   // (cache filled once over N updates: no game call per update)
+    CHECK(ui.lookups == 6);   // (cache filled once over N updates: no game call per update)
     CHECK(P::PaneOf(c, g, 5) != 0);
     CHECK(P::PaneOf(c, g, 5) == P::PaneOf(c, g, 5));
     CHECK(ui.finds == 1);   // (a pane found once, kept with its layout)
@@ -421,27 +453,27 @@ TEST_CASE("pause world: the screen cache resolves once and reads only after") {
     CHECK(c.slots[2].layout == 0x62000);
     CHECK(P::PaneOf(c, g, 5) == 0x62000 + std::string("P_Capture_00").size());
     CHECK(ui.finds == 2);
-    CHECK(ui.lookups == 5);
+    CHECK(ui.lookups == 6);
     // B1: the slot's pointer changes (a non-Resident screen freed and re-made): dropped, nothing kept on the old one,
     // looked up again by hash on the next update.
-    ui.Screen(4, 0xe000, 0x54000, 2);
+    ui.Screen(4, 0x1e000, 0x54000, 2);   // (not 0xe000: the fake's own slot of screen 5, PlusMenu_00)
     n = P::ReadScreens(c, g, ui.mgr, 200, kAll);
     CHECK((n.dropped & 0x10) != 0);
     CHECK((n.valid & 0x10) == 0);
     CHECK((n.open & P::RowsOf(0x10)) == 0);
     CHECK(c.panes[9] == 0);
     n = P::ReadScreens(c, g, ui.mgr, 201, kAll);
-    CHECK(ui.lookups == 6);
+    CHECK(ui.lookups == 7);
     CHECK((n.open & P::RowsOf(0x10)) == P::RowsOf(0x10));
     // A read that fails: the screen dropped, its rows skipped (not open), tried again only after the retry time.
-    ui.m.bytes.erase(0xe000 + P::kBackdropLayout);
+    ui.m.bytes.erase(0x1e000 + P::kBackdropLayout);
     n = P::ReadScreens(c, g, ui.mgr, 300, kAll);
     CHECK((n.valid & 0x10) == 0);
     CHECK((n.open & P::RowsOf(0x10)) == 0);
     const int before = ui.lookups;
     n = P::ReadScreens(c, g, ui.mgr, 301, kAll);
     CHECK(ui.lookups == before);   // (no lookup per update while it fails)
-    ui.Screen(4, 0xe000, 0x54000, 2);
+    ui.Screen(4, 0x1e000, 0x54000, 2);
     n = P::ReadScreens(c, g, ui.mgr, 300 + P::kResolveRetryUs, kAll);
     CHECK(ui.lookups == before + 1);
     CHECK((n.valid & 0x10) != 0);
@@ -465,11 +497,11 @@ TEST_CASE("pause world: a screen not found by its hash is skipped and said once,
     const P::ScreenGame g = ui.Game();
     P::ScreensNow n = P::ReadScreens(c, g, ui.mgr, 1, kAll);
     CHECK(n.missing == 0x10);
-    CHECK(n.valid == 0x0f);
+    CHECK(n.valid == 0x2f);   // (every screen but EnemyInfo_00)
     CHECK(n.open == P::RowsOf(0x8));
     n = P::ReadScreens(c, g, ui.mgr, 1 + P::kResolveRetryUs, kAll);
     CHECK(n.missing == 0);   // (said once)
-    CHECK(ui.lookups == 6);  // (tried again after the retry time only)
+    CHECK(ui.lookups == 7);  // (tried again after the retry time only)
     // No manager / no screen array: nothing read, nothing open.
     CHECK_FALSE(P::ReadScreens(c, g, 0, 5, kAll).ok);
 }
