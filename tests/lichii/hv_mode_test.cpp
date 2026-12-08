@@ -41,7 +41,7 @@ TEST_CASE("heroes villains mode: off outside a session, the host's choice at onc
     m::SetChoice(mine);
     m::OnWelcomed(true);
     CHECK_FALSE(m::InForce().on);
-    CoopRaceMode::OnLeft();
+    CoopRaceMode::OnWelcomed(false);  // (the other tests see no race)
     CoopRaceMode::SetChoice(false);
     m::OnLeft();
 }
