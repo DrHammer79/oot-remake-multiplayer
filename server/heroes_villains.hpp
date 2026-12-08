@@ -67,7 +67,7 @@ class HeroesVillains {
 
   // Malice (kHvMaliceRaise points a raise, at most kHvMaliceMax): a Villain's meter now; 0 for a Hero or with it off.
   std::uint16_t malice(std::uint8_t player, std::uint64_t now_us) const;
-  // A Villain's hit landed on a Hero.
+  // A Villain's hit landed on a Hero. Counts at most once a second, so a stream of hits farms nothing.
   void hurt(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us);
   // Pays for one raise; false: not enough.
   bool spend_malice(std::uint8_t player, std::uint64_t now_us);
@@ -127,6 +127,7 @@ class HeroesVillains {
     std::uint8_t villain_left = protocol::kHvUnlimited;
     double malice = 0;             // points at malice_at; time adds to it
     std::uint64_t malice_at = 0;
+    std::optional<std::uint64_t> hurt_at;  // the last hit that earned Malice
   };
 
   protocol::SideState side_state() const;

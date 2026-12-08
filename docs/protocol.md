@@ -778,7 +778,7 @@ Shared floor switches ride there too: key `floor_switches`, value `on` or `off` 
 
 Heroes vs Villains' settings ride there too ([heroes-villains.md](heroes-villains.md); parsed by
 `coop/protocol/heroes_villains.hpp`): key `heroes_villains`, `on` or `off` (default off), and while on only the keys
-that differ from their defaults: `hv_villains` (1 to 15, default 1), `hv_villain_lives` (1 to 20 or `unlimited`, the
+that differ from their defaults: `hv_villains` (1 to 15, or `auto`, the default: one Villain for every two Heroes), `hv_villain_lives` (1 to 20 or `unlimited`, the
 default), `hv_hero_respawns` (0 to 20 or `unlimited`; with no entry unlimited in free play, 3 in rounds),
 `hv_bonus_pct` (0 to 400, default 100), `hv_friendly_fire` (default `off`), `hv_rounds` (default `off`),
 `hv_round_goal` (`survive`, the default, or `banish`), `hv_round_min` (2 to 60, default 10), `hv_eject_s` (0 to 60,
@@ -791,6 +791,9 @@ metres, default 6, 0 off),
 its fight or chase an enemy counts as engaged), `hv_engaged` (`noticed`, the default, or `chasing`), `hv_protect`
 (on/off, default on; no take near a shielded Hero), `hv_grace_s` (0 to 10, default 5), `hv_warn` (`off`/`sound`/`glow`,
 default `sound`; the games'), `hv_windup_s` (0 to 3, default 0; the games'),
+`hv_malice` (`off`, or `start,seconds,loss%,hit%`: 0 to 3 starting raises, default 1; 0 (off) to 600 seconds for a
+raise by time, default 120; 0 to 200 % of a raise for a lost enemy, default 50; 0 to 100 % for a hit on a Hero, default
+25, counted at most once a second; the default is `1,120,50,25`, on),
 `hv_show_names` (`always`/`after_hit`/`never`, default `after_hit`; `on` and `off` read as `always` and `never`; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 

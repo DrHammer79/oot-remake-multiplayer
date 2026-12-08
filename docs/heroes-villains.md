@@ -271,7 +271,7 @@ Hard or not possible now, and why:
   enemy stays free. One raise is 100 points; a Villain holds at most three. A new Villain, and every Villain at a
   round's start, has the "Starting raises" (1). It grows by time (one raise in "A raise by time", 120 s; 0 off), when
   the Villain's enemy dies, in it or within 10 s of being left ("Malice for a loss", 50 %), and for each hit that lands
-  on a Hero ("Malice for a hit", 25 %). The Villain's meter and the ask to raise will be types 586 and 587.
+  on a Hero ("Malice for a hit", 25 %, at most once a second). The Villain's meter and the ask to raise will be types 586 and 587.
 - Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
   an enemy must not notice a Villain's spirit, or it counts as in a fight.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a

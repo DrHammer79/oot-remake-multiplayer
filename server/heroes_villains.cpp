@@ -111,7 +111,10 @@ std::uint16_t HeroesVillains::malice(std::uint8_t player, std::uint64_t now_us) 
 void HeroesVillains::hurt(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) {
   auto it = players_.find(attacker);
   if (!on() || it == players_.end() || it->second.side != HvSide::villain || side(victim) != HvSide::hero) return;
-  add_malice(it->second, rules().malice_hit_pct, now_us);
+  Player& p = it->second;
+  if (p.hurt_at && now_us < *p.hurt_at + kSecondUs) return;
+  p.hurt_at = now_us;
+  add_malice(p, rules().malice_hit_pct, now_us);
 }
 
 bool HeroesVillains::spend_malice(std::uint8_t player, std::uint64_t now_us) {
