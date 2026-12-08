@@ -244,6 +244,7 @@ kit_run_game() {
         if command -v flock >/dev/null 2>&1; then flock -u 9 2>/dev/null || true; fi
         exec 9>&-
         cd "$KIT"
+        export SQUADALA_RESTART=1   # (squadala_shader_retry: no shader retry on a restart from the game)
         exec bash "$KIT/start-squadala.sh" "${restart_args[@]}"
     fi
     exit "$code"
