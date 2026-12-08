@@ -55,6 +55,13 @@ function Add-KitLayoutNote([string]$Text) { [void]$KitLayoutNotes.Add($Text) }
 
 class KitLayoutStop : System.Exception { KitLayoutStop([string]$m) : base($m) { } }
 
+# Tests only: Undo-KitLayoutMove -StopAfter stops after that many moves (a closed window). Done counts every undo move.
+$KitLayoutStopper = @{ At = -1; Done = 0 }
+function Test-KitLayoutStop {
+    $KitLayoutStopper.Done++
+    if ($KitLayoutStopper.At -ge 0 -and $KitLayoutStopper.Done -ge $KitLayoutStopper.At) { throw [KitLayoutStop]::new("stopped after $($KitLayoutStopper.Done) undo moves") }
+}
+
 function Get-KitHome([string]$Top) { return (Join-Path $Top $KitHomeName) }
 
 # The kit folder for a folder a kit file runs from: the top, Tools\ or home of a clean kit, or an old kit itself.
@@ -226,7 +233,9 @@ function Get-KitLayout([string]$Top) {
 }
 
 # --- The journal, home\layout-move.txt. A section: 'begin<TAB><old version>', the plan's lines '<op><TAB><from><TAB><to>'
-# (all written before the first step), 'mkdir<TAB><folder>' (a folder a step made, written before it is made), 'done'.
+# (all written before the first step), 'mkdir<TAB><folder>' (a folder a step made, written before it is made), 'done';
+# then, once Undo-KitLayoutMove has begun, 'undo<TAB><new version>' and its 'stage<TAB><file>' lines (written before the
+# first undo move, so a stopped undo is run again from the same list).
 
 # The last section, or with -Before the last section that starts before that line (to walk all sections newest first).
 function Read-KitLayoutJournal([string]$Top, [int]$Before = -1) {
@@ -239,14 +248,19 @@ function Read-KitLayoutJournal([string]$Top, [int]$Before = -1) {
     if ($start -lt 0) { return $null }
     $steps = New-Object System.Collections.Generic.List[object]
     $made = New-Object System.Collections.Generic.List[string]
+    $stage = New-Object System.Collections.Generic.List[string]
     $done = $false
+    $undoNew = ''
     for ($i = $start + 1; $i -lt $end; $i++) {
         $p = $lines[$i].Split($KitTab)
         if ($p[0] -eq 'done') { $done = $true }
+        elseif ($p[0] -eq 'undo' -and $p.Count -ge 2) { $undoNew = $p[1] }
+        elseif ($p[0] -eq 'stage' -and $p.Count -ge 2) { $stage.Add($p[1]) }
         elseif ($p[0] -eq 'mkdir' -and $p.Count -ge 2) { $made.Add($p[1]) }
         elseif ($p[0] -in 'move', 'copy', 'rmdir' -and $p.Count -ge 3) { $steps.Add(@($p[0], $p[1], $p[2])) }
     }
-    return @{ File = $file; Old = $lines[$start].Split($KitTab)[1]; Steps = $steps.ToArray(); Made = $made.ToArray(); Done = $done; Start = $start }
+    return @{ File = $file; Old = $lines[$start].Split($KitTab)[1]; Steps = $steps.ToArray(); Made = $made.ToArray(); Done = $done; Start = $start
+        UndoNew = $undoNew; Stage = $stage.ToArray() }
 }
 
 function Add-KitLayoutLine([string]$Top, [string]$Line) {
@@ -397,6 +411,7 @@ function Undo-KitLayoutSteps([string]$Top, $Section, [int]$Count = -1) {
             if ($inside.Count) { Remove-KitLayoutMade $Top $inside }
         }
         Undo-KitLayoutStep $Top $st
+        Test-KitLayoutStop
     }
     Remove-KitLayoutMade $Top $Section.Made
 }
@@ -413,6 +428,27 @@ function Undo-KitLayoutSection([string]$Top, $Journal, [int]$Count = -1) {
     } else { [System.IO.File]::WriteAllLines($Journal.File, [string[]]$lines[0..($Journal.Start - 1)]) }
 }
 
+# A section's steps (a step found done is skipped: the resume of a stopped move), then 'done'. $Count counts the steps
+# run; -StopAfter (tests) stops when it reaches that. An error puts back the steps done so far, then throws.
+function Complete-KitLayoutSection([string]$Top, $J, [ref]$Count, [int]$StopAfter = -1) {
+    $idx = 0
+    try {
+        foreach ($s in $J.Steps) {
+            Invoke-KitLayoutStep $Top $s
+            $idx++
+            $Count.Value++
+            if ($StopAfter -ge 0 -and $Count.Value -ge $StopAfter) { throw [KitLayoutStop]::new("stopped after $($Count.Value) steps") }
+        }
+    } catch [KitLayoutStop] { throw }
+    catch {
+        $err = $_
+        # Only the steps done (or found done) before the one that failed: a later step's target may be a file in the way.
+        try { Undo-KitLayoutSection $Top (Read-KitLayoutJournal $Top) $idx } catch { }
+        throw $err
+    }
+    Add-KitLayoutLine $Top 'done'
+}
+
 # Tidies an old or mixed top into the clean layout (the start runs it every time; the updater after it wrote the new
 # version's files). A stopped move is finished first. Returns @{ Moved = <steps run>; Old; Unknown = <names left at
 # the top>; Text = <lines to show; none when nothing moved> }. An error puts back every step of the section it was in,
@@ -426,6 +462,8 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
     $unknown = @()
     for ($round = 0; $round -lt 3; $round++) {
         $j = Read-KitLayoutJournal $Top
+        # (A stopped Undo-KitLayoutMove is finished by running it again, never tidied forward over.)
+        if ($j -and $j.UndoNew) { throw "Going back to an older version was stopped half way: run Revert.bat again to finish it." }
         if (-not $j -or $j.Done) {
             $plan = Get-KitLayoutPlan $Top
             $unknown = $plan.Unknown
@@ -436,22 +474,7 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
             $j = Read-KitLayoutJournal $Top
         }
         $old = $j.Old
-        $idx = 0
-        try {
-            foreach ($s in $j.Steps) {
-                Invoke-KitLayoutStep $Top $s
-                $idx++
-                $count++
-                if ($StopAfter -ge 0 -and $count -ge $StopAfter) { throw [KitLayoutStop]::new("stopped after $count steps") }
-            }
-        } catch [KitLayoutStop] { throw }
-        catch {
-            $err = $_
-            # Only the steps done (or found done) before the one that failed: a later step's target may be a file in the way.
-            try { Undo-KitLayoutSection $Top (Read-KitLayoutJournal $Top) $idx } catch { }
-            throw $err
-        }
-        Add-KitLayoutLine $Top 'done'
+        Complete-KitLayoutSection $Top $j ([ref]$count) $StopAfter
     }
     if (-not $count) { $unknown = (Get-KitLayoutPlan $Top).Unknown }
     $lines = @()
@@ -471,50 +494,78 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
 # keep them; the next forward move merges into them). A player item that is back at the top again is merged, never
 # overwritten (Move-KitLayoutBack); $KitLayoutNotes names what went to home\leftovers\undo\. $false when no move was
 # ever made.
-function Undo-KitLayoutMove([string]$Top) {
+function Undo-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
     $Top = [System.IO.Path]::GetFullPath($Top).TrimEnd('\')
     $homeDir = Get-KitHome $Top
     $j = Read-KitLayoutJournal $Top
     if (-not $j) { return $false }
     $KitLayoutNotes.Clear()
-    $new = Get-KitLayoutVersion $homeDir
-    if (-not $new) { $new = 'unknown' }
-    $stage = Join-Path $homeDir "undo-$new"
-    $files = New-Object System.Collections.Generic.List[string]
-    $manifest = Join-Path $homeDir 'MANIFEST.txt'
-    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
-        foreach ($l in [System.IO.File]::ReadAllLines($manifest)) {
-            $p = $l.Trim().Replace('/', '\')
-            if (-not $p -or $p.StartsWith('#') -or $p.Contains('..') -or $p.Contains(':')) { continue }
-            $files.Add($p)
+    # A stopped tidy-up (an update closed half way, then Revert) is finished first, the same resume the start does: the
+    # pick below (Tools\ files, top launchers) and the steps back are only right for a done section (an unfinished one
+    # still has the old tools\ files in Tools\ and the old launchers not yet kept).
+    if (-not $j.Done -and -not $j.UndoNew) {
+        $n = 0
+        try { Complete-KitLayoutSection $Top $j ([ref]$n) }
+        catch { throw "Could not finish the stopped tidy-up of this folder before going back ($($_.Exception.Message)): its steps were put back, nothing else changed." }
+        $j = Read-KitLayoutJournal $Top
+    }
+    # The pick is written first ('undo' + 'stage' lines), so a stopped undo runs again from the same list and version (by
+    # then home\VERSION.txt is staged and the old tools\ files are back in Tools\).
+    if (-not $j.UndoNew) {
+        $new = Get-KitLayoutVersion $homeDir
+        if (-not $new) { $new = 'unknown' }
+        $files = New-Object System.Collections.Generic.List[string]
+        $manifest = Join-Path $homeDir 'MANIFEST.txt'
+        if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+            foreach ($l in [System.IO.File]::ReadAllLines($manifest)) {
+                $p = $l.Trim().Replace('/', '\')
+                if (-not $p -or $p.StartsWith('#') -or $p.Contains('..') -or $p.Contains(':')) { continue }
+                $files.Add($p)
+            }
         }
+        foreach ($f in @(Get-KitLayoutFiles $Top $KitToolsName)) { $files.Add($f) }
+        foreach ($n in $KitTopKeep) { if (Test-KitNewLauncher (Join-Path $Top $n)) { $files.Add($n) } }
+        foreach ($n in 'VERSION.txt', 'MANIFEST.txt') { $files.Add((Join-Path $KitHomeName $n)) }
+        $seen = @{}
+        $text = "undo$KitTab$new" + [Environment]::NewLine
+        foreach ($rel in $files) {
+            $k = $rel.ToLowerInvariant()
+            if ($seen.ContainsKey($k) -or -not (Test-Path -LiteralPath (Join-Path $Top $rel) -PathType Leaf)) { continue }
+            $seen[$k] = $true
+            $text += "stage$KitTab$rel" + [Environment]::NewLine
+        }
+        [System.IO.File]::AppendAllText($j.File, $text)
+        $j = Read-KitLayoutJournal $Top
     }
-    foreach ($f in @(Get-KitLayoutFiles $Top $KitToolsName)) { $files.Add($f) }
-    foreach ($n in $KitTopKeep) { if (Test-KitNewLauncher (Join-Path $Top $n)) { $files.Add($n) } }
-    foreach ($n in 'VERSION.txt', 'MANIFEST.txt') { $files.Add((Join-Path $KitHomeName $n)) }
-    $seen = @{}
-    foreach ($rel in $files) {
-        $k = $rel.ToLowerInvariant()
-        if ($seen.ContainsKey($k)) { continue }
-        $seen[$k] = $true
-        $src = Join-Path $Top $rel
-        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }
-        $dst = Join-Path $stage $rel
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Move-KitLayoutItem $src $dst
-    }
-    # Every section back, newest first (a later start can add a section, e.g. a stopped update finished later).
-    for ($sec = $j; $sec; ) {
-        Undo-KitLayoutSteps $Top $sec
-        $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
-    }
-    # The one delete: a top previous\<new>\ holds only the kit's own staged files of an earlier undo of the same version.
+    $new = $j.UndoNew
+    $stage = Join-Path $homeDir "undo-$new"
+    $KitLayoutStopper.Done = 0
+    $KitLayoutStopper.At = $StopAfter
+    try {
+        foreach ($rel in $j.Stage) {
+            $src = Join-Path $Top $rel
+            $dst = Join-Path $stage $rel
+            if (-not (Test-Path -LiteralPath $src -PathType Leaf) -or (Test-Path -LiteralPath $dst)) { continue }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Move-KitLayoutItem $src $dst
+            Test-KitLayoutStop
+        }
+        # Every section back, newest first (a later start can add a section, e.g. a stopped update finished later). Run
+        # again after a stop, a step already back is found back (its target is gone) and skipped.
+        for ($sec = $j; $sec; ) {
+            Undo-KitLayoutSteps $Top $sec
+            $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
+        }
+    } finally { $KitLayoutStopper.At = -1 }
+    # The one delete: a top previous\<new>\ holds only the kit's own staged files of an earlier undo of the same version
+    # (only while the stage is still in home: after a stop past its move, previous\<new>\ IS this undo's stage).
     $prevNew = Join-Path $Top "previous\$new"
-    if (Test-Path -LiteralPath $prevNew) { Remove-Item -LiteralPath $prevNew -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Join-Path $Top 'previous') | Out-Null
-    if (Test-Path -LiteralPath $stage) { Move-KitLayoutItem $stage $prevNew }
-    else { New-Item -ItemType Directory -Path $prevNew | Out-Null }
-    Move-Item -LiteralPath $j.File -Destination (Join-Path $prevNew $KitLayoutJournal)
+    if (Test-Path -LiteralPath $stage) {
+        if (Test-Path -LiteralPath $prevNew) { Remove-Item -LiteralPath $prevNew -Recurse -Force }
+        Move-KitLayoutItem $stage $prevNew
+    } elseif (-not (Test-Path -LiteralPath $prevNew)) { New-Item -ItemType Directory -Path $prevNew | Out-Null }
+    Move-Item -LiteralPath $j.File -Destination (Join-Path $prevNew $KitLayoutJournal) -Force
     foreach ($d in (Join-Path $Top $KitToolsName), $homeDir) { Remove-KitLayoutEmpty $d }
     return $true
 }

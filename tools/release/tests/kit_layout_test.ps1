@@ -229,6 +229,7 @@ foreach ($c in $cases) {
     $u = Join-Path $root "undo $name"
     Copy-Dir $one $u
     Check (Undo-KitLayoutMove $u) "$name undo: runs"
+    $undoMoves = $KitLayoutStopper.Done
     $pn = Join-Path $u 'previous\v0.14.0'
     $origPrev = Test-Path -LiteralPath (Join-Path $orig 'previous')
     $skipPrev = if ($origPrev) { @('previous\v0.14.0') } else { @('previous') }
@@ -240,6 +241,47 @@ foreach ($c in $cases) {
         -not (@(Get-ChildItem -LiteralPath $u -Force | Where-Object { $_.Name -ceq 'Tools' }).Count) -and -not (Test-Path -LiteralPath (Join-Path $u 'Squadala files'))
     # (Old kits have tools\ at the top: on Windows the same folder as Tools\, so the check is on the exact name.)
     Check $kept "$name undo: v0.14.0 files and the journal in previous\v0.14.0\; Tools\ and Squadala files\ gone (empty)"
+    $every = $c.U3 -or $tag -in 'v0.10.1', 'v0.11.3'
+
+    # An update stopped after step k, then Revert: the undo finishes the stopped section first (its pick of Tools\ files
+    # and launchers is only right for a done section), then the old kit's tree is back, byte for byte.
+    $n0 = @((Read-KitLayoutJournal $one).Steps).Count
+    $kstops = if ($every) { 1..$n0 } else { @($rand.Next(1, $n0 + 1)) }
+    $kbad = @()
+    foreach ($k in $kstops) {
+        $su = Join-Path $root "stop undo $name"
+        Copy-Dir $before $su
+        try { [void](Invoke-KitLayoutMove $su -StopAfter $k); $kbad += "$k(no stop)" } catch [KitLayoutStop] { }
+        if (-not (Undo-KitLayoutMove $su)) { $kbad += "$k(no undo)" }
+        elseif ((Get-Tree $su $skipPrev) -ne $origTree -or (Test-Path -LiteralPath (Join-Path $su 'Squadala files')) -or
+            -not (Test-Path -LiteralPath (Join-Path $su 'previous\v0.14.0\Squadala files\scripts\start.ps1'))) {
+            if (-not $kbad.Count) { Compare-Object ($origTree -split ([string][char]10)) ((Get-Tree $su $skipPrev) -split ([string][char]10)) | Select-Object -First 8 | ForEach-Object { Write-Host "  k=$k $($_.SideIndicator) $($_.InputObject)" } }
+            $kbad += "$k(tree)"
+        }
+        Remove-Item -LiteralPath $su -Recurse -Force
+    }
+    Check (-not $kbad.Count) "$name update stopped after step(s) $(if ($every) { "1..$n0" } else { $kstops[0] }), then undo: the stopped section is finished first, the old tree is back $($kbad -join ' ')"
+
+    # A Revert stopped after undo move k, then run again: the same tree as one unbroken undo (the pick and the version
+    # come from the journal); a start in between refuses to tidy forward over it.
+    $uTree = Get-Tree $u
+    $ustops = if ($every) { 1..$undoMoves } else { @($rand.Next(1, $undoMoves + 1)) }
+    $ubad = @()
+    foreach ($k in $ustops) {
+        $sv = Join-Path $root "stopped revert $name"
+        Copy-Dir $one $sv
+        try { [void](Undo-KitLayoutMove $sv -StopAfter $k); $ubad += "$k(no stop)" } catch [KitLayoutStop] { }
+        $refused = $false
+        try { [void](Invoke-KitLayoutMove $sv) } catch { $refused = $_.Exception.Message -match 'Revert\.bat again' }
+        if (-not $refused) { $ubad += "$k(start not refused)" }
+        if (-not (Undo-KitLayoutMove $sv)) { $ubad += "$k(no rerun)" }
+        elseif ((Get-Tree $sv) -ne $uTree) {
+            if (-not $ubad.Count) { Compare-Object ($uTree -split ([string][char]10)) ((Get-Tree $sv) -split ([string][char]10)) | Select-Object -First 8 | ForEach-Object { Write-Host "  k=$k $($_.SideIndicator) $($_.InputObject)" } }
+            $ubad += "$k(tree)"
+        }
+        Remove-Item -LiteralPath $sv -Recurse -Force
+    }
+    Check ($undoMoves -gt 0 -and -not $ubad.Count) "$name undo stopped after move(s) $(if ($every) { "1..$undoMoves" } else { $ustops[0] }), then run again: the same tree as one undo $($ubad -join ' ')"
 
     # Forward again (the updater puts v0.14.0's files back from previous\v0.14.0\, launchers after the move)
     $ff = Join-Path $root "fwd $name"
@@ -364,7 +406,9 @@ $msg = ''
 try { Move-KitLayoutItem (Join-Path $v 'b') (Join-Path $v 'c') } catch { $msg = $_.Exception.Message } finally { $held.Close() }
 Check ($msg -match [regex]::Escape((Join-Path $v 'b')) -and $msg -match 'open in a program' -and (Test-Path -LiteralPath (Join-Path $v 'b\1.txt'))) 'a folder held open: tried for 3 s, then the error names it; nothing moved'
 $drive = [System.IO.Path]::GetPathRoot($root)
-$other = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -and $_.Root -ine $drive -and $_.Free -gt 10MB } | ForEach-Object { $_.Root }) | Select-Object -First 1
+# Only a fixed local disk (never a network share, USB stick or card: the self-hosted runner is a player's PC).
+$other = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [System.IO.DriveType]::Fixed -and $_.IsReady -and
+    $_.Name -ine $drive -and $_.AvailableFreeSpace -gt 10MB } | ForEach-Object { $_.Name }) | Select-Object -First 1
 $far = $null
 if ($other) { try { $far = Join-Path $other ("kit layout far " + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Path $far -ErrorAction Stop | Out-Null } catch { $far = $null } }
 if ($far) {
@@ -376,7 +420,7 @@ if ($far) {
     Check ([System.IO.File]::ReadAllText((Join-Path $v 'inner\x.txt')) -eq 'far' -and -not (Test-Path -LiteralPath (Join-Path $far 'inner')) -and $KitLayoutNotes.Count -eq 1) "other volume, real junction to $($other): the folder is copied, checked, removed, named"
     [System.IO.Directory]::Delete($link)
     Remove-Item -LiteralPath $far -Recurse -Force
-} else { Write-Host 'skip the real junction case: no second drive here (the CI runner has one)' }
+} else { Write-Host 'skip the real junction case: no second fixed disk here (the CI runner has one)' }
 
 # --- update-in-progress.txt is the updater's: never moved
 $q = Join-Path $root 'marker'
