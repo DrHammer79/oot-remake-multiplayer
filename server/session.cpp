@@ -1158,9 +1158,7 @@ void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m)
       std::to_string(now.values.count_pct) + "%");
 }
 
-// The players a boss fight is scaled for: those whose game is in that boss
-// room (a game's extra local players with it). The one place that says who
-// counts (Heroes vs Villains: leave the Villains out here).
+// In that boss room: its own game says so (a game's extra local players with it).
 bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
   if (c.state != State::joined) return false;
   if (c.boss_room == boss_room) return true;
@@ -1169,6 +1167,9 @@ bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
   return game != connections_.end() && game->second.boss_room == boss_room;
 }
 
+// The players a boss fight is scaled for: those whose game is in that boss
+// room (a game's extra local players with it). The one place that says who
+// counts (Heroes vs Villains: leave the Villains out here).
 std::size_t Session::counted_players(std::uint8_t boss_room) const {
   return static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
     const Connection& c = entry.second;

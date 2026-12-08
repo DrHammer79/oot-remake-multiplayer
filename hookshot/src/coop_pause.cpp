@@ -825,6 +825,8 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.difficulty_life = lobby.custom.hp_pct;
     h.difficulty_damage = lobby.custom.damage_pct;
     h.difficulty_enemies = lobby.custom.count_pct;
+    h.difficulty_boss_life = lobby.custom.boss_hp_pct;
+    h.difficulty_boss_damage = lobby.custom.boss_damage_pct;
     h.approve_joins = o.approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
@@ -3105,7 +3107,8 @@ bool TestMenu(const std::string& page) {
             {"set-controls", CoopPauseMenu::Page::kSetControls}, {"set-map", CoopPauseMenu::Page::kSetMap},
             {"set-hosting", CoopPauseMenu::Page::kSetHosting}, {"set-game", CoopPauseMenu::Page::kSetGame},
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
-            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty}};
+            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
+            {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {
             if (which == word) {

@@ -108,7 +108,7 @@ TEST_CASE("difficulty: without scaling the level is fixed, whatever the number o
   Choice custom;
   custom.auto_scale = false;
   custom.preset = Preset::custom;
-  custom.custom = {325, 75, 250};
+  custom.custom = proto::bosses_as_enemies({325, 75, 250});
   for (std::size_t players : {1u, 2u, 7u, 16u}) {
     CHECK(proto::difficulty_in_force(hard, players) == Values{200, 150, 150, 200, 150});
     CHECK(proto::difficulty_in_force(custom, players) == Values{325, 75, 250, 325, 75});
@@ -116,7 +116,7 @@ TEST_CASE("difficulty: without scaling the level is fixed, whatever the number o
   // The sliders do not change a preset, and are kept within their ends.
   hard.custom = {500, 400, 300};
   CHECK(proto::difficulty_in_force(hard, 2) == Values{200, 150, 150, 200, 150});
-  custom.custom = {9999, 1, 50};
+  custom.custom = proto::bosses_as_enemies({9999, 1, 50});
   CHECK(proto::difficulty_in_force(custom, 2) == Values{500, 25, 100, 500, 25});
 }
 
@@ -209,6 +209,15 @@ TEST_CASE("difficulty: the host's choice is kept as text and read back") {
   c.custom = {325, 75, 250};
   const std::string text = CoopDifficulty::FormatChoice(c);
   CHECK(CoopDifficulty::ParseChoice(text) == c);
+  // A file without boss lines: bosses as the enemies. The host's boss values are in force as set.
+  const auto old_file = CoopDifficulty::ParseChoice("scale = 0\npreset = custom\nhp = 300\ndamage = 50\n");
+  REQUIRE(old_file);
+  CHECK(proto::level_difficulty(*old_file) == Values{300, 50, 100, 300, 50});
+  Choice bosses = *old_file;
+  bosses.custom.boss_damage_pct = 200;
+  CHECK(proto::difficulty_in_force(bosses, 1) == Values{300, 50, 100, 300, 200});
+  CHECK(CoopDifficulty::HitCap(bosses, 12) == 0);   // (harder boss hits asked for: no cap)
+  CHECK(CoopDifficulty::ParseChoice(CoopDifficulty::FormatChoice(bosses)) == bosses);
   CHECK(CoopDifficulty::ParseChoice(CoopDifficulty::FormatChoice(Choice{})) == Choice{});
   const Choice easy = CoopDifficulty::WithPreset(Choice{}, Preset::easy);
   CHECK(CoopDifficulty::ParseChoice(CoopDifficulty::FormatChoice(easy)) == easy);

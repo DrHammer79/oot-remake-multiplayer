@@ -89,18 +89,29 @@ Choice WithSlider(const Choice& now, Slider slider, int steps) {
     c.custom = proto::level_difficulty(now);   // (from the level shown: Custom starts where it was)
     c.preset = Preset::custom;
     switch (slider) {
-    case Slider::hp:
+    case Slider::hp: {
+        const bool follow = c.custom.boss_hp_pct == c.custom.hp_pct;
         c.custom.hp_pct = Stepped(c.custom.hp_pct, steps, proto::kMinHpPct, proto::kMaxHpPct);
+        if (follow) c.custom.boss_hp_pct = c.custom.hp_pct;
         break;
-    case Slider::damage:
-        c.custom.damage_pct =
-            Stepped(c.custom.damage_pct, steps, proto::kMinDamagePct, proto::kMaxDamagePct);
+    }
+    case Slider::damage: {
+        const bool follow = c.custom.boss_damage_pct == c.custom.damage_pct;
+        c.custom.damage_pct = Stepped(c.custom.damage_pct, steps, proto::kMinDamagePct, proto::kMaxDamagePct);
+        if (follow) c.custom.boss_damage_pct = c.custom.damage_pct;
         break;
+    }
     case Slider::count:
         c.custom.count_pct = Stepped(c.custom.count_pct, steps, proto::kMinCountPct, proto::kMaxCountPct);
         break;
+    case Slider::boss_hp:
+        c.custom.boss_hp_pct = Stepped(c.custom.boss_hp_pct, steps, proto::kMinHpPct, proto::kMaxHpPct);
+        break;
+    case Slider::boss_damage:
+        c.custom.boss_damage_pct =
+            Stepped(c.custom.boss_damage_pct, steps, proto::kMinDamagePct, proto::kMaxDamagePct);
+        break;
     }
-    c.custom = proto::bosses_as_enemies(c.custom);  // the host's sliders: bosses as the other enemies
     return c;
 }
 
@@ -111,7 +122,8 @@ std::string Describe(const Choice& choice, const Values& values, std::size_t pla
     }
     line += ": life " + std::to_string(values.hp_pct) + "%, damage " + std::to_string(values.damage_pct) +
             "%, enemies " + std::to_string(values.count_pct) + "%";
-    if (choice.auto_scale) {  // (scaled bosses grow faster; not scaled, they are as the other enemies)
+    // (said when scaled, or when the host's boss values differ from the enemies')
+    if (choice.auto_scale || values.boss_hp_pct != values.hp_pct || values.boss_damage_pct != values.damage_pct) {
         line += "; bosses: life " + std::to_string(values.boss_hp_pct) + "%, damage " +
                 std::to_string(values.boss_damage_pct) + "%";
     }
@@ -127,6 +139,8 @@ std::string FormatChoice(const Choice& choice) {
     text += "hp = " + std::to_string(v.hp_pct) + "\n";
     text += "damage = " + std::to_string(v.damage_pct) + "\n";
     text += "count = " + std::to_string(v.count_pct) + "\n";
+    text += "boss_hp = " + std::to_string(v.boss_hp_pct) + "\n";
+    text += "boss_damage = " + std::to_string(v.boss_damage_pct) + "\n";
     return text;
 }
 
@@ -134,6 +148,7 @@ std::optional<Choice> ParseChoice(std::string_view text) {
     Choice c;
     bool any = false;
     bool old_auto = false;   // a file from before the levels scaled: "auto = 1" was Normal by the players
+    std::optional<std::uint16_t> boss_hp, boss_damage;   // (a file without them: bosses as the enemies)
     while (!text.empty()) {
         const std::size_t end = text.find('\n');
         const std::string_view line = Trimmed(text.substr(0, end));
@@ -166,11 +181,19 @@ std::optional<Choice> ParseChoice(std::string_view text) {
             }
             (key == "hp" ? c.custom.hp_pct : key == "damage" ? c.custom.damage_pct : c.custom.count_pct) =
                 *pct;
+        } else if (key == "boss_hp" || key == "boss_damage") {
+            const auto pct = Percent(value);
+            if (!pct) {
+                return std::nullopt;
+            }
+            (key == "boss_hp" ? boss_hp : boss_damage) = *pct;
         } else {
             return std::nullopt;
         }
         any = true;
     }
+    c.custom.boss_hp_pct = boss_hp.value_or(c.custom.hp_pct);
+    c.custom.boss_damage_pct = boss_damage.value_or(c.custom.damage_pct);
     if (!any || !proto::valid_difficulty(c.custom)) {
         return std::nullopt;
     }
@@ -249,7 +272,7 @@ std::optional<Command> ParseCommand(std::string_view text) {
         if (hp && damage && count) {
             c.kind = Command::Kind::change;
             c.preset = Preset::custom;
-            c.custom = proto::clamp_difficulty({*hp, *damage, *count});
+            c.custom = proto::clamp_difficulty(proto::bosses_as_enemies({*hp, *damage, *count}));
         }
     }
     return c;
@@ -294,7 +317,8 @@ std::int32_t LinkTakes(std::int32_t sum, std::uint16_t damage_pct, std::int32_t&
 
 std::int32_t HitCap(const Choice& choice, std::int32_t max_quarters) {
     const bool asks_for_more = choice.preset == Preset::hard ||
-                               (choice.preset == Preset::custom && choice.custom.damage_pct > 100);
+                               (choice.preset == Preset::custom &&
+                                (choice.custom.damage_pct > 100 || choice.custom.boss_damage_pct > 100));
     if (asks_for_more || max_quarters <= 0) {
         return 0;
     }

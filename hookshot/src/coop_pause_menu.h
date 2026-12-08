@@ -31,7 +31,7 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
                   // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
                   // out, Shared items, Difficulty
-                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty };   // (kFind: the Join page's Find a game)
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty, kCustomDifficulty };   // (kFind: the Join page's Find a game)
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -420,6 +420,7 @@ private:
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kDamageTaken, kOriginal,
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
+        kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
         kSeedYes, kSeedNo, kSeedOk,
@@ -515,6 +516,8 @@ private:
     coop::protocol::DifficultyChoice DifficultyShown() const;
     coop::protocol::DifficultyValues DifficultyValuesShown() const;
     void DifficultyLines(std::vector<Line>& out) const;
+    void CustomDifficultyLines(std::vector<Line>& out) const;
+    Page custom_from_ = Page::kDifficulty;   // where Custom values was opened (B goes back there)
     // Whether this player's Difficulty rows change something: the host's in the session, or the next lobby's while
     // in none (a guest's and a joining game's are read only).
     bool DifficultyEditable() const;

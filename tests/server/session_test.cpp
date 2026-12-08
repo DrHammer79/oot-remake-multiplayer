@@ -5609,8 +5609,9 @@ TEST_CASE("difficulty: without scaling the host's choice is fixed, whoever joins
   CHECK(h.session.host() == 2);
   // The new host sets the sliders.
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {325, 75, 250}}, kChannelSession);
-  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 325, 75}, {325, 75, 250, 325, 75}};
+  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {325, 75, 250, 400, 50}}, kChannelSession);
+  // The bosses' own values are kept as set, to joiners too.
+  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 400, 50}, {325, 75, 250, 400, 50}};
   const DifficultyValues mine = custom.custom;
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{custom});
   h.clear();
