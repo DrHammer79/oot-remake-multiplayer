@@ -153,7 +153,7 @@ bool Launch(const std::string& command_line, const std::string& in_job_line) {
                                    CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, nullptr,
                                    nullptr, &si, &pi);
     if (!ok) {   // (a job that does not allow breaking away: started inside it)
-        if (!in_job_line.empty()) cmd = Wide(in_job_line);   // (row 446: no restart from inside the job)
+        if (!in_job_line.empty()) cmd = Wide(in_job_line);   // (row R2: -KeepHost, game 1 never closed from inside the job)
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
                             nullptr, nullptr, &si, &pi)) {
             return false;
