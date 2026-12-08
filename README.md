@@ -6,6 +6,19 @@ Online and local co-op for the Ocarina of Time remake on PC: up to 16 players se
 
 **Discord:** https://discord.gg/GwtRKAqng5 for players, testers and contributors. Found a bug? Type `/bugreport` there and attach the zip from `scripts\collect-logs.cmd` ([how](docs/setup.md#reporting-a-problem)).
 
+## Key features
+
+- **Online co-op for up to 16 players**: Host and Join from the game's own Multiplayer tab, one invite code, or join by address; chat, name tags and the player list.
+- **Randomizer**: OOTRR is built in; in co-op the host's seed is everyone's world ([randomizer.md](docs/randomizer.md)).
+- **Playable NPCs**: with Snail's [OoT Character Select](https://github.com/snaildev99/OoT-Character-Select) (the kit offers to download it) you play as the game's other characters, and the other players see yours ([mods.md](docs/mods.md#character-select)).
+- **Play as the enemies you beat** ([enemy-forms.md](docs/enemy-forms.md)).
+- **One shared adventure**: key items, songs, dungeon switches, doors, chests and the host's save and time of day are shared; enemies, bosses and boss intros are fought together.
+- **Down, not out**: at zero hearts you crawl until a teammate helps you up; difficulty follows the number of players.
+- **Customize Link**: colours for the tunic and each piece of gear, seen by everyone; custom models as skins.
+- **Proximity voice chat** (off until you turn it on), optional **PvP**, `/teleport` to a friend, and **Chinese** text.
+- **Linux and Steam Deck** (experimental) and **emulator support** ([below](#emulator-support)).
+- **Coming in 0.14.0**: split-screen local co-op on Longshot v4.
+
 ## Play the newest release
 
 Get **[the newest release (v0.13.7, Latest)](https://github.com/daurosk/oot-remake-multiplayer/releases/latest)**, unzip it to a short folder such as `C:\Squadala` and double-click **Start Squadala.bat**. The first start asks for your game file (a `.nup`, dragged into the window) and builds the game from it: 10 to 45 minutes and about 60 GB free, once. Then choose **Host** or **Join** in the game's menu, **Multiplayer** tab (F1 in play). Full steps: **[docs/setup.md](docs/setup.md)**. Kit already installed: it offers the update on start, or run `Update.bat`.
