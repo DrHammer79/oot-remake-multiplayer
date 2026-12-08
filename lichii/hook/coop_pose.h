@@ -132,7 +132,18 @@ inline constexpr std::array<std::uint32_t, 5> kPieceSlots{1, 2, 3, 5, 6};
 inline constexpr std::uint32_t kMaxPieceBones = 64;      // bigger: not sent
 inline constexpr std::uint64_t kPieceRefreshMs = 250;    // an unchanged piece, again
 inline constexpr std::uint64_t kTrackForgetMs = 5000;    // a skeleton not heard from
-inline constexpr std::size_t kMaxTracks = 8;             // skeletons kept per player
+inline constexpr std::size_t kMaxTracks = 12;            // skeletons kept per player (anim-sync-all: + copies)
+
+// anim-sync-all P1 (coord reports/design-anim-sync-all.md): every other body a player's game animates and the others
+// draw as a copy (P1 our Epona; later our shots, our form) goes as a PLAYER_POSE of its own skeleton as well, every
+// bone up to kMaxBones by its own picker (B1), and is written on that player's copy of the same skeleton id
+// (WriteCopies), whose AS commands then stop (DrivesCopy). No new message: the id tells them apart; an older game
+// keeps such a track <= kTrackForgetMs and writes it nowhere. LICHII_COOP_COPY_POSE=0: off (AS name+frame as before).
+enum class SourceKind : std::uint8_t { horse = 0, shot = 1, form = 2 };
+inline constexpr std::size_t kSourceKinds = 3;
+// B3: a copy is driven by its track only once the track has every bone, or this long after its first pose (the
+// refresh tier sends kRefreshBones a send: 158 bones in ~1.3 s at 15/s). Before that it keeps its AS (no mixed body).
+inline constexpr std::uint64_t kCopyWholeMs = 2000;
 
 // One bone of a pose: the parts that move.
 struct BonePose {
@@ -221,6 +232,7 @@ public:
     std::uint64_t last_ms() const { return newest_ms_; }
     bool Timed() const { return !timed_.empty(); }
     std::size_t Eased() const { return ramps_.size(); }  // idle-twitch: slow bones being eased
+    std::size_t Bones() const { return newest_ ? newest_->bones.size() : 0; }  // anim-sync-all B3: bones known
     // `pose` (some bones of this track's skeleton: the sender sends only those
     // that changed most) with the bones it lacks taken from the newest pose.
     Pose Fill(Pose pose) const;
@@ -418,5 +430,24 @@ ActorWrites TakeWritesOf(std::uint64_t actor);
 // per process, so without it a test's poses (their times, their players) leak into the next test.
 void ResetForTests();
 bool AsShown(std::uint8_t number);
+
+// anim-sync-all P1. Present thread: the actors of one kind our game animates and the others draw as copies (empty:
+// none now), read with Link's skeleton on the calc thread and sent after the held pieces in their half of a send.
+void SetSources(SourceKind kind, std::vector<std::uint64_t> actors);
+// A copy that shows player `number`'s body of some skeleton. Of two copies of one player and one skeleton id only the
+// one with the highest `order` (the newest) is written (B2).
+struct CopyTarget {
+    std::uint8_t number = 0;
+    std::uint64_t actor = 0;
+    std::uint64_t order = 0;
+};
+// Calc thread, after OnCalcFrame: each target gets its player's fresh pose of its own skeleton id, once the track is
+// whole (kCopyWholeMs). `targets`: every copy that may take a pose this frame (others are forgotten).
+void WriteCopies(CoopPuppet::Guest& guest, const std::vector<CopyTarget>& targets, std::uint64_t now_ms);
+// Whether player `number`'s track of `skeleton` drives its copy now (fresh in kFreshMs, whole): the copy then
+// plays no AS command (the puppet's rule, Drives). By actor: the copy WriteCopies last chose (false for any other).
+bool DrivesCopy(std::uint8_t number, std::uint32_t skeleton, std::uint64_t now_ms);
+bool DrivesCopyActor(std::uint64_t actor, std::uint64_t now_ms);
+bool CopyPoseOn();  // LICHII_COOP_COPY_POSE (default on)
 
 }  // namespace CoopPose

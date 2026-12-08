@@ -10,6 +10,7 @@
 
 #include "coop_every.h"
 #include "coop_frame_clock.h"  // row 392: the time the copies' places are for
+#include "coop_pose.h"  // anim-sync-all P1: DrivesCopyActor
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_objects_sync.h"  // QuatOf
 #include "coop_shot_reflect.h"
@@ -2223,7 +2224,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                             CoopShotReflect::NameOf(way) + "): told its owner");
                     }
                 }
-                if (c->animation && c->act == Act::show && !c->animation->name.empty()) {
+                // anim-sync-all P1: a copy its player's poses drive (CoopPose::WriteCopies: their horse) plays no AS
+                // command, as a puppet under its pose (puppet.md "Pose"); when they stop, the command again.
+                if (c->animation && c->act == Act::show && !c->animation->name.empty() &&
+                    !CoopPose::DrivesCopyActor(slot.taken, now_ms)) {
                     plays_.push_back(i);  // issue 169: the fuse's blink
                 }
                 if (c->act == Act::explode && !slot.exploded) {
