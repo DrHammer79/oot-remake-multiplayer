@@ -24,7 +24,7 @@ Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own ca
 
 ## Choosing the layout
 
-Where each player's game goes is set in the kit's `coop-options.ini`. The **setup window** writes it
+Where each player's game goes is set in the kit's `coop-options.ini` (in `Squadala files`). The **setup window** writes it
 (design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
 `Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
 while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
