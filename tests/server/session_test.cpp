@@ -10098,9 +10098,11 @@ TEST_CASE("heroes villains: a take needs 4 m of reach, no event, no boss room") 
   h.stand(2, 5);
   CHECK(refusal() == PossessReason::range);
   h.stand(2, 2);
-  h.receive(1, BossRoom{0, "Field", 1, BossState::in_room}, kChannelSession);
+  h.receive(2, BossRoom{0, "Field", 1, BossState::in_room}, kChannelSession);
   CHECK(refusal() == PossessReason::event_or_boss_room);
-  h.receive(1, BossRoom{0, "Field", 1, BossState::left}, kChannelSession);
+  h.receive(2, BossRoom{0, "Field", 1, BossState::left}, kChannelSession);
+  // Another player in the boss room: the Villain, elsewhere in the dungeon, takes as ever.
+  h.receive(1, BossRoom{0, "Field", 1, BossState::in_room}, kChannelSession);
   CHECK(refusal() == PossessReason::none);
 }
 

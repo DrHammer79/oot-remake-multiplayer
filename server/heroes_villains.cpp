@@ -254,7 +254,11 @@ PossessReason HeroesVillains::check_take(std::uint8_t player, const ObjectId& id
   if (p.villain_left == 0) return PossessReason::lives_spent;
   if (now_us < p.cooldown_until) return PossessReason::cooldown;
   if (p.taken) return PossessReason::taken;
-  if (!hv_kind(kind)) return PossessReason::kind;
+  if (t.boss_room) {
+    if (!hv_boss_room_take(kind)) return PossessReason::event_or_boss_room;
+  } else if (!hv_kind(kind)) {
+    return PossessReason::kind;
+  }
   if (!t.known || t.dead) return PossessReason::dead_or_gone;
   if (t.boss_or_group) return PossessReason::boss_or_group;
   for (const auto& [n, other] : players_) {

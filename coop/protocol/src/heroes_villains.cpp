@@ -92,6 +92,10 @@ std::uint8_t hv_hero_respawns(const HvSettings& s) {
   return s.rounds ? kHvRoundRespawns : kHvUnlimited;
 }
 
+bool hv_boss_room_take(std::string_view actor, bool proven) {
+  return proven && std::find(kHvBossMinions.begin(), kHvBossMinions.end(), actor) != kHvBossMinions.end();
+}
+
 bool hv_kind(std::string_view actor) {
   return std::find(kHvKinds.begin(), kHvKinds.end(), actor) != kHvKinds.end();
 }

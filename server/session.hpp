@@ -1133,7 +1133,6 @@ class Session {
   void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
   void hv_send(const HvResult& r);
   // PvP between two players: the side rules with the mode on, else PvP on.
-  bool boss_room_active(const std::string& scene, std::uint64_t now_us) const;
   bool pvp_between(std::uint8_t attacker, std::uint8_t victim) const;
   void on_dbno_mode(ConnectionId id, Connection& c, const protocol::DbnoMode& m);
   void on_dbno_revive(ConnectionId id, Connection& c, protocol::Message& message);
