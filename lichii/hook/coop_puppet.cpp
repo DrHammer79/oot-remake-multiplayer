@@ -17,6 +17,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 
@@ -554,6 +555,8 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     CoopPose::OnCalcFrame(guest, input_.main_base, puppets, now_ms);
+    // anim-sync-all P1: each player's copies of their other bodies (their Epona) take those bodies' poses.
+    CoopPose::WriteCopies(guest, CoopRide::PoseTargets(CoopSpawn::TheDirector().Live()), now_ms);
     // carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): the proof the holder's poses take. A
     // line when a real Player starts taking its player's poses, then one a second: frames written, and whether the
     // game kept the bone written the frame before (kept) or its own animation put its bone over it (overwritten).
