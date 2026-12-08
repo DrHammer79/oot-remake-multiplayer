@@ -212,6 +212,7 @@
 #include "hos_coop_pane_text.h"
 #include "hos_coop_host.h"
 #include "hos_coop_world.h"
+#include "hos_coop_pose_world.h"
 #include "hos_coop_view.h"
 #include "hos_coop_turn.h"
 #include "coop_export_guard.h"
@@ -3179,6 +3180,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_KILL_COUNT)
                          ? "wrapped (no kill counts in the Boss Rush hall, for a copy, or with another enemy's hit)"
                          : "not wrapped in this hookshot.exe (patch 0070): every death the game counts adds a kill");
+            CoopPose::SetWorldWrap(WrapIn(HOS_COOP_WRAP_POSE_WORLD));
+            LOG_INFO(Core, "coop: pose: the skeletons' world build {}",
+                     WrapIn(HOS_COOP_WRAP_POSE_WORLD)
+                         ? "wrapped (the others' poses are written after the copies' own AS, before their matrices)"
+                         : "not wrapped in this game (patch 0082, patches-v4 0033): poses at the first SVC, form copies none");
             LOG_INFO(Core, "coop: navi pos: Navi's fly-to point {}",
                      WrapIn(HOS_COOP_WRAP_NAVI_POS)
                          ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
@@ -3745,6 +3751,18 @@ void SayOurRefusedRequest(std::uint64_t arg, const char* name) {
 
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_POSE_WORLD) {
+        // anim-sync P4 (patch 0082 / patches-v4 0033, hos_coop_pose_world.h): a skeleton's world build (x0 the skeleton
+        // object), its locals final (the AS wrote them). The newest published poses for that skeleton are written into
+        // its locals here, so the world the game draws is built from the sender's pose (CoopPose::ApplyAtWorldBuild:
+        // the local array and bone count must still be the ones prepared from). The game's function always runs.
+        // Hottest of all (every skeleton, every frame, job threads): first here, one atomic load when nothing is posed.
+        if (phase == 0) {
+            BridgeGuest guest;
+            CoopPose::ApplyAtWorldBuild(guest, x[0]);
+        }
         return 0;
     }
     if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {

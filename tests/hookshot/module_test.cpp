@@ -42,6 +42,7 @@
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_tiles.h"
+#include "hos_coop_pose_world.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -1347,6 +1348,50 @@ TEST_CASE("hookshot: Ganondorf's floor tiles wrap (patch 0081, patches-v4 0031) 
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("id == HOS_COOP_WRAP_BOSS_TILE && phase == 0") != std::string::npos);
     CHECK(module.find("t.OnTileReceive(x[0], actor, type, hash, t_own_call)") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the skeletons' world build (patch 0082, patches-v4 0033) is wrap 12 on five rows, entry sites on v4") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0082-coop-pose-world.patch");
+    CHECK(NewFile(patch, "host/hos_coop_pose_world.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_world.h"));
+    // Free in the one wrap space: 11 is 0081's, 12-15 were unused (16-23 the pads').
+    CHECK(HOS_COOP_WRAP_POSE_WORLD == HOS_COOP_WRAP_BOSS_TILE + 1);
+    // The five rows (six first words each, read from the game's main), after 0081's row.
+    for (const char* row : {"+    (12, 0x14e0720, (0xa941a009, 0x52a1800b, 0xb940012a, 0x6a2a017f, 0x540002c1, 0xf9401c2a)),",
+                            "+    (12, 0x14e0960, (0xa941a009, 0x79409403, 0x52a1800b, 0xb940012a, 0x6a2a017f, 0x540002c1)),",
+                            "+    (12, 0x14e0a80, (0xd503237f, 0xd10203ff, 0xa9047bfd, 0xf9002bf7, 0xa90657f6, 0xa9074ff4)),",
+                            "+    (12, 0x14e0d00, (0xd503237f, 0xd10283ff, 0xa9057bfd, 0xa90667fa, 0xa9075ff8, 0xa90857f6)),",
+                            "+    (12, 0x14e0ff0, (0xd503237f, 0xd10183ff, 0xa9037bfd, 0xf90023f5, 0xa9054ff4, 0x9100c3fd)),"}) {
+        CHECK_MESSAGE(patch.find(row) != std::string::npos, row);
+    }
+    CHECK(patch.find("     (11, 0x2718ee0,") != std::string::npos);
+    // Longshot v4: a data entry site beside each actors.pose* (review-design-anim-sync-p4-r3 item 1), no wrap.
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0033-coop-v4-pose-world.patch");
+    for (const char* fn : {"f_81500ff0", "f_81500720", "f_81500960", "f_81500a80", "f_81500d00"}) {
+        const std::string entry = std::string("+builds.e0f3ccfa = { fn = \"") + fn + "\" }";
+        CHECK_MESSAGE(v4.find(entry) != std::string::npos, entry);
+    }
+    for (int n = 1; n <= 5; ++n) {
+        const std::string k = std::to_string(n);
+        CHECK(v4.find("+name = \"coop.poseWorld" + k + "\"") != std::string::npos);
+        CHECK(v4.find("+engine = \"hos_coop_site_pose_world" + k + "\"") != std::string::npos);
+        CHECK(v4.find("+coop.poseWorld" + k + "\tcore") != std::string::npos);
+        CHECK(v4.find("+int hos_coop_site_pose_world" + k + "(Ctx *c) { return pose_world(c); }") != std::string::npos);
+    }
+    CHECK(v4.find("+    (void)hos_coop_wrap(12u, 0, c);") != std::string::npos);
+    CHECK(v4.find("(1ull << 11) | (1ull << 12);") != std::string::npos);
+    CHECK(v4.find("+at = \"wrap\"") == std::string::npos);
+    CHECK(v4.find("COOP_WRAPPER(12)") == std::string::npos);
+    // The module: first in Wrap (the hottest wrap), phase 0 writes, always 0; the hello tells CoopPose.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t wrap = module.find("int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {");
+    const std::size_t pose = module.find("if (id == HOS_COOP_WRAP_POSE_WORLD) {");
+    const std::size_t pause = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {");
+    REQUIRE(wrap != std::string::npos);
+    REQUIRE(pose != std::string::npos);
+    CHECK(wrap < pose);
+    CHECK(pose < pause);
+    CHECK(module.find("CoopPose::ApplyAtWorldBuild(guest, x[0]);") != std::string::npos);
+    CHECK(module.find("CoopPose::SetWorldWrap(WrapIn(HOS_COOP_WRAP_POSE_WORLD));") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.13.0 downed-move) is one row after 0045's, answered only for our downed Link") {
