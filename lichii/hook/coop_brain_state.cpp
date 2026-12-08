@@ -6,6 +6,7 @@
 #include "coop_move_probe.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -82,6 +83,48 @@ std::vector<Key> KeysOf(std::string_view boss) {
     return out;
 }
 
+std::vector<Key> WatchKeysOf(std::string_view boss) {
+    std::vector<Key> out;
+    for (const Key& k : kWatchKeys) {
+        if (k.boss == boss) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
+std::string FightLine(const Member& m, std::span<const Key> keys, const BrainState& values,
+                      std::span<const Key> watch, const BrainState& watched,
+                      const std::map<std::uint32_t, std::uint64_t>& back) {
+    std::string out = m.name + (m.role == Role::owner ? " owner" : " copy") + " p" + std::to_string(m.owner) + ":";
+    const auto list = [&out](const char* what, std::span<const Key> ks, const auto& value_of) {
+        out += what;
+        bool any = false;
+        for (const Key& k : ks) {
+            if (const std::optional<std::int64_t> v = value_of(k)) {
+                out += " " + std::string(k.name) + "=" + std::to_string(*v);
+                any = true;
+            }
+        }
+        if (!any) {
+            out += " -";
+        }
+    };
+    const auto in = [](const BrainState& board) {
+        return [&board](const Key& k) -> std::optional<std::int64_t> {
+            const BrainValue* v = ValueOf(board, k.id);
+            return v != nullptr ? std::optional<std::int64_t>(v->value) : std::nullopt;
+        };
+    };
+    list(" rows", keys, in(values));
+    list("; watch", watch, in(watched));
+    list("; back", keys, [&back](const Key& k) -> std::optional<std::int64_t> {
+        const auto it = back.find(k.id);
+        return it != back.end() ? std::optional<std::int64_t>(static_cast<std::int64_t>(it->second)) : std::nullopt;
+    });
+    return out;
+}
+
 std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours) {
     std::vector<BrainValue> out;
     for (const Key& k : keys) {
@@ -151,6 +194,9 @@ void Table::Publish(std::span<const Member> members) {
         if (!seen) {
             for (const Key& k : KeysOf(m.name)) {
                 e.slots.push_back(Slot{k, 0, 0});
+            }
+            for (const Key& k : WatchKeysOf(m.name)) {
+                e.watch.push_back(Slot{k, 0, 0});  // design-boss-sync-adult2 P0
             }
         } else if (e.member.role != m.role) {
             e.todo.clear();
@@ -285,7 +331,7 @@ std::optional<std::int32_t> Table::MoveOf(CoopPuppet::Guest& guest, std::uint64_
     return static_cast<std::int32_t>(move->current);
 }
 
-std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor) {
+std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot_index) {
     std::uint64_t components = 0;
     std::uint64_t target = 0;
     if (!guest.Read(actor + addr::kActorComponents, &components, sizeof components) || components == 0 ||
@@ -294,13 +340,65 @@ std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor) 
         target == ~std::uint64_t{0}) {
         return 0;
     }
-    static_assert(kRollTargetSlot < addr::kTargetSlotCount);
-    const std::uint64_t slot = target + addr::kTargetSlots + kRollTargetSlot * addr::kTargetSlotSize;
+    if (slot_index >= addr::kTargetSlotCount) {
+        return 0;
+    }
+    const std::uint64_t slot = target + addr::kTargetSlots + slot_index * addr::kTargetSlotSize;
     std::uint32_t flags = 0;
     if (!guest.Read(slot + addr::kTargetSlotFlags, &flags, sizeof flags) || (flags & addr::kTargetHasPos) == 0) {
         return 0;  // (no place set in it: nothing to send, and nothing of ours to replace)
     }
     return slot + addr::kTargetSlotPos;
+}
+
+void Table::Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e) {
+    for (const AimSlot& row : kAimSlots) {
+        if (row.actor != e.member.name) {
+            continue;
+        }
+        std::array<std::int32_t, 3> want{};
+        bool all = true;
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            const BrainValue* v = ValueOf(e.in, row.keys[i]);
+            all = all && v != nullptr;
+            want[i] = v != nullptr ? v->value : 0;
+        }
+        if (!all) {
+            continue;  // (the owner's slot holds no place: nothing to aim at)
+        }
+        const std::uint64_t at = TargetPosAt(guest, actor, row.slot);
+        std::array<std::int32_t, 3> have{};
+        const bool placed = at != 0 && guest.Read(at, have.data(), sizeof have);
+        // N1/N2 proof: one line per new place of the owner's (each aim it sets), with what our slot held then.
+        const auto said = e.aim_said.find(row.slot);
+        const bool fresh = said == e.aim_said.end() || said->second != want;
+        const char* outcome = nullptr;
+        if (!placed) {
+            counts_.aims_unplaced += fresh ? 1 : 0;
+            outcome = "ours: no place: not written (it aims as its own)";
+        } else if (have == want) {
+            outcome = "ours: the same";
+        } else if (guest.Write(at, want.data(), sizeof want)) {
+            ++counts_.aims;
+            outcome = "written";
+        } else {
+            ++counts_.refused;
+            outcome = "write failed";
+        }
+        if (fresh) {
+            e.aim_said[row.slot] = want;
+            if (e.aim_notes < 120 || e.aim_notes % 50 == 0) {
+                const auto f = [](std::int32_t bits) { return static_cast<double>(std::bit_cast<float>(bits)); };
+                char text[256];
+                std::snprintf(text, sizeof text,
+                              ": aim slot %u: owner (%.1f, %.1f, %.1f), ours before (%.1f, %.1f, %.1f): %s", row.slot,
+                              f(want[0]), f(want[1]), f(want[2]), placed ? f(have[0]) : 0.0, placed ? f(have[1]) : 0.0,
+                              placed ? f(have[2]) : 0.0, outcome);
+                Note(e.member.name + text);
+            }
+            ++e.aim_notes;
+        }
+    }
 }
 
 bool Table::Find(CoopPuppet::Guest& guest, Entry& e) {
@@ -329,6 +427,9 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
     for (Slot& s : e.slots) {
         s.name_at = 0;
     }
+    for (Slot& s : e.watch) {
+        s.name_at = 0;
+    }
     for (const Kind kind : {Kind::s32, Kind::boolean}) {
         const bool is_s32 = kind == Kind::s32;
         std::int32_t names = 0;
@@ -345,20 +446,22 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
         if (!guest.Read(names_at, at.data(), at.size() * sizeof(std::uint64_t))) {
             continue;
         }
-        for (Slot& s : e.slots) {
-            if (s.key.kind != kind) {
-                continue;
-            }
-            std::string text(s.key.name.size() + 1, '\1');
-            for (std::size_t i = 0; i < at.size(); ++i) {
-                // The name and its end, so a longer key that starts the same is not taken for it.
-                if (at[i] != 0 && guest.Read(at[i], text.data(), text.size()) &&
-                    std::memcmp(text.data(), s.key.name.data(), s.key.name.size()) == 0 && text.back() == '\0') {
-                    if (static_cast<std::int64_t>(i) < values) {
-                        s.name_at = names_at + i * sizeof(std::uint64_t);
-                        s.index = static_cast<std::uint32_t>(i);
+        for (std::vector<Slot>* list : {&e.slots, &e.watch}) {  // (design-boss-sync-adult2 P0: watched keys too)
+            for (Slot& s : *list) {
+                if (s.key.kind != kind) {
+                    continue;
+                }
+                std::string text(s.key.name.size() + 1, '\1');
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    // The name and its end, so a longer key that starts the same is not taken for it.
+                    if (at[i] != 0 && guest.Read(at[i], text.data(), text.size()) &&
+                        std::memcmp(text.data(), s.key.name.data(), s.key.name.size()) == 0 && text.back() == '\0') {
+                        if (static_cast<std::int64_t>(i) < values) {
+                            s.name_at = names_at + i * sizeof(std::uint64_t);
+                            s.index = static_cast<std::uint32_t>(i);
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -367,6 +470,10 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
 }
 
 std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entry& e) {
+    return ReadValues(guest, e, e.slots);
+}
+
+std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entry& e, std::span<const Slot> slots) {
     std::uint64_t s32_at = 0;
     std::uint64_t bool_at = 0;
     if (e.blackboard != 0 && (!guest.Read(e.blackboard + addr::kS32Values, &s32_at, sizeof s32_at) ||
@@ -374,7 +481,7 @@ std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entr
         return std::nullopt;
     }
     BrainState out;
-    for (const Slot& s : e.slots) {
+    for (const Slot& s : slots) {
         if (s.key.kind == Kind::cct_move) {
             if (const auto move = MoveOf(guest, e.member.actor)) {
                 out.values.push_back({s.key.id, *move});  // row 287
@@ -382,11 +489,11 @@ std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entr
             continue;
         }
         if (IsTarget(s.key.kind)) {
-            // Row 361: one axis of the place in its Target slot, as float bits.
-            const std::uint64_t at = TargetPosAt(guest, e.member.actor);
-            const std::uint64_t axis = s.key.kind == Kind::target_x ? 0 : s.key.kind == Kind::target_y ? 1 : 2;
+            // Row 361 / SH2: one axis of the place in its row's Target slot (kAimSlots), as float bits.
+            const auto aim = AimAxisOf(e.member.name, s.key.id);
+            const std::uint64_t at = aim ? TargetPosAt(guest, e.member.actor, aim->slot) : 0;
             std::int32_t bits = 0;
-            if (at != 0 && guest.Read(at + axis * sizeof bits, &bits, sizeof bits)) {
+            if (at != 0 && guest.Read(at + aim->axis * sizeof bits, &bits, sizeof bits)) {
                 out.values.push_back({s.key.id, bits});
             }
             continue;
@@ -424,6 +531,11 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     }
     if (!after_call) {
         ++frame_;
+        if (fight_every_.Due(clock_())) {
+            for (auto& [actor, e] : entries_) {
+                FightLineOf(guest, e);
+            }
+        }
         malloc_failed_ = false;
         if (pending_ == Pending::malloc) {
             allocating_ = false;  // last frame's call was not made: asked again
@@ -451,6 +563,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     // boss-copy-sync: a copy's own write put back to its owner's value.
                     if (have != nullptr && have->value == asked.value) {
                         ++counts_.copy_back;
+                        ++e.back_by_key[asked.key];  // (design-boss-sync-adult2 P0: its fight line)
                         if (!std::exchange(e.copy_said, true)) {
                             Note(e.member.name + ": blackboard: a copy: its own AI's write of key " + Hex(asked.key) +
                                  " put back to its owner's value (a copy runs on its owner's move state)");
@@ -523,6 +636,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             if (!Find(guest, e)) {
                 continue;
             }
+            Aim(guest, actor, e);  // SH2: no call, before the put-back's
             if (e.todo.empty()) {
                 const std::optional<BrainState> ours = ReadValues(guest, e);
                 if (!ours) {
@@ -608,9 +722,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     ++v;
                     continue;
                 }
-                const std::uint64_t at = TargetPosAt(guest, actor);
-                const std::uint64_t axis = key->kind == Kind::target_x ? 0 : key->kind == Kind::target_y ? 1 : 2;
-                if (at != 0 && guest.Write(at + axis * sizeof v->value, &v->value, sizeof v->value)) {
+                const auto aim = AimAxisOf(e.member.name, key->id);
+                const std::uint64_t at = aim ? TargetPosAt(guest, actor, aim->slot) : 0;
+                if (at != 0 && guest.Write(at + aim->axis * sizeof v->value, &v->value, sizeof v->value)) {
                     ++counts_.put;
                     ++counts_.targets;
                     ++e.put;
@@ -722,6 +836,8 @@ void Table::Reset() {
     main_base_ = 0;
     counts_ = {};
     notes_.clear();
+    fight_lines_.clear();
+    fight_every_.Reset();
 }
 
 Counts Table::GetCounts() const {
@@ -732,6 +848,35 @@ Counts Table::GetCounts() const {
 std::vector<std::string> Table::TakeNotes() {
     std::lock_guard lock(mutex_);
     return std::exchange(notes_, {});
+}
+
+std::vector<std::string> Table::TakeFightLines() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(fight_lines_, {});
+}
+
+void Table::FightLineOf(CoopPuppet::Guest& guest, Entry& e) {
+    (void)FindBoard(guest, e);
+    const auto found = [](const std::vector<Slot>& slots) {
+        return std::any_of(slots.begin(), slots.end(), [](const Slot& s) { return s.name_at != 0; });
+    };
+    if (e.blackboard == 0 || (!found(e.slots) && !found(e.watch))) {
+        return;  // (an actor of the walk with no row and no watched key: no line)
+    }
+    const std::optional<BrainState> values = ReadValues(guest, e);
+    const std::optional<BrainState> watched = ReadValues(guest, e, e.watch);
+    if (!values || !watched || fight_lines_.size() >= 64) {
+        return;
+    }
+    std::vector<Key> keys;
+    std::vector<Key> watch;
+    for (const Slot& s : e.slots) {
+        keys.push_back(s.key);
+    }
+    for (const Slot& s : e.watch) {
+        watch.push_back(s.key);
+    }
+    fight_lines_.push_back(FightLine(e.member, keys, *values, watch, *watched, e.back_by_key));
 }
 
 std::vector<std::uint64_t> Table::TakeChanged() {

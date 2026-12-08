@@ -13,6 +13,7 @@
 // opens the file (coop_start_merge): SetOnText / AddEntryText edit the text and keep every other byte.
 #ifndef COOP_PROFILE_MODS_H
 #define COOP_PROFILE_MODS_H
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -27,6 +28,25 @@ inline constexpr const char* kFile = "profile.json";
 inline constexpr const char* kProfileEnv = "LONGSHOT_PROFILE";
 inline constexpr std::size_t kMaxText = 1u << 20;   // list.rs LIST_MAX: a file this long or longer is not a list
 inline constexpr const char* kRecorded = "mods_recorded";   // list.rs RECORDED
+
+// The co-op puppet pack, ONE place for its folder and row name (design-v4-kit-mods P2, R1). Longshot 4 (LONGSHOT_PROFILE
+// set): <profile>/mods/coop-puppet, the kit's `local/coop-puppet`, row name "coop-puppet" (NameOf: the entry's
+// "path": "mods/coop-puppet"). Longshot v3: <game>/mods/contents/0400486024DEC000/coop-puppet, row name the same path.
+inline constexpr const char* kPackV3 = "contents/0400486024DEC000/coop-puppet";
+inline constexpr const char* kPackV4 = "coop-puppet";
+inline std::filesystem::path ProfileFromEnv() {
+    const char* p = std::getenv(kProfileEnv);
+    if (p == nullptr || *p == '\0') return {};
+    const std::string s(p);
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+// The pack's row name (relative to the mods folder the game reads, '/' between parts).
+inline std::string PackName() { return ProfileFromEnv().empty() ? kPackV3 : kPackV4; }
+// The pack's folder: v4 <profile>/mods/coop-puppet, v3 under `game_dir`.
+inline std::filesystem::path PackDir(const std::filesystem::path& game_dir) {
+    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods" / kPackV4;
+    return game_dir / "mods" / "contents" / "0400486024DEC000" / "coop-puppet";
+}
 
 struct Entry {
     std::string id;

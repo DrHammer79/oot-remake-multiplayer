@@ -4,6 +4,7 @@
 // keeps every other byte.
 #include <doctest/doctest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -111,4 +112,41 @@ TEST_CASE("profile mods: an entry added at the end of mods, or a mods array adde
     const auto d = AddEntryText("{}", e);
     REQUIRE(d.has_value());
     CHECK(Parse(*d).entries.size() == 1);
+}
+
+namespace {
+// LONGSHOT_PROFILE for one test (put back after)
+struct ProfileEnv {
+    std::string before;
+    bool had = false;
+    explicit ProfileEnv(const char* value) {
+        if (const char* b = std::getenv(CoopProfileMods::kProfileEnv)) {
+            had = true;
+            before = b;
+        }
+        Set(value);
+    }
+    ~ProfileEnv() { Set(had ? before.c_str() : nullptr); }
+    static void Set(const char* value) {
+#ifdef _WIN32
+        _putenv_s(CoopProfileMods::kProfileEnv, value != nullptr ? value : "");
+#else
+        if (value != nullptr) setenv(CoopProfileMods::kProfileEnv, value, 1); else unsetenv(CoopProfileMods::kProfileEnv);
+#endif
+    }
+};
+}  // namespace
+
+TEST_CASE("profile mods: the puppet pack's folder and row name, v4 by LONGSHOT_PROFILE, else v3 (design-v4-kit-mods P2)") {
+    const std::filesystem::path game = std::filesystem::path("g") / "builds" / "default";
+    {
+        ProfileEnv v3(nullptr);
+        CHECK(CoopProfileMods::PackName() == "contents/0400486024DEC000/coop-puppet");
+        CHECK(CoopProfileMods::PackDir(game) == game / "mods" / "contents" / "0400486024DEC000" / "coop-puppet");
+    }
+    {
+        ProfileEnv v4("prof");
+        CHECK(CoopProfileMods::PackName() == "coop-puppet");   // (the row name: NameOf of "path": "mods/coop-puppet")
+        CHECK(CoopProfileMods::PackDir(game) == std::filesystem::path("prof") / "mods" / "coop-puppet");
+    }
 }

@@ -94,6 +94,46 @@ void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
         FromList(list, state_, &ids_);
     }
     Normalize(state_, mods_);
+    DropModuleOnlyLocked(state_);
+}
+
+bool Loader::ModuleOnlyLocked(const Mod& m) const {
+    if (!v4_) {
+        return false;
+    }
+    for (const auto& [n, id] : ids_) {
+        if (NameSame(n, m.name)) {
+            return false;
+        }
+    }
+    if (m.has_romfs || m.has_exefs) {
+        return false;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(m.folder / "mod.toml", ec)) {
+        return false;
+    }
+    return !std::filesystem::is_directory(m.folder / "cheats", ec);
+}
+
+bool Loader::ModuleOnlyIdLocked(std::string_view id) const {
+    for (const Mod& m : mods_) {
+        if (IdOf(m.name) == id) {
+            return ModuleOnlyLocked(m);
+        }
+    }
+    return false;
+}
+
+void Loader::DropModuleOnlyLocked(State& state) const {
+    for (const Mod& m : mods_) {
+        if (!ModuleOnlyLocked(m)) {
+            continue;
+        }
+        state.off.erase(std::remove_if(state.off.begin(), state.off.end(),
+                                       [&](const std::string& n) { return NameSame(n, m.name); }),
+                        state.off.end());
+    }
 }
 
 std::string Loader::IdOf(std::string_view name) const {
@@ -165,6 +205,7 @@ void Loader::Start() {
                 b && b->ok) {
                 FromList(*b, boot, nullptr);
                 Normalize(boot, mods_);
+                DropModuleOnlyLocked(boot);
             }
             files_now_ = IndexOrder(mods_, boot);
         } else if (exe_reads_list_) {
@@ -363,7 +404,7 @@ std::vector<Row> Loader::Rows() const {
         const bool pinned = Pinned(m->name);
         std::string edit_why;
         const bool can_edit = !v4_ || CanEditLocked(&edit_why);
-        r.can_switch = reachable && !pinned && (exe_reads_list_ || !GameSees(*m)) && can_edit;
+        r.can_switch = reachable && !pinned && (exe_reads_list_ || !GameSees(*m)) && can_edit && !ModuleOnlyLocked(*m);
         r.can_move = reachable && exe_reads_list_ && can_edit;
         const int held = Held(*m);
         if (v4_ && p4_.edits != nullptr && p4_.edits->Pending(IdOf(m->name))) {
@@ -432,6 +473,9 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
                 *problem = why;
             }
             return false;
+        }
+        if (ModuleOnlyLocked(*m)) {   // (no Longshot row: its own setting is the switch, never a request)
+            return on ? true : fail(kModuleOnlyLine);
         }
         if (on != state_.IsOff(m->name)) {
             return true;
@@ -891,6 +935,19 @@ void Loader::Tick() {
     {
         const std::lock_guard lock(mutex_);
         for (auto it = when_ids_.begin(); it != when_ids_.end();) {
+            if (it->seq == 0) {
+                // (a module-only row has no Longshot entry: never asked for, design-v4-kit-mods R2; nothing left to
+                // ask: done at once)
+                auto& ids = it->ids_on;
+                ids.erase(std::remove_if(ids.begin(), ids.end(),
+                                         [&](const std::pair<std::string, bool>& p) { return ModuleOnlyIdLocked(p.first); }),
+                          ids.end());
+                if (ids.empty()) {
+                    answered.emplace_back(std::move(it->done), true);
+                    it = when_ids_.erase(it);
+                    continue;
+                }
+            }
             if (it->seq != 0) {
                 if (auto r = p4_.edits->TakeWatched(it->seq)) {
                     answered.emplace_back(std::move(it->done), r->ok);
@@ -902,6 +959,7 @@ void Loader::Tick() {
         }
         if (list_ok_ && p4_.edits->CapsMods()) {
             for (const auto& [name, on] : when_window_) {
+                if (const Mod* m = Find(name); m != nullptr && ModuleOnlyLocked(*m)) continue;   // (no Longshot row)
                 send.emplace_back(IdOf(name), on);
             }
             when_window_.clear();

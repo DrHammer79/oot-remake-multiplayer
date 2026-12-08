@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1198,4 +1200,370 @@ TEST_CASE("pose: every pose a send carries stays in the stream's budget, 0 to 15
         CHECK(piece_poses > 0);
         CHECK(most * 10 >= plan.bytes * 9);  // the budget was the limit, not the pose
     }
+}
+
+// anim-sync-all P1 (coord reports/design-anim-sync-all.md): the rider's game sends its Epona as a pose of her own
+// skeleton (every bone, her own picker); the others write it on their copy of her, which then plays no AS command.
+namespace {
+
+constexpr std::uint32_t kHorseBones = 158;
+constexpr std::string_view kHorseModel = "Animal_Horse_Epona_Adult";
+
+// A pose of every bone of the horse, bone 100 lifted by `y`.
+coop::protocol::PlayerPose WholeHorse(std::uint8_t number, float y, std::uint16_t bones = kHorseBones) {
+    coop::protocol::PlayerPose m;
+    m.player_number = number;
+    m.skeleton = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    for (std::uint16_t i = 0; i < bones; ++i) {
+        coop::protocol::PoseBone b;
+        b.bone = i;
+        b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+        b.translation = CoopPose::PackUnit({0.0f, i == 100 ? y : 0.0f, 0.0f});
+        b.scale = CoopPose::PackUnit({1.0f, 1.0f, 1.0f});
+        m.bones.push_back(b);
+    }
+    return m;
+}
+
+float BoneY(FakeGuest& g, std::uint64_t local, std::uint32_t bone) {
+    return g.Get<float>(local + bone * paddr::kLocalStride + 0x54);
+}
+
+}  // namespace
+
+TEST_CASE("anim-sync-all: our Epona goes as a pose of her own skeleton while she is a source, none after") {
+    FakeGuest g;
+    const std::uint64_t player = 0x6a0000000, horse = 0x6b0000000;
+    MakeActor(g, player, "Player_Adult");
+    const std::uint64_t mine = MakeActor(g, horse, kHorseModel, kHorseBones);
+    MakePlayerChain(g, player);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    g.Put(mine + 100 * paddr::kLocalStride + 0x50, CoopPose::Vec3{0.0f, 0.25f, 0.0f});
+
+    // Not a source: nothing of hers goes.
+    CoopPose::OnCalcFrame(g, kMain, {}, 200'000);
+    auto out = CoopPose::TakeOutgoing(5, 200'000);
+    REQUIRE(!out.empty());
+    for (const auto& m : out) CHECK(m.skeleton != id);
+
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {horse});
+    std::set<std::uint16_t> sent;
+    bool lifted = false;
+    std::uint64_t now = 200'000;
+    for (int frame = 0; frame < 3 * 60; ++frame) {
+        now += 16;
+        CoopPose::OnCalcFrame(g, kMain, {}, now);
+        out = CoopPose::TakeOutgoing(now * 1000, now);
+        std::size_t bytes = 0;
+        for (const auto& m : out) {
+            bytes += CoopPose::WireBytes(m);
+            if (m.skeleton != id) continue;
+            for (const auto& b : m.bones) {
+                sent.insert(b.bone);
+                if (b.bone == 100 && b.translation &&
+                    Near(CoopPose::UnpackUnit(*b.translation)[1], 0.25f, 1e-3f)) {
+                    lifted = true;
+                }
+            }
+        }
+        CHECK(bytes <= CoopPose::PlanFor(0).bytes);  // the stream's budget, Link and her together
+    }
+    CHECK(sent.size() == kHorseBones);  // every bone within 3 s (the refresh tier)
+    CHECK(lifted);
+
+    // Off her (no PLAYER_RIDE sent): her poses stop.
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {});
+    now += 100;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);
+    for (const auto& m : CoopPose::TakeOutgoing(now * 1000, now)) CHECK(m.skeleton != id);
+}
+
+TEST_CASE("anim-sync-all: their Epona's poses go on the newest copy of her only, which then plays no AS command") {
+    FakeGuest g;
+    const std::uint64_t old_copy = 0x6c0000000, copy = 0x6d0000000;
+    const std::uint64_t old_local = MakeActor(g, old_copy, kHorseModel, kHorseBones);
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    const std::uint64_t t0 = 300'000;
+    const std::vector<CoopPose::CopyTarget> targets{{2, old_copy, 1}, {2, copy, 2}};
+
+    // No pose of hers yet (an older game): neither copy is written, both keep their AS commands.
+    CoopPose::WriteCopies(g, targets, t0);
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0));
+
+    CoopPose::Receive(WholeHorse(2, 0.25f), t0);
+    CoopPose::WriteCopies(g, targets, t0 + 16);
+    CHECK(Near(BoneY(g, local, 100), 0.25f));
+    CHECK(Near(BoneY(g, old_local, 100), 0.0f));  // B2: two copies of one id, one written
+    CHECK(CoopPose::DrivesCopy(2, id, t0 + 16));
+    CHECK(CoopPose::DrivesCopyActor(copy, t0 + 16));
+    CHECK_FALSE(CoopPose::DrivesCopyActor(old_copy, t0 + 16));
+    CHECK_FALSE(CoopPose::DrivesCopy(3, id, t0 + 16));  // another player's horse: no pose of it came
+
+    // Her poses stop (a lost stream): within kFreshMs the copy holds her pose, then its AS commands again.
+    CoopPose::WriteCopies(g, targets, t0 + CoopPose::kFreshMs - 10);
+    CHECK(CoopPose::DrivesCopyActor(copy, t0 + CoopPose::kFreshMs - 10));
+    g.Put(local + 100 * paddr::kLocalStride + 0x54, 0.5f);  // its AS moved it
+    CoopPose::WriteCopies(g, targets, t0 + CoopPose::kFreshMs + 20);
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0 + CoopPose::kFreshMs + 20));
+    CHECK(Near(BoneY(g, local, 100), 0.5f));  // not written any more
+
+    // The copy gone from the targets: never driven, even with fresh poses.
+    CoopPose::Receive(WholeHorse(2, 0.25f), t0 + 2000);
+    CoopPose::WriteCopies(g, {}, t0 + 2016);
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0 + 2016));
+}
+
+TEST_CASE("anim-sync-all: a copy waits for every bone of its track (B3) or kCopyWholeMs, never a mixed body") {
+    FakeGuest g;
+    const std::uint64_t copy = 0x6e0000000;
+    const std::uint64_t local = MakeActor(g, copy, kHorseModel, kHorseBones);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    const std::vector<CoopPose::CopyTarget> targets{{3, copy, 1}};
+    std::uint64_t now = 400'000;
+    const std::uint64_t first = now + 16;
+    // Only bones 0-120 come (a budgeted first pose): the copy keeps its AS, nothing written.
+    for (; now < first + CoopPose::kCopyWholeMs - 100; now += 66) {
+        CoopPose::Receive(WholeHorse(3, 0.25f, 121), now);
+        CoopPose::WriteCopies(g, targets, now + 16);
+        CHECK_FALSE(CoopPose::DrivesCopy(3, id, now + 16));
+    }
+    CHECK(Near(BoneY(g, local, 100), 0.0f));
+    // kCopyWholeMs after the copy first waited: the pose copy drives it all the same.
+    for (; now < first + CoopPose::kCopyWholeMs + 200; now += 66) {
+        CoopPose::Receive(WholeHorse(3, 0.25f, 121), now);
+        CoopPose::WriteCopies(g, targets, now + 16);
+    }
+    CHECK(CoopPose::DrivesCopy(3, id, now));
+    CHECK(Near(BoneY(g, local, 100), 0.25f));
+
+    // A whole track drives at once.
+    const std::uint64_t other = 0x6f0000000;
+    MakeActor(g, other, kHorseModel, kHorseBones);
+    CoopPose::Receive(WholeHorse(4, 0.25f), now);
+    CoopPose::WriteCopies(g, {{4, other, 1}}, now + 16);
+    CHECK(CoopPose::DrivesCopy(4, id, now + 16));
+}
+
+TEST_CASE("anim-sync-all: a copy whose id has no track is logged unmatched with the sender's id, and counted (N5)") {
+    FakeGuest g;
+    const std::uint64_t player = 0x710000000, horse = 0x720000000, copy = 0x730000000;
+    MakeActor(g, player, "Player_Adult");
+    MakeActor(g, horse, kHorseModel, kHorseBones);
+    MakePlayerChain(g, player);
+    // The copy's skeleton has one bone fewer than the real Epona (another FMDL): another id.
+    const std::uint64_t copy_local = MakeActor(g, copy, kHorseModel, kHorseBones - 1);
+    std::vector<std::string> lines;
+    CoopPose::SetLog([&](const std::string& l) { lines.push_back(l); }, true);
+    const auto has = [&](std::string_view a, std::string_view b = {}) {
+        return std::count_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            return l.find(a) != std::string::npos && l.find(b) != std::string::npos;
+        });
+    };
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    const std::uint32_t copy_id = CoopPose::SkeletonId(kHorseBones - 1, kHorseModel);
+    REQUIRE(id != copy_id);
+    char hex[24], copy_hex[24];
+    std::snprintf(hex, sizeof(hex), "0x%x", id);
+    std::snprintf(copy_hex, sizeof(copy_hex), "0x%x", copy_id);
+
+    // Sender: the source's model + id, once.
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {horse});
+    std::uint64_t now = 7'000'000;
+    for (int frame = 0; frame < 3; ++frame, now += 16) CoopPose::OnCalcFrame(g, kMain, {}, now);
+    CHECK(has("source horse", std::string(kHorseModel) + " id " + hex) == 1);
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {});
+
+    // Receiver: P2's real Epona comes; the copy's id has no track: nothing written, logged once, counted.
+    const std::vector<CoopPose::CopyTarget> targets{{2, copy, 1}};
+    for (int frame = 0; frame < 3; ++frame, now += 16) {
+        CoopPose::Receive(WholeHorse(2, 0.25f), now);
+        CoopPose::WriteCopies(g, targets, now);
+    }
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, now));
+    CHECK(Near(BoneY(g, copy_local, 100), 0.0f));
+    CHECK(has(std::string("copy of P2: actor 0x730000000 model ") + std::string(kHorseModel) + " id " + copy_hex,
+              std::string("unmatched, no fresh track of it from P2; its fresh bodies: ") + hex + " (158 bones)") == 1);
+    now += 1000;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);  // the once-a-second debug line, after 3 unmatched frames
+    CHECK(has("no track 3") == 1);
+
+    // A copy of the real id: matched, logged once more, counted no more.
+    const std::uint64_t real = 0x740000000;
+    MakeActor(g, real, kHorseModel, kHorseBones);
+    for (int frame = 0; frame < 3; ++frame, now += 16) {
+        CoopPose::Receive(WholeHorse(2, 0.25f), now);
+        CoopPose::WriteCopies(g, {{2, real, 2}}, now);
+    }
+    CHECK(has("copy of P2: actor 0x740000000", std::string("id ") + hex + " (158 bones): matched") == 1);
+    now += 1000;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);
+    CHECK(has("no track 0") >= 1);
+    CoopPose::SetLog({}, false);
+}
+
+TEST_CASE("anim-sync-all: Link riding and his Epona stay in the stream's budget, his body keeps at least half") {
+    FakeGuest g;
+    const std::uint64_t player = 0x690000000, horse = 0x680000000;
+    constexpr std::uint32_t kLink = 300;
+    const std::uint64_t link = MakeActor(g, player, "Player_Adult", kLink);
+    const std::uint64_t mine = MakeActor(g, horse, kHorseModel, kHorseBones);
+    MakePlayerChain(g, player);
+    CoopPose::SetLog({}, false);
+    CoopPose::SetSources(CoopPose::SourceKind::horse, {horse});
+    const std::uint32_t id = CoopPose::SkeletonId(kHorseBones, kHorseModel);
+    auto move = [&](std::uint64_t ms) {  // every bone of both turns (a gallop)
+        const float t = static_cast<float>(ms % 100'000) / 1000.0f;
+        for (const auto& [local, count] : {std::pair{link, kLink}, std::pair{mine, kHorseBones}}) {
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const float a = 0.3f * std::sin(9.0f * t + 0.37f * static_cast<float>(i));
+                const CoopPose::Rows r = CoopPose::QuatToRows({std::sin(a / 2), 0, 0, std::cos(a / 2)});
+                for (int row = 0; row < 3; ++row) {
+                    g.Put(local + i * paddr::kLocalStride + 0x20 + row * 16,
+                          CoopPose::Vec3{r[row * 3], r[row * 3 + 1], r[row * 3 + 2]});
+                }
+            }
+        }
+    };
+    std::uint64_t now = 60'000'000;
+    for (const std::size_t watchers : {std::size_t{1}, std::size_t{3}, std::size_t{15}}) {
+        INFO("watchers " << watchers);
+        now += 100'000;
+        const CoopPose::StreamPlan plan = CoopPose::PlanFor(watchers);
+        std::size_t horse_sends = 0;
+        for (int frame = 0; frame < 4 * 60; ++frame) {
+            now += 16;
+            move(now);
+            for (std::size_t n = 1; n <= watchers; ++n) {
+                coop::protocol::PlayerPose m;
+                m.player_number = static_cast<std::uint8_t>(n);
+                m.skeleton = CoopPose::SkeletonId(kLink, "Player_Child");
+                m.bones.resize(1);
+                m.bones[0].rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+                CoopPose::Receive(m, now);
+            }
+            CoopPose::OnCalcFrame(g, kMain, {}, now);
+            const auto out = CoopPose::TakeOutgoing(now * 1000, now);
+            if (out.empty() || frame < 60) continue;
+            std::size_t bytes = 0;
+            for (const auto& m : out) {
+                bytes += CoopPose::WireBytes(m);
+                if (m.skeleton == id) ++horse_sends;
+            }
+            CHECK(bytes <= plan.bytes);
+            // B4: her bytes come out of the pieces' half, never what Link's body keeps.
+            CHECK(CoopPose::WireBytes(out[0]) >= (plan.bytes - CoopPose::kPoseHeaderBytes) / 2 - CoopPose::kWholeBoneBytes);
+        }
+        CHECK(horse_sends > 0);
+    }
+}
+
+// anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): our hookshot tip (its model is the
+// whole chain, 128 bones) goes as a pose of its own skeleton while it lives, by the same source list as the horse.
+TEST_CASE("anim-sync-all P2: our hookshot chain goes as a pose of its own skeleton while the tip lives, none after") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t player = 0x6e0000000, tip = 0x6f0000000;
+    MakeActor(g, player, "Player_Adult");
+    const std::uint64_t local = MakeActor(g, tip, kChainModel, kChainBones);
+    MakePlayerChain(g, player);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kChainBones, kChainModel);
+    g.Put(local + 127 * paddr::kLocalStride + 0x50, CoopPose::Vec3{0.0f, 0.0f, 0.35f});  // the tip's bone out
+
+    CoopPose::SetSources(CoopPose::SourceKind::shot, {tip});
+    std::set<std::uint16_t> sent;
+    bool out_far = false;
+    std::uint64_t now = 400'000;
+    for (int frame = 0; frame < 3 * 60; ++frame) {
+        now += 16;
+        CoopPose::OnCalcFrame(g, kMain, {}, now);
+        std::size_t bytes = 0;
+        for (const auto& m : CoopPose::TakeOutgoing(now * 1000, now)) {
+            bytes += CoopPose::WireBytes(m);
+            if (m.skeleton != id) continue;
+            for (const auto& b : m.bones) {
+                sent.insert(b.bone);
+                if (b.bone == 127 && b.translation && Near(CoopPose::UnpackUnit(*b.translation)[2], 0.35f, 1e-3f)) {
+                    out_far = true;
+                }
+            }
+        }
+        CHECK(bytes <= CoopPose::PlanFor(0).bytes);  // Link and the chain in one budget
+    }
+    CHECK(sent.size() == kChainBones);
+    CHECK(out_far);
+
+    // The tip back in the hand (off the list: no source): its poses stop.
+    CoopPose::SetSources(CoopPose::SourceKind::shot, {});
+    now += 100;
+    CoopPose::OnCalcFrame(g, kMain, {}, now);
+    for (const auto& m : CoopPose::TakeOutgoing(now * 1000, now)) CHECK(m.skeleton != id);
+}
+
+TEST_CASE("anim-sync-all P2: their chain's poses go on their newest hook copy, which then plays no AS command") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t copy = 0x700000000;
+    const std::uint64_t local = MakeActor(g, copy, kChainModel, kChainBones);
+    CoopPose::SetLog({}, false);
+    const std::uint32_t id = CoopPose::SkeletonId(kChainBones, kChainModel);
+    coop::protocol::PlayerPose m;
+    m.player_number = 3;
+    m.skeleton = id;
+    for (std::uint16_t i = 0; i < kChainBones; ++i) {
+        coop::protocol::PoseBone b;
+        b.bone = i;
+        b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+        b.translation = CoopPose::PackUnit({0.0f, i == 127 ? 0.5f : 0.0f, 0.0f});
+        b.scale = CoopPose::PackUnit({1.0f, 1.0f, 1.0f});
+        m.bones.push_back(b);
+    }
+    const std::uint64_t t0 = 500'000;
+    CHECK(!CoopPose::DrivesCopyActor(copy, t0));
+    CoopPose::Receive(m, t0);
+    const std::vector<CoopPose::CopyTarget> targets{{3, copy, 41}};
+    CoopPose::WriteCopies(g, targets, t0 + 200);
+    CHECK(Near(BoneY(g, local, 127), 0.5f, 1e-3f));
+    CHECK(CoopPose::DrivesCopyActor(copy, t0 + 200));
+    CHECK(CoopPose::DrivesCopy(3, id, t0 + 200));
+    // Its player stops sending (the tip gone): the copy plays its AS command again.
+    CoopPose::WriteCopies(g, targets, t0 + CoopPose::kFreshMs + 300);
+    CHECK_FALSE(CoopPose::DrivesCopyActor(copy, t0 + CoopPose::kFreshMs + 300));
+}
+
+TEST_CASE("anim-sync-all P2: of two live hook copies of one player only the newer (higher key) takes the poses") {
+    FakeGuest g;
+    constexpr std::uint32_t kChainBones = 128;
+    constexpr std::string_view kChainModel = "Item_Hookshot_Chain";
+    const std::uint64_t older = 0x710000000;
+    const std::uint64_t newer = 0x720000000;
+    const std::uint64_t older_local = MakeActor(g, older, kChainModel, kChainBones);
+    const std::uint64_t newer_local = MakeActor(g, newer, kChainModel, kChainBones);
+    CoopPose::SetLog({}, false);
+    coop::protocol::PlayerPose m;
+    m.player_number = 4;
+    m.skeleton = CoopPose::SkeletonId(kChainBones, kChainModel);
+    for (std::uint16_t i = 0; i < kChainBones; ++i) {
+        coop::protocol::PoseBone b;
+        b.bone = i;
+        b.rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+        b.translation = CoopPose::PackUnit({0.0f, i == 127 ? 0.75f : 0.0f, 0.0f});
+        b.scale = CoopPose::PackUnit({1.0f, 1.0f, 1.0f});
+        m.bones.push_back(b);
+    }
+    const std::uint64_t t0 = 900'000;
+    CoopPose::Receive(m, t0);
+    // The older copy first in the list: the order (Sync key), not the list place, picks (B2, receiver).
+    const std::vector<CoopPose::CopyTarget> targets{{4, older, 51}, {4, newer, 52}};
+    CoopPose::WriteCopies(g, targets, t0 + 200);
+    CHECK(Near(BoneY(g, newer_local, 127), 0.75f, 1e-3f));
+    CHECK_FALSE(Near(BoneY(g, older_local, 127), 0.75f, 1e-3f));
+    CHECK(CoopPose::DrivesCopyActor(newer, t0 + 200));
+    CHECK_FALSE(CoopPose::DrivesCopyActor(older, t0 + 200));  // it keeps its AS command
 }
