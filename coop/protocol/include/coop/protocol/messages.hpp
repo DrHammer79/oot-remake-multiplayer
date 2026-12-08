@@ -51,7 +51,7 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-inline constexpr std::uint16_t kProtocolVersion = 21;
+inline constexpr std::uint16_t kProtocolVersion = 22;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -2001,15 +2001,16 @@ struct PartyWaitMode {
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and
-// `set_by` is 0 while nobody has chosen (the automatic scaler), else the
-// host who chose. From a player: the host's choice (`set_by` 0; `values` are
-// the sliders, read only with the custom preset); the server ignores it from
-// anyone but the host and answers with what is in force.
+// `set_by` is 0 while nobody has chosen, else the host who chose. From a
+// player: the host's choice (`set_by` 0; `custom` holds the sliders, read
+// only with the custom level; `values` are not read); the server ignores it
+// from anyone but the host and answers with what is in force.
 struct Difficulty {
   std::uint8_t set_by = 0;  // 0 nobody, else a player
-  bool auto_scale = true;   // the values follow the number of players
-  DifficultyPreset preset = DifficultyPreset::normal;  // when not automatic
-  DifficultyValues values;  // each within its slider's ends
+  bool auto_scale = true;   // the level is multiplied by the player-count factor
+  DifficultyPreset preset = DifficultyPreset::normal;  // the level
+  DifficultyValues values;  // in force, each within its ends
+  DifficultyValues custom;  // the host's Custom level, chosen or not
   bool operator==(const Difficulty&) const = default;
 };
 

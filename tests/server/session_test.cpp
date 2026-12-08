@@ -5569,7 +5569,7 @@ TEST_CASE("difficulty: the lobby's choice from the start, and again when the ses
   CHECK(w.session.difficulty().values == DifficultyValues{500, 25, 100, 500, 25});
 }
 
-TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
+TEST_CASE("difficulty: without scaling the host's choice is fixed, whoever joins or leaves") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
@@ -5609,8 +5609,9 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   CHECK(h.session.host() == 2);
   // The new host sets the sliders.
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {325, 75, 250}}, kChannelSession);
-  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 325, 75}};
+  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {325, 75, 250}}, kChannelSession);
+  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 325, 75}, {325, 75, 250, 325, 75}};
+  const DifficultyValues mine = custom.custom;
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{custom});
   h.clear();
   h.join(4, "Darunia");
@@ -5619,21 +5620,21 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   // Back to the automatic scaler: the values follow the players again.
   h.clear();
   h.receive(2, Difficulty{0, true, DifficultyPreset::normal, {}}, kChannelSession);
-  const Difficulty automatic{2, true, DifficultyPreset::normal, auto_difficulty(2)};
+  const Difficulty automatic{2, true, DifficultyPreset::normal, auto_difficulty(2), mine};
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{automatic});
   CHECK(h.difficulty_to(4) == std::vector<Difficulty>{automatic});
   h.clear();
   h.join(5, "Ruto");
-  const Difficulty grown{2, true, DifficultyPreset::normal, auto_difficulty(3)};
+  const Difficulty grown{2, true, DifficultyPreset::normal, auto_difficulty(3), mine};
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{grown});
   CHECK(h.difficulty_to(5) == std::vector<Difficulty>{grown});
   // A preset after the sliders, then custom with new sliders.
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::easy, {500, 400, 300}}, kChannelSession);
-  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::easy, {75, 50, 100, 75, 50}}});
+  h.receive(2, Difficulty{0, false, DifficultyPreset::easy, {}, {500, 400, 300}}, kChannelSession);   // (not custom: not read)
+  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::easy, {75, 50, 100, 75, 50}, mine}});
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {100, 100, 300}}, kChannelSession);
-  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::custom, {100, 100, 300, 100, 100}}});
+  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {100, 100, 300}}, kChannelSession);
+  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::custom, {100, 100, 300, 100, 100}, {100, 100, 300, 100, 100}}});
   // Everyone leaves: the next session starts automatic again.
   for (ConnectionId id : {2u, 4u, 5u}) h.session.disconnected(id, h.now);
   h.collect();
@@ -5641,6 +5642,30 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   h.clear();
   h.join(6, "Nabooru");
   CHECK(h.difficulty_to(6) == std::vector<Difficulty>{Difficulty{}});
+}
+
+TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks with a leave, Custom kept") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(1, Difficulty{0, true, DifficultyPreset::hard, {}}, kChannelSession);
+  const DifficultyValues level = preset_difficulty(DifficultyPreset::hard);
+  const Difficulty two{1, true, DifficultyPreset::hard, scaled_difficulty(level, auto_difficulty(2))};
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});
+  h.clear();
+  h.join(3, "Saria");
+  const Difficulty three{1, true, DifficultyPreset::hard, scaled_difficulty(level, auto_difficulty(3))};
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{three});
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{three});
+  h.clear();
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});
+  // Scaling off: the level's own values.
+  h.clear();
+  h.receive(1, Difficulty{0, false, DifficultyPreset::hard, {}}, kChannelSession);
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{Difficulty{1, false, DifficultyPreset::hard, level}});
 }
 
 TEST_CASE("party wait: off unless chosen, only the host changes it, a newcomer learns it, an empty session goes back") {

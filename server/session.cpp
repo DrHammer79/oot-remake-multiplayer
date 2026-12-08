@@ -1072,7 +1072,8 @@ Difficulty Session::difficulty() const {
   Difficulty d;
   d.set_by = difficulty_set_by_;
   d.auto_scale = difficulty_.auto_scale;
-  d.preset = difficulty_.auto_scale ? DifficultyPreset::normal : difficulty_.preset;
+  d.preset = difficulty_.preset;
+  d.custom = difficulty_.custom;
   d.values = ngplus_difficulty(difficulty_in_force(difficulty_, player_count()), ngplus_);
   return d;
 }
@@ -1113,16 +1114,14 @@ void Session::set_ngplus(std::uint8_t level) {
 
 // The host chooses the difficulty for everyone. Anyone else's is ignored
 // and answered with what is in force, as is a choice that changes nothing.
-// The host's sliders are kept through a preset or the automatic scaler, so
-// custom comes back as it was left.
+// The host's sliders are kept through another level, so Custom comes back as
+// it was left.
 void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m) {
   const bool hosts = hosts_rules(id);
   DifficultyChoice wish = difficulty_;
   wish.auto_scale = m.auto_scale;
-  if (!m.auto_scale) {
-    wish.preset = m.preset;
-    if (m.preset == DifficultyPreset::custom) wish.custom = clamp_difficulty(m.values);
-  }
+  wish.preset = m.preset;
+  if (m.preset == DifficultyPreset::custom) wish.custom = clamp_difficulty(m.custom);
   if (!hosts || wish == difficulty_) {
     if (!hosts) ++stats_.difficulty_refused;
     send(id, kChannelSession, difficulty());
@@ -1135,7 +1134,11 @@ void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m)
   send(id, kChannelSession, now);
   send_to_others(id, kChannelSession, now);
   log("difficulty set by player " + std::to_string(c.number) + ": " +
-      (now.auto_scale ? "automatic" : "fixed") + ", life " + std::to_string(now.values.hp_pct) +
+      std::string(now.preset == DifficultyPreset::easy     ? "easy"
+                  : now.preset == DifficultyPreset::normal ? "normal"
+                  : now.preset == DifficultyPreset::hard   ? "hard"
+                                                           : "custom") +
+      (now.auto_scale ? ", scaled with players" : ", not scaled") + ", life " + std::to_string(now.values.hp_pct) +
       "%, damage " + std::to_string(now.values.damage_pct) + "%, enemies " +
       std::to_string(now.values.count_pct) + "%");
 }

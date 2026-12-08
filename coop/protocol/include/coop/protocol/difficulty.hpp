@@ -3,10 +3,11 @@
 // Difficulty: how much harder the enemies are in a session (docs/protocol.md,
 // "Difficulty"). Values in percent of the game's own: enemy life, the damage
 // enemies deal to players, how many enemies there are, and the bosses' life
-// and damage (bosses and mini-bosses: the automatic scaler grows them faster). The server
-// decides them for everyone: by the number of players until the host sets
-// them, then the host's, whoever joins or leaves. The rules are here so the
-// server and the games cannot differ.
+// and damage (bosses and mini-bosses: the player-count factor grows them
+// faster). The host picks a level (Easy, Normal, Hard, Custom) and whether it
+// scales with the players; Normal with scaling until then. The server decides
+// the values for everyone. The rules are here so the server and the games
+// cannot differ.
 #pragma once
 
 #include <algorithm>
@@ -25,7 +26,7 @@ struct DifficultyValues {
   bool operator==(const DifficultyValues&) const = default;
 };
 
-// What the host picks. `custom` is the three sliders.
+// The level the host picks. `custom` is the three sliders.
 enum class DifficultyPreset : std::uint8_t {
   easy = 0,
   normal = 1,
@@ -78,7 +79,7 @@ constexpr DifficultyValues preset_difficulty(DifficultyPreset preset) {
   return {100, 100, 100};
 }
 
-// The automatic scaler: one player plays the game as it is, and each further
+// The player-count factor: one player plays the level as it is, and each further
 // player adds 40 life, 20 damage and 25 enemies in percent, up to 300, 200
 // and 200 (reached with 6 players). All the enemies' life together then
 // grows about as fast as the number of swords: 1.75 times for 2 players,
@@ -112,41 +113,61 @@ constexpr DifficultyValues auto_difficulty(std::size_t players) {
           static_cast<std::uint16_t>(100u + kAutoBossDamageStep * boss_extra)};
 }
 
-// What a session's difficulty is set to: automatic until the host chooses.
+// What a session's difficulty is set to: Normal, scaled with the players (the
+// menus once called that Automatic), until the host chooses.
 struct DifficultyChoice {
-  bool auto_scale = true;
-  DifficultyPreset preset = DifficultyPreset::normal;  // when not automatic
-  DifficultyValues custom;                             // when the preset is custom
+  bool auto_scale = true;  // the level is multiplied by the player-count factor
+  DifficultyPreset preset = DifficultyPreset::normal;  // the level
+  DifficultyValues custom;                             // when the level is custom
   bool operator==(const DifficultyChoice&) const = default;
 };
 
-// The values in force for `choice` with `players` in the session. Only the
-// automatic scaler looks at `players`: the host's own choice is fixed.
-constexpr DifficultyValues difficulty_in_force(const DifficultyChoice& choice, std::size_t players) {
-  if (choice.auto_scale) return auto_difficulty(players);
+// The level's own values: what one player gets.
+constexpr DifficultyValues level_difficulty(const DifficultyChoice& choice) {
   if (choice.preset == DifficultyPreset::custom) return clamp_difficulty(choice.custom);
   return preset_difficulty(choice.preset);
+}
+
+// `level` times `factor` (both in percent), each kept within its ends.
+constexpr DifficultyValues scaled_difficulty(const DifficultyValues& level, const DifficultyValues& factor) {
+  auto times = [](std::uint16_t a, std::uint16_t b, std::uint16_t least, std::uint16_t most) {
+    const unsigned to = static_cast<unsigned>(a) * b / 100u;
+    return static_cast<std::uint16_t>(std::clamp<unsigned>(to, least, most));
+  };
+  return {times(level.hp_pct, factor.hp_pct, kMinHpPct, kMaxHpPct),
+          times(level.damage_pct, factor.damage_pct, kMinDamagePct, kMaxDamagePct),
+          times(level.count_pct, factor.count_pct, kMinCountPct, kMaxCountPct),
+          times(level.boss_hp_pct, factor.boss_hp_pct, kMinHpPct, kMaxBossHpPct),
+          times(level.boss_damage_pct, factor.boss_damage_pct, kMinDamagePct, kMaxBossDamagePct)};
+}
+
+// The values in force for `choice` with `players` in the session: the level,
+// times the player-count factor when it scales. Without scaling, whoever
+// joins or leaves changes nothing.
+constexpr DifficultyValues difficulty_in_force(const DifficultyChoice& choice, std::size_t players) {
+  if (!choice.auto_scale) return level_difficulty(choice);
+  return scaled_difficulty(level_difficulty(choice), auto_difficulty(players));
 }
 
 // A lobby's difficulty on the relay's room list (docs/protocol.md, "Difficulty"): the host picks it when making
 // the lobby, and the listing carries it so joiners see it before they join. The relay repeats a listing's
 // version u16 as given (the public bit, messages.hpp kPublicListingBit, rides the same way), so the choice goes in
 // bits 8 to 10 of it and the relay needs no change: 0 is a listing that says none (an older host), then
-// automatic, easy, normal, hard, custom. The protocol version is the low byte.
+// automatic (Normal, scaled), easy, normal (not scaled), hard, custom. The list shows the level; whether Easy, Hard
+// or Custom scales is not in it. The protocol version is the low byte.
 inline constexpr std::uint16_t kListingDifficultyShift = 8;
 inline constexpr std::uint16_t kListingDifficultyMask = 0x0700;
 inline constexpr std::uint16_t kListingProtocolMask = 0x00FF;
 enum class ListedDifficulty : std::uint8_t { none = 0, automatic = 1, easy = 2, normal = 3, hard = 4, custom = 5 };
 
 constexpr ListedDifficulty listed_difficulty(const DifficultyChoice& choice) {
-  if (choice.auto_scale) return ListedDifficulty::automatic;
   switch (choice.preset) {
     case DifficultyPreset::easy: return ListedDifficulty::easy;
     case DifficultyPreset::hard: return ListedDifficulty::hard;
     case DifficultyPreset::custom: return ListedDifficulty::custom;
     case DifficultyPreset::normal: break;
   }
-  return ListedDifficulty::normal;
+  return choice.auto_scale ? ListedDifficulty::automatic : ListedDifficulty::normal;
 }
 // `version` (the protocol, with the public bit or not) with `choice` in it.
 constexpr std::uint16_t with_listed_difficulty(std::uint16_t version, const DifficultyChoice& choice) {

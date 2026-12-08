@@ -78,15 +78,15 @@ Values Now();
 std::uint64_t PackValues(const Values& v) noexcept;
 Values UnpackValues(std::uint64_t word) noexcept;
 
-// The menu's rows. A preset or a moved slider turns the automatic scaler
-// off: what the host sets stays, whoever joins or leaves.
+// The menu's rows: the level and "Scale with players" are set apart. A moved
+// slider makes the level Custom.
 enum class Slider : std::uint8_t { hp, damage, count };
 std::string_view PresetName(Preset preset);  // "Easy", "Normal", "Hard", "Custom"
 Choice WithAuto(const Choice& now, bool on);
 Choice WithPreset(const Choice& now, Preset preset);
-// `steps` slider steps up (down when negative) from `in_force`, the values
-// shown now, kept within the slider's ends; the preset becomes custom.
-Choice WithSlider(const Choice& now, const Values& in_force, Slider slider, int steps);
+// `steps` slider steps up (down when negative) from the level's own values
+// (not the scaled ones), kept within the slider's ends; the level becomes custom.
+Choice WithSlider(const Choice& now, Slider slider, int steps);
 
 // "Automatic (3 players): life 180%, damage 140%, enemies 150%",
 // "Hard: life 200%, ...". `players` is only shown with the automatic scaler.
@@ -98,19 +98,20 @@ std::string FormatChoice(const Choice& choice);
 std::optional<Choice> ParseChoice(std::string_view text);
 
 // /difficulty in the chat (docs/play-online.md "Difficulty"): alone, the values
-// in force; the host's /difficulty auto|easy|normal|hard, or /difficulty custom
+// in force; the host's /difficulty auto|easy|normal|hard (auto: Normal, scaled),
+// /difficulty scale on|off, or /difficulty custom
 // <life> <damage> <enemies> (percent, steps of 25 within the sliders' ends).
 // Nothing when the text is not /difficulty ("/difficultyx" is chat).
 struct Command {
     enum class Kind : std::uint8_t { show, change, bad };
     Kind kind = Kind::show;
-    bool auto_scale = false;            // change: the automatic scaler on
-    Preset preset = Preset::normal;     // change, not automatic
+    std::optional<bool> scale;          // change: "Scale with players"
+    std::optional<Preset> preset;       // change: the level
     Values custom;                      // change, Preset::custom
 };
 std::optional<Command> ParseCommand(std::string_view text);
-// The host's choice after the command `change` on `now` (a preset keeps the
-// custom values; the automatic scaler keeps the preset for when it goes off).
+// The host's choice after the command `change` on `now` (a level keeps the
+// custom values and the scaling; scaling keeps the level).
 Choice Applied(const Choice& now, const Command& change);
 
 // ---------------------------------------------------------------------------
@@ -596,11 +597,11 @@ private:
 // Whether a game that hosts sends its kept choice: once per connection, when
 // it was a choice of its own (not the automatic scaler) and nobody has
 // chosen for this session yet. A host who takes over a session keeps what
-// the host before set. `session_auto`: the session is automatic as the server
+// the host before set. `session`: the choice as the server
 // said it; a lobby made with a difficulty (the Host page, coop_server
-// --difficulty) is not, and is never overridden by a kept file at connect.
+// --difficulty) is not Normal and scaled, and is never overridden by a kept file at connect.
 bool OffersKept(bool hosts, std::uint8_t set_by, const std::optional<Choice>& kept, bool offered,
-                bool session_auto);
+                const Choice& session);
 
 // Network thread, from the session's on_event (the network lock is held):
 // DIFFICULTY; a new connection starts with the game as it is.

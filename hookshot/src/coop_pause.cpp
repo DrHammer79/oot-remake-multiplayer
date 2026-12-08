@@ -816,9 +816,11 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.pvp = o.pvp ? 1 : 0;
     h.party_wait = o.party_wait ? 1 : 0;
     // The lobby's difficulty, picked on the Host page (or Host settings) as it is made: the server starts with it, and
-    // the game lists show it (CoopDifficulty::NextLobby: automatic when none was picked).
+    // the game lists show it (CoopDifficulty::NextLobby: Normal, scaled, when none was picked).
     const CoopDifficulty::Choice lobby = CoopDifficulty::NextLobby();
-    h.difficulty = lobby.auto_scale ? 0 : static_cast<std::uint8_t>(static_cast<int>(lobby.preset) + 1);
+    const bool plain = lobby.auto_scale && lobby.preset == CoopDifficulty::Preset::normal;
+    h.difficulty = plain ? 0 : static_cast<std::uint8_t>(static_cast<int>(lobby.preset) + 1);
+    h.difficulty_no_scale = lobby.auto_scale ? 0 : 1;
     h.difficulty_life = lobby.custom.hp_pct;
     h.difficulty_damage = lobby.custom.damage_pct;
     h.difficulty_enemies = lobby.custom.count_pct;

@@ -3945,7 +3945,7 @@ Error decode_body(Reader& r, JoinAllow& m) {
 // u16 boss life (25 to 1600), u16 boss damage (25 to 400).
 Error encode_body(const Difficulty& m, Writer& w) {
   if (m.set_by > kMaxPlayers || static_cast<std::uint8_t>(m.preset) >= kDifficultyPresets ||
-      !valid_difficulty(m.values)) {
+      !valid_difficulty(m.values) || !valid_difficulty(m.custom)) {
     return Error::bad_value;
   }
   w.u8(m.set_by);
@@ -3956,6 +3956,10 @@ Error encode_body(const Difficulty& m, Writer& w) {
   w.u16(m.values.count_pct);
   w.u16(m.values.boss_hp_pct);
   w.u16(m.values.boss_damage_pct);
+  for (const std::uint16_t v : {m.custom.hp_pct, m.custom.damage_pct, m.custom.count_pct, m.custom.boss_hp_pct,
+                                m.custom.boss_damage_pct}) {
+    w.u16(v);
+  }
   return Error::none;
 }
 
@@ -3971,8 +3975,13 @@ Error decode_body(Reader& r, Difficulty& m) {
   COOP_READ(r.u16(m.values.count_pct));
   COOP_READ(r.u16(m.values.boss_hp_pct));
   COOP_READ(r.u16(m.values.boss_damage_pct));
+  COOP_READ(r.u16(m.custom.hp_pct));
+  COOP_READ(r.u16(m.custom.damage_pct));
+  COOP_READ(r.u16(m.custom.count_pct));
+  COOP_READ(r.u16(m.custom.boss_hp_pct));
+  COOP_READ(r.u16(m.custom.boss_damage_pct));
   if (m.set_by > kMaxPlayers || automatic > 1 || preset >= kDifficultyPresets ||
-      !valid_difficulty(m.values)) {
+      !valid_difficulty(m.values) || !valid_difficulty(m.custom)) {
     return Error::bad_value;
   }
   m.auto_scale = automatic == 1;
