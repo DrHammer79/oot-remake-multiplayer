@@ -709,7 +709,7 @@ jobs:
         if: env.COOP_SOAK == '1'
         run: |
           set -o pipefail
-          ./build/tools/coop_test/coop_test --clients 2 --seconds 20 --report-every 5 | tee coop_test.log
+          ./build/tools/coop_test/coop_test --clients 2 --seconds 20 --report-every 5 --port 0 | tee coop_test.log
           grep -q '^result: PASS' coop_test.log
 
   # Co-op on Longshot for Linux and Steam Deck (docs/setup-linux.md): the module as a .so and
