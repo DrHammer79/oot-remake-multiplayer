@@ -749,14 +749,15 @@ try {
     ${function:Get-KitLocalPlayerShape} = { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '960:1080' } }
     $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 27561 'pw-from-game' $s3.Id $result -Restart -Pause 0 6>$null)
     ${function:Restart-KitLocalHost} = $realRestart
-    ${function:Get-KitLocalPlayerShape} = $realShape
     $script:KitLocalNotify = $null
     try { $s3.Kill() } catch { }
     $lostSaid = Read-File $result
     Check ($global:told446.Count -eq 1 -and $global:told446[0] -match 'did not start again' -and $global:told446[0] -match 'Start Squadala') "row 446: lost: the player is told on the screen ($($global:told446 -join ' | '))"
     Check ((Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'game 1 closed to restart and did not start again') 'row 446: lost: the kit''s logs\local-coop.log says it (collect-logs takes logs\*.log)'
     Check ($lostSaid -match '(?m)^started=?$' -and $lostSaid -match '(?m)^failed=2,3?$') "row 446: lost: no game started without its host ($lostSaid)"
+    # (still with player 1's shape: without it the test PC's screen decides whether the restart runs at all)
     $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' $sleeper.Id $result -Restart -Pause 0 6>$null)
+    ${function:Get-KitLocalPlayerShape} = $realShape
     Check ((Read-File $result) -match '(?m)^problem=Game 1 \(process \d+\) was not found') 'row 446: Add-KitLocalCoop -Restart: a restart that did not happen is the page''s problem line; the others still start'
     Check ((Read-File $result) -match '(?m)^failed=2\r?$') 'row 446: Add-KitLocalCoop -Restart: player 2 still tried (this made-up exe does not start)'
     Check ($start.Contains('-Restart:$Restart') -and $start.Contains('[switch]$Restart')) 'row 446: local-coop-start.ps1 passes -Restart on'
@@ -1047,9 +1048,14 @@ try {
     $script:KitLocalNotify = { param($t) $global:told508 += $t }
     $realRestart = ${function:Restart-KitLocalHost}
     ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'restarted'; Game = [pscustomobject]@{ HasExited = $true; Id = 0; ExitCode = 5 }; Why = ''; Since = (Get-Date) } }
+    # (player 1's part given a shape, as row 446 above: Add-KitLocalCoop restarts game 1 only then. A CI runner's 1024x768
+    # screen tiles 3 players into 512x364 parts with no shape (client 0,0), so nothing was restarted, started or said)
+    $realShape = ${function:Get-KitLocalPlayerShape}
+    ${function:Get-KitLocalPlayerShape} = { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '960:1080' } }
     $global:l508 = @()
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 4242 $res508 -Restart -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     ${function:Restart-KitLocalHost} = $realRestart
+    ${function:Get-KitLocalPlayerShape} = $realShape
     $script:KitLocalNotify = $null
     $said = Read-File $res508
     Check ($global:l508.Count -eq 0 -and $said -match '(?m)^failed=2,3\r?$' -and $global:told508.Count -eq 1 -and $global:told508[0] -match 'game 1 \(the host\) closed right after its start \(exit code 5\)') "row 508: a restarted game 1 closed during its wait: no other game started, the player told ($($global:told508 -join ' | '))"
