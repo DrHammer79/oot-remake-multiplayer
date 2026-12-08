@@ -1,7 +1,9 @@
-# Heroes vs Villains (design, not built)
+# Heroes vs Villains (partly built, not playable yet)
 
-Status: design only (2026-12-08; updated with the human's answers the same day). Nothing here is in the code yet. Every point marked **[game]** can only be proven by
-a game run; everything else is proven by unit tests.
+Status (2026-12-08): built and covered by unit tests: the messages, the server's rules (sides, takes, rounds, who may
+hurt whom), the host's options in the menus, and `/side` and `/round`. Not built: the game's side of it, the spirit and
+taking an enemy, so a Villain cannot fight yet. The mode is off unless the host turns it on. Every point marked
+**[game]** can only be proven by a game run.
 
 ## The idea
 
