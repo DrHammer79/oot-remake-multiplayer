@@ -101,5 +101,23 @@ std::filesystem::path GameFile(const std::filesystem::path& profile);
 void SetBoot(List list);
 std::optional<List> Boot();
 
+// The module's own switches (CoopMods::Loader::AskOn: a randomizer seed, the seed gate) asked while no Squadala window
+// could make them: a game the kit starts has no window, so they wait for the next start, whose boot call
+// (CoopStartMerge::BootSwitches) makes them in profile.json before the game reads it. One a line,
+// "on<TAB><id><TAB><path>" or "off<TAB><id><TAB><path>" (path: the entry's "mods/<folder>"); the last line of an id wins.
+// In <profile>/squadala/ (CoopStartMerge::SavedHome), each profile its own (local co-op's profileB-D too).
+inline constexpr const char* kSwitchFile = "coop-switch.txt";
+struct Switch {
+    std::string id;
+    std::string path;
+    bool on = false;
+};
+std::filesystem::path SwitchFile(const std::filesystem::path& profile);
+std::vector<Switch> ParseSwitches(std::string_view text);
+std::string SwitchesText(const std::vector<Switch>& switches);
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile);
+// One switch added to the profile's file (an earlier one of the same id replaced). false and `error`: not written.
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error);
+
 }  // namespace CoopProfileMods
 #endif

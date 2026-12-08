@@ -653,7 +653,7 @@ bool SeedRowsOff(const std::string& keep, std::string* problem) {
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
         if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
-            ok = g_loader->SetOn(r.name, false, problem) && ok;
+            ok = g_loader->AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
         }
     }
     return ok;
