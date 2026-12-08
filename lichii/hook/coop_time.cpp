@@ -25,12 +25,15 @@
 #include <variant>
 #include <vector>
 
+#include <fmt/format.h>
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/memory.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop/host/game_flags.hpp"
 #include "coop_every.h"
+#include "coop_flags.h"
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_time_sync.h"
@@ -143,6 +146,9 @@ struct Glue {
     bool nudges_off_logged = false;
     std::uint64_t catch_ups_logged = 0;
     std::uint64_t catch_ups_dropped_logged = 0;
+    // fix-time-night-days: the game's own time locks, logged when they change.
+    std::optional<GameTimeLocks> locks_logged;
+    std::uint64_t locks_at = 0;
     Sync sync;
     Setter setter;
 
@@ -178,6 +184,47 @@ struct Glue {
             });
         }
         LOG_INFO(Core, "coop: time {}", on ? "shared" : "off (LICHII_COOP_TIME=0)");
+    }
+
+    static constexpr std::uint64_t kLocksEveryUs = 2'000'000;
+
+    // fix-time-night-days (player report 2026-12-08): the game's clock gate and
+    // Biggoron's Claim Check wait read flags co-op never writes. One line each
+    // time they change, with the time object's two elapsed words (T + 0xc,
+    // T + 0x10: whole minutes and the seconds carried) that the 72 h wait
+    // counts, so a player's log says whether the game's lock held the clock.
+    void LogLocks(Core::System& system, std::uint64_t main, std::uint32_t seconds) {
+        CoopHook::EmulatorMemory game(system.ApplicationMemory(), main);
+        coop::host::GameFlags flags(game);
+        GameTimeLocks locks;
+        locks.first_night = flags.get_bool(kFirstNightFlag);
+        locks.arrived = flags.get_bool(kArrivedFlag);
+        locks.deku_quest = flags.get_enum(kDekuQuest);
+        locks.stamp = flags.get_uint(kBiggoronStamp);
+        locks.trade_step = flags.get_enum(kTradeStep);
+        if (locks_logged && *locks_logged == locks) {
+            return;
+        }
+        locks_logged = locks;
+        auto& memory = system.ApplicationMemory();
+        const auto world = Get<std::uint64_t>(memory, main + kWorldMgrPtr);
+        const auto time = world && *world != 0 ? Get<std::uint64_t>(memory, *world + kTimeObject) : std::nullopt;
+        const auto elapsed =
+            time && *time != 0 ? Get<std::array<std::uint32_t, 2>>(memory, *time + 0xc) : std::nullopt;
+        const auto b = [](const std::optional<bool>& v) { return v ? (*v ? "1" : "0") : "?"; };
+        const auto x = [](const std::optional<std::uint32_t>& v) {
+            return v ? fmt::format("{:#x}", *v) : std::string("?");
+        };
+        const auto gate = ClockGateHolds(locks);
+        LOG_INFO(Core,
+                 "coop: time: the game's time locks: first adult night {}, Hyrule Field arrived {}, quest {}: "
+                 "clock gate {}; Claim Check stamp {} (trade step {}), elapsed words {}, clock {:02}:{:02} "
+                 "(fix-time-night-days)",
+                 b(locks.first_night), b(locks.arrived), x(locks.deku_quest),
+                 gate ? (*gate ? "HOLDS (the game stops its clock at 20:00)" : "open") : "not known",
+                 x(locks.stamp), x(locks.trade_step),
+                 elapsed ? fmt::format("{:08x} {:08x}", (*elapsed)[0], (*elapsed)[1]) : std::string("?"),
+                 seconds / 3600, seconds / 60 % 60);
     }
 
     // Seconds since midnight, or nullopt.
@@ -293,6 +340,10 @@ struct Glue {
                 test_drift.reset();
                 return;  // the next tick reads the moved clock
             }
+        }
+        if (now && now_us - locks_at >= kLocksEveryUs) {
+            locks_at = now_us;
+            LogLocks(system, main, *now);
         }
         std::vector<coop::protocol::Message> send;
         if (const std::uint64_t set = TakeGameSet(); set != 0) {
