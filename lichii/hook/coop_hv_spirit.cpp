@@ -6,6 +6,7 @@
 
 #include "coop_enemy_forms.h"
 #include "coop_teleport.h"
+#include "coop/protocol/scene_place.hpp"
 
 namespace CoopHvSpirit {
 namespace {
@@ -31,9 +32,9 @@ bool Beside(const Input& in, const CoopDbno::Teammate& t) {
     if (!t.scene || !in.scene || !coop::protocol::same_place(*t.scene, *in.scene) || !t.position) {
         return false;
     }
-    const float dx = t.position->x - in.position.x;
-    const float dy = t.position->y - in.position.y;
-    const float dz = t.position->z - in.position.z;
+    const float dx = (*t.position)[0] - in.position[0];
+    const float dy = (*t.position)[1] - in.position[1];
+    const float dz = (*t.position)[2] - in.position[2];
     return dx * dx + dy * dy + dz * dz <= kBesideM * kBesideM;
 }
 
