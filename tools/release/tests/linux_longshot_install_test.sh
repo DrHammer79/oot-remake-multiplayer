@@ -162,6 +162,9 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     list=$(python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$zip")
     check 'the log zip has Squadala'\''s game log and coop.ini' bash -c 'grep -qx game/logs/longshot_log.txt <<<"$1" && grep -qx game/coop.ini <<<"$1"' _ "$list"
     check 'the log zip also has the other game folder'\''s log' grep -qx game/other-2/longshot_log.txt <<<"$list"
+    check 'problem reports find the same game folder (lib.sh'\''s squadala_home)' eq "$(python3 -c '
+import sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import problem_report as pr
+print(pr.Kit(__import__("pathlib").Path(sys.argv[1])).squadala_game())' "$kit")" "$ver/builds/sq"
 fi
 
 ((failed == 0)) || { echo "$failed failed"; exit 1; }
