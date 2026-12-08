@@ -150,3 +150,34 @@ TEST_CASE("profile mods: the puppet pack's folder and row name, v4 by LONGSHOT_P
         CHECK(CoopProfileMods::PackDir(game) == std::filesystem::path("prof") / "mods" / "coop-puppet");
     }
 }
+
+TEST_CASE("profile mods: Longshot 4's game file is profile.json \"game\" (design-v4-kit-mods-p2b)") {
+    const auto dir = ModTestDir("profile_mods_game");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    const auto put = [&](const std::string& text) {
+        std::ofstream(dir / kFile, std::ios::binary) << text;
+    };
+    CHECK(GameFile(dir).empty());   // no profile.json
+    CHECK(GameFile({}).empty());    // no profile (v3)
+    const std::filesystem::path abs = dir / "OoT 1.1.1.nup";
+    std::string quoted = abs.generic_string();
+    put("{\"mods\": [], \"game\": \"" + quoted + "\"}");
+    CHECK(GameFile(dir) == std::filesystem::path(quoted));
+    put("\xEF\xBB\xBF{\"game\": \"games\\\\oot.nup\"}");   // a byte order mark; "games\\oot.nup" unescaped
+    CHECK(GameFile(dir) == dir / "games\\oot.nup");
+    put("{\"game\": \"oot.nup\"}");                     // relative: under the profile
+    CHECK(GameFile(dir) == dir / "oot.nup");
+    put("{\"mods\": []}");
+    CHECK(GameFile(dir).empty());
+    put("{\"game\": 3}");
+    CHECK(GameFile(dir).empty());
+    put("{\"game\": \"\"}");
+    CHECK(GameFile(dir).empty());
+    put("not json");
+    CHECK(GameFile(dir).empty());
+    put("[\"game\"]");
+    CHECK(GameFile(dir).empty());
+    std::filesystem::remove_all(dir, ec);
+}

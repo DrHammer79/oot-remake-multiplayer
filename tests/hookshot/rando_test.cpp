@@ -806,15 +806,75 @@ TEST_CASE("rando: a guest restarted on the host's seed is not told to restart ag
     CHECK(rando.TakeLines() == std::vector<std::string>{SwitchLine(false)});
 }
 
+TEST_CASE("rando: Longshot 4's game file (the profile's .nup) is the game, before any romfs (design-v4-kit-mods-p2b)") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
+    World w;
+    const fs::path nup = w.base / "profile" / "OoT 1.1.1.NUP";
+    Put(nup, "package");
+    CHECK(FindGame("", w.base, nup) == nup);                       // v4: the .nup, though <game>\romfs is there (B2)
+    CHECK(FindGame("", w.base / "a" / "b", nup) == nup);           // v4: no romfs at all
+    CHECK_FALSE(FindGame("", w.base / "a" / "b", w.base / "gone.nup"));   // the profile's file is missing
+    CHECK(FindGame("", w.base, w.base / "gone.nup") == w.game);    // (missing: the old places still count)
+    CHECK(FindGame("", w.base, {}) == w.game);                     // v3: no game file, romfs as before
+    // A named place: a game folder, or a .nup/.nx file; anything else is said, not passed over.
+    CHECK(FindGame(CoopMods::ToUtf8(nup), w.base / "a" / "b") == nup);
+    const fs::path nx = w.base / "game.nx";
+    Put(nx, "package");
+    CHECK(FindGame(CoopMods::ToUtf8(nx), w.base, nup) == nx);       // the setting comes before the profile's file
+    const fs::path txt = w.base / "game.txt";
+    Put(txt, "text");
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(txt), w.base, nup));
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(w.base / "missing.nup"), w.base, nup));
+    CHECK(BuildArgs("s.ootrr", nup, "C:/mods", "randomizer-ab")[2] == CoopMods::ToUtf8(nup));   // verbatim to ootrr build
+
+    // The whole build on v4: no romfs, the .nup goes to ootrr build.
+    std::error_code ec;
+    fs::remove_all(w.game, ec);
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando::Hooks hooks = w.Hooks();
+    hooks.game_file = nup;
+    Rando rando(loader, hooks);
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.ootrr)));
+    REQUIRE(loader.Set(kFolder, "seed", "NUP1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    CHECK(w.runs[1].find(L"OoT 1.1.1.NUP") != std::wstring::npos);
+    CHECK(On(loader, "randomizer-NUP1"));
+}
+
+TEST_CASE("rando: Longshot 4 with no game file says where the .nup comes from") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;
+    World w;
+    std::error_code ec;
+    fs::remove_all(w.game, ec);
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando::Hooks hooks = w.Hooks();
+    hooks.squadala_home = w.base / "squadala";
+    hooks.game_file = w.base / "gone.nup";
+    Rando rando(loader, hooks);
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.ootrr)));
+    REQUIRE(loader.Set(kFolder, "seed", "NUP2"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(rando.Status().find("your game file (the .nup in Squadala's profile) is not there") != std::string::npos);
+    CHECK(w.runs.empty());   // found before OOTRR runs at all
+    CHECK_FALSE(On(loader, "randomizer-NUP2"));
+}
+
 TEST_CASE("rando: the kit's own OOTRR and game files are found with no setting") {
     if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
     World w;
     Put(w.base / "tools" / "ootrr" / OotrrName(), "MZ");  // where the kit's build puts it (hookshot\OOTRR.txt)
     CHECK(FindOotrr("", w.base, w.mods) == w.base / "tools" / "ootrr" / OotrrName());
-    CHECK(FindGameFolder("", w.base) == w.game);  // <game>\romfs, unpacked by the kit's build
-    CHECK(FindGameFolder("", w.base / "bin") == w.game);  // the program in <game>/bin
-    CHECK_FALSE(FindGameFolder("", w.base / "a" / "b"));
-    CHECK_FALSE(FindGameFolder(CoopMods::ToUtf8(w.base / "elsewhere"), w.base));  // a wrong setting is not passed over
+    CHECK(FindGame("", w.base) == w.game);  // <game>\romfs, unpacked by the kit's build
+    CHECK(FindGame("", w.base / "bin") == w.game);  // the program in <game>/bin
+    CHECK_FALSE(FindGame("", w.base / "a" / "b"));
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(w.base / "elsewhere"), w.base));  // a wrong setting is not passed over
     CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
     loader.Start();
     Rando rando(loader, w.Hooks());
