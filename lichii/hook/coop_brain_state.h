@@ -109,8 +109,8 @@ inline constexpr std::uint32_t kTargetSlotCount = 16;
 // The kinds carried now (all go as the wire's s32). cct_move (row 287) is no blackboard key: the index of the move
 // state the actor's physics character controller is in (coop_move_probe.h's chain), put in through the game's own
 // change (coop_move_state.h).
-// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in the actor's Target slot
-// (RollTargetSlot) its own move set at its start, as float bits.
+// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in one of the actor's Target slots (the
+// slot its kAimSlots row names), as float bits.
 enum class Kind : std::uint8_t { s32, boolean, cct_move, target_x, target_y, target_z };
 constexpr bool IsTarget(Kind k) { return k == Kind::target_x || k == Kind::target_y || k == Kind::target_z; }
 
@@ -182,6 +182,40 @@ inline constexpr Key kCctMoveKey = MakeKey("", "Coop_PhysicsCctMoveState", Kind:
 // hits a wall. That place is the old owner's game's alone: carried (its three axes), a game made his owner mid-roll
 // has it put into its own slot, so his roll goes on to where it was heading (CoopBossNative MadeOurs::roll_on).
 inline constexpr std::uint32_t kRollTargetSlot = 1;
+
+// SH2 (design-boss-sync-child P2, shared by every boss design): a boss's aim. A move that fires reads its place from
+// one of the boss's Target slots, and only the owner's AI (its actionseq) sets it there: a copy's slot keeps its own
+// stale place, so the copy's split shot goes another way. A row names the actor, the slot and the carried keys (kKeys
+// rows of Kind::target_x/_y/_z, in that order) holding the owner's place. On a copy (Table::Step) the owner's place is
+// written into that slot as it is (no setter, no call: the game's slot set has no callable form), only into a slot
+// that already holds a place, never while the copy runs its own changes (runs_own: our event, ...). The row 361
+// hand-over put-in uses the same rows. A row only where the node that reads the slot is named:
+// - King Dodongo: his fire (DungeonBossDodongo.action.basicattack [5]) aims at slot 1, the slot his roll leg sets.
+// Not rows (no Target-slot place is read): Barinade's beam (Barinade.action.BasicAttack [2] QueryBSAGetActionVerbArgs
+// gives the place of the ACTOR in verb TargetSlot 0, each game's own; the beam module aims at that), Phantom Ganon's
+// thunder and Volvagia's hole (adult1 r4), Twinrova and Ganondorf (adult2 C6).
+struct AimSlot {
+    std::string_view actor;
+    std::uint32_t slot = 0;
+    std::array<std::uint32_t, 3> keys{};  // KeyId of the x, y, z keys
+};
+inline constexpr std::array kAimSlots{
+    AimSlot{"Enemy_DungeonBoss_Dodongo", kRollTargetSlot,
+            {KeyId("Coop_RollTargetPosX"), KeyId("Coop_RollTargetPosY"), KeyId("Coop_RollTargetPosZ")}},
+};
+// Where a target key's value lives: its row's slot and the axis (0 x, 1 y, 2 z). Nothing: no row has it.
+struct AimAxis {
+    std::uint32_t slot = 0;
+    std::uint32_t axis = 0;
+};
+constexpr std::optional<AimAxis> AimAxisOf(std::string_view actor, std::uint32_t key) {
+    for (const AimSlot& row : kAimSlots) {
+        for (std::uint32_t i = 0; i < row.keys.size(); ++i) {
+            if (row.actor == actor && row.keys[i] == key) return AimAxis{row.slot, i};
+        }
+    }
+    return std::nullopt;
+}
 
 // What a boss chooses its next move from: counters, indexes, the way round, a phase, a forced next move. Not the
 // one-frame triggers its actions raise from its own contacts, not what follows from its place or animation (those
@@ -351,6 +385,27 @@ constexpr bool WatchFits() {
 }
 static_assert(WatchFits());
 
+// SH2: every target key of kKeys is one axis of one kAimSlots row (of its own actor, its own axis), and every row's
+// keys are carried kKeys rows.
+constexpr bool AimRowsFit() {
+    for (const Key& k : kKeys) {
+        if (!IsTarget(k.kind)) continue;
+        const auto at = AimAxisOf(k.boss, k.id);
+        const std::uint32_t axis = k.kind == Kind::target_x ? 0 : k.kind == Kind::target_y ? 1 : 2;
+        if (!at || at->axis != axis) return false;
+    }
+    for (const AimSlot& row : kAimSlots) {
+        if (row.slot >= addr::kTargetSlotCount) return false;
+        for (const std::uint32_t id : row.keys) {
+            bool found = false;
+            for (const Key& k : kKeys) found = found || (k.boss == row.actor && k.id == id && IsTarget(k.kind));
+            if (!found) return false;
+        }
+    }
+    return true;
+}
+static_assert(AimRowsFit());
+
 // The keys of one actor, in id order, the wire's: its blackboard keys of kKeys and kCctMoveKey.
 std::vector<Key> KeysOf(std::string_view boss);
 // design-boss-sync-adult2 P0: the keys of kWatchKeys of one actor (its fight line's watched keys).
@@ -383,6 +438,8 @@ struct Counts {
     std::uint64_t unread = 0;    // a boss whose blackboard or keys were not found
     std::uint64_t moves = 0;     // row 287: CCT move states put in through the game's change (counted in `put` too)
     std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
+    std::uint64_t aims = 0;           // SH2: a copy's aim slot set to its owner's place (whole places, not axes)
+    std::uint64_t aims_unplaced = 0;  // SH2: owner places left alone: no place in the copy's slot (it aims as its own)
     std::uint64_t copy_back = 0;     // boss-copy-sync: a copy's own value put back to its owner's (not in `put`)
     std::uint64_t copy_refused = 0;  // boss-copy-sync: ... that the game's setter left alone (a locked key)
     std::uint64_t made_ours = 0;        // fix-528 phase 1: a boss made ours (role copy -> owner)
@@ -393,7 +450,7 @@ struct Counts {
 // them in) but reads and writes its own blackboard: a value of a carried s32 or bool key that differs from the
 // owner's newest is the copy's own write, and is put back to the owner's once it has differed kCopyBackFrames frames
 // (the owner's next samples, 50 ms apart, may still bring the same change: no tug of war with them). Not the CCT move
-// state and not the target place (the copy's body and roll follow the owner's motion, coop_objects), not a key either
+// state and not the target place (the copy's body follows the owner's motion; its aim slot: Aim, SH2), not a key either
 // side did not read. `differ`: the frame each key was first seen differing (updated: keys that agree are dropped);
 // `frame` now. The values due, in key order; a bool as 0 or 1.
 inline constexpr std::uint64_t kCopyBackFrames = 6;
@@ -485,6 +542,9 @@ private:
         // often each row's copy write was put back (by key id), for its fight line.
         std::vector<Slot> watch;
         std::map<std::uint32_t, std::uint64_t> back_by_key;
+        // SH2: by aim slot, the owner's place its last note named (a note per new place of the owner's: each aim)
+        std::map<std::uint32_t, std::array<std::int32_t, 3>> aim_said;
+        std::uint32_t aim_notes = 0;
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
@@ -497,8 +557,10 @@ private:
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e, std::span<const Slot> slots);
     // design-boss-sync-adult2 P0: the entry's fight line, when its blackboard holds a row or a watched key.
     void FightLineOf(CoopPuppet::Guest& guest, Entry& e);
-    // Row 361: where the actor's Target slot kRollTargetSlot holds its place (0: no component, or no place in it).
-    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor);
+    // Row 361: where the actor's Target slot `slot` holds its place (0: no component, or no place in it).
+    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
+    // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
+    void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by actor
