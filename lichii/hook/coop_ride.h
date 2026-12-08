@@ -137,6 +137,8 @@ public:
     // Network thread.
     void Receive(const coop::protocol::PlayerRide& ride, std::uint64_t now_us);
     void Forget(std::uint8_t number);  // the player left
+    // anim-sync-all P3: player `number`'s last PLAYER_RIDE flags (kRideRiding, kRideFree), 0 when off or stale.
+    std::uint8_t FlagsOf(std::uint8_t number, std::uint64_t now_us);
 
     // Present thread. `remotes`: CoopPuppet::Collect, as the puppets plan.
     // `live_puppets`: CoopPuppet::LivePuppets (bit n: puppet n is live and

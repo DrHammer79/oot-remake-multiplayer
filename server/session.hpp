@@ -625,6 +625,9 @@ struct Stats {
   std::uint64_t pvp_strikes_relayed = 0;  // PVP_STRIKE passed on to its victim
   std::uint64_t pvp_strikes_dropped = 0;  // PvP off, not native, other scene, no fresh place, not its object
   std::uint64_t pvp_strikes_flood = 0;    // past kPvpStrikesPerSecond from one attacker
+  std::uint64_t horse_hits_relayed = 0;   // HORSE_HIT passed on to the horse's player
+  std::uint64_t horse_hits_dropped = 0;   // no fresh ride, other scene, ridden with PvP off, to itself
+  std::uint64_t horse_hits_flood = 0;     // past kHorseHitsPerSecond from one hitter
   std::uint64_t pvp_results_relayed = 0;  // PVP_RESULT passed on to the victim's scene
   std::uint64_t pvp_results_dropped = 0;  // no strike in flight with that attacker and seq
   std::uint64_t handover_chased = 0;      // asked because a copy chased its player
@@ -862,6 +865,12 @@ class Session {
     bool pvp_native = false;
     // As an attacker: when its last PVP_STRIKEs came (the last second).
     std::deque<std::uint64_t> pvp_strike_times;
+    // PLAYER_RIDE (anim-sync-all P3): when its last came and its flags (kRideRiding, kRideFree; 0 off), so a
+    // HORSE_HIT reaches it only while its horse is out.
+    std::uint64_t ride_us = 0;
+    std::uint8_t ride_flags = 0;
+    // As a hitter: when its last HORSE_HITs came (the last second).
+    std::deque<std::uint64_t> horse_hit_times;
     // As a victim: strikes relayed to it and not answered yet. A PVP_RESULT
     // is relayed only for one of these, once.
     struct PvpPending {
@@ -1201,6 +1210,7 @@ class Session {
                std::uint64_t now_us);
   // Native puppets phase 4 (docs/protocol.md "PvP on real bodies"):
   // PVP_STRIKE to its victim, PVP_RESULT to the victim's scene.
+  void on_horse_hit(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   void on_pvp_strike(ConnectionId id, Connection& c, protocol::Message& message,
                      std::uint64_t now_us);
   void on_pvp_result(ConnectionId id, Connection& c, protocol::Message& message,
