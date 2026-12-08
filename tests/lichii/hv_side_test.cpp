@@ -17,6 +17,9 @@ TEST_CASE("hv side: /side and /round parse, other words go as chat") {
     CHECK(*Parse("/side hero") == Command{Command::Kind::side, 0});
     CHECK(*Parse("/side switch") == Command{Command::Kind::side, proto::kHvSideOther});
     CHECK(Parse("/side blue")->kind == Command::Kind::side_bad);
+    CHECK(*Parse("/side Mido The Great villain") == Command{Command::Kind::side_set, 1, "mido the great"});
+    CHECK(*Parse("/side #3 hero") == Command{Command::Kind::side_set, 0, "#3"});
+    CHECK(Parse("/side mido blue")->kind == Command::Kind::side_bad);
     CHECK(Parse("/round")->kind == Command::Kind::round_show);
     CHECK(Parse("/round start")->kind == Command::Kind::round_start);
     CHECK(Parse("/round stop")->kind == Command::Kind::round_stop);

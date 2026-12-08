@@ -127,6 +127,10 @@ HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us)
     tell_round(r, now_us);
     return r;
   }
+  // Who picks changed: switches still waiting were asked under the other rule.
+  if (was.host_sides != s.host_sides) {
+    for (auto& [n, p] : players_) p.wants.reset();
+  }
   // Rounds turned off: a running round is over, no winner (nothing else could end it).
   if (!s.rounds && phase_ == RoundPhase::running) end_round(RoundWinner::none, now_us, r);
   // The host lowered the number: the newest Villains become Heroes (in a running round, at its end).
@@ -191,6 +195,10 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
     answer(SideReason::mode_off);
     return r;
   }
+  if (settings_.host_sides) {
+    answer(SideReason::host_picks);
+    return r;
+  }
   const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
   if (want == p.side) {
     p.wants.reset();
@@ -209,6 +217,33 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
   if (p.side == HvSide::hero && p.dbno != DbnoState::up) {  // a downed Hero switches once up
     p.wants = want;
     answer(SideReason::downed);
+    return r;
+  }
+  release(player, PossessReason::none, 0, now_us, r);
+  become(player, want, SideReason::taken, now_us);
+  tell_sides(r);
+  tell_round(r, now_us);
+  check_end(now_us, r);
+  return r;
+}
+
+HvResult HeroesVillains::assign(std::uint8_t player, std::uint8_t side, std::uint64_t now_us) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (it == players_.end() || !on() || !settings_.host_sides) return r;
+  Player& p = it->second;
+  const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
+  if (want == p.side) {
+    p.wants.reset();
+    return r;
+  }
+  if (p.side == HvSide::hero && p.dbno != DbnoState::up) {
+    p.wants = want;
+    SideState s = side_state();
+    for (SideEntry& e : s.players) {
+      if (e.player == player) e.reason = SideReason::downed;
+    }
+    r.out.push_back({player, s});
     return r;
   }
   release(player, PossessReason::none, 0, now_us, r);
@@ -238,10 +273,10 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   }
   if (state == DbnoState::up) {
     p.out = false;
-    if (p.wants && phase_ != RoundPhase::running) {
+    if (p.wants && (phase_ != RoundPhase::running || settings_.host_sides)) {
       const HvSide want = *p.wants;
       p.wants.reset();
-      if (want != HvSide::villain || villains() < settings_.villains) {
+      if (want != HvSide::villain || settings_.host_sides || villains() < settings_.villains) {
         become(player, want, SideReason::taken, now_us);
         tell_sides(r);
         tell_round(r, now_us);
@@ -343,7 +378,7 @@ HvResult HeroesVillains::gone(std::uint8_t player, std::uint64_t now_us) {
 
 bool HeroesVillains::lower_villains(std::uint64_t now_us, HvResult& r) {
   bool lowered = false;
-  while (villains() > settings_.villains) {
+  while (!settings_.host_sides && villains() > settings_.villains) {   // (the host's picks override the number)
     auto newest = players_.end();
     for (auto it = players_.begin(); it != players_.end(); ++it) {
       if (it->second.side == HvSide::villain &&
@@ -363,7 +398,7 @@ bool HeroesVillains::apply_wants(std::uint64_t now_us) {
   for (const HvSide pass : {HvSide::hero, HvSide::villain}) {  // Villains leaving free their places first
     for (auto& [n, p] : players_) {
       if (p.wants != pass || (p.side == HvSide::hero && p.dbno != DbnoState::up)) continue;
-      if (pass == HvSide::villain && villains() >= settings_.villains) {
+      if (pass == HvSide::villain && !settings_.host_sides && villains() >= settings_.villains) {
         p.wants.reset();
         continue;
       }

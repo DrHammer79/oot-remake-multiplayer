@@ -4120,8 +4120,13 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(encode(Message{sides}, out) == Error::bad_value);
   sides.players = {SideEntry{1, static_cast<HvSide>(2), SideReason::taken}};
   CHECK(encode(Message{sides}, out) == Error::bad_value);
-  sides.players = {SideEntry{1, HvSide::hero, static_cast<SideReason>(6)}};
+  sides.players = {SideEntry{1, HvSide::hero, static_cast<SideReason>(7)}};
   CHECK(encode(Message{sides}, out) == Error::bad_value);
+
+  CHECK(check_received(Message{SideSet{16, kHvSideOther}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
+  CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
+  CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
 
   const PossessAsk ask{0, ObjectId{ObjectKind::placed, 0, 7}, "Enemy_Stalfos", {1.0f, 0.0f, -2.0f}, 96};
   const Bytes b = must_encode(Message{ask});

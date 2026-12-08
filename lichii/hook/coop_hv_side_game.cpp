@@ -4,6 +4,7 @@
 
 #include "coop_hv_side_game.h"
 
+#include <cctype>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -55,7 +56,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
     std::string line;
     session.with_client([&](coop::net::Client& client) {
         const bool side = command->kind == Kind::side_show || command->kind == Kind::side ||
-                          command->kind == Kind::side_bad;
+                          command->kind == Kind::side_bad || command->kind == Kind::side_set;
         if (client.state() != coop::net::State::connected) {
             line = side ? "side: not connected" : "round: not connected";
             return;
@@ -73,6 +74,35 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
                 line = "side: could not be sent";
             }
             return;   // (the server's SIDE_STATE shows the change)
+        case Kind::side_set: {
+            if (!client.is_host()) {
+                line = "side: only the host sets another player's side";
+                return;
+            }
+            if (!hv.on) {
+                line = g.book.SideLine(client.player_number(), false);
+                return;
+            }
+            if (!hv.host_sides) {
+                line = "side: set Sides to Host assigns first (Game modes)";
+                return;
+            }
+            std::uint8_t who = 0;
+            for (const auto& p : client.players()) {
+                std::string name = p.nickname;
+                for (char& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (command->target == "#" + std::to_string(p.number) || command->target == name) {
+                    who = p.number;
+                    break;
+                }
+            }
+            if (who == 0) {
+                line = "side: no player called " + command->target;
+            } else if (!client.send(proto::SideSet{who, command->side})) {
+                line = "side: could not be sent";
+            }
+            return;
+        }
         case Kind::round_start:
         case Kind::round_stop: {
             if (!client.is_host()) {
@@ -143,6 +173,12 @@ std::vector<std::string> TakeLines() {
     std::vector<std::string> out;
     out.swap(g.lines);
     return out;
+}
+
+proto::HvSide SideOf(std::uint8_t player) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.book.SideOf(player);
 }
 
 proto::HvSide MySide() {

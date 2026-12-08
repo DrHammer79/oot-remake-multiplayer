@@ -476,3 +476,37 @@ TEST_CASE("heroes villains: nothing is takeable in a boss room") {
     CHECK(hv.check_take(2, kEnemy, kind, t, 0) == PossessReason::event_or_boss_room);
   }
 }
+
+TEST_CASE("heroes villains: the host assigns the sides, past the number, in a round, downed and joining late") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  s.host_sides = true;
+  CHECK(hv_settings_of(hv_setting_entries(s)).host_sides);
+  HeroesVillains hv = with(3, s);
+  HvResult r = hv.pick(2, 1, 0);  // a player's own pick: refused
+  CHECK(hv.side(2) == HvSide::hero);
+  CHECK(entry(all_of<SideState>(r, 2)[0], 2)->reason == SideReason::host_picks);
+  hv.assign(2, 1, 0);
+  hv.assign(3, 1, 0);  // past the number
+  CHECK(hv.side(2) == HvSide::villain);
+  CHECK(hv.side(3) == HvSide::villain);
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  hv.assign(3, kHvSideOther, 0);  // the host changes it in the round
+  CHECK(hv.side(3) == HvSide::hero);
+  hv.join(4, 0);
+  hv.assign(4, 1, 0);  // a late joiner
+  CHECK(hv.side(4) == HvSide::villain);
+  hv.dbno(3, DbnoState::downed, 0);
+  hv.assign(3, 1, 0);  // downed: once up
+  CHECK(hv.side(3) == HvSide::hero);
+  hv.dbno(3, DbnoState::up, 0);
+  CHECK(hv.side(3) == HvSide::villain);
+  // Back to Players pick: after the round the number counts again, and assign does nothing.
+  s.host_sides = false;
+  hv.set_settings(s, 0);
+  r = HvResult{};
+  REQUIRE(hv.round_from(true, 0, 0, r));
+  hv.set_settings(s, 0);
+  CHECK(hv.assign(1, 1, 0).out.empty());
+  CHECK((hv.side(3) == HvSide::hero || hv.side(4) == HvSide::hero));
+}

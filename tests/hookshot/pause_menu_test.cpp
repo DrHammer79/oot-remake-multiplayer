@@ -3269,6 +3269,32 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
         raced.Press(Input::kDecide);
         CHECK_FALSE(raced.options().hv.on);
     }
+    {   // Sides: Host assigns, and the host's player rows (5 a page).
+        Menu a;
+        CoopTitleMenu::Options o;
+        o.hv.on = true;
+        o.hv.host_sides = true;
+        a.Show(o);
+        Session h = Hosting(7);
+        h.rules = true;
+        h.hv = o.hv;
+        for (std::uint8_t n = 1; n <= 7; ++n) {
+            h.sides.push_back({n, "P" + std::to_string(n), coop::protocol::HvSide::hero});
+        }
+        a.SetSession(h);
+        a.Open(Page::kGameModes);
+        CHECK(RowNamed(a.view(), "Your side")->fixed);
+        SelectRow(a, "Page");
+        a.Press(Input::kLeft);   // (round to the last page)
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
+        CHECK(RowNamed(a.view(), "Page")->value == "6/6");
+        (void)a.TakeRequest();
+        SelectRow(a, "P7");
+        a.Press(Input::kRight);
+        const auto set = a.TakeRequest();
+        REQUIRE(set.has_value());
+        CHECK(set->text == "/side #7 villain");
+    }
     m.Open(Page::kRules);
     // The options file keeps them, and reads them back.
     std::string coop, opts;
@@ -3305,7 +3331,8 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.SetSession(h);
     m.Open(Page::kGameModes);
     SelectRow(m, "Page");
-    m.Press(Input::kLeft);   // (round: from the first page to the fourth)
+    m.Press(Input::kLeft);   // (round: from the first page back to the third)
+    m.Press(Input::kLeft);
     m.Press(Input::kLeft);
     REQUIRE(RowNamed(m.view(), "Start round") != nullptr);
     SelectRow(m, "Start round");

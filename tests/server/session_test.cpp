@@ -10055,6 +10055,18 @@ TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {
   CHECK(messages_to<PossessState>(h, 1)[0].revealed);
 }
 
+TEST_CASE("heroes villains: SIDE_SET is the host's alone") {
+  OwnerHarness h(quiet_config());  // player 1 is the host
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_sides", "host"}}}, kChannelSession);
+  h.clear();
+  h.receive(2, SideSet{2, 1}, kChannelSession);  // a guest's: nothing
+  CHECK(messages_to<SideState>(h, 1).empty());
+  h.receive(1, SideSet{2, 1}, kChannelSession);
+  const auto sides = messages_to<SideState>(h, 2);
+  REQUIRE(sides.size() == 1);
+  CHECK(sides[0].players[1].side == HvSide::villain);
+}
+
 TEST_CASE("heroes villains: a take locks the enemy to the Villain against the near rule, hits by side, a leaver frees it") {
   SessionConfig config = quiet_config();
   config.handover_back_us = 0;  // the near rule may give it back to the player it came from at once

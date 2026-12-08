@@ -176,6 +176,13 @@ struct Session {
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
     coop::protocol::HvSettings hv;   // Heroes vs Villains in this session (CoopHvMode::InForce)
     coop::protocol::HvSide side = coop::protocol::HvSide::hero;   // this player's side (the server's SIDE_STATE)
+    struct SidePlayer {
+        std::uint8_t number = 0;
+        std::string name;
+        coop::protocol::HvSide side = coop::protocol::HvSide::hero;
+        bool operator==(const SidePlayer&) const = default;
+    };
+    std::vector<SidePlayer> sides;   // hosting with Sides: Host assigns: everyone, for the host's rows
     bool round_running = false;                                     // a Heroes vs Villains round runs
     bool dbno = true;
     int dbno_bleed_s = 45, dbno_revive_tenths = 50, dbno_revive_life = 12;
@@ -425,7 +432,8 @@ private:
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
-        kHvRoundMin, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames
+        kHvRoundMin, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
+        kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5   // (the host's player rows, in order)
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -437,6 +445,7 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    int HvPages() const;         // Game modes' pages while Heroes vs Villains is on
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest, const Line* race) const;   // the Game modes page
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
@@ -517,7 +526,7 @@ private:
     bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
-    int hv_page_ = 0;                          // Game modes' page of rows (0 to 3) while Heroes vs Villains is on
+    int hv_page_ = 0;                          // Game modes' page of rows (from 0) while Heroes vs Villains is on
     int find_page_ = 0;                        // its page of games (kFindPerPage a page; FindPage keeps it in range)
     std::vector<Found> found_;                // what it lists now (SetFound), the search kept
     std::string found_state_;                 // why it lists none ("" looking)

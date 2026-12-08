@@ -235,6 +235,11 @@ Hard or not possible now, and why:
   overlay, or the `/side` chat command (`/side`, `/side hero`, `/side villain`). The server decides: a switch to
   Villain past the host's number is refused (banner: "All Villain places are taken"). A switch while possessing
   releases first; a downed Hero switches once revived or respawned.
+- **Sides: Players pick / Host assigns** (default Players pick). With Host assigns the server refuses a player's own
+  pick (the Side row and `/side`: "The host picks the sides.") and the host puts each player on a side: a row per
+  player in Game modes (the last pages) or `/side <name> hero|villain`. The host's picks go past the Villains
+  number, and apply in a running round too; sides are otherwise locked while it runs. A downed Hero switches once
+  up. New players still join as Heroes. Back on Players pick, the number counts again (in a round, at its end).
 - New players join as Heroes. When the host lowers the number, the newest Villains become Heroes.
 - Mode off: every Villain is a Hero again, every possession released.
 - The automatic difficulty counts the Heroes only: a Villain adds no enemy life, damage or copies.
@@ -325,10 +330,11 @@ setting:
 | No takes near a Hero | 6 m | 0 (off) to 30 m |
 | Villains see Hero names (through walls) | on | on / off |
 | Show Villain names | After first hit | Always / After first hit / Never |
+| Sides | Players pick | Players pick / Host assigns |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -338,15 +344,17 @@ other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has three pages of rows, turned by a "Page 1/3" row first
+Villains toggle. While Heroes vs Villains is on the page has five pages of rows, turned by a "Page 1/5" row first
 (Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
 Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
-on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`). So no page
-passes 7 rows and none is more than three steps deep. Race mode moved from Game rules into Game modes (an existing
+on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
+take distance and the name rows; page 5 Sides, and for a host who assigns them one Hero / Villain row per player,
+five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
 
 Chat commands (built, `lichii/hook/coop_hv_side.{h,cpp}` the pure part, `coop_hv_side_game.cpp` the network):
-`/side` says your side; `/side hero`, `/side villain`, `/side switch` send `SIDE_PICK`; `/round` says the round;
+`/side` says your side; `/side hero`, `/side villain`, `/side switch` send `SIDE_PICK`; the host's
+`/side <name> hero|villain` (or `/side #<number> ...`) sends `SIDE_SET`; `/round` says the round;
 the host's `/round start` and `/round stop` send `ROUND_STATE`. The server's `SIDE_STATE` and `ROUND_STATE` come back
 as chat lines (your side, another player's change, a refusal's reason, a round's start, its last minute, its end and
 winner, a stop). The Commands page lists them. The host's own values are kept in `coop-options.ini` (only the ones that differ from the defaults);
@@ -372,16 +380,17 @@ not take part yet.
 
 ## Protocol
 
-Types **580 to 584 used, 585 to 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
+Types **580 to 585 used, 586 to 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
 design, renumber if another branch takes them first). 584 is kept for a round score, if rounds come later.
 
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
 | 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end). Sent to all on each change, and to a player at join. The session's truth |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |
+| 585 | `SIDE_SET` | 0 | client | `u8` player (1 to 16, whom), `u8` side (0, 1, 2 the other). From the host while the host assigns; else dropped |
 
 Owner-authoritative: the server decides sides, the take (rules, the owner lock) and the PvP filter. The Villain's game
 (the enemy's owner) decides release and death and the form's life, as it decides its enemy today; every other game
