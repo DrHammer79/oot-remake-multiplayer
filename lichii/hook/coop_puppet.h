@@ -45,6 +45,9 @@
 namespace coop::protocol {
 struct Equipment;
 }
+namespace coop::presence {
+class Presence;
+}
 namespace coop::host {
 class Session;
 }
@@ -1959,7 +1962,7 @@ struct Remote {
     // live in their exact colour; none: the copy nearest their colour, as before.
     std::optional<std::string> tunic_copy;
     CoopPuppetSound::Wanted ocarina;                 // as Target::ocarina
-    std::vector<CoopLinkSound::Sound> sounds;        // received since the last Collect
+    std::vector<CoopLinkSound::Sound> sounds;        // received since the last TakeSounds (Publish); Collect: none
     // The item copy painted in the player's gear colours
     // (CoopLookShare::CopyOf): their puppet wears it.
     std::optional<std::size_t> look_copy;
@@ -2472,8 +2475,17 @@ std::vector<Director::DressView> DressTargets();
 // Every remote player presence shows at `server_now_us`, with scene, status,
 // age, newest animation and gear: what Publish plans from. CoopFairy plans
 // from the same list, so a Navi hides when its puppet does. Null session or
-// zero time: none.
+// zero time: none. It only reads (poses, animations, gear, looks): any number of callers a frame (the
+// lift / ride / form / fairy / dbno / pvp glue) see the same list. The received sounds are not in it: TakeSounds.
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us);
+// Collect from a presence the caller holds (its lock taken); the same list.
+std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us);
+// Publish only (the one owner of the hand-out): moves each remote's received sounds (LINK_SOUND / LINK_EFFECT, kept
+// since the last call) into its Remote::sounds, so each is played once on its puppet. A player with no pose this
+// frame keeps its queue.
+void TakeSounds(std::vector<Remote>& remotes);
+// The receive path (OnEvent; any thread): one received sound or effect for player `number` (1..kMaxPlayers).
+void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound);
 
 // The present thread: fills `input`'s camera, drawn_since_ms and settle_ms
 // from the renderer's camera (coop_camera.h), so a create waits until the
