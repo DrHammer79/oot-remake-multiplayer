@@ -19,6 +19,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "coop_every.h"
+#include "coop_hv_side_game.h"
 #include "coop_ngplus.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -198,7 +199,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
     g.told.store(true);
-    const std::size_t players = client.players().size();  // (this client included)
+    const std::size_t players = CoopHvSideGame::Heroes(client.players().size());  // (this client included)
     if (changed) {
         g.Line("Difficulty: " + Describe(g.state.choice, m->values, players));
     }
@@ -306,7 +307,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         switch (command->kind) {
         case Command::Kind::show:
             // (the same line as a change's, so the chat's languages have it: coop_i18n.cpp's shapes)
-            line = "Difficulty: " + Describe(now.choice, now.values, client.players().size());
+            line = "Difficulty: " + Describe(now.choice, now.values, CoopHvSideGame::Heroes(client.players().size()));
             return;
         case Command::Kind::bad:
             line = "difficulty: /difficulty auto, easy, normal or hard, or /difficulty custom <life> <damage> "

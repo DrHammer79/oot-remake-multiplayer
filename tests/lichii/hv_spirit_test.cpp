@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "coop_enemy_forms.h"
+#include "coop_hv_life.h"
 #include "coop_hv_spirit.h"
 
 namespace {
@@ -201,4 +202,17 @@ TEST_CASE("hv spirit: in a boss room with no Hero it goes back to one") {
     CHECK(s.Step(in).hop_to == 2);
     in.now_ms = 5016;
     CHECK(s.Step(in).hop_to == 0);  // asked once
+}
+
+TEST_CASE("heroes villains: a possessed enemy has its life in force plus the bonus, never less") {
+    // Life 8 of max 8, difficulty 150%, bonus 100%.
+    CHECK(CoopHvLife::FormLife(8, 8, 100, 150) == 24);
+    CHECK(CoopHvLife::FormLife(8, 8, 0, 150) == 12);  // no bonus: still what the plain enemy takes
+    CHECK(CoopHvLife::FormLife(4, 8, 100, 100) == 12);
+    CHECK(CoopHvLife::BackLife(24, 8, 150) == 8);  // the bonus is spent first
+    CHECK(CoopHvLife::BackLife(13, 8, 150) == 8);
+    CHECK(CoopHvLife::BackLife(6, 8, 150) == 4);
+    CHECK(CoopHvLife::BackLife(0, 8, 150) == 1);
+    CHECK(CoopHvLife::BackLife(CoopHvLife::FormLife(3, 3, 0, 150), 3, 150) == 3);  // take and leave changes nothing
+    CHECK(CoopHvLife::BackLife(CoopHvLife::FormLife(1, 1, 0, 50), 1, 50) == 1);
 }

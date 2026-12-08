@@ -5,6 +5,7 @@
 // ROUND_STATE come back as chat lines and as this game's side for the menu (Game rules > Game modes, Your side).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -31,6 +32,8 @@ std::vector<std::string> TakeLines();
 // This game's side as the server last said (a Hero outside a session), and whether a round runs. Any thread.
 coop::protocol::HvSide MySide();
 bool RoundRunning();
+// Of `players`, the Heroes (CoopHvSide::Book::Heroes). Any thread.
+std::size_t Heroes(std::size_t players);
 
 // Whether this game shows `player`'s name tag (CoopHvSide::TagShown). Any thread.
 bool TagShown(std::uint8_t player);

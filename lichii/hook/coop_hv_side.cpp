@@ -186,6 +186,14 @@ bool Book::AnyVillain() const {
     return false;
 }
 
+std::size_t Book::Heroes(std::size_t players) const {
+    std::size_t villains = 0;
+    for (const proto::HvSide s : sides_) {
+        if (s == proto::HvSide::villain) ++villains;
+    }
+    return players > villains ? players - villains : 1;
+}
+
 std::string Book::SideLine(std::uint8_t self, bool mode_on) const {
     if (!mode_on) return "side: Heroes vs Villains is off (the host turns it on in Game rules > Game modes)";
     return std::string("side: you are ") + SideWord(SideOf(self)) + ". /side hero, /side villain or /side switch";

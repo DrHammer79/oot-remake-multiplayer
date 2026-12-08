@@ -125,3 +125,13 @@ TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     b.OnRound(r, 1);
     CHECK(b.RoundLine(true).find("over, no winner") != std::string::npos);
 }
+
+TEST_CASE("heroes villains: the difficulty line counts the Heroes") {
+    CoopHvSide::Book book;
+    CHECK(book.Heroes(3) == 3);
+    coop::protocol::SideState s{};
+    s.players = {{1, coop::protocol::HvSide::hero, {}}, {2, coop::protocol::HvSide::villain, {}}};
+    book.OnSides(s, 1, [](std::uint8_t) { return std::string("x"); });
+    CHECK(book.Heroes(3) == 2);
+    CHECK(book.Heroes(1) == 1);
+}

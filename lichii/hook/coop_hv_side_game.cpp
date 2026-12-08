@@ -157,6 +157,12 @@ bool RoundRunning() {
     return g.book.Running();
 }
 
+std::size_t Heroes(std::size_t players) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.book.Heroes(players);
+}
+
 bool TagShown(std::uint8_t player) {
     const proto::HvSettings hv = CoopHvMode::InForce();
     Glue& g = TheGlue();
