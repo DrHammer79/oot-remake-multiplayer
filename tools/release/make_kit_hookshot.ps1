@@ -77,15 +77,21 @@ function Test-BinaryHas([string]$Path, [string]$Text) {
 function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
 # What goes in. Files listed here and nowhere else, so a review sees the whole kit in one place.
-$KitTop = @('Start Squadala.bat', 'README.txt', 'Revert.bat', 'start-server.cmd', 'make-puppet-pack.cmd', 'coop-options.ini', 'NVIDIA DLSS.bat', 'AMD FSR 4.bat', 'Intel XeSS.bat',
-    'Uninstall Character Select.bat', 'Reinstall Character Select.bat', 'Start Squadala Local Co-op.bat', 'Uninstall Squadala.bat')
+# The kit folder the player sees (design-kit-cleanup, table T): the three files used most at the top ($KitTop), the files a
+# player runs on purpose in Tools\ ($KitTools, from kit\Tools\; Update.bat is made there below), everything else in
+# "Squadala files\" (the kit's home: every script finds it as the parent of its scripts\ folder; $KitHomeTop from kit\).
+$KitTop = @('Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd')
+$KitTools = @('README.txt', 'Revert.bat', 'NVIDIA DLSS.bat', 'AMD FSR 4.bat', 'Intel XeSS.bat', 'Uninstall Character Select.bat',
+    'Reinstall Character Select.bat', 'Uninstall Squadala.bat', 'check-hosting.cmd')
+$KitHomeTop = @('start-server.cmd', 'make-puppet-pack.cmd', 'coop-options.ini')
+$KitHomeName = 'Squadala files'
 $KitScripts = @('start.ps1', 'start-checks.ps1', 'play.ps1', 'coop-ini.ps1', 'kit-paths.ps1', 'hosting.ps1', 'relay-join.ps1',
     'invite.ps1', 'hookshot-build.ps1', 'apply_patch.py', 'discord_status.py', 'update.ps1', 'start-server.ps1', 'collect-logs.ps1', 'collect-logs.cmd', 'problem-report.ps1', 'problem-report.cmd', 'problem-send.ps1', 'problem-send-url.txt', 'game-core-files.txt',
     'log-mask.ps1', 'windows-checks.ps1', 'console-mode.ps1', 'local-coop.ps1', 'local-coop-start.ps1', 'local-setup.ps1', 'local-pads.ps1', 'character-select.ps1', 'kit-v4-home.ps1',
-    'longshot-find.ps1', 'longshot-install.ps1', 'uninstall.ps1', 'puppet-pack.ps1', 'upscalers-v4.ps1')
+    'longshot-find.ps1', 'longshot-install.ps1', 'uninstall.ps1', 'puppet-pack.ps1', 'kit-layout.ps1', 'check-hosting.ps1', 'upscalers-v4.ps1')
 $KitDocs = @(@('setup.md', 'SETUP.md'), @('known-issues.md', 'KNOWN-ISSUES.md'))
 # Never in this kit (emulator kits only); make_kit_hookshot refuses a kit that has one.
-$EmulatorOnly = '(?i)(^|\\)(emulator\\|lichii|fritchii|.*\.nx2recipe$|Host\.bat$|Join\.bat$|Host-Hookshot\.bat$|Join-Hookshot\.bat$|Play-OoT-Coop\.bat$|Build-Hookshot-Coop\.bat$|play\.cmd$|start-join\.cmd$|start-relay\.cmd$|check-hosting\.cmd$|qt6|Qt6|SDL2\.dll$)'
+$EmulatorOnly = '(?i)(^|\\)(emulator\\|lichii|fritchii|.*\.nx2recipe$|Host\.bat$|Join\.bat$|Host-Hookshot\.bat$|Join-Hookshot\.bat$|Play-OoT-Coop\.bat$|Build-Hookshot-Coop\.bat$|play\.cmd$|start-join\.cmd$|start-relay\.cmd$|qt6|Qt6|SDL2\.dll$)'
 
 $repo = Invoke-Git $here rev-parse --show-toplevel
 if (-not $repo) { throw 'tools\release is not inside a git checkout' }
@@ -141,12 +147,15 @@ if (-not $enetLicense) { throw "ENet's LICENSE not found in the ENet source of $
 
 # Lay out the kit.
 $name = if ($Release) { "Squadala-$Release" } else { 'Squadala-{0:yyyyMMdd-HHmm}' -f (Get-Date) }
-$kit = Join-Path $OutRoot $name
-if (Test-Path $kit) { throw "$kit already exists; wait a minute or remove it." }
+$top = Join-Path $OutRoot $name
+$kit = Join-Path $top $KitHomeName
+if (Test-Path $top) { throw "$top already exists; wait a minute or remove it." }
 New-Item -ItemType Directory -Force -Path $kit | Out-Null
-Write-Host "Kit: $kit"
+Write-Host "Kit: $top"
 $src = Join-Path $here 'kit'
-foreach ($f in $KitTop) { Copy-Text (Join-Path $src $f) (Join-Path $kit $f) }
+foreach ($f in $KitTop) { Copy-Text (Join-Path $src $f) (Join-Path $top $f) }
+foreach ($f in $KitTools) { Copy-Text (Join-Path $src "Tools\$f") (Join-Path $top "Tools\$f") }
+foreach ($f in $KitHomeTop) { Copy-Text (Join-Path $src $f) (Join-Path $kit $f) }
 foreach ($f in $KitScripts) { Copy-Text (Join-Path $src "scripts\$f") (Join-Path $kit "scripts\$f") }
 Copy-Text (Join-Path $src 'coop.ini.template') (Join-Path $kit 'scripts\coop.ini.template')
 # the game window's icon (hookshot-build.ps1 puts the png beside the exe; the module sets it with the title "Squadala!")
@@ -156,6 +165,11 @@ Copy-Text (Join-Path $here 'verify_kit.ps1') (Join-Path $kit 'scripts\verify_kit
 # The Longshot 4 install's Squadala builder (design-longshot4-install I2): the list of its files (CI-made), the script that
 # turns the player's stock Longshot program into it, and the zstd.exe that applies the delta, checked by PIN-v4's SHA-256.
 if ($Builders) {
+    # (the start reads it: a Windows program with its SHA-256 and the Longshot tag it is made for, longshot-install.ps1)
+    $bl = Get-Content -LiteralPath $Builders -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($bl.v -ne 1 -or -not $bl.url -or "$($bl.platforms.'windows-x64'.full.sha256)" -notmatch '^[0-9a-f]{64}$' -or -not "$($bl.longshot.tag)") {
+        throw "$Builders is not a squadala-builders.json with a windows-x64 program (the squadala-builder workflow's manifest)"
+    }
     Copy-Text $Builders (Join-Path $kit 'scripts\squadala-builders.json')
     Copy-Text (Join-Path $src 'scripts\longshot-delta.ps1') (Join-Path $kit 'scripts\longshot-delta.ps1')
     $zl = @(((Get-Content -LiteralPath (Join-Path $repo 'hookshot\PIN-v4') | Where-Object { $_ -like 'zstd-windows-x64=*' }) -replace '^zstd-windows-x64=', '') -split '\s+')
@@ -170,7 +184,7 @@ if ($Builders) {
     New-Item -ItemType Directory -Force -Path (Join-Path $kit 'licenses') | Out-Null
     Copy-Text (Join-Path $src 'zstd-LICENSE.txt') (Join-Path $kit 'licenses\zstd-BSD.txt')
 }
-& (Join-Path $here 'make_update_bat.ps1') -Out (Join-Path $kit 'Update.bat')
+& (Join-Path $here 'make_update_bat.ps1') -Out (Join-Path $top 'Tools\Update.bat')
 if ($Longshot4Program) {
     # (one source for the Longshot Squadala is made from: hookshot/PIN-v4's tag and its builder's SHA-256)
     $pin = @{}
@@ -253,38 +267,50 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "default port: $Port"))
 
 # Nothing of the game, of an emulator or of anyone's data, and no compiled Python.
-$banned = Get-ChildItem $kit -Recurse -File | Where-Object {
+$banned = Get-ChildItem $top -Recurse -File | Where-Object {
     $_.Extension -in '.keys', '.nsp', '.nup', '.xci', '.nca', '.nro', '.nso', '.zs', '.pack', '.bfres', '.sarc' }
 if ($banned) { throw "The kit holds files that must not ship: $(($banned | Select-Object -First 5 | ForEach-Object FullName) -join ', ')" }
-$kitRoot = [System.IO.Path]::GetFullPath($kit).TrimEnd('\') + '\'
-$emu = @(Get-ChildItem $kit -Recurse -Force | ForEach-Object { $_.FullName.Substring($kitRoot.Length) } | Where-Object { $_ -match $EmulatorOnly })
+$kitRoot = [System.IO.Path]::GetFullPath($top).TrimEnd('\') + '\'
+$emu = @(Get-ChildItem $top -Recurse -Force | ForEach-Object { $_.FullName.Substring($kitRoot.Length) } | Where-Object { $_ -match $EmulatorOnly })
 if ($emu) { throw "Emulator files in the Hookshot kit: $($emu -join ', ')" }
-Get-ChildItem $kit -Recurse -Directory -Force -Filter '__pycache__' | Remove-Item -Recurse -Force
-$hits = @(Find-UserPath $kit (Get-UserPathNeedles ([Environment]::GetFolderPath('UserProfile'))))
+Get-ChildItem $top -Recurse -Directory -Force -Filter '__pycache__' | Remove-Item -Recurse -Force
+$hits = @(Find-UserPath $top (Get-UserPathNeedles ([Environment]::GetFolderPath('UserProfile'))))
 if ($hits) { throw "The build PC's user folder appears in: $(($hits | Select-Object -First 8 | ForEach-Object { $_.File.Substring($kitRoot.Length) }) -join ', ')" }
 
-# MANIFEST.txt: the kit's own files (not logs\ or coop-options.ini, the player's).
-$own = @(Get-ChildItem $kit -Recurse -File | ForEach-Object { $_.FullName.Substring($kitRoot.Length) } |
-    Where-Object { $_ -notmatch '^(?i)(logs\\|coop-options\.ini$)' } | Sort-Object)
-[System.IO.File]::WriteAllLines((Join-Path $kit 'MANIFEST.txt'), [string[]](@("# Files of $name, for Update.bat. Do not edit.", 'MANIFEST.txt') + $own))
+# MANIFEST.txt (in home): the kit's own files, TOP-relative ("Start Squadala.bat", "Tools\Revert.bat", "Squadala files\scripts\
+# start.ps1"), so one list covers the whole kit; a line starting "Squadala files\" tells an updater the layout. Not
+# logs\ or coop-options.ini (the player's).
+$own = @(Get-ChildItem $top -Recurse -File | ForEach-Object { $_.FullName.Substring($kitRoot.Length) } |
+    Where-Object { $_ -notmatch ('^(?i)' + [regex]::Escape("$KitHomeName\") + '(logs\\|coop-options\.ini$)') } | Sort-Object)
+[System.IO.File]::WriteAllLines((Join-Path $kit 'MANIFEST.txt'), [string[]](@("# Files of $name, for Update.bat. Do not edit.", "$KitHomeName\MANIFEST.txt") + $own))
+# The top holds exactly the five entries of the design (a review of a kit sees it at once).
+$topNames = @(Get-ChildItem -LiteralPath $top -Force | ForEach-Object Name | Sort-Object)
+$topWant = @(@($KitTop) + 'Tools' + $KitHomeName | Sort-Object)
+if (($topNames -join '|') -ne ($topWant -join '|')) { throw "The kit's top is not the clean five: $($topNames -join ', ')" }
+# N1 (design-kit-cleanup): the longest path in the kit. The start measures the TOP (start.ps1 step 4, start-checks.ps1
+# Get-KitPathProblem, 'long' over 80 letters, as up to 0.13.x); a top of 80 letters plus the deepest top-relative kit path
+# ("Squadala files\..." included) must stay under Windows' 260 (MAX_PATH with its NUL).
+$deep = $own | Sort-Object Length -Descending | Select-Object -First 1
+Write-Host "Deepest kit path: $deep ($($deep.Length) letters below the top)"
+if (80 + 1 + $deep.Length -ge 260) { throw "N1: $deep is too deep for a top of 80 letters (Windows' 260): $($deep.Length) letters below the top" }
 
 # Self-check (review-01111-a; CI builds only the Linux kit, which checks the same): every file of every pack data folder
 # in the repo (tools\puppet_pack\<name>\data: charsel, coopmenu) is in the kit byte for byte, and strings\*.txt, or no kit is made.
 $dataMiss = @(Test-KitPackData $repo $kit)
 if ($dataMiss.Count -gt 0) { throw "make_kit_hookshot: the kit misses pack data (or it differs): $($dataMiss -join ', ')" }
 Write-Host "Pack data self-check: OK (every tools\puppet_pack\*\data file in the kit, byte for byte)"
-$size = (Get-ChildItem $kit -Recurse -File | Measure-Object Length -Sum).Sum
+$size = (Get-ChildItem $top -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ('Folder: {0:N1} MB, {1} files' -f ($size / 1MB), ($own.Count + 1))
 if (-not $NoZip) {
     # Squadala-<tag>-windows.zip (beside the Linux kit's Squadala-<tag>-linux.zip), its .sha256 and Update.bat: the release
     # assets from v0.11.4 on. No oot-coop-<tag>.zip copy any more: the updaters up to v0.11.2 know only that name, so
     # they take v0.11.3 (the last release with it) and that kit's updater takes this one; or Update.bat does it at once.
     $zip = Join-Path $OutRoot "$name-windows.zip"
-    & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $OutRoot $name
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $OutRoot $name   # (the top folder: the five entries)
     if ($LASTEXITCODE -ne 0) { throw "Zipping failed (tar $LASTEXITCODE)." }
     $hash = Get-Sha $zip
     [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $name-windows.zip`n", [System.Text.Encoding]::ASCII)
-    Copy-Item -LiteralPath (Join-Path $kit 'Update.bat') -Destination (Join-Path $OutRoot 'Update.bat') -Force
+    Copy-Item -LiteralPath (Join-Path $top 'Tools\Update.bat') -Destination (Join-Path $OutRoot 'Update.bat') -Force
     Write-Host ('Zip: {0} ({1:N1} MB), SHA-256 {2}' -f $zip, ((Get-Item $zip).Length / 1MB), $hash)
     Write-Host "Release assets: $name-windows.zip, its .sha256 and Update.bat, all in $OutRoot"
 }

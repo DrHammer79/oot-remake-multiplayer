@@ -238,6 +238,14 @@ inline constexpr float kCarriedRate = 1.0f;  // played on (looped)
 inline proto::Animation CarriedAnimation() {
     return proto::Animation{std::string(kCarriedPose), 0.0f, kCarriedRate};
 }
+// design-carry-free-actions P2: our lifted Link's samples carry the carried mark (CarriedAnimation) only while it is
+// NOT held free; held free (CoopLiftPlayerGame::HeldFree: in the hands, using its items, sword and shield) they send
+// what it really plays, so the carrier and third games see it aim, shoot and swing. Every game knows a carried
+// player by the lift state (CoopPuppet::PlayerLifted), not by this name; older builds still send it while carried and
+// ShownCommand still shows it as the game's stand.
+inline bool SendsCarriedMark(bool carried, bool held_free) {
+    return carried && !held_free;
+}
 
 // The input-off answer at `now_us` for the stamp the lift's frame left (0: off).
 inline bool InputOffFresh(std::uint64_t stamp_us, std::uint64_t now_us) {

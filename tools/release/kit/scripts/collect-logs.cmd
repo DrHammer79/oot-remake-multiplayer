@@ -15,6 +15,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$k=$env:OOT_COOP_WC_KIT;
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0collect-logs.ps1" %*
 if errorlevel 1 if exist "%~dp0..\logs\windows-checks.txt" (
   "%SystemRoot%\System32\tar.exe" -a -c -f "%~dp0..\coop-logs-windows-checks.zip" -C "%~dp0..\logs" windows-checks.txt
-  echo The full log zip could not be made. Wrote coop-logs-windows-checks.zip in the kit folder instead: attach that to /bugreport.
+  echo The full log zip could not be made. Wrote coop-logs-windows-checks.zip in %~dp0.. instead: attach that to /bugreport.
 )
 pause

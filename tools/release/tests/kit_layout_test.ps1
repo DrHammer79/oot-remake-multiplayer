@@ -272,7 +272,7 @@ foreach ($c in $cases) {
         Copy-Dir $one $sv
         try { [void](Undo-KitLayoutMove $sv -StopAfter $k); $ubad += "$k(no stop)" } catch [KitLayoutStop] { }
         $refused = $false
-        try { [void](Invoke-KitLayoutMove $sv) } catch { $refused = $_.Exception.Message -match 'Revert\.bat again' }
+        try { [void](Invoke-KitLayoutMove $sv) } catch { $refused = $_.Exception.Message -match 'Revert\.bat\b.*\bagain' }
         if (-not $refused) { $ubad += "$k(start not refused)" }
         if (-not (Undo-KitLayoutMove $sv)) { $ubad += "$k(no rerun)" }
         elseif ((Get-Tree $sv) -ne $uTree) {

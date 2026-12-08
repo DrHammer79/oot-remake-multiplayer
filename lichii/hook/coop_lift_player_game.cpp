@@ -149,16 +149,24 @@ void CarriedPose(std::optional<coop::host::PlayerReading>& reading) {
     // The probe for our own screen (docs/native-puppets.md, UNKNOWN 7): what our own Link plays while carried,
     // logged once per change (its own action AI picks it; the copies play the carried pose).
     static std::string own_logged;
-    if (!TheGlue().carried.load(std::memory_order_relaxed)) {
+    const bool carried = TheGlue().carried.load(std::memory_order_relaxed);
+    if (!carried) {
         own_logged.clear();
         return;
     }
+    // design-carry-free-actions P2: held free, its copies play what it plays (SendsCarriedMark).
+    const bool mark = SendsCarriedMark(carried, HeldFree());
     const std::string own = reading->animation ? reading->animation->name : std::string("(not read)");
-    if (own != own_logged) {
-        LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (it sends '{}', the carried mark: its copies stand)", own, kCarriedPose);
-        own_logged = own;
+    const std::string said = own + (mark ? "" : " (free)");
+    if (said != own_logged) {
+        if (mark) {
+            LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (it sends '{}', the carried mark: its copies stand)", own, kCarriedPose);
+        } else {
+            LOG_INFO(Core, "coop: lift: carried: held free: our own Link plays '{}' and sends it (its copies play it)", own);
+        }
+        own_logged = said;
     }
-    reading->animation = CarriedAnimation();
+    if (mark) reading->animation = CarriedAnimation();
 }
 
 bool Carried() {
