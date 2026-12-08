@@ -83,6 +83,9 @@ function Get-KitMissingFiles([string]$Kit) {
     # "Tools\Revert.bat"; design-kit-cleanup K2)
     $base = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')
     if ((Split-Path -Leaf $base) -ieq 'Squadala files' -and @($lines | Where-Object { $_ -like 'Squadala files\*' }).Count) { $base = Split-Path -Parent $base }
+    # An update that was stopped half way (update.ps1 update-in-progress.txt, at the top): MANIFEST.txt is still the old
+    # version's while some of its files are gone already; the update check of this start finishes it (play.ps1).
+    if (Test-Path -LiteralPath (Join-Path $base 'update-in-progress.txt')) { return @() }
     @($lines | Where-Object { -not (Test-Path -LiteralPath (Join-Path $base $_)) })
 }
 

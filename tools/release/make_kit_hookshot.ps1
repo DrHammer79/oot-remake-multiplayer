@@ -305,12 +305,17 @@ if (-not $NoZip) {
     # Squadala-<tag>-windows.zip (beside the Linux kit's Squadala-<tag>-linux.zip), its .sha256 and Update.bat: the release
     # assets from v0.11.4 on. No oot-coop-<tag>.zip copy any more: the updaters up to v0.11.2 know only that name, so
     # they take v0.11.3 (the last release with it) and that kit's updater takes this one; or Update.bat does it at once.
+    # The checksum is <name>-windows.sha256, never <zip>.sha256 again (design-kit-cleanup Q1, R2 item 4): the updaters of
+    # 0.11.3-0.13.7 take a release only with <zip>.sha256 and cannot install this clean kit, so they skip it and take the
+    # 0.13.8 bridge (old layout, still <zip>.sha256), whose updater takes this one. Updaters from 0.13.8 take both names.
     $zip = Join-Path $OutRoot "$name-windows.zip"
     & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $OutRoot $name   # (the top folder: the five entries)
     if ($LASTEXITCODE -ne 0) { throw "Zipping failed (tar $LASTEXITCODE)." }
     $hash = Get-Sha $zip
-    [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $name-windows.zip`n", [System.Text.Encoding]::ASCII)
+    $sum = Join-Path $OutRoot "$name-windows.sha256"
+    [System.IO.File]::WriteAllText($sum, "$hash  $name-windows.zip`n", [System.Text.Encoding]::ASCII)
+    if (Test-Path -LiteralPath "$zip.sha256") { Remove-Item -LiteralPath "$zip.sha256" -Force }   # (an earlier make's old name: never uploaded)
     Copy-Item -LiteralPath (Join-Path $top 'Tools\Update.bat') -Destination (Join-Path $OutRoot 'Update.bat') -Force
     Write-Host ('Zip: {0} ({1:N1} MB), SHA-256 {2}' -f $zip, ((Get-Item $zip).Length / 1MB), $hash)
-    Write-Host "Release assets: $name-windows.zip, its .sha256 and Update.bat, all in $OutRoot"
+    Write-Host "Release assets: $name-windows.zip, $name-windows.sha256 and Update.bat, all in $OutRoot"
 }
