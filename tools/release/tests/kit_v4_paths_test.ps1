@@ -182,6 +182,17 @@ try {
     $old.Kill()
     $r = Restart-KitLocalHostV4 @{ GameExe = (Join-Path $tmp 'other.exe') } $PID 1 'pw' 0 @{} -Close { $true } -Launch { 'never' }
     Check ($r.State -eq 'kept') 'restart v4: another program''s process is not closed'
+    # (the profile's lock still held, as a builder with its crash window open holds it: nothing started, 'lost')
+    New-Item -ItemType Directory -Force -Path $lr.Profile | Out-Null
+    $lk = [System.IO.File]::Open((Join-Path $lr.Profile '.longshot.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+    try {
+        $lk.Lock(0, [long]::MaxValue)
+        $old = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+        $script:launched = $false
+        $r = Restart-KitLocalHostV4 $lr $old.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { $script:launched = $true; 'new game' }
+        Check ($r.State -eq 'lost' -and -not $script:launched -and $r.Why -match 'still holds its profile') 'restart v4: a profile still held starts no second builder'
+    } finally { $lk.Dispose() }
+    Check (-not (Test-KitV4ProfileHeld $lr.Profile)) 'profile lock: let go is not held'
 } finally {
     $script:KitV4InfoRun = $null
     $script:KitV4PlayRun = $null
