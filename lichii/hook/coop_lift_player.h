@@ -2107,6 +2107,62 @@ private:
     std::vector<Carry> carries_;
 };
 
+// interactions-smooth P2 (design-interactions-smooth r3; owner 2026-12-07: "all multiplayer interactions need to be
+// smoother"): the lifter's game sends its set-down's LANDED place on the frame it lets go, so the place reaches us
+// after the latency L while our copy of the lifter is drawn D (CoopShowDelay::Us, the shown pose's age) behind its
+// game, L < D: taken at once, our Link (or a third game's copy of the lifted) left the copy's hands D - L before the
+// copy shows the let-go, a small drop from hand height mid-lowering. One pending landed per lifter, held until the
+// copy SHOWS the let-go. Two clock domains, kept apart: the mark and the shown time are SERVER time (mark: the server
+// time of the lifter's newest buffered sample when the landed came, the let-go frame +-1; shown: server now - D, the
+// time Collect draws the copy at); the cap is STEADY time (arrival + D, D clamped to kMaxShowUs, the presence
+// show-delay cap), for no samples or stopped samples. Due at whichever comes first. A landed whose let-go is already
+// shown (the late rest landed) is due at once: one rule. Fallback: every place due at once (the r2 behaviour).
+class ShownLetGo {
+public:
+    // coop/presence ShowDelay::kMaxUs: D is the shown pose's age, which grows when the lifter's samples stall.
+    static constexpr std::uint64_t kMaxShowUs = 600'000;
+    static_assert(kMaxShowUs < kPlaceWaitUs, "a held landed must be due before the lift ends for want of a place");
+
+    struct Due {
+        proto::LiftPlace place;
+        std::uint64_t held_us = 0;  // steady time it waited
+        bool by_mark = false;       // the copy showed the let-go (false: the cap)
+    };
+
+    // A landed place of this lifter arrived (steady now_us); a newer one replaces the pending one.
+    void Hold(const proto::LiftPlace& place, std::optional<std::uint64_t> mark_server_us, std::uint64_t now_us,
+              std::uint64_t show_delay_us) {
+        place_ = place;
+        mark_us_ = mark_server_us;
+        at_us_ = now_us;
+        cap_us_ = now_us + (std::min)(show_delay_us, kMaxShowUs);
+    }
+
+    // Each frame: the held place once the copy shows the let-go (shown_server_us: server now - D; none: not known)
+    // or the cap passed (now_us: steady). It is handed out once.
+    std::optional<Due> Take(std::optional<std::uint64_t> shown_server_us, std::uint64_t now_us) {
+        if (!place_) return std::nullopt;
+        const bool by_mark = mark_us_ && shown_server_us && *shown_server_us >= *mark_us_;
+        if (!by_mark && now_us < cap_us_) return std::nullopt;
+        Due d{*place_, now_us > at_us_ ? now_us - at_us_ : 0, by_mark};
+        Clear();
+        return d;
+    }
+
+    bool Pending() const { return place_.has_value(); }
+    void Clear() {
+        place_.reset();
+        mark_us_.reset();
+        at_us_ = cap_us_ = 0;
+    }
+
+private:
+    std::optional<proto::LiftPlace> place_;
+    std::optional<std::uint64_t> mark_us_;
+    std::uint64_t at_us_ = 0;
+    std::uint64_t cap_us_ = 0;
+};
+
 // lift-anim-0131 (owner 2026-12-01: "get the native hold animation in too ... built like how the game holds Ruto").
 // How a lift is SHOWN on our screen, from what this game knows of every lift in it:
 // - `carried`, bit n: player n is carried now (held or thrown, until landed): its copy plays the AS command its
