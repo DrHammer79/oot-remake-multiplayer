@@ -18,6 +18,8 @@
 #include <string_view>
 #include <utility>
 #include <map>
+#include <memory>
+#include <atomic>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -473,5 +475,77 @@ inline constexpr std::uint64_t kSnapshotMaxMs = 250;
 bool FormPoseOn();
 // Tests only: snapshots retired and not yet freed (a reader was inside), and the published count.
 std::size_t RetiredForTests();
+
+// fix-v4-17-audit-risks (audit-v4-17-crash-risks finding 2): the snapshot hand-over of PublishPoses / ApplyAtWorldBuild.
+// One shared reader count freed retired snapshots only at a publish that saw it at 0: with skeleton builds overlapping
+// every publish it never did, and the retired list only grew. Here readers count themselves in one of two slots (the
+// epoch's parity, re-checked after the count: a reader is counted in the slot of an epoch that was current after it
+// counted itself and before it loaded the pointer). The publisher (one thread at a time: PublishPoses under the state's
+// mutex) moves the snapshots replaced since the last flip into one batch, flips the epoch, and frees the batch once the
+// old slot reads 0; new readers go to the other slot, so the old one only drains (a reader's few guest reads), and at
+// most the batch being drained plus the snapshots replaced meanwhile are held. A second flip waits for the first
+// batch: a reader that read an older epoch was counted before the previous flip, whose drain waited for it.
+template <class T>
+class SnapshotRcu {
+public:
+    struct Pin {
+        const T* snap = nullptr;
+        unsigned slot = 0;
+    };
+    // Any thread: the current snapshot, valid until Leave(pin).
+    Pin Enter() {
+        for (;;) {
+            const std::uint32_t e = epoch_.load();
+            readers_[e & 1u].fetch_add(1);
+            if (epoch_.load() == e) return Pin{current_.load(), e & 1u};
+            readers_[e & 1u].fetch_sub(1);
+        }
+    }
+    void Leave(const Pin& pin) { readers_[pin.slot].fetch_sub(1); }
+    // The fast path: nothing published (one relaxed load).
+    bool Empty() const { return current_.load(std::memory_order_relaxed) == nullptr; }
+    // Publisher only: 'next' (may be null) becomes current; the old one is returned (still valid until the next
+    // Publish / Reclaim) and freed after a grace period.
+    const T* Publish(std::unique_ptr<const T> next) {
+        const T* old = current_.exchange(next.release());
+        if (old != nullptr) waiting_.emplace_back(old);
+        Reclaim();
+        return old;
+    }
+    void Reclaim() {
+        if (draining_ && readers_[drain_slot_].load() == 0) {
+            batch_.clear();
+            draining_ = false;
+        }
+        if (draining_ || waiting_.empty()) return;
+        batch_ = std::move(waiting_);
+        waiting_.clear();
+        const std::uint32_t e = epoch_.load();
+        drain_slot_ = e & 1u;
+        epoch_.store(e + 1);
+        draining_ = true;
+        if (readers_[drain_slot_].load() == 0) {
+            batch_.clear();
+            draining_ = false;
+        }
+    }
+    // Publisher only: replaced snapshots not freed yet.
+    std::size_t Held() const { return waiting_.size() + batch_.size(); }
+    // Tests / shutdown only (no reader inside): everything freed.
+    void Reset() {
+        delete current_.exchange(nullptr);
+        waiting_.clear();
+        batch_.clear();
+        draining_ = false;
+    }
+
+private:
+    std::atomic<const T*> current_{nullptr};
+    std::atomic<std::uint32_t> epoch_{0};
+    std::atomic<std::uint32_t> readers_[2] = {0, 0};
+    std::vector<std::unique_ptr<const T>> waiting_, batch_;
+    unsigned drain_slot_ = 0;
+    bool draining_ = false;
+};
 
 }  // namespace CoopPose

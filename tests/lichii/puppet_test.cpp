@@ -7189,7 +7189,8 @@ bool IdFrame(HealGame& h, CoopPuppet::HealGuard& guard, const std::vector<std::u
         guard.Forget();
         return false;
     }
-    return guard.Step(link, *v, scene, local_event, true) && CoopPuppet::WriteHealTarget(h.e.g, *v);   // as KeepOurPlayerId
+    return guard.Step(link, *v, scene, local_event, CoopPuppet::PlayerIdThroughEvent(*v)) &&
+           CoopPuppet::WriteHealTarget(h.e.g, *v);   // as KeepOurPlayerId
 }
 }  // namespace
 
@@ -7273,6 +7274,21 @@ TEST_CASE("fix-dpad-shortcuts: an unlisted Player's id in M+0x480 is taken back 
         CHECK(h.e.g.writes.empty());
         CHECK(PlayerIdNow(h) == 0xdbbu);
     }
+}
+
+// fix-v4-17-audit-risks (audit-v4-17-crash-risks finding 1): an unlisted Player's id in M+0x480 inside our own event
+// (an age swap, an event's own Player) is left while the event runs; taken back only after it ends.
+TEST_CASE("audit v4-17 #1: an unlisted id in M+0x480 is left inside our own event, taken back after it") {
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    PlayerId(h, 0xdbbu);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 8; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", true, {}, true));
+    CHECK(h.e.g.writes.empty());
+    CHECK(PlayerIdNow(h) == 0xdbbu);
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
+    CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
+    CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
 }
 
 // #346 (the game stuck at the Kokiri Emerald after the blue warp): the reward scene is our own event and its nodes ask

@@ -1,6 +1,6 @@
 coop: v4 Ganondorf's floor tiles wrap (v3 0081): coop.wrap.bossTile, wrap 11, hos_coop_wrap_11 phase 0/1 as 0014's
 
-Base: Longshot v4.0.0 + patches-v4 0001-0030. Apply with: git apply hookshot/patches-v4/0031-coop-v4-boss-tiles-wrap.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0030. Apply with: git apply hookshot/patches-v4/0031-coop-v4-boss-tiles-wrap.patch
 
 design-boss-sync-adult2 P3 (oot-remake-multiplayer lichii/hook/coop_boss_orders.h): the message handler of the AI node
 ExecuteInsideGanonCastleBrokenFloorAI (f_82738ee0, main+0x2718ee0, vtable main+0x49a6db8 slot 39), where a floor tile of
