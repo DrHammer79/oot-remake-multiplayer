@@ -177,7 +177,7 @@ bool wait_joined(const CoopHostMenu::Menu& host, std::size_t players, const std:
 std::uint16_t free_port() {
     EnetLife enet;
     const ENetSocket socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
-    ENetAddress local = nat::to_enet(nat::Addr{0, 0});
+    ENetAddress local = nat::to_enet(nat::Addr{0x7F000001u, 0});  // loopback only (bind_guard: no firewall prompt)
     REQUIRE(enet_socket_bind(socket, &local) == 0);
     ENetAddress got{};
     REQUIRE(enet_socket_get_address(socket, &got) == 0);
