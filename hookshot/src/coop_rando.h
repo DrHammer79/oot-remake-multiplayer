@@ -219,10 +219,10 @@ std::string SeedSettings(std::string_view seed_file_text);
 bool SeedShops(std::string_view seed_file_text);
 // Whether a seed file (.ootrr, JSON) places Silver Rupees as items ("Silver Rupee (<room>)": OOTRR's
 // shuffle_silver_rupees, on in a pasted settings string). OOTRR 0.8.2 makes such a seed but cannot build it ("chest ...
-// Silver Rupee not found in the scenes"; 0.9.0 has the same check, slice/silver.rs), so the build is not tried and
+// Silver Rupee not found in the scenes"; 0.9.0 and 0.9.1 too, slice/silver.rs), so the build is not tried and
 // SilverRupeesLine says what to change.
 bool SeedSilverRupees(std::string_view seed_file_text);
-// Whether a seed file (.ootrr, JSON) shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle, on in full_open):
+// Whether a seed file (.ootrr, JSON) shuffles the adult trade items (OOTRR 0.9.0+ adult_trade_shuffle, on in full_open):
 // a "placements" value is an adult trade item after the Pocket Egg ("Pocket Cucco" ... "Claim Check"), which only that
 // setting puts in the pool (with it off the trade chain is the game's and no trade spot or item is listed). OOTRR then
 // settles the trade quest's step itself (open_world/trade_shuffle.rs settle: the item that is out, else the earliest

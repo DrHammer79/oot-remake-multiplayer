@@ -142,6 +142,11 @@ std::string Loader::IdOf(std::string_view name) const {
             return id;
         }
     }
+    // (no entry: Longshot's own id for the folder, loader/mod.rs find_mods: its mod.toml's id when it has one, as
+    // OOTRR >= 0.9.1's seeds do, "local/randomizer-<seed in lower case>"; else local/<folder>)
+    if (const Mod* m = Find(name); m != nullptr && !m->toml_id.empty()) {
+        return m->toml_id;
+    }
     return "local/" + std::string(name);
 }
 
