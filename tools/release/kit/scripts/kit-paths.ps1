@@ -4585,11 +4585,49 @@ function Add-KitEnvEntry([string]$List, [string]$Entry) {
     return (@($kept) + $Entry) -join ','
 }
 
+# (co-op, patch-v4 0032) Mod $Id's setting $Key's value in a v4 settings.toml text, as the file writes it (TOML:
+# "1920x1080", true, 2, a choice's "name"), '' when the file has no such line. Its table: ["<id>"] (or a bare [<id>]).
+function Get-KitV4SettingsValue([string]$Text, [string]$Id, [string]$Key) {
+    $in = $false
+    $table = '^\s*\[\s*("' + [regex]::Escape($Id) + '"|' + [regex]::Escape($Id) + ')\s*\]\s*(#.*)?$'
+    $line = '^\s*("?)' + [regex]::Escape($Key) + '\1\s*=\s*(.*)$'
+    foreach ($l in ("$Text" -split "`r?`n")) {
+        if ($l -match '^\s*\[') { $in = $l -match $table; continue }
+        if (-not $in -or $l -notmatch $line) { continue }
+        $v = $Matches[2].Trim()
+        if ($v.StartsWith('"')) { $m = [regex]::Match($v, '^"(?:[^"\\]|\\.)*"'); if ($m.Success) { return $m.Value } }
+        return ($v -replace '\s*#.*$', '').Trim()
+    }
+    return ''
+}
+
+# (co-op, patch-v4 0032) LONGSHOT_KEEP_BASE for these run entries: each one's <mod id>:<key> with its value in the
+# profile's settings.toml at $SettingsPath (read only; Get-KitV4SettingsValue; a comma as \,), an empty value for no line.
+# The game holds a kept entry while the file still has that value: a change the player saves in the game wins at
+# Longshot's own restart (run_set.rs kept).
+function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
+    $text = ''
+    if ($SettingsPath) { try { $text = [System.IO.File]::ReadAllText($SettingsPath) } catch { $text = '' } }
+    $out = @()
+    foreach ($e in @($Entries | Where-Object { $_ })) {
+        $target = ($e -split '=', 2)[0].Trim()
+        if ($target -notmatch '^(.+):([^:]+)$') { continue }
+        $v = Get-KitV4SettingsValue $text $Matches[1] $Matches[2]
+        $out += "$target=$($v -replace ',', '\,')"
+    }
+    return ($out -join ',')
+}
+
 # Starts one profile's game: Longshot.exe play --profile <p> [--set <mod id>:<key>=<value> ...] --output user, with
 # LONGSHOT_CACHE = the player's cache and its stderr (every game line: the builder's StderrTee, game_log.rs:1-9, :126)
 # in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
 # $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
 $script:KitV4PlayRun = $null
+# Run values outlive Longshot's own restart (fix-v4-restart-runset, patch-v4 0032): the builder starts the game again
+# without LONGSHOT_SET (build-driver play.rs ONE_OFF_VARS), so the whole run list (LONGSHOT_SET's and $Set's, $Set winning)
+# also goes in LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (Get-KitV4KeepBase), for this start's
+# environment alone. A "keep:<mod id>:<key>=<value>" entry of $Set goes in LONGSHOT_KEEP alone (over the list's): the
+# restart's value, not the first start's (Get-KitV4LocalSet -Full). A game without 0032 has its --set/LONGSHOT_SET as before.
 function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     # (Original game: the profile's list in step before the builder reads it for its build and stamp)
     $orig = if ($Layout) { Sync-KitV4OriginalGame $Layout.Profile $Layout.ModuleHome } else { '' }
@@ -4599,21 +4637,33 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
     # (play --set REPLACES LONGSHOT_SET, builder play.rs:810-816: the run values already in it (the kit's Skip title off and
     # Field of view, the player's own) go into the --set list too, an entry of $Set winning per mod:key)
-    $Set = @($Set | Where-Object { $_ })
+    $keepOnly = @($Set | Where-Object { $_ -like 'keep:*' } | ForEach-Object { $_.Substring(5).Trim() } | Where-Object { $_ })
+    $Set = @($Set | Where-Object { $_ -and $_ -notlike 'keep:*' })
     if ($Set.Count -and $env:LONGSHOT_SET) {
         $list = $env:LONGSHOT_SET
         foreach ($s in $Set) { $list = Add-KitEnvEntry $list $s }
         $Set = @($list -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
+    $keep = if ($Set.Count) { ($Set -join ',') } else { "$env:LONGSHOT_SET" }
+    foreach ($k in $keepOnly) { $keep = Add-KitEnvEntry $keep $k }
+    $keepList = @($keep -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $a = @('play', '--profile', $Layout.Profile)
     foreach ($s in $Set) { $a += @('--set', $s) }
     $a += @('--output', 'user')
-    if ($script:KitV4PlayRun) { return (& $script:KitV4PlayRun $Layout.Program $a $run) }
-    $had = $env:LONGSHOT_CACHE
+    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE }
     try {
+        if ($keepList.Count) {
+            $env:LONGSHOT_KEEP = $keepList -join ','
+            $env:LONGSHOT_KEEP_BASE = Get-KitV4KeepBase $keepList $Layout.Settings
+        }
+        if ($script:KitV4PlayRun) { return (& $script:KitV4PlayRun $Layout.Program $a $run) }
         if ($Layout.Cache) { $env:LONGSHOT_CACHE = $Layout.Cache }
         return (Start-Process -FilePath $Layout.Program -ArgumentList (ConvertTo-KitArgLine $a) -WorkingDirectory $Layout.Version -RedirectStandardError $run -PassThru)
-    } finally { $env:LONGSHOT_CACHE = $had }
+    } finally {
+        foreach ($k in $had.Keys) {
+            if ($null -eq $had[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "Env:$k" -Value $had[$k] }
+        }
+    }
 }
 
 # The game program a builder process started (longshot-game.exe, its child), waited for up to $Seconds; $null if none.
