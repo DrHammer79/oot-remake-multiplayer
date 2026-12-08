@@ -17,10 +17,19 @@ TEST_CASE("heroes villains: touch reach is the kind's radius plus half a metre, 
     CHECK_FALSE(hv::Touching({nan, 0.0f, 10.0f}, enemy, 2.3f));
 }
 
-TEST_CASE("heroes villains: the leash is 20 m from the take place") {
-    CHECK_FALSE(hv::OverLeash({0, 0, 0}, {19.9f, 0, 0}));
-    CHECK(hv::OverLeash({0, 0, 0}, {12.0f, 0, 16.1f}));
-    CHECK(hv::OverLeash({0, 0, 0}, {std::numeric_limits<float>::infinity(), 0, 0}));
+TEST_CASE("heroes villains: the hidden enemy is carried with the form") {
+    CHECK_FALSE(hv::NeedsCarry({0, 0, 0}, {0.2f, 0, 0}));
+    CHECK(hv::NeedsCarry({0, 0, 0}, {0, 0, 0.3f}));
+    CHECK(hv::NeedsCarry({0, 0, 0}, {300.0f, 0, 400.0f}));  // (any distance: there is no leash)
+    CHECK_FALSE(hv::NeedsCarry({0, 0, 0}, {std::numeric_limits<float>::infinity(), 0, 0}));
+}
+
+TEST_CASE("heroes villains: only a change of place ends a possession") {
+    CHECK_FALSE(hv::PlaceEnds(false, false, false, false));
+    CHECK(hv::PlaceEnds(true, false, false, false));
+    CHECK(hv::PlaceEnds(false, true, false, false));
+    CHECK(hv::PlaceEnds(false, false, true, true));
+    CHECK_FALSE(hv::PlaceEnds(false, false, false, true));  // (the overworld's areas are not rooms)
 }
 
 TEST_CASE("heroes villains: the touch fires once after 0.2 s on the same enemy") {

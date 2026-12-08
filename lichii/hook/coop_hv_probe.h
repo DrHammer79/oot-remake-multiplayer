@@ -7,7 +7,7 @@
 //   (BSA +0x28) and set to EventAIAndHidden (62) through the game's own setter (U1, U2: it hides, asks no move, hits
 //   nothing), then its form is started at our Link's place as the forms button would (U3, kill gate skipped);
 // - while the form is on: every 2 s the enemy's brain verb, place, life, presence and distance from the form (U5);
-//   over 20 m from the take place the form is ended (the leash);
+//   the hidden enemy is carried to the form's place whenever they are apart (no leash, U10);
 // - the form ends (the forms button, any of its leave rules) or dies: the enemy is put at the form's place (the
 //   game's physics-aware setter) and its old brain verb set again (U1's resume); on a death, or any end with
 //   "kill", it is then hit for its whole life through the game's hit path (U4; in a room that waits on it, U7).
