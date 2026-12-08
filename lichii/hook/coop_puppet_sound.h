@@ -218,12 +218,15 @@ struct StepsWatch {
         return false;
     }
 };
+// Row 510: `relayed`, the names we started on it from its player's game (Director::HeardCall): a step name in
+// `playing` but not in `relayed` is the copy's own.
 inline std::string StepsLine(std::uint8_t player, std::uint64_t user, const std::string& user_name,
-                             const std::string& playing) {
+                             const std::string& playing, const std::string& relayed = {}) {
     char hex[24];
     std::snprintf(hex, sizeof hex, "%#llx", static_cast<unsigned long long>(user));
     return "P" + std::to_string(player) + " native copy steps: user " + hex + " '" + user_name + "' plays '" +
-           playing + "'" + (playing.empty() ? " (nothing while it moves: its steps are silent here)" : "");
+           playing + "'" + (playing.empty() ? " (nothing while it moves: its steps are silent here)" : "") +
+           (relayed.empty() ? std::string() : " (started from their game: '" + relayed + "')");
 }
 
 } // namespace CoopPuppetSound
