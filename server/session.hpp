@@ -1090,6 +1090,7 @@ class Session {
   // SessionConfig::difficulty with its custom values kept within the sliders' ends.
   protocol::DifficultyChoice lobby_difficulty() const;
   // Boss values fixed at fight start (docs/protocol.md, "Difficulty").
+  bool in_boss_room(const Connection& c, std::uint8_t boss_room) const;  // its game's, for a split-screen player
   std::size_t counted_players(std::uint8_t boss_room) const;
   void on_boss_hit(const Connection& c);
   void tell_boss_difficulty();

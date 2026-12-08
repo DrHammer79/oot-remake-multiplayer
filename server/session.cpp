@@ -1161,14 +1161,20 @@ void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m)
 // The players a boss fight is scaled for: those whose game is in that boss
 // room (a game's extra local players with it). The one place that says who
 // counts (Heroes vs Villains: leave the Villains out here).
+bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
+  if (c.state != State::joined) return false;
+  if (c.boss_room == boss_room) return true;
+  if (!c.parent) return false;
+  const auto game = connections_.find(*c.parent);
+  return game != connections_.end() && game->second.boss_room == boss_room;
+}
+
 std::size_t Session::counted_players(std::uint8_t boss_room) const {
   return static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
     const Connection& c = entry.second;
-    if (c.state != State::joined) return false;
-    if (c.boss_room == boss_room) return true;
-    if (!c.parent) return false;
-    const auto game = connections_.find(*c.parent);
-    return game != connections_.end() && game->second.boss_room == boss_room;
+    // Paused, dead or downed: no sword in this fight.
+    return in_boss_room(c, boss_room) && (c.status & (status::paused | status::dead)) == 0 &&
+           c.dbno == DbnoState::up;
   }));
 }
 
@@ -1185,7 +1191,10 @@ void Session::on_boss_hit(const Connection& c) {
 // A fight with nobody left in its room is over. Each game whose answer changed
 // is told: its fight's values, or none.
 void Session::tell_boss_difficulty() {
-  std::erase_if(boss_fights_, [&](const auto& fight) { return counted_players(fight.first) == 0; });
+  std::erase_if(boss_fights_, [&](const auto& fight) {
+    return std::none_of(connections_.begin(), connections_.end(),
+                        [&](const auto& entry) { return in_boss_room(entry.second, fight.first); });
+  });
   for (auto& [id, c] : connections_) {
     if (c.state != State::joined || c.parent) continue;
     BossDifficulty now;
