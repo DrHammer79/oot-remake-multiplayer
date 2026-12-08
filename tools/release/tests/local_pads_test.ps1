@@ -80,6 +80,13 @@ try {
     $script:KitLocalPadHeld = $null
     $skip = @(Lock-KitLocalPads $kit 2 -Skip1)
     Check (($skip -join ',') -eq '-1,1') "v3 adding games: player 1 (game 1 already running) not claimed, player 2 is ($($skip -join ','))"
+    # (review #357: Longshot 4 claims nothing; game 1 lost at a v3 start: the launcher lets go at once)
+    $v4src = (Get-Command Start-KitLocalCoopV4).Definition + (Get-Command Add-KitLocalCoopV4).Definition
+    Check (-not ($v4src -match 'Lock-KitLocalPads|Unlock-KitLocalPads|-Pad ')) 'Longshot 4: no claim at a start or when adding games'
+    $v3src = (Get-Command Start-KitLocalCoop).Definition
+    Check ($v3src -match 'KitLocalClosed = @\(1\)\s+Unlock-KitLocalPads \$Kit 0[^\r\n]*\s+return @\(\)') 'v3 start, game 1 lost: Unlock before the early return'
+    Unlock-KitLocalPads $kit 0
+    Check ($null -eq $script:KitLocalPadHeld -and [KitPads]::HeldByOthers($fake, [Convert]::ToUInt64('bbbbbbbbbbbbbbbb', 16), 1) -eq 0) 'Unlock 0 s: the launcher leaves the table at once (its claim gone)'
     $inst = Join-Path $root 'p2'
     New-Item -ItemType Directory -Force -Path $inst | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $inst 'coop-player.ini'), "LICHII_COOP_PAD = 2`r`n")

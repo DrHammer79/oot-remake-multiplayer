@@ -279,7 +279,7 @@ public class KitPadSdl {
             byte[] pb = path != null ? Bytes(path(gc)) : new byte[0];
             byte[] nb = name != null ? Bytes(name(gc)) : new byte[0];
             bases.Add(KitPads.Base(pb, nb, vendor != null ? vendor(gc) : (ushort)0, product != null ? product(gc) : (ushort)0, index != null ? index(gc) : -1));
-            outp.Add(new KitPad { Id = id, Name = Encoding.UTF8.GetString(nb), HasPath = pb.Length > 0, A = button(gc, 0) != 0 });
+            outp.Add(new KitPad { Id = id, Name = Encoding.UTF8.GetString(nb), HasPath = pb.Length > 0, A = button(gc, 0) != 0 || button(gc, 1) != 0 });
         }
         ulong[] keys = KitPads.Keys(bases.ToArray());
         for (int i = 0; i < keys.Length; i++) outp[i].Key = keys[i];
@@ -436,7 +436,7 @@ function Unlock-KitLocalPads([string]$Kit, [int]$Seconds = 10) {
     $lines = @()
     while ($true) {
         $t = $null
-        try { $t = [KitPadShared]::Lock() } catch { }
+        try { $t = if ($script:KitLocalPadTable) { & $script:KitLocalPadTable } else { [KitPadShared]::Lock() } } catch { }
         if (-not $t) { break }
         $all = $true; $lines = @()
         foreach ($p in @($h.Claims.Keys | Sort-Object)) {
@@ -444,8 +444,8 @@ function Unlock-KitLocalPads([string]$Kit, [int]$Seconds = 10) {
             if (-not $held) { $all = $false }
             $lines += "Local co-op: player $p's controller (pad key $($h.Claims[$p]), number $($h.Numbers[$p - 1])): a game holds it: $(if ($held) { 'yes' } else { 'no' })"
         }
-        if ($all -or (Get-Date) -ge $until) { [KitPads]::Leave($t, $h.Slot); [KitPadShared]::Unlock($t); break }
-        [KitPadShared]::Unlock($t)
+        if ($all -or (Get-Date) -ge $until) { [KitPads]::Leave($t, $h.Slot); if (-not $script:KitLocalPadTable) { [KitPadShared]::Unlock($t) }; break }
+        if (-not $script:KitLocalPadTable) { [KitPadShared]::Unlock($t) }
         Start-Sleep -Milliseconds 500
     }
     try { [KitPadShared]::Close() } catch { }
