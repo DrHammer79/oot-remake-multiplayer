@@ -195,6 +195,7 @@ TEST_CASE("mods v4: a seed with OOTRR 0.9.1's mod.toml and no entry is asked for
     t.edits.SetCaps(true);
     std::vector<CoopMods::Row> rows;
     REQUIRE(t.Row("randomizer-AB", rows) != nullptr);
+    CHECK_FALSE(t.Row("randomizer-AB", rows)->on);   // (Longshot's manifest row starts off: mod.rs:1567)
     CHECK(t.loader->SetOn("randomizer-AB", true));
     const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
     REQUIRE(sent.size() == 1);
@@ -204,6 +205,36 @@ TEST_CASE("mods v4: a seed with OOTRR 0.9.1's mod.toml and no entry is asked for
     const std::vector<std::string> plain = t.edits.TakeJson(true, 0);
     REQUIRE(plain.size() == 1);
     CHECK(plain[0].find("\"local/b-hud\"") != std::string::npos);
+}
+
+TEST_CASE("mods v4: a mod.toml folder's switch is only the entry with its mod.toml id (an old local/<folder> one is not)") {
+    // Longshot matches entries by exact id (loader/mod.rs read_state :1849): an entry written for the folder before it
+    // had a mod.toml (local/randomizer-AB, on) leaves the manifest row off; the request names the mod.toml id.
+    std::vector<CoopMods::Row> rows;
+    {
+        V4 t(R"({ "v": 1, "mods": [ { "id": "local/randomizer-AB", "path": "mods/randomizer-AB", "on": true },
+      { "id": "local/b-hud", "path": "mods/b-hud", "on": false } ] })");
+        Put(t.profile / "mods" / "randomizer-AB" / "romfs" / "a.bin", "s");
+        Put(t.profile / "mods" / "randomizer-AB" / "mod.toml", "id = \"local/randomizer-ab\"\nversion = \"0.9.1\"\n");
+        t.Start();
+        t.edits.SetCaps(true);
+        REQUIRE(t.Row("randomizer-AB", rows) != nullptr);
+        CHECK_FALSE(t.Row("randomizer-AB", rows)->on);
+        CHECK(t.loader->SetOn("randomizer-AB", true));
+        const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0].find("\"local/randomizer-ab\"") != std::string::npos);
+    }
+    // the entry with the mod.toml id, on: the row is on, and switching it on again asks nothing
+    V4 u(R"({ "v": 1, "mods": [ { "id": "local/randomizer-ab", "path": "mods/randomizer-AB", "on": true } ] })");
+    Put(u.profile / "mods" / "randomizer-AB" / "romfs" / "a.bin", "s");
+    Put(u.profile / "mods" / "randomizer-AB" / "mod.toml", "id = \"local/randomizer-ab\"\n");
+    u.Start();
+    u.edits.SetCaps(true);
+    REQUIRE(u.Row("randomizer-AB", rows) != nullptr);
+    CHECK(u.Row("randomizer-AB", rows)->on);
+    CHECK(u.loader->SetOn("randomizer-AB", true));
+    CHECK(u.edits.TakeJson(true, 0).empty());
 }
 
 TEST_CASE("mods v4: a pinned mod found off is switched on once the window can edit (Tick), never written here") {

@@ -6,6 +6,7 @@
 #include "hos_coop_mods.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace CoopMods {
@@ -69,6 +70,37 @@ void FromList(const CoopProfileMods::List& list, State& state, std::map<std::str
     state.default_off = list.recorded;
 }
 
+// Longshot v4's rule for a folder with a mod.toml (loader/mod.rs find_mods :1567 + read_state :1849): its row's id is
+// the mod.toml's id, the row starts OFF, and only an entry with exactly that id switches it (on: as that entry says).
+// FromList names an entry by its path's folder, so an entry for the folder under another id (local/<folder>, written
+// before OOTRR 0.9.1's seeds carried a mod.toml) would read as the row's switch, and a folder with no entry would read
+// as on: both wrong. One place for the rule; every reader of the state (Wanted, rows, SetOn, the boot list) follows.
+void TomlRows(const CoopProfileMods::List& list, const std::vector<Mod>& mods, State& state,
+              std::map<std::string, std::string>* ids) {
+    for (const Mod& m : mods) {
+        if (m.internal || m.toml_id.empty()) {
+            continue;
+        }
+        const auto e = std::find_if(list.entries.begin(), list.entries.end(),
+                                    [&](const CoopProfileMods::Entry& x) { return x.id == m.toml_id; });
+        const bool on = e != list.entries.end() && e->on;   // (the first entry places the row: mod.rs:1849)
+        state.off.erase(std::remove_if(state.off.begin(), state.off.end(),
+                                       [&](const std::string& n) { return NameSame(n, m.name); }),
+                        state.off.end());
+        if (!on) {
+            state.off.push_back(m.name);
+        }
+        if (ids != nullptr) {
+            for (auto it = ids->begin(); it != ids->end();) {
+                it = NameSame(it->first, m.name) ? ids->erase(it) : std::next(it);
+            }
+            if (e != list.entries.end()) {
+                (*ids)[m.name] = m.toml_id;
+            }
+        }
+    }
+}
+
 std::string RestartKey(const Mod& m, const Setting& s) {
     return m.manifest.id + "\n" + s.key;
 }
@@ -90,8 +122,10 @@ void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
                                 "): " + list.why + "; it is not written here");
         }
         FromList(CoopProfileMods::List{}, state_, &ids_);
+        TomlRows(CoopProfileMods::List{}, mods_, state_, &ids_);
     } else {
         FromList(list, state_, &ids_);
+        TomlRows(list, mods_, state_, &ids_);
     }
     Normalize(state_, mods_);
     DropModuleOnlyLocked(state_);
@@ -209,6 +243,7 @@ void Loader::Start() {
             if (std::optional<CoopProfileMods::List> b = p4_.boot_list ? p4_.boot_list() : std::nullopt;
                 b && b->ok) {
                 FromList(*b, boot, nullptr);
+                TomlRows(*b, mods_, boot, nullptr);
                 Normalize(boot, mods_);
                 DropModuleOnlyLocked(boot);
             }
