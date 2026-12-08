@@ -306,6 +306,12 @@ public static class FakeLongshot {
     Wait-P2Game
     $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
     Check ($o -match 'NVIDIA DLSS was left out' -and -not $ij.upscalers_asked.dlss -and $o -match 'upscalers: built in') 'p2 start: upscaler_dropped -> the line, the ask cleared (asked again next start), the start-log line'
+    Remove-Item -LiteralPath $upLog -Force
+    $asksBefore = $script:upAsks
+    [void](Invoke-SquadalaV4Start $kit $source -Restart 6>$null); Wait-P2Game
+    $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ($script:upAsks -eq $asksBefore -and $b.Count -gt 7 -and $b[7] -notlike '--upscaler*' -and -not $ij.upscalers_asked.dlss) 'p2 start: -Restart (the game menu''s restart) asks no upscaler and records nothing (the next plain start asks)'
     Remove-Item -LiteralPath (Join-Path $lad 'Longshot\cache\longshot-builder\work') -Recurse -Force
     Remove-Item -LiteralPath (Join-Path $v400 'version.json')
     $script:SquadalaLicenseAnswer = $null
