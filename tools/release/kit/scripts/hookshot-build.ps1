@@ -257,7 +257,7 @@ if (-not $CheckOnly -and -not $PackOnly) {
     if ($held) { Fail $held }
     $bad = if (Test-KitGameUnfinished $Out) { @() } else { @(Get-KitGameBuildMismatch $Out) }
     if ($bad.Count -and -not $Rebuild) {
-        if (Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')) { Fail (Get-KitGameMixedText $bad 'Start Squadala.bat asks whether to build the game again, and does it on yes') }
+        if (Test-Path -LiteralPath (Join-Path (Get-KitTop $kit) 'Start Squadala.bat')) { Fail (Get-KitGameMixedText $bad 'Start Squadala.bat asks whether to build the game again, and does it on yes') }
         Fail (Get-KitGameMixedText $bad)
     }
     if ($bad.Count) {
@@ -1053,7 +1053,7 @@ if ($lsImage) {
 # A desktop shortcut to the kit's one start file, "Start Squadala.bat", once, for the kit's own game (not for a game
 # hs.py builds elsewhere). "Play Squadala" (its name up to v0.11.2, "Play OoT Co-op", counts as there: start.ps1
 # renames it; update.ps1 Update-KitStartLinks points every older shortcut at "Start Squadala.bat").
-$launcher = Join-Path $kit 'Start Squadala.bat'
+$launcher = Join-Path (Get-KitTop $kit) 'Start Squadala.bat'
 if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path -LiteralPath $launcher) -and
     -not $env:OOT_COOP_NO_SHORTCUT) {
     try {
@@ -1063,7 +1063,7 @@ if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path 
             $shell = New-Object -ComObject WScript.Shell
             $s = $shell.CreateShortcut($link)
             $s.TargetPath = $launcher
-            $s.WorkingDirectory = $kit
+            $s.WorkingDirectory = Split-Path -Parent $launcher
             $s.IconLocation = "$exe,0"
             $s.Description = 'OoT co-op on Hookshot: host or join, updates itself'
             $s.Save()
@@ -1077,7 +1077,7 @@ if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path 
 try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -AtStart } catch { }
 
 Write-Host ''
-if (Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')) {
+if (Test-Path -LiteralPath $launcher) {
     Write-Host 'Done. The game is ready: "Start Squadala.bat" (or the desktop shortcut) starts it; Host and Join are in the game.' -ForegroundColor Green
     Write-Host "  The game: $exe. Its log (longshot_log.txt in the game's logs folder) says 'coop: module loaded'."
     exit 0

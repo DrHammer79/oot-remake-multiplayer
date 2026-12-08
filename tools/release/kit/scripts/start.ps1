@@ -15,6 +15,7 @@ if (Test-Path -LiteralPath $consoleMode) { . $consoleMode; [void](Disable-KitQui
 # start makes does not get it; every step below runs as at a double-click.
 $restartOf = Get-KitRestartOf
 $kit = Split-Path -Parent $PSScriptRoot
+$kitTop = Get-KitTop $kit   # (the folder the player sees: Start Squadala.bat, Tools\, "Squadala files\" = $kit)
 $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 function Stop-Start([string[]]$Lines) {
@@ -49,6 +50,18 @@ if (-not $lock) { Stop-Start @('Squadala is already starting in another window (
 # (this window's lines from here on into hookshot\logs\start-log.txt, the start before kept as start-log.1.txt: kit-paths.ps1
 # Start-KitStartLog; play.ps1 and update.ps1 add theirs; collect-logs.ps1 zips both)
 [void](Start-KitStartLog $kit -Fresh)
+# 2b. A new kit unzipped or copied over an old kit folder (design-kit-cleanup K2): the old top is tidied into Tools\ and
+# "Squadala files\" before anything else uses the kit (kit-layout.ps1 Invoke-KitLayoutMove: moves only, nothing of the
+# player's deleted, a stopped tidy-up finished here; a clean top: nothing to do). Never for an old-layout kit itself.
+if ($kitTop -ne $kit) {
+    . (Join-Path $PSScriptRoot 'kit-layout.ps1')
+    $tidy = $null
+    try { $tidy = Invoke-KitLayoutMove $kitTop } catch {
+        Stop-Start @("Squadala could not tidy this folder: $($_.Exception.Message)",
+            'Close the game and any window or program that uses files in this folder, then start Start Squadala again.')
+    }
+    foreach ($l in @($tidy.Text)) { Write-Host $l }
+}
 # fix-519 3.3 item 2 (design-longshot4-p4 2.9 P-B): the kit's folder in each v4 module home (<version>\squadala\coop-kit.txt),
 # where the game's own start merge looks for the kit first; at every start, so a moved kit is found. Never stops the start.
 $v4Home = Join-Path $PSScriptRoot 'kit-v4-home.ps1'
@@ -98,11 +111,11 @@ if ($problem) {
     }
     # (/XJD: no folder link followed, such as local co-op's links of a game into hookshot\game\local-players: a copy of
     # each would be a whole game; the players' own files there are copied)
-    & robocopy $kit $to /E /XJD /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD (Join-Path $kit 'logs') | Out-Null
+    & robocopy $kitTop $to /E /XJD /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD (Join-Path $kit 'logs') | Out-Null
     if ($LASTEXITCODE -ge 8 -or -not (Test-Path -LiteralPath (Join-Path $to 'Start Squadala.bat'))) {
         Stop-Start @("Copying to $to failed. Move this kit folder there yourself, then start it there.")
     }
-    Write-Host "Copied. From now on use $to (this folder can be deleted: $kit)."
+    Write-Host "Copied. From now on use $to (this folder can be deleted: $kitTop)."
     $lock.ReleaseMutex()
     Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $to -ArgumentList @('/c', "`"$(Join-Path $to 'Start Squadala.bat')`"")
     exit 0
@@ -139,8 +152,8 @@ try {
     if (Test-Path -LiteralPath $link) {
         $shell = New-Object -ComObject WScript.Shell
         $s = $shell.CreateShortcut($link)
-        $mine = Join-Path $kit 'Start Squadala.bat'
-        if ($s.TargetPath -ine $mine) { $s.TargetPath = $mine; $s.WorkingDirectory = $kit; $s.Save() }
+        $mine = Join-Path $kitTop 'Start Squadala.bat'
+        if ($s.TargetPath -ine $mine) { $s.TargetPath = $mine; $s.WorkingDirectory = $kitTop; $s.Save() }
     }
 } catch { }
 $env:OOT_COOP_KIT = $kit

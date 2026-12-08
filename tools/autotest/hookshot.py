@@ -1718,8 +1718,16 @@ def pack_start(game, env, say):
 # build is never started by a test: the start fails and says so). OOT_COOP_TEST_KIT keeps the test server and join
 # password in the game's variables (the title menu's Join otherwise) and gets the game's process id back.
 
+def kit_home(kit):
+    """Where a kit's scripts\, hookshot\ and server\ are: KIT/Squadala files for a clean kit (0.14.0 on,
+    design-kit-cleanup: the top holds only the launchers, Tools and that folder), else KIT itself."""
+    h = os.path.join(kit, "Squadala files")
+    return h if os.path.isdir(os.path.join(h, "scripts")) else kit
+
+
 def kit_game_folder(kit):
     """The game folder the kit's start uses (kit-paths.ps1 Get-KitHookshotGame, without the other-kit check)."""
+    kit = kit_home(kit)
     where = os.path.join(kit, "hookshot", "game-folder.txt")
     g = ""
     if os.path.isfile(where):
@@ -1737,7 +1745,7 @@ def same_path(a, b):
 def kit_start_command(kit):
     ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
                       "powershell.exe") if WINDOWS else "pwsh"
-    return [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(kit, "scripts", "play.ps1"),
+    return [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(kit_home(kit), "scripts", "play.ps1"),
             "-Mode", "choose", "-Hookshot", "-NoUpdate"]
 
 

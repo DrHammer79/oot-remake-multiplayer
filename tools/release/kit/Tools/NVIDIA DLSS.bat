@@ -6,5 +6,5 @@ rem NVIDIA's DLSS SDK, which nobody may pass on: this asks you to accept NVIDIA'
 rem again with the SDK it downloads (much shorter than the first build). Every later build of this kit keeps DLSS.
 rem Then: in the game, Graphics, Upscaler: NVIDIA DLSS. Never share the game folder afterwards (NVIDIA's files).
 rem Off again: "NVIDIA DLSS.bat" -NoDlss
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\hookshot-build.ps1" -Dlss %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Squadala files\scripts\hookshot-build.ps1" -Dlss %*
 pause
