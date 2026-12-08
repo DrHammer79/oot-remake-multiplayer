@@ -4639,7 +4639,11 @@ $script:KitV4PlayRun = $null
 # also goes in LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (Get-KitV4KeepBase), for this start's
 # environment alone. A "keep:<mod id>:<key>=<value>" entry of $Set goes in LONGSHOT_KEEP alone (over the list's): the
 # restart's value, not the first start's (Get-KitV4LocalSet -Full). A game without 0032 has its --set/LONGSHOT_SET as before.
+# $script:KitV4LastKeepBase: the LONGSHOT_KEEP_BASE this start set ('' for none), for its seat's run-shape.txt
+# (local-coop.ps1 Save-KitLocalSeatShape: the builder's own value, never worked out a second time).
+$script:KitV4LastKeepBase = ''
 function Start-KitV4Play($Layout, [string[]]$Set = @()) {
+    $script:KitV4LastKeepBase = ''
     # (Original game: the profile's list in step before the builder reads it for its build and stamp)
     $orig = if ($Layout) { Sync-KitV4OriginalGame $Layout.Profile $Layout.ModuleHome } else { '' }
     if ($orig) { Write-Host $orig }
@@ -4666,6 +4670,7 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
         if ($keepList.Count) {
             $env:LONGSHOT_KEEP = $keepList -join ','
             $env:LONGSHOT_KEEP_BASE = Get-KitV4KeepBase $keepList $Layout.Settings
+            $script:KitV4LastKeepBase = "$env:LONGSHOT_KEEP_BASE"
         }
         if ($script:KitV4PlayRun) { return (& $script:KitV4PlayRun $Layout.Program $a $run) }
         if ($Layout.Cache) { $env:LONGSHOT_CACHE = $Layout.Cache }
