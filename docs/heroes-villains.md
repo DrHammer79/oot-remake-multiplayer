@@ -275,10 +275,11 @@ not take part yet.
 ### Bosses, cutscenes, dungeons and shared progress
 
 - **Bosses**: never possessed. While a boss fight runs, a Villain in that room may take over only the minions the boss
-  spawns: Gohma's larvae (`Enemy_Gohma`) and King Dodongo's babies (`Enemy_BabyDodongo`); no other dungeon boss spawns
+  spawns: Gohma's larvae (`Enemy_Gohma_Larva`) and King Dodongo's babies (`Enemy_BabyDodongo`); no other dungeon boss spawns
   any. The server judges by the Villain's own `BOSS_ROOM`: elsewhere in the dungeon, and once the boss is beaten, the
-  normal rules hold. Each game spawns the minions for itself, so these takes stay refused until U9 is proven
-  (`kHvBossMinionsProven`). Entering a boss room releases a possession of anything else (game part, not built).
+  normal rules hold. A minion is made on one game (the babies by the boss owner's, the larvae by the egg owner's) and
+  shared by a made id ([dungeons-boss.md](dungeons-boss.md) "Minions"); these takes stay refused until U9 proves a
+  Villain can take that shared made object on every screen (`kHvBossMinionsProven`). Entering a boss room releases a possession of anything else (game part, not built).
 - **Cutscenes and events**: any event on the Villain's game releases the possession (the forms' event rule). A spirit
   watches events as any player.
 - **Dungeons**: on (human answer 5); the room waits are kept by "Dungeons and room waits" above.
@@ -396,8 +397,9 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   death through U4's path.
 - **U8**: the Villain variant (the enemy's affiliation) is ignored by real enemies and still takes a Hero's PvP
   strike; and the anchored Link with its perception emitter off draws no enemy.
-- **U9**: a boss's mid-fight minion (Gohma's larva, King Dodongo's baby) is the same object, by one id, on every
-  screen, and is not grouped with its boss (a grouped one is refused as `boss or group`). Needs two games.
+- **U9**: a Villain can take a boss's mid-fight minion (Gohma's larva, King Dodongo's baby), the object one game made
+  and shared by a made id: it is one object, by that id, on every screen, and is not grouped with its boss (a grouped
+  one is refused as `boss or group`). Needs two games.
 
 ## Human answers (2026-12-08)
 
