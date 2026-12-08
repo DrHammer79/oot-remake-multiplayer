@@ -803,16 +803,18 @@ def send_queue(kit, url=None, send=upload, user="", pc=""):
     return results
 
 
-def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print):
-    """The question: y is yes; n, Enter or nothing in time is no; no terminal is no. read: tests (returns a line or None)."""
+def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print, isatty=None):
+    """The question: y is yes; n, Enter or nothing in time is no. No terminal (the menu entry is Terminal=false): None,
+    nothing is sent this time and the question stays unanswered (asked again at a start in a terminal). read: tests
+    (returns a line or None); isatty: tests."""
     q = "Send automatic problem reports to the Squadala team? (y/n)"
     out("")
     out(q)
     out("  Masked, only after a game with a problem. Turn off any time: bash start-squadala.sh --problem-reports off")
     if read is None:
-        if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            out("  n (no terminal: no)")
-            return False
+        if not (isatty() if isatty else (sys.stdin.isatty() and sys.stdout.isatty())):
+            out("  n (no terminal: not sent; asked again at a start in a terminal)")
+            return None
         sys.stdout.write(f"  (press y to send, n not to; no key in {seconds} s: no) ")
         sys.stdout.flush()
         ready, _, _ = select.select([sys.stdin], [], [], seconds)
@@ -888,9 +890,10 @@ def main(argv=None):
         url = kit.url()
         if not ss["send"] and url:
             yes = ask(url)
-            ss = set_choice(kit, yes)
-            print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes
-                  else "Not sent. bash start-squadala.sh --problem-reports send turns sending on later.")
+            if yes is not None:   # (no terminal: not an answer, see ask)
+                ss = set_choice(kit, yes)
+                print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes
+                      else "Not sent. bash start-squadala.sh --problem-reports send turns sending on later.")
         if ss["send"] == "on":
             last = kit.send_dir / "result.txt"
             try:
