@@ -32,7 +32,7 @@ struct Command {
     };
     Kind kind = Kind::side_show;
     std::uint8_t side = 0;
-    std::string target;   // side_set: the name (lowercased) or "#<player number>"
+    std::string target{};  // side_set: the name (lowercased) or "#<player number>"
     bool operator==(const Command&) const = default;
 };
 

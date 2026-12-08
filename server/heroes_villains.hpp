@@ -36,8 +36,8 @@ struct HvTarget {
   bool in_reach = false;          // same scene as the asker and within reach of its Link
   bool busy = false;           // the asker is paused, loading, down or in an event
   bool boss_room = false;  // the asker is in a boss room whose fight runs: nothing is takeable
-  std::optional<double> hero_m;  // metres from it to the nearest Hero there (none known: nothing)
-  std::optional<double> shielded_m;  // the same to the nearest shielded Hero (shielded())
+  std::optional<double> hero_m{};  // metres from it to the nearest Hero there (none known: nothing)
+  std::optional<double> shielded_m{};  // the same to the nearest shielded Hero (shielded())
   bool engaged = false;  // by the host's Ambush protection rules (Session::on_possess_ask)
   bool outside = false;  // not in the running round's area
 };
