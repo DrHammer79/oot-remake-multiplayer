@@ -146,10 +146,12 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
+    mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
     bash "$kit/scripts/collect-logs.sh" </dev/null >"$tmp/logs.out" 2>&1
     zip=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
     list=$(python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$zip")
     check 'the log zip has Squadala'\''s game log and coop.ini' bash -c 'grep -qx game/logs/longshot_log.txt <<<"$1" && grep -qx game/coop.ini <<<"$1"' _ "$list"
+    check 'the log zip also has the other game folder'\''s log' grep -qx game/other-2/longshot_log.txt <<<"$list"
 fi
 
 ((failed == 0)) || { echo "$failed failed"; exit 1; }

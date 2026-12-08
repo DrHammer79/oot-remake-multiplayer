@@ -28,35 +28,37 @@ sq_game= coop_ini=$GAME/coop.ini
 if [[ -f $KIT/scripts/squadala-builders.json ]]; then
     sq_game=$(squadala_game_dir) || sq_game=
     sq_version=$(squadala_install_get version_dir) && [[ -n $sq_version ]] && coop_ini=$sq_version/squadala/coop.ini
-    if [[ -n $sq_game ]]; then
-        for f in "$(squadala_log_dir "$sq_game")"/longshot_log*.txt; do
-            [[ -f $f ]] && pick "$f" "game/logs/${f##*/}" && game_logs=$((game_logs + 1))
-        done
-    fi
 fi
-# The game's log: in data/game, else beside a longshot running now (a game started from elsewhere), and any a player
-# copied into data/logs (what to do when none is found, at the end).
-log_dirs=("$GAME")
+# Every game folder: Squadala's, data/game, and that of a game running now (one started from elsewhere), each once. A
+# player's copies in data/logs are taken below (what to do when none is found, at the end).
+game_dirs=(${sq_game:+"$sq_game"} "$GAME")
 for p in /proc/[0-9]*; do
     e=$(readlink "$p/exe" 2>/dev/null) || continue
-    [[ ${e##*/} == longshot ]] && log_dirs+=("${e%/*}")
+    [[ ${e##*/} == longshot || ${e##*/} == longshot-game ]] && game_dirs+=("${e%/*}")
 done
-for d in "${log_dirs[@]}"; do
-    ((game_logs)) && break
-    # (Longshot rc.4 writes its log into logs/ there, older games beside the program)
-    for f in "$d"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/${f##*/}" && game_logs=$((game_logs + 1)); done
-    for f in "$d"/logs/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/logs/${f##*/}" && game_logs=$((game_logs + 1)); done
-    ((game_logs)) && break
-done
-# The game's crash records (Longshot's bug-reports/pending: crash-, unclean- and report-<UTC>.txt), our stuck records
+# The first folder with anything goes in as game/, each further one as game/other-2/, ...: the same names do not
+# overwrite each other. Logs: beside the program (older games), logs/ (rc.4 on) or diagnostics/logs/ (Longshot 4).
+# Also its crash records (Longshot's bug-reports/pending: crash-, unclean- and report-<UTC>.txt), our stuck records
 # (bug-reports/coop-stuck) and the shaders the driver crashed on (cache/longshot_driver_faults.txt): the same as the
 # Windows kit's (kit-paths.ps1 Get-KitGameCrashFiles; player report fabosteo 12-01: an earlier crash's record was not in the zip)
-for d in ${sq_game:+"$sq_game"} "${log_dirs[@]}"; do
+seen_dirs=$'\n' folders=0
+for d in "${game_dirs[@]}"; do
+    real=$(readlink -f "$d" 2>/dev/null) || real=$d
+    [[ $seen_dirs != *$'\n'"$real"$'\n'* ]] || continue
+    seen_dirs+=$real$'\n'
+    to=game
+    ((folders)) && to=game/other-$((folders + 1))
+    before=$found
+    for f in "$d"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "$to/${f##*/}" && game_logs=$((game_logs + 1)); done
+    for f in "$d"/logs/longshot_log*.txt "$d"/diagnostics/logs/longshot_log*.txt; do
+        [[ -f $f ]] && pick "$f" "$to/logs/${f##*/}" && game_logs=$((game_logs + 1))
+    done
     for f in "$d"/diagnostics/bug-reports/pending/*-*.txt "$d"/diagnostics/bug-reports/coop-stuck/stuck-*.txt \
              "$d"/bug-reports/pending/crash-*.txt "$d"/bug-reports/pending/unclean-*.txt "$d"/bug-reports/pending/report-*.txt \
              "$d"/bug-reports/coop-stuck/stuck-*.txt "$d"/cache/longshot_driver_faults.txt; do
-        [[ -f $f ]] && pick "$f" "game/${f#"$d"/}"
+        [[ -f $f ]] && pick "$f" "$to/${f#"$d"/}"
     done
+    if ((found > before)); then folders=$((folders + 1)); fi
 done
 for f in "$LOGS"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/copied/${f##*/}" && game_logs=$((game_logs + 1)); done
 pick "$coop_ini" game/coop.ini
