@@ -52,7 +52,7 @@ Co-op was first built into the Lichii emulator ([Fritchii](https://github.com/Fr
 - [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus): the split-screen tool our handler (`tools/nucleus`) is for; not shipped with the kit.
 - Other code and libraries we use, and their licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Thanks to zizerak and Hot Onion for development tips (Hot Onion's tip, sharing each moving platform's clock with the server's time, is how the platforms are kept in step), and to everyone who play-tested.
+Thanks to everyone who play-tested.
 
 ## Contributors
 
