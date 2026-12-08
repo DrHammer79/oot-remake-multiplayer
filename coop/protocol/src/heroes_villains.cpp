@@ -59,6 +59,20 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
       s.see_heroes = v == "on";
     } else if (k == "hv_infection") {
       s.infection = v == "on";
+    } else if (k == "hv_ambush") {
+      s.ambush = v != "off";
+    } else if (k == "hv_lock_s") {
+      s.lock_s = number_or<std::uint8_t>(v, 0, 30, s.lock_s);
+    } else if (k == "hv_engaged") {
+      s.engaged = v == "chasing" ? HvEngaged::chasing : HvEngaged::noticed;
+    } else if (k == "hv_protect") {
+      s.protect = v != "off";
+    } else if (k == "hv_grace_s") {
+      s.grace_s = number_or<std::uint8_t>(v, 0, 10, s.grace_s);
+    } else if (k == "hv_warn") {
+      s.warn = v == "off" ? HvWarn::off : v == "glow" ? HvWarn::glow : HvWarn::sound;
+    } else if (k == "hv_windup_s") {
+      s.windup_s = number_or<std::uint8_t>(v, 0, 3, s.windup_s);
     } else if (k == "hv_sides") {
       s.host_sides = v == "host";
     } else if (k == "hv_show_names") {
@@ -98,6 +112,13 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
                                                              : "after_hit"},
       {id, "hv_sides", s.host_sides ? "host" : "pick"},
       {id, "hv_infection", onoff(s.infection)},
+      {id, "hv_ambush", onoff(s.ambush)},
+      {id, "hv_lock_s", std::to_string(s.lock_s)},
+      {id, "hv_engaged", s.engaged == HvEngaged::chasing ? "chasing" : "noticed"},
+      {id, "hv_protect", onoff(s.protect)},
+      {id, "hv_grace_s", std::to_string(s.grace_s)},
+      {id, "hv_warn", s.warn == HvWarn::off ? "off" : s.warn == HvWarn::glow ? "glow" : "sound"},
+      {id, "hv_windup_s", std::to_string(s.windup_s)},
   };
   if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
   return out;

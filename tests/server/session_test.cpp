@@ -10159,6 +10159,63 @@ TEST_CASE("heroes villains: no take of an enemy that is fighting or has noticed 
   CHECK(refusal() == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only, no weak-Hero rule") {
+  OwnerHarness h;  // player 1 (a Hero) owns enemy 7
+  const auto settings = [&](std::vector<ModSetting> more) {
+    std::vector<ModSetting> all = {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"}};
+    all.insert(all.end(), more.begin(), more.end());
+    h.receive(1, ModSettings{0, all}, kChannelSession);
+  };
+  const auto refusal = [&] {
+    h.clear();
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    const auto got = messages_to<PossessState>(h, 2);
+    REQUIRE(got.size() == 1);
+    return got[0].reason;
+  };
+  const auto present = [&](std::uint8_t flags) {
+    ObjectPresent p = present_in("Field", {placed(7)});
+    p.objects[0].flags = flags;
+    h.receive(1, p, kChannelOwnership);
+  };
+  settings({{"coop", "hv_lock_s", "3"}});
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  present(object_presence::in_fight);
+  CHECK(refusal() == PossessReason::engaged);  // fighting, noticed any player (the default)
+  settings({{"coop", "hv_engaged", "chasing"}});
+  CHECK(refusal() == PossessReason::none);  // a fight that chases no Hero
+  // A fresh game for the chase (that take stands in the first one).
+  h = OwnerHarness{};
+  settings({{"coop", "hv_engaged", "chasing"}, {"coop", "hv_lock_s", "3"}});
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  present(object_presence::targeting);  // its owner, a Hero: it chases them
+  CHECK(refusal() == PossessReason::engaged);
+  present(0);
+  CHECK(refusal() == PossessReason::engaged);  // still within the host's 3 s
+  h.run(4 * kSecond);
+  h.stand(2, 2);
+  CHECK(refusal() == PossessReason::none);
+
+  OwnerHarness off;
+  off.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_near_m", "0"},
+                                 {"coop", "hv_ambush", "off"}, {"coop", "hv_protect", "off"}}},
+              kChannelSession);
+  off.receive(2, SidePick{1}, kChannelSession);
+  off.stand(1, 2);
+  off.stand(2, 2);
+  off.receive(1, PlayerStatus{0, status::paused}, kChannelSession);  // a weak Hero beside it
+  ObjectPresent p = present_in("Field", {placed(7)});
+  p.objects[0].flags = object_presence::targeting;
+  off.receive(1, p, kChannelOwnership);
+  off.clear();
+  off.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  const auto got = messages_to<PossessState>(off, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got[0].reason == PossessReason::none);
+}
+
 TEST_CASE("heroes villains: the automatic difficulty counts the Heroes only") {
   OwnerHarness h;
   const auto two = h.session.difficulty().values;

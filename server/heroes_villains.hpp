@@ -37,7 +37,7 @@ struct HvTarget {
   bool boss_room = false;  // the asker is in a boss room whose fight runs: nothing is takeable
   std::optional<double> hero_m;  // metres from it to the nearest Hero there (none known: nothing)
   std::optional<double> shielded_m;  // the same to the nearest shielded Hero (shielded())
-  bool engaged = false;  // in a fight (the fight lock), or a Hero's copy of it targets them
+  bool engaged = false;  // by the host's Ambush protection rules (Session::on_possess_ask)
 };
 
 class HeroesVillains {
@@ -45,7 +45,6 @@ class HeroesVillains {
   static constexpr std::uint64_t kRoundTellUs = 10'000'000;  // ROUND_STATE every 10 s while a round runs
   static constexpr std::uint64_t kLeaveHitUs = 3'000'000;    // no leave this soon after a hit on the enemy
   static constexpr std::uint64_t kLeftDeathUs = 10'000'000;  // a left enemy that dies this soon costs the life
-  static constexpr std::uint64_t kGraceUs = 5'000'000;       // a Hero just back up or alive again
   static constexpr double kShieldTakeM = 6.0;  // no take this near a shielded Hero, whatever the host's metres
 
   bool on() const { return settings_.on; }
@@ -96,6 +95,9 @@ class HeroesVillains {
 
   void reset() { *this = HeroesVillains{}; }
 
+  // The rules in force: a running round's frozen ones, else the host's now.
+  const protocol::HvSettings& rules() const;
+
  private:
   struct Player {
     protocol::HvSide side = protocol::HvSide::hero;
@@ -134,8 +136,6 @@ class HeroesVillains {
   void check_end(std::uint64_t now_us, HvResult& r);
   std::uint8_t villains() const;
   std::uint16_t cooldown_tenths(const Player& p, std::uint64_t now_us) const;
-  // The rules in force: a running round's frozen ones, else the host's now.
-  const protocol::HvSettings& rules() const;
 
   protocol::HvSettings settings_;
   protocol::HvSettings round_settings_;  // frozen at a round's start

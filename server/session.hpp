@@ -954,6 +954,11 @@ class Session {
     std::optional<protocol::ObjectId> root;  // the group it follows
     std::set<protocol::ObjectId> members;    // the objects that follow it
     std::uint64_t fight_until = 0;           // kept on the root for a group
+    // Ambush protection (Heroes vs Villains), timed by the host's own seconds: the last fight, the last time it
+    // chased a Hero, and the owner that last said its enemy targets its Link.
+    std::uint64_t fought_at = 0;
+    std::uint64_t hero_chase_at = 0;
+    std::optional<ConnectionId> owner_targets;
     // The player the distance rule would give it to, and since when.
     std::optional<ConnectionId> candidate;
     std::uint64_t candidate_since = 0;

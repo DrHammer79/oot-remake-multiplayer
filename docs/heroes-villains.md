@@ -251,11 +251,19 @@ Hard or not possible now, and why:
   group member or root, is already possessed, is dead, is in another scene, is more than 4 m away (the server's allowance
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
   there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
-  in its scene (the server measures it), or the enemy is in a fight (hit or hitting in the last 12 s, or its own game
-  says so) or has noticed a Hero. The server knows both from what the games already send. A refused enemy is not asked again for 2 s.
+  in its scene (the server measures it), or the enemy is engaged (Ambush protection, below). A refused enemy is not
+  asked again for 2 s.
+- **Ambush protection** (human decision): the host's rules for how fair a take is.
+  - "Ambush protection" off: an engaged enemy may be taken (that refusal never applies).
+  - "Counts as engaged": *Noticed any player* (default): it fought (hit, hitting, or its own game says so) within the
+    "Fight lock time" (12 s), or a Hero's copy of it targets them. *Chasing a Hero*: it targets a Hero now, or did
+    within that time. The server knows both from what the games already send.
+  - "Takeover warning" and "Takeover wind-up" are the games': a sound (and a glow) on the enemy when it is taken
+    (U19), and the taken enemy holding still before the Villain moves it (U20). They do nothing until the possession
+    glue is built.
 - **Shielded Heroes** (human 2026-12-08): a Hero who is downed, in a text box, event, menu or load, dead, or less than
-  5 s back up (or alive again) takes no Villain's hit (the server drops it), and no enemy within 6 m of them is taken,
-  even with "No takes near a Hero" off.
+  the "Respawn grace" (5 s) back up or alive again takes no Villain's hit (the server drops it), and with "Protect weak
+  Heroes" on no enemy within 6 m of them is taken, even with "No takes near a Hero" off.
 - Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
   an enemy must not notice a Villain's spirit, or it counts as in a fight.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
@@ -336,13 +344,22 @@ setting:
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
 | No takes near a Hero | 6 m | 0 (off) to 30 m |
+| Ambush protection | on | on / off |
+| Fight lock time | 12 s | 0 to 30 s |
+| Counts as engaged | Noticed any player | Noticed any player / Chasing a Hero |
+| Protect weak Heroes (no take near a downed, talking, away or just-back Hero) | on | on / off |
+| Respawn grace | 5 s | 0 to 10 s |
+| Takeover warning | Sound | Off / Sound / Sound + glow |
+| Takeover wind-up | 0 s | 0 to 3 s |
 | Villains see Hero names (through walls) | on | on / off |
 | Show Villain names | After first hit | Always / After first hit / Never |
 | Sides | Players pick | Players pick / Host assigns |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
+`hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
+`hv_windup_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -352,11 +369,12 @@ other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has five pages of rows, turned by a "Page 1/5" row first
+Villains toggle. While Heroes vs Villains is on the page has six pages of rows, turned by a "Page 1/6" row first
 (Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
 Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
-take distance and the name rows; page 5 Sides, and for a host who assigns them one Hero / Villain row per player,
+name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
+hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
 
@@ -520,6 +538,10 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   with the screen.
 - **U18**: a Villain's name tag sits over the possessed enemy on a Hero's screen; with "Show Villain names" on Never it and
   the map mark are gone, and come back with the Lens.
+- **U19**: which of the game's own sounds fits "an enemy was taken", and which of its effects reads as a glow, and
+  starting each on another game's enemy actor (the sound and effect calls puppets already use).
+- **U20**: a taken enemy can be held still for the wind-up (its AI and animation) and let go again, in the Villain's
+  game and on the others.
 
 ## Human answers (2026-12-08)
 

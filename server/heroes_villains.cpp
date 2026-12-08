@@ -264,7 +264,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   Player& p = it->second;
   const DbnoState before = p.dbno;
   p.dbno = state;
-  if (before != DbnoState::up && state == DbnoState::up) p.grace_until = now_us + kGraceUs;
+  if (before != DbnoState::up && state == DbnoState::up) p.grace_until = now_us + rules().grace_s * 1'000'000ull;
   if (!on() || p.side != HvSide::hero || before == state) return r;
   if (state == DbnoState::spectating && p.hero_left != kHvUnlimited) {
     if (p.hero_left == 0) {
@@ -505,7 +505,7 @@ void HeroesVillains::status(std::uint8_t player, std::uint8_t bits, std::uint64_
   auto it = players_.find(player);
   if (it == players_.end()) return;
   Player& p = it->second;
-  if ((p.status & protocol::status::dead) && !(bits & protocol::status::dead)) p.grace_until = now_us + kGraceUs;
+  if ((p.status & protocol::status::dead) && !(bits & protocol::status::dead)) p.grace_until = now_us + rules().grace_s * 1'000'000ull;
   p.status = bits;
 }
 

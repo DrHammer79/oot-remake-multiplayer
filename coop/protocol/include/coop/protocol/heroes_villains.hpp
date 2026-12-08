@@ -25,6 +25,11 @@ enum class HvNames : std::uint8_t { always = 0, after_hit = 1, never = 2 };
 
 // Each value in its range; a value out of range is clamped, one that is not a
 // number (or the text "unlimited" for the two counts) keeps the default.
+// Which enemies count as engaged: any that fought or noticed a Hero, or only one chasing a Hero.
+enum class HvEngaged : std::uint8_t { noticed = 0, chasing = 1 };
+// What a Hero gets when an enemy is taken: nothing, a sound, or a sound and a glow.
+enum class HvWarn : std::uint8_t { off = 0, sound = 1, glow = 2 };
+
 struct HvSettings {
   bool on = false;                        // heroes_villains: "on" / "off"
   std::uint8_t villains = 1;              // hv_villains: 1 to 15
@@ -43,6 +48,14 @@ struct HvSettings {
   HvNames show_names = HvNames::after_hit;  // hv_show_names: "always" / "after_hit" / "never" (the games')
   bool host_sides = false;                  // hv_sides: "pick" (players pick) / "host" (the host assigns)
   bool infection = false;                   // hv_infection: in a round a Hero taken out joins the Villains
+  // Ambush protection: how fair a take is to the Heroes.
+  bool ambush = true;                        // hv_ambush: off, a fighting or watchful enemy is takeable
+  std::uint8_t lock_s = 12;                  // hv_lock_s: 0 to 30, how long after its fight an enemy stays untakeable
+  HvEngaged engaged = HvEngaged::noticed;    // hv_engaged: "noticed" / "chasing"
+  bool protect = true;                       // hv_protect: no take near a downed, away or just-back Hero
+  std::uint8_t grace_s = 5;                  // hv_grace_s: 0 to 10, how long a Hero counts as just back
+  HvWarn warn = HvWarn::sound;               // hv_warn: "off" / "sound" / "glow" (the games')
+  std::uint8_t windup_s = 0;                 // hv_windup_s: 0 to 3, a taken enemy holds still first (the games')
   bool operator==(const HvSettings&) const = default;
 };
 
