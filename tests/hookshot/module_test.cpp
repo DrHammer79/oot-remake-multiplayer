@@ -2935,6 +2935,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // G5: a line per open, capped; no once-a-session gate.
     CHECK(src.find("g_said_kinds") == std::string::npos);
     CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
+    // Phase 2: a held row the game shows again is hidden again and said (the check of the read: the fills' visible bit
+    // is ours), and the + menu's page changes are said with what we hold hidden; a menu's own screen has no lone line.
+    CHECK(src.find(": the game showed it again: hidden again (said once a session)") != std::string::npos);
+    CHECK(src.find("SayLine(std::string(\"coop: pause world: menu page change\") + PlusLook(ctx)") != std::string::npos);
+    CHECK(src.find("kPictureScreens[s].with != MenuKind::kNone) continue;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
