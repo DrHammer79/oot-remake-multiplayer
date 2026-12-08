@@ -1873,7 +1873,8 @@ class OneTimeKeysTest(unittest.TestCase):
             0x15: ("Shop_Bottle", (25, None)),            # a shop row kept by a seed: no holder
             0x16: ("Enemy_Skulltula_Gold", (24, None)),
             0x17: ("Obj_DekuNut", (24, None)),
-            0x18: ("Obj_GerudoValley_Heart_Piece", (24, 3))}   # an ExtraByte: not saved once
+            0x18: ("Obj_GerudoValley_Heart_Piece", (24, 3)),   # an ExtraByte: not saved once
+            0x19: ("Obj_Heart_Container_Boss", (24, None))}     # a boss's heart container (rows 514/515)
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="one_time_keys_test_")
@@ -1909,13 +1910,68 @@ class OneTimeKeysTest(unittest.TestCase):
 
     def listed(self):
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
-        self.assertEqual(text[0], "coop-one-time-keys 2")
+        self.assertEqual(text[0], "coop-one-time-keys 4")
         return (text[2], [int(l[7:], 16) for l in text if l.startswith("pickup ")],
                 [int(l[7:], 16) for l in text if l.startswith("holder ")])
 
     def test_the_games_own_placed_pickups_that_stay_taken(self):
         self.assertEqual(self.run_it(), 0)
-        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
+
+    def test_heart_pieces_and_containers_are_named_for_the_heart_check(self):
+        """Rows 514/515: the host's save check counts the taken heart pieces and containers from these lines."""
+        self.assertEqual(self.run_it(), 0)
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        self.assertEqual([l for l in text if l.startswith("heart ")],
+                         ["heart 0000000000000019 container", "heart 0000000000000010 piece"])
+        self.assertIn("1 heart pieces (0 in chests, 0 rewards), 1 heart containers; 0 heart map anchors", self.lines[0])
+        # A list an older kit wrote (head 2 or 3: no heart lines, no chest/reward lines) is written again.
+        for old in ("coop-one-time-keys 2", "coop-one-time-keys 3"):
+            with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join([old] + text[1:]))
+            self.run_it()
+            self.assertNotIn("listed already", self.lines[0])
+            self.assertEqual(read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")[0],
+                             "coop-one-time-keys 4")
+
+    def test_heart_map_anchors_name_chest_and_reward_pieces(self):
+        """Design-fix-heart-restore phase 2: the game's heart piece map anchors (HeartPieceAnchor) give every piece:
+        a reward's Bool, a chest's opened Bool (the GameData Struct 0xce0c4dfe, issue 87), or the placed piece; one
+        anchor is one piece, also when a Child and an Adult file both have it."""
+        reward, chest_open = "MiniGame_Fishing_GetHeartPiece", 0x689cebe8
+        data = self.rows({})
+        data["Data"]["Bool"].append({"Hash": byml.UInt(mt.autogen_flags.murmur3(reward)), "DefaultValue": False})
+        data["Data"]["Struct"] = [{"Hash": byml.UInt(mt.CHEST_OPENED), "DefaultValue": [
+            {"Hash": byml.UInt(mt.autogen_flags.murmur3(str(0x12))), "Value": byml.UInt(chest_open)}]}]
+        self.put(os.path.join(self.romfs, "GameData", GD), data)
+
+        def anchor(h, path=None, to=()):
+            a = {"Gyaml": mt.HEART_ANCHOR, "Hash": byml.UInt64(h),
+                 "Links": [{"Dst": byml.UInt64(d), "Gyaml": "Reference", "Name": "Reference", "Src": byml.UInt64(h)}
+                           for d in to]}
+            if path:
+                a["Dynamic"] = {mt.HEART_ANCHOR_FLAG: path, "MapIconHeartPieceAnchorType": 2}
+            return a
+        for age in ("Child", "Adult"):   # (the same anchors in both ages' files: counted once)
+            self.put(os.path.join(self.romfs, "Banc", "Market", f"Market_{age}_Static.bcett.byml.zs"),
+                     {"Actors": [anchor(0x30, reward), anchor(0x31, to=(0x12,)), anchor(0x32, to=(0x77, 0x10)),
+                                 anchor(0x33, "NoSuchFlag_IsGetHeartPiece"), anchor(0x34, to=(0x11,))]})
+        self.assertEqual(self.run_it(), 0)
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        self.assertEqual([l for l in text if l.startswith("heart ")],
+                         [f"heart {chest_open:08x} chest", "heart 0000000000000019 container",
+                          "heart 0000000000000010 piece", f"heart {mt.autogen_flags.murmur3(reward):08x} reward"])
+        # 0x33: its Bool is not in the list; 0x34: it Links a rupee the game resets (no piece, no chest).
+        self.assertIn("3 heart pieces (1 in chests, 1 rewards), 1 heart containers; 2 heart map anchors not matched",
+                      self.lines[0])
+
+    def test_heart_kind(self):
+        self.assertEqual(mt.heart_kind("Obj_Heart_Piece"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_Heart_Piece_Digging_Hole"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_GerudoValley_Heart_Piece"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_Heart_Container"), "container")
+        self.assertIsNone(mt.heart_kind("Obj_Heart"))
+        self.assertIsNone(mt.heart_kind("Obj_Heart_InWater"))
 
     def test_a_seeds_kept_pots_are_holders_and_its_swapped_pickups_keep_their_key(self):
         seed = os.path.join(self.mods, self.SEED, "romfs")
@@ -1925,7 +1981,7 @@ class OneTimeKeysTest(unittest.TestCase):
                  {"Actors": [{"Gyaml": "Obj_Hookshot", "Hash": byml.UInt64(0x10)}]})
         self.run_it()
         self.assertEqual(self.listed(), (f"served {self.SEED}/romfs/GameData/{GD} {mt.fnv64_bytes(raw)}",
-                                         [0x10, 0x16, 0x17], [0x13, 0x14]))
+                                         [0x10, 0x16, 0x17, 0x19], [0x13, 0x14]))
         self.assertIn("2 one-time holders", self.lines[0])
         before = read(os.path.join(self.mods, mt.ONE_TIME_FILE))
         self.run_it()
@@ -1934,7 +1990,7 @@ class OneTimeKeysTest(unittest.TestCase):
         # Another seed (its pots no longer kept): listed again, without holders.
         self.put(os.path.join(seed, "GameData", GD), self.rows(set()))
         self.run_it()
-        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17, 0x19], []))
         mt.undo(self.mods, say=self.lines.append)
         self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
 
@@ -1976,7 +2032,7 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         self.assertNotIn("listed already", self.lines[0])
         self.assertEqual(self.twin_lines(), (sorted([p13, p20]), [f13]))
-        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))   # (no pick is a pickup or a holder)
+        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17, 0x19], []))   # (no pick is a pickup or a holder)
         self.assertIn("2 gold-twin pickups, 1 gold-twin flags", self.lines[0])
         self.assertIn("1 new saved-once rows", self.lines[0])   # 0x99: neither a pick nor a placement
         # The game's own list: no twin lines.
@@ -1990,7 +2046,7 @@ class OneTimeKeysTest(unittest.TestCase):
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8") as f:
             f.write(f"coop-mods 1\noff {self.SEED}\n")
         self.run_it()
-        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
 
     def test_without_the_games_files_an_old_list_goes(self):
         self.run_it()
