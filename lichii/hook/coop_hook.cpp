@@ -2099,18 +2099,16 @@ public:
             // Our own pick: PickGuardFrame (every frame of the module, co-op on or off, the title too). Here: its chat
             // line in a session, and the others' picks.
             static CoopCharSlots::Others other_slots;
-            static std::map<std::uint16_t, std::uint16_t> slot_files;
-            static std::uint32_t slot_tick = 0;
             if (g_pick_said.exchange(false)) chat_.Add(CoopCharSlots::MissingLine(true), true);
             if (g_stuck_said.exchange(false)) {   // black-01112 (StuckLoadFrame)
                 chat_.Add("The game has been loading for 2 minutes. If the screen stays black, close the game and "
                           "send /bugreport on Discord with the zip of collect-logs.cmd.",
                           true);
             }
-            if (view.game && report.connected) {
-                if (slot_tick++ % 600 == 0) slot_files = CoopPuppetConfig::CharacterFiles();   // (the pack's, every 10 s)
+            // (the pack's files, as PickGuardFrame's worker last found them)
+            if (const auto scan = CoopPuppetConfig::Characters(); scan && view.game && report.connected) {
                 for (std::uint8_t n = 1; n < CoopCharSlots::Others::kNumbers; ++n) {
-                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), slot_files)) {
+                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), scan->pack)) {
                         chat_.Add(CoopCharSlots::MissingLine(false, "Player " + std::to_string(n)), true);
                     }
                 }
@@ -4666,9 +4664,9 @@ void PickGuardFrame(Core::System& system) {
     static const std::uint32_t pick_hash = coop::host::flag_hash("CharacterMenu_SelectedCharacter");
     static const bool save_fix_set = [] {
         CoopSave::SetSaveFix([](std::vector<std::uint8_t>& progress) -> std::string {
-            const auto files = CoopPuppetConfig::OwnCharacterFiles();
-            if (!files) return {};   // (Character Select's list unreadable: a pick is kept)
-            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *files);
+            const auto scan = CoopPuppetConfig::CharactersWait();
+            if (!scan || !scan->own) return {};   // (Character Select's list unreadable: a pick is kept)
+            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *scan->own);
             if (!fix.changed) return {};
             return fmt::format("Character Select pick {} has no model here (NPC characters not downloaded): stored "
                                "as Link in the save, so the world loads",
@@ -4710,18 +4708,20 @@ void PickGuardFrame(Core::System& system) {
         EmulatorMemory memory(system.ApplicationMemory(), base);
         OwnCharacterFrame(memory, coop::host::GameFlags(memory).get_int(pick_hash));
     }
-    if (tick++ % 600 == 0) {   // (Character Select's own model files, every 10 s; row 519 3.2: not the pack's map)
-        files = CoopPuppetConfig::OwnCharacterFiles();
+    // Character Select's own model files (row 519 3.2: not the pack's map), scanned again every 10 s on a worker: the
+    // present thread never waits for the disk (a hitch every 10 s on a hard disk or an SD card).
+    if (tick++ % 600 == 0) CoopPuppetConfig::RescanCharacters();
+    static std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan;
+    if (auto latest = CoopPuppetConfig::Characters(); latest != scan) {
+        scan = std::move(latest);
+        files = scan->own;
         PublishCharFiles(files);
         static bool said_maps = false;   // (once per run: picks use the mod's files, puppets the pack's)
-        if (files && !said_maps && CoopPuppetConfig::HasPack()) {
-            const auto pack = CoopPuppetConfig::CharacterFiles();
-            if (pack != *files) {
-                said_maps = true;
-                LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the "
-                               "mod's, puppets the pack's",
-                         files->size(), pack.size());
-            }
+        if (files && !said_maps && scan->has_pack && scan->pack != *files) {
+            said_maps = true;
+            LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the mod's, "
+                           "puppets the pack's",
+                     files->size(), scan->pack.size());
         }
     }
     EmulatorMemory memory(system.ApplicationMemory(), base);
