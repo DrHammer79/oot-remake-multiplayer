@@ -314,7 +314,7 @@ function Set-SquadalaShortcut([string]$Kit) {
 }
 
 # The kit's own mods in the profile (design-v4-kit-mods P1): the folders under <profile>\mods the kit puts there, by
-# folder name; Longshot names such a folder (no mod.toml) row local/<folder> (loader find_mods). One source per name:
+# folder name; Longshot names such a folder's row by its id (Get-KitModId: its mod.toml's, else local/<folder>). One source per name:
 # the pack's folder is puppet-pack.ps1's (Get-SquadalaPackPaths). P4 adds Character Select's folder here.
 function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir) {
     return @(Split-Path -Leaf (Get-SquadalaPackPaths $SqHome $ProfileDir).Mod)
@@ -326,9 +326,10 @@ function Get-SquadalaModEntry([string]$ProfileDir, [string]$Folder) {
     $pj = Join-Path $ProfileDir 'profile.json'
     if (-not (Test-Path -LiteralPath $pj -PathType Leaf)) { return $null }
     try { $j = [System.IO.File]::ReadAllText($pj) | ConvertFrom-Json } catch { return $null }
+    $id = Get-KitModId (Join-Path $ProfileDir 'mods') $Folder
     foreach ($e in @($j.mods)) {
         if (-not $e) { continue }
-        if ("$($e.id)" -ieq "local/$Folder" -or "$($e.path)" -ieq "mods/$Folder") {
+        if ("$($e.id)" -ieq $id -or "$($e.path)" -ieq "mods/$Folder") {
             return [pscustomobject]@{ On = ($null -eq $e.on -or $e.on -eq $true); Copied = ($e.copied -eq $true) }
         }
     }
@@ -355,7 +356,7 @@ function Invoke-SquadalaModTool([string]$Exe, [string[]]$Arguments, [string]$Cac
 }
 
 # Switches the kit's own mods on in Longshot's list with Longshot's own command (design-v4-kit-mods P1, round 2 R1-R4):
-# `Longshot.exe mod --profile <p> --output json enable local/<folder>` (the builder's flags before the subcommand,
+# `Longshot.exe mod --profile <p> --output json enable <id>` (id: Get-KitModId, local/<folder> without a mod.toml; the builder's flags before the subcommand,
 # main.rs split_mod_args; enable records first, then switches on under the profile lock: modtool service.rs Enable).
 # The cause it mends: a folder the list does not name is entered OFF ("on": false, "copied": true) once
 # mods_recorded is set (record.rs), so a pack switched in after a build stayed off and its ExeFS was not applied.
@@ -377,7 +378,7 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
             Write-Host "  ${name}: left off (switched off in Squadala's Mods tab; switch it on there to have it in the game)." -ForegroundColor Yellow
             continue
         }
-        $id = "local/$f"
+        $id = Get-KitModId (Join-Path $ProfileDir 'mods') $f
         $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'enable', $id) $Cache
         if ($r.Code -eq 0) {
             $why = if ($e) { "it was off in Longshot's list" } else { "it was not in Longshot's list yet" }
@@ -405,12 +406,12 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
     return $on
 }
 
-# Longshot's own `mod remove` for one manual mod: `Longshot.exe mod --profile <p> --output json remove local/<folder>`
-# (modtool service.rs remove: the entry AND its folder go). A folder with no entry (remove answers not_found for the
-# local/ id) leaves nothing stale in the list, so it is deleted here. '' when it is gone, else '<code>: <text>'.
+# Longshot's own `mod remove` for one manual mod: `Longshot.exe mod --profile <p> --output json remove <id>` (Get-KitModId:
+# an OOTRR 0.9.1 seed's mod.toml id local/randomizer-<lower>, else local/<folder>; modtool service.rs remove: the entry
+# AND its folder go). A folder with no entry (remove answers not_found for its id) leaves nothing stale in the list, so it is deleted here. '' when it is gone, else '<code>: <text>'.
 function Remove-SquadalaModFolder([string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Folder) {
     $dir = Join-Path $ProfileDir "mods\$Folder"
-    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'remove', "local/$Folder") $Cache
+    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'remove', (Get-KitModId (Join-Path $ProfileDir 'mods') $Folder)) $Cache
     $code = ''; $text = ''
     if ($r.Code -ne 0) {
         foreach ($l in @("$($r.Out)" -split "`n")) {
