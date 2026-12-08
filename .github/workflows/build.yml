@@ -116,6 +116,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install zstandard numpy pytest pytest-xdist pytest-timeout pillow scikit-image   # (in-game test system: tools/autotest/ingame)
+      # pytest -n auto below: on a WSL runner nproc is the whole PC, shared by its runners (SQUADALA_RUNNERS: each runner's
+      # .env); there auto is the runner's share, rounded up, as the linux job's CTEST_PARALLEL_LEVEL (ci-runners-more).
+      - name: Parallel test workers on the WSL runners
+        if: runner.environment == 'self-hosted'
+        run: |
+          n=${SQUADALA_RUNNERS:-6}
+          j=$(( ($(nproc) + n - 1) / n ))
+          echo "PYTEST_XDIST_AUTO_NUM_WORKERS=$j" >> "$GITHUB_ENV"
+          echo "runner $RUNNER_NAME: $(nproc) threads / $n runners = $j test workers"
       - name: Puppet pack tests
         run: python tools/puppet_pack/tests/test_puppet_pack.py -v
       - name: Sound archive reader and writer tests
@@ -184,8 +193,10 @@ jobs:
         run: python tools/autotest/tests/test_playtest_bridge.py -v
       # (it plays tools/autotest/ingame/test_smoke.py, tools/autotest/ingame/test_rows.py and
       # tools/autotest/ingame/test_gear_link.py and tools/autotest/ingame/test_leather_link.py on two fake bridges)
+      # (pytest-xdist, one worker per core: each case has its own temp folder and fake games on port 0; 19 min serial on windows)
       - name: In-game test system selftests (fake games, no game)
-        run: python tools/autotest/tests/test_ingame.py -v
+        shell: bash   # (the glob: test_ingame.py's load_tests adds every test_ingame_<row>.py under unittest; pytest is given them)
+        run: python -m pytest tools/autotest/tests/test_ingame.py tools/autotest/tests/test_ingame_*.py -v -n auto -p no:cacheprovider
       - name: Smoke pause page shot compare (other backdrop passes, wrong ammo fails; smoke-pause-ssim)
         run: python tools/autotest/tests/test_pause_ssim.py -v
       - name: In-game test source check ('%' format arity, SETUP-FAIL source; probe0121-c53046a6)
@@ -468,8 +479,11 @@ jobs:
           -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$(pwd -W)/.deps/monocypher"
       - name: Build
         run: cmake --build build --parallel
+      # Every doctest case is its own ctest test (doctest_discover_tests: ~6000 processes), so the run is process
+      # starts: one per core at a time. The tests are made for that (tests/test_temp.h: a temp folder per process,
+      # servers on port 0).
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure -j $env:NUMBER_OF_PROCESSORS
       # Our Longshot patches' Windows code (host/*.c, gpu/vk/*.cpp and their includers), compiled syntax only with
       # Longshot's own llvm-mingw clang and build.py's flags: nothing else in CI compiles it for Windows (the Linux jobs
       # build the renderer alone, for Linux), and 0.11.4's patch 0025 reached a game build with a character literal
@@ -497,6 +511,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: sccache stats
         run: sccache --show-stats
+
+  # The kit's Windows tests (PowerShell, fakes only: nothing from the build above), a job of their own so they run
+  # beside the windows job's build instead of after it (ci-speed-parallel: 9 min of the windows job's 27).
+  windows-kit:
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    runs-on: ${{ (github.event_name == 'push' && github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED == 'on') && fromJSON('["self-hosted", "windows", "x64", "daurosk-pc"]') || 'windows-latest' }}
+    timeout-minutes: 60
+    steps:
+      - name: Lower priority on the owner's PC
+        if: runner.environment == 'self-hosted'
+        shell: powershell
+        run: |
+          $p = Get-CimInstance Win32_Process -Filter "ProcessId = $PID"
+          while ($p -and $p.Name -ne 'Runner.Worker.exe') { $p = Get-CimInstance Win32_Process -Filter "ProcessId = $($p.ParentProcessId)" }
+          if (-not $p) { throw 'Runner.Worker.exe not found' }
+          (Get-Process -Id $p.ProcessId).PriorityClass = 'BelowNormal'
+          "Runner.Worker $($p.ProcessId): BelowNormal"
+          # Git for Windows has only Git\cmd on the machine PATH; the bash steps need Git\bin.
+          $git = Join-Path $env:ProgramFiles 'Git\bin'
+          if (-not (Test-Path "$git\bash.exe")) { throw "no bash in $git" }
+          Add-Content -Encoding utf8 $env:GITHUB_PATH $git
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Kit batch module path tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_psmodulepath_test.ps1
       - name: Kit updater tests
@@ -675,8 +712,10 @@ jobs:
           cmake --build build-hook --target hookshot_coop --parallel 4
       - name: ccache stats
         run: ccache --show-stats
+      # (one test per core at a time, as the windows job: ~6000 process starts, 24 min serial under ASan; on a WSL runner
+      # CTEST_PARALLEL_LEVEL is the runner's share of the PC, ci-runners-more)
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -j "${CTEST_PARALLEL_LEVEL:-$(nproc)}"
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/linux_longshot_kit_test.sh
@@ -749,15 +788,6 @@ jobs:
             echo "$f: newest glibc symbol $newest"
             [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -n1)" = GLIBC_2.35 ] || { echo "::error::$f needs $newest"; exit 1; }
           done
-      # (also in linux (gcc); here too, so they run when that job is stopped by another target's -Werror)
-      - name: The module's Linux clipboard tests and the kit tests
-        run: |
-          cmake -S . -B build-tests -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 -DCOOP_BUILD_TESTS=ON
-          cmake --build build-tests --target coop_tests --parallel 4
-          "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
-          bash tools/release/tests/linux_longshot_kit_test.sh
-          bash tools/release/tests/linux_longshot_find_test.sh
-          bash tools/release/tests/linux_longshot_install_test.sh
       - name: The Linux kit
         run: |
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
@@ -830,3 +860,39 @@ jobs:
             ${{ runner.temp }}/kit/Squadala-*-linux.zip
             ${{ runner.temp }}/kit/Squadala-*-linux.zip.sha256
           retention-days: 14
+
+  # linux-longshot's tests on its own compiler (gcc-12, Ubuntu 22.04): the module's Linux clipboard tests and the Linux
+  # kit tests, a job of their own beside linux-longshot's module build (ci-speed-parallel: coop_tests alone took 13 min of
+  # that job's 32). ccache from the Actions cache as in the linux job.
+  linux-longshot-tests:
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
+    runs-on: ubuntu-22.04
+    name: linux-longshot (clipboard and kit tests)
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 400M
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Compilers and tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q g++-12 zip ccache
+      - name: ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: .ccache
+          key: ccache-longshot-tests-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-longshot-tests-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ccache-longshot-tests-
+      # (also in linux (gcc); here too, so they run when that job is stopped by another target's -Werror)
+      - name: The module's Linux clipboard tests and the kit tests
+        run: |
+          cmake -S . -B build-tests -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 -DCOOP_BUILD_TESTS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-tests --target coop_tests --parallel "$(nproc)"
+          "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
+          bash tools/release/tests/linux_longshot_kit_test.sh
+          bash tools/release/tests/linux_longshot_find_test.sh
+          bash tools/release/tests/linux_longshot_install_test.sh
+      - name: ccache stats
+        run: ccache --show-stats
