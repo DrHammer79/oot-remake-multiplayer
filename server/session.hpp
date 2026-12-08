@@ -1095,6 +1095,9 @@ class Session {
   // but `except` (the joiner, told already; the leaver). Nothing when the
   // values in force are the ones told before, as with the host's own choice.
   void tell_difficulty_change(ConnectionId except);
+  void tell_difficulty_all();  // the same to every player
+  // The players the automatic difficulty counts: in Heroes vs Villains the Heroes only (at least 1).
+  std::size_t scaled_players() const;
   // SessionConfig::difficulty with its custom values kept within the sliders' ends.
   protocol::DifficultyChoice lobby_difficulty() const;
   void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
@@ -1410,6 +1413,7 @@ class Session {
   std::optional<protocol::ModSettings> mod_settings_;
   bool race_ = false;  // race mode (coop/protocol/race.hpp): on until the session empties
   HeroesVillains hv_;  // Heroes vs Villains: the host's settings from MOD_SETTINGS; reset when the session empties
+  std::size_t hv_villains_ = 0;  // the Villains the difficulty was last counted without
   // Every shared flag value the host has sent, by key. Kept when
   // the host leaves; forgotten when the session empties.
   std::map<protocol::FlagKey, protocol::FlagEntry> flags_;

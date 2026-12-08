@@ -10128,6 +10128,21 @@ TEST_CASE("heroes villains: no take of an enemy that is fighting or has noticed 
   CHECK(refusal() == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: the automatic difficulty counts the Heroes only") {
+  OwnerHarness h;
+  const auto two = h.session.difficulty().values;
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  CHECK(h.session.difficulty().values == two);  // two Heroes
+  h.clear();
+  h.receive(2, SidePick{1}, kChannelSession);
+  REQUIRE(h.difficulties.size() == 2);  // both are told
+  CHECK(h.difficulties[0].second.values.hp_pct < two.hp_pct);
+  h.clear();
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "off"}}}, kChannelSession);
+  REQUIRE(h.difficulties.size() == 2);
+  CHECK(h.difficulties[0].second.values == two);
+}
+
 TEST_CASE("heroes villains: off while the session is a race") {
   OwnerHarness h;
   h.receive(1, ModSettings{0, {{"coop", "race", "on"}, {"coop", "heroes_villains", "on"}}}, kChannelSession);

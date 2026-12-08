@@ -469,7 +469,7 @@ void RefreshSession(bool now) {
         g_menu.SetSession(SessionNow());
         const CoopDifficulty::State d = Difficulty();
         g_menu.SetDifficulty({d.connected, d.can_edit, d.choice, d.values, NextLobby()},
-                             static_cast<int>(Players().size()));
+                             static_cast<int>(CoopHvSideGame::Heroes(Players().size())));
         g_menu.SetCharacter(Character() != 0);   // (#308's Customize page: Link's colours wait)
         // (one home for Link's look: Character Select's Customize screen when his code is in the game)
         g_menu.SetSnailHome(CoopPauseTab::CharselCodeBuiltIn(ExefsList()));

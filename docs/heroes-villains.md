@@ -57,7 +57,10 @@ Two ways were weighed:
 2. **The Villain's game** (now the owner):
    - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's; the form's
      Life is set to the enemy's life plus the host's bonus life (a share of the enemy's own max life, both in that
-     enemy's own Life units; human answer 8). The form is the Villain variant (below, "One team");
+     enemy's own Life units; human answer 8), each as the difficulty has them (`coop_hv_life.h`): a plain enemy's hits
+     are shrunk by the difficulty, a form's are not, so the form is given the longer life and is never weaker than the
+     enemy left alone. A form's hits on Heroes are PvP hits and ignore the difficulty's damage for now (to be judged in
+     a game run). The form is the Villain variant (below, "One team");
    - hides the real enemy and makes it harmless: first choice, its brain verb set to the one whose container is
      `EnemyBase_EventAIAndHidden` (the game's own "hidden during an event" state; its AI asks no move, enemy-forms.md
      rc3) **[game]**; fallback, the bits the form anchor uses on Link (model shown bit actor+0x4ac 0x800000, our
@@ -71,7 +74,7 @@ Two ways were weighed:
    for a formed player, `HideFormed`).
 4. **Release** (the forms button again, a loading zone, an event, a door/ladder/crawlspace, the Villain leaving, the
    host turning the mode off, a side switch): the real enemy is put at the form's place with the form's life less the
-   bonus (the bonus is spent first; at most its life at the take, at least 1), shown, its brain verb
+   bonus, back in its own units (the bonus is spent first; at most its life at the take, at least 1), shown, its brain verb
    given back; the form is deleted; the Villain is a spirit again at that place. `POSSESS_STATE` released. The owner
    lock ends: normal ownership rules from there (the hand-back hold of 15 s applies as for any change).
 5. **The form's life runs out** (a Hero's strikes): the Villain's game shows the real enemy at the form's place and
@@ -232,6 +235,7 @@ Hard or not possible now, and why:
   releases first; a downed Hero switches once revived or respawned.
 - New players join as Heroes. When the host lowers the number, the newest Villains become Heroes.
 - Mode off: every Villain is a Hero again, every possession released.
+- The automatic difficulty counts the Heroes only: a Villain adds no enemy life, damage or copies.
 
 ### Taking, leaving and switching a mob
 
@@ -308,7 +312,7 @@ setting:
 | Villains (how many) | 1 | 1 to 15 |
 | Villain lives (enemies a Villain may lose) | unlimited | 1 to 20, unlimited |
 | Hero respawns | unlimited (free play), 3 (rounds) | 0 to 20, unlimited |
-| Bonus life of a possessed enemy | 100 % | 0 to 400 % of the enemy's own max life |
+| Bonus life of a possessed enemy (on top of the difficulty's life) | 100 % | 0 to 400 % of the enemy's own max life |
 | Hero friendly fire | off | on / off |
 | Rounds | off (free play) | on / off |
 | Round goal | Survive | Survive / Banish |

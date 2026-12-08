@@ -56,6 +56,8 @@ public:
     void OnPossess(const coop::protocol::PossessState& p);
     bool Possessing(std::uint8_t player) const;
     bool AnyVillain() const;   // (a round needs one to start)
+    // Of `players`, those who are not Villains (at least 1): what the automatic difficulty counts.
+    std::size_t Heroes(std::size_t players) const;
     bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
 
     // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).

@@ -1104,7 +1104,7 @@ Difficulty Session::difficulty() const {
   d.set_by = difficulty_set_by_;
   d.auto_scale = difficulty_.auto_scale;
   d.preset = difficulty_.auto_scale ? DifficultyPreset::normal : difficulty_.preset;
-  d.values = ngplus_difficulty(difficulty_in_force(difficulty_, player_count()), ngplus_);
+  d.values = ngplus_difficulty(difficulty_in_force(difficulty_, scaled_players()), ngplus_);
   return d;
 }
 
@@ -1133,6 +1133,11 @@ void Session::set_ngplus(std::uint8_t level) {
   const Difficulty now = difficulty();
   log("New Game+ " + std::to_string(level) + ": life " + std::to_string(now.values.hp_pct) + "%, damage " +
       std::to_string(now.values.damage_pct) + "%, bosses life " + std::to_string(now.values.boss_hp_pct) + "%");
+  tell_difficulty_all();
+}
+
+void Session::tell_difficulty_all() {
+  const Difficulty now = difficulty();
   if (now.values == difficulty_told_) return;
   difficulty_told_ = now.values;
   std::vector<std::uint8_t> bytes;
@@ -4516,6 +4521,14 @@ std::string Session::world_tag() const {
   return coop::protocol::world_tag(*it->second.mods, mod_settings_ ? &mod_settings_->settings : nullptr);
 }
 
+std::size_t Session::scaled_players() const {
+  std::size_t n = 0;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && hv_.side(c.number) != protocol::HvSide::villain) ++n;
+  }
+  return std::max<std::size_t>(n, 1);
+}
+
 std::size_t Session::player_count() const {
   return static_cast<std::size_t>(std::count_if(
       connections_.begin(), connections_.end(),
@@ -4704,6 +4717,14 @@ void Session::hv_send(const HvResult& r) {
     for (const auto& [id, c] : connections_) {
       if (c.state == State::joined) send(id, kChannelSession, o.message);
     }
+  }
+  // A side changed: the automatic difficulty counts the Heroes (R7).
+  const auto villains = static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [this](const auto& e) {
+    return e.second.state == State::joined && hv_.side(e.second.number) == protocol::HvSide::villain;
+  }));
+  if (villains != hv_villains_) {
+    hv_villains_ = villains;
+    tell_difficulty_all();
   }
 }
 
