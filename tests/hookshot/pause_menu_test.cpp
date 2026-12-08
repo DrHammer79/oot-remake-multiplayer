@@ -3262,6 +3262,13 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK_FALSE(m.options().hv.ambush);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "No takes near a Hero",
                                                "Protect weak Heroes", "Respawn grace"});
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Malice spawns", "Starting raises", "A raise by time",
+                                               "Malice for a loss", "Malice for a hit"});
+    SelectRow(m, "A raise by time");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.malice_s == 180);
     m.Open(Page::kRules);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
     // Race mode and Heroes vs Villains are never both on, either way round.
@@ -3300,7 +3307,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
         SelectRow(a, "Page");
         a.Press(Input::kLeft);   // (round to the last page)
         CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
-        CHECK(RowNamed(a.view(), "Page")->value == "7/7");
+        CHECK(RowNamed(a.view(), "Page")->value == "8/8");
         (void)a.TakeRequest();
         SelectRow(a, "P7");
         a.Press(Input::kRight);
@@ -3345,6 +3352,7 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Open(Page::kGameModes);
     SelectRow(m, "Page");
     m.Press(Input::kLeft);   // (round: from the first page back to the third)
+    m.Press(Input::kLeft);
     m.Press(Input::kLeft);
     m.Press(Input::kLeft);
     m.Press(Input::kLeft);

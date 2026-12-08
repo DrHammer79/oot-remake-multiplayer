@@ -65,6 +65,13 @@ class HeroesVillains {
   HvResult removed(const protocol::ObjectId& id, std::uint64_t now_us);
   std::uint8_t left(std::uint8_t player) const;  // respawns or lives left, kHvUnlimited
 
+  // Malice (kHvMaliceRaise points a raise, at most kHvMaliceMax): a Villain's meter now; 0 for a Hero or with it off.
+  std::uint16_t malice(std::uint8_t player, std::uint64_t now_us) const;
+  // A Villain's hit landed on a Hero.
+  void hurt(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us);
+  // Pays for one raise; false: not enough.
+  bool spend_malice(std::uint8_t player, std::uint64_t now_us);
+
   // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over.
   HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
   HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
@@ -118,6 +125,8 @@ class HeroesVillains {
     std::uint64_t grace_until = 0;
     std::uint8_t hero_left = protocol::kHvUnlimited;
     std::uint8_t villain_left = protocol::kHvUnlimited;
+    double malice = 0;             // points at malice_at; time adds to it
+    std::uint64_t malice_at = 0;
   };
 
   protocol::SideState side_state() const;
@@ -125,6 +134,9 @@ class HeroesVillains {
   void tell_sides(HvResult& r) const;
   void tell_round(HvResult& r, std::uint64_t now_us);
   void refill();
+  double malice_points(const Player& p, std::uint64_t now_us) const;
+  void add_malice(Player& p, double points, std::uint64_t now_us);  // (0: only settles the time passed)
+  void start_malice(Player& p, std::uint64_t now_us) const;
   void become(std::uint8_t player, protocol::HvSide side, protocol::SideReason why, std::uint64_t now_us);
   void release(std::uint8_t player, protocol::PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
                HvResult& r);

@@ -602,3 +602,40 @@ TEST_CASE("heroes villains: Infection, back by the host, a Villain asked for, an
   REQUIRE(hv.round_from(true, 0, 10 * kS, r));
   CHECK(hv.side(2) == HvSide::villain);
 }
+
+TEST_CASE("heroes villains: Malice starts with a raise, grows with time, losses and hits, and pays for a raise") {
+  HvSettings s = on();
+  HeroesVillains hv = with(2, s);
+  CHECK(hv.malice(1, 0) == 0);  // a Hero has none
+  hv.pick(2, 1, 0);
+  CHECK(hv.malice(2, 0) == kHvMaliceRaise);
+  CHECK(hv.malice(2, 60 * kS) == 150);  // half a raise in half of 120 s
+  CHECK(hv.malice(2, 3600 * kS) == kHvMaliceMax);
+  hv.hurt(2, 1, 60 * kS);
+  hv.hurt(1, 2, 60 * kS);  // a Hero's hit earns nothing
+  CHECK(hv.malice(2, 60 * kS) == 175);
+  CHECK(hv.spend_malice(2, 60 * kS));
+  CHECK_FALSE(hv.spend_malice(2, 60 * kS));
+  hv.took(2, kEnemy, 1, 60 * kS);
+  HvResult r;
+  CHECK(hv.from_owner(2, from_game(PossessStatus::died, 1), 60 * kS, r));
+  CHECK(hv.malice(2, 60 * kS) == 125);
+  s.malice_s = 0;  // a new rate counts from now
+  hv.set_settings(s, 90 * kS);
+  CHECK(hv.malice(2, 900 * kS) == 150);
+  s.malice = false;
+  hv.set_settings(s, 900 * kS);
+  CHECK(hv.malice(2, 900 * kS) == 0);
+  CHECK_FALSE(hv.spend_malice(2, 900 * kS));
+
+  const HvSettings read = hv_settings_of({{"coop", "hv_malice", "9,45,x"}});
+  CHECK(read.malice);
+  CHECK(read.malice_start == 3);
+  CHECK(read.malice_s == 45);
+  CHECK(read.malice_loss_pct == 50);
+  CHECK(read.malice_hit_pct == 25);
+  CHECK_FALSE(hv_settings_of({{"coop", "hv_malice", "off"}}).malice);
+  HvSettings mine = on();
+  mine.malice_hit_pct = 50;
+  CHECK(hv_settings_of(hv_wire_entries(mine)) == mine);
+}

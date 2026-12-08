@@ -264,6 +264,12 @@ Hard or not possible now, and why:
 - **Shielded Heroes** (human 2026-12-08): a Hero who is downed, in a text box, event, menu or load, dead, or less than
   the "Respawn grace" (5 s) back up or alive again takes no Villain's hit (the server drops it), and with "Protect weak
   Heroes" on no enemy within 6 m of them is taken, even with "No takes near a Hero" off.
+- **Malice** (host option, human 2026-12-08, "Malice spawns" on): a Villain's meter, held by the server, that pays
+  for raising one more enemy of a kind native to the room (the raise itself is the game's part, not built). Taking an
+  enemy stays free. One raise is 100 points; a Villain holds at most three. A new Villain, and every Villain at a
+  round's start, has the "Starting raises" (1). It grows by time (one raise in "A raise by time", 120 s; 0 off), when
+  the Villain's enemy dies, in it or within 10 s of being left ("Malice for a loss", 50 %), and for each hit that lands
+  on a Hero ("Malice for a hit", 25 %). The Villain's meter and the ask to raise will be types 586 and 587.
 - Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
   an enemy must not notice a Villain's spirit, or it counts as in a fight.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
@@ -351,6 +357,11 @@ setting:
 | Respawn grace | 5 s | 0 to 10 s |
 | Takeover warning | Sound | Off / Sound / Sound + glow |
 | Takeover wind-up | 0 s | 0 to 3 s |
+| Malice spawns | on | on / off |
+| Starting raises | 1 | 0 to 3 |
+| A raise by time | 120 s | 0 (off) to 600 s |
+| Malice for a loss | 50 % | 0 to 200 % of a raise |
+| Malice for a hit | 25 % | 0 to 100 % of a raise |
 | Villains see Hero names (through walls) | on | on / off |
 | Show Villain names | After first hit | Always / After first hit / Never |
 | Sides | Players pick | Players pick / Host assigns |
@@ -359,7 +370,7 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
 `hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
-`hv_windup_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -369,12 +380,13 @@ other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has six pages of rows, turned by a "Page 1/6" row first
+Villains toggle. While Heroes vs Villains is on the page has seven pages of rows, turned by a "Page 1/7" row first
 (Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
 Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
 name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
-hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 Sides, and for a host who assigns them one Hero / Villain row per player,
+hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 the Malice rows (only "Malice spawns" while it is
+off); page 7 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
 
