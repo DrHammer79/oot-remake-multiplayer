@@ -1626,7 +1626,8 @@ void PublishPoses() {
     }
     s.staged.clear();
     // (SnapshotRcu, coop_pose.h: a replaced snapshot is freed once every wrap that may hold it has left)
-    if (const Snapshot* old = g_snapshots.Publish(std::move(snap)); old != nullptr) Tally(s, *old);
+    // (Tally runs on the replaced snapshot inside Publish, before its Reclaim can free it: audit v4-17 round 2)
+    g_snapshots.Publish(std::move(snap), [&s](const Snapshot& old) { Tally(s, old); });
     if (g_snapshots.Held() > 64 && !s.retired_said) {
         s.retired_said = true;
         Say(s, "the world build's wraps held a snapshot over 64 frames (" + std::to_string(g_snapshots.Held()) +

@@ -504,13 +504,22 @@ public:
     void Leave(const Pin& pin) { readers_[pin.slot].fetch_sub(1); }
     // The fast path: nothing published (one relaxed load).
     bool Empty() const { return current_.load(std::memory_order_relaxed) == nullptr; }
-    // Publisher only: 'next' (may be null) becomes current; the old one is returned (still valid until the next
-    // Publish / Reclaim) and freed after a grace period.
-    const T* Publish(std::unique_ptr<const T> next) {
+    // Publisher only: 'next' (may be null) becomes current; on_old(const T&) runs on the replaced one (when there was
+    // one) BEFORE it can be freed, and must not keep it: the Reclaim inside this call may free it at once (no reader
+    // inside), else a later one does after the grace period. Nothing is returned, so no caller can hold a pointer
+    // to a reclaimed snapshot (fix-v4-17-audit-risks round 2: PublishPoses tallied the returned old one after this
+    // call had freed it, a use-after-free every frame while posing).
+    template <class OnOld>
+    void Publish(std::unique_ptr<const T> next, OnOld&& on_old) {
         const T* old = current_.exchange(next.release());
-        if (old != nullptr) waiting_.emplace_back(old);
+        if (old != nullptr) {
+            waiting_.emplace_back(old);
+            on_old(*old);
+        }
         Reclaim();
-        return old;
+    }
+    void Publish(std::unique_ptr<const T> next) {
+        Publish(std::move(next), [](const T&) {});
     }
     void Reclaim() {
         if (draining_ && readers_[drain_slot_].load() == 0) {
