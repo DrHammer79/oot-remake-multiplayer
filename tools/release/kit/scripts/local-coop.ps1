@@ -1485,14 +1485,15 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     Move-Item -LiteralPath "$file.new" -Destination $file -Force
     $set = Join-Path $main 'settings'
     if ((Test-Path -LiteralPath $set) -and -not (Test-Path -LiteralPath (Join-Path $dir 'settings'))) { Copy-Item -LiteralPath $set -Destination (Join-Path $dir 'settings') -Recurse }
-    # (design-longshot4-install I6: the puppet pack is player 1's manual mod <profile>\mods\coop-puppet and the list copied
-    # above names player 1's mods by "path": mods/<name>. Player N's mods\ is a junction to player 1's, so every game
-    # loads the same pack and Character Select without a 1.7 GB copy each; a real folder there is left as it is.)
+    # (the puppet pack: player N's own copy is still to come, through Longshot's own mod commands. No junction any
+    # more: Longshot 4 never follows a link (api disk.rs: a link is EntryKind::Other), so a mods\ junction is "no mods"
+    # to the game. One an older kit made is removed: our module's ModsRoot follows it and would list player 1's mods.
+    # Only the link goes; Directory.Delete with recursive off never touches the folder it points to.)
     $mods = Join-Path $dir 'mods'
-    $mainMods = Join-Path $main 'mods'
-    if ((Test-Path -LiteralPath $mainMods -PathType Container) -and -not (Test-Path -LiteralPath $mods)) {
-        try { New-Item -ItemType Junction -Path $mods -Target $mainMods | Out-Null } catch { }
-    }
+    try {
+        $it = Get-Item -LiteralPath $mods -Force -ErrorAction Stop
+        if ($it.LinkType -eq 'Junction') { [System.IO.Directory]::Delete($mods, $false) }
+    } catch { }
     return $dir
 }
 
@@ -1649,8 +1650,8 @@ function Show-KitLocalProblem([string]$Kit, [string]$Text) {
 # The v4 "Start the games" (Add-KitLocalCoop with game 1 a longshot-game.exe of a v4 install): every player is a profile
 # played by the same program and game folder (design section 3), so a running game is found by its builder's
 # --profile, not by its exe's folder. Players 2..$Players whose profile has no running builder are started with
-# Start-KitV4Play as Start-KitLocalCoopV4 starts them. -Restart (row 446) has no v4 counterpart yet: game 1 keeps its
-# shape and the result's problem line says so.
+# Start-KitV4Play as Start-KitLocalCoopV4 starts them. -Restart (row 446): game 1 is restarted first with its part's
+# shape (Restart-KitLocalHostV4), as Add-KitLocalCoop does on v3.
 function Get-KitV4LocalRunning($Install, [int]$Players, [object[]]$Builders = $null) {
     if ($null -eq $Builders) {
         $Builders = @(Get-CimInstance Win32_Process -Filter "Name = 'Longshot.exe'" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.CommandLine)" })
@@ -1662,6 +1663,82 @@ function Get-KitV4LocalRunning($Install, [int]$Players, [object[]]$Builders = $n
     }
     return $out
 }
+# Whether another process holds profile $Profile's lock now: the builder that plays it holds <profile>\.longshot.lock
+# with a whole-file lock (build-core lock.rs ProfileLock::take, try_lock) until it ends. Only reads, as
+# ProfileLock::held: a profile with no lock file is not held.
+function Test-KitV4ProfileHeld([string]$Profile) {
+    if (-not $Profile) { return $false }
+    $f = Join-Path $Profile '.longshot.lock'
+    if (-not (Test-Path -LiteralPath $f)) { return $false }
+    $s = $null
+    try {
+        $s = [System.IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+        try { $s.Lock(0, [long]::MaxValue); $s.Unlock(0, [long]::MaxValue); return $false } catch [System.IO.IOException] { return $true }
+    } catch { return $false } finally { if ($s) { $s.Dispose() } }
+}
+
+# Row 446 on Longshot 4: game 1 ($HostPid, a longshot-game.exe of player 1's profile, $Layout's GameExe) is closed as
+# its window's close button does and played again from player 1's profile as Start-KitLocalCoopV4 starts it: its part's
+# shape (LONGSHOT_SET output_res + HOS_ASPECT, patch-v4 0029), OOT_COOP_LOCAL_HOST on the same $Port and $Password,
+# controller 1 and the keyboard. The builder that played it (its parent Longshot.exe) holds the profile's lock until it
+# ends, so it is waited for too. Never a lost game when the close is not taken or the game does not end: 'kept'.
+# Returns @{ State = 'restarted' | 'kept' | 'lost'; Game; Why; Since } as Restart-KitLocalHost.
+# $Close, $Launch (tests): closing the old game ($true when asked); starting the new one (the game process).
+function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Place,
+        [int]$CloseSeconds = 20, [scriptblock]$Close = $null, [scriptblock]$Launch = $null) {
+    $old = $null
+    try { $old = Get-Process -Id $HostPid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "Game 1 (process $HostPid) was not found, so it was not restarted." } }
+    $path = "$($old.Path)"
+    $same = $true   # (the process's exe not readable: it is the pid game 1 gave for itself)
+    if ($path -and $Layout.GameExe) { try { $same = [string]::Equals([System.IO.Path]::GetFullPath($path), [System.IO.Path]::GetFullPath($Layout.GameExe), [StringComparison]::OrdinalIgnoreCase) } catch { $same = $false } }
+    if (-not $same) { return @{ State = 'kept'; Game = $null; Why = 'Game 1 was not restarted (another program has its process number).' } }
+    $builder = $null
+    try {
+        $pp = (Get-CimInstance Win32_Process -Filter "ProcessId = $HostPid" -ErrorAction Stop).ParentProcessId
+        $b = Get-Process -Id $pp -ErrorAction Stop
+        if ($b.ProcessName -ieq 'Longshot') { $builder = $b }
+    } catch { }
+    $asked = $false
+    try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
+    if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
+    $ended = $false
+    $until = (Get-Date).AddSeconds($CloseSeconds)
+    try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
+    if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
+    if ($builder) { try { [void]$builder.WaitForExit([math]::Max(1000, [int]($until - (Get-Date)).TotalMilliseconds)) } catch { } }
+    # (a builder still holding the profile, e.g. its crash window open: a second `play` on it would only show Longshot's
+    # "already running" box, build-core single.rs. So nothing is started: 'lost', with why)
+    $holder = $null
+    if ($builder) { try { if (-not $builder.HasExited) { $holder = $builder.Id } } catch { } }
+    if (-not $holder -and (Test-KitV4ProfileHeld $Layout.Profile)) { $holder = 0 }
+    if ($null -ne $holder) {
+        return @{ State = 'lost'; Game = $null; Why = "Game 1's builder (Longshot.exe$(if ($holder) { ", process $holder" })) still holds its profile, so game 1 was not started again. Close its window." }
+    }
+    $saved = @{}
+    $keys = $script:KitLocalRunKeys + @('HOS_RESTART_OF')
+    foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $script:KitLocalPlayer1Color = "$($saved['LICHII_COOP_COLOR'])"   # (the colour the kit gave game 1, kept)
+    $g = $null; $why = ''
+    try {
+        Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue
+        Set-KitLocalEnvironment 1 $Port $Password $Fps (Get-KitLocalPlayerShape $Place 1 $Layout.GameDir) -ProfileDir $Layout.Profile
+        $since = Get-Date
+        for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the profile's lock may still be let go)
+            try {
+                $g = if ($Launch) { & $Launch } else {
+                    $bp = Start-KitV4Play $Layout (Get-KitV4LocalSet 1 $Fps -Full:($Place.Full -and $Place.Full[0]))
+                    if ($bp) { Get-KitV4GameProcess $bp 120 } else { $null }
+                }
+            } catch { $why = $_.Exception.Message }
+            if (-not $g -and $try -lt 2) { Start-Sleep -Seconds 2 }
+        }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    if (-not $g) { return @{ State = 'lost'; Game = $null; Why = "Game 1 did not start again$(if ($why) { ": $why" } else { " (its run log: $($Layout.RunLog))" })" } }
+    return @{ State = 'restarted'; Game = $g; Why = ''; Since = $since }
+}
+
 function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart) {
     $Players = [math]::Max(2, [math]::Min(4, $Players))   # (profiles B-D only, as the v3 path)
     $running = @(Get-KitV4LocalRunning $Install $Players)
@@ -1669,15 +1746,30 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)
     $started = @(); $failed = @(); $games = @()
     $began = Get-Date
-    $problem = if ($Restart) { 'Game 1 keeps its picture shape (a restart is not there yet on Longshot 4).' } else { '' }
+    $problem = ''
     $place = Get-KitLocalLayout $Players -Kit $Kit
     $script:KitLocalPadDir = $l1.GameDir
-    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)   # (before a restart: game 1 started again takes player 1's number)
+    $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
+    $lost = $false
+    # (no restart when player 1's part has no shape of its own, e.g. it is the whole screen: it would change nothing)
+    if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $place 1 $l1.GameDir)['HOS_ASPECT']) {
+        $r = Restart-KitLocalHostV4 $l1 $HostPid $Port $Password $fps $place
+        Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
+        if ($r.State -eq 'restarted') { $host1 = $r.Game }
+        elseif ($r.State -eq 'lost') {
+            # (no host for the others, so none is started; nobody's page is left to say it: the screen and the kit's log)
+            $lost = $true
+            $problem = "$($r.Why) No other game was started. Start Squadala.bat again to play."
+            Show-KitLocalProblem $Kit "Local co-op: game 1 closed to restart and did not start again. $problem"
+        } elseif ($r.Why) { $problem = $r.Why }
+    }
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     try {
         for ($p = 2; $p -le $Players; $p++) {
             if ($running -contains $p) { continue }
+            if ($lost) { $failed += $p; continue }
             $g = $null
             try {
                 $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
@@ -1695,9 +1787,10 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     # each in its player's part. Row 508: a game that closed before its window showed is failed, not started)
     try {
         Initialize-KitLocalWin32
-        $h = if ($HostPid -gt 0) { [KitLocalWin32]::MainWindow([uint32]$HostPid) } else { [IntPtr]::Zero }
+        $h = if ($HostPid -gt 0 -and -not $host1 -and -not $lost) { [KitLocalWin32]::MainWindow([uint32]$HostPid) } else { [IntPtr]::Zero }
         if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalSlotWindow $h $place.Rects[0] 1 $place }
     } catch { }
+    if ($host1) { [void](Set-KitLocalWindows @($host1) 120 $place @(1)) }   # (game 1 started again: player 1's part)
     if ($games) {
         $gone = @((Set-KitLocalWindows $games 120 $place $started).Closed)
         if ($gone) {
@@ -1769,7 +1862,8 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $layout = Get-KitLocalLayout $Players -Kit $Kit
     $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
-    if ($Restart -and $HostPid -gt 0) {
+    # (no restart when player 1's part has no shape of its own: it would change nothing)
+    if ($Restart -and $HostPid -gt 0 -and (Get-KitLocalPlayerShape $layout 1 $game)['HOS_ASPECT']) {
         $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout
         Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
         if ($r.State -eq 'restarted') {

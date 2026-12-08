@@ -671,9 +671,11 @@ jobs:
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/linux_longshot_kit_test.sh
-      - name: Linux Longshot finder tests (I3)
+      - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
-        run: bash tools/release/tests/linux_longshot_find_test.sh
+        run: |
+          bash tools/release/tests/linux_longshot_find_test.sh
+          bash tools/release/tests/linux_longshot_install_test.sh
       - name: Longshot builder's Python has Character Select's tool packages
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/appimage_python_test.sh
@@ -746,6 +748,7 @@ jobs:
           "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
           bash tools/release/tests/linux_longshot_kit_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
+          bash tools/release/tests/linux_longshot_install_test.sh
       - name: The Linux kit
         run: |
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
