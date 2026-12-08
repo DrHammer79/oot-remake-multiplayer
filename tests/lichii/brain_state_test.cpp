@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1146,8 +1147,12 @@ TEST_CASE("boss-copy-sync: a copy's own blackboard write is put back to its owne
     CHECK(c.handed == 0);
     CHECK_FALSE(t.OwnerBoard(kDodongo));  // (a copy still sends nothing)
     const auto notes = t.TakeNotes();
+    // design-boss-sync-adult1 r7 (L1): the first put-back of EACH key is noted, by its name.
     CHECK(std::count_if(notes.begin(), notes.end(), [](const std::string& n) {
               return n.find("put back to its owner's value") != std::string::npos;
+          }) == 2);
+    CHECK(std::count_if(notes.begin(), notes.end(), [](const std::string& n) {
+              return n.find(std::string("key ") + kCorner + " (0x44f0ae37) put back") != std::string::npos;
           }) == 1);
     // Its own AI moves the corner on by itself: put back again after the frames.
     g.SetS32(kBoard, 2, 3);
@@ -1240,6 +1245,265 @@ TEST_CASE("boss-copy-sync: no put-back while the copy runs its own changes, befo
     }
     CHECK(g.S32(kBoard, 2) == 3);
     CHECK(t.GetCounts().copy_back == back);
+}
+
+// design-boss-sync-adult1 Phase 1 (r7-r9, review-r9 CHANGES 1): a copy's put-backs readable from the log.
+namespace {
+
+constexpr char kVolvagia[] = "Enemy_DungeonBoss_Volvagia";
+constexpr char kHole[] = "DungeonBossVolvagia_HoldingAppearHoleIndex";
+constexpr std::uint32_t kHoleId = KeyId(kHole);
+static_assert(CopyWatched(kHoleId) && !CopyWatched(kCornerId));
+BrainValue Hole(std::int32_t hole) { return {kHoleId, hole}; }
+
+// Volvagia's blackboard (the held hole is s32 index 2), a copy of her, the owner's first sample at hole `owner`, and
+// the value block made.
+void VolvagiaCopy(Table& t, FakeGuest& g, std::int32_t ours, std::int32_t owner) {
+    g.Blackboard(kDodongo, kBoard, {{"Other", 7}, {"DungeonBossVolvagia_BattleState", 1}, {kHole, ours}},
+                 {{"DungeonBossVolvagia_IsTurnLeft", 0}});
+    Publish(t, Theirs(kDodongo, kVolvagia));
+    t.Receive(kDodongo, State({Hole(owner)}));
+    REQUIRE(Frame(t, g).size() == 1);  // (the value block)
+}
+// Frames enough for one put-back (kCopyBackFrames after the difference is first seen); the setter calls made.
+std::size_t PutBack(Table& t, FakeGuest& g) {
+    std::size_t calls = 0;
+    for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+        calls += Frame(t, g).size();
+    }
+    return calls;
+}
+void Frames(Table& t, FakeGuest& g, std::uint64_t n) {
+    for (std::uint64_t i = 0; i < n; ++i) {
+        (void)Frame(t, g);
+    }
+}
+KeyCounts Of(const Table& t, std::uint32_t key) {
+    const Counts c = t.GetCounts();
+    const auto it = c.per_key.find(key);
+    return it != c.per_key.end() ? it->second : KeyCounts{};
+}
+long long Uncancelled(const KeyCounts& c) {
+    return static_cast<long long>(c.back) - 2 * static_cast<long long>(c.lag) - static_cast<long long>(c.catch_up);
+}
+std::string HexOf(std::uint32_t v) {
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%x", v);
+    return text;
+}
+std::size_t Saying(const std::vector<std::string>& notes, const std::string& text) {
+    return static_cast<std::size_t>(std::count_if(notes.begin(), notes.end(), [&text](const std::string& n) {
+        return n.find(text) != std::string::npos;
+    }));
+}
+
+}  // namespace
+
+TEST_CASE("boss-sync-adult1 r9: a copy behind the owner's hole is a catch-up, what it writes next is its own choice") {
+    Table t;
+    FakeGuest g;
+    VolvagiaCopy(t, g, 1, 1);
+    // The owner's airdive chose hole 2; the copy's own Enter has not run yet: it still holds 1 for kCopyBackFrames.
+    t.Receive(kDodongo, State({Hole(2)}));
+    CHECK(PutBack(t, g) == 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    const auto notes = t.TakeNotes();
+    CHECK(Saying(notes, std::string("watched key ") + kHole) == 1);
+    CHECK(Saying(notes, " #1 own 1 -> owner's 2 (frame ") == 1);
+    CHECK(Saying(notes, "(catch-up: the copy had not chosen yet; owner's previous 1)") == 1);
+    SUBCASE("then the copy writes the owner's hole (r9 test 1): nothing more") {
+        g.SetS32(kBoard, 2, 2);
+        CHECK(PutBack(t, g) == 0);
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.back == 1);
+        CHECK(c.catch_up == 1);
+        CHECK(c.lag == 0);
+        CHECK(Uncancelled(c) == 0);
+        Publish(t, Theirs(kDodongo + 8, kKing));  // (her fight is over: no longer listed)
+        CHECK(Saying(t.TakeNotes(), std::string(kVolvagia) + ": copy key " + kHole + " (" + HexOf(kHoleId) +
+                                        "): 1 put back, 0 lag pairs, 1 catch-ups, 0 uncancelled, 0 refused") == 1);
+    }
+    SUBCASE("then the copy writes another hole (r9 test 2): uncancelled") {
+        g.SetS32(kBoard, 2, 3);
+        CHECK(PutBack(t, g) == 1);
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.catch_up == 1);
+        CHECK(Uncancelled(c) == 1);
+    }
+    SUBCASE("then the copy writes the old hole again (r9 test 3): uncancelled") {
+        g.SetS32(kBoard, 2, 1);
+        CHECK(PutBack(t, g) == 1);
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.catch_up == 1);
+        CHECK(Uncancelled(c) == 1);
+        CHECK(Saying(t.TakeNotes(), "catch-up") == 0);
+    }
+}
+
+TEST_CASE("boss-sync-adult1 review-r9 CHANGES 1: a copy that caught up in time, then went back to the old hole, is uncancelled") {
+    Table t;
+    FakeGuest g;
+    VolvagiaCopy(t, g, 1, 1);
+    // Owner W -> X; the copy writes X at once (row 1: no put-back, nothing to count).
+    t.Receive(kDodongo, State({Hole(2)}));
+    g.SetS32(kBoard, 2, 2);
+    CHECK(PutBack(t, g) == 0);
+    // Later, while the owner still holds X, the copy's AI writes W (the old hole): a real divergence.
+    g.SetS32(kBoard, 2, 1);
+    CHECK(PutBack(t, g) == 1);
+    const KeyCounts c = Of(t, kHoleId);
+    CHECK(c.back == 1);
+    CHECK(c.catch_up == 0);
+    CHECK(c.lag == 0);
+    CHECK(Uncancelled(c) == 1);
+}
+
+TEST_CASE("boss-sync-adult1 r8/r9: a copy ahead of the owner's sample is a lag pair, the lag test before the catch-up") {
+    Table t;
+    FakeGuest g;
+    VolvagiaCopy(t, g, 1, 1);
+    // r9 test 4: the copy chose hole 2 before the owner's sample with it came: put back to 1, then forward to 2.
+    g.SetS32(kBoard, 2, 2);
+    CHECK(PutBack(t, g) == 1);
+    CHECK(g.S32(kBoard, 2) == 1);
+    t.Receive(kDodongo, State({Hole(2)}));
+    CHECK(PutBack(t, g) == 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    KeyCounts c = Of(t, kHoleId);
+    CHECK(c.back == 2);
+    CHECK(c.lag == 1);
+    CHECK(c.catch_up == 0);
+    CHECK(Uncancelled(c) == 0);
+    const auto notes = t.TakeNotes();
+    CHECK(Saying(notes, " #1 own 2 -> owner's 1") == 1);
+    CHECK(Saying(notes, " #2 own 1 -> owner's 2") == 1);
+    CHECK(Saying(notes, "(lag: cancels #1 at frame ") == 1);
+    SUBCASE("a third reverse never pairs again (r8)") {
+        t.Receive(kDodongo, State({Hole(1)}));
+        g.SetS32(kBoard, 2, 5);  // (the copy holds another hole for a frame: no catch-up after it)
+        (void)Frame(t, g);
+        g.SetS32(kBoard, 2, 2);
+        CHECK(PutBack(t, g) == 1);
+        c = Of(t, kHoleId);
+        CHECK(c.back == 3);
+        CHECK(c.lag == 1);
+        CHECK(c.catch_up == 0);
+        CHECK(Uncancelled(c) == 1);
+    }
+}
+
+TEST_CASE("boss-sync-adult1 r8/r9: a reverse more than kCopyLagFrames later is no lag pair, no first sample, no catch-up") {
+    Table t;
+    FakeGuest g;
+    SUBCASE("the pair kCopyLagFrames apart: the second half is the catch-up of the owner's change (r9 wins over r8)") {
+        VolvagiaCopy(t, g, 1, 1);
+        g.SetS32(kBoard, 2, 2);
+        CHECK(PutBack(t, g) == 1);
+        Frames(t, g, kCopyLagFrames);
+        t.Receive(kDodongo, State({Hole(2)}));
+        CHECK(PutBack(t, g) == 1);
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.lag == 0);
+        CHECK(c.catch_up == 1);
+        CHECK(Uncancelled(c) == 1);
+    }
+    SUBCASE("X->Y then Y->Z is no lag pair (r8)") {
+        VolvagiaCopy(t, g, 1, 1);
+        g.SetS32(kBoard, 2, 2);
+        CHECK(PutBack(t, g) == 1);  // (#1 own 2 -> owner's 1)
+        t.Receive(kDodongo, State({Hole(3)}));
+        CHECK(PutBack(t, g) == 1);  // (#2 own 1 -> owner's 3)
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.lag == 0);
+        CHECK(Saying(t.TakeNotes(), "(lag: ") == 0);
+    }
+    SUBCASE("the owner's first sample already has a hole (r9 test 5, row 8): uncancelled, conservative") {
+        VolvagiaCopy(t, g, 5, 2);
+        CHECK(PutBack(t, g) == 1);
+        const KeyCounts c = Of(t, kHoleId);
+        CHECK(c.back == 1);
+        CHECK(c.catch_up == 0);
+        CHECK(Uncancelled(c) == 1);
+    }
+}
+
+TEST_CASE("boss-sync-adult1 r9 test 6: a refused put-back is noted with its values and does not disarm the catch-up") {
+    Table t;
+    FakeGuest g;
+    VolvagiaCopy(t, g, 1, 1);
+    t.Receive(kDodongo, State({Hole(2)}));
+    g.locked.insert(kHole);
+    CHECK(PutBack(t, g) == 1);
+    CHECK(g.S32(kBoard, 2) == 1);
+    CHECK(Saying(t.TakeNotes(), "own 1 -> owner's 2 (frame ") == 1);
+    // The refused value is asked again (here: a role change drops it), and now the set lands.
+    g.locked.clear();
+    Publish(t, Ours(kDodongo, kVolvagia));
+    Publish(t, Theirs(kDodongo, kVolvagia));
+    CHECK(PutBack(t, g) == 1);
+    const KeyCounts c = Of(t, kHoleId);
+    CHECK(c.refused == 1);
+    CHECK(c.back == 1);
+    CHECK(c.catch_up == 1);
+    CHECK(Uncancelled(c) == 0);
+}
+
+TEST_CASE("boss-sync-adult1 r7/r8: every key's first put-back and refusal is noted, each entry's summary when it is forgotten") {
+    Table t;
+    FakeGuest g;
+    King(g, 0, false);
+    Publish(t, Theirs());
+    t.Receive(kDodongo, State({C(2), R(0), S(0)}));
+    Frames(t, g, kCopyBackFrames + 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    // The same key again: counted, not noted again. A locked key: one note.
+    g.SetS32(kBoard, 2, 3);
+    CHECK(PutBack(t, g) == 1);
+    g.locked.insert(kCorner);
+    g.SetS32(kBoard, 2, 4);
+    CHECK(PutBack(t, g) == 1);
+    auto notes = t.TakeNotes();
+    CHECK(Saying(notes, std::string("key ") + kCorner + " (0x44f0ae37) put back to its owner's value") == 1);
+    CHECK(Saying(notes, std::string("key ") + kCorner + " (0x44f0ae37) left alone: a locked key") == 1);
+    KeyCounts c = Of(t, kCornerId);
+    CHECK(c.back == 2);
+    CHECK(c.refused == 1);
+    g.locked.clear();
+    SUBCASE("a role change keeps the entry's counts, the boss no longer listed: one summary") {
+        Publish(t, Ours());
+        Publish(t, Theirs());
+        CHECK(PutBack(t, g) == 1);
+        Publish(t, Theirs(kDodongo + 8, kVolvagia));
+        notes = t.TakeNotes();
+        CHECK(Saying(notes, std::string(kKing) + ": copy key " + kCorner + " (0x44f0ae37): 3 put back, 1 refused") == 1);
+        CHECK(Saying(notes, ": copy key ") == 1);
+    }
+    SUBCASE("a new game: the summary before its bosses are dropped") {
+        (void)Frame(t, g, kMain + 0x100000);
+        CHECK(Saying(t.TakeNotes(), std::string(kKing) + ": copy key " + kCorner + " (0x44f0ae37): 2 put back, 1 refused") == 1);
+    }
+}
+
+TEST_CASE("boss-sync-adult1 r8 L4: two entries' summaries are each their own, the table's counts are the sum") {
+    constexpr std::uint64_t kSecond = 0x1400000;
+    constexpr std::uint64_t kSecondBoard = 0x2400000;
+    Table t;
+    FakeGuest g;
+    King(g, 0, false);
+    g.Blackboard(kSecond, kSecondBoard, {{kCorner, 0}}, {{kReverse, 0}});
+    t.Publish(std::vector<Member>{Theirs(), Theirs(kSecond)});
+    t.Receive(kDodongo, State({C(2), R(0)}));
+    t.Receive(kSecond, State({C(2), R(0)}));
+    Frames(t, g, kCopyBackFrames + 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    CHECK(g.S32(kSecondBoard, 0) == 2);
+    CHECK(Of(t, kCornerId).back == 2);
+    (void)t.TakeNotes();
+    const std::string one = std::string(kKing) + ": copy key " + kCorner + " (0x44f0ae37): 1 put back, 0 refused";
+    Publish(t, Theirs(kSecond));
+    CHECK(Saying(t.TakeNotes(), one) == 1);
+    t.Publish(std::vector<Member>{});
+    CHECK(Saying(t.TakeNotes(), one) == 1);
 }
 
 namespace {
@@ -1351,4 +1615,77 @@ TEST_CASE("design-boss-sync-adult2 P0: the fight line names each row, each watch
     CHECK(g.Bool(kBongoBoard, 0));  // (the watched weak point stays the copy's own)
     const std::vector<std::string> notes = t.TakeNotes();  // (the lines are not notes)
     CHECK(std::none_of(notes.begin(), notes.end(), [](const std::string& n) { return Has(n, "; watch "); }));
+}
+
+namespace {
+
+// design-boss-sync-adult1 Phase 2 (r6 row 2): Phantom Ganon's blackboard (s32 0 the aura, bools 0 the sky battle,
+// 1 the vanish).
+constexpr std::uint64_t kPgActor = 0xA000000;
+constexpr std::uint64_t kPgBoard = 0xB000000;
+constexpr char kPgName[] = "Enemy_DungeonBoss_PhantomGanon";
+constexpr char kPgFly[] = "IsFlyingBattleEnv";
+constexpr char kPgVanish[] = "IsEstablishDisappear";
+BrainValue Fly(bool on) { return {KeyId(kPgFly), on ? 1 : 0}; }
+BrainValue Vanish(bool on) { return {KeyId(kPgVanish), on ? 1 : 0}; }
+void PhantomGanon(FakeGuest& g, bool fly, bool vanish) {
+    g.Blackboard(kPgActor, kPgBoard, {{"Ganondorf_Common_CurrentDarknessAuraType", 0}},
+                 {{kPgFly, fly ? 1 : 0}, {kPgVanish, vanish ? 1 : 0}});
+}
+
+}  // namespace
+
+TEST_CASE("boss-sync-adult1 Phase 2: Phantom Ganon carries his sky battle and his vanish as bool rows, 7+2 in budget") {
+    const std::vector<Key> keys = KeysOf(kPgName);
+    for (const char* name : {kPgFly, kPgVanish}) {
+        CAPTURE(name);
+        const auto it = std::find_if(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; });
+        REQUIRE(it != keys.end());
+        CHECK(it->kind == Kind::boolean);
+        CHECK(it->id == KeyId(name));
+    }
+    CHECK(keys.size() == 10);  // (7 rows before, the 2 P6 rows, the CCT move state)
+    CHECK(keys.size() <= kMaxBrainValues);
+    // Not carried (no writer, design r3), and no painting key (each game's own prop, design r6).
+    for (const char* name : {"Ganondorf_Common_IsDamageTriggerForChanceTime", "IsSpecialAttackForNearPlayer",
+                             "IsTrigAppear", "IsTrigDisappear"}) {
+        CAPTURE(name);
+        CHECK(std::none_of(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; }));
+    }
+    CHECK(KeysOf("Obj_ForestTemple_PhantomGanonPainting_A_01").size() == 1);  // (its CCT move state only)
+    // A sky battle its copy left by itself is put back to the owner's after kCopyBackFrames.
+    std::map<std::uint32_t, std::uint64_t> differ;
+    CHECK(CopyPlan(keys, State({Fly(true), Vanish(false)}), State({Fly(false), Vanish(false)}), differ, 5).empty());
+    CHECK(CopyPlan(keys, State({Fly(true), Vanish(false)}), State({Fly(false), Vanish(false)}), differ,
+                   5 + kCopyBackFrames) == std::vector<BrainValue>{Fly(true)});
+}
+
+TEST_CASE("boss-sync-adult1 Phase 2: a copy's sky battle is put back, a game made his owner goes on with the old owner's vanish") {
+    Table t;
+    FakeGuest g;
+    PhantomGanon(g, false, false);
+    Publish(t, Theirs(kPgActor, kPgName));
+    t.Receive(kPgActor, State({Fly(true), Vanish(false)}));
+    CHECK(Frame(t, g).size() == 1);  // (the value block)
+    for (std::uint64_t i = 1; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.Bool(kPgBoard, 0));
+    CHECK_FALSE(g.Bool(kPgBoard, 1));
+    CHECK(t.GetCounts().copy_back == 1);
+    // The turn: the old owner's last values (back on the ground, his vanish begun) go in before his brain decides.
+    t.Receive(kPgActor, State({Fly(false), Vanish(true)}));
+    Publish(t, Ours(kPgActor, kPgName));
+    (void)Frame(t, g);
+    CHECK_FALSE(g.Bool(kPgBoard, 0));
+    CHECK(g.Bool(kPgBoard, 1));
+    // Ours now: both are sent in his samples.
+    PhantomGanon(g, true, false);
+    (void)Frame(t, g);
+    const auto sent = t.OwnerBoard(kPgActor);
+    REQUIRE(sent);
+    const std::vector<BrainValue>& v = sent->values;
+    CHECK(std::find(v.begin(), v.end(), Fly(true)) != v.end());
+    CHECK(std::find(v.begin(), v.end(), Vanish(false)) != v.end());
 }
