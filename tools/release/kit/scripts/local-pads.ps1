@@ -388,7 +388,8 @@ function Get-KitLocalPadProblems([int]$Players, [string[]]$Saved, $Pads) {
 # Nothing saved: -1 for all (the games number their controllers as before). A saved claim: every player's controller is
 # held in the shared table (Resolve-KitLocalPads's keys) and its number given; the launcher stays in the table until
 # Unlock-KitLocalPads (after the windows are placed). Claim by order (no list): the saved or next number.
-function Lock-KitLocalPads([string]$Kit, [int]$Players) {
+# -Skip1: player 1 is not claimed (-1): game 1 already runs with its controllers open (v3 Add-KitLocalCoop).
+function Lock-KitLocalPads([string]$Kit, [int]$Players, [switch]$Skip1) {
     $script:KitLocalPadHeld = $null
     $nums = @(1..$Players | ForEach-Object { -1 })
     $saved = @((Get-KitLocalChoice $Kit).Pads)
@@ -396,7 +397,7 @@ function Lock-KitLocalPads([string]$Kit, [int]$Players) {
     $pads = Get-KitLocalPads $Kit
     $r = Resolve-KitLocalPads $Players $saved $pads
     $keys = @{}
-    for ($p = 1; $p -le $Players; $p++) {
+    for ($p = $(if ($Skip1) { 2 } else { 1 }); $p -le $Players; $p++) {
         $v = "$($r[$p - 1])"
         if ($v -eq 'keyboard') { $nums[$p - 1] = 0 }
         elseif ($v -match '^[1-8]$') { $nums[$p - 1] = [int]$v }

@@ -77,6 +77,9 @@ try {
     $script:KitLocalPadTable = { , $fake }
     $nums = @(Lock-KitLocalPads $kit 2)
     Check (($nums -join ',') -eq '0,1' -and [KitPads]::HeldByOthers($fake, [Convert]::ToUInt64('bbbbbbbbbbbbbbbb', 16), 1) -eq 1) "the start: player 1 keyboard (0), player 2's pad held in the table as number 1 ($($nums -join ','))"
+    $script:KitLocalPadHeld = $null
+    $skip = @(Lock-KitLocalPads $kit 2 -Skip1)
+    Check (($skip -join ',') -eq '-1,1') "v3 adding games: player 1 (game 1 already running) not claimed, player 2 is ($($skip -join ','))"
     $inst = Join-Path $root 'p2'
     New-Item -ItemType Directory -Force -Path $inst | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $inst 'coop-player.ini'), "LICHII_COOP_PAD = 2`r`n")

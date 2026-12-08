@@ -1838,7 +1838,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $folders = @()
     $want = @()
     $cannot = @()   # (a player whose folder does not show the game's: not started, failed)
-    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)   # (game 1 has its controllers open: their numbers stay)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players -Skip1)   # (game 1 runs with its controllers open: player 1 not claimed)
     $problem = ''
     $note = ''   # (what Sync says and the game starts anyway: said only when nothing failed)
     for ($p = 2; $p -le $Players; $p++) {
