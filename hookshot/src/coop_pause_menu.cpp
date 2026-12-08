@@ -240,7 +240,8 @@ const std::vector<Command>& Commands() {
         {"/side hero, /side villain, /side switch",
          "Picks your side when the host has Heroes vs Villains on. A Villain is a spirit who takes over an enemy by "
          "running into it."},
-        {"/side <name> hero or villain", "The host only, with Sides: Host assigns: puts that player on a side."},
+        {"/side <name> hero or villain",
+         "Host only, with Sides: Host assigns. Two with one name: the first; /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
