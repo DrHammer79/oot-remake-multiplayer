@@ -1,6 +1,6 @@
 coop: v4 the map, room and save areas see only our Link (row 521 seat case; design-fix-seat-area phase 1)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0029. Apply with: git apply hookshot/patches-v4/0030-coop-v4-area-own-link.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0029. Apply with: git apply hookshot/patches-v4/0030-coop-v4-area-own-link.patch
 
 A local co-op seat's Link is a real Player_<Age>; the game's player-only areas ask the AINB query
 QueryPhysicsIsAnyHitSensorCheckLayer (f_808507c0, main+0x8307c0) "does ANY body on layer Player touch me", so a seat
@@ -13,16 +13,16 @@ AreaCanCallPierre and every other body run as shipped. host/coop_native_guard.c:
 like hos_coop_seat_link). Rebuilds the game.
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 48276960e..c3cb9ca4d 100644
+index c09724880..e1d6f980e 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -408,3 +408,4 @@ coop.screens.fadeKeep	core
+@@ -415,3 +415,4 @@ coop.screens.fadeKeep	core
  coop.title.setup	core
  coop.title.step	core
  coop.title.gone	core
 +coop.areaOwnLink	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index 6aa76f5fb..095ae3d6a 100644
+index ef3c70509..f691ea3c5 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
 @@ -183,6 +183,8 @@ pub fn callbacks() -> Vec<EngineCallback> {
@@ -35,7 +35,7 @@ index 6aa76f5fb..095ae3d6a 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 186907aa3..53f7ed1ba 100644
+index e676f86b1..a4198b31d 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -260,6 +260,8 @@ unsafe extern "C" {
@@ -61,10 +61,10 @@ index c8a6d2cfd..16a5774d6 100644
      /// else the call made (host/nvn_native.c).
      present_event_poll => hos_site_present_event_poll;
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 26dd75ebf..5b00db68a 100644
+index c9054dabb..de4e6b0f0 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -5191,3 +5191,22 @@ signature = "aa0003f3 9759f0c7"   # (mov x19, x0; bl #0x80aa2ad0)
+@@ -5297,3 +5297,22 @@ signature = "aa0003f3 9759f0c7"   # (mov x19, x0; bl #0x80aa2ad0)
  offset = 0x10
  at = "after"
  builds.e0f3ccfa = { fn = "f_834267a0" }
@@ -193,10 +193,10 @@ index 6a11f0f1b..c1309c7d5 100644
 +    return 0;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index 9efd3b03e..6cab90e51 100644
+index 9d323f378..079760147 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -263,6 +263,7 @@ int hos_coop_site_null_x8_x0_18(Ctx *c);
+@@ -266,6 +266,7 @@ int hos_coop_site_null_x8_x0_18(Ctx *c);
  int hos_coop_site_null_x8_x8_1c8(Ctx *c);
  int hos_coop_site_null_x8_x8_20(Ctx *c);
  int hos_coop_site_null_x8_x8_50(Ctx *c);

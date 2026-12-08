@@ -1,6 +1,6 @@
 coop: v4 camera turn + wake and texture overrides (v3 0040 0043 0020; design-longshot4-p4 G4)
 
-Base: Longshot v4.0.0 + patches-v4 0001-0023. Apply with: git apply hookshot/patches-v4/0024-coop-v4-camera-textures.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0023. Apply with: git apply hookshot/patches-v4/0024-coop-v4-camera-textures.patch
 
 Camera (design 2.4): host/coop_bridge.c hos_coop_camera_turn(cam) asks the module's optional
 export hos_coop_turn (host/hos_coop_turn.h, as v3) with the camera's yaw (+0x1a4), pitch (+0x18c)
@@ -38,7 +38,7 @@ Linux link exports only hos_posix_*).
  13 files changed, 586 insertions(+), 7 deletions(-)
 
 diff --git a/game/crates/game-core/src/camera/mouse.rs b/game/crates/game-core/src/camera/mouse.rs
-index cb3d09ac9..f1a6bc9b1 100644
+index 922a021c3..280c620e7 100644
 --- a/game/crates/game-core/src/camera/mouse.rs
 +++ b/game/crates/game-core/src/camera/mouse.rs
 @@ -97,6 +97,10 @@ pub(crate) trait Host {
@@ -62,7 +62,7 @@ index cb3d09ac9..f1a6bc9b1 100644
  }
  
  /// Whether the Controls row Disable camera centering is on: the camera-centering system mod sets it from its setting
-@@ -238,6 +245,15 @@ impl MouseLook {
+@@ -242,6 +249,15 @@ impl MouseLook {
          if cam == 0 {
              return;
          }
@@ -79,7 +79,7 @@ index cb3d09ac9..f1a6bc9b1 100644
          // off. With one, every update goes through it, the native camera on or not)
          let recorded = h.movie_active();
 diff --git a/game/crates/game-core/src/camera/mouse/tests.rs b/game/crates/game-core/src/camera/mouse/tests.rs
-index cc93c7f49..f8ed9fbc8 100644
+index 7b55d614e..925f84514 100644
 --- a/game/crates/game-core/src/camera/mouse/tests.rs
 +++ b/game/crates/game-core/src/camera/mouse/tests.rs
 @@ -49,6 +49,9 @@ struct Fake {
@@ -152,10 +152,10 @@ index cc93c7f49..f8ed9fbc8 100644
  fn turns_the_player_camera_and_holds_it() {
      let mut t = T::new();
 diff --git a/game/crates/game-core/src/debug.rs b/game/crates/game-core/src/debug.rs
-index 61cf4d79b..9575e61f2 100644
+index 81e1568b0..397b7229e 100644
 --- a/game/crates/game-core/src/debug.rs
 +++ b/game/crates/game-core/src/debug.rs
-@@ -1048,6 +1048,12 @@ pub fn free_view(view: u64) {
+@@ -1096,6 +1096,12 @@ pub fn free_view(view: u64) {
      if !is_gameplay_view(view) || gameplay_view() != Some(view) {
          return;
      }
@@ -169,7 +169,7 @@ index 61cf4d79b..9575e61f2 100644
      let out = view + layout::VIEW_MATRIX;
      if coop_view(view) || mod_view(view) {
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index a4505c3b1..e4277d185 100644
+index 925539796..dcce4ecf2 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -106,6 +106,10 @@ unsafe extern "C" {
@@ -184,7 +184,7 @@ index a4505c3b1..e4277d185 100644
      /// clip space: 1 with it in `out` (two floats), 0 when none is added this frame.
      pub fn hos_dlss_jitter_clip(projection: u64, out: *mut f32) -> c_int;
 diff --git a/game/crates/host-sys/src/mouse.rs b/game/crates/host-sys/src/mouse.rs
-index b193d6e90..fa31fcf05 100644
+index 9e6e75ea3..98730f5d9 100644
 --- a/game/crates/host-sys/src/mouse.rs
 +++ b/game/crates/host-sys/src/mouse.rs
 @@ -68,6 +68,31 @@ pub mod camera {
@@ -220,10 +220,10 @@ index b193d6e90..fa31fcf05 100644
      #[must_use]
      pub fn ran(state: u32) -> bool {
 diff --git a/gpu/vk/vk_texture.cpp b/gpu/vk/vk_texture.cpp
-index 4c7c78001..48a956c9d 100644
+index 2ce76299a..83621acbc 100644
 --- a/gpu/vk/vk_texture.cpp
 +++ b/gpu/vk/vk_texture.cpp
-@@ -1455,8 +1455,46 @@ LevelGeo level_geo(const Texture& tex, uint32_t level) {   // (level: the image'
+@@ -1460,8 +1460,46 @@ LevelGeo level_geo(const Texture& tex, uint32_t level) {   // (level: the image'
      return g;
  }
  
@@ -271,7 +271,7 @@ index 4c7c78001..48a956c9d 100644
      uint64_t avail = 0;
      const uint8_t* p = host->gpu_ptr(gpu, &avail);
      // (below 1 TB the GPU address is the guest's: the storage as it was at the submit being replayed, where the game has
-@@ -1481,6 +1519,15 @@ const uint8_t* guest_bytes(uint64_t gpu, uint64_t n, std::vector<uint8_t>& scrat
+@@ -1486,6 +1524,15 @@ const uint8_t* guest_bytes(uint64_t gpu, uint64_t n, std::vector<uint8_t>& scrat
      }
      return scratch.data();
  }
@@ -287,7 +287,7 @@ index 4c7c78001..48a956c9d 100644
  
  /// The alpha an RGB format widened to RGBA gets: one in the format's own encoding (by component size alone, SNORM8 read
  /// -0.008, UNORM16 0.23 and the integer formats 255, 15360 or 0x3F800000)
-@@ -3431,7 +3478,9 @@ uint64_t storage_hash(uint64_t gpu, uint64_t n) {
+@@ -3443,7 +3490,9 @@ uint64_t storage_hash(uint64_t gpu, uint64_t n) {
      const bool guest = gpu < (1ull << 40);
      const uint64_t gen0 = guest ? memory_generation() : 0;   // (before the bytes: a write while hashing makes it older, never newer)
      uint64_t avail = 0;
@@ -298,7 +298,7 @@ index 4c7c78001..48a956c9d 100644
      if (avail < n) p = nullptr;
      static thread_local std::vector<uint8_t> scratch;
      astc_reuse::Hasher h;
-@@ -3454,7 +3503,10 @@ uint32_t range_kinds(uint64_t gpu, uint64_t at, uint64_t n, uint32_t bw, uint32_
+@@ -3466,7 +3515,10 @@ uint32_t range_kinds(uint64_t gpu, uint64_t at, uint64_t n, uint32_t bw, uint32_
      std::atomic<uint32_t> kinds{want};
      std::atomic<bool> seen{false};
      uint64_t avail = 0;
@@ -310,7 +310,7 @@ index 4c7c78001..48a956c9d 100644
      if (p && avail >= n) {
          // (a block takes ~7 ns: 1 MB, 65536 blocks, ~0.5 ms on one thread; more on helpers, whose start costs about as much)
          const uint32_t nthreads = n >= (1ull << 20) ? std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u) : 1u;
-@@ -3912,14 +3964,17 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
+@@ -3924,14 +3976,17 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
      up_route = UP_CPU;
      if (tex.bc) return false;   // (no CPU path into BC3)
      // (the GPU's unswizzle reads guest memory as it is: not where the capture kept the storage as it was at its submit)
@@ -330,7 +330,7 @@ index 4c7c78001..48a956c9d 100644
      {   // (RX_VK_DEPTH_ZERO) a depth buffer read before the GPU drew it, its storage all zero: cleared on the GPU, not
          // unswizzled on the CPU (upload_all_zero takes only storage 32 MB and more; these are 1-9 MB in a virtual pool).
          // In Kokiri 15 of 25 such reads were of zero storage: the shadow maps the game draws at one size (816 x 816) and
-@@ -3927,7 +3982,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
+@@ -3939,7 +3994,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
          // them; a depth image cleared to 0 is what unswizzling zero storage makes. RX_VK_DEPTH_ZERO=0: off
          static const bool dz_on = [] { const char* e = getenv("RX_VK_DEPTH_ZERO"); return !(e && env_value_off(e)); }();
          static std::atomic<int64_t> dz_n{0}, dz_bytes{0}, dz_not{0};
@@ -339,7 +339,7 @@ index 4c7c78001..48a956c9d 100644
              static thread_local std::vector<uint8_t> zs;
              bool zero = true;
              for (uint64_t at = 0; at < total && zero; at += 16ull << 20) {
-@@ -4042,7 +4097,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
+@@ -4054,7 +4109,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
                                                    ? std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u) : 1u;
                      uint64_t avail = 0;
                      const uint8_t* direct = host->gpu_ptr(tex.gpu + from, &avail);
@@ -348,7 +348,7 @@ index 4c7c78001..48a956c9d 100644
                      const uint8_t* src = nullptr;
                      if (gather_parts) {
                      } else if (from < total && total - from >= need) {
-@@ -4050,6 +4105,8 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
+@@ -4062,6 +4117,8 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
                      } else {
                          scratch.assign(need, 0);
                          if (from < total) host->gpu_read(tex.gpu + from, scratch.data(), total - from);
@@ -358,7 +358,7 @@ index 4c7c78001..48a956c9d 100644
                      }
                      const auto u0 = std::chrono::steady_clock::now();
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 8c8214c53..387fb88f6 100644
+index 680f5ca6c..3fcd6cba7 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -12,6 +12,9 @@
@@ -410,7 +410,7 @@ index 8c8214c53..387fb88f6 100644
  static void *bridge_host_sym(const char *name) {
      if (!name) return NULL;
      for (size_t i = 0; i < sizeof host_syms / sizeof host_syms[0]; i++)
-@@ -276,6 +299,7 @@ void hos_coop_boot(void) {
+@@ -284,6 +307,7 @@ void hos_coop_boot(void) {
          hos_log("coop: %s lacks an export: co-op off", path);
          goto off;
      }
@@ -418,7 +418,7 @@ index 8c8214c53..387fb88f6 100644
      hos_log("coop: module found (%s): it starts at the first frame hook", path);
      return;
  off:
-@@ -357,6 +381,88 @@ int hos_coop_site_frame(Ctx *c) {
+@@ -365,6 +389,88 @@ int hos_coop_site_frame(Ctx *c) {
      frame(c, HOS_COOP_SITE_FRAME);
      return 0;
  }
@@ -710,10 +710,10 @@ index 000000000..118294a50
 +    return laid;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index 38bc9f520..3f328f465 100644
+index 0740538d8..5b3e54b2a 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -174,6 +174,10 @@ double hos_mouse_cam_aim_scale(void);
+@@ -177,6 +177,10 @@ double hos_mouse_cam_aim_scale(void);
  int hos_mouse_cam_debug(void);
  /* host/nn_hid.c: the menu's Mouse sensitivity (1 the default). */
  double hos_mouse_sensitivity(void);
@@ -850,10 +850,10 @@ index 000000000..258e0a7f8
 +
 +#endif
 diff --git a/host/nvn_native.c b/host/nvn_native.c
-index 997357b4f..d3bdd01ea 100644
+index 22aa67750..cf28a67ca 100644
 --- a/host/nvn_native.c
 +++ b/host/nvn_native.c
-@@ -802,11 +802,24 @@ int nvn_tex_live_at(uint64_t gpu, nvn_tex *out) {
+@@ -810,11 +810,24 @@ int nvn_tex_live_at(uint64_t gpu, nvn_tex *out) {
      return found;
  }
  
@@ -878,7 +878,7 @@ index 997357b4f..d3bdd01ea 100644
          live_del(o);
          rx_nvn_texture_released(o);
      }
-@@ -827,6 +840,7 @@ NV(nvnTextureInitialize) {
+@@ -835,6 +848,7 @@ NV(nvnTextureInitialize) {
      if (u_ == &detached_descriptor_only) { RET(1); return; }
      live_put(o);
      rx_nvn_texture_created(o);
@@ -886,7 +886,7 @@ index 997357b4f..d3bdd01ea 100644
      {   /* RX_NVN_WATCH_TEX=<w>x<h> (debugging): who writes the storage of textures that size (a page watch, with call
             stacks: hos_watch_guest_writes), for writes the dirty tracking misses */
          static int on = -1;
-@@ -842,6 +856,7 @@ NV(nvnTextureInitialize) {
+@@ -850,6 +864,7 @@ NV(nvnTextureInitialize) {
  }
  NV(nvnTextureFinalize) {
      nvn_tex *o = TX(P(0));
@@ -894,7 +894,7 @@ index 997357b4f..d3bdd01ea 100644
      live_del(o);
      rx_nvn_texture_released(o);
      o->magic = 0;
-@@ -3318,6 +3333,7 @@ NV(nvnTextureInitializeFromNativeImage) {
+@@ -3326,6 +3341,7 @@ NV(nvnTextureInitializeFromNativeImage) {
      const nvn_native_image *img = (const nvn_native_image *)P(1);
      nvn_tex *o = TX(P(0));
      if (o->magic == NVN_MAGIC('T', 'E', 'X', 0) && o->serial) {
@@ -902,7 +902,7 @@ index 997357b4f..d3bdd01ea 100644
          live_del(o);
          rx_nvn_texture_released(o);
      }
-@@ -3334,6 +3350,7 @@ NV(nvnTextureInitializeFromNativeImage) {
+@@ -3342,6 +3358,7 @@ NV(nvnTextureInitializeFromNativeImage) {
      o->serial = new_serial();
      live_put(o);
      rx_nvn_texture_created(o);
