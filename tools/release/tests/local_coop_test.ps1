@@ -1047,9 +1047,12 @@ try {
     $script:KitLocalNotify = { param($t) $global:told508 += $t }
     $realRestart = ${function:Restart-KitLocalHost}
     ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'restarted'; Game = [pscustomobject]@{ HasExited = $true; Id = 0; ExitCode = 5 }; Why = ''; Since = (Get-Date) } }
+    $realShape = ${function:Get-KitLocalPlayerShape}   # (player 1 given a shape: as row 446 lost, the restart runs only then)
+    ${function:Get-KitLocalPlayerShape} = { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '960:1080' } }
     $global:l508 = @()
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 4242 $res508 -Restart -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     ${function:Restart-KitLocalHost} = $realRestart
+    ${function:Get-KitLocalPlayerShape} = $realShape
     $script:KitLocalNotify = $null
     $said = Read-File $res508
     Check ($global:l508.Count -eq 0 -and $said -match '(?m)^failed=2,3\r?$' -and $global:told508.Count -eq 1 -and $global:told508[0] -match 'game 1 \(the host\) closed right after its start \(exit code 5\)') "row 508: a restarted game 1 closed during its wait: no other game started, the player told ($($global:told508 -join ' | '))"
