@@ -2,8 +2,8 @@
 
 The kit can put the co-op problems it finds in a player's game logs into a small zip, masked as collect-logs masks its
 zip, for the player to send with the `/bugreport` bot command. From 0.11.9 the kit can also **send** that report itself,
-after a game that had a problem closes, to our own report bot (below, "Sending"): opt-in, asked at a start with No as the
-default. Nothing ever goes to Longshot (no telemetry, crash reports or statistics to them; owner rule 2026-11-17).
+after a game that had a problem closes, to our own report bot (below, "Sending"): asked once at the first launch with
+Yes as the default (owner, 2026-12-08); N, or `problem-report.cmd off` at any time, says no. Nothing ever goes to Longshot (no telemetry, crash reports or statistics to them; owner rule 2026-11-17).
 
 Windows: `scripts\problem-report.ps1` (the reports) and `scripts\problem-send.ps1` (sending). Linux:
 `scripts/problem_report.py` (both, the same rules; `start.sh` runs it). Tests: `tools/release/tests/problem_report_test.ps1`,
@@ -14,9 +14,9 @@ side: a few lines a session, and only problems not reported before.
 
 ## How a player meets it
 
-- **Asked once.** A start (`start.ps1`, step 5b) asks `Send automatic problem reports to the Squadala team? (y/n)`
-  (below, "Sending") when the kit has the bot's address; a kit without it asks the older `Make problem reports? [y/N]`
-  (local zips only). No is the default either way. The answers are kept in `logs\problem-reports.json` and
+- **Asked once.** A start (`start.ps1`, step 5b) asks `Send automatic problem reports to the Squadala team? (Y/n)`
+  (below, "Sending"; Yes is the default) when the kit has the bot's address; a kit without it asks the older
+  `Make problem reports? [y/N]` (local zips only; No is its default). The answers are kept in `logs\problem-reports.json` and
   `logs\problem-send.json`.
 - **With yes:** each start looks at the game's logs of the sessions since the last report. When they hold a problem never
   reported before, it writes `logs\coop-report-<date>.zip` and says: send it with `/bugreport` in the Discord. Nothing is
@@ -66,25 +66,28 @@ skipped, and tried again at the next start, while the others are still read.
 
 **The question.** On screen it is one short question and one line under it (the full text below is what it stands for):
 
-> Send automatic problem reports to the Squadala team? (y/n)
+> Send automatic problem reports to the Squadala team? (Y/n)
 >   Masked, only after a game with a problem. Turn off any time: scripts\problem-report.cmd off
 
-It is asked once at the first setup (`hookshot-build.ps1`) and at a start (`start.ps1`, Linux `start-squadala.sh`) of a kit that
-never answered. `y` is yes; `n`, Enter or no key in 20 seconds is no, and kept. No console/terminal (Linux's menu entry
-starts the kit without one) sends nothing and keeps no answer: the question comes again at a start that has one. Kits
-v0.11.9 to v0.14.0's first builds never asked and never sent (fix-auto-reports: `problem-send.ps1` dot-sources
-`problem-report.ps1`, whose own `-AtStart`/`-Turn` parameters replaced the script's, so `-AtStart` and `send`/`off` did
-nothing); no kit kept an answer, so every player is asked once at the first start of a kit with the fix. The full meaning of the question:
+Yes is the default (owner, 2026-12-08). It is asked once, at the first launch: the first setup (`hookshot-build.ps1`) or a
+start (`start.ps1` step 5b, also on the Longshot 4 launcher; Linux `start-squadala.sh`). `n` is no; `y`, Enter, no key in
+20 seconds, or no console/terminal (Linux's menu entry starts the kit without one) is yes. The answer is kept with the
+question's version (`"ask": 2` in `logs/problem-send.json`); a kit that never answered or answered the older default-no
+question (up to 0.14.0's first builds, no `ask`) is asked this one once, after a fresh install and after an in-place
+update alike. An answer by hand (`problem-report.cmd send`, `nosend` or `off`; Linux `--problem-reports`) counts as one.
+The full meaning of the question:
 
-> Problem reports: when a game you played had a co-op problem or a crash, the kit can send the team a small report after
+> Problem reports: when a game you played had a co-op problem or a crash, the kit sends the team a small report after
 > the game closes: the problem lines from the game's log and the crash record, masked first (IP and MAC addresses, your
 > user and PC names, players' names, invite codes and passwords are taken out; lines that may still hold an address are
 > left out). Nothing is sent after a game without problems. It goes to the Squadala! report bot, never to Longshot; a
-> copy stays in logs\problem-send. Turn it off at any time: scripts\problem-report.cmd off.
+> copy stays in logs\problem-send. Press N to say no, or turn it off at any time: scripts\problem-report.cmd off.
 
-Players who answered the older local-only question are asked this once too (sending is a new consent). A kit whose
-`scripts/problem-send-url.txt` has no address yet does not ask and sends nothing. Yes makes a random install id (32 hex
-digits: nothing about the PC or the player; the bot's rate limit counts uploads by it) and turns the local reports on.
+Kits v0.11.9 to 0.14.0's first builds never asked and never sent (fix-auto-reports): `problem-send.ps1` dot-sources
+`problem-report.ps1`, whose own `-AtStart`/`-Turn` parameters replaced the script's, so `-AtStart` and `send`/`off` did
+nothing; and on Linux a start without a terminal kept a silent No. A kit whose `scripts/problem-send-url.txt` has no
+address does not ask and sends nothing. Yes makes a random install id (32 hex digits: nothing about the PC or the
+player; the bot's rate limit counts uploads by it) and turns the local reports on.
 
 **The address.** The kit ships with the bot's address on the first line of `scripts/problem-send-url.txt` (a Tailscale
 Funnel address, `https://squadala-reports.<tailnet>.ts.net/v1/problem-report`; it holds no PC or personal name). So an
