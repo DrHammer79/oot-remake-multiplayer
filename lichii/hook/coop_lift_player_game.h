@@ -54,8 +54,9 @@ void NoteHeldAsk(std::int32_t asked, CoopLiftPlayer::HeldAsk what, std::int32_t 
 void NoteHeldWrap18();
 
 
-// Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose
-// (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Off, or not lifted: unchanged.
+// Read()'s step (coop_hook.cpp): while our Link is lifted and not held free, its reading's animation is the carried
+// pose (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Held free (design-carry-free-actions P2,
+// CoopLiftPlayer::SendsCarriedMark), off, or not lifted: unchanged (its copies play what it plays).
 void CarriedPose(std::optional<coop::host::PlayerReading>& reading);
 
 // Any thread: our Link is lifted now (CarriedPose gives its reading the carried pose). Off: false.
