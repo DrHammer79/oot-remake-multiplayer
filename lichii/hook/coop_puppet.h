@@ -1470,6 +1470,8 @@ private:
         // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
+        // interactions-smooth P3: the last 'its game is known to refuse' reason said (LiftYield::KnownNo); none: not said.
+        coop::protocol::LiftRefusal lift_known_no_said = coop::protocol::LiftRefusal::none;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
         // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
         // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
@@ -2349,6 +2351,14 @@ bool OurLinkLifterHeld();
 // whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
 // the director's frame of that slot; none once it is deleted or the director stops. Any thread.
 CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player);
+// interactions-smooth P3 (CoopLiftPlayer::KnownRefusal): what player `player`'s game is KNOWN to answer to a lift of
+// it now (none: not known, or a yes); set each frame by the lift glue, read by the director before it leaves that
+// player's copy to our Link's lift (LiftYield). Any thread.
+void SetLiftKnownNo(std::uint8_t player, coop::protocol::LiftRefusal why);
+coop::protocol::LiftRefusal LiftKnownNo(std::uint8_t player);
+// interactions-smooth P3 (design N3): director frames our carrier's real Player waited (not CarrierReady: parked or
+// just put back) while it was to take our Link in this carry; 0 when it took it at once. Any thread.
+std::uint32_t OurCarrierWaitFrames();
 // Row 461 (design-fix-460-461): our Link is in another player's hands now: OurCarry::held and the carrier copy's
 // Lifter holds it. False when thrown, freed, set down, not connected. Any thread.
 bool OurLinkHeldInHands();
