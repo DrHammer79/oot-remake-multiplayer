@@ -655,7 +655,8 @@ inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t 
 // wrong one; a copy whose setup ran before the Director listed it (a create request still in flight, a Pvp/carry
 // Player, a copy dropped before it was bound) left "the player" on that id until our next reload (player log #530:
 // 0xdbb 'names none of the other players' actors: left' for ~4000 lines): D-pad shortcuts, equip and triggers dead.
-// Solo (take_none false) is untouched. M+0x468 keeps the listed-only rule (its setup write is conditional).
+// Solo (take_none false) is untouched. M+0x468 keeps the listed-only rule (its setup write is conditional). Inside our
+// own event an unlisted id is left until the event ends (PlayerIdThroughEvent).
 inline std::optional<HealTargetView> ReadPlayerIdSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                       const std::vector<std::uint64_t>& theirs,
                                                       const std::set<std::uint32_t>& gone_ids = {},
@@ -663,6 +664,12 @@ inline std::optional<HealTargetView> ReadPlayerIdSlot(Guest& guest, std::uint64_
     return ReadOnePlayerSlot(guest, main_base, link, addr::kMgrPlayerId, addr::kActorLinkId, theirs, gone_ids,
                              take_none, take_none);
 }
+// fix-v4-17-audit-risks (audit-v4-17-crash-risks finding 1): an UNLISTED id (kind other) is taken back only outside
+// our own event. In our event a Player of the event itself (an age swap at the Master Sword, an event's own Player,
+// a new Link set up while the old one still reads state 4) may be the one the event's nodes ask for by M+0x480;
+// taking it back there is the #346 deadlock for an actor we do not know. A listed copy's or a gone copy's id is still
+// taken back through the event (#346); an unlisted one waits for the event's end (fix-dpad-shortcuts' case: outside).
+inline bool PlayerIdThroughEvent(const HealTargetView& v) { return v.kind != HealTargetKind::other; }
 // Row 504 round 2 (review-504 s6 row504-far): what the heal keeper remembers for the whole co-op session (not one
 // Link's life: a far player's copy is deleted, often before our Link changes scene). Cleared when the co-op session
 // ends (not connected and no local seats) with no copy left; solo / co-op idle never set copy_seen.

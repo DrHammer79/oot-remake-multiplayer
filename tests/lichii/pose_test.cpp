@@ -1684,3 +1684,101 @@ TEST_CASE("anim-sync P4: the form copies in the copy director's live map are the
     CHECK(t[1].actor == 0x2000);
     CHECK(t[1].order == 9);
 }
+
+// fix-v4-17-audit-risks (audit-v4-17-crash-risks finding 2): the snapshot hand-over (SnapshotRcu, coop_pose.h).
+namespace {
+struct RcuItem {
+    int id = 0;
+    std::set<int>* freed = nullptr;
+    ~RcuItem() {
+        if (freed != nullptr) freed->insert(id);
+    }
+};
+std::unique_ptr<const RcuItem> MakeRcuItem(int id, std::set<int>& freed) {
+    auto p = std::make_unique<RcuItem>();
+    p->id = id;
+    p->freed = &freed;
+    return p;
+}
+}  // namespace
+
+TEST_CASE("audit v4-17 #2: builds overlapping every publish no longer keep every snapshot (bounded, freed)") {
+    std::set<int> freed;
+    CoopPose::SnapshotRcu<RcuItem> rcu;
+    // A build is inside at each publish (counted in before it, out after it): the old single counter never read 0.
+    auto inside = rcu.Enter();
+    std::size_t most = 0;
+    for (int i = 1; i <= 200; ++i) {
+        rcu.Publish(MakeRcuItem(i, freed));
+        const auto next = rcu.Enter();
+        rcu.Leave(inside);
+        inside = next;
+        most = std::max(most, rcu.Held());
+    }
+    rcu.Leave(inside);
+    CHECK(most <= 3);
+    CHECK(freed.size() >= 195);
+    // Nothing staged: null published, the fast path is back, the rest freed in two publishes.
+    rcu.Publish(nullptr);
+    rcu.Publish(nullptr);
+    CHECK(rcu.Empty());
+    CHECK(rcu.Held() == 0);
+    CHECK(freed.size() == 200);
+}
+
+TEST_CASE("audit v4-17 #2: a snapshot a build still holds is never freed, freed once it leaves") {
+    std::set<int> freed;
+    CoopPose::SnapshotRcu<RcuItem> rcu;
+    rcu.Publish(MakeRcuItem(1, freed));
+    const auto held = rcu.Enter();
+    REQUIRE(held.snap != nullptr);
+    CHECK(held.snap->id == 1);
+    for (int i = 2; i <= 20; ++i) {
+        rcu.Publish(MakeRcuItem(i, freed));
+        // a short build in the new slot comes and goes meanwhile
+        const auto quick = rcu.Enter();
+        CHECK(quick.snap->id == i);
+        rcu.Leave(quick);
+    }
+    CHECK(freed.count(1) == 0);
+    CHECK(held.snap->id == 1);
+    rcu.Leave(held);
+    rcu.Publish(MakeRcuItem(21, freed));
+    rcu.Publish(MakeRcuItem(22, freed));
+    for (int i = 1; i <= 21; ++i) CHECK(freed.count(i) == 1);
+    CHECK(freed.count(22) == 0);
+    rcu.Reset();
+    CHECK(freed.count(22) == 1);
+}
+
+TEST_CASE("audit v4-17 #2: readers on other threads while the calc thread publishes (no freed snapshot read)") {
+    struct Item {
+        std::atomic<std::uint32_t> magic{0x600du};
+        ~Item() { magic.store(0xdeadu); }
+    };
+    CoopPose::SnapshotRcu<Item> rcu;
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0};
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 3; ++t) {
+        readers.emplace_back([&] {
+            while (!stop.load()) {
+                const auto pin = rcu.Enter();
+                if (pin.snap != nullptr && pin.snap->magic.load() != 0x600du) bad.fetch_add(1);
+                rcu.Leave(pin);
+            }
+        });
+    }
+    std::size_t most = 0;
+    for (int i = 0; i < 20000; ++i) {
+        rcu.Publish(i % 7 == 0 ? nullptr : std::make_unique<const Item>());
+        most = std::max(most, rcu.Held());
+    }
+    stop.store(true);
+    for (auto& r : readers) r.join();
+    rcu.Publish(nullptr);
+    rcu.Publish(nullptr);
+    CHECK(bad.load() == 0);
+    CHECK(rcu.Held() == 0);
+    CHECK(most < 1000);
+}
