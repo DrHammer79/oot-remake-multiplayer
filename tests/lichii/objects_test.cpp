@@ -8200,7 +8200,8 @@ TEST_CASE("objects: a copy boss whose death has begun gets its owner's refused k
 
 TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other actors are each game's own") {
     // From the game's Pack/Actor (fable-g2-bosses): Ganondorf has no part actors; Volvagia's appear sign, breath,
-    // breath field and cutscene actor are not enemies, so never shared and never owned.
+    // breath field and cutscene actor are not enemies, so never shared and never owned. Boss props receive their own
+    // game's boss messages: each game's own (design r6), so Phantom Ganon's painting is own too.
     using CoopObjects::IsBoss;
     using CoopObjects::IsShared;
     using CoopObjects::PartOf;
@@ -8211,10 +8212,12 @@ TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other a
     }
     CHECK_FALSE(IsBoss("Enemy_DungeonBoss_Ganondorf_Dictionary"));
     for (const char* own : {"Dm_Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_Appear_Sign",
-                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField"}) {
+                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField",
+                            "Obj_ForestTemple_PhantomGanonPainting_A_01"}) {
         CHECK_FALSE(IsShared(own));
         CHECK(PartOf(own) == nullptr);
     }
+    CHECK(IsShared("Enemy_GhostPicturePerformer_PhantomGanon"));  // the riders stay shared (r6)
 }
 
 TEST_CASE("objects: the test stun makes our boss copy say a stun to its owner, never for our own boss") {
@@ -8524,6 +8527,34 @@ TEST_CASE("objects: row 149: IsBoss is the real bosses only, their parts are IsB
     const std::vector<std::string_view> gohma{"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Larva"};
     const std::vector<Vec3> far{Vec3{0, 0, 0}, Vec3{500, 0, 0}};
     CHECK_FALSE(BossPartRoot("Enemy_Gohma_Larva", far[1], gohma, far));
+}
+
+TEST_CASE("objects: SH5: an own_owner boss part takes no root's owner in the native boss sync (BossPartRoot)") {
+    // review-fix-boss-sync-adult1-p1 CHANGES 1: game i owns tentacle i (server part_owner); its native boss entry must
+    // say i, not Morpha's owner, or game i runs its own tentacle as a copy while game 1 runs it as owner.
+    using coop::protocol::Vec3;
+    using CoopObjects::GroupPart;
+    using CoopObjects::PartOwnerRoot;
+    const std::vector<std::string_view> names{"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"};
+    const std::vector<Vec3> places{Vec3{0, 0, 0}, Vec3{5, 0, 0}};
+    GroupPart rule;
+    rule.roots = {"Enemy_DungeonBoss_Morpha"};
+    rule.boss = true;
+    CHECK(PartOwnerRoot(rule, places[1], names, places) == 0u);  // a plain boss part: its root's owner (row 149)
+    rule.own_owner = true;
+    CHECK_FALSE(PartOwnerRoot(rule, places[1], names, places));  // own_owner: none, the server's owner holds
+    // BossPartRoot is PartOwnerRoot of the part's own rule: every real boss part row agrees.
+    for (const std::string_view part : {"Enemy_DungeonBoss_Morpha_Tentacle", "Enemy_DungeonBoss_Dodongo_Attention_RollingCenter",
+                                        "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_Kotake"}) {
+        INFO(part);
+        REQUIRE(CoopObjects::IsBossPart(part));
+        const GroupPart* own = CoopObjects::PartOf(part);
+        REQUIRE(own != nullptr);
+        const std::vector<std::string_view> walk{own->roots.front(), part};
+        CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places) ==
+              PartOwnerRoot(*own, places[1], walk, places));
+        CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places).has_value() == !own->own_owner);
+    }
 }
 
 TEST_CASE("objects: row 149: a boss part never linked sends no boss lock of its own, a root still does") {

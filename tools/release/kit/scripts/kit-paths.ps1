@@ -2272,6 +2272,71 @@ function Get-KitGameRomfs([string]$ModsDir) {
     if ($r) { return "$r" } else { return '' }
 }
 
+# Character Select on Longshot 4 (design-v4-kit-mods P4): the Python his tool, charsel_arms.py and part_check.py run with,
+# and the game RomFS they read. $Tools: $null on a 0.13 kit (<kit>\hookshot\tools\python; the RomFS beside longshot.exe,
+# Get-KitGameRomfs), else @{ Python (puppet-pack.ps1 Get-SquadalaPackPython: <Squadala home>\python); Nup (the game the
+# v4 build reads: a .nup, or a RomFS dump folder); RomfsDir (where the .nup's RomFS is taken out, once, only when one of
+# the tools runs: <Squadala home>\downloads\charsel-romfs; the start removes it after the step); Why (set here: why the
+# RomFS could not be taken out) }. A v4 game folder has no RomFS (data\image.bin): the .nup is read with the pack tool's
+# own reader (tools/puppet_pack/nup.py, the same base + newest update the game reads), the whole RomFS (about 1 GB), so
+# his tool finds every file a dump has (design N5's fallback).
+function Get-KitCharselPython([string]$Kit, [hashtable]$Tools = $null) {
+    if ($Tools -and $Tools.Python) { return [string]$Tools.Python }
+    return (Join-Path $Kit 'hookshot\tools\python\python.exe')
+}
+
+$script:KitNupRomfsCode = @'
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import nup
+src, out = sys.argv[2], sys.argv[3]
+tmp = out + '.part'
+shutil.rmtree(tmp, ignore_errors=True)
+count = [0]
+with nup.Nup(src) as n:
+    def walk(d):
+        for name, (kind, _i) in sorted(n.listdir(d).items()):
+            rel = d + '/' + name if d else name
+            if kind == 'd':
+                walk(rel)
+                continue
+            nup.write_under(tmp, rel, n.read(rel))
+            count[0] += 1
+            if count[0] % 1000 == 0:
+                print(count[0], 'files', flush=True)
+    walk('')
+os.replace(tmp, out)
+print(count[0], 'files')
+'@
+
+function Get-KitCharselRomfs([string]$Kit, [string]$ModsDir, [hashtable]$Tools = $null) {
+    if (-not $Tools -or -not $Tools.Nup) { return (Get-KitGameRomfs $ModsDir) }
+    $src = [string]$Tools.Nup
+    if (Test-Path -LiteralPath $src -PathType Container) {
+        foreach ($d in $src, (Join-Path $src 'romfs')) { if (Test-Path -LiteralPath (Join-Path $d 'Pack\ZsDic.pack.zs')) { return $d } }
+        $Tools.Why = "no game RomFS in $src to make its files from"
+        return ''
+    }
+    $out = [string]$Tools.RomfsDir
+    if ($out -and (Test-Path -LiteralPath (Join-Path $out 'Pack\ZsDic.pack.zs'))) { return $out }
+    if ($Tools.Why) { return '' }   # (tried once this start)
+    $python = Get-KitCharselPython $Kit $Tools
+    $reader = Join-Path $Kit 'tools\puppet_pack\nup.py'
+    if (-not $out -or -not (Test-Path -LiteralPath $src -PathType Leaf) -or -not (Test-Path -LiteralPath $reader) -or -not (Test-Path -LiteralPath $python)) {
+        $Tools.Why = "the game's files could not be read from $src (no $(if (-not (Test-Path -LiteralPath $reader)) { $reader } else { $python }))"
+        return ''
+    }
+    foreach ($d in $out, "$out.part") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $out) | Out-Null
+    Write-Host "  taking the game's files out of your game file for Character Select's tool (about 1 GB for a few minutes, removed after) ..."
+    $run = Invoke-KitToolLimited $python @('-I', '-B', '-u', '-c', $script:KitNupRomfsCode, (Split-Path -Parent $reader), $src, $out) $KitCharselToolIdle $KitCharselToolMax
+    if ($run.Code -eq 0 -and -not $run.Stopped -and (Test-Path -LiteralPath (Join-Path $out 'Pack\ZsDic.pack.zs'))) { return $out }
+    $last = if ($run.Stopped) { "stopped: $($run.Stopped)" } else { @(@($run.Err) + @($run.Std) | Where-Object { "$_".Trim() }) | Select-Object -Last 1 }
+    foreach ($d in $out, "$out.part") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    $Tools.Why = "the game's files could not be taken out of $src ($last); nothing of it was put in"
+    return ''
+}
+
 # Row 280: tools\puppet_pack\part_check.py on a part the kit makes. 'list' (before any file is left out: the files of
 # its release, <mod>\coop-release-files.txt) or 'check' (after: a kept file naming a released file neither the part nor
 # the game has is left out, the game's own used, and <mod>\coop-fallback.txt holds one line the module shows).
@@ -2280,27 +2345,28 @@ function Get-KitGameRomfs([string]$ModsDir) {
 # (Fx_Arm_2 / Fx_Wrist, Snail's rig) folded into their joints, so the game's hand IK (Wrist's parent and grandparent:
 # the bow, hookshot, hammer, Epona, lifts, climbing) bends the elbow and the shoulder as on Link. Nothing moves at rest.
 # @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
-function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs, [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $tool = Join-Path $Kit 'tools\puppet_pack\charsel_arms.py'
     if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
     $out = @(& $python -I -B $tool --mod $Mod --romfs $Romfs 2>&1 | ForEach-Object { "$_" })
     return @{ Code = $LASTEXITCODE; Lines = $out }
 }
 
-function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @()) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @(), [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $tool = Join-Path $Kit 'tools\puppet_pack\part_check.py'
     if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
     $out = @(& $python -I -B $tool $What --mod $Mod @More 2>&1 | ForEach-Object { "$_" })
     return @{ Code = $LASTEXITCODE; Lines = $out }
 }
 
-function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]$New, [string]$ModsDir, [string]$Downloads, [string]$Part) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]$New, [string]$ModsDir, [string]$Downloads, [string]$Part, [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $exeDir = Split-Path -Parent $ModsDir
-    $romfs = Get-KitGameRomfs $ModsDir
     if (-not (Test-Path -LiteralPath $python)) { return "no $python to make its files with" }
+    $romfs = Get-KitCharselRomfs $Kit $ModsDir $Tools
+    if (-not $romfs -and $Tools -and $Tools.Why) { return "$($Tools.Why)" }
     if (-not $romfs) { return "no game RomFS beside $exeDir to make its files from" }
     $tool = Join-Path $Downloads 'charsel-tool'
     if (Test-Path -LiteralPath $tool) { Remove-Item -LiteralPath $tool -Recurse -Force -ErrorAction Stop }
@@ -2323,7 +2389,7 @@ function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]
     $out = $run.Out; $code = $run.Code
     # (row 280: the files of the release, the ones its tool made and the ones it was told to leave out, before any is
     # left out; the check after Complete-KitCharacterSelectFolder reads them)
-    if ($code -eq 0 -and -not $run.Stopped) { [void](Invoke-KitPartCheck $Kit 'list' $New @('--recipes', (Join-Path $tool 'recipes.json'))) }
+    if ($code -eq 0 -and -not $run.Stopped) { [void](Invoke-KitPartCheck $Kit 'list' $New @('--recipes', (Join-Path $tool 'recipes.json')) $Tools) }
     Remove-Item -LiteralPath $tool -Recurse -Force -ErrorAction SilentlyContinue
     if ($run.Stopped) {
         return "making its files from your game was stopped ($($run.Stopped)): its tool stopped answering. The game files it reads may be damaged (dump the game again); nothing of it was put in"
@@ -2352,7 +2418,8 @@ function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]
 # copy of the same release is changed in place (hard links, no download): a full one to its default part, or (a
 # 0.11.8 copy, or another strip) to the same part with his patch stripped. Else his release zip is downloaded. A
 # failure (offline, a download or SHA-256 mismatch, too little disk) is said in one line and leaves what was there.
-function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Downloads = '', [string]$Part = 'full') {
+# $Tools (Longshot 4, design-v4-kit-mods P4): Get-KitCharselRomfs's @{ Python; Nup; RomfsDir }; $null on a 0.13 kit.
+function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Downloads = '', [string]$Part = 'full', [hashtable]$Tools = $null) {
     $r = @{ Ok = $false; Changed = $false; Why = ''; Lines = @() }
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { $r.Ok = $true; return $r }
@@ -2391,7 +2458,7 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             New-Item -ItemType Directory -Force -Path $new | Out-Null
             $skip = if ($Part -eq 'ui') { { param($rel) Test-KitCharacterSelectNpcFile $rel } } else { { param($rel) Test-KitCharacterSelectVoiceFile $rel } }
             # (row 280: a copy made before the release list was kept lists what it has; the copy below takes the list along)
-            if (-not (Test-Path -LiteralPath (Join-Path $dir 'coop-release-files.txt'))) { [void](Invoke-KitPartCheck $Kit 'list' $dir) }
+            if (-not (Test-Path -LiteralPath (Join-Path $dir 'coop-release-files.txt'))) { [void](Invoke-KitPartCheck $Kit 'list' $dir @() $Tools) }
             Copy-KitTreeLinked $dir $new $skip
             $json = Join-Path $dir 'characters.json'
             $ips = ''
@@ -2400,7 +2467,9 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # (v0.2.2: a 145 MB zip, then 230 MB (default part) or 1.1 GB (with the NPC part) once the tool has made the game's files; the swap keeps the old folder until the new one is in place, so an update holds two copies: about 3 GB with the zip)
             $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($ModsDir))
             $free = try { (New-Object System.IO.DriveInfo $root).AvailableFreeSpace } catch { [long]::MaxValue }
-            if ($free -lt $(if ($zipOk) { 2GB } else { 3GB })) { $why = "too little disk space (about 3 GB free needed on $root)" }
+            # (Longshot 4: and about 1 GB more while the game's files taken out of the .nup for his tool are there)
+            $extra = if ($Tools -and $Tools.Nup -and (Test-Path -LiteralPath $Tools.Nup -PathType Leaf)) { 1GB } else { 0 }
+            if ($free -lt $(if ($zipOk) { 2GB } else { 3GB }) + $extra) { $why = "too little disk space (about $(3 + $extra / 1GB) GB free needed on $root)" }
             elseif (-not $zipOk -and (Test-KitOffline)) { $why = 'offline' }
             if (-not $why) { $why = Get-KitDownload @("$($op.url)/$($op.zip)") $zip $op.zip_sha256 @() 2; if ($why) { $why = "the download of Snail's release failed ($why)" } }
             if (-not $why) { $why = Get-KitDownload @($op.overlay_url) $json $op.overlay_sha256 @() 2; if ($why) { $why = "the download of characters.json failed ($why)" } }
@@ -2413,8 +2482,8 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
                 & "$env:SystemRoot\System32\tar.exe" -x -f $zip -C $new "--strip-components=$depth" "$($op.zip_folder)" 2>&1 | Out-Null
                 if ($LASTEXITCODE -ne 0) { $why = "unpacking $($op.zip) failed (tar $LASTEXITCODE)" }
                 elseif (-not (Test-Path -LiteralPath (Join-Path $new 'romfs'))) { $why = "$($op.zip) has no $($op.zip_folder)/romfs" }
-                elseif ($op.tool_folder) { $why = Invoke-KitCharacterSelectTool $Kit $zip $op $new $ModsDir $Downloads $Part }
-                else { [void](Invoke-KitPartCheck $Kit 'list' $new) }
+                elseif ($op.tool_folder) { $why = Invoke-KitCharacterSelectTool $Kit $zip $op $new $ModsDir $Downloads $Part $Tools }
+                else { [void](Invoke-KitPartCheck $Kit 'list' $new @() $Tools) }
             }
         }
         if (-not $why) { $why = Complete-KitCharacterSelectFolder $new $op $Part $json $ips $want }
@@ -2422,11 +2491,11 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # (row 280: a kept file that names a file neither this part nor the game has makes every load of it wait for
             # good (a black world); such files are left out, so the game's own are used, and the module says so. Character
             # models are guarded by the module itself (coop_char_slots). Never stops the install.)
-            $gr = Get-KitGameRomfs $ModsDir
+            $gr = Get-KitCharselRomfs $Kit $ModsDir $Tools
             if ($gr) {
-                $ar = Invoke-KitCharselArms $Kit $new $gr
+                $ar = Invoke-KitCharselArms $Kit $new $gr $Tools
                 if ($ar.Code -eq 2) { $r.Lines += "Character Select: $(@($ar.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1); the characters' arms stay as his release has them." }
-                $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.')
+                $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.') $Tools
                 if ($pc.Code -eq 2) { $r.Lines += "Character Select: its files could not be checked ($(@($pc.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1)); it is put in as it is." }
                 elseif ($pc.Code -eq 0) {
                     $note = Join-Path $new 'coop-fallback.txt'
@@ -3064,7 +3133,9 @@ function Test-KitCharacterSelectHasNpc([string]$ModsDir, [string]$Folder) {
 # without it, nothing put back until Reinstall); Reinstall = his copy set aside (the download zip too, so it is fetched
 # again) and the question asked again. Saves, settings and the character picks (coop-player.ini) are not touched.
 # '' or why not.
-function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSet('uninstall', 'reinstall')][string]$Do) {
+# Longshot 4 (design-v4-kit-mods P4): $GameDir = Squadala home (a game running from it is found the same way) and
+# -ModsDir its profile's mods.
+function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSet('uninstall', 'reinstall')][string]$Do, [string]$ModsDir = '') {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return 'this kit has no Character Select (no CHARACTER-SELECT.txt)' }
     if ($GameDir) {
@@ -3078,7 +3149,7 @@ function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSe
         return ''
     }
     if ($GameDir) {
-        $mods = Join-Path $GameDir 'mods'
+        $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
         $dir = Join-Path $mods $op.folder
         if ((Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath (Join-Path $dir 'coop-charsel.txt'))) {
             return "mods\$($op.folder) is your own copy (the kit did not put it in): remove it yourself first, then double-click this file again"
@@ -3134,6 +3205,9 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
             }
         }
     }
+    # (Longshot 4, design-v4-kit-mods P4: a profile's mods are switched by its profile.json, not coop-mods.list:
+    # Test-KitModListOff reads that list, an entry "on": false is off, no entry is on)
+    $v4List = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $ModsDir) 'profile.json') -PathType Leaf
     $walk = {
         param([string]$dir, [int]$depth)
         foreach ($d in @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -3147,7 +3221,8 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
                     ($isOwn -or (Test-Path -LiteralPath (Join-Path $d.FullName 'romfs\Sequence\CharacterMenu.module.ainb') -PathType Leaf)) -and
                     (Test-Path -LiteralPath (Join-Path $d.FullName 'exefs') -PathType Container)) {
                     $relFold = ConvertTo-KitModFold $rel
-                    $found.Add(@{ Dir = $rel; Path = $d.FullName; Off = ($off.Contains($relFold) -or ($defaultOff -and -not $seen.Contains($relFold))) })
+                    $isOff = if ($v4List) { Test-KitModListOff $ModsDir $rel } else { $off.Contains($relFold) -or ($defaultOff -and -not $seen.Contains($relFold)) }
+                    $found.Add(@{ Dir = $rel; Path = $d.FullName; Off = $isOff })
                 }
                 continue
             }
@@ -3205,10 +3280,12 @@ function Resolve-KitCharacterSelectCopies([string]$Kit, [string]$ModsDir) {
 # coop-options.ini, or "Reinstall Character Select.bat" changes it). 'off' ("Uninstall Character Select.bat"): the
 # kit's copy is taken out (kept as _<folder>.prev until the game is built without it) and nothing is asked. $true when the mods folder changed (the game build and the pack
 # then follow from their stamps). $GameDir: longshot.exe's folder.
-function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15) {
+# Longshot 4 (design-v4-kit-mods P4: one step, two callers): -ModsDir <Squadala profile>\mods and -Tools (Install-
+# KitCharacterSelect's) from longshot-install.ps1 Invoke-SquadalaCharacterSelect; $GameDir is then not read.
+function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null) {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return $false }
-    $mods = Join-Path $GameDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
     $choice = Get-KitCharacterSelectChoice $Kit
     if ($choice -eq 'off') {
         $dir = Join-Path $mods $op.folder
@@ -3245,7 +3322,7 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
         Set-KitCharacterSelectChoice $Kit $choice
         Set-KitOptionsCharacterSelect $Kit $choice
     }
-    $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' })
+    $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' }) $Tools
     foreach ($l in $r.Lines) { Write-Host $l -ForegroundColor $(if ($r.Ok -or $r.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
     # (black-cs-01112: one copy of his mod in the game, after the kit's own is in place)
     $two = Resolve-KitCharacterSelectCopies $Kit $mods

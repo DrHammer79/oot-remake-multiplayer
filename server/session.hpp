@@ -912,6 +912,7 @@ class Session {
     bool projectile = false;  // a made projectile: never handed over
     bool removed = false;     // its owner removed it; kept until nobody has it
     bool boss = false;        // OBJECT_GROUP said so: the long fight lock
+    bool own_owner = false;   // OBJECT_GROUP object_group::own_owner: a boss part with its own player (part_owner)
     bool fish = false;        // FISH_LURE listed it: owned by the nearest lure
     std::uint8_t last_owner = 0;  // the player who owned it before, 0: none
     // The owner before the last change, for a kill that crossed it.
@@ -1169,6 +1170,11 @@ class Session {
   // `why`: the rule that asks, for the 'hand-over:' log line (change_owner).
   bool ask_handover(const protocol::ObjectId& oid, Object& o, ConnectionId to,
                     std::uint64_t now_us, std::string why);
+  // SH5 (design-boss-sync-adult1): the player a boss part with object_group::own_owner should have. Keeps `owner`
+  // while it is fit, has the part loaded, is ready for the root's fight, and is not holding 2+ of this root's own
+  // parts while a fit player holds none; else the fit, loaded, ready, not busy player of o.present holding the fewest
+  // (lowest number on a tie); none: the root's owner. Never tied to the root's owner otherwise.
+  std::optional<ConnectionId> part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
   // Row 215: a boss root whose owner's last state says it is at life 0 or plays its death (anim::IsDeath).
   static bool boss_finishing(const Object& o);
   // Row 303: a boss whose owner's last state plays its wait before the fight (anim::IsPreBattle: Gohma's

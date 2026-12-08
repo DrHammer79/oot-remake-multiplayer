@@ -23,6 +23,17 @@ pick() {  # pick FROM TO
     fi
 }
 game_logs=0
+# On Longshot 4 the game is Squadala's: its folder of the last good build, its coop.ini beside our module.
+sq_game= coop_ini=$GAME/coop.ini
+if [[ -f $KIT/scripts/squadala-builders.json ]]; then
+    sq_game=$(squadala_game_dir) || sq_game=
+    sq_version=$(squadala_install_get version_dir) && [[ -n $sq_version ]] && coop_ini=$sq_version/squadala/coop.ini
+    if [[ -n $sq_game ]]; then
+        for f in "$(squadala_log_dir "$sq_game")"/longshot_log*.txt; do
+            [[ -f $f ]] && pick "$f" "game/logs/${f##*/}" && game_logs=$((game_logs + 1))
+        done
+    fi
+fi
 # The game's log: in data/game, else beside a longshot running now (a game started from elsewhere), and any a player
 # copied into data/logs (what to do when none is found, at the end).
 log_dirs=("$GAME")
@@ -31,6 +42,7 @@ for p in /proc/[0-9]*; do
     [[ ${e##*/} == longshot ]] && log_dirs+=("${e%/*}")
 done
 for d in "${log_dirs[@]}"; do
+    ((game_logs)) && break
     # (Longshot rc.4 writes its log into logs/ there, older games beside the program)
     for f in "$d"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/${f##*/}" && game_logs=$((game_logs + 1)); done
     for f in "$d"/logs/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/logs/${f##*/}" && game_logs=$((game_logs + 1)); done
@@ -39,14 +51,15 @@ done
 # The game's crash records (Longshot's bug-reports/pending: crash-, unclean- and report-<UTC>.txt), our stuck records
 # (bug-reports/coop-stuck) and the shaders the driver crashed on (cache/longshot_driver_faults.txt): the same as the
 # Windows kit's (kit-paths.ps1 Get-KitGameCrashFiles; player report fabosteo 12-01: an earlier crash's record was not in the zip)
-for d in "${log_dirs[@]}"; do
-    for f in "$d"/bug-reports/pending/crash-*.txt "$d"/bug-reports/pending/unclean-*.txt "$d"/bug-reports/pending/report-*.txt \
+for d in ${sq_game:+"$sq_game"} "${log_dirs[@]}"; do
+    for f in "$d"/diagnostics/bug-reports/pending/*-*.txt "$d"/diagnostics/bug-reports/coop-stuck/stuck-*.txt \
+             "$d"/bug-reports/pending/crash-*.txt "$d"/bug-reports/pending/unclean-*.txt "$d"/bug-reports/pending/report-*.txt \
              "$d"/bug-reports/coop-stuck/stuck-*.txt "$d"/cache/longshot_driver_faults.txt; do
         [[ -f $f ]] && pick "$f" "game/${f#"$d"/}"
     done
 done
 for f in "$LOGS"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/copied/${f##*/}" && game_logs=$((game_logs + 1)); done
-pick "$GAME/coop.ini" game/coop.ini
+pick "$coop_ini" game/coop.ini
 # (row 433: the game's own lines when started by start-squadala.sh, with or without a terminal: Longshot writes no
 # longshot_log.txt then, its output goes to game-output.log, so that is a game log too)
 for f in "$LOGS"/*.log; do

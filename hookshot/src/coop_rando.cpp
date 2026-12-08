@@ -178,7 +178,7 @@ std::string ManifestText(const std::vector<std::string>& offered) {
      "help_zh-Hant": "選填：OOTRR 官網的設定字串（OOTRR1-...），取代上面的設定。連線時所有人用房主的。"},
     {"key": "game_folder", "name": "Game folder", "type": "text", "max_length": 260,
      "name_zh-Hans": "游戏文件夹", "name_zh-Hant": "遊戲資料夾",
-     "help": "Only for other game files (1.1.1, with Pack, Banc, Event and System). Empty: the kit's own (romfs beside the game).",
+     "help": "Only for other game files (1.1.1, with Pack, Banc, Event and System), or a .nup/.nx file. Empty: the kit's own (romfs beside the game; on Longshot 4 your profile's game file).",
      "help_zh-Hans": "只在用别的游戏文件时填（1.1.1，含 Pack、Banc、Event 和 System）。留空：用工具包自带的（游戏旁边的 romfs）。",
      "help_zh-Hant": "只在用別的遊戲檔案時填（1.1.1，含 Pack、Banc、Event 和 System）。留空：用工具包自帶的（遊戲旁邊的 romfs）。"},
     {"key": "ootrr", "name": "OOTRR program", "type": "text", "max_length": 260,
@@ -1262,13 +1262,23 @@ std::string OotrrMissingText(const fs::path& game_dir, const fs::path& squadala_
            (v4 ? "in Squadala's folder: " : "beside the game: ") + fix;
 }
 
-std::optional<fs::path> FindGameFolder(const std::string& setting, const fs::path& game_dir) {
+std::optional<fs::path> FindGame(const std::string& setting, const fs::path& game_dir, const fs::path& game_file) {
     const auto game_files = [](const fs::path& p) {
         std::error_code ec;
         for (const char* part : {"Pack", "System"}) {
             if (!fs::is_directory(p / part, ec)) return false;
         }
         return true;
+    };
+    const auto is_file = [](const fs::path& p) {
+        std::error_code ec;
+        return fs::is_regular_file(p, ec);
+    };
+    // A game package OOTRR reads in place (game_input::check: a folder, a .nup or a .nx).
+    const auto package = [&](const fs::path& p) {
+        std::string ext = CoopMods::ToUtf8(p.extension());
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return (ext == ".nup" || ext == ".nx") && is_file(p);
     };
     std::string where = setting;
     if (where.empty()) {
@@ -1278,7 +1288,12 @@ std::optional<fs::path> FindGameFolder(const std::string& setting, const fs::pat
     if (!where.empty()) {
         // Named: that folder or none (a wrong setting is said, not passed over for another folder).
         const fs::path p = CoopMods::FromUtf8(where);
-        return game_files(p) ? std::optional<fs::path>(p) : std::nullopt;
+        return game_files(p) || package(p) ? std::optional<fs::path>(p) : std::nullopt;
+    }
+    // Longshot 4: the game Longshot itself builds from (the profile's .nup) comes before any romfs near the build
+    // (review-design-v4-kit-mods-p2b B2). v3: no game file, so the order below is v3's own.
+    if (!game_file.empty()) {
+        if (is_file(game_file)) return game_file;
     }
     // The kit's own: Longshot's build unpacks the player's game beside the program (<game>\romfs).
     // (a builder's bin\ layout has the program one folder down: <game>\bin\longshot.exe, <game>\romfs)
@@ -2344,13 +2359,16 @@ void Rando::Build(const Plan& plan, const Want& want) {
                                                                     "the kit's own",
                     "OOTRR not found");
     }
-    const auto game = FindGameFolder(game_setting, hooks_.game_dir);
+    const auto game = FindGame(game_setting, hooks_.game_dir, hooks_.game_file);
     if (!game) {
-        return fail(game_setting.empty()
-                        ? std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
-                                      "build the kit's game again (Build-Hookshot-Coop)")
-                        : "no game files (Pack and System) in \"" + game_setting +
-                              "\" (the Game folder setting): empty it to use the kit's own",
+        return fail(!game_setting.empty()
+                        ? "no game files (Pack and System, or a .nup/.nx file) in \"" + game_setting +
+                              "\" (the Game folder setting): empty it to use the kit's own"
+                    : !hooks_.squadala_home.empty()
+                        ? std::string("your game file (the .nup in Squadala's profile) is not there: start the game with "
+                                      "\"Start Squadala.bat\" and drag your .nup into its window")
+                        : std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
+                                      "build the kit's game again (Build-Hookshot-Coop)"),
                     "game files not found");
     }
     bool in_use = false;
