@@ -757,8 +757,8 @@ struct Anim {
 
 // Whether a sample's frame follows its player's animation, given the sample before it (same slot). A playing pose
 // (rate above 0) whose frame stands still from one sample to the next (same command, the same frame) is sent at a
-// fixed frame: the sender does not follow the frame (the carried pose of a lifted player, coop_lift_player.h
-// CarriedAnimation, sends frame 0 at rate 1). The copy then plays on at the rate, and its frame is not set back to
+// fixed frame: the sender does not follow the frame (an older build's carried pose of a lifted player, "Eaten",
+// sent at frame 0 rate 1; this build sends none since design-carry-free-actions P3). The copy then plays on at the rate, and its frame is not set back to
 // the sample's (which would snap the loop back to frame 0 on every sample). A real player's playing animation
 // moves on between samples, so its frame is followed as before; a new command or the first sample is followed.
 inline bool FrameFollowed(const std::string& before_name, float before_frame, const Anim& now) {

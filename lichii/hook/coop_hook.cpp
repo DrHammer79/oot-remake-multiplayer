@@ -2972,7 +2972,7 @@ private:
             reading->equipment->drawn =
                 CoopPuppetOwn::TheDrawn().Apply(*reading->equipment->drawn, CoopPuppetOwn::NowMs());
         }
-        // Native puppets phase 3: lifted, our Link's copies play the carried pose (off: unchanged).
+        // Native puppets phase 3: lifted, what our Link plays is logged (design-carry-free-actions P3: sent unchanged).
         CoopLiftPlayerGame::CarriedPose(reading);
         if (reading) {
             view.position = reading->position;
