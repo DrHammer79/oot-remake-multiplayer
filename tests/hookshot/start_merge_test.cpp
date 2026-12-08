@@ -190,6 +190,18 @@ TEST_CASE("start merge: Original game on, no mods_recorded: an OOTRR 0.9.1 seed 
     CHECK_FALSE(junk);
 }
 
+TEST_CASE("start merge: Original game on, no mods_recorded: a stale entry with the folder's path but another id does not name it") {
+    // Longshot 4 matches entries by exact id (loader/mod.rs:1849): {someone/old, mods/grass} is not grass's switch, so
+    // grass (local/grass, no entry, list not recorded) is ON in Longshot and Original game must add local/grass off.
+    Profile p("start-merge-stale-path");
+    p.List("{\"id\": \"someone/old\", \"path\": \"mods/grass\", \"on\": false}", false);
+    FakeIo io;
+    BootOriginal(p.profile, p.home, true, false, io);
+    bool grass = false;
+    for (const auto& e : p.Read().entries) grass = grass || (e.id == "local/grass" && e.path == "mods/grass" && !e.on);
+    CHECK(grass);
+}
+
 TEST_CASE("start merge: a busy edit lock writes nothing and keeps everything for the next start") {
     Profile p("start-merge-busy");
     p.List(kAll);

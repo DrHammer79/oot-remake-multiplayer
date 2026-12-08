@@ -277,7 +277,7 @@ try {
     $mk = [System.IO.File]::ReadAllText((Join-Path $repo 'tools\release\make_kit_hookshot.ps1'))
     Check ($mk -match "'upscalers-v4\.ps1'") 'make_kit_hookshot lists upscalers-v4.ps1'
     foreach ($b in 'NVIDIA DLSS.bat', 'AMD FSR 4.bat', 'Intel XeSS.bat') {
-        $t = [System.IO.File]::ReadAllText((Join-Path $repo "tools\release\kit\$b"))
+        $t = [System.IO.File]::ReadAllText((Join-Path $repo "tools\release\kit\Tools\$b"))
         Check ($t -match 'Longshot 4 kits') "$b says the v4 way"
     }
 } finally {

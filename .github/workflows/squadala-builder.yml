@@ -322,4 +322,10 @@ jobs:
         run: |
           set -eu
           ls -l files
+          # A release that already has the list keeps its builder files: its kits carry that list (made before the tag,
+          # by a run with version=<x.y.z>), and a program built again need not have the same SHA-256.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx squadala-builders.json; then
+            echo "::notice::$GITHUB_REF_NAME already has squadala-builders.json: its builder files are left as they are"
+            exit 0
+          fi
           gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber

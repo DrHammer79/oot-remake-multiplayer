@@ -127,6 +127,17 @@ function Get-KitOldOwnFiles([string]$Top) {
     return , ([string[]]$out.ToArray())
 }
 
+# A home file that is only what the new kit shipped for a player's file: home\coop-options.ini as the zip brings it (the
+# same text as scripts\coop-options.default.ini, make_kit_hookshot.ps1). The player's copy from the top wins over it,
+# whatever the dates (K2: a new zip unzipped over an old kit folder is newer than every player file).
+function Test-KitShippedDefault([string]$Top, [string]$To) {
+    if ($To -ine (Join-Path $KitHomeName 'coop-options.ini')) { return $false }
+    $def = Join-Path (Get-KitHome $Top) 'scripts\coop-options.default.ini'
+    $dst = Join-Path $Top $To
+    if (-not (Test-Path -LiteralPath $def -PathType Leaf) -or -not (Test-Path -LiteralPath $dst -PathType Leaf)) { return $false }
+    return ([System.IO.File]::ReadAllText($def) -ceq [System.IO.File]::ReadAllText($dst))
+}
+
 # Steps that bring $From (top-relative) to $To (top-relative), merging when $To exists: a folder whose target is
 # missing and that holds none of $Skip moves whole; else each entry moves, and the emptied folder goes (rmdir).
 # Two files: with $NewerWins (the player's items) the newer wins, else (an old kit folder's rest) the file in home, the
@@ -136,7 +147,8 @@ function Add-KitMergeSteps($Steps, [string]$Top, [string]$From, [string]$To, [ha
     $dst = Join-Path $Top $To
     if (-not (Test-Path -LiteralPath $src -PathType Container)) {
         if (-not (Test-Path -LiteralPath $dst)) { $Steps.Add(@('move', $From, $To)); return }
-        if ($NewerWins -and (Get-Item -LiteralPath $src -Force).LastWriteTimeUtc -gt (Get-Item -LiteralPath $dst -Force).LastWriteTimeUtc) {
+        if ($NewerWins -and ((Test-KitShippedDefault $Top $To) -or
+                (Get-Item -LiteralPath $src -Force).LastWriteTimeUtc -gt (Get-Item -LiteralPath $dst -Force).LastWriteTimeUtc)) {
             $Steps.Add(@('move', $To, (Join-Path $Older $From))); $Steps.Add(@('move', $From, $To))
         } else { $Steps.Add(@('move', $From, (Join-Path $Older $From))) }
         return
@@ -493,7 +505,7 @@ function Invoke-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
     for ($round = 0; $round -lt 3; $round++) {
         $j = Read-KitLayoutJournal $Top
         # (A stopped Undo-KitLayoutMove is finished by running it again, never tidied forward over.)
-        if ($j -and $j.UndoNew) { throw "Going back to an older version was stopped half way: run Revert.bat again to finish it." }
+        if ($j -and $j.UndoNew) { throw "Going back to an older version was stopped half way: run Revert.bat (in this folder or in Tools) again to finish it." }
         if (-not $j -or $j.Done) {
             $plan = Get-KitLayoutPlan $Top
             $unknown = $plan.Unknown

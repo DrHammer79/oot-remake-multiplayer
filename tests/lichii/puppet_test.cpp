@@ -4357,6 +4357,55 @@ TEST_CASE("native look G3: another player's real Player wears their gear, with t
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("row 510: a shown real Player plays its player's relayed sounds, as a puppet does, parked none") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kParts = 0x500000000;  // (GiveComponents' table)
+    constexpr std::uint64_t kSound = 0x520000000;
+    constexpr std::uint64_t kXLink = kSound;
+    constexpr std::uint64_t kUser = kSound + 0x400;
+    constexpr std::uint64_t kResource = kSound + 0x800;
+    g.guest.Map(kSound, 0x1000);
+    g.guest.Set(kParts + CoopPuppetSound::addr::kPartsXLink, kXLink);
+    g.guest.Set(kXLink + CoopPuppetSound::addr::kXLinkSoundUser, kUser);
+    g.guest.Set(kUser + CoopLinkSound::addr::kUserResource, kResource);
+    g.guest.Set(kResource + CoopLinkSound::addr::kResourceAccessor, kSound + 0xc00);
+    const auto searches = [](const std::vector<Call>& calls) {  // on the real Player's own sound user
+        return std::count_if(calls.begin(), calls.end(), [](const Call& c) {
+            return c.function == kBase + CoopLinkSound::addr::kSearchAsset && c.x[0] == kSound + 0xc00;
+        });
+    };
+    SUBCASE("shown: their step is looked up on the real Player's own sound user") {
+        t.sounds.push_back({"Pl_FootStep_Soil", 300});
+        d.SetInput(Wants({t}));
+        const auto calls = Frame(d, g, 300);
+        REQUIRE(searches(calls) == 1);
+        CHECK(d.Slots()[0].actor == kActor);
+        CHECK(d.Slots()[0].phase == Phase::live);
+    }
+    SUBCASE("parked (their donor stands in): nothing started on the real Player") {
+        t.donor = "CoopPuppet_Child_Red";
+        t.native_parked = true;
+        d.SetInput(Wants({t}));
+        for (std::uint64_t now = 300; now < 500; now += 33) Frame(d, g, now);
+        REQUIRE(d.Slots()[0].parked);
+        t.sounds.push_back({"Pl_FootStep_Soil", 500});
+        d.SetInput(Wants({t}));
+        std::vector<Call> calls;
+        for (std::uint64_t now = 500; now < 700; now += 33) {
+            for (const Call& c : Frame(d, g, now)) calls.push_back(c);
+        }
+        CHECK(searches(calls) == 0);
+    }
+    CHECK(g_native_fails.empty());
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
@@ -4761,12 +4810,19 @@ TEST_CASE("puppet: a PvP mode change swaps the copy in on one frame, but not whi
     d.SetInput(Wants({held}));
     for (const auto& c : Frame(d, g, 30)) CHECK(c.function != kBase + addr::kRequestDelete);
 
-    // Its player is carried by another (lift-young: the carried pose on every copy): kept too.
+    // Its player is carried by another: kept too. design-carry-free-actions P2: known by the lift state
+    // (PlayerLifted: here the lift glue's carried mask), not by the carried pose's name: held free, a carried player
+    // sends what it really plays (here 'Wait').
     Target carried = At(1, 0, 0, 0, "CoopPuppet_Child_Pvp");
-    carried.anim = CoopPuppet::Anim{std::string(CoopLiftPlayer::kCarriedPose), 0.0f, 1.0f};
+    carried.anim = CoopPuppet::Anim{"Wait", 0.0f, 1.0f};
+    CoopPose::SetAsShown(1u << 1);
     d.SetInput(Wants({carried}));
-    for (const auto& c : Frame(d, g, 35)) CHECK(c.function != kBase + addr::kRequestDelete);
+    for (const auto& c : Frame(d, g, 35)) {
+        CHECK(c.function != kBase + addr::kRequestDelete);
+        CHECK(c.function != kBase + addr::kCreate);  // no spare made while carried
+    }
     CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child");
+    CoopPose::SetAsShown(0);
 
     // Free again: the _Pvp copy (row 445: no delete first, which left the player undrawn until the new copy was made
     // and shown: a downed / revived player blinked out on the other screen). It is made hidden as a spare, and swapped
@@ -6474,11 +6530,14 @@ TEST_CASE("puppet: a director with SetAfterLift(false) never makes a copy fresh 
         Frame(d, g, 10);
         Frame(d, g, 15);
         REQUIRE(d.Slots()[0].phase == Phase::live);
-        // Its player carried (the carried pose on its sample: a fairy director's target has its player's anim too).
+        // Its player carried (design-carry-free-actions P2: by the lift state, PlayerLifted, here the lift glue's
+        // carried mask; its sample names what it really plays, as a carried player held free sends).
         Target carried = At(1, 0, 0, 0, "CoopPuppet_Child");
-        carried.anim = CoopPuppet::Anim{std::string(CoopLiftPlayer::kCarriedPose), 0.0f, 1.0f};
+        carried.anim = CoopPuppet::Anim{"Wait", 0.0f, 1.0f};
+        CoopPose::SetAsShown(1u << 1);
         d.SetInput(Wants({carried}));
         for (std::uint64_t ms = 20; ms <= 200; ms += 33) Frame(d, g, ms);
+        CoopPose::SetAsShown(0);
         d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
         std::size_t creates = 0;
         for (std::uint64_t ms = 233; ms <= 233 + 3 * 500; ms += 33) {
@@ -7281,4 +7340,26 @@ TEST_CASE("row 522 C2: G3 keeps the slot only for one unreadable frame of the sa
     // readable, same eu: nothing to clear; nothing written: nothing to clear
     CHECK_FALSE(CoopPuppet::EquipWrittenGone(kL, false, kEu, kL, kEu, kL, kEu));
     CHECK_FALSE(CoopPuppet::EquipWrittenGone(0, false, std::nullopt, 0, 0, 0, 0));
+}
+
+TEST_CASE("design-carry-free-actions P2: a carried player is known by the lift state, not by its animation") {
+    CoopPose::SetAsShown(0);
+    CoopPuppet::WatchGamePlaces(true);
+    CoopPuppet::SetGameHolds(0);
+    CoopPuppet::SetThirdCarries(0, 0);
+    CHECK_FALSE(CoopPuppet::PlayerLifted(0));
+    CHECK_FALSE(CoopPuppet::PlayerLifted(2));
+    CoopPuppet::SetGameHolds(2);  // our Link lifts player 2
+    CHECK(CoopPuppet::PlayerLifted(2));
+    CHECK_FALSE(CoopPuppet::PlayerLifted(3));
+    CoopPuppet::SetGameHolds(0);
+    CoopPuppet::SetThirdCarries(1u << 4, 1u << 3);  // player 4 carries player 3 in our scene
+    CHECK(CoopPuppet::PlayerLifted(3));
+    CHECK_FALSE(CoopPuppet::PlayerLifted(4));        // the carrier is not carried
+    CoopPuppet::SetThirdCarries(0, 0);
+    CoopPose::SetAsShown(1u << 5);                   // the lift glue shows player 5 as carried
+    CHECK(CoopPuppet::PlayerLifted(5));
+    CoopPose::SetAsShown(0);
+    CHECK_FALSE(CoopPuppet::PlayerLifted(5));
+    CoopPuppet::WatchGamePlaces(false);
 }
