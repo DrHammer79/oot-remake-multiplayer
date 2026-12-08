@@ -269,7 +269,7 @@ try {
     Check ($LASTEXITCODE -lt 8 -and (Test-Path (Join-Path $copy 'romfs\a.txt')) -and -not (Test-Path (Join-Path $copy 'local-players'))) "kit build copy: the game copied, local-players not (robocopy $LASTEXITCODE)"
     # start.ps1's move of the whole kit: no folder link followed, the players' own files kept.
     $st = Read-File (Join-Path $scripts 'start.ps1')
-    Check ($st -match '& robocopy \$kit \$to /E /XJD') 'kit move: robocopy /XJD (no folder link followed)'
+    Check ($st -match '& robocopy \$kitTop \$to /E /XJD') 'kit move: robocopy /XJD (no folder link followed)'
     $moved = Join-Path $root 'moved-kit'
     & robocopy $kit $moved /E /XJD /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     $mi = Join-Path $moved 'hookshot\game\local-players\player2'
