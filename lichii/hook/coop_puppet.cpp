@@ -3359,7 +3359,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
             (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
             (input_.local_event ? ", in our event" : "") + ")");
     }
-    if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
+    if (view->kind == HealTargetKind::other && !view->take && view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
         Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
     }
