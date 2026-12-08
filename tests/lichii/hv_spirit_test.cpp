@@ -52,7 +52,7 @@ TEST_CASE("hv spirit: starts beside the nearest Hero, and not again when beside 
 
 TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     std::vector<CoopDbno::Teammate> heroes{Hero(4, 2.0f), Hero(2, 50.0f), Hero(3, 60.0f)};
-    heroes[2].state = CoopDbno::State::down;  // a downed Hero is passed over
+    heroes[2].state = CoopDbno::State::downed;  // a downed Hero is passed over
     sp::Spirit s;
     s.Step(At(0, heroes));
     CHECK(s.At() == 4);
