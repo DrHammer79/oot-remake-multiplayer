@@ -2582,8 +2582,9 @@ function Test-KitOwnModName([string]$Name) {
 
 # profile.json's "mods" entries: each {Id, Path, On, IdAt, IdEnd, OnAt, OnEnd} with the character spans of its top-level
 # "id" value and "on" value (OnAt -1: none) in $Text; $null when the text is not a list (loader/list.rs's rules, loosely:
-# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on").
-function Get-KitProfileEntries([string]$Text) {
+# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on"). An id twice: its first
+# entry only. [ref]$Recorded (optional): set to whether the list is recorded ("mods_recorded", loader/mod.rs:1840).
+function Get-KitProfileEntries([string]$Text, [ref]$Recorded) {
     $i = 0
     $n = $Text.Length
     if ($n -and $Text[0] -eq [char]0xFEFF) { $i = 1 }
@@ -2635,6 +2636,8 @@ function Get-KitProfileEntries([string]$Text) {
     try { [void](ConvertFrom-Json $Text.Substring($i)) } catch { return $null }
     $top = & $members $i
     if ($null -eq $top) { return $null }
+    # (-Recorded: whether the list has "mods_recorded", list.rs RECORDED: present = recorded, whatever its value)
+    if ($Recorded) { $Recorded.Value = [bool](@($top.Keys) -ccontains 'mods_recorded') }
     if (-not $top.ContainsKey('mods')) { return ,@() }
     $k = $top['mods'][0]
     if ($Text[$k] -ne '[') { return $null }
@@ -2799,6 +2802,14 @@ function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$O
 # local/randomizer-<seed in lower case>), else local/<folder>. The same rule as the module's IdOf (coop_mods.cpp,
 # coop_mod_library.cpp ReadTomlManifest + TomlIdOk): every kit-side mod remove / enable / list lookup asks with this id.
 function Get-KitModId([string]$ModsDir, [string]$Name) {
+    $id = Get-KitModTomlId $ModsDir $Name
+    if ($null -ne $id) { return $id }
+    return "local/$Name"
+}
+
+# The mod.toml id Longshot takes for <ModsDir>\$Name (Get-KitModId), or $null when the folder has none it takes. A folder
+# with one is a manifest row (loader/mod.rs:1568): it starts OFF, unlike a plain folder's local/<folder> row.
+function Get-KitModTomlId([string]$ModsDir, [string]$Name) {
     $toml = Join-Path (Join-Path $ModsDir $Name) 'mod.toml'
     if (Test-Path -LiteralPath $toml -PathType Leaf) {
         $text = ''
@@ -2816,7 +2827,7 @@ function Get-KitModId([string]$ModsDir, [string]$Name) {
             break
         }
     }
-    return "local/$Name"
+    return $null
 }
 
 # The Mods tab's list (<mods>\coop-mods.list, "coop-mods 1") names $Name (the path under mods with '/') off: the first
@@ -2824,17 +2835,24 @@ function Get-KitModId([string]$ModsDir, [string]$Name) {
 # line (Original game, hos_coop_mods.h): off.
 function Test-KitModListOff([string]$ModsDir, [string]$Name) {
     # Longshot 4 (design-longshot4-install I6): a profile's mods (its profile.json beside it) is switched by that
-    # file's "mods" list (v4 profiles.md "mods"): the manual mod mods/<name> (id Get-KitModId: its mod.toml's, else local/<name>) is off only when its entry
-    # says "on": false; no entry, or no readable list, is on. As tools/puppet_pack build.py profile_mod_off.
+    # file's "mods" list (v4 profiles.md "mods"), Longshot's rule (loader/mod.rs read_state, as the module's FromList +
+    # TomlRows, coop_mods.cpp): the row of mods/<name> has the id Get-KitModId (its mod.toml's, else local/<name>), and only
+    # the first entry whose "id" is exactly that id switches it (:1849; "on": false -> off). An entry for the folder under
+    # another id (a stale local/<folder> or a "path" of mods/<name>) is not its switch. No such entry: a folder with a
+    # mod.toml id is off (:1568), a plain folder is off once the list is recorded ("mods_recorded", :1840), else on; a list
+    # that cannot be read switches nothing (the same defaults, not recorded). As tools/puppet_pack build.py profile_mod_off.
     $pj = Join-Path (Split-Path -Parent $ModsDir) 'profile.json'
     if (Test-Path -LiteralPath $pj -PathType Leaf) {
         $entries = $null
-        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) } catch { }
-        $id = Get-KitModId $ModsDir $Name
+        $recorded = $false
+        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) ([ref]$recorded) } catch { }
+        if ($null -eq $entries) { $recorded = $false }
+        $toml = Get-KitModTomlId $ModsDir $Name
+        $id = if ($null -ne $toml) { $toml } else { "local/$Name" }
         foreach ($e in @($entries)) {
-            if ($e -and (("$($e.Path)" -ieq "mods/$Name") -or ("$($e.Id)" -ieq $id))) { return (-not $e.On) }
+            if ($e -and "$($e.Id)" -ceq $id) { return (-not $e.On) }
         }
-        return $false
+        return ($null -ne $toml -or $recorded)
     }
     $list = Join-Path $ModsDir 'coop-mods.list'
     if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return $false }

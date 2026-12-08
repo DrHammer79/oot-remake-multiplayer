@@ -57,6 +57,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -205,7 +206,55 @@ def read_profile(profile_dir):
         path = e.get("path")
         out.append({"id": e["id"], "path": path if isinstance(path, str) else None, "on": e.get("on", True),
                     "version": e.get("version"), "hash": e.get("hash")})
-    return out, top.get(PROFILE_RECORDED) is True
+    return out, PROFILE_RECORDED in top   # (list.rs recorded(): the key is there, whatever its value)
+
+
+_TOML_ID_VALUE = re.compile(r'(?:"((?:[^"\\]|\\["\\])*)"|\'([^\']*)\')')
+_TOML_ID_OK = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
+
+
+def toml_id(folder):
+    """The id of the mod.toml in `folder` when Longshot v4 takes it (loader/mod.rs find_mods :1567: a manifest row, which
+    starts OFF), else None. The rule of the module (coop_mod_library.cpp ReadTomlManifest + TomlIdOk) and the kit
+    (kit-paths.ps1 Get-KitModTomlId): the first top-level `id = <basic or literal string>` line before any [table], the
+    first string read stands; lower-case letters, digits, . _ - with exactly one inner '/', at most 128 characters."""
+    try:
+        with open(os.path.join(folder, "mod.toml"), encoding="utf-8-sig", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    for raw in text.split("\n"):
+        line = raw.strip(" \t\r")
+        if line.startswith("["):
+            break
+        eq = line.find("=")
+        if eq < 0 or line[:eq].strip(" \t") != "id":
+            continue
+        m = _TOML_ID_VALUE.match(line[eq + 1:].strip(" \t"))
+        if not m:
+            continue
+        v = re.sub(r'\\(["\\])', r"\1", m.group(1)) if m.group(1) is not None else m.group(2)
+        return v if len(v) <= 128 and _TOML_ID_OK.fullmatch(v) else None
+    return None
+
+
+def mod_id(root, name):
+    """Longshot v4's row id of the manual mod folder `name` under `root`: its mod.toml id (toml_id), else local/<name>."""
+    return toml_id(os.path.join(root, name)) or f"local/{name}"
+
+
+def profile_switch(entries, recorded, root, name):
+    """Whether the manual mod folder `name` under `root` is on by the profile list (read_profile), Longshot v4's rule
+    (loader/mod.rs read_state; the module's FromList + TomlRows, kit-paths.ps1 Test-KitModListOff): the first entry whose
+    id is exactly the folder's id (mod_id) switches it (:1849); an entry under another id (a stale local/<folder>, or only
+    a "path" of mods/<name>) is not its switch. No such entry: a mod.toml folder is off (:1568), a plain folder is off
+    once the list is recorded (:1840), else on."""
+    tid = toml_id(os.path.join(root, name))
+    want = tid or f"local/{name}"
+    for e in entries:
+        if e["id"] == want:
+            return e["on"]
+    return tid is None and not recorded
 
 
 def _pin_dir(store, entry):
@@ -220,30 +269,32 @@ def _pin_dir(store, entry):
 
 def profile_order(root, profile_dir):
     """The mods that are on, as v4's loader orders them (loader/mod.rs read_state): the list's entries in its order, then
-    the folders it does not name by name (on unless the list has "mods_recorded" or the folder has a mod.toml); the
-    last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
+    the folders it does not name by name (profile_switch: an entry names a folder by the folder's exact id, mod_id; one
+    it does not name is on unless the list has "mods_recorded" or the folder has a mod.toml id); the last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
     names it, and is marked read-only (_profile["store"]). [(name, path)]."""
     entries, recorded = read_profile(profile_dir)
     folders = find_mods(root)
+    by_id = {}
+    for name in sorted(folders):
+        by_id.setdefault(mod_id(root, name), name)   # (two folders with one id: the first row has it, as :1849 finds)
     named, order = set(), []
     store = os.environ.get(STORE_ENV, "")
     _profile["store"] = set()
     for e in entries:
-        p = e["path"]
-        if p is not None:
-            rel = p.replace("\\", "/")
-            folder = rel[5:] if rel.lower().startswith("mods/") else None
-            if folder is not None:
-                named.add(fold(folder))
-            if e["on"] and folder and folder in folders:
+        folder = by_id.get(e["id"])
+        if folder is not None:
+            named.add(folder)
+            if e["on"]:
                 order.append((folder, folders[folder]))
             continue
+        if e["path"] is not None:
+            continue   # (a manual mod's entry whose folder is gone or has another id: no row)
         d = _pin_dir(store, e) if e["on"] else None
         if d and (os.path.isdir(os.path.join(d, "romfs")) or os.path.isdir(os.path.join(d, "exefs"))):
             order.append((e["id"], d))
             _profile["store"].add(e["id"])
     for name in sorted(folders, key=lambda n: n.lower()):
-        if fold(name) in named or recorded or os.path.isfile(os.path.join(folders[name], "mod.toml")):
+        if name in named or not profile_switch([], recorded, root, name):
             continue
         order.append((name, folders[name]))
     return order

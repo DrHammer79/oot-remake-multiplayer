@@ -4331,6 +4331,36 @@ class FullBuildTest(unittest.TestCase):
         self.assertFalse(build.profile_mod_off(os.path.join(prof, "mods"), "oot cs"))
         self.assertEqual(build.find_characters(pack, log=lambda *_: None)["numbers"], {5: 7})
 
+    def test_profile_mod_off_is_longshot_s_rule(self):
+        # (review CHANGES round 4: merge_tables.profile_switch, as kit-paths.ps1 Test-KitModListOff and the module's
+        # TomlRows: only the first entry with the folder's exact id, its mod.toml id else local/<folder>, switches it)
+        prof = os.path.join(self.dir, "v4rule")
+        mods = os.path.join(prof, "mods")
+        os.makedirs(os.path.join(mods, "OoT CS"))
+        os.makedirs(os.path.join(mods, "seed"))
+        with open(os.path.join(mods, "seed", "mod.toml"), "w", encoding="utf-8") as f:
+            f.write('id = "local/randomizer-ab"\n')
+        self.assertFalse(build.profile_mod_off(mods, "seed"))   # no profile.json: not a v4 profile, on
+
+        def profile(entries, **extra):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": entries, **extra}, f)
+        profile([])
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # plain, no entry, not recorded: on
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # a mod.toml id with no entry: off (mod.rs:1568)
+        profile([], mods_recorded=True)
+        self.assertTrue(build.profile_mod_off(mods, "OoT CS"))    # recorded: a plain folder with no entry is off (:1840)
+        profile([{"id": "local/seed", "path": "mods/seed", "on": True},
+                 {"id": "local/oot cs", "path": "mods/OoT CS", "on": False}])
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # a stale local/<folder> entry is not its switch
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # nor an entry in another case with its path
+        profile([{"id": "local/randomizer-ab", "on": True}, {"id": "local/randomizer-ab", "on": False}])
+        self.assertFalse(build.profile_mod_off(mods, "seed"))     # its own id: the first entry stands
+        with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+            f.write('{"mods": [{"id": 3}]}')
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # not a list: the defaults
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))
+
     def test_find_characters_follows_models_and_mods_list(self):
         # C #58 (lane 051234): only the models there count (a UI-only Character Select gives no characters), and a mod
         # switched off in the Mods tab gives none (the game loads none of its models).

@@ -321,7 +321,9 @@ function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir) {
 }
 
 # profile.json's entry for the manual mod <profile>\mods\$Folder: { On; Copied } (an entry without "on" is on, as
-# Test-KitModListOff reads it), or $null when the list has none (or no readable profile.json).
+# Test-KitModListOff reads it), or $null when the list has none (or no readable profile.json). Its entry is the first
+# whose "id" is exactly the folder's id (Get-KitModId; loader/mod.rs:1849): one for the folder under another id (a stale
+# local/<folder>, or only its "path") is not Longshot's switch for it, so it is not taken here either.
 function Get-SquadalaModEntry([string]$ProfileDir, [string]$Folder) {
     $pj = Join-Path $ProfileDir 'profile.json'
     if (-not (Test-Path -LiteralPath $pj -PathType Leaf)) { return $null }
@@ -329,7 +331,7 @@ function Get-SquadalaModEntry([string]$ProfileDir, [string]$Folder) {
     $id = Get-KitModId (Join-Path $ProfileDir 'mods') $Folder
     foreach ($e in @($j.mods)) {
         if (-not $e) { continue }
-        if ("$($e.id)" -ieq $id -or "$($e.path)" -ieq "mods/$Folder") {
+        if ("$($e.id)" -ceq $id) {
             return [pscustomobject]@{ On = ($null -eq $e.on -or $e.on -eq $true); Copied = ($e.copied -eq $true) }
         }
     }
