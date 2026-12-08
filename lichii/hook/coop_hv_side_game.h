@@ -34,5 +34,7 @@ bool RoundRunning();
 
 // Whether this game shows `player`'s name tag (CoopHvSide::TagShown). Any thread.
 bool TagShown(std::uint8_t player);
+// The same for the maps' marks (CoopHvSide::MapShown).
+bool MapShown(std::uint8_t player);
 
 }  // namespace CoopHvSideGame

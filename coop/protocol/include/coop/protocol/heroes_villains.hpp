@@ -37,6 +37,7 @@ struct HvSettings {
   std::uint8_t hop_s = 3;                 // hv_hop_s: 0 to 30, between two hops of a spirit (the games')
   std::uint8_t near_m = 6;                // hv_near_m: 0 to 30, no take of an enemy this near a Hero (0: off)
   bool see_heroes = true;                  // hv_see_heroes: Villains see the Heroes' name tags (the games')
+  bool show_names = true;                  // hv_show_names: Heroes see who is in an enemy (else the Lens only)
   bool operator==(const HvSettings&) const = default;
 };
 

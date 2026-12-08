@@ -180,6 +180,15 @@ feeds them is MVP step 3.
    Hero is already in that boss room (`BOSS_ROOM`, states 1 to 3), so a Villain never gets there first. A fairy that
    finds itself in a boss room with no Hero in it (a way in with no door, or the Heroes left) is moved to a Hero.
 
+### Names and the Lens (human decisions 2026-12-08)
+
+Name tags are the game's balloons, drawn over everything: no wall test, so every tag already shows through walls.
+- **Villains see Hero names** (on): off, a Villain's screen has no Hero name tags. The minimap's player marks stay.
+- **Show Villain names** (on): a Villain in an enemy is named over it, as any player. Off: a Hero sees neither that
+  Villain's tag nor its map mark, except while the Hero looks through the Lens of Truth (U17). Spirits are named and
+  Villains see each other either way.
+- Both are rules of each game (`CoopHvSide::TagShown`, `MapShown`); the server does not read them.
+
 ### Camera
 
 The form camera as for forms (museum radius per kind, the game's own camera for Link-sized kinds). The spirit has the
@@ -300,10 +309,11 @@ setting:
 | Wait between hops | 3 s | 0 to 30 s |
 | Keep enemies near Heroes (no take this close) | 6 m | 0 (off) to 30 m |
 | Villains see Hero names (through walls) | on | on / off |
+| Show Villain names | on | on / off |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -479,6 +489,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 - **U17**: our Lens of Truth, read from the sounds the game starts on our Link (`GlassTruth_On`, `_MP_On`, the `_Off`
   ones): which play when it is put on, taken off, when magic runs out and on a load; the log must show on and off in step
   with the screen.
+- **U18**: a Villain's name tag sits over the possessed enemy on a Hero's screen; with "Show Villain names" off it and
+  the map mark are gone, and come back with the Lens.
 
 ## Human answers (2026-12-08)
 
@@ -498,3 +510,6 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 13. The fairy passes through doors, not walls, without opening or unlocking them.
 14. Villain fairies are seen by every player and cannot be hit, targeted, caught or interacted with.
 15. No takeover within a few metres of a Hero (6 m, a host setting) or in a Hero's sight.
+16. The Lens of Truth shows possessed mobs.
+17. Villains see Heroes' name tags through walls (a host setting, on).
+18. "Show Villain names": a host setting, on.

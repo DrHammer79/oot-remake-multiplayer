@@ -627,6 +627,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "A Villain cannot take over an enemy this near a Hero (0 to 30 metres; Off: any enemy).");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
                "On: Villains see the Heroes' name tags, through walls too. Off: Villains see no Hero name tags.");
+        toggle("Show Villain names", s.show_names, Act::kHvShowNames,
+               "On: Heroes see the name of the Villain in an enemy. Off: only through the Lens of Truth.");
         return;
     }
     toggle("Rounds", s.rounds, Act::kHvRounds,
@@ -2407,6 +2409,7 @@ void Menu::Decide(Act act) {
     case Act::kHvHop:
     case Act::kHvNear:
     case Act::kHvSeeHeroes:
+    case Act::kHvShowNames:
         Change(act, 1);
         break;
     case Act::kDbnoTime:
@@ -2579,7 +2582,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHv: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
-    case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: {
+    case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2620,6 +2623,7 @@ void Menu::Change(Act act, int step) {
         case Act::kHvEject: s.eject_s = std::uint8_t(next({0, 3, 5, 10, 15, 20, 30, 45, 60}, s.eject_s)); break;
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
         case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
+        case Act::kHvShowNames: flip(s.show_names); break;
         case Act::kHvSeeHeroes: flip(s.see_heroes); break;
         case Act::kHvNear: s.near_m = std::uint8_t(next({0, 3, 4, 5, 6, 8, 10, 15, 20, 30}, s.near_m)); break;
         default: break;
