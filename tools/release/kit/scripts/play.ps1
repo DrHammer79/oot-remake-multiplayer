@@ -194,7 +194,7 @@ if ($Hookshot) {
     if ($v4) {
         $code = 1
         # (local co-op asked as the 0.13 start does below: never in the autotest's kit mode, never at a restart from the game's menu)
-        try { $code = Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0) } catch { Write-Host "Squadala could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
+        try { $code = Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0) -Restart:($RestartOf -gt 0) } catch { Write-Host "Squadala could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
         exit $code
     }
 }
