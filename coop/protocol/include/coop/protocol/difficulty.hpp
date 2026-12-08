@@ -153,11 +153,12 @@ constexpr DifficultyValues difficulty_in_force(const DifficultyChoice& choice, s
 // the lobby, and the listing carries it so joiners see it before they join. The relay repeats a listing's
 // version u16 as given (the public bit, messages.hpp kPublicListingBit, rides the same way), so the choice goes in
 // bits 8 to 10 of it and the relay needs no change: 0 is a listing that says none (an older host), then
-// automatic (Normal, scaled), easy, normal (not scaled), hard, custom. The list shows the level; whether Easy, Hard
-// or Custom scales is not in it. The protocol version is the low byte.
+// automatic (Normal, scaled), easy, normal (not scaled), hard, custom. Bit 11 is set when the level does not scale
+// with players, so the list tells a fixed Easy, Hard or Custom from a scaled one. The protocol version is the low byte.
 inline constexpr std::uint16_t kListingDifficultyShift = 8;
 inline constexpr std::uint16_t kListingDifficultyMask = 0x0700;
 inline constexpr std::uint16_t kListingProtocolMask = 0x00FF;
+inline constexpr std::uint16_t kListingNotScaledBit = 0x0800;
 enum class ListedDifficulty : std::uint8_t { none = 0, automatic = 1, easy = 2, normal = 3, hard = 4, custom = 5 };
 
 constexpr ListedDifficulty listed_difficulty(const DifficultyChoice& choice) {
@@ -171,9 +172,11 @@ constexpr ListedDifficulty listed_difficulty(const DifficultyChoice& choice) {
 }
 // `version` (the protocol, with the public bit or not) with `choice` in it.
 constexpr std::uint16_t with_listed_difficulty(std::uint16_t version, const DifficultyChoice& choice) {
-  return static_cast<std::uint16_t>((version & ~kListingDifficultyMask) |
-                                    (static_cast<std::uint16_t>(listed_difficulty(choice)) << kListingDifficultyShift));
+  return static_cast<std::uint16_t>((version & ~(kListingDifficultyMask | kListingNotScaledBit)) |
+                                    (static_cast<std::uint16_t>(listed_difficulty(choice)) << kListingDifficultyShift) |
+                                    (choice.auto_scale ? 0 : kListingNotScaledBit));
 }
+constexpr bool listing_not_scaled(std::uint16_t version) { return (version & kListingNotScaledBit) != 0; }
 // What a listing's version says; a code past custom (a later kit's) is none.
 constexpr ListedDifficulty listing_difficulty(std::uint16_t version) {
   const auto code = static_cast<std::uint8_t>((version & kListingDifficultyMask) >> kListingDifficultyShift);

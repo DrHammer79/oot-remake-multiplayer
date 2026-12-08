@@ -76,9 +76,9 @@ inline constexpr const char* kSkipTitleNotes[] = {"Skip title screen is on.", "H
 // A game's name on a title row that has `rest` bytes after it ("1/4  Public", " asks for a password"), so the row's own
 // words are never the part cut: "room (host)" when it fits, else without " (host)", else the name cut, "..." at its end.
 std::string TitleGameName(const std::string& name, const std::string& host, std::size_t rest);
-// The Host page's Difficulty row (docs/play-online.md "Difficulty"): Automatic, Easy, Normal, Hard, Custom, in
-// that order (0-4), as the host's choice shows it, and the choice at one of them. Custom from another starts at the
-// values in force, so the sliders open where the game is.
+// The Host page's Level row (docs/play-online.md "Difficulty"): Easy, Normal, Hard, Custom, in that order (0-3),
+// as the host's choice shows it, and the choice at one of them ("Scale with players" is its own row). Custom from
+// another starts at that level's values, so the sliders open where it was.
 // (protocol types only here: coop_difficulty.h uses std::max, which a file with windows.h before this one breaks)
 constexpr int kDifficultyRows = 4;   // the Level row: Easy, Normal, Hard, Custom
 // The Find a game page (Hookshot's menu, F1) lists this many games a page, under a "Page  < 2/3 >" row that Left and
