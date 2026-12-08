@@ -89,6 +89,39 @@ function Select-LongshotProfile([string[]]$Profiles) {
     return $best
 }
 
+# The upscalers the player's Longshot builds its version folder $Version with: a port of the builder's
+# play.rs installed_upscalers (PIN-v4). <version>\version.json (the launcher's record) owns the choice: missing or not
+# JSON -> $null (no answer); format not 1, or id / version not a non-empty string -> $null. When any of dlss / fsr / xess
+# is a boolean, the true ones (dlss -> dlss, fsr -> fsr4, xess -> xess; all false = none, no fallback); else the default
+# build's record (kit-paths.ps1 Get-KitV4BaseBuildRecords; folder.rs Record) upscalers, none when
+# it is not one. XeSS only on Windows. An empty answer is an empty array, never $null.
+function Get-SquadalaBaseUpscalers([string]$VersionDir) {
+    $vf = Join-Path $VersionDir 'version.json'
+    if (-not $VersionDir -or -not (Test-Path -LiteralPath $vf -PathType Leaf)) { return $null }
+    try { $r = [System.IO.File]::ReadAllText($vf) | ConvertFrom-Json } catch { return $null }
+    if (-not $r) { return $null }
+    $isOne = { param($v) ($v -is [int] -or $v -is [long]) -and $v -eq 1 }
+    $isText = { param($v) $v -is [string] -and $v -ne '' }
+    if (-not (& $isOne $r.format) -or -not (& $isText $r.id) -or -not (& $isText $r.version)) { return $null }
+    $flags = [ordered]@{ dlss = 'dlss'; fsr = 'fsr4'; xess = 'xess' }
+    $out = @()
+    if (@($flags.Keys | Where-Object { $r.$_ -is [bool] }).Count) {
+        foreach ($k in $flags.Keys) { if ($r.$k -is [bool] -and $r.$k) { $out += $flags[$k] } }
+    } else {
+        # (folder.rs RECORD_FILES: the first name there is the record; one that is not this builder's format: none)
+        foreach ($f in @(Get-KitV4BaseBuildRecords $VersionDir)) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+            try { $b = [System.IO.File]::ReadAllText($f) | ConvertFrom-Json } catch { $b = $null }
+            $names = @($b.upscalers | ForEach-Object { "$_" })
+            if ($b -and (& $isOne $b.format) -and $b.builder -is [string] -and $null -ne $b.game -and $b.upscalers -is [array] -and
+                -not @($names | Where-Object { $_ -notin @('dlss', 'fsr4', 'xess') }).Count) { $out = $names }
+            break
+        }
+    }
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { $out = @($out | Where-Object { $_ -ne 'xess' }) }
+    return , ([string[]]@($out | Select-Object -Unique))
+}
+
 # One found Longshot: the version folder $Version (holding Longshot.exe) read into an object. $null: no program there.
 function Read-LongshotInstall([string]$Version, [string]$How, [string]$LocalAppData) {
     $exe = Join-Path $Version 'Longshot.exe'
@@ -100,6 +133,10 @@ function Read-LongshotInstall([string]$Version, [string]$How, [string]$LocalAppD
     $sha = if ($release -and $release.full -and $release.full.sha256) { ([string]$release.full.sha256).ToLowerInvariant() } else { '' }
     $profiles = @(Get-LongshotProfilesOf $Version $instance)
     $prof = Select-LongshotProfile $profiles
+    # (the builder's order, main.rs profile_of: version.json's answer; only without one, a managed profile's
+    # launcher-instance.json upscalers)
+    $ups = Get-SquadalaBaseUpscalers $Version
+    if ($null -eq $ups) { $ups = if ($instance -and $instance.upscalers) { @($instance.upscalers | ForEach-Object { "$_" }) } else { @() } }
     $game = ''
     if ($prof) {
         $pj = Read-LongshotJson (Join-Path $prof 'profile.json')
@@ -113,7 +150,7 @@ function Read-LongshotInstall([string]$Version, [string]$How, [string]$LocalAppD
         Sort = (ConvertTo-LongshotVersion $tag)
         Cache = (Get-LongshotCacheOf $Version $instance $LocalAppData)
         Profile = $prof; Game = $game
-        Upscalers = if ($instance -and $instance.upscalers) { @($instance.upscalers) } else { @() }
+        Upscalers = @($ups)
     }
 }
 
