@@ -313,12 +313,21 @@ public class KitPadSdl {
 function Get-KitLocalPadText([uint64]$Key) { return ('{0:x16}' -f $Key) }
 
 # The game folder whose SDL the launcher reads (the one the games load): v4 profile 1's game folder, else the 0.13 game's.
+# Longshot 4: the folder of the SDL3.dll its builder loads (build_core pads.rs Sdl::load): beside the builder
+# (Longshot.exe, the install's version folder) first, else the game's program folder.
+function Get-KitLocalV4PadDir($Layout) {
+    foreach ($d in @($Layout.Version, $Layout.GameDir)) {
+        if ($d -and (Test-Path -LiteralPath (Join-Path $d 'SDL3.dll') -PathType Leaf)) { return $d }
+    }
+    return $Layout.GameDir
+}
+
 function Get-KitLocalPadDir([string]$Kit) {
     if ($script:KitLocalPadDir) { return $script:KitLocalPadDir }
     try {
         if (Test-KitLocalV4 $Kit) {
             $v4 = Get-KitV4Install
-            if ($v4) { $l = Get-KitV4Layout $v4; if ($l -and $l.GameDir) { return $l.GameDir } }
+            if ($v4) { $l = Get-KitV4Layout $v4; if ($l -and $l.GameDir) { return (Get-KitLocalV4PadDir $l) } }
         }
     } catch { }
     return (Join-Path $Kit 'hookshot\game')
@@ -331,7 +340,7 @@ function Get-KitLocalPadSdl([string]$Kit) {
     $script:KitLocalPadSdl = $null
     try {
         Initialize-KitLocalPads
-        # (Longshot 4: its builder's SDL3 in the game folder, the keys as the builder's pads give them to the game)
+        # (Longshot 4: its builder's SDL3 (beside the builder, else in the game folder), the keys as the builder's pads give them to the game)
         $v4 = $false; try { $v4 = [bool](Test-KitLocalV4 $Kit) } catch { }
         $only = if ($v4) { 3 } elseif ("$env:HOS_SDL_VERSION" -eq '2') { 2 } else { 0 }
         $script:KitLocalPadSdl = [KitPadSdl]::Open((Get-KitLocalPadDir $Kit), $only)
