@@ -37,7 +37,7 @@ function Get-KitLocalPreviewBoxes([object[]]$Monitors, [hashtable]$Plan, [int]$W
 
 # The window. $Start: Get-KitLocalSetupStart's choice (pre-filled). $Problems: why it opened (said at its top until a
 # change). $Monitors: tests / a list instead of Windows'. Returns the chosen @{ Players; Split; Layout; Monitors (device
-# names per player, '' = chosen for them); Share; Fit; Looks } on Start, $null on Start alone / closed. Throws when
+# names per player, '' = chosen for them); Share; Fit; Looks; Pads (local-pads.ps1) } on Start, $null on Start alone / closed. Throws when
 # Windows.Forms cannot be loaded (the caller asks in the console instead).
 function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems = @(), [object[]]$Monitors = $null) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction Stop
@@ -91,22 +91,51 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     $fit = & $combo 180 $y 380 @('Fill my part', 'Keep 16:9 (black bars)')
     $fit.SelectedIndex = if ("$($Start.Fit)" -eq '16:9') { 1 } else { 0 }
     $y += 36
-    [void](& $label 'Name (empty = keep)' 100 $y 150); [void](& $label 'Tunic' 260 $y 110); [void](& $label 'Monitor' 380 $y 200)
+    [void](& $label 'Name (empty = keep)' 100 $y 124); [void](& $label 'Tunic' 228 $y 90); [void](& $label 'Monitor' 326 $y 200)
+    [void](& $label 'Controller' 534 $y 174)
     $y += 22
     $monItems = @('Chosen for me') + @($Monitors | ForEach-Object { Get-KitLocalMonitorLabel $_ })
+    # (phase 3, local-pads.ps1: each row's controller. Values: '' = press A (else the next free one at the start),
+    # 'keyboard' (player 1), a pad's key; no list (no SDL in the game folder): controller 1-4 by number, claim by order)
+    $pads = Get-KitLocalPads $Kit
+    $padState = @{ Pads = $pads; Values = @(); Held = @{}; Count = $(if ($null -ne $pads) { @($pads).Count } else { -1 }); Tick = 0 }
+    $padItems = {
+        param([int]$p)
+        $items = @('Press A on your controller'); $vals = @('')
+        if ($p -eq 1) { $items += 'Keyboard + mouse'; $vals += 'keyboard' }
+        if ($null -ne $padState.Pads) {
+            $k = 0
+            foreach ($pd in @($padState.Pads)) { $k++; $items += "Controller ${k}: $(if ($pd.Name) { $pd.Name } else { 'controller' })"; $vals += "$($pd.Key)" }
+        } else {
+            foreach ($k in 1..4) { $items += "Controller $k (as plugged in)"; $vals += "$k" }
+        }
+        @{ Items = $items; Values = $vals }
+    }
+    $fillPad = {
+        param($row, [int]$p, [string]$want)
+        $pi = & $padItems $p
+        $row.Pad.Items.Clear(); foreach ($i in $pi.Items) { [void]$row.Pad.Items.Add($i) }
+        $row.PadValues = $pi.Values
+        $at = [Array]::IndexOf([string[]]$pi.Values, "$want".ToLowerInvariant())
+        if ($at -lt 0 -and "$want" -match '^[1-8]$' -and $null -ne $padState.Pads -and [int]$want -le @($padState.Pads).Count) { $at = [Array]::IndexOf([string[]]$pi.Values, "$(@($padState.Pads)[[int]$want - 1].Key)") }
+        $row.Pad.SelectedIndex = [Math]::Max(0, $at)
+    }
     $rows = @()
     for ($p = 1; $p -le 4; $p++) {
         $pl = & $label "Player $p" 12 $y 80
-        $nm = New-Object System.Windows.Forms.TextBox; $nm.SetBounds(100, $y, 150, 24); $nm.MaxLength = 16
+        $nm = New-Object System.Windows.Forms.TextBox; $nm.SetBounds(100, $y, 120, 24); $nm.MaxLength = 16
         $look = @($Start.Looks)[$p - 1]; if ($look) { $nm.Text = "$($look.Name)" }
         [void](& $add $nm)
-        $co = & $combo 260 $y 110 (@('(keep)') + $script:KitLocalSetupColors)
+        $co = & $combo 228 $y 90 (@('(keep)') + $script:KitLocalSetupColors)
         $ci = if ($look -and $look.Color) { [Array]::IndexOf($script:KitLocalSetupColors, "$($look.Color)") + 1 } else { 0 }; $co.SelectedIndex = [Math]::Max(0, $ci)
-        $mo = & $combo 380 $y 320 $monItems
+        $mo = & $combo 326 $y 200 $monItems
         $spec = if (@($Start.Monitors).Count -ge $p) { "$(@($Start.Monitors)[$p - 1])" } else { '' }
         $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
         $mo.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
-        $rows += , @{ Label = $pl; Name = $nm; Color = $co; Monitor = $mo }
+        $pa = & $combo 534 $y 174 @()
+        $row = @{ Label = $pl; Name = $nm; Color = $co; Monitor = $mo; Pad = $pa; PadValues = @() }
+        & $fillPad $row $p $(if (@($Start.Pads).Count -ge $p) { "$(@($Start.Pads)[$p - 1])" } else { '' })
+        $rows += , $row
         $y += 28
     }
     $y += 6
@@ -129,12 +158,13 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
             $mons += $(if ($row.Monitor.SelectedIndex -gt 0) { $mx = $Monitors[$row.Monitor.SelectedIndex - 1]; if ($mx.Name) { "$($mx.Name)" } else { "$($mx.Index)" } } else { '' })
         }
         @{ Players = $n; V4 = [bool]$Start.V4; Split = (($mode.SelectedIndex -eq 1) -and -not $Start.V4); Layout = $keys[[Math]::Max(0, $layout.SelectedIndex)]; Monitors = @($mons | Select-Object -First $n)
-            Share = $shares[[Math]::Max(0, $share.SelectedIndex)]; Fit = $(if ($fit.SelectedIndex -eq 1) { '16:9' } else { 'fill' }); Looks = $looks }
+            Share = $shares[[Math]::Max(0, $share.SelectedIndex)]; Fit = $(if ($fit.SelectedIndex -eq 1) { '16:9' } else { 'fill' }); Looks = $looks
+            Pads = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.PadValues)[[Math]::Max(0, $rw.Pad.SelectedIndex)])" }) }
     }
     $refresh = {
         $c = & $read
         $state.Choice = $c
-        for ($p = 1; $p -le 4; $p++) { $on = $p -le $c.Players; foreach ($k in 'Label', 'Name', 'Color', 'Monitor') { $rows[$p - 1][$k].Enabled = $on } }
+        for ($p = 1; $p -le 4; $p++) { $on = $p -le $c.Players; foreach ($k in 'Label', 'Name', 'Color', 'Monitor', 'Pad') { $rows[$p - 1][$k].Enabled = $on } }
         # (split screen: one game; only player 1's monitor applies, side/stacked/quarters/fit are the game's own views)
         foreach ($x in $layout, $share, $fit) { $x.Enabled = -not $c.Split }
         for ($p = 2; $p -le 4; $p++) { if ($c.Split) { $rows[$p - 1].Monitor.Enabled = $false } }
@@ -145,7 +175,8 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         $lines += @($state.Plan.Notes)
         $notes.Text = ($lines -join ' ')
         if (-not $state.First) {
-            $why.Text = if ($state.Plan.Problems) { "Check before starting: $(@($state.Plan.Problems) -join ' ')" } else { 'Start (Enter) opens the games as the picture shows. Start alone (Esc) = just you.' }
+            $all = @(@($state.Plan.Problems) + @(Get-KitLocalPadProblems $c.Players @($c.Pads) $padState.Pads))
+            $why.Text = if ($all) { "Check before starting: $($all -join ' ')" } else { 'Start (Enter) opens the games as the picture shows. Start alone (Esc) = just you.' }
         }
         $state.First = $false
         $pic.Invalidate()
@@ -181,12 +212,48 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     })
     foreach ($r in $count) { $r.Add_CheckedChanged($refresh) }
     foreach ($x in $mode, $layout, $share, $fit) { $x.Add_SelectedIndexChanged($refresh) }
-    foreach ($row in $rows) { $row.Color.Add_SelectedIndexChanged($refresh); $row.Monitor.Add_SelectedIndexChanged($refresh) }
+    foreach ($row in $rows) { $row.Color.Add_SelectedIndexChanged($refresh); $row.Monitor.Add_SelectedIndexChanged($refresh); $row.Pad.Add_SelectedIndexChanged($refresh) }
+    # (phase 3: A on a controller. A controller nobody has goes to the first row still on "Press A"; a row whose
+    # controller's A is held lights up. Plugged in or out: the lists again, each row keeping its controller.)
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 100
+    $timer.Add_Tick({
+        if ($null -eq $padState.Pads) { return }
+        $now = Get-KitLocalPads $Kit
+        if ($null -eq $now) { return }
+        if (@($now).Count -ne $padState.Count) {
+            $keep = @(foreach ($rw in $rows) { "$(@($rw.PadValues)[[Math]::Max(0, $rw.Pad.SelectedIndex)])" })
+            $padState.Pads = $now; $padState.Count = @($now).Count
+            for ($p = 1; $p -le 4; $p++) { & $fillPad $rows[$p - 1] $p $keep[$p - 1] }
+            & $refresh
+        }
+        $c = $state.Choice
+        foreach ($pd in @($now)) {
+            $k = "$($pd.Key)"
+            $was = [bool]$padState.Held[$k]; $padState.Held[$k] = [bool]$pd.A
+            if (-not $pd.A -or $was) { continue }
+            $mine = $false
+            for ($p = 1; $p -le $c.Players; $p++) { if ("$(@($rows[$p - 1].PadValues)[$rows[$p - 1].Pad.SelectedIndex])" -eq $k) { $mine = $true } }
+            if ($mine) { continue }
+            for ($p = 1; $p -le $c.Players; $p++) {
+                $rw = $rows[$p - 1]
+                if ($rw.Pad.SelectedIndex -eq 0) { $rw.Pad.SelectedIndex = [Array]::IndexOf([string[]]$rw.PadValues, $k); break }
+            }
+        }
+        for ($p = 1; $p -le 4; $p++) {
+            $rw = $rows[$p - 1]; $v = "$(@($rw.PadValues)[[Math]::Max(0, $rw.Pad.SelectedIndex)])"
+            $lit = $v -and [bool]$padState.Held[$v]
+            $rw.Label.BackColor = if ($lit) { [System.Drawing.Color]::LightGreen } else { [System.Drawing.Color]::Transparent }
+        }
+    })
+    if ($null -ne $padState.Pads) { $timer.Start() }
     # (in front: a window from a console process otherwise opens behind the console)
     $f.Add_Shown({ $f.TopMost = $true; $f.Activate(); $f.TopMost = $false; $go.Focus() })
     & $refresh
     $state.First = $false
     $res = $f.ShowDialog()
+    $timer.Stop(); $timer.Dispose()
+    Close-KitLocalPadSdl   # (the games open the controllers next)
     $c = $state.Choice
     $f.Dispose()
     if ("$res" -ne 'OK' -or -not $c) { return $null }
