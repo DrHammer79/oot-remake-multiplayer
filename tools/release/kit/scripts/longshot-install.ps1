@@ -729,8 +729,10 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
     # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
+    # (not on -Restart, the game's menu restart: its console may take no answer while the game is closed, so a question
+    # there would stop the restart; nothing is recorded, the next plain start asks, as Get-SquadalaV4LocalPlayers -Restart)
     $upArgs = @()
-    if (Get-Command Get-SquadalaStartUpscalerArgs -ErrorAction SilentlyContinue) {
+    if (-not $Restart -and (Get-Command Get-SquadalaStartUpscalerArgs -ErrorAction SilentlyContinue)) {
         $upArgs = @(Get-SquadalaStartUpscalerArgs $Kit $base $profileDir $upsAsked)
         $record.upscalers_asked = $upsAsked
         Write-SquadalaInstallJson $sq $record

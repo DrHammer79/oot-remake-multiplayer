@@ -100,7 +100,9 @@ struct Options {
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
     std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
     std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
-    bool local_split = false;      // local_split = on (one game, the game's own views); read only
+    bool local_split = false;      // local_split = on (one game, the game's own views); read only. Longshot 3 only: on
+                                   // Longshot 4 it is off whatever the line says (Read's longshot4; local-coop.ps1
+                                   // Get-KitLocalSetupPlan -V4 starts no split screen there)
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
@@ -139,12 +141,19 @@ struct Options {
     // (the time), so each call can offer another.
     static std::string RandomRoomName(std::uint64_t seed);
     // From the two files' texts (a missing file: "").
-    static Options Read(std::string_view coop_ini, std::string_view options_ini);
+    // `longshot4`: this game is a Longshot 4 game (LONGSHOT_PROFILE set): local_split = on does not count there, as the
+    // launcher has it (one owner of that rule: the launcher starts no split screen on Longshot 4, so neither do the rows).
+    static Options Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4 = false);
     // The in-game Host's router forward (HosCoopHostOptions::upnp): coop-options.ini upnp = no counts there too, as
     // Host.bat has it (defaults-0130: it asked the router whatever the line said); never for the autotest's host.
     bool HostAsksRouter(bool test) const { return upnp && !test; }
     // The two files with these settings in them.
     void Write(std::string& coop_ini, std::string& options_ini) const;
+    // Write, but in options_ini only the lines where these settings differ from `base` (the settings as this menu read
+    // them: the rows it changed since). Games 2 to 4 of a PC and the setup window share coop-options.ini: a line another
+    // of them wrote since this menu read the file stays (a stale copy never writes over a newer value). coop_ini (this
+    // game's own) as Write.
+    void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
     // launcher sets them from coop-options.ini (name, "" = not set), so they
     // count for this run when co-op has not started yet.
