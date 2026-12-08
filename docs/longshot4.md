@@ -289,6 +289,13 @@ merge (`tools/puppet_pack/merge_tables.py --profile`) runs at every start, inclu
 nothing changed it writes nothing. Not run in Original game, in a sandboxed game, or with `OOT_COOP_START_MERGE=0`.
 The kit is found through `coop-kit.txt`; a path from a file only says where to look for two fixed file names.
 
+**Local co-op player 2-4.** Each such game's own co-op folder is `<profile>\squadala` (the folder of the coop.ini the
+bridge picks): coop.ini, coop-player.ini (its controller), player-key.txt, gold-race, coop-saves.ini and the host's
+coop-bans.txt are read there, by the module and by the emulator code's ConfigDir
+(`hookshot/compat/common/fs/path_util.h` = `CoopFiles::PlayerDir()`). Before 0.14.0-rc2 the emulator code read the module
+home's coop.ini (no server line), so player 2 never joined player 1's game. Player 1 and a single online game keep the
+module home unless their profile has its own coop.ini (as before: the Multiplayer tab already read that one).
+
 **P-C, shared cache writes.** Two games can share one game folder, so cache files are written to a per-process
 stand-in and moved over; if the move is refused, that game serves its own stand-in (`hos_zs_write_shared`).
 

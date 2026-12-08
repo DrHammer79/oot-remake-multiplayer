@@ -836,7 +836,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     // A public game (the Host page's Game row): anyone joins with no password, relay only, always listed.
     h.public_game = o.public_game ? 1u : 0u;
     // The host's kept bans (by player key), beside coop.ini: a player banned once stays out of every game hosted here.
-    const std::string bans_file = CoopFiles::Utf8Path(CoopRuntime::GameDir() / "coop-bans.txt");
+    const std::string bans_file = CoopFiles::Utf8Path(CoopFiles::PlayerDir() / "coop-bans.txt");
     h.bans_file = bans_file.c_str();
     if (o.public_game) h.relay_list = shown.c_str();
     g_hosted_public = o.public_game;
