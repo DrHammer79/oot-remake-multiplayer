@@ -27,6 +27,18 @@ TEST_CASE("hv side: /side and /round parse, other words go as chat") {
     CHECK(CoopHvSide::Clock(185) == "3:05");
 }
 
+TEST_CASE("hv side: Villains see Hero name tags unless the host turns it off") {
+    proto::HvSettings s;
+    s.on = true;
+    CHECK(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::hero));
+    s.see_heroes = false;
+    CHECK_FALSE(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::hero));
+    CHECK(CoopHvSide::TagShown(s, proto::HvSide::hero, proto::HvSide::hero));
+    CHECK(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::villain));
+    s.on = false;
+    CHECK(CoopHvSide::TagShown(s, proto::HvSide::villain, proto::HvSide::hero));
+}
+
 TEST_CASE("hv side: sides as the server tells them, and their lines") {
     Book b;
     b.Reset();

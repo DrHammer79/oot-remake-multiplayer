@@ -153,4 +153,11 @@ bool RoundRunning() {
     return g.book.Running();
 }
 
+bool TagShown(std::uint8_t player) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return CoopHvSide::TagShown(hv, g.book.SideOf(g.self), g.book.SideOf(player));
+}
+
 }  // namespace CoopHvSideGame

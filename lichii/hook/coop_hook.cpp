@@ -2040,7 +2040,8 @@ public:
                     const bool copy_none = s.number < 32 && (no_copy & (1u << s.number)) != 0;
                     if (!coop::host::marker_shown(
                             coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
-                            copies_on, copy_live, copy_none)) {
+                            copies_on, copy_live, copy_none) ||
+                        !CoopHvSideGame::TagShown(s.number)) {   // (Heroes vs Villains)
                         view.hidden.push_back(s.number);
                     }
                     // Their voice: the place alone (row 155: our talk hides the puppet, not the voice).
