@@ -475,6 +475,9 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   and locked for the Heroes, with the same small keys.
 - **U16**: a line of sight from a Hero's camera to an enemy, so a take in a Hero's view can be refused too: find a cheap
   ray test in the game. Until then only the distance is kept (the server's).
+- **U17**: our Lens of Truth, read from the sounds the game starts on our Link (`GlassTruth_On`, `_MP_On`, the `_Off`
+  ones): which play when it is put on, taken off, when magic runs out and on a load; the log must show on and off in step
+  with the screen.
 
 ## Human answers (2026-12-08)
 
