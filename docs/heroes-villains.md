@@ -295,6 +295,13 @@ setting:
   takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
   up beside a Hero (the DBNO respawn path), lives and respawns refill, and the next round waits for the host.
+- **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
+  Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
+  none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
+  left; the Heroes win by the round goal as above. The infected take no place from the Villains number, spend the
+  Villain lives like any Villain, and are Heroes again when the round ends (one who had asked to be a Villain next
+  round stays one). A player who joins mid-round is a Hero. A round does not start with every player a Villain. The
+  taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
   come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in free play
   only if no Hero has a respawn left; in a round, the round ends with Villains winning instead of the Game Over, and
@@ -324,6 +331,7 @@ setting:
 | Rounds | off (free play) | on / off |
 | Round goal | Survive | Survive / Banish |
 | Round length | 10 min | 2 to 60 min |
+| Infection (in a round, a Hero taken out joins the Villains) | off | on / off |
 | Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
@@ -334,7 +342,7 @@ setting:
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -347,7 +355,7 @@ In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hoo
 Villains toggle. While Heroes vs Villains is on the page has five pages of rows, turned by a "Page 1/5" row first
 (Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
 Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
-on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
+on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
 take distance and the name rows; page 5 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
@@ -386,7 +394,7 @@ design, renumber if another branch takes them first). 584 is kept for a round sc
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
 | 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides). Sent to all on each change, and to a player at join. The session's truth |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides, 7 Infection: taken out in a round). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |

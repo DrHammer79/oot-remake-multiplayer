@@ -3944,7 +3944,7 @@ Error check_side_state(const SideState& m) {
   for (const SideEntry& e : m.players) {
     if (!valid_player(e.player) || (seen & (1u << e.player)) != 0 ||
         static_cast<std::uint8_t>(e.side) > static_cast<std::uint8_t>(HvSide::villain) ||
-        static_cast<std::uint8_t>(e.reason) > static_cast<std::uint8_t>(SideReason::host_picks)) {
+        static_cast<std::uint8_t>(e.reason) > static_cast<std::uint8_t>(SideReason::infected)) {
       return Error::bad_value;
     }
     seen |= 1u << e.player;

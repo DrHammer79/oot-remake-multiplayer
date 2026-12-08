@@ -42,6 +42,7 @@ struct HvSettings {
   bool see_heroes = true;                  // hv_see_heroes: Villains see the Heroes' name tags (the games')
   HvNames show_names = HvNames::after_hit;  // hv_show_names: "always" / "after_hit" / "never" (the games')
   bool host_sides = false;                  // hv_sides: "pick" (players pick) / "host" (the host assigns)
+  bool infection = false;                   // hv_infection: in a round a Hero taken out joins the Villains
   bool operator==(const HvSettings&) const = default;
 };
 

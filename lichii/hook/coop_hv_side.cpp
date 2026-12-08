@@ -4,6 +4,7 @@
 
 #include "coop_hv_side.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace CoopHvSide {
@@ -148,9 +149,10 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
             } else if (changed && own_reason == proto::SideReason::mode_off) {
                 lines.push_back("Heroes vs Villains is off: you are a Hero again.");
             } else if (changed || (!told_ && now[p] == proto::HvSide::villain)) {
-                lines.push_back(now[p] == proto::HvSide::villain
-                                    ? "You are a Villain: run into an enemy to take it over."
-                                    : "You are a Hero now.");
+                lines.push_back(now[p] != proto::HvSide::villain ? "You are a Hero now."
+                                : own_reason == proto::SideReason::infected
+                                    ? "You were taken out: you are a Villain now. Run into an enemy to take it over."
+                                    : "You are a Villain: run into an enemy to take it over.");
                 if (now[p] == proto::HvSide::villain) {
                     lines.push_back("Left stick press: leave an enemy, or hop to the next Hero.");
                 }
@@ -164,7 +166,11 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 lines.push_back("You change sides when the round ends.");
             }
         } else if (changed && told_) {
-            lines.push_back(name(p) + " is " + SideWord(now[p]) + " now.");
+            const bool infected = std::any_of(s.players.begin(), s.players.end(), [p](const proto::SideEntry& e) {
+                return e.player == p && e.reason == proto::SideReason::infected;
+            });
+            lines.push_back(infected ? name(p) + " was taken out and joins the Villains."
+                                     : name(p) + " is " + SideWord(now[p]) + " now.");
         }
     }
     sides_ = now;
