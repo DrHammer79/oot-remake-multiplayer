@@ -98,6 +98,9 @@ struct Options {
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
+    std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
+    std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
+    bool local_split = false;      // local_split = on (one game, the game's own views); read only
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
