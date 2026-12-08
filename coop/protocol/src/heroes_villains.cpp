@@ -55,6 +55,8 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
       s.hop_s = number_or<std::uint8_t>(v, 0, 30, s.hop_s);
     } else if (k == "hv_near_m") {
       s.near_m = number_or<std::uint8_t>(v, 0, 30, s.near_m);
+    } else if (k == "hv_see_heroes") {
+      s.see_heroes = v == "on";
     }
   }
   return s;
@@ -77,6 +79,7 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
       {id, "hv_leave_s", std::to_string(s.leave_s)},
       {id, "hv_hop_s", std::to_string(s.hop_s)},
       {id, "hv_near_m", std::to_string(s.near_m)},
+      {id, "hv_see_heroes", onoff(s.see_heroes)},
   };
   if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
   return out;

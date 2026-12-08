@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/heroes_villains.hpp"
 #include "coop/protocol/messages.hpp"
 
 namespace CoopHvSide {
@@ -63,6 +64,10 @@ private:
     bool told_ = false;   // a SIDE_STATE came since the Reset
     coop::protocol::RoundState round_{};
 };
+
+// Whether `viewer` sees the name tag of `other`. Tags are drawn over everything (no wall test), so a Villain who sees
+// Heroes' tags sees them through walls.
+bool TagShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer, coop::protocol::HvSide other);
 
 // "3:05" for 185 seconds.
 std::string Clock(std::uint16_t seconds);

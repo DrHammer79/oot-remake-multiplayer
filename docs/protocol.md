@@ -782,7 +782,8 @@ default), `hv_hero_respawns` (0 to 20 or `unlimited`; with no entry unlimited in
 `hv_bonus_pct` (0 to 400, default 100), `hv_friendly_fire` (default `off`), `hv_rounds` (default `off`),
 `hv_round_goal` (`survive`, the default, or `banish`), `hv_round_min` (2 to 60, default 10), `hv_eject_s` (0 to 60,
 default 10), `hv_leave_s` (0 to 30, default 3), `hv_hop_s` (0 to 30, default 3; used by the games, not the server), `hv_near_m` (0 to 30
-metres, default 6, 0 off). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
+metres, default 6, 0 off),
+`hv_see_heroes` (on/off, default on; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 
 ### Lobby (protocol 11, `LOBBY_ACTION`, `LOBBY_MUTES`, `LOBBY_RESULT`)

@@ -32,4 +32,7 @@ std::vector<std::string> TakeLines();
 coop::protocol::HvSide MySide();
 bool RoundRunning();
 
+// Whether this game shows `player`'s name tag (CoopHvSide::TagShown). Any thread.
+bool TagShown(std::uint8_t player);
+
 }  // namespace CoopHvSideGame

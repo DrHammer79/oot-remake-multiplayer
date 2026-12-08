@@ -80,6 +80,10 @@ std::string Clock(std::uint16_t seconds) {
     return std::to_string(seconds / 60) + ":" + (s.size() < 2 ? "0" + s : s);
 }
 
+bool TagShown(const proto::HvSettings& s, proto::HvSide viewer, proto::HvSide other) {
+    return !s.on || s.see_heroes || viewer != proto::HvSide::villain || other != proto::HvSide::hero;
+}
+
 void Book::Reset() {
     sides_.fill(proto::HvSide::hero);
     told_ = false;
