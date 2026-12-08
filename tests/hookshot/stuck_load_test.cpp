@@ -107,10 +107,46 @@ TEST_CASE("stuck load: quitting to the title from a black screen keeps the recor
     r.For(kStuckMs + 1'000, kLoading);
     REQUIRE(r.stuck == 1);
     r.For(5'000, kTitle);
-    CHECK(r.w.Marked());
+    CHECK_FALSE(r.w.Marked());   // (that load never ended: nothing may take its record back)
+    CHECK(r.w.Recorded());
     CHECK(r.ended == 0);
     r.For(kStuckMs + 1'000, kLoading);   // (stuck again: the record is there already)
     CHECK(r.stuck == 1);
+}
+
+// review-fix-stuck-load-path: a real stuck load, a quit to the title, then playing on (a save loaded, a retry, a new
+// file): the record stays for the next start's ask. Round 1 gave ended here and took it back.
+TEST_CASE("stuck load: a quit to the title from a stuck load, then playing on, keeps the record") {
+    Run r;
+    r.For(1'000, kTitle);
+    r.For(kStuckMs + 1'000, kLoading);
+    REQUIRE(r.stuck == 1);
+    r.For(5'000, kTitle);
+    r.For(3'000, kLoading);   // (a short load: a save, a retry or a new file)
+    r.For(1'000, kNoLink);
+    r.For(10'000, kPlay);
+    CHECK(r.ended == 0);
+    CHECK(r.w.Recorded());
+    r.For(5'000, kTitle);     // (and again: the title, a load that sticks)
+    r.For(kStuckMs + 1'000, kLoading);
+    CHECK(r.stuck == 1);      // (one record a run)
+    r.For(5'000, kPlay);
+    CHECK(r.ended == 0);
+}
+
+TEST_CASE("stuck load: after a load that ended after all, a later stuck load makes a record again") {
+    Run r;
+    r.For(1'000, kTitle);
+    r.For(kStuckMs + 1'000, kLoading);
+    r.For(1'000, kPlay);      // (a slow PC: the record goes)
+    REQUIRE(r.ended == 1);
+    CHECK_FALSE(r.w.Recorded());
+    r.For(5'000, kTitle);
+    r.For(kStuckMs + 1'000, kLoading);
+    CHECK(r.stuck == 2);
+    r.For(5'000, kTitle);
+    r.For(5'000, kPlay);
+    CHECK(r.ended == 1);
 }
 
 TEST_CASE("stuck load: LoadMs is the current load's running time") {
