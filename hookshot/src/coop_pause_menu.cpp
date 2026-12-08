@@ -549,7 +549,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help});
 }
 
-constexpr int kHvPages = 5;   // Game modes' pages while Heroes vs Villains is on
+constexpr int kHvPages = 6;   // Game modes' pages while Heroes vs Villains is on
 
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
 
@@ -637,12 +637,31 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How long a Villain's spirit waits to hop to the next Hero again (0 to 30 seconds).");
         return;
     }
-    if (page >= 4) {   // who picks the sides, and the host's pick for each player
+    if (page == 4) {   // Ambush protection: how fair a take is to the Heroes
+        toggle("Ambush protection", s.ambush, Act::kHvAmbush,
+               "On: no take of an enemy that is fighting or watching a Hero. Off: such an enemy may be taken.");
+        if (s.ambush) {
+            choice("Fight lock time", std::to_string(s.lock_s) + " s", Act::kHvLock,
+                   "How long after its fight an enemy still cannot be taken (0 to 30 seconds).");
+            choice("Counts as engaged",
+                   s.engaged == proto::HvEngaged::chasing ? "Chasing a Hero" : "Noticed any player",
+                   Act::kHvEngaged,
+                   "Noticed any player: any fight, or a Hero it watches. Chasing a Hero: only one going after a Hero.");
+        }
+        choice("No takes near a Hero", s.near_m == 0 ? std::string("Off") : std::to_string(s.near_m) + " m",
+               Act::kHvNear, "No takes this near a Hero (0 to 30 m).");
+        toggle("Protect weak Heroes", s.protect, Act::kHvProtect,
+               "On: no takes within 6 m or more of a Hero who is downed, talking, away or just back.");
+        choice("Respawn grace", std::to_string(s.grace_s) + " s", Act::kHvGrace,
+               "How long a Hero just back up is safe from Villain hits and counts as weak (0 to 10 seconds).");
+        return;
+    }
+    if (page >= 5) {   // who picks the sides, and the host's pick for each player
         choice("Sides", s.host_sides ? "Host assigns" : "Players pick", Act::kHvSides,
                "Players pick: each player picks Hero or Villain. Host assigns: the host sets every side, here or "
                "with /side <name> villain, past the Villains number too.");
         if (guest || !s.host_sides || !InSession()) return;
-        const std::size_t from = static_cast<std::size_t>(page - 4) * kHvPlayerRows;
+        const std::size_t from = static_cast<std::size_t>(page - 5) * kHvPlayerRows;
         for (std::size_t i = 0; i < kHvPlayerRows && from + i < session_.sides.size(); ++i) {
             const auto& p = session_.sides[from + i];
             const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
@@ -652,9 +671,6 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         return;
     }
     if (page == 3) {   // what the sides can do to, and see of, each other
-        choice("No takes near a Hero", s.near_m == 0 ? std::string("Off") : std::to_string(s.near_m) + " m",
-               Act::kHvNear,
-               "No takes this near a Hero (0 to 30 m). A downed or away Hero keeps 6 m, even when Off.");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
                "On: Villains see the Heroes' name tags, through walls too. Off: Villains see no Hero name tags.");
         choice("Show Villain names",
@@ -664,6 +680,13 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                Act::kHvShowNames,
                "When Heroes see who is in an enemy. After first hit: once a hit lands either way. The Lens always "
                "shows it.");
+        choice("Takeover warning",
+               s.warn == proto::HvWarn::off    ? "Off"
+               : s.warn == proto::HvWarn::glow ? "Sound + glow"
+                                               : "Sound",
+               Act::kHvWarn, "What Heroes get when an enemy is taken: nothing, a sound, or a sound and a glow.");
+        choice("Takeover wind-up", std::to_string(s.windup_s) + " s", Act::kHvWindup,
+               "How long a taken enemy holds still before the Villain can move it (0 to 3 seconds).");
         return;
     }
     toggle("Rounds", s.rounds, Act::kHvRounds,
@@ -2436,6 +2459,8 @@ void Menu::Decide(Act act) {
     case Act::kHvRounds:
     case Act::kHvGoal:
     case Act::kHvInfection:
+    case Act::kHvAmbush:
+    case Act::kHvProtect:
         Change(act, 0);   // (a toggle: A flips it)
         break;
     case Act::kHvVillains:
@@ -2450,6 +2475,11 @@ void Menu::Decide(Act act) {
     case Act::kHvSeeHeroes:
     case Act::kHvShowNames:
     case Act::kHvSides:
+    case Act::kHvLock:
+    case Act::kHvEngaged:
+    case Act::kHvGrace:
+    case Act::kHvWarn:
+    case Act::kHvWindup:
         Change(act, 1);
         break;
     case Act::kDbnoTime:
@@ -2523,7 +2553,7 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kChat, "/side switch"};
         break;
     case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5: {
-        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - 4) * kHvPlayerRows +
+        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - 5) * kHvPlayerRows +
                               static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kHvAssign1));
         if (i >= session_.sides.size()) break;
         const auto& p = session_.sides[i];
@@ -2633,7 +2663,8 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: case Act::kHvInfection: {
+    case Act::kHvSides: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
+    case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2680,6 +2711,16 @@ void Menu::Change(Act act, int step) {
             s.show_names = coop::protocol::HvNames(next({0, 1, 2}, int(s.show_names)));
             break;
         case Act::kHvSeeHeroes: flip(s.see_heroes); break;
+        case Act::kHvAmbush: flip(s.ambush); break;
+        case Act::kHvProtect: flip(s.protect); break;
+        case Act::kHvEngaged:
+            s.engaged = s.engaged == coop::protocol::HvEngaged::noticed ? coop::protocol::HvEngaged::chasing
+                                                                        : coop::protocol::HvEngaged::noticed;
+            break;
+        case Act::kHvLock: s.lock_s = std::uint8_t(next({0, 3, 5, 8, 10, 12, 15, 20, 25, 30}, s.lock_s)); break;
+        case Act::kHvGrace: s.grace_s = std::uint8_t(next({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, s.grace_s)); break;
+        case Act::kHvWarn: s.warn = coop::protocol::HvWarn(next({0, 1, 2}, int(s.warn))); break;
+        case Act::kHvWindup: s.windup_s = std::uint8_t(next({0, 1, 2, 3}, s.windup_s)); break;
         case Act::kHvNear: s.near_m = std::uint8_t(next({0, 3, 4, 5, 6, 8, 10, 15, 20, 30}, s.near_m)); break;
         default: break;
         }

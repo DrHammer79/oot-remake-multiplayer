@@ -787,6 +787,10 @@ metres, default 6, 0 off),
 `hv_see_heroes` (on/off, default on; the games'),
 `hv_sides` (`pick`, the default, or `host`: who sets the sides),
 `hv_infection` (on/off, default off; in a round a Hero taken out joins the Villains),
+`hv_ambush` (on/off, default on; off, an engaged enemy may be taken), `hv_lock_s` (0 to 30, default 12; how long after
+its fight or chase an enemy counts as engaged), `hv_engaged` (`noticed`, the default, or `chasing`), `hv_protect`
+(on/off, default on; no take near a shielded Hero), `hv_grace_s` (0 to 10, default 5), `hv_warn` (`off`/`sound`/`glow`,
+default `sound`; the games'), `hv_windup_s` (0 to 3, default 0; the games'),
 `hv_show_names` (`always`/`after_hit`/`never`, default `after_hit`; `on` and `off` read as `always` and `never`; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 

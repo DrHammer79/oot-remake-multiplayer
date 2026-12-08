@@ -2055,13 +2055,22 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     c.present.insert(oid);
     const bool fresh = o.present.insert(id).second;
     if (o.held) continue;  // its owner is decided when the hold ends
+    const bool targets = (e.flags & object_presence::targeting) != 0;
+    const bool hero = hv_.side(c.number) == protocol::HvSide::hero;
     if (o.owner == id) {
       o.orphan_since = 0;
       if (e.flags & kFighting) mark_fight(o, now_us);
-    } else if (e.flags & object_presence::targeting) {
+      if (hero && (targets || o.owner_targets == id)) o.hero_chase_at = now_us;
+      if (targets) {
+        o.owner_targets = id;
+      } else if (o.owner_targets == id) {
+        o.owner_targets.reset();
+      }
+    } else if (targets) {
       o.chased_by.try_emplace(id, now_us);  // its copy chases this player
-    } else {
-      o.chased_by.erase(id);
+      if (hero) o.hero_chase_at = now_us;
+    } else if (o.chased_by.erase(id) != 0 && hero) {
+      o.hero_chase_at = now_us;
     }
     if (e.flags & object_presence::unready) {
       o.unready.insert(id);
@@ -3088,6 +3097,7 @@ void Session::mark_fight(Object& o, std::uint64_t now_us) {
   const std::uint64_t until =
       now_us + (boss ? config_.boss_fight_lock_us : config_.fight_lock_us);
   target->fight_until = std::max(target->fight_until, until);
+  target->fought_at = now_us;
 }
 
 bool Session::in_fight(const Object& o, std::uint64_t now_us) const {
@@ -4759,14 +4769,23 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     // Its own game's BOSS_ROOM says it is in the room; elsewhere in the dungeon the normal rules hold.
     t.boss_room = !c.boss_room_scene.empty() && c.boss_room_scene == c.scene &&
                   now_us - c.boss_room_us < kBossRoomFreshUs;
-    t.engaged = in_fight(o, now_us);
+    // Ambush protection: engaged by its last fight (or its last chase of a Hero) within the host's seconds, or by
+    // chasing a Hero now.
+    const protocol::HvSettings& rules = hv_.rules();
+    const bool chasing = rules.engaged == protocol::HvEngaged::chasing;
+    const std::uint64_t at = chasing ? o.hero_chase_at : o.fought_at;
+    t.engaged = at != 0 && now_us - at < rules.lock_s * 1'000'000ull;
     for (const auto& [other_id, other] : connections_) {
       if (other.number == 0 || other.scene != o.scene || hv_.side(other.number) != protocol::HvSide::hero) continue;
       if (o.chased_by.contains(other_id)) t.engaged = true;  // it noticed them (a Villain's copy does not count)
+      if (chasing && o.owner == other_id && o.owner_targets == other_id) t.engaged = true;
       const auto far = distance_to(other, o, now_us);
       if (far && (!t.hero_m || *far < *t.hero_m)) t.hero_m = *far;
-      if (far && hv_.shielded(other.number, now_us) && (!t.shielded_m || *far < *t.shielded_m)) t.shielded_m = *far;
+      if (far && rules.protect && hv_.shielded(other.number, now_us) && (!t.shielded_m || *far < *t.shielded_m)) {
+        t.shielded_m = *far;
+      }
     }
+    if (!rules.ambush) t.engaged = false;
   }
   const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);
   if (why != PossessReason::none) {
