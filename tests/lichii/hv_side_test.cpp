@@ -38,8 +38,9 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     CHECK(b.SideOf(1) == proto::HvSide::villain);
     // We pick Villain: ours, said our way; a full side keeps us a Hero
     lines = b.OnSides({{E{1, proto::HvSide::villain}, E{2, proto::HvSide::villain}}}, 2, name);
-    REQUIRE(lines.size() == 1);
+    REQUIRE(lines.size() == 2);
     CHECK(lines[0].find("You are a Villain") == 0);
+    CHECK(lines[1].find("Left stick press") == 0);
     CHECK(b.SideOf(2) == proto::HvSide::villain);
     lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::villain}}}, 2, name);
     CHECK(lines == std::vector<std::string>{"P1 is a Hero now."});
