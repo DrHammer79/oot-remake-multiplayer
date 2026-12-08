@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "coop_mod_library.h"
 #include "coop_mods_edits.h"
 #include "hos_coop_mods.h"
 
@@ -188,6 +189,21 @@ bool AsksNetOrIpc(std::string_view t) {
     return false;
 }
 
+// Longshot 4's id for a mods/ folder (loader/mod.rs find_mods): its mod.toml's id when it has a usable one (OOTRR
+// >= 0.9.1's seeds: "local/randomizer-<seed in lower case>"; that row starts off), else local/<folder>. The same rule
+// as the module's CoopMods::Loader::IdOf and the kit's Get-KitModId (TomlIdOk).
+// (empty: none, the row is local/<folder>)
+std::string TomlId(const fs::path& folder) {
+    std::string text;
+    std::error_code ec;
+    if (fs::is_regular_file(folder / CoopMods::kTomlManifestFile, ec) &&
+        ReadAll(folder / CoopMods::kTomlManifestFile, text) && text.size() <= CoopMods::kMaxManifestBytes) {
+        CoopMods::TomlManifest m = CoopMods::ReadTomlManifest(text);
+        if (CoopMods::TomlIdOk(m.id)) return std::move(m.id);
+    }
+    return {};
+}
+
 bool FolderAsksNetOrIpc(const fs::path& folder) {
     const fs::path toml = folder / "mod.toml";
     std::error_code ec;
@@ -264,19 +280,22 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
                         out.log.push_back(LeftOnLine(e.id));
                     }
                 }
-                if (!list.recorded) {   // (v4 adds a folder with no entry as on, loader/mod.rs:1840)
+                if (!list.recorded) {   // (v4 adds a folder with no entry as on, loader/mod.rs:1840; a mod.toml one off)
                     std::error_code ec;
                     for (fs::directory_iterator it(profile / "mods", ec), end; !ec && it != end; it.increment(ec)) {
                         if (!it->is_directory(ec)) continue;
                         const std::string folder = Utf8(it->path().filename());
                         if (folder.empty() || folder[0] == '.' || hos_coop_mods_own(folder.c_str())) continue;
-                        CoopProfileMods::Entry e{"local/" + folder, "mods/" + folder, false};
+                        const std::string toml = TomlId(it->path());
+                        CoopProfileMods::Entry e{toml.empty() ? "local/" + folder : toml, "mods/" + folder, false};
                         bool named = false;
-                        for (const auto& x : list.entries) named = named || CoopProfileMods::Folder(x) == folder;
+                        for (const auto& x : list.entries) {
+                            named = named || CoopProfileMods::Folder(x) == folder || x.id == e.id;
+                        }
                         if (named) continue;
                         if (BootMay(it->path(), false)) {
                             if (auto t = CoopProfileMods::AddEntryText(next, e)) next = std::move(*t);
-                        } else {
+                        } else if (toml.empty()) {   // (a mod.toml row with no entry is off already: nothing to say)
                             out.log.push_back(LeftOnLine(e.id));
                         }
                     }

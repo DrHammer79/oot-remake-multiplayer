@@ -202,7 +202,7 @@ private:
     // v4: profile.json read into state_ (order, off, default_off) and ids_; nothing written. Locked.
     void ReadProfileLocked(std::vector<std::string>* problems);
     std::string IdOf(std::string_view name) const;   // locked: the profile's id of a row (a folder with no entry:
-                                                     // "local/<folder>", v4's id for it)
+                                                     // its mod.toml's id, else "local/<folder>": v4's id for it)
     bool CanEditLocked(std::string* why) const;      // locked: v4 edits possible now; else why not (a page line)
     // locked, v4 (design-v4-kit-mods R2): a folder Longshot makes no row for (no profile.json entry and no romfs,
     // exefs, cheats or mod.toml: the randomizer's control folder, mod.json and files only). Its own setting is its

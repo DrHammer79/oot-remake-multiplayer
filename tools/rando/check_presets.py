@@ -7,7 +7,7 @@ downloaded, its SHA-256 checked, and `ootrr settings-dump --decode <string>` run
   - every preset sets door_of_time_escape "moat" (the Ocarina of Time lies in the castle moat from the start, so
     HF Ocarina of Time Item and Song from Ocarina of Time need no Spiritual Stones);
   - open and open_fast differ only in gerudo_fortress (open / fast), as docs/randomizer.md says;
-  - no preset turns on shuffle_silver_rupees (OOTRR 0.8.2 and 0.9.0 make such a seed but their build fails: "Silver Rupee not
+  - no preset turns on shuffle_silver_rupees (OOTRR 0.8.2 to 0.9.1 make such a seed but their build fails: "Silver Rupee not
     found in the scenes"; owner 11-29, full_open).
 Any failure, a failed download or a wrong checksum included, exits 1 with one line saying what. Never skipped.
 
@@ -69,7 +69,7 @@ def check(decoded):
         if esc != "moat":
             bad.append("%s: door_of_time_escape is %r, not 'moat' (row 53)" % (name, esc))
         if d.get("settings", {}).get("shuffle_silver_rupees"):
-            bad.append("%s: shuffle_silver_rupees is on (OOTRR 0.8.2 and 0.9.0 cannot build it)" % name)
+            bad.append("%s: shuffle_silver_rupees is on (OOTRR 0.8.2 to 0.9.1 cannot build it)" % name)
     if "open" in decoded and "open_fast" in decoded:
         a, b = decoded["open"]["settings"], decoded["open_fast"]["settings"]
         diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
