@@ -41,6 +41,7 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -1318,6 +1319,34 @@ TEST_CASE("hookshot: the boss orders wrap (patch 0036) is one row in 0005's tabl
     CHECK(module.find("t.OnReceive(x[0], actor, type, payload, t_own_call)") != std::string::npos);
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_BOSS_ORDER) && Env(\"LICHII_COOP_BOSS_ORDERS\") != \"0\"") !=
           std::string::npos);
+}
+
+TEST_CASE("hookshot: Ganondorf's floor tiles wrap (patch 0081, patches-v4 0031) is one row more, its header hookshot/src's") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0081-coop-boss-tiles-wrap.patch");
+    CHECK(NewFile(patch, "host/hos_coop_boss_tiles.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_boss_tiles.h"));
+    // The row, with the function's first words (read from the game's main: pacibsp; stp x29, x30, [sp, #-0x20]!;
+    // stp x20, x19, [sp, #0x10]; mov x29, sp), after 0058's last row at the table's end.
+    char row[160];
+    std::snprintf(row, sizeof row, "+    (%u, 0x%llx, (0xd503237f, 0xa9be7bfd, 0xa9014ff4, 0x910003fd)),",
+                  HOS_COOP_WRAP_BOSS_TILE, static_cast<unsigned long long>(CoopBossOrders::addr::kTileReceive));
+    CHECK_MESSAGE(patch.find(row) != std::string::npos, row);
+    CHECK(patch.find("     (39, 0x2df6c80,") != std::string::npos);
+    // Free in the one wrap space: the id after the boss orders' (12-15 unused, 16-23 the pads').
+    CHECK(HOS_COOP_WRAP_BOSS_TILE == HOS_COOP_WRAP_BOSS_ORDER + 1);
+    // Longshot v4: one wrap site with its own wrapper and hello bit, self-contained (appended, so it rebases).
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0031-coop-v4-boss-tiles-wrap.patch");
+    char fn[64];
+    std::snprintf(fn, sizeof fn, "+builds.e0f3ccfa = { fn = \"f_%llx\" }",
+                  static_cast<unsigned long long>(0x80020000ull + CoopBossOrders::addr::kTileReceive));
+    CHECK_MESSAGE(v4.find(fn) != std::string::npos, fn);
+    CHECK(v4.find("+name = \"coop.wrap.bossTile\"") != std::string::npos);
+    CHECK(v4.find("+wrapper = \"hos_coop_wrap_11\"") != std::string::npos);
+    CHECK(v4.find("+COOP_WRAPPER(11)") != std::string::npos);
+    CHECK(v4.find("(1ull << 11);") != std::string::npos);
+    CHECK(v4.find("+coop.wrap.bossTile\tcore") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("id == HOS_COOP_WRAP_BOSS_TILE && phase == 0") != std::string::npos);
+    CHECK(module.find("t.OnTileReceive(x[0], actor, type, hash, t_own_call)") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.13.0 downed-move) is one row after 0045's, answered only for our downed Link") {
