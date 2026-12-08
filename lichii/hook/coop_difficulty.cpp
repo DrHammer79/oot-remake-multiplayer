@@ -111,7 +111,7 @@ std::string Describe(const Choice& choice, const Values& values, std::size_t pla
     }
     line += ": life " + std::to_string(values.hp_pct) + "%, damage " + std::to_string(values.damage_pct) +
             "%, enemies " + std::to_string(values.count_pct) + "%";
-    if (choice.auto_scale) {  // (not scaled: bosses as the other enemies)
+    if (choice.auto_scale) {  // (scaled bosses grow faster; not scaled, they are as the other enemies)
         line += "; bosses: life " + std::to_string(values.boss_hp_pct) + "%, damage " +
                 std::to_string(values.boss_damage_pct) + "%";
     }

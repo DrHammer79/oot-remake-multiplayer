@@ -3940,9 +3940,10 @@ Error decode_body(Reader& r, JoinAllow& m) {
   return Error::none;
 }
 
-// DIFFICULTY: u8 set by (0 nobody, else a player), u8 automatic (0 or 1),
-// u8 preset, u16 life, u16 damage, u16 count (percent, within the sliders),
-// u16 boss life (25 to 1600), u16 boss damage (25 to 400).
+// DIFFICULTY: u8 set by (0 nobody, else a player), u8 scales with players
+// (0 or 1), u8 preset, the values in force (u16 life, u16 damage, u16 count in
+// percent, within the sliders; u16 boss life, 25 to 1600; u16 boss damage,
+// 25 to 400), then the host's Custom level as the same five u16.
 Error encode_body(const Difficulty& m, Writer& w) {
   if (m.set_by > kMaxPlayers || static_cast<std::uint8_t>(m.preset) >= kDifficultyPresets ||
       !valid_difficulty(m.values) || !valid_difficulty(m.custom)) {

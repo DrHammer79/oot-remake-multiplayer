@@ -88,8 +88,8 @@ Choice WithPreset(const Choice& now, Preset preset);
 // (not the scaled ones), kept within the slider's ends; the level becomes custom.
 Choice WithSlider(const Choice& now, Slider slider, int steps);
 
-// "Automatic (3 players): life 180%, damage 140%, enemies 150%",
-// "Hard: life 200%, ...". `players` is only shown with the automatic scaler.
+// "Normal (3 players): life 180%, damage 110%, enemies 150%; bosses: ...",
+// "Hard: life 200%, ...". `players` and the bosses are only shown when the level scales with players.
 std::string Describe(const Choice& choice, const Values& values, std::size_t players);
 
 // The host's choice as kept between sessions (coop-difficulty.ini beside
