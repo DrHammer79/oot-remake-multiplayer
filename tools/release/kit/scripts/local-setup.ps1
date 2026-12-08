@@ -1,7 +1,8 @@
 # The local co-op setup window (design-local-coop-layouts phase 2): before any game opens, the players choose how many
 # play on this PC, a game each or split screen, the layout (with a picture of their monitors), which monitor each
 # player's game goes on, the picture's shape, and each player's name and tunic colour. Start (Enter) saves every key in
-# the kit's coop-options.ini (local-coop.ps1 Save-KitLocalSetup); Start alone (Esc) = 1 game, as before. Dot-sourced by
+# the kit's coop-options.ini (local-coop.ps1 Save-KitLocalSetup); Start alone (Esc) = 1 game, as before. Saved setups (row
+# R4): up to 3 named setups to pick, Save as or Delete (local_preset_N, local-coop.ps1 Save-KitLocalPreset). Dot-sourced by
 # local-coop.ps1 Invoke-KitLocalSetup when it is needed (a test may define its own Show-KitLocalSetup first). Needs
 # local-coop.ps1 (Get-KitLocalPlan, Get-KitLocalMonitors, $script:KitLocalLayoutWords).
 
@@ -250,6 +251,58 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
         }
     })
     if ($null -ne $padState.Pads) { $timer.Start() }
+    # (row R4, issue #361: named setups, coop-options.ini local_preset_1..3 (local-coop.ps1 Get-KitLocalPresets,
+    # Save-KitLocalPreset, Remove-KitLocalPreset). Picking one fills the window; Save as keeps the window's setup under the
+    # typed name (the same name: replaced); Delete takes it out. Only Save as and Delete write; Start saves the last setup as before.)
+    [void](& $label 'Saved setups:' 12 598 86)
+    $presetBox = New-Object System.Windows.Forms.ComboBox; $presetBox.DropDownStyle = 'DropDown'; $presetBox.MaxLength = 20
+    $presetBox.SetBounds(100, 600, 170, 24); [void](& $add $presetBox)
+    $saveAs = New-Object System.Windows.Forms.Button; $saveAs.Text = 'Save as'; $saveAs.SetBounds(276, 596, 80, 30); [void](& $add $saveAs)
+    $del = New-Object System.Windows.Forms.Button; $del.Text = 'Delete'; $del.SetBounds(362, 596, 70, 30); [void](& $add $del)
+    $tip = New-Object System.Windows.Forms.ToolTip
+    $tip.SetToolTip($presetBox, "Pick a saved setup to fill this window with it, or type a name and press Save as (up to $($script:KitLocalPresetMax) setups).")
+    $presetState = @{ Loading = $false }
+    $fillPresets = {
+        param([string]$Text)
+        $presetState.Loading = $true
+        $presetBox.Items.Clear(); foreach ($p in @(Get-KitLocalPresets $Kit)) { [void]$presetBox.Items.Add($p.Name) }
+        $presetBox.Text = $Text
+        $presetState.Loading = $false
+    }
+    $presetBox.Add_SelectedIndexChanged({
+        if ($presetState.Loading -or $presetBox.SelectedIndex -lt 0) { return }
+        $p = Find-KitLocalPreset $Kit "$($presetBox.SelectedItem)"
+        if (-not $p) { return }
+        $c = $p.Choice
+        foreach ($r in $count) { if ([int]$r.Tag -eq [int]$c.Players) { $r.Checked = $true } }
+        if (-not $Start.V4) { $mode.SelectedIndex = if ($c.Split) { 1 } else { 0 } }
+        $layout.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($keys, "$($c.Layout)"))
+        $share.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($shares, "$($c.Share)"))
+        $fit.SelectedIndex = if ("$($c.Fit)" -eq '16:9') { 1 } else { 0 }
+        for ($q = 1; $q -le 4; $q++) {
+            $spec = if (@($c.Monitors).Count -ge $q) { "$(@($c.Monitors)[$q - 1])" } else { '' }
+            $m = if ($spec) { Find-KitLocalMonitor $Monitors $spec } else { $null }
+            $rows[$q - 1].Monitor.SelectedIndex = if ($m) { [int]$m.Index } else { 0 }
+            if (-not $Start.V4 -and $c.ContainsKey('Pads')) { & $fillPad $rows[$q - 1] $q $(if (@($c.Pads).Count -ge $q) { "$(@($c.Pads)[$q - 1])" } else { '' }) }
+        }
+        & $refresh
+        $why.Text = "Setup '$($p.Name)' loaded. $($why.Text)"
+    })
+    $saveAs.Add_Click({
+        $r = Save-KitLocalPreset $Kit $presetBox.Text $state.Choice
+        if ($r.Error) { $why.Text = $r.Error; return }
+        & $fillPresets $r.Name
+        $why.Text = "Saved as '$($r.Name)'. Next time pick it in Saved setups. Start (Enter) opens the games as the picture shows."
+    })
+    $del.Add_Click({
+        $n = "$($presetBox.Text)"
+        if (Remove-KitLocalPreset $Kit $n) { & $fillPresets ''; $why.Text = "Setup '$(Get-KitLocalPresetName $n)' deleted." }
+        else { $why.Text = 'Pick a saved setup in the list to delete it.' }
+    })
+    # (Enter while typing a name = Save as, not Start)
+    $presetBox.Add_Enter({ $f.AcceptButton = $saveAs })
+    $presetBox.Add_Leave({ $f.AcceptButton = $go })
+    & $fillPresets ''
     # (in front: a window from a console process otherwise opens behind the console)
     $f.Add_Shown({ $f.TopMost = $true; $f.Activate(); $f.TopMost = $false; $go.Focus() })
     & $refresh
