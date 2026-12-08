@@ -243,6 +243,41 @@ TEST_CASE("mods: a randomizer seed's mod.json is read, its id is the folder's (r
     CHECK(mods[0].manifest.version == "0.9.0");
 }
 
+TEST_CASE("mods: an OOTRR 0.9.1 seed's mod.toml gives Longshot's row id and the version (no mod.json)") {
+    // OOTRR 0.9.1 mod_out.rs write_mod_toml: id from mod_id (lower case), plain version, the description escaped.
+    const std::string toml =
+        "id = \"local/randomizer-jqt2yxct\"\nname = \"randomizer-JQT2YXCT\"\nversion = \"0.9.1\"\n"
+        "description = \"OOTRR randomizer seed JQT2YXCT, built with OOTRR 0.9.1. Ensure that this mod is "
+        "\\\"last\\\".\"\n";
+    const TomlManifest m = ReadTomlManifest(toml);
+    CHECK(m.id == "local/randomizer-jqt2yxct");
+    CHECK(m.name == "randomizer-JQT2YXCT");
+    CHECK(m.version == "0.9.1");
+    CHECK(TomlIdOk(m.id));
+    // (keys after a [table] are not top level; the first key stands; a literal string; CRLF)
+    const TomlManifest t = ReadTomlManifest("id = 'me/a-mod'\r\nid = \"me/b\"\r\n[settings]\nversion = \"9\"\n");
+    CHECK(t.id == "me/a-mod");
+    CHECK(t.version.empty());
+    for (const char* bad : {"", "local/", "/x", "local/Randomizer-AB", "a/b/c", "local/a b"}) {
+        INFO(bad);
+        CHECK_FALSE(TomlIdOk(bad));
+    }
+
+    TempMods t2("coop-mods-seed-toml-test");
+    t2.Romfs("randomizer-JQT2YXCT");
+    Put(t2.root / "randomizer-JQT2YXCT" / kTomlManifestFile, toml);
+    t2.Romfs("plain");
+    const auto mods = Scan(t2.root);
+    REQUIRE(mods.size() == 2);
+    CHECK(mods[1].name == "randomizer-JQT2YXCT");
+    CHECK(mods[1].problem.empty());
+    CHECK_FALSE(mods[1].has_manifest);
+    CHECK(mods[1].toml_id == "local/randomizer-jqt2yxct");
+    CHECK(mods[1].manifest.id == "randomizer-jqt2yxct");   // (co-op's id: the folder's, as for a 0.9.0 seed)
+    CHECK(mods[1].manifest.version == "0.9.1");
+    CHECK(mods[0].toml_id.empty());
+}
+
 TEST_CASE("mods: a text's length is counted in characters, not in bytes") {
     // One Chinese character is three bytes in UTF-8, so a limit of 64 characters
     // has to let 64 of them through: counted in bytes it turns away a translation

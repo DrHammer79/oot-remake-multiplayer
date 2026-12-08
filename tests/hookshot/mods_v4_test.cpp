@@ -183,6 +183,29 @@ TEST_CASE("mods v4: a list that cannot be read shows no switch, a mods/ folder n
     }
 }
 
+TEST_CASE("mods v4: a seed with OOTRR 0.9.1's mod.toml and no entry is asked for by its mod.toml id") {
+    // Longshot 4 names a folder with a mod.toml by that file's id (loader/mod.rs find_mods), which OOTRR 0.9.1 writes
+    // in lower case: local/randomizer-AB would be unknown_mod, and the seed the randomizer switched on stayed off.
+    V4 t;
+    Put(t.profile / "mods" / "randomizer-AB" / "romfs" / "a.bin", "s");
+    Put(t.profile / "mods" / "randomizer-AB" / "mod.toml",
+        "id = \"local/randomizer-ab\"\nname = \"randomizer-AB\"\nversion = \"0.9.1\"\n"
+        "description = \"OOTRR randomizer seed AB\"\n");
+    t.Start();
+    t.edits.SetCaps(true);
+    std::vector<CoopMods::Row> rows;
+    REQUIRE(t.Row("randomizer-AB", rows) != nullptr);
+    CHECK(t.loader->SetOn("randomizer-AB", true));
+    const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].find("\"local/randomizer-ab\"") != std::string::npos);
+    CHECK(sent[0].find("local/randomizer-AB") == std::string::npos);
+    CHECK(t.loader->SetOn("b-hud", true));   // (a folder without a mod.toml: local/<folder>, as before)
+    const std::vector<std::string> plain = t.edits.TakeJson(true, 0);
+    REQUIRE(plain.size() == 1);
+    CHECK(plain[0].find("\"local/b-hud\"") != std::string::npos);
+}
+
 TEST_CASE("mods v4: a pinned mod found off is switched on once the window can edit (Tick), never written here") {
     V4 t;
     t.Start();
