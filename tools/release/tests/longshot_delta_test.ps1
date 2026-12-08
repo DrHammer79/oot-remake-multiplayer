@@ -39,10 +39,10 @@ $quiet = { param($Line) $script:said += $Line }
 
 # --- The PE subsystem swap and the released bytes
 $c = New-Pe 4096 1 3
-$sha = Get-SquadalaSha256 $c
+$sha = Get-SquadalaBytesSha256 $c
 $w = [byte[]]$c.Clone()
 Check ((Set-SquadalaPeSubsystem $w 2) -eq 3) 'a console program made windowed says it was a console one'
-Check ((Get-SquadalaSha256 $w) -ne $sha) 'the windowed program differs from the released one'
+Check ((Get-SquadalaBytesSha256 $w) -ne $sha) 'the windowed program differs from the released one'
 $threw = $false; try { Set-SquadalaPeSubsystem (New-Pe 4096 1 9) 2 | Out-Null } catch { $threw = $true }
 Check $threw 'a subsystem that is neither 2 nor 3 is refused'
 $threw = $false; try { Set-SquadalaPeSubsystem ([byte[]](1..200)) 2 | Out-Null } catch { $threw = $true }
@@ -54,7 +54,7 @@ try {
     $wf = Join-Path $tmp 'windowed.exe'
     [System.IO.File]::WriteAllBytes($wf, $w)
     $back = Get-SquadalaReleasedBytes $wf $sha
-    Check ($back -and (Get-SquadalaSha256 $back) -eq $sha) 'a windowed program gives the released bytes back (install.rs as_released)'
+    Check ($back -and (Get-SquadalaBytesSha256 $back) -eq $sha) 'a windowed program gives the released bytes back (install.rs as_released)'
     Check ($null -eq (Get-SquadalaReleasedBytes $wf ('0' * 64))) 'another SHA-256: no released bytes'
 
     if (-not $Zstd) { $Zstd = $env:SQUADALA_TEST_ZSTD }
@@ -66,10 +66,10 @@ try {
         $script:server = Join-Path $tmp 'server'
         New-Item -ItemType Directory -Force -Path $script:server | Out-Null
         $stockBytes = New-Pe (3MB) 7 3
-        $stockSha = Get-SquadalaSha256 $stockBytes
+        $stockSha = Get-SquadalaBytesSha256 $stockBytes
         $ours = [byte[]]$stockBytes.Clone()
         for ($i = 100000; $i -lt 100064; $i++) { $ours[$i] = 0x53 }
-        $oursSha = Get-SquadalaSha256 $ours
+        $oursSha = Get-SquadalaBytesSha256 $ours
         $stockFile = Join-Path $tmp 'stock-released.exe'
         [System.IO.File]::WriteAllBytes($stockFile, $stockBytes)
         $fullName = 'squadala-builder-0.14.0-windows-x64.exe'
@@ -101,7 +101,7 @@ try {
         Check ($r.Via -eq 'delta' -and $r.BaseTag -eq 'v4.0.0') 'a player with stock v4.0.0 gets ours by the delta'
         Check ($r.Downloaded -lt 100KB) "the download is the delta's size ($($r.Downloaded) bytes), not the full file's"
         $pb = [System.IO.File]::ReadAllBytes($prog)
-        Check ((Get-SquadalaSha256 $pb) -ne $oursSha -and $null -ne (Get-SquadalaReleasedBytes $prog $oursSha)) 'ours is installed windowed, and is the released file once turned back'
+        Check ((Get-SquadalaBytesSha256 $pb) -ne $oursSha -and $null -ne (Get-SquadalaReleasedBytes $prog $oursSha)) 'ours is installed windowed, and is the released file once turned back'
         Check ($r.Sha256 -eq $oursSha -and $r.Windowed) 'the result names the released SHA-256 and windowed (install.json keeps them)'
         Check ((Get-FileSha $theirs) -eq $theirsBefore) "the player's Longshot program is byte for byte as it was"
         Check (-not (Test-Path -LiteralPath (Join-Path $out '.squadala-fetch')) -and -not (Test-Path -LiteralPath "$prog.new")) 'no staging file is left'
@@ -154,7 +154,7 @@ try {
             $rp = $rm.platforms.'windows-x64'
             $real = Join-Path $tmp 'real\Longshot.exe'
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $real) | Out-Null
-            $sb = [System.IO.File]::ReadAllBytes($Stock); $realSha = Get-SquadalaSha256 $sb
+            $sb = [System.IO.File]::ReadAllBytes($Stock); $realSha = Get-SquadalaBytesSha256 $sb
             Check ($null -ne (Find-SquadalaDelta $rm 'windows-x64' $realSha)) "the manifest has a delta from the stock release ($realSha)"
             [void](Set-SquadalaPeSubsystem $sb 2); [System.IO.File]::WriteAllBytes($real, $sb); $sb = $null
             $script:server = $Files

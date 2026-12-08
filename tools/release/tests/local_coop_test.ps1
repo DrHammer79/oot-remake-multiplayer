@@ -271,6 +271,10 @@ try {
     Check ($fnAt -ge 0 -and -not $outside.Contains('OOT_COOP_LOCAL_PLAYERS') -and $liText.Contains('$players = Get-SquadalaV4LocalPlayers $Kit -Ask:$AskLocal')) 'v4 (d): longshot-install.ps1 reads OOT_COOP_LOCAL_PLAYERS only in Get-SquadalaV4LocalPlayers'
     $playText = Read-File (Join-Path $scripts 'play.ps1')
     Check ($playText.Contains('Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0)')) 'v4 (d): play.ps1 asks on v4 with the kit-mode and restart guard'
+    # fix-win-delta-wire: a kit with the release's list only (make_kit_hookshot -Builders) is a Longshot 4 kit too
+    $kitL = Join-Path $root 'kit-list'
+    Write-File (Join-Path $kitL 'scripts\squadala-builders.json') ('{"v": 1, "url": "https://example.invalid/", "platforms": {"windows-x64": {"program": "Longshot.exe", "full": {"sha256": "' + ('a' * 64) + '"}}}}')
+    Check ((Test-KitLocalV4 $kitL) -and -not (Test-KitLocalV4 $kit3)) 'v4 (e): a kit with only scripts\squadala-builders.json is a Longshot 4 kit; one with neither is not'
     $lsText = Read-File (Join-Path $scripts 'local-setup.ps1')
     Check ($lsText.Contains('$f.AcceptButton = $go') -and $lsText.Contains('$f.CancelButton = $alone') -and $lsText.Contains('$f.TopMost = $true; $f.Activate(); $f.TopMost = $false')) 'phase 2: the window: Enter = Start, Esc = Start alone, opens in front'
     $mkText = Read-File (Join-Path $release 'make_kit_hookshot.ps1')
@@ -417,7 +421,7 @@ try {
     Check ($LASTEXITCODE -lt 8 -and (Test-Path (Join-Path $copy 'romfs\a.txt')) -and -not (Test-Path (Join-Path $copy 'local-players'))) "kit build copy: the game copied, local-players not (robocopy $LASTEXITCODE)"
     # start.ps1's move of the whole kit: no folder link followed, the players' own files kept.
     $st = Read-File (Join-Path $scripts 'start.ps1')
-    Check ($st -match '& robocopy \$kit \$to /E /XJD') 'kit move: robocopy /XJD (no folder link followed)'
+    Check ($st -match '& robocopy \$kitTop \$to /E /XJD') 'kit move: robocopy /XJD (no folder link followed)'
     $moved = Join-Path $root 'moved-kit'
     & robocopy $kit $moved /E /XJD /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     $mi = Join-Path $moved 'hookshot\game\local-players\player2'
@@ -743,8 +747,13 @@ try {
     $script:KitLocalNotify = { param($t) $global:told446 += $t }
     $realRestart = ${function:Restart-KitLocalHost}
     ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'lost'; Game = $null; Why = 'Game 1 did not start again: test.' } }
+    # (player 1's part given a shape: the restart runs only then, and the test PC's monitors decide it otherwise; a CI
+    # runner's screen gave none, so nothing was restarted or said)
+    $realShape = ${function:Get-KitLocalPlayerShape}
+    ${function:Get-KitLocalPlayerShape} = { param($Layout, $Player, $Folder) @{ HOS_ASPECT = '960:1080' } }
     $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 27561 'pw-from-game' $s3.Id $result -Restart -Pause 0 6>$null)
     ${function:Restart-KitLocalHost} = $realRestart
+    ${function:Get-KitLocalPlayerShape} = $realShape
     $script:KitLocalNotify = $null
     try { $s3.Kill() } catch { }
     $lostSaid = Read-File $result

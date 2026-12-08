@@ -20,6 +20,7 @@
 #include "coop_actor_events.h"
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
+#include "coop_enemy_shots.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
@@ -842,6 +843,33 @@ TEST_CASE("objects: order-puzzle scrubs are each game's own (issue 149)") {
     // The lone scrubs stay shared enemies.
     CHECK(CoopObjects::IsShared("Enemy_Scrub_Deku"));
     CHECK_FALSE(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku"));
+}
+
+TEST_CASE("objects: Barinade's beam is each game's own, no part and not shared (G-Ba8, boss-sync-child P3)") {
+    // Old code: a kAny part of Barinade (her owner's copy in every other game); dropped from the row only, it was
+    // still shared as a lone boss group (its Enemy_DungeonBoss_ name) owned by the first game to list it.
+    constexpr const char* kBeam = "Enemy_DungeonBoss_Barinade_Beam";
+    CHECK(CoopObjects::PartOf(kBeam) == nullptr);
+    CHECK_FALSE(CoopObjects::IsBossPart(kBeam));
+    CHECK_FALSE(CoopObjects::IsShared(kBeam));
+    CHECK(CoopEnemyShots::IsLastingBeam(kBeam));
+    CHECK_FALSE(CoopEnemyShots::IsEnemyShot(kBeam));
+    // Every lasting beam stays out of the objects sync (the related cases: none other is named Enemy_ today).
+    for (const char* beam : {"BeamosBeam", "DungeonBossVolvagia_FireBreath", "Bubble_Green_Bullet_Aura"}) {
+        CAPTURE(beam);
+        CHECK(CoopEnemyShots::IsLastingBeam(beam));
+        CHECK_FALSE(CoopObjects::IsShared(beam));
+    }
+    // Her other parts stay kAny boss parts, still shared.
+    for (const char* part : {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
+                             "Enemy_DungeonBoss_Barinade_Jellyfish"}) {
+        CAPTURE(part);
+        REQUIRE(CoopObjects::PartOf(part) != nullptr);
+        CHECK(CoopObjects::IsBossPart(part));
+        CHECK(CoopObjects::IsShared(part));
+    }
+    CHECK_FALSE(CoopEnemyShots::IsLastingBeam("Enemy_Beamos"));
+    CHECK(CoopObjects::IsShared("Enemy_Beamos"));
 }
 
 TEST_CASE("objects: Business Scrubs are each game's own shop (GitHub 253)") {
@@ -8554,6 +8582,46 @@ TEST_CASE("objects: SH5: an own_owner boss part takes no root's owner in the nat
         CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places) ==
               PartOwnerRoot(*own, places[1], walk, places));
         CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places).has_value() == !own->own_owner);
+    }
+}
+
+TEST_CASE("objects: Phase 4: Morpha's tentacle is an own_owner boss part, her Attention actors follow her") {
+    // design-boss-sync-adult1 Phase 4 (SH5): the tentacle's group entry carries own_owner, so the server gives it a
+    // player of its own; the Attention actors stay plain boss parts with Morpha's owner.
+    using CoopObjects::GroupInput;
+    using CoopObjects::GroupPart;
+    using CoopObjects::GroupsOf;
+    const GroupPart* tentacle = CoopObjects::PartOf("Enemy_DungeonBoss_Morpha_Tentacle");
+    REQUIRE(tentacle != nullptr);
+    CHECK(tentacle->boss);
+    CHECK(tentacle->own_owner);
+    REQUIRE(tentacle->roots.size() == 1);
+    CHECK(tentacle->roots[0] == "Enemy_DungeonBoss_Morpha");
+    for (const char* part : {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}) {
+        CAPTURE(part);
+        const GroupPart* rule = CoopObjects::PartOf(part);
+        REQUIRE(rule != nullptr);
+        CHECK(rule->boss);
+        CHECK_FALSE(rule->own_owner);
+    }
+    const proto::ObjectId morpha{proto::ObjectKind::placed, 0, 1};
+    const proto::ObjectId attention{proto::ObjectKind::placed, 0, 2};
+    const proto::ObjectId t1{proto::ObjectKind::placed, 0, 3};
+    const proto::ObjectId t2{proto::ObjectKind::placed, 0, 4};
+    const std::vector<GroupInput> walk{{morpha, "Enemy_DungeonBoss_Morpha", {0, 0, 0}},
+                                       {attention, "Enemy_DungeonBoss_Morpha_Attention", {1, 0, 0}},
+                                       {t1, "Enemy_DungeonBoss_Morpha_Tentacle", {30, 0, 0}},
+                                       {t2, "Enemy_DungeonBoss_Morpha_Tentacle", {-30, 0, 0}}};
+    const auto groups = GroupsOf(walk);
+    std::map<proto::ObjectId, proto::ObjectGroupEntry> by_member;
+    for (const auto& e : groups) by_member[e.member] = e;
+    REQUIRE(by_member.contains(attention));
+    CHECK(by_member[attention].root == morpha);
+    CHECK(by_member[attention].flags == proto::object_group::boss);
+    for (const auto& t : {t1, t2}) {
+        REQUIRE(by_member.contains(t));
+        CHECK(by_member[t].root == morpha);  // still in Morpha's group (fight lock, finish, hits on a part move the root)
+        CHECK(by_member[t].flags == (proto::object_group::boss | proto::object_group::own_owner));
     }
 }
 

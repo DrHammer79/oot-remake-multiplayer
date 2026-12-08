@@ -290,7 +290,7 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
                         CoopProfileMods::Entry e{toml.empty() ? "local/" + folder : toml, "mods/" + folder, false};
                         bool named = false;
                         for (const auto& x : list.entries) {
-                            named = named || CoopProfileMods::Folder(x) == folder || x.id == e.id;
+                            named = named || x.id == e.id;   // (by id only, as Longshot: mod.rs:1849; coop_mods.cpp FolderRows)
                         }
                         if (named) continue;
                         if (BootMay(it->path(), false)) {

@@ -326,4 +326,8 @@ TEST_CASE("puppet sound: row 510 F3: a walking real Player copy's steps line, on
                     "silent here)");
     CHECK(CoopPuppetSound::StepsLine(3, 0x1, "Player_Adult", "FootStep_Grass") ==
           "P3 native copy steps: user 0x1 'Player_Adult' plays 'FootStep_Grass'");
+    // Row 510: the names started from their game, to tell the copy's own steps apart.
+    CHECK(CoopPuppetSound::StepsLine(3, 0x1, "Player_Adult", "FootStep_Grass,Pl_Voice", "Pl_Voice") ==
+          "P3 native copy steps: user 0x1 'Player_Adult' plays 'FootStep_Grass,Pl_Voice' (started from their game: "
+          "'Pl_Voice')");
 }
