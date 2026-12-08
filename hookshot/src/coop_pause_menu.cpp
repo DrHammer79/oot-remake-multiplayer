@@ -196,11 +196,11 @@ constexpr LocalWord kLocalLayouts[] = {
     {"free", "Free", "Free: windows as the game opens them", false},
 };
 
-const LocalWord& LocalLayoutRow(const std::string& word) {
+const LocalWord& LocalLayoutRow(const std::string& word, bool split) {
     for (const LocalWord& w : kLocalLayouts) {
-        if (word == w.word) return w;
+        if (word == w.word && !(split && w.shares)) return w;
     }
-    return kLocalLayouts[5];   // (no line: tile, as the launcher takes it)
+    return kLocalLayouts[5];   // (no line: tile, as the launcher takes it; split screen: a one-monitor word too)
 }
 
 // A CoopInput label ("Controller: 2 - Xbox Wireless Controller") as a choice row: the words after ": " are the value.
@@ -1073,7 +1073,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     out.push_back({Choice("Games on this PC", std::to_string(local_count_)), Act::kLocalGames,
                    "How many games run on this PC, this one included: a player and a controller each (2 to " +
                        std::to_string(kLocalMost) + "). This game is player 1 with controller 1 and the keyboard."});
-    const LocalWord& layout = LocalLayoutRow(options_.local_layout);
+    const LocalWord& layout = LocalLayoutRow(options_.local_layout, options_.local_split);
     out.push_back({Choice("Layout", layout.value), Act::kLocalLayout,
                    std::string(layout.words) + ". Used when you press Start or Place the windows."});
     if (!options_.local_split) {
@@ -2335,7 +2335,7 @@ void Menu::Change(Act act, int step) {
         for (const LocalWord& w : kLocalLayouts) {
             if (!options_.local_split || !w.shares) offered.push_back(w.word);
         }
-        const std::string now = options_.local_layout.empty() ? std::string("tile") : options_.local_layout;
+        const std::string now = LocalLayoutRow(options_.local_layout, options_.local_split).word;   // (the one shown)
         const auto at = std::find(offered.begin(), offered.end(), now);
         const int n = static_cast<int>(offered.size());
         const int i = at == offered.end() ? 0 : static_cast<int>(at - offered.begin()) + (step < 0 ? -1 : 1);
