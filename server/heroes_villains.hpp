@@ -36,11 +36,16 @@ struct HvTarget {
   bool busy = false;           // the asker is paused, loading, down or in an event
   bool boss_room = false;  // the asker is in a boss room whose fight runs: nothing is takeable
   std::optional<double> hero_m;  // metres from it to the nearest Hero there (none known: nothing)
+  std::optional<double> shielded_m;  // the same to the nearest shielded Hero (shielded())
 };
 
 class HeroesVillains {
  public:
   static constexpr std::uint64_t kRoundTellUs = 10'000'000;  // ROUND_STATE every 10 s while a round runs
+  static constexpr std::uint64_t kLeaveHitUs = 3'000'000;    // no leave this soon after a hit on the enemy
+  static constexpr std::uint64_t kLeftDeathUs = 10'000'000;  // a left enemy that dies this soon costs the life
+  static constexpr std::uint64_t kGraceUs = 5'000'000;       // a Hero just back up or alive again
+  static constexpr double kShieldTakeM = 6.0;  // no take this near a shielded Hero, whatever the host's metres
 
   bool on() const { return settings_.on; }
   const protocol::HvSettings& settings() const { return settings_; }
@@ -48,6 +53,14 @@ class HeroesVillains {
   bool possessing(std::uint8_t player) const;
   std::optional<protocol::ObjectId> possession(std::uint8_t player) const;
   protocol::RoundPhase phase() const { return phase_; }
+  // PLAYER_STATUS bits of a player.
+  void status(std::uint8_t player, std::uint8_t bits, std::uint64_t now_us);
+  // Downed, away (a text box, an event, a menu, a load, dead) or just back: no Villain hits them.
+  bool shielded(std::uint8_t player, std::uint64_t now_us) const;
+  // The enemy a Villain is in took a hit.
+  void hit(std::uint8_t player, std::uint64_t now_us);
+  // An enemy died for the server: one left a moment ago costs its leaver a life.
+  HvResult removed(const protocol::ObjectId& id, std::uint64_t now_us);
   std::uint8_t left(std::uint8_t player) const;  // respawns or lives left, kHvUnlimited
 
   // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over.
@@ -73,7 +86,7 @@ class HeroesVillains {
   HvResult tick(std::uint64_t now_us);
 
   // PVP_STRIKE / PVP_HIT between two players: dropped when false (mode on only; off, the Session's PvP rules).
-  bool hit_allowed(std::uint8_t attacker, std::uint8_t victim) const;
+  bool hit_allowed(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) const;
 
   void reset() { *this = HeroesVillains{}; }
 
@@ -88,6 +101,11 @@ class HeroesVillains {
     std::optional<protocol::ObjectId> taken;
     std::uint16_t epoch = 0;
     std::uint64_t cooldown_until = 0;
+    std::uint64_t hit_until = 0;   // no leave before this
+    std::optional<protocol::ObjectId> left;  // the enemy last left, and when
+    std::uint64_t left_at = 0;
+    std::uint8_t status = 0;       // PLAYER_STATUS
+    std::uint64_t grace_until = 0;
     std::uint8_t hero_left = protocol::kHvUnlimited;
     std::uint8_t villain_left = protocol::kHvUnlimited;
   };

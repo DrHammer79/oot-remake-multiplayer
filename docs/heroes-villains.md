@@ -241,11 +241,17 @@ Hard or not possible now, and why:
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs (nothing
   there is takeable), or the enemy is within "No takes near a Hero" metres (6) of a Hero
   in its scene (the server measures it; a Hero's sight is U16, not checked yet). A refused enemy is not asked again for 2 s.
+- **Shielded Heroes** (human 2026-12-08): a Hero who is downed, in a text box, event, menu or load, dead, or less than
+  5 s back up (or alive again) takes no Villain's hit (the server drops it), and no enemy within 6 m of them is taken,
+  even with "No takes near a Hero" off.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
 - **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
   spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
   (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
   AI where the form stood.
+- **No leaving to dodge a loss** (human 2026-12-08): the press does nothing for 3 s after a hit on the enemy (the
+  server refuses such a leave too and answers `possessed`), and an enemy that dies within 10 s of being left costs the
+  Villain the life as if they had been in it.
 - **No leash** (human 2026-12-08): a Villain chases the Heroes as far as they like within a scene, which matters most
   in the overworld. A new scene or an event ends the possession, and in a dungeon so does another room (a door, a
   shutter, a crawl: the room's actors unload).

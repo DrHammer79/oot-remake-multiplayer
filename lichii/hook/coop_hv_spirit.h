@@ -16,6 +16,7 @@
 
 namespace CoopHvSpirit {
 
+inline constexpr std::uint64_t kLeaveHitMs = 3000;  // no leave this soon after a hit (the server's rule too)
 inline constexpr std::uint64_t kHoldMs = 500;    // the leaving press still held this long: also hop to a Hero
 inline constexpr std::uint64_t kRetryMs = 2000;  // a move refused or failed (the Hero is busy): again after this
 inline constexpr float kBesideM = 8.0f;          // this near a Hero in our scene, a spirit is beside one already
@@ -38,6 +39,7 @@ struct Input {
     bool void_out = false;   // one frame: our Link fell out of the world
     bool boss_room_alone = false;  // our Link is in a boss room that no Hero is in
     std::optional<std::int32_t> life;  // our Link's
+    std::optional<std::uint64_t> hit_at_ms;  // when the enemy we are in last took a hit
     // How the last move asked went, once known (CoopTeleport::TakeRespawnMove).
     std::optional<bool> moved;
     std::uint32_t hop_wait_ms = 0;     // the host's "Wait between hops" (hv_hop_s)
@@ -51,7 +53,7 @@ struct Input {
 struct Output {
     bool release = false;       // leave the enemy now
     std::uint8_t hop_to = 0;    // move our Link beside this player now (0: nobody)
-    std::uint32_t wait_ms = 0;  // the hop button was pressed during the wait: how long is left (for the banner)
+    std::uint32_t wait_ms = 0;  // the button was pressed during a wait (hop, or leaving after a hit): how long is left
     std::optional<std::int32_t> set_life;  // put our Link's life back to this
 };
 

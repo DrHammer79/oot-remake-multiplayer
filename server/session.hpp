@@ -1128,12 +1128,12 @@ class Session {
   // holds for that name whatever key comes with it.
   bool lobby_banned(const std::string& id, const std::string& nickname,
                     std::optional<std::uint32_t> address) const;
-  void on_pvp_hit(ConnectionId id, Connection& c, protocol::Message& message);
+  void on_pvp_hit(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Heroes vs Villains (docs/heroes-villains.md): sides, takes and rounds in hv_.
   void on_possess_ask(ConnectionId id, Connection& c, const protocol::PossessAsk& m, std::uint64_t now_us);
   void hv_send(const HvResult& r);
   // PvP between two players: the side rules with the mode on, else PvP on.
-  bool pvp_between(std::uint8_t attacker, std::uint8_t victim) const;
+  bool pvp_between(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) const;
   void on_dbno_mode(ConnectionId id, Connection& c, const protocol::DbnoMode& m);
   void on_dbno_revive(ConnectionId id, Connection& c, protocol::Message& message);
   void on_boss_heart(ConnectionId id, Connection& c, const protocol::BossHeart& m);

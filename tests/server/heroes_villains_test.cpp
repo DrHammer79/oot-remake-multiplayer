@@ -208,24 +208,71 @@ TEST_CASE("heroes villains: no take of an enemy near a Hero, by the host's metre
   CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::none);
 }
 
+TEST_CASE("heroes villains: no leave just after a hit, a left enemy's death costs the life, shielded Heroes") {
+  constexpr std::uint64_t kS = 1'000'000;
+  HvSettings s = on(1);
+  s.villain_lives = 3;
+  s.near_m = 0;
+  HeroesVillains hv = with(2, s);
+  hv.pick(2, 1, 0);
+  const auto had = hv.left(2);
+  hv.took(2, kEnemy, 1, 0);
+  hv.hit(2, 10 * kS);
+  HvResult r;
+  CHECK(hv.from_owner(2, from_game(PossessStatus::released), 12 * kS, r));
+  CHECK(hv.possessing(2));  // refused: still in, and only that game is told
+  REQUIRE(all_of<PossessState>(r, 2).size() == 1);
+  CHECK(all_of<PossessState>(r, 2)[0].status == PossessStatus::possessed);
+  CHECK(all_of<PossessState>(r).empty());
+  CHECK(hv.from_owner(2, from_game(PossessStatus::released), 13 * kS, r));
+  CHECK_FALSE(hv.possessing(2));
+  hv.removed(kEnemy, 22 * kS);  // 9 s after the leave
+  CHECK(hv.left(2) == had - 1);
+  hv.removed(kEnemy, 22 * kS);  // once
+  CHECK(hv.left(2) == had - 1);
+  hv.took(2, kOther, 1, 30 * kS);
+  hv.from_owner(2, from_game(PossessStatus::released, 0, kOther), 30 * kS, r);
+  hv.removed(kOther, 41 * kS);  // too late to count
+  CHECK(hv.left(2) == had - 1);
+
+  // A Hero in a text box, downed, or just back up: no hit from a Villain and no take near them.
+  hv.took(2, kEnemy, 2, 50 * kS);
+  CHECK(hv.hit_allowed(2, 1, 50 * kS));
+  hv.status(1, status::in_cutscene, 50 * kS);
+  CHECK_FALSE(hv.hit_allowed(2, 1, 50 * kS));
+  CHECK(hv.hit_allowed(1, 2, 50 * kS));  // their own hits still land
+  hv.status(1, 0, 51 * kS);
+  hv.dbno(1, DbnoState::downed, 60 * kS);
+  CHECK_FALSE(hv.hit_allowed(2, 1, 61 * kS));
+  hv.dbno(1, DbnoState::up, 70 * kS);
+  CHECK_FALSE(hv.hit_allowed(2, 1, 74 * kS));
+  CHECK(hv.hit_allowed(2, 1, 75 * kS));
+  hv.from_owner(2, from_game(PossessStatus::released), 80 * kS, r);
+  HvTarget t = kFine;
+  t.shielded_m = 5.0;
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalfos", t, 90 * kS) == PossessReason::near_hero);
+  t.shielded_m = 7.0;
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalfos", t, 90 * kS) == PossessReason::none);
+}
+
 TEST_CASE("heroes villains: who may hit whom") {
   HeroesVillains off;
-  CHECK(off.hit_allowed(1, 2));  // mode off: the session's PvP rules
+  CHECK(off.hit_allowed(1, 2, 0));  // mode off: the session's PvP rules
   HvSettings s = on(2);
   HeroesVillains hv = with(4, s);
   hv.pick(3, 1, 0);
   hv.pick(4, 1, 0);
-  CHECK_FALSE(hv.hit_allowed(1, 2));  // Hero to Hero, friendly fire off
-  CHECK_FALSE(hv.hit_allowed(1, 3));  // to a spirit
-  CHECK_FALSE(hv.hit_allowed(3, 1));  // from a spirit
+  CHECK_FALSE(hv.hit_allowed(1, 2, 0));  // Hero to Hero, friendly fire off
+  CHECK_FALSE(hv.hit_allowed(1, 3, 0));  // to a spirit
+  CHECK_FALSE(hv.hit_allowed(3, 1, 0));  // from a spirit
   hv.took(3, kEnemy, 1, 0);
   hv.took(4, kOther, 1, 0);
-  CHECK(hv.hit_allowed(3, 1));
-  CHECK(hv.hit_allowed(1, 3));
-  CHECK_FALSE(hv.hit_allowed(3, 4));  // Villain to Villain: never
+  CHECK(hv.hit_allowed(3, 1, 0));
+  CHECK(hv.hit_allowed(1, 3, 0));
+  CHECK_FALSE(hv.hit_allowed(3, 4, 0));  // Villain to Villain: never
   s.friendly_fire = true;
   hv.set_settings(s, 0);
-  CHECK(hv.hit_allowed(1, 2));
+  CHECK(hv.hit_allowed(1, 2, 0));
 }
 
 TEST_CASE("heroes villains: rounds start and stop by the host, end each way, refill, and tell every 10 s") {
