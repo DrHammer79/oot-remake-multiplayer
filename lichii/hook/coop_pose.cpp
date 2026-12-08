@@ -798,8 +798,7 @@ struct Snapshot {
     std::vector<SnapTarget> targets;
     std::unique_ptr<std::atomic<std::uint8_t>[]> built;
 };
-std::atomic<const Snapshot*> g_snapshot{nullptr};
-std::atomic<std::uint32_t> g_readers{0};  // wraps inside ApplyAtWorldBuild now (a retired snapshot is freed at 0)
+SnapshotRcu<Snapshot> g_snapshots;  // published by PublishPoses, read by the wraps (ApplyAtWorldBuild); coop_pose.h
 std::atomic<bool> g_world_wrap{false};
 
 std::uint64_t SteadyMs() {
@@ -909,8 +908,7 @@ struct StateData {
     // published before and not freed yet (a wrap was inside); per actor, frames published and built from them this
     // second; actors whose 'not built' line was said (once each).
     std::vector<SnapTarget> staged;
-    std::vector<std::unique_ptr<const Snapshot>> retired;
-    bool retired_said = false;
+    bool retired_said = false;   // (the replaced snapshots themselves: g_snapshots)
     struct BuiltCount {
         unsigned published = 0, built = 0;
         std::uint8_t number = 0;
@@ -1205,7 +1203,7 @@ void ResetForTests() {
     std::lock_guard lock(s.mutex);
     static_cast<StateData&>(s) = StateData();
     g_as_shown.store(0, std::memory_order_relaxed);
-    delete g_snapshot.exchange(nullptr);
+    g_snapshots.Reset();
     g_world_wrap.store(false);
 }
 
@@ -1617,24 +1615,22 @@ void PublishPoses() {
     if (!g_world_wrap.load(std::memory_order_relaxed)) return;
     State& s = S();
     std::lock_guard lock(s.mutex);
-    auto snap = std::make_unique<Snapshot>();
-    snap->made_ms = SteadyMs();
-    snap->targets = std::move(s.staged);
-    s.staged.clear();
-    snap->built = std::make_unique<std::atomic<std::uint8_t>[]>(snap->targets.size());
-    for (std::size_t i = 0; i < snap->targets.size(); ++i) snap->built[i].store(0, std::memory_order_relaxed);
-    // (seq_cst both sides: a wrap that counted itself in before this load holds a pointer, so nothing is freed; one
-    // that counts itself in after it loads the new snapshot, never an old one)
-    const Snapshot* old = g_snapshot.exchange(snap.release());
-    if (old != nullptr) {
-        s.retired.emplace_back(old);
-        Tally(s, *old);
+    // Nothing staged: nothing published (null), so every skeleton build takes the fast path again (audit v4-17 #2).
+    std::unique_ptr<Snapshot> snap;
+    if (!s.staged.empty()) {
+        snap = std::make_unique<Snapshot>();
+        snap->made_ms = SteadyMs();
+        snap->targets = std::move(s.staged);
+        snap->built = std::make_unique<std::atomic<std::uint8_t>[]>(snap->targets.size());
+        for (std::size_t i = 0; i < snap->targets.size(); ++i) snap->built[i].store(0, std::memory_order_relaxed);
     }
-    if (g_readers.load() == 0) {
-        s.retired.clear();
-    } else if (s.retired.size() > 64 && !s.retired_said) {
+    s.staged.clear();
+    // (SnapshotRcu, coop_pose.h: a replaced snapshot is freed once every wrap that may hold it has left)
+    // (Tally runs on the replaced snapshot inside Publish, before its Reclaim can free it: audit v4-17 round 2)
+    g_snapshots.Publish(std::move(snap), [&s](const Snapshot& old) { Tally(s, old); });
+    if (g_snapshots.Held() > 64 && !s.retired_said) {
         s.retired_said = true;
-        Say(s, "the world build's wraps held a snapshot over 64 frames (" + std::to_string(s.retired.size()) +
+        Say(s, "the world build's wraps held a snapshot over 64 frames (" + std::to_string(g_snapshots.Held()) +
                    " not freed yet)");
     }
     const std::uint64_t now = SteadyMs();
@@ -1654,9 +1650,9 @@ void PublishPoses() {
 }
 
 bool ApplyAtWorldBuild(CoopPuppet::Guest& guest, std::uint64_t skeleton) {
-    if (skeleton == 0 || g_snapshot.load(std::memory_order_relaxed) == nullptr) return false;  // (the fast path)
-    g_readers.fetch_add(1);
-    const Snapshot* snap = g_snapshot.load();
+    if (skeleton == 0 || g_snapshots.Empty()) return false;  // (the fast path)
+    const auto pin = g_snapshots.Enter();
+    const Snapshot* snap = pin.snap;
     bool wrote = false;
     if (snap != nullptr) {
         for (std::size_t i = 0; i < snap->targets.size(); ++i) {
@@ -1691,14 +1687,14 @@ bool ApplyAtWorldBuild(CoopPuppet::Guest& guest, std::uint64_t skeleton) {
             break;
         }
     }
-    g_readers.fetch_sub(1);
+    g_snapshots.Leave(pin);
     return wrote;
 }
 
 std::size_t RetiredForTests() {
     State& s = S();
     std::lock_guard lock(s.mutex);
-    return s.retired.size();
+    return g_snapshots.Held();
 }
 
 namespace {
