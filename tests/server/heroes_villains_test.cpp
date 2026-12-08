@@ -657,3 +657,10 @@ TEST_CASE("heroes villains: by default one Villain for every two Heroes, and nob
   CHECK(hv_settings_of({{"coop", "hv_villains", "auto"}}).villains == 0);
   CHECK(hv_settings_of({{"coop", "hv_villains", "4"}}).villains == 4);
 }
+
+TEST_CASE("heroes villains: the hv_more words") {
+  CHECK(hv_settings_of({{"coop", "hv_more", "new,navi"}}).navi_look);  // a word not known is skipped
+  HvSettings s = on();
+  s.navi_look = true;
+  CHECK(hv_settings_of(hv_wire_entries(s)) == s);
+}

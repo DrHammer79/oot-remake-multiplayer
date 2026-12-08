@@ -717,6 +717,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         return;
     }
     if (page == 3) {   // what the sides can do to, and see of, each other
+        choice("Spirit look", s.navi_look ? "Navi" : "Fairy", Act::kHvLook,
+               "What a Villain with no enemy looks like: a healing fairy, or their Navi in a Villain colour.");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
                "On: Villains see the Heroes' name tags, through walls too. Off: Villains see no Hero name tags.");
         choice("Show Villain names",
@@ -2511,6 +2513,7 @@ void Menu::Decide(Act act) {
         Change(act, 0);   // (a toggle: A flips it)
         break;
     case Act::kHvPreset:
+    case Act::kHvLook:
     case Act::kHvVillains:
     case Act::kHvLives:
     case Act::kHvRespawns:
@@ -2711,7 +2714,7 @@ void Menu::Change(Act act, int step) {
         options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kHv: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
+    case Act::kHv: case Act::kHvLook: case Act::kHvPreset: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
@@ -2742,6 +2745,7 @@ void Menu::Change(Act act, int step) {
             s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
                                                                   : coop::protocol::RoundGoal::survive;
             break;
+        case Act::kHvLook: flip(s.navi_look); break;
         case Act::kHvPreset: {
             const int at = HvPresetOf(s);   // (Custom: Right and A to Casual, Left to Match)
             s = HvPreset(at < 0 ? (step < 0 ? 2 : 0) : (at + (step < 0 ? 2 : 1)) % 3, s);

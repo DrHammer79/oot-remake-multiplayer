@@ -36,6 +36,23 @@ void malice_of(const std::string& v, HvSettings& s) {
     from = comma + 1;
   }
 }
+void more_of(const std::string& v, HvSettings& s) {
+  std::size_t from = 0;
+  while (from <= v.size()) {
+    const std::size_t comma = std::min(v.find(',', from), v.size());
+    const std::string word = v.substr(from, comma - from);
+    if (word == "navi") s.navi_look = true;
+    from = comma + 1;
+  }
+}
+std::string more_text(const HvSettings& s) {
+  std::string out;
+  const auto word = [&](bool say, const char* w) {
+    if (say) out += (out.empty() ? "" : ",") + std::string(w);
+  };
+  word(s.navi_look, "navi");
+  return out;
+}
 std::string malice_text(const HvSettings& s) {
   if (!s.malice) return "off";
   return std::to_string(s.malice_start) + ',' + std::to_string(s.malice_s) + ',' +
@@ -93,6 +110,8 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
       s.warn = v == "off" ? HvWarn::off : v == "glow" ? HvWarn::glow : HvWarn::sound;
     } else if (k == "hv_windup_s") {
       s.windup_s = number_or<std::uint8_t>(v, 0, 3, s.windup_s);
+    } else if (k == "hv_more") {
+      more_of(v, s);
     } else if (k == "hv_malice") {
       malice_of(v, s);
     } else if (k == "hv_sides") {
@@ -142,6 +161,7 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
       {id, "hv_warn", s.warn == HvWarn::off ? "off" : s.warn == HvWarn::glow ? "glow" : "sound"},
       {id, "hv_windup_s", std::to_string(s.windup_s)},
       {id, "hv_malice", malice_text(s)},
+      {id, "hv_more", more_text(s)},
   };
   if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
   return out;

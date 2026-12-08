@@ -64,6 +64,8 @@ struct HvSettings {
   std::uint16_t malice_s = 120;              // 0 (off) to 600 seconds for one raise by time
   std::uint8_t malice_loss_pct = 50;         // 0 to 200 (% of a raise) when the Villain's enemy dies
   std::uint8_t malice_hit_pct = 25;          // 0 to 100 (% of a raise) for a hit on a Hero
+  // The rest are words in one key, hv_more (comma separated; a word not known is skipped): other mods share the list.
+  bool navi_look = false;                    // "navi": the spirit looks like the Villain's Navi, not a fairy
   bool operator==(const HvSettings&) const = default;
 };
 

@@ -3262,8 +3262,11 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(m.options().hv.infection);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Villains see Hero names", "Show Villain names",
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Spirit look", "Villains see Hero names", "Show Villain names",
                                                "Takeover warning", "Takeover wind-up"});
+    SelectRow(m, "Spirit look");
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.navi_look);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "Fight lock time", "Counts as engaged",
