@@ -56,7 +56,7 @@ Two ways were weighed:
 2. **The Villain's game** (now the owner):
    - starts its form of the enemy's kind (kill gate skipped in this mode) at the enemy's place, not Link's; the form's
      Life is set to the enemy's life plus the host's bonus life (a share of the enemy's own max life, both in that
-     enemy's own Life units; human answer 8);
+     enemy's own Life units; human answer 8). The form is the Villain variant (below, "One team");
    - hides the real enemy and makes it harmless: first choice, its brain verb set to the one whose container is
      `EnemyBase_EventAIAndHidden` (the game's own "hidden during an event" state; its AI asks no move, enemy-forms.md
      rc3) **[game]**; fallback, the bits the form anchor uses on Link (model shown bit actor+0x4ac 0x800000, our
@@ -95,6 +95,24 @@ its own logic. Possession never takes the real enemy out of that count:
 - a room the game has already cleared has no live enemy to take.
 
 Probe step U7 checks this in a real room before the MVP stands on it.
+
+### One team: real enemies fight beside the possessed one (human answer 7)
+
+Real enemies never attack a possessed enemy; they keep going for the Heroes. A plain form has the player's
+affiliation (`AffiliationRef` of the player's ActorParam, `enemy_forms.py`), so enemies take it for a foe. So:
+
+- **A third variant per kind, `CoopFormVillain_<X>`**: the form (the same driver, verbs and anchor) with the
+  enemy's own `AffiliationRef` and `AttentionSenderRef`, as the Foe keeps them (`FOE_KEEP_COMPONENTS`). Real enemies
+  see one of their own and ignore it; the Hero copies (the player's affiliation) stay their foes. `enemy_forms.py`
+  makes it next to the Foe (`make_villain_variant`), with the form's own `SensorHitParam` (`IsThroughSameAffiliation`
+  false, so a Hero's PvP strike still lands on it). Possession starts the Villain variant, never the plain form.
+- **The Villain's hidden Link** (carried under the form) must not draw enemies either: its perception emitter is
+  turned off for the possession, else enemies swing at the form's place for him **[game, U8]**. Fallback: the spirit
+  and the anchored Link take no hit already, so the only cost is enemies circling the form.
+- **Other games**: they show the Foe copy, which already has the enemy's affiliation, so their own enemies (the ones
+  they own) ignore it the same way.
+- A Hero's hit lands on the Villain variant through PvP (design-form-damage D1); an enemy's stray hit on it is
+  refused by the affiliation (an enemy's attack passes through its own affiliation).
 
 ### The Villain's own Link: the spirit
 
@@ -169,10 +187,30 @@ Hard or not possible now, and why:
 - **Switch**: leave, then run into another. A cooldown after a leave (default 3 s) and after an eject (default 10 s).
 - **The mob dies**: eject, cooldown, the kill is the Hero's (above).
 
-### Winning and losing (human answer 3)
+### Winning and losing (human answers 3, part 2)
 
-- Free play: no rounds, no score. The game is the fight.
-- Later, if wanted: rounds (Heroes survive N minutes, Villains down every Hero at once) and a tally on the banner.
+The point: Heroes play the game against smarter enemies; Villains win by taking the Heroes out. Two modes, a host
+setting:
+
+- **Free play** (default): no rounds, no score. A Hero taken out respawns by down but not out as today (spectate,
+  then up beside a teammate); a Villain whose enemy dies is ejected and takes another after the cooldown. Hero
+  respawns and Villain lives are unlimited unless the host sets a number; a player past their number spectates
+  (Hero: DBNO state 3 with no respawn; Villain: a spirit that cannot take an enemy) until the host turns the mode
+  off and on, or a round starts.
+- **Rounds** (optional, good for dungeons): the host starts a round (`/round` or the Start round row). Every Hero
+  has the Hero respawns, every Villain the Villain lives. A round ends:
+  - **Villains win** when no Hero is up and none has a respawn left (all downed or spectating with 0 left);
+  - **Heroes win** at the round goal: *Survive* (the round length runs out with a Hero up; default) or *Banish*
+    (every Villain has used every life);
+  - the host stops it (`/round stop`): no winner.
+  At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
+  up beside a Hero (the DBNO respawn path), lives and respawns refill, and the next round waits for the host.
+- **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
+  come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in free play
+  only if no Hero has a respawn left; in a round, the round ends with Villains winning instead of the Game Over, and
+  everyone comes back up (rule in `coop_dbno.h`, a pure change with its test).
+- Counting is the server's: it sees each `DBNO_STATE` (a Hero's move to spectating spends a respawn) and each
+  `POSSESS_STATE` died (spends a Villain life), and sends `ROUND_STATE` (584).
 
 ### Hurting whom
 
@@ -188,15 +226,22 @@ Hard or not possible now, and why:
 | Setting | Default | Range |
 |---|---|---|
 | Heroes vs Villains | off | on / off |
-| Villains | 1 | 1 to 15 |
+| Villains (how many) | 1 | 1 to 15 |
+| Villain lives (enemies a Villain may lose) | unlimited | 1 to 20, unlimited |
+| Hero respawns | unlimited (free play), 3 (rounds) | 0 to 20, unlimited |
 | Bonus life of a possessed enemy | 100 % | 0 to 400 % of the enemy's own max life |
+| Hero friendly fire | off | on / off |
+| Rounds | off (free play) | on / off |
+| Round goal | Survive | Survive / Banish |
+| Round length | 10 min | 2 to 60 min |
 | Cooldown after an eject | 10 s | 0 to 60 s |
 | Cooldown after a leave | 3 s | 0 to 30 s |
-| Hero friendly fire | off | on / off |
 
-They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_bonus_pct`, `hv_eject_s`,
-`hv_leave_s`, `hv_friendly_fire`), the same path race mode uses, so no message of their own. The server holds the
-session's values and resets them when the session empties.
+They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
+`hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
+`hv_leave_s`; unlimited is `0` for the two counts), the same path race mode uses, so no message of their own. The
+server holds the session's values and resets them when the session empties. A change while a round runs takes effect
+at the next round. Only the host may change them, and only the host may start or stop a round.
 
 ### Bosses, cutscenes, dungeons and shared progress
 
@@ -213,7 +258,7 @@ session's values and resets them when the session empties.
 
 ## Protocol
 
-Types **580 to 584 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
+Types **580 to 584 used, 585 to 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
 design, renumber if another branch takes them first). 584 is kept for a round score, if rounds come later.
 
 | Type | Name | Channel | Sent by | Body |
@@ -222,17 +267,17 @@ design, renumber if another branch takes them first). 584 is kept for a round sc
 | 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, `u8` act (1 take, 0 release), object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release); else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
-| 584 | (kept) | | | Round score, if rounds come later |
+| 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |
 
 Owner-authoritative: the server decides sides, the take (rules, the owner lock) and the PvP filter. The Villain's game
 (the enemy's owner) decides release and death and the form's life, as it decides its enemy today; every other game
 only hides or shows its copy from `POSSESS_STATE` and shows the Foe from `PLAYER_FORM`.
 
 Server state per session: side per player, the possession per Villain (object id, epoch, since), cooldown end per
-Villain; dropped on leave (a Villain leaving: the object goes back to the normal owner rules, its hidden copies shown
+Villain, the round (state, goal, end time, each player's count left); dropped on leave (a Villain leaving: the object goes back to the normal owner rules, its hidden copies shown
 again on `POSSESS_STATE` released sent by the server for the leaver).
 
-**Version**: protocol 22. A protocol 21 game would skip 580-583 and so keep showing, and fighting, the hidden
+**Version**: protocol 22. A protocol 21 game would skip 580-584 and so keep showing, and fighting, the hidden
 enemy while the Villain's form attacks it; and a protocol 21 server would not filter PvP by side. Both must refuse each
 other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 
@@ -251,10 +296,11 @@ other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 
 The smallest playable slice (human answers 2026-12-08): host setting on/off, the host's number of Villains, Stalchild
 and Moblin plus the dungeon kinds that already have a form and a Foe (Stalfos, Wolfos, Dinolfos), overworld and
-dungeons, free play, touch to possess, bonus life, friendly fire toggle.
+dungeons, touch to possess, the Villain variant (one team with the real enemies), free play and the optional rounds,
+every host option above (Villain lives, Hero respawns, bonus life, friendly fire, round goal and length).
 
 0. **Probe run** (one module-only kit, one game, solo, behind `LICHII_COOP_HV_PROBE=1`; the human runs it): settles
-   U1 to U5 and U7 below. Nothing else is built on a guess.
+   U1 to U5, U7 and U8 below. Nothing else is built on a guess.
 1. **Protocol and server**: types 580-583, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
    number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
    Tests: `tests/protocol/heroes_villains_codec_test.cpp` (each message round trip and every refused field),
@@ -267,8 +313,11 @@ dungeons, free play, touch to possess, bonus life, friendly fire toggle.
    Test: `tests/lichii/heroes_villains_test.cpp`.
 3. **Game glue** (`coop_heroes_villains_game.cpp`): the spirit (hide on others, no hit, pad), the take (form at the
    enemy's place, hide and carry the real enemy), copies hidden from `POSSESS_STATE`, release, death.
-4. **UI**: the side row and host rows in both menus, `/side` on the Commands page, banner lines.
-5. Docs: this file (from design to built), protocol.md (580-584, version 22), sync-coverage.md (possessed enemies),
+4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
+   DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
+   `tests/lichii/dbno_test.cpp` (Villains not up; a round's all-down is no Game Over).
+5. **UI**: the side row and host rows in both menus, `/side` and `/round` on the Commands page, banner lines.
+6. Docs: this file (from design to built), protocol.md (580-584, version 22), sync-coverage.md (possessed enemies),
    play-online.md (the mode), known-issues.md.
 
 **Check in game** (MVP, two games, both child, Hyrule Field at night):
@@ -284,17 +333,20 @@ dungeons, free play, touch to possess, bonus life, friendly fire toggle.
 7. `/side` on B: B is a Hero again, sees and is seen as Link.
 8. Dungeon: in a room whose bars wait on its Stalfos (Forest Temple, adult) B takes the last Stalfos, A kills it: the bars open on
    both screens.
-9. Desync case (the rule exception): a third game C joins while B possesses: C sees the Stalchild, not B's Link.
+9. One team: B takes a Stalchild next to two others: they keep going for A, never for B.
+10. Rounds on, Hero respawns 1, length 2 min: A is taken out twice: the banner says the Villains won; A comes back
+    up; the next `/round` starts with the counts full.
+11. Desync case (the rule exception): a third game C joins while B possesses and a round runs: C sees the
+    Stalchild, not B's Link, and the round's time left.
 
 ## Later phases
 
 | Phase | What | Check in game |
 |---|---|---|
-| 3 | More kinds (all form kinds with a Foe), side on the HUD player block, real enemies do not attack a possessed enemy as a setting (a pack variant with the enemy's affiliation) | Each kind once |
-| 4 | Rounds and win/lose and the tally (584), if wanted | A round ends when every Hero is down |
-| 5 | Turret driver (Deku Baba, Octorok, Deku Scrub), flying kinds after forms phase 4, mini-bosses behind a setting | Each kind once |
+| 3 | More kinds (all form kinds with a Foe), side and counts on the HUD player block | Each kind once |
+| 4 | Turret driver (Deku Baba, Octorok, Deku Scrub), flying kinds after forms phase 4, mini-bosses behind a setting | Each kind once |
 
-## UNKNOWNs (game runs only; the probe settles U1-U5 and U7)
+## UNKNOWNs (game runs only; the probe settles U1-U5, U7 and U8)
 
 - **U1**: setting a placed enemy's brain verb to its event/hidden one hides it and stops its AI asking moves, with no
   fault; and giving the old verb back resumes it.
@@ -306,6 +358,8 @@ dungeons, free play, touch to possess, bonus life, friendly fire toggle.
 - **U6**: real enemies attacking the possessed form (it has the player's affiliation): fun or a problem (owner call).
 - **U7**: a dungeon room's "defeat all enemies" wait keeps waiting while its last enemy is hidden, and opens on its
   death through U4's path.
+- **U8**: the Villain variant (the enemy's affiliation) is ignored by real enemies and still takes a Hero's PvP
+  strike; and the anchored Link with its perception emitter off draws no enemy.
 
 ## Human answers (2026-12-08)
 
@@ -315,6 +369,9 @@ dungeons, free play, touch to possess, bonus life, friendly fire toggle.
 4. The host sets how many Villains; players switch side easily at any time.
 5. Dungeons on from the start; the room-clear case is solved in the MVP.
 6. Hero friendly fire off by default, host toggle.
-7. Default kept for now: real enemies may attack a possessed enemy (as they attack a form today).
+7. No: real enemies do not attack a possessed enemy; they fight beside it against the Heroes ("One team").
 8. The enemy's own life plus a host-set bonus life.
-9. Default kept for now: the kill counts for the Hero who landed it.
+9. Yes: the kill counts for the Hero who landed it.
+10. Purpose: Heroes fight smarter enemies while they play; Villains win by taking the Heroes out.
+11. An optional round mode (good for dungeons) next to free play; host options for Villain lives, Hero respawns,
+    the number of Villains, friendly fire, bonus life, rounds on/off with goal and length.
