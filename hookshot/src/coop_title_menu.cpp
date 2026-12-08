@@ -351,6 +351,30 @@ std::string Options::RandomRoomName(std::uint64_t seed) {
     return std::string(word) + "-" + std::to_string(digits);
 }
 
+namespace {
+
+std::string LowerWord(std::string v) {
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return v;
+}
+
+// The words as local-coop.ps1 reads them (Get-KitLocalPlan).
+std::string LocalLayoutWord(const std::optional<std::string>& v) {
+    const std::string w = LowerWord(v.value_or(std::string()));
+    for (const char* known : {"auto", "monitors", "side", "stacked", "quarters", "tile", "free"}) {
+        if (w == known) return w;
+    }
+    return {};
+}
+
+std::string LocalFitWord(const std::optional<std::string>& v) {
+    const std::string w = LowerWord(v.value_or(std::string()));
+    if (w == "16:9" || w == "16x9" || w == "169") return "16:9";
+    return w == "fill" ? w : std::string();
+}
+
+}  // namespace
+
 Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     Options o;
     if (const auto v = IniGet(coop_ini, "name"); v && NameOk(*v)) {
@@ -385,6 +409,9 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     o.pvp = !pvp_line || On(pvp_line);
     o.party_wait = !Off(IniGet(options_ini, "party_wait"));   // (on unless turned off: owner 2026-11-29)
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
+    o.local_layout = LocalLayoutWord(IniGet(options_ini, "local_layout"));
+    o.local_fit = LocalFitWord(IniGet(options_ini, "local_fit"));
+    o.local_split = LowerWord(IniGet(options_ini, "local_split").value_or(std::string())) == "on";
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
     o.race = On(IniGet(options_ini, "race"));
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
@@ -486,6 +513,13 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = chat_key == "T" ? IniUnset(o, "LICHII_COOP_CHAT_KEY") : IniSet(o, "LICHII_COOP_CHAT_KEY", chat_key, false);
     o = show_players ? IniSet(o, "LICHII_COOP_SHOW_PLAYERS", "1", false) : IniUnset(o, "LICHII_COOP_SHOW_PLAYERS");
     o = IniSet(o, "pvp", pvp ? "on" : "off", true);
+    // (Local co-op's rows: written once a row changed them; else the line stays as the player wrote it)
+    if (!local_layout.empty() && LocalLayoutWord(IniGet(o, "local_layout")) != local_layout) {
+        o = IniSet(o, "local_layout", local_layout, true);
+    }
+    if (!local_fit.empty() && LocalFitWord(IniGet(o, "local_fit")) != local_fit) {
+        o = IniSet(o, "local_fit", local_fit, true);
+    }
     o = party_wait ? IniUnset(o, "party_wait") : IniSet(o, "party_wait", "off", true);   // (on, the default: no line)
     if (On(IniGet(o, "approve_joins")) != approve_joins) {   // (Co-op settings' Approve joins; unchanged: as written)
         o = approve_joins ? IniSet(o, "approve_joins", "on", true) : IniUnset(o, "approve_joins");

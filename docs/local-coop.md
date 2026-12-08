@@ -61,6 +61,18 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
 - `local_players` (2-4, the window's count; a 0.13.x `hookshot\local-players.txt` is still read once
   for it and no longer written).
 
+### From the game
+
+Multiplayer > Local co-op has two rows for these keys, in the pause tab and in the overlay menu:
+**Layout** (`local_layout`) and **Picture** (`local_fit`). They save to `coop-options.ini`; nothing is
+written until a row is changed. In split screen (`local_split = on`) the one-monitor layouts and Picture
+are not offered: those belong to the game's own views.
+
+**Start the games** opens no window and uses the saved choice. When every game runs, the row reads
+**Place the windows** and puts each running game where the plan says. A full-screen window that the plan
+wants as a window, or on another monitor, leaves full screen first; one already right is left alone, and
+`free` moves nothing. A running game keeps its picture shape until it is started again.
+
 ## How it is built
 
 | Part | How |
