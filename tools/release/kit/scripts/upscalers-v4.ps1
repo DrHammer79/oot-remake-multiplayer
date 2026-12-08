@@ -77,8 +77,12 @@ function Get-SquadalaUpscalerArgs([string]$ProfileDir, [string[]]$Add = @(), [st
 
 # The license question, once per run (design 4.2): the builder's notice, then "Type yes". A start nobody can type into
 # never asks and never accepts. Tests: $script:SquadalaLicenseAnswer, a scriptblock returning the typed line.
+# $script:SquadalaLicenseAsked: whether the last call got an answer typed (yes or no), so a start that could not ask
+# does not count as asked (longshot-install.ps1 install.json upscalers_asked).
 $script:SquadalaLicenseAnswer = $null
+$script:SquadalaLicenseAsked = $false
 function Read-SquadalaLicenseYes([string]$Name) {
+    $script:SquadalaLicenseAsked = $false
     $u = $script:SquadalaUpscalers[$Name]
     Write-Host ''
     Write-Host "$($u.Label) ($($u.Card)): Squadala's builder downloads $($u.Company)'s files, under $($u.Company)'s own license:" -ForegroundColor Yellow
@@ -92,7 +96,56 @@ function Read-SquadalaLicenseYes([string]$Name) {
         if (Get-Command Clear-KitKeysAhead -ErrorAction SilentlyContinue) { [void](Clear-KitKeysAhead) }
         $line = [string](Read-Host "  Type yes to accept $($u.Company)'s license and build with $($u.Label) (Enter = no)")
     }
+    $script:SquadalaLicenseAsked = $true
     return ($line.Trim() -match '^(?i)(y|yes|j|ja)$')
+}
+
+# install.json upscalers_asked (design-v4-dlss P2): the upscalers the start (or a .bat) asked the license of, yes or no.
+# Only whether it was asked: the choice itself lives in the profile. A hashtable name -> $true.
+function Get-SquadalaUpscalersAsked($Was) {
+    $h = @{}
+    if ($Was -and $Was.upscalers_asked) { foreach ($p in $Was.upscalers_asked.PSObject.Properties) { if ($p.Value -eq $true) { $h[$p.Name] = $true } } }
+    return $h
+}
+
+# Sets (or with -Clear removes) $Name in install.json's upscalers_asked; nothing when there is no install.json.
+function Set-SquadalaUpscalerAsked([string]$SqHome, [string]$Name, [switch]$Clear) {
+    $was = Read-SquadalaInstallJson $SqHome
+    if (-not $was) { return }
+    $h = [ordered]@{}
+    foreach ($p in $was.PSObject.Properties) { $h[$p.Name] = $p.Value }
+    $asked = Get-SquadalaUpscalersAsked $was
+    if ($Clear) { $asked.Remove($Name) } else { $asked[$Name] = $true }
+    $h['upscalers_asked'] = $asked
+    Write-SquadalaInstallJson $SqHome $h
+}
+
+# The upscalers the player's own Longshot builds with ($Base: longshot-find.ps1 Read-LongshotInstall, its Upscalers
+# from Get-SquadalaBaseUpscalers), plus the answers of the 0.13 kit (hookshot\dlss.txt, fsr4.txt, xess.txt).
+function Get-SquadalaWantedUpscalers([string]$Kit, $Base) {
+    $out = @()
+    if ($Base) { $out += @($Base.Upscalers | ForEach-Object { ([string]$_).ToLowerInvariant() }) }
+    foreach ($n in $script:SquadalaUpscalers.Keys) {
+        if ($Kit -and (Test-Path -LiteralPath (Join-Path $Kit "hookshot\$n.txt") -PathType Leaf)) { $out += $n }
+    }
+    return @($out | Where-Object { $script:SquadalaUpscalers.Contains($_) } | Select-Object -Unique)
+}
+
+# The start's one question per upscaler (design-v4-dlss P2 step 2): for each upscaler the player's Longshot builds
+# with that Squadala's profile does not have and that was never asked, Read-SquadalaLicenseYes once. Returns the
+# arguments for THIS build (Get-SquadalaUpscalerArgs: the whole list, the yes vendors' licenses; none when no yes).
+# $Asked (Get-SquadalaUpscalersAsked) gets every upscaler someone answered for; a start nobody can type into asks
+# nothing and records nothing.
+function Get-SquadalaStartUpscalerArgs([string]$Kit, $Base, [string]$ProfileDir, [hashtable]$Asked) {
+    $mine = @(Get-SquadalaUpscalers $ProfileDir)
+    $yes = @()
+    foreach ($n in @(Get-SquadalaWantedUpscalers $Kit $Base)) {
+        if ($mine -contains $n -or $Asked[$n]) { continue }
+        if (Read-SquadalaLicenseYes $n) { $yes += $n }
+        if ($script:SquadalaLicenseAsked) { $Asked[$n] = $true }
+    }
+    if (-not $yes) { return @() }
+    return @(Get-SquadalaUpscalerArgs $ProfileDir $yes @())
 }
 
 # True when the game folder of $Layout holds the vendor's file the builder places (runtimes.rs place lists).
@@ -110,30 +163,54 @@ function Get-SquadalaNewestBuildLog([string]$Cache) {
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
 }
 
-# The kit's lines for what the newest build.log says about the upscalers $Names (one place for these words: the .bat path
-# now, the start path in phase P2). The text form of build.log has no error codes (build-core report.rs renders an
-# Error as "error: <text>"), so the builder's own sentences are matched:
+# What the newest build.log says about the upscalers $Names (all three when none given): one { Name; Code; Line } per
+# upscaler it names, Line the kit's words (one place for them: the .bat path and the start, longshot-install.ps1).
+# build.log is what the builder's reporter wrote (longshot-builder main.rs run_build: log.rs Tee of its output). Our
+# builds use --output user, whose text has no codes (build-core report.rs: an Error is "error: <text>", a Warning
+# "warning: <text>"), so the builder's own sentences are matched; a --output json log line
+# ({"type":"error","code":"download_failed","text":...}) is read by its code. The vendor is told by its text:
 #   download_failed (runtimes.rs:531-542): "<url of the vendor's repo> could not be downloaded"
 #   license_not_accepted (runtimes.rs:447-457): "... Accept the license to build with it (--accept-licenses <vendor>)"
 #   upscaler_dropped (build.rs:503-514): "<name> is left out of this update"
-function Get-SquadalaUpscalerFailLine([string]$Cache, [string[]]$Names) {
+function Get-SquadalaUpscalerEvents([string]$Cache, [string[]]$Names = @()) {
+    if (-not $Names) { $Names = @($script:SquadalaUpscalers.Keys) }
     $log = Get-SquadalaNewestBuildLog $Cache
-    if (-not $log) { return '' }
-    $text = @(Get-Content -LiteralPath $log.FullName -ErrorAction SilentlyContinue)
+    if (-not $log) { return @() }
+    $seen = @()   # { Code; Text } per line that is one of the three
+    foreach ($l in @(Get-Content -LiteralPath $log.FullName -ErrorAction SilentlyContinue)) {
+        $code = ''; $text = [string]$l
+        $t = $text.Trim()
+        if ($t.StartsWith('{')) {
+            try { $j = $t | ConvertFrom-Json } catch { $j = $null }
+            if ($j -and $j.code) { $code = [string]$j.code; $text = [string]$j.text }
+        } elseif ($text.Contains('could not be downloaded')) { $code = 'download_failed' }
+        elseif ($text.Contains('Accept the license to build with it')) { $code = 'license_not_accepted' }
+        elseif ($text.Contains('is left out of this update')) { $code = 'upscaler_dropped' }
+        if ($code -in @('download_failed', 'license_not_accepted', 'upscaler_dropped')) { $seen += [pscustomobject]@{ Code = $code; Text = $text } }
+    }
     $out = @()
     foreach ($n in $Names) {
         $u = $script:SquadalaUpscalers[$n]
         if (-not $u) { continue }
-        $repo = "/$($u.Repo)/"
-        if ($text | Where-Object { $_.Contains('could not be downloaded') -and $_.Contains($repo) }) {
-            $out += "$($u.Label) needs the internet once to download $($u.Company)'s files. Try again online, or run ""$($u.Bat)"" $($u.Off) to build without it."
-        } elseif ($text | Where-Object { $_.Contains('Accept the license') -and $_.Contains("--accept-licenses $($u.Vendor))") }) {
-            $out += "$($u.Label): its license is not accepted for this version. Run ""$($u.Bat)"" to accept it, or ""$($u.Bat)"" $($u.Off)."
-        } elseif ($text | Where-Object { $_.Contains("$n is left out of this update") }) {
-            $out += "$($u.Label) was left out: $($u.Company)'s files changed. ""$($u.Bat)"" adds it back (asks for the license again)."
+        $hit = $seen | Where-Object {
+            ($_.Code -eq 'download_failed' -and $_.Text.Contains("/$($u.Repo)/")) -or
+            ($_.Code -eq 'license_not_accepted' -and $_.Text.Contains("--accept-licenses $($u.Vendor))")) -or
+            ($_.Code -eq 'upscaler_dropped' -and $_.Text.Contains("$n is left out of this update"))
+        } | Sort-Object { @('download_failed', 'license_not_accepted', 'upscaler_dropped').IndexOf($_.Code) } | Select-Object -First 1
+        if (-not $hit) { continue }
+        $line = switch ($hit.Code) {
+            'download_failed' { "$($u.Label) needs the internet once to download $($u.Company)'s files. Try again online, or run ""$($u.Bat)"" $($u.Off) to build without it." }
+            'license_not_accepted' { "$($u.Label): its license is not accepted for this version. Run ""$($u.Bat)"" to accept it, or ""$($u.Bat)"" $($u.Off)." }
+            default { "$($u.Label) was left out: $($u.Company)'s files changed. ""$($u.Bat)"" adds it back (asks for the license again)." }
         }
+        $out += [pscustomobject]@{ Name = $n; Code = $hit.Code; Line = $line }
     }
-    return ($out -join [Environment]::NewLine)
+    return $out
+}
+
+# The kit's lines (Get-SquadalaUpscalerEvents) as one text, '' when the log says nothing about $Names.
+function Get-SquadalaUpscalerFailLine([string]$Cache, [string[]]$Names = @()) {
+    return ((@(Get-SquadalaUpscalerEvents $Cache $Names) | ForEach-Object { $_.Line }) -join [Environment]::NewLine)
 }
 
 # The .bat's v4 action (design section 3): $Name on (asks the license, one build) or -Off (one build without it), on player 1's

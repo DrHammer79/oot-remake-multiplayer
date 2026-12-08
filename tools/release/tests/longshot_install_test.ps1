@@ -124,20 +124,20 @@ try {
     Check (@(Find-LongshotInstalls $sa).Count -eq 1) 'install.json''s remembered folder is looked at first'
     $env:SQUADALA_LOCALAPPDATA = $lad
 
-    # --- 8. The profile: made once, upscalers kept, saves/settings/env copied, not mods/trust ---
+    # --- 8. The profile: made once, no upscalers or licenses copied (design-v4-dlss P2), saves/settings/env copied, not mods/trust ---
     $sqp = Join-Path $root 'sq-profile-test\profile'
     $from = Join-Path $profs 'p-0a1b2c3d'
-    Check (New-SquadalaProfile $sqp $from 'D:\oot.nup' @()) 'profile made'
+    Check (New-SquadalaProfile $sqp $from 'D:\oot.nup') 'profile made'
     $j = Get-Content -Raw -LiteralPath (Join-Path $sqp 'profile.json') | ConvertFrom-Json
-    Check ($j.v -eq 1 -and $j.name -eq 'Squadala' -and $j.game -eq 'D:\oot.nup' -and (@($j.upscalers) -join ',') -eq 'fsr4' -and $j.language -eq 'en' -and $j.copy_of -eq 'p-0a1b2c3d') 'profile.json {v, name, game, upscalers (theirs), language, copy_of}'
+    Check ($j.v -eq 1 -and $j.name -eq 'Squadala' -and $j.game -eq 'D:\oot.nup' -and -not $j.upscalers -and -not $j.licenses -and $j.language -eq 'en' -and $j.copy_of -eq 'p-0a1b2c3d') 'profile.json {v, name, game, language, copy_of}: not their upscalers or licenses'
     Check ((Read-Text (Join-Path $sqp 'saves\save\slot_01.bin')) -eq "save of $from" -and (Test-Path (Join-Path $sqp 'settings\settings.ini')) -and (Test-Path (Join-Path $sqp 'longshot_env.txt'))) 'saves, settings, longshot_env.txt copied'
     Check (-not (Test-Path (Join-Path $sqp 'mods')) -and -not (Test-Path (Join-Path $sqp 'trust.json'))) 'their mods and trust.json are not copied (Q2)'
     Write-File (Join-Path $sqp 'saves\save\slot_01.bin') 'played in Squadala'
-    Check (-not (New-SquadalaProfile $sqp $from 'D:\other.nup' @()) -and (Read-Text (Join-Path $sqp 'saves\save\slot_01.bin')) -eq 'played in Squadala') 'an existing Squadala profile is never copied over again'
+    Check (-not (New-SquadalaProfile $sqp $from 'D:\other.nup') -and (Read-Text (Join-Path $sqp 'saves\save\slot_01.bin')) -eq 'played in Squadala') 'an existing Squadala profile is never copied over again'
     $fresh = Join-Path $root 'sq-profile-test\fresh'
-    [void](New-SquadalaProfile $fresh '' 'D:\oot.nup' @('dlss'))
+    [void](New-SquadalaProfile $fresh '' 'D:\oot.nup')
     $j = Get-Content -Raw -LiteralPath (Join-Path $fresh 'profile.json') | ConvertFrom-Json
-    Check ((@($j.upscalers) -join ',') -eq 'dlss' -and -not $j.copy_of) 'no Longshot profile: the installation''s upscalers, no copy_of'
+    Check (-not $j.upscalers -and -not $j.copy_of) 'no Longshot profile: no upscalers, no copy_of'
 
     # --- 9. Program: written beside then moved; the same bytes are not written again ---
     $src = Join-Path $root 'kit-src\Longshot.exe'
@@ -258,6 +258,35 @@ public static class FakeLongshot {
     Check ($script:askedLongshot -eq 0 -and $script:askedGame -eq 0) 'start: nothing asked when Longshot is found'
     $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:OOT_COOP_DESKTOP 'Squadala.lnk'))
     Check ($lnk.TargetPath -eq (Join-Path $kit 'Start Squadala.bat')) 'start: the desktop shortcut runs Start Squadala.bat, not Longshot.exe'
+
+    # --- 12b. design-v4-dlss P2: their Longshot builds with DLSS (version.json) -> asked once, a yes on this build ---
+    Write-File (Join-Path $v400 'version.json') '{"format":1,"id":"stable","version":"4.0.0","dlss":true}'
+    $script:upAsks = 0
+    $script:SquadalaLicenseAnswer = { param($n) $script:upAsks++; 'yes' }
+    # (each start's fake game is waited out, as in 15: a running one holds the program)
+    function Wait-P2Game {
+        $exeP2 = Join-Path $vdir 'Longshot.exe'; $until = [DateTime]::UtcNow.AddSeconds(20)
+        while (-not (Test-Path (Join-Path $vdir 'play.txt')) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+        while (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exeP2 }).Count -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+        Remove-Item -LiteralPath (Join-Path $vdir 'play.txt') -Force -ErrorAction SilentlyContinue
+    }
+    Wait-P2Game
+    [void](Invoke-SquadalaV4Start $kit $source 6>$null); Wait-P2Game
+    $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ($script:upAsks -eq 1 -and ($b[7..10] -join '|') -eq '--upscaler|dlss|--accept-licenses|nvidia' -and $ij.upscalers_asked.dlss) 'p2 start: DLSS asked once; yes -> --upscaler dlss --accept-licenses nvidia on the build; install.json records the ask'
+    [void](Invoke-SquadalaV4Start $kit $source 6>$null); Wait-P2Game
+    $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
+    Check ($script:upAsks -eq 1 -and $b.Count -gt 7 -and $b[7] -notlike '--upscaler*') 'p2 start: the next start asks nothing, builds with no upscaler arguments'
+    $upLog = Join-Path $lad 'Longshot\cache\longshot-builder\work\w9\build.log'
+    Write-File $upLog 'warning: dlss is left out of this update: its license is not accepted for these files.'
+    $o = (Invoke-SquadalaV4Start $kit $source 6>&1 | Out-String)
+    Wait-P2Game
+    $ij = Get-Content -Raw -LiteralPath (Join-Path $env:SQUADALA_HOME 'install.json') | ConvertFrom-Json
+    Check ($o -match 'NVIDIA DLSS was left out' -and -not $ij.upscalers_asked.dlss -and $o -match 'upscalers: built in') 'p2 start: upscaler_dropped -> the line, the ask cleared (asked again next start), the start-log line'
+    Remove-Item -LiteralPath (Join-Path $lad 'Longshot\cache\longshot-builder\work') -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $v400 'version.json')
+    $script:SquadalaLicenseAnswer = $null
 
     # --- 13. A failed build, a running game (123), too little space ---
     $env:FAKE_BUILD_EXIT = '121'
