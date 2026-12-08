@@ -316,6 +316,24 @@ List Read(const std::filesystem::path& profile) {
     return Parse(text);
 }
 
+std::filesystem::path GameFile(const std::filesystem::path& profile) {
+    if (profile.empty()) return {};
+    std::ifstream in(profile / kFile, std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.size() >= kMaxText) return {};
+    const auto v = CoopModJson::Parse(NoBom(text));
+    if (!v || v->kind != CoopModJson::Value::Kind::Object) return {};
+    const CoopModJson::Value* game = nullptr;
+    for (const auto& m : v->object) {
+        if (m.first == "game") game = &m.second;   // a key twice: the last counts (as CoopModJson::Get)
+    }
+    if (game == nullptr || game->kind != CoopModJson::Value::Kind::String || game->string.empty()) return {};
+    const std::string& s = game->string;
+    const std::filesystem::path p(std::u8string(s.begin(), s.end()));
+    return p.is_absolute() ? p : profile / p;
+}
+
 namespace {
 std::mutex g_boot_mutex;
 std::optional<List> g_boot;

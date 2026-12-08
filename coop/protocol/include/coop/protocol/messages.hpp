@@ -1724,6 +1724,10 @@ struct TimeOfDay {
 // out of any group; it is also how a lone object is marked a boss.
 namespace object_group {
 inline constexpr std::uint8_t boss = 1u << 0;  // the member is a boss: 60 s fight lock
+// A boss part with a player of its own (design-boss-sync-adult1 SH5): the server's part_owner spreads such parts of
+// one root over the fit players instead of making them follow the root's owner. A server that ignores it: the part
+// follows its root as before.
+inline constexpr std::uint8_t own_owner = 1u << 1;
 }  // namespace object_group
 
 struct ObjectGroupEntry {

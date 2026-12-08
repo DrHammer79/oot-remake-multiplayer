@@ -1203,7 +1203,7 @@ Error check_group(const ObjectGroup& m) {
   for (const ObjectGroupEntry& e : m.entries) {
     COOP_TRY(check_object_id(e.member));
     COOP_TRY(check_object_id(e.root));
-    if (e.flags & ~object_group::boss) return Error::bad_value;
+    if (e.flags & ~(object_group::boss | object_group::own_owner)) return Error::bad_value;
     members.push_back(e.member);
   }
   std::sort(members.begin(), members.end());

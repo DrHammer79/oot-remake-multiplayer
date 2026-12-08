@@ -90,6 +90,10 @@ std::optional<std::string> AddEntryText(std::string_view text, const Entry& e);
 
 // Reads <profile>/profile.json (no file: an ok empty list).
 List Read(const std::filesystem::path& profile);
+// Longshot 4's game file: <profile>/profile.json's top-level "game" string (the kit writes the player's .nup there,
+// longshot-install.ps1 New-SquadalaProfile), a relative one taken under <profile>. Empty when there is no file, it is
+// not one JSON object, it has no "game" or "game" is not a non-empty string (design-v4-kit-mods-p2b). Never writes.
+std::filesystem::path GameFile(const std::filesystem::path& profile);
 
 // The list the game starts with (design 2.9 P-A "what this run uses"): kept by the boot call (hos_coop_before_mods,
 // before v4's loader reads the file); the Mods page's "Restart needed" compares today's list with it. nullopt: no boot
