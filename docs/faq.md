@@ -27,13 +27,13 @@ That is Longshot building its shaders: the first time it sees an effect or an ar
 
 ## Where are my saves?
 
-In the kit: `Squadala files\hookshot\game\user\save\`. They are your own and stay on your PC; updates keep them. Back up that folder if you want a copy. A guest who joined from the title plays from a copy of the host's save in a co-op save folder; their own saves are untouched ([setup.md](setup.md)).
+From 0.14.0: `%LOCALAPPDATA%\Squadala\profile\saves\` (paste that into Explorer's address bar; it is outside the kit folder). In 0.13 kits they were in the kit's `hookshot\game\user\save\`; the first 0.14.0 start copies those slots over once, so back up the new folder, not the old one. They are your own and stay on your PC; updates keep them. Back up that folder if you want a copy. A guest who joined from the title plays from a copy of the host's save in a co-op save folder; their own saves are untouched ([setup.md](setup.md)).
 
 We never ship save files, keys, firmware or the game in a release or in this repository: each player uses their own.
 
 ## I started longshot.exe and cannot see my friend
 
-Always start with **Start Squadala.bat** (`bash start-squadala.sh` on Linux), never `longshot.exe`. You do not need your own Longshot build: the kit builds its own game, in its `hookshotgame` folder, with co-op inside. A Longshot you built or downloaded yourself has no co-op at all, so it cannot see anyone. The kit's own `longshot.exe` started by hand has co-op, but not what the start file adds (the puppet pack that gives the others their Link and colours, your settings, the update check), so the game's chat says "This game was not started with Start Squadala.bat" and the others may show as names only. Close the game and start the kit with Start Squadala.bat (the **Play OoT Co-op** shortcut on your desktop does the same). Your saves are not touched either way.
+Always start with **Start Squadala.bat** (`bash start-squadala.sh` on Linux), never `longshot.exe`. You do not need your own Longshot build: the kit builds its own game with co-op inside (from 0.14.0 in `%LOCALAPPDATA%\Squadala`; 0.13 kits: in the kit's `hookshot\game` folder). A Longshot you built or downloaded yourself has no co-op at all, so it cannot see anyone. The kit's own `longshot.exe` started by hand has co-op, but not what the start file adds (the puppet pack that gives the others their Link and colours, your settings, the update check), so the game's chat says "This game was not started with Start Squadala.bat" and the others may show as names only. Close the game and start the kit with Start Squadala.bat (the **Squadala** shortcut on your desktop does the same (0.13 kits: **Play OoT Co-op**)). Your saves are not touched either way.
 
 ## Start Squadala.bat or Start OoT Co-op.bat?
 
@@ -65,4 +65,4 @@ Yes, always. Every session has a join password, which Host makes by itself each 
 
 ## The other players are all green, or my colours do not show
 
-The colours are drawn with the puppet pack, which the kit makes from your own game by itself (on the first start, and again after an update that changes it). If the start said it could not make the pack, start the kit again; the log `longshot_log.txt` (in `hookshot\game\bin\`) says which pack the game loaded. Pick your own colours in the Multiplayer tab, **Customize Link**.
+The colours are drawn with the puppet pack, which the kit makes from your own game by itself (on the first start, and again after an update that changes it). If the start said it could not make the pack, start the kit again; the game's log says which pack the game loaded (from 0.14.0: `%LOCALAPPDATA%\Squadala\profile\squadala-run.log`; 0.13 kits: `longshot_log.txt` in `hookshot\game\bin\`). Pick your own colours in the Multiplayer tab, **Customize Link**.
