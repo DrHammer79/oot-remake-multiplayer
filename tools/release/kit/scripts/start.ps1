@@ -138,7 +138,7 @@ foreach ($o in $others) {
 $reused = Copy-KitGameFilesFrom $kit $others
 if ($reused) { Write-Host "Your game file (from the other kit): $reused" }
 
-# 5b. Problem reports (problem-send.ps1, problem-report.ps1, docs/problem-reports.md): asked once (default no, 20 s):
+# 5b. Problem reports (problem-send.ps1, problem-report.ps1, docs/problem-reports.md): asked once (default yes, 20 s; owner 2026-12-08):
 # send the masked report of a game that had a co-op problem or a crash to the Squadala! team after it closes. With yes,
 # the sessions since the last report are queued and sent in a hidden window (never waited for); with no, the local
 # reports as before (problem-report.cmd on). Nothing here stops the start.
