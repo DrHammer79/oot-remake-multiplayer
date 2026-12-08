@@ -1924,6 +1924,9 @@ TEST_CASE("bad object groups are refused") {
   CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
   Bytes own;
   CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
+  Message own_back;  // and the bit comes back on decode
+  CHECK((decode(own, own_back) == Error::none &&
+         own_back == Message{ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}}));
   CHECK(encode(ObjectGroup{17, {{a, c, 0}}}, out) == Error::bad_value);
   CHECK(encode(ObjectGroup{0, {{a, ObjectId{ObjectKind::placed, 1, 2}, 0}}}, out) ==
         Error::bad_value);  // a placed id with a maker

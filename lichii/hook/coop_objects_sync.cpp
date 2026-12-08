@@ -743,8 +743,16 @@ bool IsBoss(std::string_view name) {
 std::optional<std::size_t> BossPartRoot(std::string_view part, const proto::Vec3& at,
                                         const std::vector<std::string_view>& names,
                                         const std::vector<proto::Vec3>& places) {
-    if (!IsBossPart(part) || names.size() != places.size()) return std::nullopt;
-    const GroupPart* rule = PartOf(part);
+    if (!IsBossPart(part)) return std::nullopt;
+    return PartOwnerRoot(*PartOf(part), at, names, places);
+}
+
+std::optional<std::size_t> PartOwnerRoot(const GroupPart& part, const proto::Vec3& at,
+                                         const std::vector<std::string_view>& names,
+                                         const std::vector<proto::Vec3>& places) {
+    // SH5: an own_owner part's owner is its own (the server's part_owner), never its root's.
+    if (part.own_owner || names.size() != places.size()) return std::nullopt;
+    const GroupPart* rule = &part;
     for (const std::string_view root : rule->roots) {
         std::optional<std::size_t> best;
         float best_d2 = 0.0f;

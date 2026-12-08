@@ -2450,8 +2450,11 @@ void Session::on_object_group(ConnectionId id, Connection& c, const ObjectGroup&
       // Row 149: a member first listed a moment ago (a boss part each game
       // makes as its boss moves) takes its root's owner now, with no ask:
       // its root's owner runs it from its first frame (CoopObjects'
-      // BossPartRoot), and that game has its own of it.
-      if (config_.part_fresh_us != 0 && member.first_at != 0 && now_us - member.first_at <= config_.part_fresh_us &&
+      // BossPartRoot), and that game has its own of it. SH5: never an
+      // own_owner part (its game is part_owner's pick, and BossPartRoot
+      // gives it no root): a fresh tentacle is not moved to the root's
+      // owner and back again.
+      if (config_.part_fresh_us != 0 && !member.own_owner && member.first_at != 0 && now_us - member.first_at <= config_.part_fresh_us &&
           root.owner && member.owner && *member.owner != *root.owner && !member.ask && !member.removed &&
           !member.projectile && has_loaded(*root.owner, member)) {
         std::uint8_t old_owner = 0;

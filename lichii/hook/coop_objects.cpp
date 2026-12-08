@@ -3311,6 +3311,7 @@ public:
             // Row 149: a boss part (King Dodongo's roll centre, Bongo Bongo's hands, ...) is run by its root's
             // owner from its first frame, not by the server's owner of the part until the group link has moved
             // it (a roll centre is made anew for each roll: its first owner was whichever game listed it first).
+            // SH5: never an own_owner part (Morpha's tentacles): BossPartRoot gives none, the server's owner holds.
             std::vector<std::string_view> names;
             std::vector<coop::protocol::Vec3> places;
             for (const Seen& s : seen) {
