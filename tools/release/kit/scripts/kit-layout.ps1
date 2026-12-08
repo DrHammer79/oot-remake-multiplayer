@@ -639,6 +639,17 @@ function Undo-KitLayoutMove([string]$Top, [int]$StopAfter = -1) {
             Undo-KitLayoutSteps $Top $sec
             $sec = if ($sec.Start -gt 0) { Read-KitLayoutJournal $Top $sec.Start } else { $null }
         }
+        # What is left in home with no journal line goes to the top too, merged (Move-KitLayoutBack): player items made
+        # after the move (an update's backup-*\, stay-on-version.txt, a new previous\<version>\ ...; old updaters look for
+        # them at the top) and what the new version made inside its own folders (the staged own files are gone from them:
+        # hookshot\built\ and hookshot\logs\ of a kit unzipped clean, never moved). Then home can go. Before the journal
+        # leaves, so a stop here runs this again.
+        foreach ($item in @(Get-ChildItem -LiteralPath $homeDir -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $n = $item.Name
+            if (-not ($KitLayoutPlayerItems -contains $n -or $n -match $KitLayoutPlayerPattern -or ($item.PSIsContainer -and $KitOldDirs -contains $n))) { continue }
+            Move-KitLayoutBack $Top (Join-Path $KitHomeName $n) $n
+            Test-KitLayoutStop
+        }
     } finally { $KitLayoutStopper.At = -1 }
     # The one delete: a top previous\<new>\ holds only the kit's own staged files of an earlier undo of the same version
     # (only while the stage is still in home: after a stop past its move, previous\<new>\ IS this undo's stage).

@@ -111,7 +111,7 @@ function Resolve-KitTop([string]$Dir) {
     if ($parent -and $leaf -ieq $KitToolsName -and (Test-Path -LiteralPath (Join-Path $parent $KitHomeName) -PathType Container)) { return $parent }
     if ($parent -and $leaf -ieq $KitHomeName -and (Test-Path -LiteralPath (Join-Path $d 'scripts\start.ps1')) -and
         (Test-Path -LiteralPath (Join-Path $parent $KitToolsName) -PathType Container)) { return $parent }
-    # (an old kit's own tools\ folder, the same name as Tools\: the release Update.bat dropped in there finds its kit)
+    # (an old kit's own tools folder, the same name as Tools: the release Update.bat dropped in there finds its kit)
     if ($parent -and $leaf -ieq $KitToolsName -and (Test-Path -LiteralPath (Join-Path $parent 'scripts\start.ps1') -PathType Leaf)) { return $parent }
     return $d
 }
@@ -815,6 +815,38 @@ function Copy-KitFile([string]$From, [string]$To) {
     }
 }
 
+# Runs $Do (the tidy-up, or it backwards) with this run's log (Start-KitUpdateLog: hookshot\logs\start-log.txt, held
+# open by the transcript) closed when it is inside the kit folder: Windows cannot move a folder holding an open file, so
+# the move of hookshot\ between the top and home failed and every old -> clean update was rolled back. The log goes on
+# where its folder is afterwards (home or the top; OOT_COOP_START_LOG follows it for the start that runs next).
+function Invoke-KitLogAside([string]$KitDir, [scriptblock]$Do) {
+    $rel = ''
+    if ($script:KitUpdateLog) {
+        $top = [System.IO.Path]::GetFullPath($KitDir).TrimEnd('\') + '\'
+        $full = [System.IO.Path]::GetFullPath($script:KitUpdateLog)
+        if ($full.StartsWith($top, [StringComparison]::OrdinalIgnoreCase)) {
+            try { Stop-Transcript -ErrorAction Stop | Out-Null; $rel = $full.Substring($top.Length) } catch { }
+        }
+    }
+    try { & $Do } finally {
+        if ($rel) {
+            $sub = if ($rel.StartsWith("$KitHomeName\", [StringComparison]::OrdinalIgnoreCase)) { $rel.Substring($KitHomeName.Length + 1) } else { $rel }
+            $to = ''
+            foreach ($c in (Join-Path $KitDir "$KitHomeName\$sub"), (Join-Path $KitDir $sub)) {
+                if (Test-Path -LiteralPath (Split-Path -Parent $c) -PathType Container) { $to = $c; break }
+            }
+            $script:KitUpdateLog = ''
+            if ($to) {
+                try {
+                    Start-Transcript -LiteralPath $to -Append -Force -ErrorAction Stop | Out-Null
+                    $script:KitUpdateLog = $to
+                    if ($env:OOT_COOP_START_LOG) { $env:OOT_COOP_START_LOG = $to }
+                } catch { }
+            }
+        }
+    }
+}
+
 # A file at the top (a launcher): written beside it and renamed over it, so the name always exists (a stop never leaves
 # half a "Start Squadala.bat").
 function Copy-KitFileAside([string]$From, [string]$To) {
@@ -851,8 +883,20 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
                           [string[]]$Leave = @(), [bool]$NoOptions = $false, [bool]$Layout = $false, [bool]$Back = $false) {
     $NewKit = [System.IO.Path]::GetFullPath($NewKit).TrimEnd('\')
     $KitDir = [System.IO.Path]::GetFullPath($KitDir).TrimEnd('\')
+    # A tidy-up stopped half way (the window closed during an update to a clean kit) is finished first, before anything
+    # is written: its next moves expect the folder as it left it (an old tools\ renamed aside for Tools\: writing Tools\
+    # first made a second folder and the resumed move stopped on it), and every path below is then where it stays. It
+    # only goes forward, as the start's own resume does.
+    if ($Layout) {
+        $j0 = Read-KitLayoutJournal $KitDir
+        if ($j0 -and -not $j0.Done -and -not $j0.UndoNew) { Invoke-KitLogAside $KitDir { $n0 = 0; Complete-KitLayoutSection $KitDir $j0 ([ref]$n0) } }
+    }
     $newClean = Test-KitClean $NewKit
-    $curHome = Get-KitHomeDir $KitDir           # where the player's items are now (an old top until the tidy-up)
+    # Where a player's item is now: going to a clean kit ($Layout) it is at the top until the tidy-up moves it, also when
+    # a stopped update already wrote home's new scripts (Get-KitHomeDir then says home: the player's coop-options.ini
+    # was missed there, the default one written, and the tidy-up kept that one and put the player's in leftovers\).
+    $atHome = Get-KitHomeDir $KitDir
+    $playerDir = { param([string]$Rel) if ($Layout -and (Test-Path -LiteralPath (Join-Path $KitDir $Rel))) { $KitDir } else { $atHome } }
     $left = @{}
     foreach ($k in $Leave) { if (Test-Path -LiteralPath (Join-Path $KitDir $k) -PathType Leaf) { $left[$k.ToLowerInvariant()] = $true } }
     $newFiles = Get-KitInstallOrder @(Get-KitFiles $NewKit | Where-Object { -not (Test-KitPlayerPath $_) -and -not $left.ContainsKey($_.ToLowerInvariant()) })
@@ -876,7 +920,7 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
     foreach ($rel in $newFiles) {
         $sub = if ($rel.StartsWith("$KitHomeName\", [StringComparison]::OrdinalIgnoreCase)) { $rel.Substring($KitHomeName.Length + 1) } else { $rel }
         if (-not $sub.StartsWith('tools\puppet_pack\', [StringComparison]::OrdinalIgnoreCase)) { continue }
-        $old = Join-Path $curHome $sub
+        $old = Join-Path (& $playerDir $sub) $sub
         if (-not (Test-Path -LiteralPath $old) -or
             (Get-FileHash -LiteralPath $old).Hash -ne (Get-FileHash -LiteralPath (Join-Path $NewKit $rel)).Hash) {
             $script:PackToolChanged = $true
@@ -895,7 +939,7 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
     $toolsMade = -not (Test-Path -LiteralPath (Join-Path $KitDir $KitToolsName))
     $script:LayoutText = @()
     $script:ShadersMoved = $false
-    $shaders = Join-Path $curHome $ShaderCache
+    $shaders = Join-Path (& $playerDir $ShaderCache) $ShaderCache
     $shadersBackup = Join-Path $Backup $ShaderCache
     try {
         # From here until the end, the kit is between two versions.
@@ -916,8 +960,9 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
             }
         }
         # The player's options: kept, with the new switches added behind '#' (where they are now: the tidy-up moves them).
-        $mine = Join-Path $curHome 'coop-options.ini'
-        $mineRel = if ($curHome -ne $KitDir) { "$KitHomeName\coop-options.ini" } else { 'coop-options.ini' }
+        $mineDir = & $playerDir 'coop-options.ini'
+        $mine = Join-Path $mineDir 'coop-options.ini'
+        $mineRel = if ($mineDir -ne $KitDir) { "$KitHomeName\coop-options.ini" } else { 'coop-options.ini' }
         $tmpl = Join-Path (Get-KitHomeDir $NewKit) 'coop-options.ini'
         if ($NoOptions) {
             # (kept as it is)
@@ -948,7 +993,7 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
             while ($group -lt $g) {
                 Stop-KitForTest $(if ($group -eq 0) { 'home' } else { 'tools' })
                 $group++
-                if ($group -eq 2 -and $Layout) { [void](Save-KitLayoutLaunchers $KitDir); Stop-KitForTest 'copies' }
+                if ($group -eq 2 -and $Layout) { Invoke-KitLogAside $KitDir { [void](Save-KitLayoutLaunchers $KitDir) }; Stop-KitForTest 'copies' }
             }
             $dest = Join-Path $KitDir $rel
             if (-not $saved.Contains($rel)) { $created.Add($rel) }
@@ -958,13 +1003,13 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
         while ($group -lt 2) {
             Stop-KitForTest $(if ($group -eq 0) { 'home' } else { 'tools' })
             $group++
-            if ($group -eq 2 -and $Layout) { [void](Save-KitLayoutLaunchers $KitDir); Stop-KitForTest 'copies' }
+            if ($group -eq 2 -and $Layout) { Invoke-KitLogAside $KitDir { [void](Save-KitLayoutLaunchers $KitDir) }; Stop-KitForTest 'copies' }
         }
         Stop-KitForTest 'top'
         # (4) + (5): the old top tidied (a clean top: nothing to do; a stopped tidy-up: finished).
         if ($Layout) {
             $stopAfter = if ($env:OOT_COOP_UPDATE_KILL -match '^layout:(\d+)$') { [int]$Matches[1] } else { -1 }
-            $script:LayoutText = @((Invoke-KitLayoutMove $KitDir $stopAfter).Text)
+            Invoke-KitLogAside $KitDir { $script:LayoutText = @((Invoke-KitLayoutMove $KitDir $stopAfter).Text) }
             Stop-KitForTest 'moved'
         }
         foreach ($rel in $gone) { Remove-Item -LiteralPath (Join-Path $KitDir $rel) -Force }
@@ -987,7 +1032,9 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
         # where this run found them.
         if ($Layout) {
             try {
-                for ($j = Read-KitLayoutJournal $KitDir; $j -and $j.Start -ge $journalStart; $j = Read-KitLayoutJournal $KitDir) { Undo-KitLayoutSection $KitDir $j }
+                Invoke-KitLogAside $KitDir {
+                    for ($j = Read-KitLayoutJournal $KitDir; $j -and $j.Start -ge $journalStart; $j = Read-KitLayoutJournal $KitDir) { Undo-KitLayoutSection $KitDir $j }
+                }
             } catch { $lost.Add("the tidy-up of this folder ($KitHomeName\$($KitLayoutJournalName): $($_.Exception.Message))") }
         }
         if ($script:ShadersMoved) {
@@ -1300,7 +1347,8 @@ function Invoke-KitSwitch([string]$Dir, [string]$Source, [string]$To, [string]$M
     $hadEmu = Test-Path -LiteralPath (Join-Path (Get-KitHomeDir $Dir) 'emulator\lichii.exe')
     if (-not $srcClean -and $curClean) {
         Write-KitMarker $Dir $from $To $true
-        $notes = @(Undo-KitLayoutForBack $Dir)
+        Invoke-KitLogAside $Dir { $script:BackNotes = @(Undo-KitLayoutForBack $Dir) }
+        $notes = @($script:BackNotes)
         $restored = Get-KitVersion $Dir
         if (-not (Test-KitSafeVersion $restored)) { $restored = '' }
         if ($restored -and (Compare-KitVersion $restored $To) -eq 0) {
@@ -1318,7 +1366,11 @@ function Invoke-KitSwitch([string]$Dir, [string]$Source, [string]$To, [string]$M
         $from = $restored; $saveFrom = $restored
     }
     $backup = Join-Path $(if ($srcClean) { Join-Path $Dir $KitHomeName } else { $Dir }) ('backup-' + $(if ($from) { $from } else { 'old' }))
-    if (Test-Path -LiteralPath $backup) { $backup += '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') }
+    # (a name in use at the top or in home: across the layout change the tidy-up moves the other one in beside it)
+    $leafB = Split-Path -Leaf $backup
+    if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath (Join-Path $Dir $leafB)) -or (Test-Path -LiteralPath (Join-Path $Dir "$KitHomeName\$leafB"))) {
+        $backup += '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    }
     $h = Get-KitHomeDir $Dir
     # (a Hookshot-only kit has no emulator: the old emulator's cache stays in emulator\user, the player's)
     $newEmu = (Test-Path -LiteralPath (Join-Path $Source 'emulator\lichii.exe')) -and
@@ -1720,6 +1772,7 @@ function Invoke-KitGameRepair([string]$KitDir) {
 # that runs this (OOT_COOP_START_LOG, play.ps1 stopped its own meanwhile), or, from Update.bat, a new
 # <kit>\hookshot\logs\start-log.txt with the one before kept as start-log.1.txt. Not for -Check, -Status or -Tidy (a
 # start's quiet look while its own log is open). Never stops the update.
+$KitUpdateLog = ''
 function Start-KitUpdateLog([string]$KitDir) {
     try {
         $log = $env:OOT_COOP_START_LOG
@@ -1731,6 +1784,7 @@ function Start-KitUpdateLog([string]$KitDir) {
             if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $logDir 'start-log.1.txt') -Force -ErrorAction Stop }
         }
         Start-Transcript -LiteralPath $log -Append -Force -ErrorAction Stop | Out-Null
+        $script:KitUpdateLog = $log
         return $true
     } catch {
         return $false
@@ -1740,7 +1794,12 @@ function Start-KitUpdateLog([string]$KitDir) {
 if (-not $NoRun) {
     if (-not ($Check -or $Status -or $Tidy)) {
         [void](Disable-KitQuickEdit)
-        [void](Start-KitUpdateLog (Get-KitHomeDir (Get-KitRunTop)))
+        # (where hookshot\logs\ is now: an old top's until the tidy-up moves it to home, so a stopped update goes on with
+        # the same log, and never makes a second hookshot\logs\ beside a moved one: the resumed move then stops on it)
+        $logTop = Get-KitRunTop
+        $logAt = if (Test-Path -LiteralPath (Join-Path $logTop "$KitHomeName\hookshot\logs") -PathType Container) { Join-Path $logTop $KitHomeName }
+                 elseif (Test-Path -LiteralPath (Join-Path $logTop 'hookshot') -PathType Container) { $logTop } else { Get-KitHomeDir $logTop }
+        [void](Start-KitUpdateLog $logAt)
     }
     try {
         $code = Invoke-KitUpdate
