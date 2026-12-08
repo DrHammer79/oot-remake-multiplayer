@@ -605,7 +605,8 @@ struct HealTargetView {
 inline std::optional<HealTargetView> ReadOnePlayerSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                        std::uint64_t slot, std::uint64_t id_field,
                                                        const std::vector<std::uint64_t>& theirs,
-                                                       const std::set<std::uint32_t>& gone_ids, bool take_none) {
+                                                       const std::set<std::uint32_t>& gone_ids, bool take_none,
+                                                       bool take_other = false) {
     HealTargetView v;
     v.slot = slot;
     std::uint64_t cell = 0;
@@ -631,7 +632,8 @@ inline std::optional<HealTargetView> ReadOnePlayerSlot(Guest& guest, std::uint64
         }
         if (v.kind == HealTargetKind::other && gone_ids.count(v.cur) != 0) v.kind = HealTargetKind::copy;
     }
-    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none);
+    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none) ||
+             (v.kind == HealTargetKind::other && take_other);
     return v;
 }
 // Row 504 / 527 (reports/design-fix-527.md 3a): the heal target M+0x468 against our Link's life receiver
@@ -648,12 +650,18 @@ inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t 
 }
 // Row 522 (reports/design-fix-522.md 4b): the game's player id M+0x480 against our Link's actor id [link+0x18].
 // `theirs`: every actor of another player (as the heal keeper's list); their +0x18 is the actor id the setup writes.
+// fix-dpad-shortcuts: in a co-op session (take_none) ANY other id is taken back too, not only a listed one. The only
+// writer of M+0x480 is a Player's setup (main+0x2e6e86c, no condition), so while our Link lives another id is always a
+// wrong one; a copy whose setup ran before the Director listed it (a create request still in flight, a Pvp/carry
+// Player, a copy dropped before it was bound) left "the player" on that id until our next reload (player log #530:
+// 0xdbb 'names none of the other players' actors: left' for ~4000 lines): D-pad shortcuts, equip and triggers dead.
+// Solo (take_none false) is untouched. M+0x468 keeps the listed-only rule (its setup write is conditional).
 inline std::optional<HealTargetView> ReadPlayerIdSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                       const std::vector<std::uint64_t>& theirs,
                                                       const std::set<std::uint32_t>& gone_ids = {},
                                                       bool take_none = false) {
     return ReadOnePlayerSlot(guest, main_base, link, addr::kMgrPlayerId, addr::kActorLinkId, theirs, gone_ids,
-                             take_none);
+                             take_none, take_none);
 }
 // Row 504 round 2 (review-504 s6 row504-far): what the heal keeper remembers for the whole co-op session (not one
 // Link's life: a far player's copy is deleted, often before our Link changes scene). Cleared when the co-op session
