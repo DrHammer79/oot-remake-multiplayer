@@ -10,6 +10,7 @@
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
+#include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
@@ -560,11 +561,19 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
     // anim-sync-all P1/P2: each player's copies of their other bodies (their Epona, their shots' stand-ins: the
     // hookshot chain) take those bodies' poses.
     {
-        auto targets = CoopRide::PoseTargets(CoopSpawn::TheDirector().Live());
+        const auto live = CoopSpawn::TheDirector().Live();
+        auto targets = CoopRide::PoseTargets(live);
         auto shots = CoopSpawn::TheDirector().PoseTargets();
         targets.insert(targets.end(), shots.begin(), shots.end());
+        // anim-sync P4: each player's enemy form copy takes their form's pose, only at the world build (its own AS
+        // keeps playing FORM_MOVES' moves and would draw over a first-SVC write: none is made without the wrap).
+        if (CoopPose::AtWorldBuild() && CoopPose::FormPoseOn()) {
+            auto forms = CoopFormCopiesGame::PoseTargets(live);
+            targets.insert(targets.end(), forms.begin(), forms.end());
+        }
         CoopPose::WriteCopies(guest, targets, now_ms);
     }
+    CoopPose::PublishPoses();  // anim-sync P4: the frame's writes to the world build's wrap (nothing without it)
     // carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): the proof the holder's poses take. A
     // line when a real Player starts taking its player's poses, then one a second: frames written, and whether the
     // game kept the bone written the frame before (kept) or its own animation put its bone over it (overwritten).
@@ -588,8 +597,11 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         } else if (++s_holder_frames % 60 == 0) {
             const CoopPose::ActorWrites w = CoopPose::TakeWritesOf(holder->actor);
             Say(who + " real Player's poses, last 60 frames: " + std::to_string(w.written) + " written, " +
-                std::to_string(w.none) + " none came, " + std::to_string(w.refused) + " refused; the game kept " +
-                std::to_string(w.kept) + ", put its own over " + std::to_string(w.overwritten));
+                std::to_string(w.none) + " none came, " + std::to_string(w.refused) + " refused; " +
+                (CoopPose::AtWorldBuild() ? "its world was built from them " + std::to_string(w.kept) + ", not " +
+                                                std::to_string(w.overwritten)
+                                          : "the game kept " + std::to_string(w.kept) + ", put its own over " +
+                                                std::to_string(w.overwritten)));
         }
     }
 }

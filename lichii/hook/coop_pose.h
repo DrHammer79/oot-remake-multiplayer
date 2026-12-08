@@ -450,4 +450,28 @@ bool DrivesCopy(std::uint8_t number, std::uint32_t skeleton, std::uint64_t now_m
 bool DrivesCopyActor(std::uint64_t actor, std::uint64_t now_ms);
 bool CopyPoseOn();  // LICHII_COOP_COPY_POSE (default on)
 
+// anim-sync P4 (design-anim-sync-p4-r3; Longshot's actors.md "Posing" found the same step): the write point. The calc
+// thread's writes (OnCalcFrame's puppets, the holder real Player and held pieces, WriteCopies' copies) were made at the
+// first SVC, before the actor's AS wrote its locals again and before the world matrices were built from them, so an
+// AS-driven actor (a form copy, a real Player, a POSE_AS puppet) drew its own AS (probe-anim-p4: 'world follows ours
+// 1/60'). With the world wrap (HOS_COOP_WRAP_POSE_WORLD: v3 patch 0082, v4 patches-v4 0033) those writes are only
+// prepared: PublishPoses hands the frame's posed bones to the game threads as one immutable snapshot, and the wrap
+// writes them into the skeleton's locals at the entry of its world build (ApplyAtWorldBuild), after its AS and before
+// the matrices. Navi's pose (WriteNavi, row 316: proved at the first SVC) stays a direct write.
+// Hookshot's world hello: whether this game has the wrap (false: the first-SVC writes as before, form copies none).
+void SetWorldWrap(bool in);
+bool AtWorldBuild();
+// Calc thread, once a frame after the pose writes (Director::PoseFrame): the prepared writes published (none: empty).
+void PublishPoses();
+// Any game thread, the wrap's phase 0 (x0 = the skeleton object): the newest snapshot's bones for that skeleton written
+// into its locals, only when its local array and bone count are still the ones the snapshot was prepared from (a
+// skeleton address reused by another model gets nothing) and the snapshot is fresh (kSnapshotMaxMs). True: written.
+bool ApplyAtWorldBuild(CoopPuppet::Guest& guest, std::uint64_t skeleton);
+inline constexpr std::uint64_t kSnapshotMaxMs = 250;
+// P4: another player's enemy form copy (SourceKind::form) takes their form's pose. LICHII_COOP_FORM_POSE=0 turns that
+// part off (on by default; LICHII_COOP_COPY_POSE=0 turns every copy off).
+bool FormPoseOn();
+// Tests only: snapshots retired and not yet freed (a reader was inside), and the published count.
+std::size_t RetiredForTests();
+
 }  // namespace CoopPose
