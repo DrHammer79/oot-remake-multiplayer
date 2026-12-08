@@ -1461,8 +1461,122 @@ function Get-KitV4LocalSet([int]$Player, [int]$Fps, [switch]$Full) {
     return $s
 }
 
+# ---- Player N's mods (fix-v4-local-pack): a real copy of player 1's mods\ in player N's profile ----
+# Longshot 4 never follows a link (api disk.rs: a junction or symlink is EntryKind::Other), so player N's game reads
+# only folders that really are in <profileN>\mods. Longshot's own `mod add <folder>` cannot put them there: it reads the
+# whole folder into memory, at most MOD_MAX = 512 MiB (modtool sources.rs read_folder; the co-op pack is ~712 MB), and
+# writes it to mods\<owner~name> (service.rs add_file/folder_name), not to the mods\coop-puppet player 1's list names.
+# So every mod of player 1's (each folder and .lsmod in mods\ but _* ones, which Longshot skips: the pack being made,
+# mods\_coop-puppet.new) is mirrored at the same name: hard links to player 1's files (same disk: no space, no time),
+# else copies (one line, after a free-space check). Player 1's files are never written in place by the start (the pack
+# is swapped in by a rename, puppet-pack.ps1), so a remade pack shows as a changed listing and is mirrored again.
+# A folder whose listing (name, size, time of each file) is player 1's is left as it is; a mod player 1 no longer has
+# goes; files at the top of mods\ (the module's own coop-mods.settings.json) are player N's own and stay.
+$script:KitLocalLinkFiles = $true   # (tests: $false = no hard links, copies)
+$script:KitLocalFreeBytes = -1      # (tests: the free space of player N's disk; -1 = ask the disk)
+
+function Get-KitLocalModSign([string]$Path) {
+    $i = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $i) { return '' }
+    if (-not $i.PSIsContainer) { return "|$($i.Length)|$($i.LastWriteTimeUtc.Ticks)" }
+    $root = $i.FullName.TrimEnd('\') + '\'
+    [string[]]$rows = @(foreach ($f in $i.EnumerateFiles('*', [System.IO.SearchOption]::AllDirectories)) { "$($f.FullName.Substring($root.Length))|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)" })
+    [Array]::Sort($rows, [StringComparer]::OrdinalIgnoreCase)
+    return ($rows -join "`n")
+}
+
+# Removes a file or folder; a link (junction) is removed alone, never what it points to (.NET's recursive delete removes
+# a reparse point without entering it).
+function Remove-KitLocalModItem([string]$Path) {
+    $i = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $i) { return }
+    if (-not $i.PSIsContainer) { [System.IO.File]::Delete($i.FullName) }
+    elseif ($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { [System.IO.Directory]::Delete($i.FullName, $false) }
+    else { [System.IO.Directory]::Delete($i.FullName, $true) }
+}
+
+function New-KitLocalFileLink([string]$Link, [string]$Target) {
+    if (-not $script:KitLocalLinkFiles) { return $false }
+    if (-not ('KitLocal.HardLink' -as [type])) {
+        try {
+            Add-Type -Namespace KitLocal -Name HardLink -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);'
+        } catch { $script:KitLocalLinkFiles = $false; return $false }
+    }
+    return [KitLocal.HardLink]::CreateHardLink($Link, $Target, [IntPtr]::Zero)
+}
+
+# $From (a mod folder or .lsmod of player 1's) into $To (not there yet): hard links, else copies. { Ok; Copied (bytes); Why }.
+function Copy-KitLocalModTree([string]$From, [string]$To, [int]$Player, [string]$Label) {
+    $src = Get-Item -LiteralPath $From -Force
+    $base = $src.FullName.TrimEnd('\').Length + 1
+    $files = @(if ($src.PSIsContainer) { $src.EnumerateFiles('*', [System.IO.SearchOption]::AllDirectories) } else { $src })
+    $dests = @(foreach ($f in $files) { if ($src.PSIsContainer) { Join-Path $To $f.FullName.Substring($base) } else { $To } })
+    if ($src.PSIsContainer) {
+        New-Item -ItemType Directory -Force -Path $To | Out-Null
+        foreach ($d in $src.EnumerateDirectories('*', [System.IO.SearchOption]::AllDirectories)) { New-Item -ItemType Directory -Force -Path (Join-Path $To $d.FullName.Substring($base)) | Out-Null }
+    }
+    # (one link tried first: a disk without hard links, or another disk, copies them all)
+    $link = $files.Count -gt 0 -and (New-KitLocalFileLink $dests[0] $files[0].FullName)
+    $copied = [long]0
+    if (-not $link) {
+        $need = [long]0; foreach ($f in $files) { $need += $f.Length }
+        $free = [long]$script:KitLocalFreeBytes
+        if ($free -lt 0) { try { $free = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($To)).AvailableFreeSpace } catch { $free = [long]::MaxValue } }
+        $mb = [math]::Ceiling($need / 1MB)
+        if ($need + 64MB -gt $free) { return [pscustomobject]@{ Ok = $false; Copied = 0; Why = "no room to copy it: $mb MB needed, $([math]::Floor($free / 1MB)) MB free" } }
+        if ($files.Count) { Write-Host "Local co-op: player ${Player}: copying $Label ($mb MB)..." }
+    }
+    try {
+        for ($k = $(if ($link) { 1 } else { 0 }); $k -lt $files.Count; $k++) {
+            if ($link -and (New-KitLocalFileLink $dests[$k] $files[$k].FullName)) { continue }
+            [System.IO.File]::Copy($files[$k].FullName, $dests[$k], $true)
+            $copied += $files[$k].Length
+        }
+    } catch { return [pscustomobject]@{ Ok = $false; Copied = $copied; Why = $_.Exception.Message } }
+    return [pscustomobject]@{ Ok = $true; Copied = $copied; Why = '' }
+}
+
+# Player N's mods\ made player 1's (see above). Returns the names it put in again (changed or new).
+function Sync-KitV4LocalMods([string]$Main, [string]$Dir, [int]$Player) {
+    $src = Join-Path $Main 'mods'
+    $dst = Join-Path $Dir 'mods'
+    $done = @()
+    if (-not (Test-Path -LiteralPath $src -PathType Container)) { return $done }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    $want = @{}
+    foreach ($i in @(Get-ChildItem -LiteralPath $src -Force)) {
+        if ($i.Name.StartsWith('_')) { continue }
+        if ($i.PSIsContainer -or $i.Extension -ieq '.lsmod') { $want[$i.Name] = $i }
+    }
+    foreach ($i in @(Get-ChildItem -LiteralPath $dst -Force)) {
+        if (-not ($i.PSIsContainer -or $i.Extension -ieq '.lsmod') -or $want.ContainsKey($i.Name)) { continue }
+        if ($i.Name.StartsWith('_') -and -not $i.Name.StartsWith('_squadala-sync-')) { continue }
+        Remove-KitLocalModItem $i.FullName
+    }
+    foreach ($name in @($want.Keys | Sort-Object)) {
+        $from = $want[$name].FullName
+        $to = Join-Path $dst $name
+        if ((Test-Path -LiteralPath $to) -and ((Get-KitLocalModSign $from) -ceq (Get-KitLocalModSign $to))) { continue }
+        $label = if ($name -eq 'coop-puppet') { 'the co-op pack' } else { $name }
+        $tmp = Join-Path $dst "_squadala-sync-$name"
+        Remove-KitLocalModItem $tmp
+        $r = Copy-KitLocalModTree $from $tmp $Player $label
+        if (-not $r.Ok) {
+            Remove-KitLocalModItem $tmp
+            Remove-KitLocalModItem $to
+            Write-Host "Local co-op: player ${Player}: $label is not in game $Player ($($r.Why)); game $Player starts without it." -ForegroundColor Yellow
+            continue
+        }
+        Remove-KitLocalModItem $to
+        Move-Item -LiteralPath $tmp -Destination $to
+        $done += $name
+    }
+    return $done
+}
+
 # Player N's profile: profile.json written at every start from player 1's (the same game and upscalers, so the same
-# game folder; its own name), settings\ copied once from player 1's, its own saves.
+# game folder; the same mods list, whose paths Sync-KitV4LocalMods makes true in player N's mods\; its own name),
+# trust.json as player 1's (what player 1 accepted for those mods), settings\ copied once from player 1's, its own saves.
 function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     $main = Get-KitV4ProfileDir $Install 1
     $dir = Get-KitV4ProfileDir $Install $Player
@@ -1474,15 +1588,20 @@ function Initialize-KitV4LocalProfile($Install, [int]$Player) {
     Move-Item -LiteralPath "$file.new" -Destination $file -Force
     $set = Join-Path $main 'settings'
     if ((Test-Path -LiteralPath $set) -and -not (Test-Path -LiteralPath (Join-Path $dir 'settings'))) { Copy-Item -LiteralPath $set -Destination (Join-Path $dir 'settings') -Recurse }
-    # (the puppet pack: player N's own copy is still to come, through Longshot's own mod commands. No junction any
-    # more: Longshot 4 never follows a link (api disk.rs: a link is EntryKind::Other), so a mods\ junction is "no mods"
-    # to the game. One an older kit made is removed: our module's ModsRoot follows it and would list player 1's mods.
-    # Only the link goes; Directory.Delete with recursive off never touches the folder it points to.)
+    $trust = Join-Path $main 'trust.json'
+    if (Test-Path -LiteralPath $trust -PathType Leaf) { Copy-Item -LiteralPath $trust -Destination (Join-Path $dir 'trust.json') -Force }
+    elseif (Test-Path -LiteralPath (Join-Path $dir 'trust.json')) { Remove-Item -LiteralPath (Join-Path $dir 'trust.json') -Force }
+    # (No junction any more: Longshot 4 never follows a link (api disk.rs: a link is EntryKind::Other), so a mods\
+    # junction is "no mods" to the game. One an older kit made is removed: our module's ModsRoot follows it and would
+    # list player 1's mods. Only the link goes; Directory.Delete with recursive off never touches the folder it points to.)
     $mods = Join-Path $dir 'mods'
     try {
         $it = Get-Item -LiteralPath $mods -Force -ErrorAction Stop
         if ($it.LinkType -eq 'Junction') { [System.IO.Directory]::Delete($mods, $false) }
     } catch { }
+    # (then player 1's mods into player N's own mods\: the co-op pack, Character Select, randomizer seeds, the player's own)
+    try { [void](Sync-KitV4LocalMods $main $dir $Player) }
+    catch { Write-Host "Local co-op: player ${Player}: player 1's mods were not copied ($($_.Exception.Message)); game $Player starts without them." -ForegroundColor Yellow }
     return $dir
 }
 
