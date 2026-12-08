@@ -274,6 +274,10 @@ bool IsShared(std::string_view name) {
     // Enemy shots (Enemy_MoblinClub_ShockWave is named like an enemy)
     // stay with the spawn sync: the game whose enemy fired one sends it.
     if (CoopEnemyShots::IsEnemyShot(name)) return false;
+    // G-Ba8 (boss-sync-child P3): a lasting beam is each game's own, made and aimed by that game's copy of its maker.
+    // Shared (a boss part by its Enemy_DungeonBoss_ name, or a lone boss group without its part row), a copy game's
+    // beam took the owner's place and verbs: it aimed at the owner's Link and hurt no one there.
+    if (CoopEnemyShots::IsLastingBeam(name)) return false;
     if (name.starts_with("Npc_")) {
         // Each player's own: Navi (the fairy sync has her), the equipment
         // a player or NPC holds, and invisible helpers.
@@ -414,9 +418,10 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"},
              kAny);
         boss("Enemy_DungeonBoss_Dodongo", {"Enemy_BabyDodongo"}, kSummoned);
+        // Not her beam (G-Ba8, boss-sync-child P3): a lasting beam is no part (CoopEnemyShots::IsLastingBeam).
         boss("Enemy_DungeonBoss_Barinade",
              {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
-              "Enemy_DungeonBoss_Barinade_Beam", "Enemy_DungeonBoss_Barinade_Jellyfish"},
+              "Enemy_DungeonBoss_Barinade_Jellyfish"},
              kAny);
         // His painting show (the rider in each painting, the real one and the imitation) is his fight: with its own
         // owner, a copy game's real and fake riders came from another game than the boss (row 114).
