@@ -1,8 +1,8 @@
 # Self-hosted CI runners (the owner's PC)
 
 GitHub's free queue holds our Build runs for hours, so our own runs use the owner's PC:
-3 Linux runners `squadala-wsl-1..3` (label `squadala-wsl`) in a WSL distro of their own,
-`squadala-ci` (Ubuntu 24.04; WSL capped at 20 GB, 24 threads). They run `scope`, `python-tools`
+6 Linux runners `squadala-wsl-1..6` (label `squadala-wsl`) in a WSL distro of their own,
+`squadala-ci` (Ubuntu 24.04; WSL capped at 48 GB, 28 threads). They run `scope`, `python-tools`
 (ubuntu row) and `linux` (gcc, clang, asan, tsan) while the repo variable `COOP_SELF_HOSTED_LINUX`
 is `on`.
 
@@ -46,9 +46,13 @@ no switches). The runners have a WSL distro of their own, `squadala-ci` (in
 `%LOCALAPPDATA%\squadala-ci\wsl`); the owner's `Ubuntu-24.04` (local CI, user `lci`, needs `/mnt/c`)
 is not changed. How `squadala-ci` is locked down:
 
-- `%UserProfile%\.wslconfig` (one VM for every distro, so local CI shares the cap): `memory=20GB` (3 jobs at
-  make -j4), `processors=12` (of 32), `swap=8GB` (a file on the VM's side, not Windows commit), `autoMemoryReclaim=dropCache`.
-  Never raise them: the test lanes need the rest of the commit.
+- `%UserProfile%\.wslconfig` (one VM for every distro, so local CI shares the cap): `memory=48GB`,
+  `processors=28` (of 32), `swap=16GB` (a file on the VM's side, not Windows commit), `autoMemoryReclaim=dropCache`.
+  The owner's decision of 2026-12-08: CI uses as much of the PC (32 threads, 126 GB) as it can while the owner is
+  not on it. These are install-wsl.ps1's upper limits. The test-lane games still go first (memory and disk guard,
+  above).
+- 6 runners (`install-wsl.ps1 -Runners`, 1..9). The `linux` jobs build and run ctest with threads / runners
+  rounded up (28 / 6 = 5) parallel jobs; GitHub's runners keep 4.
 - `/etc/wsl.conf`: no Windows interop (a job cannot start Windows programs as the owner) and no
   Windows drives (`/mnt/c` is gone). install-wsl.ps1 checks both after the restart.
 - Jobs run as `squadala-ci`: no password, no sudo (root in WSL could mount C:), systemd units with
@@ -62,8 +66,8 @@ is not changed. How `squadala-ci` is locked down:
 
 Install (owner, normal PowerShell, not elevated; free commit >= 40 GB):
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci-runner\wsl\install-wsl.ps1`. It copies the
-scripts in, runs `setup.sh` as root, restarts the distro, registers `squadala-wsl-1..3` (token piped on
-stdin only), and registers the logon task `squadala-ci status feed` (`status-feed.ps1`, hidden), whose
+scripts in, runs `setup.sh` as root, restarts the distro, registers `squadala-wsl-1..6` (token piped on
+stdin only; it refuses while a runner is busy, and a second run adds only the missing ones), and registers the logon task `squadala-ci status feed` (`status-feed.ps1`, hidden), whose
 `wsl.exe` also keeps the distro and its runners up. Then switch on:
 `gh api -X POST repos/daurosk/oot-remake-multiplayer/actions/variables -f name=COOP_SELF_HOSTED_LINUX -f value=on`.
 The runners start at logon (the task); the PC must be logged in. Remove: switch off, then for each runner
