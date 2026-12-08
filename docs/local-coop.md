@@ -70,8 +70,10 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
 
 Multiplayer > Local co-op has two rows for these keys, in the pause tab and in the overlay menu:
 **Layout** (`local_layout`) and **Picture** (`local_fit`). They save to `coop-options.ini`; nothing is
-written until a row is changed. In split screen (`local_split = on`) the one-monitor layouts and Picture
-are not offered: those belong to the game's own views.
+written until a row is changed, and a game writes only the row it changed (the games of a PC share the
+file). In split screen (`local_split = on`, 0.13 kits only: Longshot 4 has no split screen, so the line
+counts for nothing there) the one-monitor layouts and Picture are not offered: those belong to the game's
+own views.
 
 **Start the games** opens no window and uses the saved choice. When every game runs, the row reads
 **Place the windows** and puts each running game where the plan says. A full-screen window that the plan
@@ -113,6 +115,9 @@ Choose it **before the games open**, in the setup window of `Start Squadala Loca
 3. Press **Enter**. Each game opens on its monitor. The picture's shape follows that monitor, so a full
    screen is not a narrow band: a game takes the shape of its part of the screen when it starts, which is why the
    choice has to be made before the games open.
+
+**Place the windows** (Multiplayer > Local co-op) moves running games onto their monitors too, but each
+picture keeps the shape it started with until that game is started again.
 
 If you pick a shared layout (side by side, top and bottom, quarters) the games share one monitor in windows.
 

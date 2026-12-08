@@ -390,6 +390,13 @@ public:
     std::size_t selected() const { return selected_; }
     bool typing() const { return typing_; }
     const CoopTitleMenu::Options& options() const { return options_; }
+    // The settings as Show had them (the files' when it was read): Save writes only what differs from them
+    // (Options::WriteChanges), then Saved takes the saved ones as the new base.
+    const CoopTitleMenu::Options& shown() const { return shown_; }
+    void Saved() { shown_ = options_; }
+    // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
+    // Save; the base stays the one Show read.
+    void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
     const std::string& join_text() const { return join_; }
     const std::string& join_ip() const { return join_ip_; }
     const std::string& join_port() const { return join_port_; }
@@ -424,6 +431,10 @@ private:
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
+    // The Local page: this PC's games that run (the session's count where the launcher cannot tell them apart), and
+    // whether every one of the page's count runs (Start places the windows then; else it starts the missing ones).
+    int LocalRunning() const;
+    bool LocalAllRun() const;
     void LauncherLines(std::vector<Line>& out) const;
     void TitleListLines(std::vector<Line>& out, bool off) const;
     void TitleCodeLines(std::vector<Line>& out, bool off) const;
@@ -475,6 +486,8 @@ private:
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
+    CoopTitleMenu::Options shown_;   // options_ as Show had them (shown())
+    bool local_placing_ = false;   // the Local page's Start was pressed while every game ran: Place the windows
     std::string name_before_;      // the name as it was when its typing began
     std::string port_text_;        // port buffer while typing Host / Join Port
     std::string join_;

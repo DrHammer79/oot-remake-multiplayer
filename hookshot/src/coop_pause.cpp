@@ -995,7 +995,9 @@ void Save() {
     const bool kit = CoopTitle::KitOptionsFile() || CoopTitle::PlayerOptionsFile();
     std::string coop = ReadText(CoopIni());
     std::string options = kit ? CoopTitle::ReadKitOptions() : std::string();
-    g_menu.options().Write(coop, options);
+    // (only what this menu changed: games 2 to 4 and the setup window share the kit's coop-options.ini, so a line one of
+    // them wrote since this menu read it stays; audit-v4-21 finding 2)
+    g_menu.options().WriteChanges(g_menu.shown(), coop, options);
     bool ok = WriteText(CoopIni(), coop);
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options) && ok;
@@ -1049,6 +1051,7 @@ void Save() {
     if (!note.empty()) {
         g_menu.SetNote(note);
     }
+    if (ok) g_menu.Saved();   // (the next Save writes only what changes after this one)
 }
 
 // The Settings page's Controller and Keyboard rows (coop_input.h): none without patch 0015.
@@ -2751,9 +2754,10 @@ bool ListRoom() {
 
 void SetListRoom(bool on) {
     MenuLock lock(__func__);
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.list_room = on;
-    g_menu.Show(o);   // (the menu's settings, as its own rows change them)
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     LOG_INFO(Core, "coop: multiplayer tab: this game's room {} the relay's public list when it hosts (from the pause "
                    "menu's Multiplayer page)", on ? "goes on" : "stays off");
     Save();
@@ -2771,9 +2775,10 @@ bool AutoRejoining() {
 bool SetHostPort(int port) {
     MenuLock lock(__func__);
     if (port < 1 || port > 65535) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.host_port = static_cast<std::uint16_t>(port);
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     const bool again = g_doing == "hosting" && !g_coop_on;
     LOG_INFO(Core, "coop: multiplayer tab: the port when hosting is {} now (from the pause menu's Multiplayer page){}", port,
@@ -2789,9 +2794,10 @@ std::string RoomName() {
 bool SetRoomName(const std::string& name) {
     MenuLock lock(__func__);
     if (!name.empty() && !CoopTitleMenu::RoomNameOk(name)) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.relay_room = name;
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     LOG_INFO(Core, "coop: multiplayer tab: the room name {} (from the pause menu's Multiplayer page; from the next "
                    "Host on)", name.empty() ? "cleared" : "set");
@@ -2801,9 +2807,10 @@ bool SetRoomName(const std::string& name) {
 bool SetRelay(const std::string& relay) {
     MenuLock lock(__func__);
     if (!relay.empty() && !CoopTitleMenu::RelayOk(relay)) return false;
-    CoopTitleMenu::Options o = ReadOptions();
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.relay = relay;
-    g_menu.Show(o);
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     Save();
     LOG_INFO(Core, "coop: multiplayer tab: the relay {} (from the pause menu's Multiplayer page)", relay.empty() ? "cleared" : "set");
     return true;
@@ -2811,9 +2818,10 @@ bool SetRelay(const std::string& relay) {
 
 void SetAutoRejoin(bool on) {
     MenuLock lock(__func__);
-    CoopTitleMenu::Options o = ReadOptions();   // (the files' settings: the menu's are defaults until it opens)
+    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    CoopTitleMenu::Options o = g_menu.options();
     o.auto_rejoin = on;
-    g_menu.Show(o);   // (the menu's settings, as its own rows change them)
+    g_menu.Edit(o);   // (this menu's change, as its own rows make them)
     g_auto_rejoin_on = on;
     LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin {} from the pause menu's Multiplayer page", on ? "on" : "off");
     Save();

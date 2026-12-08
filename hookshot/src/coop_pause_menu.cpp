@@ -1043,14 +1043,14 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     }
     // (the games this PC sees, or the players in: Longshot 4's games are not told apart by their program, so only the
     // session counts them there)
-    const int running = std::max(local_.running <= 1 ? std::max(local_.running, local_.joined) : local_.running,
-                                 local ? 1 : 0);
-    const bool missing = !local || running < local_count_;
-    const bool place = !missing;   // (every game runs: the same Start puts their windows where the Layout row says)
+    const int running = LocalRunning();
+    const bool missing = !LocalAllRun();
     if (local_.starting) {
-        out.push_back({Action(place ? "Place the windows" : "Start the games", place ? "Placing..." : "Starting...", true),
+        // (the words of what was pressed: games joining while it starts make every game run, and change nothing)
+        const bool placing = local_placing_;
+        out.push_back({Action(placing ? "Place the windows" : "Start the games", placing ? "Placing..." : "Starting...", true),
                        Act::kLocalStart,
-                       place ? "The windows of this PC's games are being placed."
+                       placing ? "The windows of this PC's games are being placed."
                              : "The other games are starting. Each opens in its own window and joins this one."});
     } else if (missing) {
         // (row 446: a game started alone keeps the picture shape it started with, bars in its half; Start restarts it
@@ -1099,6 +1099,14 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         if (local_.note.empty()) out.push_back({Note("Closing this game ends the session."), Act::kNone, {}});
     }
     if (!local_.note.empty()) out.push_back({Note(local_.note), Act::kNone, {}});
+}
+
+int Menu::LocalRunning() const {
+    return std::max(local_.running <= 1 ? std::max(local_.running, local_.joined) : local_.running, local_.asked > 0 ? 1 : 0);
+}
+
+bool Menu::LocalAllRun() const {
+    return local_.asked > 0 && LocalRunning() >= local_count_;
 }
 
 void Menu::SetLocal(LocalGames local) {
@@ -1318,6 +1326,7 @@ void Menu::Move(int step) {
 
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
+    shown_ = options;
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -2046,6 +2055,7 @@ void Menu::Decide(Act act) {
             break;
         }
         confirm_restart_ = false;
+        local_placing_ = LocalAllRun();   // (the row's words while it works: what this press does)
         request_ = Request{Request::Kind::kLocalStart,
                            std::to_string(local_count_) + (std::exchange(local_reshape_, false) ? " " + Commas(local_.confirm)
                                                                                                     : std::string())};
