@@ -1112,6 +1112,43 @@ nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x010
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# --- fix-shader-prepare-retry: a shader preparation that stopped is tried once more, never in a loop ----------------
+$srRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("squadala-sr-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    $g = Join-Path $srRoot 'game'
+    $fk = Join-Path $g 'cache\longshot_prepare_failed_key.txt'
+    $sk = Join-Path $g 'cache\longshot_prepare_skipped'
+    New-Item -ItemType Directory -Force -Path (Join-Path $g 'cache') | Out-Null
+    $r = Get-SquadalaShaderRetry $g ''
+    Check ($r.Action -eq 'none' -and -not $r.Lines) 'shader retry: a prepared game: nothing said, nothing done'
+    $r = Get-SquadalaShaderRetry '' ''
+    Check ($r.Action -eq 'none') 'shader retry: no game folder yet: nothing'
+    Write-File $fk "key-1`n"; Write-File $sk ''
+    $r = Get-SquadalaShaderRetry $g '' -Restart
+    Check ($r.Action -eq 'later' -and (Test-Path $fk) -and ($r.Lines -join ' ') -match 'next start') 'shader retry: a restart from the game: not tried, the note kept'
+    $r = Get-SquadalaShaderRetry $g ''
+    Check ($r.Action -eq 'retry' -and $r.Key -eq 'key-1' -and -not (Test-Path $fk) -and (Test-Path $sk)) 'shader retry: a stopped preparation: the failed note removed once (the skipped mark left to Longshot)'
+    Check (($r.Lines -join ' ') -match 'stopped' -and ($r.Lines -join ' ') -match 'once more') 'shader retry: one plain line says it'
+    Check ((Get-SquadalaShaderRetryResult $g 'retry' 0) -match 'stopped again') 'shader retry: still skipped after the build: said'
+    Write-File $fk 'key-1'
+    $r = Get-SquadalaShaderRetry $g 'key-1'
+    Check ($r.Action -eq 'tried' -and (Test-Path $fk) -and ($r.Lines -join ' ') -match 'not again') 'shader retry: the same key stopped again: not tried again (no loop)'
+    Write-File $fk 'key-2'
+    $r = Get-SquadalaShaderRetry $g 'key-1'
+    Check ($r.Action -eq 'retry' -and -not (Test-Path $fk)) 'shader retry: a new driver key that stopped: tried once for it'
+    Remove-Item -LiteralPath $sk -Force
+    Check ((Get-SquadalaShaderRetryResult $g 'retry' 0) -match 'prepared again') 'shader retry: prepared after the retry: said'
+    Check ((Get-SquadalaShaderRetryResult $g 'retry' 1) -match 'did not finish') 'shader retry: a build that failed: said'
+    Check ((Get-SquadalaShaderRetryResult $g 'tried' 0) -eq '') 'shader retry: no retry: no end line'
+    Write-File $sk ''
+    $r = Get-SquadalaShaderRetry $g 'key-1'
+    Check ($r.Action -eq 'builder') 'shader retry: skipped with no failed note: Longshot prepares again itself'
+    Write-File $fk '   '
+    Check ((Get-SquadalaShaderRetry $g '').Action -eq 'builder') 'shader retry: an empty note counts as none (shaders.rs failed_before)'
+} finally {
+    Remove-Item -LiteralPath $srRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
 
