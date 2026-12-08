@@ -1963,14 +1963,14 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     pending_ = Pending::none;
 }
 
-// Phase 4: player `number`'s copy is lifted by our Link (GameHolds), or its player lifts or carries something
-// (a bomb, a pot, another player: its main animation has "lift" or "carry", as phase 3 reads our own): its
-// actor is not re-made for a PvP mode change now.
+// Phase 4: player `number`'s copy is carried (PlayerLifted: by our Link, GameHolds, or by another), or its player
+// lifts or carries something (a bomb, a pot, another player: its main animation has "lift" or "carry", as phase 3
+// reads our own): its actor is not re-made for a PvP mode change now.
 static bool CopyBusy(std::uint8_t number, const Target& t) {
-    if (GameHolds() == PlayerOf(number)) return true;  // (row 312: a look donor is its player's copy)
-    // Its player holds something, or is carried (lift-young: the carried pose on every copy of it).
-    return t.anim && (CoopLiftPlayer::OurLinkLifts(std::string_view(t.anim->name)) ||
-                      t.anim->name == CoopLiftPlayer::kCarriedPose);
+    // (row 312: a look donor is its player's copy.) design-carry-free-actions P2: carried by the lift state, not the
+    // carried pose's name (held free, a carried player sends what it really plays).
+    if (PlayerLifted(PlayerOf(number))) return true;
+    return t.anim && CoopLiftPlayer::OurLinkLifts(std::string_view(t.anim->name));
 }
 
 // The live copy keeps its actor: the wanted one differs only by the _Pvp copy and the copy is busy.
@@ -5781,9 +5781,10 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
     const bool carrier = player != 0 && (g_our_carrier.load(std::memory_order_relaxed) == player ||
                                          (player < 32 && (g_third_lifters.load(std::memory_order_relaxed) &
                                                           (1u << player)) != 0));
-    const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
+    // design-carry-free-actions P2: carried by the lift state (PlayerLifted), not the carried pose's name.
+    const bool in_lift = PlayerLifted(player) ||
                          slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
-                         g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
+                         slot.lift_yield.Yielding() ||
                          ThirdHeld(slot) || carrier || slot.release_left.Active();  // (carry-smooth-0121)
     if (in_lift && slot.lift_fresh) {
         slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
@@ -8297,6 +8298,12 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     const bool on = g_watch_places.load();
     g_third_lifters.store(on ? lifters : 0, std::memory_order_relaxed);
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
+}
+
+bool PlayerLifted(std::uint8_t player) {
+    return player != 0 &&
+           (CoopPose::AsShown(player) || g_game_holds.load(std::memory_order_relaxed) == player ||
+            (player < 32 && (g_third_lifted.load(std::memory_order_relaxed) & (1u << player)) != 0));
 }
 
 void SetOurCarrier(std::uint8_t number) {
