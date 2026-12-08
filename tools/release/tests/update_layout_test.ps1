@@ -261,6 +261,7 @@ foreach ($s in 'home', 'tools', 'top', 'gone', 'last') {
     $reach = Test-Reachable $kk
     $r2 = Invoke-Up $kk $to141
     Check ($r1.Code -eq 9 -and $reach -and $r2.Code -eq 0 -and (Get-KitVersion $kk) -eq 'v0.14.1' -and (Get-Top $kk) -eq $CleanTop) "clean kill at '$s': reachable ($reach), second run finishes [$($r2.Text)]"
+    Check ($r2.Text -match 'goes back to v0\.14\.0 ') "clean kill at '$s': Revert is named after the version the update started from"
 }
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

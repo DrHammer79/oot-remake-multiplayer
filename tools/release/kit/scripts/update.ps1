@@ -1663,6 +1663,10 @@ function Invoke-KitUpdate {
         $why = Test-KitNewKit $newKit
         if ($why) { throw "The release zip is not a co-op kit ($why). Nothing changed." }
 
+        # The version kept for Revert: a stopped update may have written the new VERSION.txt already ($mine is then the new
+        # one), so it is the one that update started from, as Invoke-KitSwitch names the backup.
+        $keptVer = if ($unfinished) { Get-KitUnfinishedFrom $dir } else { '' }
+        if (-not $keptVer) { $keptVer = $mine }
         $r = Invoke-KitSwitch $dir $newKit $newest.Tag $mine $back $unfinished
         $n = $r.N; $backup = $r.Backup
         foreach ($l in @($r.Notes)) { if ($l) { Write-Host $l } }
@@ -1690,7 +1694,7 @@ function Invoke-KitUpdate {
         } else {
             if ($r.Kept) {
                 $rel = $r.Kept.Substring($dir.TrimEnd('\').Length).TrimStart('\')
-                Write-Host "Changed your mind? $(Get-KitRevertName $dir) goes back to $mine (kept in $rel)."
+                Write-Host "Changed your mind? $(Get-KitRevertName $dir) goes back to $keptVer (kept in $rel)."
             }
             Write-Host 'Every player needs the same version: tell the others to update too.'
         }
