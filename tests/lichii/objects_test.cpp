@@ -8585,6 +8585,46 @@ TEST_CASE("objects: SH5: an own_owner boss part takes no root's owner in the nat
     }
 }
 
+TEST_CASE("objects: Phase 4: Morpha's tentacle is an own_owner boss part, her Attention actors follow her") {
+    // design-boss-sync-adult1 Phase 4 (SH5): the tentacle's group entry carries own_owner, so the server gives it a
+    // player of its own; the Attention actors stay plain boss parts with Morpha's owner.
+    using CoopObjects::GroupInput;
+    using CoopObjects::GroupPart;
+    using CoopObjects::GroupsOf;
+    const GroupPart* tentacle = CoopObjects::PartOf("Enemy_DungeonBoss_Morpha_Tentacle");
+    REQUIRE(tentacle != nullptr);
+    CHECK(tentacle->boss);
+    CHECK(tentacle->own_owner);
+    REQUIRE(tentacle->roots.size() == 1);
+    CHECK(tentacle->roots[0] == "Enemy_DungeonBoss_Morpha");
+    for (const char* part : {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}) {
+        CAPTURE(part);
+        const GroupPart* rule = CoopObjects::PartOf(part);
+        REQUIRE(rule != nullptr);
+        CHECK(rule->boss);
+        CHECK_FALSE(rule->own_owner);
+    }
+    const proto::ObjectId morpha{proto::ObjectKind::placed, 0, 1};
+    const proto::ObjectId attention{proto::ObjectKind::placed, 0, 2};
+    const proto::ObjectId t1{proto::ObjectKind::placed, 0, 3};
+    const proto::ObjectId t2{proto::ObjectKind::placed, 0, 4};
+    const std::vector<GroupInput> walk{{morpha, "Enemy_DungeonBoss_Morpha", {0, 0, 0}},
+                                       {attention, "Enemy_DungeonBoss_Morpha_Attention", {1, 0, 0}},
+                                       {t1, "Enemy_DungeonBoss_Morpha_Tentacle", {30, 0, 0}},
+                                       {t2, "Enemy_DungeonBoss_Morpha_Tentacle", {-30, 0, 0}}};
+    const auto groups = GroupsOf(walk);
+    std::map<proto::ObjectId, proto::ObjectGroupEntry> by_member;
+    for (const auto& e : groups) by_member[e.member] = e;
+    REQUIRE(by_member.contains(attention));
+    CHECK(by_member[attention].root == morpha);
+    CHECK(by_member[attention].flags == proto::object_group::boss);
+    for (const auto& t : {t1, t2}) {
+        REQUIRE(by_member.contains(t));
+        CHECK(by_member[t].root == morpha);  // still in Morpha's group (fight lock, finish, hits on a part move the root)
+        CHECK(by_member[t].flags == (proto::object_group::boss | proto::object_group::own_owner));
+    }
+}
+
 TEST_CASE("objects: row 149: a boss part never linked sends no boss lock of its own, a root still does") {
     using CoopObjects::GroupInput;
     using CoopObjects::GroupsOf;
