@@ -188,7 +188,7 @@ struct LocalWord {
 };
 constexpr LocalWord kLocalLayouts[] = {
     {"auto", "Auto", "Auto: own monitor each if there are enough, else shared", false},
-    {"monitors", "One monitor each", "Full screen, one monitor each", false},
+    {"monitors", "One monitor each", "One monitor each (full screen or window per player)", false},
     {"side", "Side by side (one monitor)", "Side by side (one monitor)", true},
     {"stacked", "Top and bottom", "Top and bottom (one monitor)", true},
     {"quarters", "Quarters (one monitor)", "Quarters (one monitor)", true},
