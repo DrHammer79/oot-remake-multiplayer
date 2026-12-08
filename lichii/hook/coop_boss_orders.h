@@ -25,9 +25,18 @@
 // ours, its newest skipped order of each type is put into its sister first (and sent, as any order of ours), so the
 // sisters stand where the manager that now decides thinks they do. A game that became a copy starts again from the
 // new owner's newest order of each type.
+//
+// Ganondorf's floor tiles (P3, design-boss-sync-adult2 r4-r6) ride the same carrier with a meaning of their own: his
+// entry is a tiles entry (never mixed with orders). His MetaAI marks every floor tile at his enter (a sweep: ranks by
+// placement hash, the same in every game) and drops some of them on its own (each game's MetaAI picks near its own
+// Link). The tile handler is wrapped (patch 0081, wrap 11): the owner's falls run and set their bit in one mask, sent as
+// his one order (the newest mask is a superset); a copy takes the newest mask whose sweep (n, fold) is its own, skips
+// its own falls from then on and puts each tile of the mask in through the tile's handler, once. A sweep that is not
+// sound (no tile, more than 160, a zero or a twice-seen hash) is not synced: every game's own falls run, as before.
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -36,6 +45,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -68,9 +78,33 @@ inline constexpr std::uint64_t kNodeLastSender = 0x48;
 // The two orders (main+0x2fa43d0 takes both: type & ~1).
 inline constexpr std::uint32_t kTypeState = 0x70210000;
 inline constexpr std::uint32_t kTypeInterval = 0x70210001;
+// Ganondorf's floor tiles (P3): the tile node ExecuteInsideGanonCastleBrokenFloorAI (vtable main+0x49a6db8, slot 39)
+// takes his MetaAI's messages here (ExecuteDungeonBossGanondorfMetaAI sends both). x0 the tile's node, x1 the message.
+// 0x57ce0001 (mark, once per tile at his enter, main+0x2698b60): node+0x4c = 1, the payload u32 to the actor. 0x57ce0000
+// (fall, from his update, main+0x2699bb0): only while node+0x4c <= 1, reads nothing of the message but +4 (main+0x2718fa0:
+// effect, 'Alert', timer 60 + 5 * rand of the game's global xorshift, node+0x4c = 2); its update then drops the tile.
+// The tile node's actor is [[[node + 8] + 8] + 0x1f0], as the sisters' (main+0x2718fc0).
+inline constexpr std::uint64_t kTileReceive = 0x2718ee0;  // main+
+inline constexpr std::uint32_t kTypeTileFall = 0x57ce0000;
+inline constexpr std::uint32_t kTypeTileMark = 0x57ce0001;
+// A tile's placement hash, as the walk reads it (coop_objects.cpp kActorPlacement / kPlacementHash).
+inline constexpr std::uint64_t kActorPlacement = 0x3d8;
+inline constexpr std::uint64_t kPlacementHash = 0x88;
 }  // namespace addr
 
 constexpr bool IsOrder(std::uint32_t type) { return (type & ~1u) == addr::kTypeState; }
+constexpr bool IsTileMessage(std::uint32_t type) { return (type & ~1u) == addr::kTypeTileFall; }
+
+// The one boss whose comp 23 carries the floor tiles (his entry is a tiles entry; every other one carries orders).
+inline constexpr std::string_view kTileBoss = "Enemy_DungeonBoss_Ganondorf";
+
+// The fallen tiles of one sweep as one order (type kTypeTileFall; the wire's 22 bytes, format unchanged):
+// byte 0 n (tiles in the owner's sweep, 1..160), byte 1 fold (XOR of every byte of the sorted hashes), bytes 2-21 the
+// mask, bit i = the tile of hash rank i fell in the owner's game.
+inline constexpr std::size_t kMaxTiles = 160;
+using TileMask = std::bitset<kMaxTiles>;
+Payload TilePayload(std::uint8_t n, std::uint8_t fold, const TileMask& mask);
+void TileOfPayload(const Payload& p, std::uint8_t& n, std::uint8_t& fold, TileMask& mask);
 
 enum class Role : std::uint8_t { owner, copy };
 
@@ -118,6 +152,12 @@ public:
 
     // Ours: the orders our manager gave this part, for its samples (nothing: none, or not ours).
     std::optional<BossOrders> OwnerOrders(std::uint64_t actor) const;
+
+    // The tile wrap (phase 0, patch 0081 wrap 11) of a floor tile's handler: `node` x0, `actor` the tile's actor,
+    // `hash` its placement hash (read for a mark only). A mark always runs and feeds this game's sweep. A fall: ours
+    // (the owner's game) runs and sets the tile's bit; a copy's own fall is skipped (true) once a matching owner mask
+    // came, else it runs. Our own delivery (own_call), an unknown boss or an unswept tile: runs.
+    bool OnTileReceive(std::uint64_t node, std::uint64_t actor, std::uint32_t type, std::uint64_t hash, bool own_call);
     // A copy's: the owner's orders from its samples (coop_objects_sync.cpp BossOrdersIn).
     void Receive(std::uint64_t actor, const BossOrders& orders);
 
@@ -133,8 +173,10 @@ public:
     std::vector<std::string> TakeNotes();
 
 private:
+    enum class Kind : std::uint8_t { orders, tiles };
     struct Entry {
         Member member;
+        Kind kind = Kind::orders;         // fixed when the entry is made: tiles for kTileBoss, else orders
         std::uint64_t node = 0;           // its receive node, as the wrap saw it (0: not seen yet)
         BossOrders mine;                  // ours: what our manager gave it (seq never goes back in this game)
         bool owner_came = false;          // a copy: the owner's orders have come (its own are skipped)
@@ -143,11 +185,54 @@ private:
         std::deque<BossOrder> queue;      // a copy: the owner's orders to put in, oldest first
         std::vector<BossOrder> own_skipped;  // a copy: our own manager's newest skipped order of each type, in order
         std::deque<BossOrder> replay;     // made ours: those, to put in (and keep as ours) before anything else
+        // A tiles entry (all of it belongs to (entry, tile_gen); cleared on a new sweep gen and on a hand-over):
+        std::uint32_t tile_gen = 0;       // the sweep gen the state below is of
+        std::uint32_t tile_seq = 0;       // a copy: the seq of the owner's last tile order taken (0: none)
+        bool tile_came = false;           // a copy: a matching owner mask came (our own falls are skipped)
+        TileMask mine_mask;               // ours: the tiles fallen here (sent as one order)
+        TileMask recv;                    // a copy: the owner's newest mask taken
+        TileMask tiles_done;              // put in through the tile's handler
+        TileMask own_ran;                 // a copy: our own falls that ran before tile_came
+        TileMask carry;                   // made ours: what we had and had not put in yet (delivered as owner)
+        TileMask lost;                    // the tile's node was no longer its: not tried again
+        bool noted_tile_order = false;    // "an order to a tile entry" said
+        bool noted_tile_type = false;     // "a type other than the fall" said
+        bool noted_differs = false;       // (per gen)
+        bool noted_lost = false;          // (per gen)
+    };
+    // This game's sweep of the floor tiles (the marks of one enter of Ganondorf), owning the masks' lifetime.
+    struct Tile {
+        std::uint64_t node = 0;
+        std::uint64_t actor = 0;
+        std::uint64_t hash = 0;
+    };
+    struct Sweep {
+        enum class Status : std::uint8_t { building, ok, fault };
+        std::uint32_t gen = 0;
+        std::vector<Tile> tiles;  // ok: sorted by hash (index = rank)
+        Status status = Status::building;
+        std::uint8_t n = 0;
+        std::uint8_t fold = 0;
+        std::uint64_t last_mark_frame = 0;
+        bool noted_fault = false;
     };
     void Note(std::string text);
     void Forget(Entry& e);
     void DropGame();  // (mutex_ held)
     static bool NodeIsOf(CoopPuppet::Guest& guest, std::uint64_t node, std::uint64_t actor);
+    // Tiles (mutex_ held).
+    void MarkTile(std::uint64_t node, std::uint64_t actor, std::uint64_t hash);
+    void FinishSweep();
+    void NewSweep();  // gen + 1, table cleared
+    void SyncGen(Entry& e);
+    void ClearTiles(Entry& e);
+    void PushTiles(Entry& e);
+    void ReceiveTiles(Entry& e, const BossOrders& orders);
+    void TileHandOver(Entry& e, const Member& m);
+    Entry* TileEntry();
+    int RankOf(std::uint64_t node) const;
+    std::optional<CoopPuppet::Call> MallocCall(std::uint64_t main_base);
+    bool WriteBlock(CoopPuppet::Guest& guest, std::uint32_t sender, std::uint32_t type, const Payload& payload);
 
     mutable std::mutex mutex_;
     bool on_ = false;
@@ -159,9 +244,14 @@ private:
     std::uint64_t block_ = 0;
     bool allocating_ = false;
     bool malloc_failed_ = false;  // this frame's malloc gave nothing: asked again next frame
-    enum class Pending : std::uint8_t { none, malloc, deliver } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, deliver, tile } pending_ = Pending::none;
     std::uint64_t pending_actor_ = 0;
     bool pending_replay_ = false;
+    std::uint32_t pending_tile_gen_ = 0;
+    std::size_t pending_tile_bit_ = 0;
+    Sweep sweep_;
+    std::uint64_t frame_ = 0;  // Step's frames (a sweep's ranks are fixed the frame after its last mark)
+    bool noted_no_tile_entry_ = false;
 };
 
 Table& TheTable();

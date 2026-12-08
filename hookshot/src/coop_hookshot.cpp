@@ -176,6 +176,7 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -607,9 +608,11 @@ void SetBossOrders() {
         return;
     }
     t.SetOn(on);
-    LOG_INFO(Core, "coop: bosses: battle manager orders {} ({})", on ? "shared" : "each game's own",
+    LOG_INFO(Core, "coop: bosses: battle manager orders {} ({}; Ganondorf's floor tiles {})",
+             on ? "shared" : "each game's own",
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
-                                              : "not wrapped in this hookshot.exe");
+                                              : "not wrapped in this hookshot.exe",
+             WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
 }
 
 // Rows 222, 286 (coop_boss_shooter_table.h): the owner's game decides a boss's shots, when this hookshot.exe wraps
@@ -4114,6 +4117,37 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             actor = 0;
         }
         if (!t.OnReceive(x[0], actor, type, payload, t_own_call)) {
+            return 0;
+        }
+        x[0] = 1;
+        return 1;
+    }
+    if (id == HOS_COOP_WRAP_BOSS_TILE && phase == 0) {
+        // Ganondorf's floor tiles (P3, coop_boss_orders.h): a tile's handler (x0 its node, x1 the message: +4 type).
+        // A mark feeds this game's sweep (the tile's placement hash, as the walk reads it); a copy's own fall is
+        // skipped once the owner's matching mask came (1: the handler does not run; x0 1, what it always returns).
+        CoopBossOrders::Table& t = CoopBossOrders::TheTable();
+        namespace oa = CoopBossOrders::addr;
+        std::uint32_t type = 0;
+        if (x[1] == 0 || !CoopRuntime::Read(x[1] + oa::kMessageType, &type, sizeof type) ||
+            !CoopBossOrders::IsTileMessage(type) || !t.On()) {
+            return 0;
+        }
+        std::uint64_t context = 0, owner = 0, actor = 0;
+        if (!CoopRuntime::Read(x[0] + oa::kNodeContext, &context, sizeof context) || context == 0 ||
+            !CoopRuntime::Read(context + oa::kContextOwner, &owner, sizeof owner) || owner == 0 ||
+            !CoopRuntime::Read(owner + oa::kOwnerActor, &actor, sizeof actor)) {
+            actor = 0;
+        }
+        std::uint64_t hash = 0;
+        if (type == oa::kTypeTileMark && actor != 0) {
+            std::uint64_t placement = 0;
+            if (!CoopRuntime::Read(actor + oa::kActorPlacement, &placement, sizeof placement) || placement == 0 ||
+                !CoopRuntime::Read(placement + oa::kPlacementHash, &hash, sizeof hash)) {
+                hash = 0;  // (a zero hash makes the sweep unsound: not synced, as before)
+            }
+        }
+        if (!t.OnTileReceive(x[0], actor, type, hash, t_own_call)) {
             return 0;
         }
         x[0] = 1;
