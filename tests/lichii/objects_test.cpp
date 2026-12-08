@@ -20,6 +20,7 @@
 #include "coop_actor_events.h"
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
+#include "coop_enemy_shots.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
@@ -842,6 +843,33 @@ TEST_CASE("objects: order-puzzle scrubs are each game's own (issue 149)") {
     // The lone scrubs stay shared enemies.
     CHECK(CoopObjects::IsShared("Enemy_Scrub_Deku"));
     CHECK_FALSE(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku"));
+}
+
+TEST_CASE("objects: Barinade's beam is each game's own, no part and not shared (G-Ba8, boss-sync-child P3)") {
+    // Old code: a kAny part of Barinade (her owner's copy in every other game); dropped from the row only, it was
+    // still shared as a lone boss group (its Enemy_DungeonBoss_ name) owned by the first game to list it.
+    constexpr const char* kBeam = "Enemy_DungeonBoss_Barinade_Beam";
+    CHECK(CoopObjects::PartOf(kBeam) == nullptr);
+    CHECK_FALSE(CoopObjects::IsBossPart(kBeam));
+    CHECK_FALSE(CoopObjects::IsShared(kBeam));
+    CHECK(CoopEnemyShots::IsLastingBeam(kBeam));
+    CHECK_FALSE(CoopEnemyShots::IsEnemyShot(kBeam));
+    // Every lasting beam stays out of the objects sync (the related cases: none other is named Enemy_ today).
+    for (const char* beam : {"BeamosBeam", "DungeonBossVolvagia_FireBreath", "Bubble_Green_Bullet_Aura"}) {
+        CAPTURE(beam);
+        CHECK(CoopEnemyShots::IsLastingBeam(beam));
+        CHECK_FALSE(CoopObjects::IsShared(beam));
+    }
+    // Her other parts stay kAny boss parts, still shared.
+    for (const char* part : {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
+                             "Enemy_DungeonBoss_Barinade_Jellyfish"}) {
+        CAPTURE(part);
+        REQUIRE(CoopObjects::PartOf(part) != nullptr);
+        CHECK(CoopObjects::IsBossPart(part));
+        CHECK(CoopObjects::IsShared(part));
+    }
+    CHECK_FALSE(CoopEnemyShots::IsLastingBeam("Enemy_Beamos"));
+    CHECK(CoopObjects::IsShared("Enemy_Beamos"));
 }
 
 TEST_CASE("objects: Business Scrubs are each game's own shop (GitHub 253)") {
