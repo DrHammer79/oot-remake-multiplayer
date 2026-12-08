@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A disk scan kept on a worker thread, so the game's threads never wait for the disk: they ask for a new scan
-// (Request) and read the last finished one (Latest). Without it the 600-frame character check walked the mods folders
-// on the game's present thread: a hitch every 10 s on a hard disk or an SD card.
+// (Request) and read the last finished one (Latest). WriteLater does the same for a small file's writes.
+// Without it the 600-frame character check walked the mods folders on the game's present thread: a hitch every 10 s on
+// a hard disk or an SD card.
 #pragma once
 
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -102,6 +109,48 @@ private:
     bool running_ = false;
     bool stop_ = false;
     std::thread worker_;
+};
+
+// A small file kept on a worker: Write returns at once, the latest text wins, and it goes through a temporary file so
+// a game closed in the middle never leaves a cut file.
+class WriteLater {
+public:
+    using Failed = std::function<void(const char*)>;
+    explicit WriteLater(std::filesystem::path file, Failed failed = {})
+        : file_(std::move(file)), worker_([this] { return WritePending(); }, std::move(failed)) {}
+
+    void Write(std::string text) {
+        {
+            std::lock_guard lock(mutex_);
+            pending_ = std::move(text);
+        }
+        worker_.Request();
+    }
+    std::uint64_t Finished() const { return worker_.Finished(); }   // (tests)
+
+private:
+    bool WritePending() {
+        std::optional<std::string> text;
+        {
+            std::lock_guard lock(mutex_);
+            text.swap(pending_);
+        }
+        if (!text) return false;   // (an earlier pass already took the latest)
+        std::filesystem::path tmp = file_;
+        tmp += ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::trunc);
+            out << *text;
+            out.close();
+            if (!out) throw std::runtime_error("could not be written");
+        }
+        std::filesystem::rename(tmp, file_);
+        return true;
+    }
+    const std::filesystem::path file_;
+    std::mutex mutex_;
+    std::optional<std::string> pending_;   // (mutex_)
+    Scan<bool> worker_;                    // (last: its thread stops before the rest goes)
 };
 
 }  // namespace CoopBackgroundScan

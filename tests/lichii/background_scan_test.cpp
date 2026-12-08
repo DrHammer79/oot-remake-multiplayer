@@ -4,7 +4,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <future>
+#include <random>
+#include <string>
 #include <stdexcept>
 #include <thread>
 
@@ -76,4 +80,29 @@ TEST_CASE("background scan: a scan that throws keeps the one before it and does 
     REQUIRE(Reaches(scan, 3));
     REQUIRE(scan.Latest());
     CHECK(*scan.Latest() == 7);
+}
+
+TEST_CASE("background write: the latest text ends up in the file, whole, and an old file is replaced") {
+    namespace fs = std::filesystem;
+    std::random_device rd;
+    const fs::path dir = fs::temp_directory_path() / ("coop-write-later-" + std::to_string(rd()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "picks.txt";
+    std::ofstream(file) << "old and longer than the new";
+    {
+        CoopBackgroundScan::WriteLater out(file);
+        out.Write("one");
+        out.Write("two");
+        std::string seen;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (seen != "two" && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (out.Finished() == 0) continue;
+            std::ifstream in(file);
+            std::getline(in, seen);
+        }
+        CHECK(seen == "two");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

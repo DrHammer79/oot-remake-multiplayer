@@ -154,6 +154,7 @@
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
+#include "coop_background_scan.h"
 #include "coop_boundary.h"
 #include "coop_world.h"
 #include "coop_char_ages.h"
@@ -4477,12 +4478,17 @@ CoopCharAges::Picks& CharAges() {   // (with g_char_ages_mutex)
     }();
     return picks;
 }
+// (with g_char_ages_mutex, so the writes keep the changes' order; the file is written on a worker)
 void SaveCharAges(const CoopCharAges::Stored& s) {
-    std::ofstream(CharAgesFile(), std::ios::trunc) << CoopCharAges::Format(s);
+    // Never destroyed, as CoopPuppetConfig's character scan.
+    static auto* file = new CoopBackgroundScan::WriteLater(CharAgesFile(), [](const char* what) {
+        LOG_WARNING(Core, "coop: characters: coop-character-ages.txt not saved: {}", what);
+    });
+    file->Write(CoopCharAges::Format(s));
 }
 
 // What the game thread's wraps read (AtSaveLoaded): a copy of the picks and of the installed models, so a wrap never
-// waits on g_char_ages_mutex (held over a file write) nor reads a file.
+// waits on g_char_ages_mutex nor reads a file.
 struct CharAgesView {
     CoopCharAges::Stored stored;
     std::optional<std::map<std::uint16_t, std::uint16_t>> files;
@@ -4563,7 +4569,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
     CoopCharAges::Step step;
     CoopCharAges::Stored stored;
     static bool published = false;
-    {   // (the file is written under the lock too: the menu's SetOn and SetPick write it from another thread)
+    {   // (the save is asked under the lock too: the menu's SetOn and SetPick ask from another thread)
         std::lock_guard lock(g_char_ages_mutex);
         step = CharAges().Frame(in, files);
         stored = CharAges().stored();
