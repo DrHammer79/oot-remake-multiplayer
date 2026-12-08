@@ -10037,3 +10037,47 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   CHECK(messages_to<HorseHit>(h, 2).size() == 10);
   CHECK(h.session.stats().horse_hits_flood == 2);
 }
+
+TEST_CASE("heroes villains: a take locks the enemy to the Villain against the near rule, hits by side, a leaver frees it") {
+  SessionConfig config = quiet_config();
+  config.handover_back_us = 0;  // the near rule may give it back to the player it came from at once
+  OwnerHarness h(config);       // player 1 (the host) owns enemy 7 in the Field
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 50);
+  h.clear();
+  // A spirit hits nobody, though PvP is off: the side rules decide.
+  h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().hv_hits_dropped == 1);
+
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {50, 0, 0}, 12}, kChannelSession);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  const auto taken = messages_to<PossessState>(h, 1);
+  REQUIRE(taken.size() == 1);
+  CHECK(taken[0] == PossessState{2, placed(7), 1, PossessStatus::possessed, PossessReason::none, 0, 0});
+  // Player 1 stands on it, player 2 far off: the near rule would hand it over; the lock keeps it.
+  h.stand(1, 0);
+  h.clear();
+  h.run(10 * kSecond);  // past the hand-over cooldown (5 s) and the near rule's hold (3 s)
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  CHECK(h.session.stats().kept_by_possession > 0);
+  // Villain (possessing) to Hero: relayed.
+  h.clear();
+  h.receive(2, PvpHit{0, 1, 1, 4, {1, 2, 3}, {0, 2, 3}}, kChannelOwnership);
+  CHECK(messages_to<PvpHit>(h, 1).size() == 1);
+  // A second ask for it from the host (a Hero) is refused.
+  h.clear();
+  h.receive(1, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].reason == PossessReason::not_villain);
+  // The Villain leaves: released to the others, the enemy back with the Hero.
+  h.clear();
+  h.session.disconnected(2, h.now);
+  h.collect();
+  const auto released = messages_to<PossessState>(h, 1);
+  REQUIRE(released.size() == 1);
+  CHECK(released[0].status == PossessStatus::released);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+}

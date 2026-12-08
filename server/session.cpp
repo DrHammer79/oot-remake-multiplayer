@@ -3,6 +3,7 @@
 #include "coop/protocol/animation_words.hpp"
 #include "coop/protocol/mod_world.hpp"
 #include "coop/protocol/race.hpp"
+#include "coop/protocol/heroes_villains.hpp"
 #include "coop/protocol/scene_place.hpp"
 
 #include <algorithm>
@@ -548,6 +549,8 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (party_wait_) send(id, kChannelSession, PartyWaitMode{party_wait_set_by_, party_wait_});
   // Down but not out: told at join, on or off (a game starts with it off).
   send(id, kChannelSession, dbno_);
+  // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
+  hv_send(hv_.join(c.number, now_us));
   // The difficulty in force, always: with this player in, and the others
   // are told when one more player moved the automatic scaler.
   send(id, kChannelSession, difficulty());
@@ -850,6 +853,27 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_pvp_hit(id, c, message);
     return;
   }
+  // Heroes vs Villains: none of these is relayed as sent; the server answers.
+  if (const auto* pick = std::get_if<SidePick>(&message)) {
+    hv_send(hv_.pick(c.number, pick->side, now_us));
+    return;
+  }
+  if (const auto* ask = std::get_if<PossessAsk>(&message)) {
+    on_possess_ask(id, c, *ask, now_us);
+    return;
+  }
+  if (const auto* st = std::get_if<PossessState>(&message)) {
+    HvResult r;
+    if (!hv_.from_owner(c.number, *st, now_us, r)) ++stats_.hv_dropped;
+    hv_send(r);
+    return;
+  }
+  if (const auto* round = std::get_if<RoundState>(&message)) {
+    HvResult r;
+    if (!hv_.round_from(host_ && *host_ == id, static_cast<std::uint8_t>(round->phase), now_us, r)) ++stats_.hv_dropped;
+    hv_send(r);
+    return;
+  }
   // Down but not out (docs/protocol.md): the host's rules, a revive to its
   // downed player only, and each player's state kept for the owner rules.
   if (const auto* mode = std::get_if<DbnoMode>(&message)) {
@@ -879,6 +903,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* st = std::get_if<DbnoStatus>(&message)) {
     c.dbno = st->state;  // then relayed to everyone, below
+    hv_send(hv_.dbno(c.number, st->state, now_us));  // Heroes vs Villains: respawns spent, a round's end
   }
   // A PVP_HURT naming its own sender as the attacker is nobody's.
   if (std::holds_alternative<PvpHurt>(message) && !set_sender(message, c.number)) {
@@ -1176,6 +1201,10 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   }
   send_to_others(id, kChannelSession, message);
   ++stats_.relayed;
+  // Heroes vs Villains: the host's settings, after the relay (each game reads them first).
+  if (const auto* settings = std::get_if<ModSettings>(&message)) {
+    hv_send(hv_.set_settings(hv_settings_of(settings->settings), now_us));
+  }
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
 }
@@ -1334,7 +1363,12 @@ void Session::run_held_mod_data(std::uint64_t now_us) {
 // gets a hit, whatever an attacker's game believes.
 void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message) {
   const std::uint8_t victim = std::get<PvpHit>(message).victim;
-  const auto target = pvp_ ? connection_of(victim) : std::nullopt;
+  const auto target = connection_of(victim);
+  if (target && *target != id && !pvp_between(c.number, victim)) {
+    if (hv_.on()) ++stats_.hv_hits_dropped;
+    ++stats_.pvp_hits_dropped;
+    return;
+  }
   if (!target || *target == id || !set_sender(message, c.number)) {
     ++stats_.pvp_hits_dropped;
     return;
@@ -1442,7 +1476,13 @@ void Session::on_pvp_strike(ConnectionId id, Connection& c, Message& message,
                             std::uint64_t now_us) {
   const auto target = connection_of(std::get<PvpStrike>(message).victim);
   const auto it = target ? connections_.find(*target) : connections_.end();
-  if (!pvp_ || !c.pvp_native || it == connections_.end() || *target == id ||
+  if (it != connections_.end() && *target != id && hv_.on() && !hv_.hit_allowed(c.number, it->second.number)) {
+    ++stats_.hv_hits_dropped;
+    ++stats_.pvp_strikes_dropped;
+    return;
+  }
+  if (!pvp_between(c.number, std::get<PvpStrike>(message).victim) || !c.pvp_native || it == connections_.end() ||
+      *target == id ||
       !it->second.pvp_native || it->second.scene.empty() ||
       !place_known_near(c, it->second.scene, now_us) || !set_sender(message, c.number)) {
     ++stats_.pvp_strikes_dropped;
@@ -2525,6 +2565,10 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
   auto it = objects_.find(oid);
   if (it == objects_.end()) return;
   Object& o = it->second;
+  if (o.possessed_by == id) {  // Heroes vs Villains: the Villain's game let go of the enemy it took
+    o.possessed_by.reset();
+    hv_send(hv_.gone(number, now_us));
+  }
   o.present.erase(id);
   o.chased_by.erase(id);
   o.unready.erase(id);  // its next presence says again whether it is ready
@@ -3101,6 +3145,11 @@ bool Session::ask_handover(const ObjectId& oid, Object& o, ConnectionId to,
                            std::uint64_t now_us, std::string why) {
   auto target = connections_.find(to);
   if (!o.owner || target == connections_.end()) return false;
+  if (o.possessed_by && *o.possessed_by != to) {  // Heroes vs Villains: the Villain keeps it until released
+    o.candidate.reset();
+    ++stats_.kept_by_possession;
+    return false;
+  }
   if (keeps_finish(o, to)) {
     o.candidate.reset();
     return false;
@@ -4242,6 +4291,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const bool was_host = host_ == id;
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
+  // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
+  hv_send(hv_.leave(c.number, now_us));
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -4273,6 +4324,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     difficulty_told_ = {};
     mod_settings_.reset();
     race_ = false;
+    hv_.reset();
     lobby_mutes_.clear();
     banned_ids_.clear();
     for (const std::string& id : config_.kept_bans) {   // (the host's kept bans stay: SessionConfig::kept_bans)
@@ -4321,6 +4373,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
 void Session::tick(std::uint64_t now_us) {
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
+  hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
   // Wrong-password counts whose window and block are both over.
   for (auto it = wrong_guesses_.begin(); it != wrong_guesses_.end();) {
     const WrongGuesses& g = it->second;
@@ -4617,6 +4670,59 @@ void Session::send_to_others(ConnectionId except, std::uint8_t channel, const Me
       actions_.push_back(SendAction{id, channel, bytes});
     }
   }
+}
+
+// Heroes vs Villains (docs/heroes-villains.md): what hv_ answers goes on channel 0, to one player or to all; an
+// ended possession frees its enemy for the owner rules.
+void Session::hv_send(const HvResult& r) {
+  for (const ObjectId& oid : r.unlock) {
+    if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();
+  }
+  for (const HvOut& o : r.out) {
+    if (o.to != 0) {
+      if (auto to = connection_of(o.to)) send(*to, kChannelSession, o.message);
+      continue;
+    }
+    for (const auto& [id, c] : connections_) {
+      if (c.state == State::joined) send(id, kChannelSession, o.message);
+    }
+  }
+}
+
+bool Session::pvp_between(std::uint8_t attacker, std::uint8_t victim) const {
+  return hv_.on() ? hv_.hit_allowed(attacker, victim) : pvp_;
+}
+
+// POSSESS_ASK: the take rules (hv_) with what the server knows of the enemy; a take gives the Villain's game the
+// owner and locks it there until it is released.
+void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m, std::uint64_t now_us) {
+  HvTarget t;
+  auto it = objects_.find(m.id);
+  if (it != objects_.end()) {
+    const Object& o = it->second;
+    t.known = o.present.contains(id);
+    t.dead = o.removed;
+    t.boss_or_group = o.boss || o.own_owner || group_of(o) != 0;
+    t.in_reach = o.scene == c.scene;
+    t.busy = busy(c);
+  }
+  const PossessReason why = hv_.check_take(c.number, m.id, m.kind, t, now_us);
+  if (why != PossessReason::none) {
+    ++stats_.hv_take_refused;
+    hv_send(hv_.refused(c.number, m.id, why, now_us));
+    return;
+  }
+  Object& o = it->second;
+  if (!o.owner || *o.owner != id) {
+    std::uint8_t old = 0;
+    if (o.owner) {
+      if (auto owner = connections_.find(*o.owner); owner != connections_.end()) old = owner->second.number;
+    }
+    change_owner(m.id, o, id, old, now_us, "a Villain took it (Heroes vs Villains)");
+  }
+  o.possessed_by = id;
+  ++stats_.hv_takes;
+  hv_send(hv_.took(c.number, m.id, o.epoch, now_us));
 }
 
 std::uint8_t Session::max_players() const {

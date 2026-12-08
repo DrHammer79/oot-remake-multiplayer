@@ -205,6 +205,7 @@ setting:
   - **Villains win** when no Hero is up and none has a respawn left (all downed or spectating with 0 left);
   - **Heroes win** at the round goal: *Survive* (the round length runs out with a Hero up; default) or *Banish*
     (every Villain has used every life);
+  - the length runs out with no Hero up, or under *Banish*: Villains win;
   - the host stops it (`/round stop`): no winner.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
   up beside a Hero (the DBNO respawn path), lives and respawns refill, and the next round waits for the host.
@@ -242,7 +243,9 @@ setting:
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`; unlimited is `0` for the two counts), the same path race mode uses, so no message of their own. The
+`hv_leave_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
+same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
 at the next round. Only the host may change them, and only the host may start or stop a round.
 
@@ -308,10 +311,10 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    `coop_heroes_villains.h`. The take runs into a live Stalchild, Moblin, Stalfos, Wolfos or Dinolfos for 0.2 s;
    the form starts at Link's place (a touch away). `LICHII_COOP_HV_PROBE=kill` kills the enemy on every release,
    so U4 and U7 are seen without a second player.
-1. **Protocol and server**: types 580-583, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
+1. **Protocol and server** (`server/heroes_villains.{hpp,cpp}`, glue in `server/session.cpp`): types 580-584, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
    number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
-   Tests: `tests/protocol/heroes_villains_codec_test.cpp` (each message round trip and every refused field),
-   `tests/server/heroes_villains_session_test.cpp` (the number, mode off resets sides, every refusal reason, the
+   Tests: `tests/protocol/codec_test.cpp` (each message round trip and every refused field),
+   `tests/server/heroes_villains_test.cpp` and the last case of `tests/server/session_test.cpp` (the number, mode off resets sides, every refusal reason, the
    lock keeps the owner against the chase / hit / distance rules, release ends the lock, a leaver's possession is
    released, strikes dropped same side / spirit, kept with friendly fire on).
 2. **Hook pure rules** (`lichii/hook/coop_heroes_villains.h`): touch reach and its 0.2 s, eligibility of a target,
