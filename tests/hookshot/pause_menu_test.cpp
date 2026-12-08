@@ -2634,6 +2634,13 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(asked);
     CHECK(asked->custom.hp_pct == 150);
     CHECK(asked->custom.boss_hp_pct == 200);
+    SelectRow(m, "Boss life");
+    m.Press(Input::kDecide);   // A steps a boss row up, as the enemy rows
+    r = m.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->custom.boss_hp_pct == 225);
     SelectRow(m, "Enemies");
     for (int i = 0; i < 10; ++i) {   // (to its end, 300%: no request past it)
         m.Press(Input::kRight);
