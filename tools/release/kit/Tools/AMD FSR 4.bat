@@ -9,5 +9,5 @@ rem Longshot 4 kits (0.14.0 on): Squadala's own Longshot builder downloads AMD's
 rem with AMD FSR 4 (about 3 minutes; Start Squadala.bat once first). The license is asked here once; Squadala's profile
 rem keeps it for every later start and update. 0.13 kits: as above.
 rem Off again: "AMD FSR 4.bat" -NoFsr4
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\hookshot-build.ps1" -Fsr4 %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Squadala files\scripts\hookshot-build.ps1" -Fsr4 %*
 pause

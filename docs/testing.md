@@ -291,6 +291,15 @@ The kit is signed in CI, with no key on the build PC and no secret in the repo (
 What it proves: the file is the one the release had when it was published, checked by our workflow, and a file swapped in later has no attestation. What it does not prove: who uploaded it in the first place; anyone with write access to the repo could publish a release and get it attested. `Update.bat` still checks only the `.sha256`; players check the signature by hand ([setup.md, Check the download](setup.md#check-the-download)). The workflow also tests itself on a push that changes it or `verify_kit.ps1`: it attests a made-up zip, `verify_kit.ps1` accepts it, and refuses a changed copy and a wrong `.sha256`.
 
 
+### Longshot 4 builder files
+
+A kit with `scripts/squadala-builders.json` downloads the program that list names, checked by its SHA-256, so the list
+and the release's `squadala-builder-*` files must be from one run of the `Squadala builder` workflow. Before the kits
+are made: `gh workflow run squadala-builder.yml --ref <branch> -f version=<x.y.z>`, then download that run's
+`squadala-builders` artifact (the list, for `make_kit_linux.sh --builders` and `make_kit_hookshot.ps1 -Builders`) and
+its `squadala-builder-windows-x64` and `squadala-builder-linux-x64` files, and put the files and the list in the release
+with the other assets. The run the tag starts later leaves a release that already has the list as it is.
+
 ## Automatic tests
 
 **The way to test in a game is the live play-test kit** ([playtest.md](playtest.md), for agents

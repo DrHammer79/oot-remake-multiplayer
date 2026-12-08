@@ -1669,6 +1669,10 @@ private:
     // every kDressAgainMs while any is set (a model that was not loaded yet). Never when the bytes at its
     // place are not the ones the pack names (another build of the mod, or its code is not in the game).
     std::optional<Call> Dress(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    // Row 510: a player's relayed sounds / effects on the body shown for them (a puppet or their shown real Player),
+    // and their Navi's keys on their fairy (their own slot only).
+    std::optional<Call> HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms);
+    std::optional<Call> NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms);
     static constexpr std::uint64_t kDressAgainMs = 3000;
     std::optional<Call> Hold(Slot& slot, const Target& target, Guest& guest,
                              std::uint64_t now_ms);
@@ -2316,6 +2320,11 @@ std::uint8_t GameHolds();
 // their real Player, for the whole carry. Any thread.
 void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted);
 std::uint32_t ThirdLifters();
+// design-carry-free-actions P2: player `player` is carried now, by the lift state (not by the animation its samples
+// name: a carried player held free sends what it really plays, and a Like Like's own 'Eaten' is no carry): our Link
+// lifts them (GameHolds), another carries them in our scene (SetThirdCarries lifted), or the lift glue shows them as
+// carried (CoopPose::AsShown). 0: false. Any thread.
+bool PlayerLifted(std::uint8_t player);
 // lift-anim-0131 (CoopLiftPlayer::ShownOfLifts .our_carrier): the player carrying our Link, 0 none (set each frame by
 // the lift glue). The planner shows them by their look donor for the whole carry, never their real Player: the donor
 // takes their bones, the game's own Ruto carry their Link plays. Any thread.

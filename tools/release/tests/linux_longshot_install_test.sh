@@ -59,7 +59,7 @@ cat >"$ours" <<'STUB'
 dir=$(cd "$(dirname "$0")" && pwd)
 printf '%s | cache=%s\n' "$*" "${LONGSHOT_CACHE-}" >>"$dir/calls.txt"
 case $1 in
-    info) printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
+    info) [[ -n ${FAKE_FAIL_INFO-} ]] && exit 3; printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
     build) [[ -f $dir/fail-build ]] && exit 7; mkdir -p "$dir/builds/sq/logs" ;;
 esac
 exit 0
@@ -132,7 +132,17 @@ export SQUADALA_HOME="$root/second home"
 out=$(inst); code=$?
 check 'the 0.13 saves are taken before Longshot'\''s, not the guest folder' bash -c '
     [[ $1 == 0 && $(cat "$2/saves/save/acct/slot_1") == v3 && ! -e $2/saves/save/acct-coop ]]' _ "$code" "$SQUADALA_HOME/profile"
+export SQUADALA_HOME="$root/third home"
+out=$(FAKE_FAIL_INFO=1 inst); code=$?
+check 'a program that does not say its game folder after the build: said, the start goes on' bash -c '[[ $1 == 0 && $2 == *"did not say where it built the game"* ]]' _ "$code" "$out"
+out=$(inst); code=$?
+check 'the next start gets the folder' eq "$(squadala_install_get game_dir)" "$SQUADALA_HOME/longshot-4.0.0/builds/sq"
 unset SQUADALA_HOME
+
+# --- The kit's own zstd ----------------------------------------------------------------------------------------------
+printf '#!/bin/sh\n' >"$kit/scripts/zstd"
+check 'the kit'\''s zstd comes before the system'\''s, also when the unzip dropped its executable bit' eq "$(KIT=$kit squadala_zstd)" "$kit/scripts/zstd"
+rm "$kit/scripts/zstd"
 
 # --- A list with no Linux program ------------------------------------------------------------------------------------
 printf '{"v": 1, "platforms": {"windows-x64": {"full": {"sha256": "x"}}}}\n' >"$tmp/win.json"
@@ -146,10 +156,15 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
+    mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
     bash "$kit/scripts/collect-logs.sh" </dev/null >"$tmp/logs.out" 2>&1
     zip=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
     list=$(python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$zip")
     check 'the log zip has Squadala'\''s game log and coop.ini' bash -c 'grep -qx game/logs/longshot_log.txt <<<"$1" && grep -qx game/coop.ini <<<"$1"' _ "$list"
+    check 'the log zip also has the other game folder'\''s log' grep -qx game/other-2/longshot_log.txt <<<"$list"
+    check 'problem reports find the same game folder (lib.sh'\''s squadala_home)' eq "$(python3 -c '
+import sys; sys.path.insert(0, sys.argv[1] + "/scripts"); import problem_report as pr
+print(pr.Kit(__import__("pathlib").Path(sys.argv[1])).squadala_game())' "$kit")" "$ver/builds/sq"
 fi
 
 ((failed == 0)) || { echo "$failed failed"; exit 1; }

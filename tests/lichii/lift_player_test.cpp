@@ -4362,3 +4362,14 @@ TEST_CASE("interactions-smooth P2: a watched landed is held until shown: the car
     w.Place(d->place, 3, now);
     CHECK(w.Carries().empty());
 }
+
+TEST_CASE("design-carry-free-actions P2: a carried Link held free sends what it plays, not the carried mark") {
+    using CoopLiftPlayer::SendsCarriedMark;
+    CHECK_FALSE(SendsCarriedMark(false, false));  // not carried: its own animation
+    CHECK_FALSE(SendsCarriedMark(false, true));
+    CHECK(SendsCarriedMark(true, false));          // carried, not free (thrown, a menu, the kill switch): "Eaten"
+    CHECK_FALSE(SendsCarriedMark(true, true));     // held free: its slingshot / sword / shield plays reach the copies
+    // What the copies show for a sample that is no carried mark: the command itself (no stand in its place).
+    CHECK(CoopCarriedPose::ShownCommand("Wait", true) == "Wait");
+    CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, true) == CoopCarriedPose::kHeld);  // older builds
+}
