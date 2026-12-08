@@ -405,6 +405,49 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
     return $on
 }
 
+# Longshot's own `mod remove` for one manual mod: `Longshot.exe mod --profile <p> --output json remove local/<folder>`
+# (modtool service.rs remove: the entry AND its folder go). A folder with no entry (remove answers not_found for the
+# local/ id) leaves nothing stale in the list, so it is deleted here. '' when it is gone, else '<code>: <text>'.
+function Remove-SquadalaModFolder([string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Folder) {
+    $dir = Join-Path $ProfileDir "mods\$Folder"
+    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'remove', "local/$Folder") $Cache
+    $code = ''; $text = ''
+    if ($r.Code -ne 0) {
+        foreach ($l in @("$($r.Out)" -split "`n")) {
+            $t = $l.Trim()
+            if (-not $t.StartsWith('{')) { continue }
+            try { $j = $t | ConvertFrom-Json } catch { continue }
+            if ($j.error) { $code = "$($j.error.code)"; $text = "$($j.error.text)" }
+        }
+        if (-not $code) { $code = "exit $($r.Code)" }
+        if (-not $text) { $text = (("$($r.Err)" -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) -as [string]).Trim() }
+        if ($code -eq 'not_found' -and -not (Get-SquadalaModEntry $ProfileDir $Folder)) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            $code = ''
+        }
+    }
+    if ($code) { return "${code}: $text" }
+    if (Test-Path -LiteralPath $dir) { return 'its folder is still there' }
+    return ''
+}
+
+# The randomizer on Longshot 4 (design-v4-kit-mods P3; 0.13 does the same in hookshot-build.ps1's module step):
+# OOTRR (hookshot\OOTRR.txt) into <Squadala home>\tools\ootrr, where the module finds it (coop_rando.cpp FindOotrr);
+# another release than the one there before: the seeds this PC can make again go with Longshot's `mod remove` (the game
+# makes them again); seeds older than the other mods' size tables are built again in their own folders, from the
+# profile's game file. Runs before the build, while the game is closed.
+function Invoke-SquadalaRandoStep([string]$Kit, [string]$SqHome, [string]$Exe, [string]$ProfileDir, [string]$Cache, [string]$Game) {
+    $o = Install-KitOotrr $Kit $SqHome
+    foreach ($l in $o.Lines) { Write-Host "  $l" -ForegroundColor $(if ($o.Ok -or $o.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
+    $mods = Join-Path $ProfileDir 'mods'
+    if ($o.Ok -and $o.Had -and $o.Had -ne $o.Release) {
+        # (run inside Remove-KitRandoSeeds: $Exe, $ProfileDir and $Cache are this function's)
+        $remove = { param([string]$Name) Remove-SquadalaModFolder $Exe $ProfileDir $Cache $Name }
+        foreach ($l in @(Remove-KitRandoSeeds $SqHome $o.Release $o.Had $mods $remove)) { Write-Host "  $l" }
+    }
+    foreach ($l in @(Update-KitRandoSeeds $SqHome (Join-Path $SqHome 'tools\ootrr\ootrr.exe') $mods $Game)) { Write-Host "  $l" }
+}
+
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
 # player's cache, play. Returns the exit code for start.ps1.
 # -Repair (Start Squadala.bat -Repair, design 4.4 "Repair"): our program written again from the kit and, after the
@@ -512,6 +555,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
+    [void](Invoke-SquadalaRandoStep $Kit $sq $exe $profileDir $cache $game)
     # The puppet pack beside the build (design-longshot4-install I6; puppet-pack.ps1): made from the same game file into
     # the profile's mods\_coop-puppet.new while the builder compiles; the game is started only once it is in place.
     $pack = $null
