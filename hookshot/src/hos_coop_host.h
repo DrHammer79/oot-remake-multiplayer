@@ -57,6 +57,8 @@ typedef struct HosCoopHostOptions {
     uint16_t difficulty_enemies;  /* custom: how many enemies, percent (100 to 300) */
     uint8_t difficulty_no_scale;  /* 1: the level of difficulty 1 to 4 does not grow with the players; 0, every
                                      older caller: it does */
+    uint16_t difficulty_boss_life;    /* custom: boss life, percent (25 to 500); 0, every older caller: as enemies */
+    uint16_t difficulty_boss_damage;  /* custom: boss damage, percent (25 to 400); 0: as enemies */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {

@@ -80,7 +80,8 @@ Values UnpackValues(std::uint64_t word) noexcept;
 
 // The menu's rows: the level and "Scale with players" are set apart. A moved
 // slider makes the level Custom.
-enum class Slider : std::uint8_t { hp, damage, count };
+// The boss life and damage sliders follow the enemy ones while they are equal.
+enum class Slider : std::uint8_t { hp, damage, count, boss_hp, boss_damage };
 std::string_view PresetName(Preset preset);  // "Easy", "Normal", "Hard", "Custom"
 Choice WithAuto(const Choice& now, bool on);
 Choice WithPreset(const Choice& now, Preset preset);

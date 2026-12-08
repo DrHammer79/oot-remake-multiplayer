@@ -39,14 +39,17 @@ std::uint8_t HostMaxPlayers(std::uint8_t asked) {
 }
 
 coop::protocol::DifficultyChoice HostDifficulty(std::uint8_t code, std::uint16_t life, std::uint16_t damage,
-                                                std::uint16_t enemies, bool no_scale) {
+                                                std::uint16_t enemies, bool no_scale,
+                                                std::uint16_t boss_life, std::uint16_t boss_damage) {
     using coop::protocol::DifficultyPreset;
     coop::protocol::DifficultyChoice c;
     if (code == 0 || code > 4) return c;   // (Normal, scaled: an older caller's 0, or a code we do not know)
     c.auto_scale = !no_scale;
     c.preset = code == 1 ? DifficultyPreset::easy : code == 2 ? DifficultyPreset::normal
              : code == 3 ? DifficultyPreset::hard : DifficultyPreset::custom;
-    c.custom = coop::protocol::clamp_difficulty({life, damage, enemies});
+    // (a boss value of 0: as the enemies')
+    c.custom = coop::protocol::clamp_difficulty(
+        {life, damage, enemies, boss_life ? boss_life : life, boss_damage ? boss_damage : damage});
     return c;
 }
 
@@ -338,6 +341,10 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
         job.difficulty_damage = o->difficulty_damage;
         job.difficulty_enemies = o->difficulty_enemies;
     }
+    if (COOP_HAS(o, HosCoopHostOptions, difficulty_boss_damage)) {
+        job.difficulty_boss_life = o->difficulty_boss_life;
+        job.difficulty_boss_damage = o->difficulty_boss_damage;
+    }
     if (COOP_HAS(o, HosCoopHostOptions, difficulty_no_scale)) {
         job.difficulty_no_scale = o->difficulty_no_scale == 1;
     }
@@ -411,7 +418,8 @@ void Menu::RunHost(HostJob job) {
         config.session.pvp = job.pvp;
         config.session.party_wait = job.party_wait;
         config.session.difficulty = HostDifficulty(job.difficulty, job.difficulty_life, job.difficulty_damage,
-                                                   job.difficulty_enemies, job.difficulty_no_scale);
+                                                   job.difficulty_enemies, job.difficulty_no_scale,
+                                                   job.difficulty_boss_life, job.difficulty_boss_damage);
         config.session.approve_joins = job.approve_joins;
         config.session.seed_gate = hooks_.seed_gate;
         config.session.same_network_open = job.same_network_open;

@@ -26,7 +26,7 @@ struct DifficultyValues {
   bool operator==(const DifficultyValues&) const = default;
 };
 
-// The level the host picks. `custom` is the three sliders.
+// The level the host picks. `custom` is the host's own values.
 enum class DifficultyPreset : std::uint8_t {
   easy = 0,
   normal = 1,
@@ -43,8 +43,8 @@ inline constexpr std::uint16_t kMinDamagePct = 25;
 inline constexpr std::uint16_t kMaxDamagePct = 400;
 inline constexpr std::uint16_t kMinCountPct = 100;
 inline constexpr std::uint16_t kMaxCountPct = 300;
-// The bosses' values have no slider. The most: life 1600 (Hard 200% x the
-// scaler's 800%) and damage 400.
+// The bosses' values in force at most: life 1600 (Hard 200% x the scaler's
+// 800%) and damage 400. The host's own boss values stay within the enemies' ends.
 inline constexpr std::uint16_t kMaxBossHpPct = 1600;
 inline constexpr std::uint16_t kMaxBossDamagePct = 400;
 
@@ -55,7 +55,7 @@ constexpr bool valid_difficulty(const DifficultyValues& v) {
          v.boss_damage_pct >= kMinDamagePct && v.boss_damage_pct <= kMaxBossDamagePct;
 }
 
-// The host's own choice (a preset, the sliders): bosses as the other enemies.
+// A level without boss values of its own (a preset, the chat command): bosses as the other enemies.
 constexpr DifficultyValues bosses_as_enemies(DifficultyValues v) {
   v.boss_hp_pct = v.hp_pct;
   v.boss_damage_pct = v.damage_pct;
@@ -63,9 +63,11 @@ constexpr DifficultyValues bosses_as_enemies(DifficultyValues v) {
 }
 
 constexpr DifficultyValues clamp_difficulty(const DifficultyValues& v) {
-  return bosses_as_enemies({std::clamp(v.hp_pct, kMinHpPct, kMaxHpPct),
-                            std::clamp(v.damage_pct, kMinDamagePct, kMaxDamagePct),
-                            std::clamp(v.count_pct, kMinCountPct, kMaxCountPct)});
+  return {std::clamp(v.hp_pct, kMinHpPct, kMaxHpPct), std::clamp(v.damage_pct, kMinDamagePct, kMaxDamagePct),
+          std::clamp(v.count_pct, kMinCountPct, kMaxCountPct),
+          // The host's own boss values: within the enemies' ends (the scaling grows them from there).
+          std::clamp(v.boss_hp_pct, kMinHpPct, kMaxHpPct),
+          std::clamp(v.boss_damage_pct, kMinDamagePct, kMaxDamagePct)};
 }
 
 // A preset's values; `custom` has none of its own and gives normal's.

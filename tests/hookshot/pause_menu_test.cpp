@@ -41,7 +41,7 @@ bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
     case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
-    case Page::kDifficulty:
+    case Page::kDifficulty: case Page::kCustomDifficulty:
         return true;
     default:
         return false;
@@ -2592,12 +2592,22 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(asked);
     CHECK(asked->preset == Preset::custom);
     CHECK(asked->custom.hp_pct == 200);
-    // The server says it: the three sliders show its values.
+    // The server says it: what is in force on this page, the sliders on Custom values.
     st.choice = *asked;
     st.values = coop::protocol::clamp_difficulty(asked->custom);
     m.SetDifficulty(st, 2);
+    for (const char* name : {"Level", "Scale with players", "In force: enemies", "In force: bosses", "Custom values"}) {
+        INFO(name);
+        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        CHECK(Fits(*RowNamed(m.view(), name)));
+    }
+    CHECK(RowNamed(m.view(), "In force: enemies")->value == "200% / 150%");
+    CHECK(RowNamed(m.view(), "In force: bosses")->fixed);
+    SelectRow(m, "Custom values");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kCustomDifficulty);
     const View v = m.view();
-    for (const char* name : {"Level", "Enemy life", "Enemy damage", "Enemies"}) {
+    for (const char* name : {"Enemy life", "Enemy damage", "Enemies", "Boss life", "Boss damage"}) {
         INFO(name);
         REQUIRE(RowNamed(v, name) != nullptr);
         CHECK(Fits(*RowNamed(v, name)));
@@ -2612,7 +2622,18 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(asked);
     CHECK(asked->custom.hp_pct == 175);
     CHECK(asked->custom.damage_pct == 150);
+    CHECK(asked->custom.boss_hp_pct == 175);   // (it followed: the two were the same)
     CHECK(SelectedValue(m) == "175%");
+    SelectRow(m, "Boss life");
+    m.Press(Input::kRight);   // its own from here
+    SelectRow(m, "Enemy life");
+    m.Press(Input::kLeft);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->custom.hp_pct == 150);
+    CHECK(asked->custom.boss_hp_pct == 200);
     SelectRow(m, "Enemies");
     for (int i = 0; i < 10; ++i) {   // (to its end, 300%: no request past it)
         m.Press(Input::kRight);
@@ -2621,6 +2642,8 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(SelectedValue(m) == "300%");
     m.Press(Input::kRight);
     CHECK_FALSE(m.TakeRequest());
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kDifficulty);
 
     // A guest: the host's choice, dimmed, nothing asked.
     DifficultyState guest = st;
@@ -2633,7 +2656,8 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(RowNamed(g.view(), "Level") != nullptr);
     CHECK(RowNamed(g.view(), "Level")->fixed);
     CHECK(RowNamed(g.view(), "Level")->value == "Custom");
-    CHECK(RowNamed(g.view(), "Enemy life") == nullptr);
+    CHECK(RowNamed(g.view(), "Custom values") == nullptr);
+    REQUIRE(RowNamed(g.view(), "In force: bosses") != nullptr);
     SelectRow(g, "Level");
     CHECK(g.view().help.find("Only the host can change it") != std::string::npos);
     CHECK(g.view().help.find("life 200%") != std::string::npos);
@@ -2708,12 +2732,20 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
         CHECK(SelectedValue(m) == "Custom");   // (shown until the module has kept it)
         st.next = *asked;
         m.SetDifficulty(st, 1);
-        for (const char* name : {"Enemy life", "Enemy damage", "Enemies"}) {
+        const Page from = m.page();
+        REQUIRE(RowNamed(m.view(), "Custom values") != nullptr);
+        CHECK(Fits(*RowNamed(m.view(), "Custom values")));
+        SelectRow(m, "Custom values");
+        m.Press(Input::kDecide);
+        CHECK(m.page() == Page::kCustomDifficulty);
+        for (const char* name : {"Enemy life", "Enemy damage", "Enemies", "Boss life", "Boss damage"}) {
             INFO(name);
             REQUIRE(RowNamed(m.view(), name) != nullptr);
             CHECK(Fits(*RowNamed(m.view(), name)));
         }
         CHECK(RowNamed(m.view(), "Enemy life")->value == "200%");
+        m.Press(Input::kBack);
+        CHECK(m.page() == from);
     }
     // Hosting: the title's Host page is the code and Stop; the lobby's difficulty is the session's then.
     Menu h;
