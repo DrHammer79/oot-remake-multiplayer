@@ -510,3 +510,53 @@ TEST_CASE("heroes villains: the host assigns the sides, past the number, in a ro
   CHECK(hv.assign(1, 1, 0).out.empty());
   CHECK((hv.side(3) == HvSide::hero || hv.side(4) == HvSide::hero));
 }
+
+TEST_CASE("heroes villains: Infection, a Hero taken out joins the Villains until the round ends") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  s.infection = true;
+  s.hero_respawns = 1;
+  CHECK(hv_settings_of(hv_setting_entries(s)).infection);
+  HeroesVillains hv = with(3, s);
+  hv.pick(1, 1, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  // A respawn left: a Hero still. The second time there is none.
+  hv.dbno(2, DbnoState::spectating, kS);
+  CHECK(hv.side(2) == HvSide::hero);
+  hv.dbno(2, DbnoState::up, 2 * kS);
+  hv.dbno(2, DbnoState::downed, 3 * kS);
+  CHECK(hv.side(2) == HvSide::hero);  // a teammate may still revive them
+  r = hv.dbno(2, DbnoState::spectating, 4 * kS);
+  CHECK(hv.side(2) == HvSide::villain);
+  CHECK(entry(all_of<SideState>(r).back(), 2)->reason == SideReason::infected);
+  CHECK(hv.phase() == RoundPhase::running);
+  // Joining mid-round: a Hero, one more to take out. The infected take no Villain place from the pick.
+  hv.join(4, 5 * kS);
+  CHECK(hv.side(4) == HvSide::hero);
+  hv.dbno(2, DbnoState::up, 6 * kS);  // their game got them up
+  hv.dbno(3, DbnoState::spectating, 7 * kS);
+  hv.dbno(3, DbnoState::up, 8 * kS);
+  hv.dbno(3, DbnoState::spectating, 9 * kS);
+  CHECK(hv.side(3) == HvSide::villain);
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.dbno(4, DbnoState::spectating, 10 * kS);
+  hv.dbno(4, DbnoState::up, 11 * kS);
+  r = hv.dbno(4, DbnoState::spectating, 12 * kS);  // the last Hero
+  CHECK(hv.phase() == RoundPhase::ended);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::villains);
+  CHECK(hv.side(1) == HvSide::villain);  // picked: stays
+  for (std::uint8_t p : {2, 3, 4}) CHECK(hv.side(p) == HvSide::hero);
+
+  // No respawns at all: the first downing turns; the time then runs out with a Hero up.
+  s.hero_respawns = 0;
+  hv.set_settings(s, 20 * kS);
+  for (std::uint8_t p : {2, 3, 4}) hv.dbno(p, DbnoState::up, 20 * kS);
+  r = {};
+  REQUIRE(hv.round_from(true, 1, 20 * kS, r));
+  hv.dbno(2, DbnoState::downed, 21 * kS);
+  CHECK(hv.side(2) == HvSide::villain);
+  r = hv.tick(20 * kS + 600 * kS);
+  CHECK(all_of<RoundState>(r).back().winner == RoundWinner::heroes);
+  CHECK(hv.side(2) == HvSide::hero);
+}

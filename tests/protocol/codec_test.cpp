@@ -4120,7 +4120,7 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(encode(Message{sides}, out) == Error::bad_value);
   sides.players = {SideEntry{1, static_cast<HvSide>(2), SideReason::taken}};
   CHECK(encode(Message{sides}, out) == Error::bad_value);
-  sides.players = {SideEntry{1, HvSide::hero, static_cast<SideReason>(7)}};
+  sides.players = {SideEntry{1, HvSide::hero, static_cast<SideReason>(8)}};
   CHECK(encode(Message{sides}, out) == Error::bad_value);
 
   CHECK(check_received(Message{SideSet{16, kHvSideOther}}, Sender::client, kChannelSession) == Error::none);

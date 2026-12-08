@@ -104,6 +104,7 @@ class HeroesVillains {
     std::optional<protocol::HvSide> wants;  // a switch for later: once a downed Hero is up, or the round ends
     protocol::DbnoState dbno = protocol::DbnoState::up;
     bool out = false;  // a Hero spectating with no respawn left
+    bool infected = false;  // Infection: a Hero again when the round ends
     std::optional<protocol::ObjectId> taken;
     std::uint16_t epoch = 0;
     bool revealed = false;  // this take: a hit has landed either way

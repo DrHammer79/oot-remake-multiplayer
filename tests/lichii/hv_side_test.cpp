@@ -109,6 +109,21 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     CHECK(b.SideLine(2, false).find("off") != std::string::npos);
 }
 
+TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
+    CoopHvSide::Book b;
+    using E = proto::SideEntry;
+    const auto name = [](std::uint8_t) { return std::string("Ann"); };
+    const E hero{1, proto::HvSide::hero}, other{2, proto::HvSide::hero};
+    b.OnSides({{hero, other}}, 1, name);
+    auto lines = b.OnSides({{hero, E{2, proto::HvSide::villain, proto::SideReason::infected}}}, 1, name);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "Ann was taken out and joins the Villains.");
+    lines = b.OnSides({{E{1, proto::HvSide::villain, proto::SideReason::infected},
+                        E{2, proto::HvSide::villain, proto::SideReason::infected}}}, 1, name);
+    REQUIRE_FALSE(lines.empty());
+    CHECK(lines[0].find("You were taken out") == 0);
+}
+
 TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     Book b;
     b.Reset();

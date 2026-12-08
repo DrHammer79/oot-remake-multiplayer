@@ -673,6 +673,8 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
            "has lost every life.");
     choice("Round length", std::to_string(s.round_min) + " min", Act::kHvRoundMin,
            "How long a round lasts (2 to 60 minutes).");
+    toggle("Infection", s.infection, Act::kHvInfection,
+           "A Hero taken out joins the Villains until the round ends. With no Heroes left, the Villains win.");
     if (InSession() && session_.hosting) {   // (the host only: as /round start and /round stop)
         out.push_back({Action(session_.round_running ? "Stop round" : "Start round", ""), Act::kHvRoundGo,
                        session_.round_running ? "Ends the round now, with no winner (as /round stop)."
@@ -2432,6 +2434,7 @@ void Menu::Decide(Act act) {
     case Act::kHvFriendlyFire:
     case Act::kHvRounds:
     case Act::kHvGoal:
+    case Act::kHvInfection:
         Change(act, 0);   // (a toggle: A flips it)
         break;
     case Act::kHvVillains:
@@ -2629,7 +2632,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: {
+    case Act::kHvSides: case Act::kHvInfection: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2648,6 +2651,7 @@ void Menu::Change(Act act, int step) {
         case Act::kHv: flip(s.on); break;
         case Act::kHvFriendlyFire: flip(s.friendly_fire); break;
         case Act::kHvRounds: flip(s.rounds); break;
+        case Act::kHvInfection: flip(s.infection); break;
         case Act::kHvGoal:
             s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
                                                                   : coop::protocol::RoundGoal::survive;

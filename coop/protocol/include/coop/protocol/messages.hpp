@@ -2740,6 +2740,7 @@ enum class SideReason : std::uint8_t {
   lowered = 4,        // the host lowered the number: the newest Villains became Heroes
   round_running = 5,  // asked while a round runs: switches when it ends
   host_picks = 6,     // asked while the host assigns the sides: refused
+  infected = 7,       // Infection: a Hero taken out in a round, a Villain until it ends
 };
 
 // SIDE_SET (585): the host puts a player on a side (hv_sides "host"; /side <name> hero|villain, the host's player
