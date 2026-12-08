@@ -315,9 +315,16 @@ function Set-SquadalaShortcut([string]$Kit) {
 
 # The kit's own mods in the profile (design-v4-kit-mods P1): the folders under <profile>\mods the kit puts there, by
 # folder name; Longshot names such a folder (no mod.toml) row local/<folder> (loader find_mods). One source per name:
-# the pack's folder is puppet-pack.ps1's (Get-SquadalaPackPaths). P4 adds Character Select's folder here.
-function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir) {
-    return @(Split-Path -Leaf (Get-SquadalaPackPaths $SqHome $ProfileDir).Mod)
+# the pack's folder is puppet-pack.ps1's (Get-SquadalaPackPaths); Character Select's is the pin's (kit-paths.ps1
+# Get-KitCharacterSelectPin, P4), only when the copy there is the kit's (its stamp coop-charsel.txt): a copy the player
+# put in by hand is theirs to switch.
+function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir, [string]$Kit = '') {
+    $f = @(Split-Path -Leaf (Get-SquadalaPackPaths $SqHome $ProfileDir).Mod)
+    if ($Kit -and (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) {
+        $op = Get-KitCharacterSelectPin $Kit
+        if ($op -and $op.folder -and (Test-Path -LiteralPath (Join-Path $ProfileDir "mods\$($op.folder)\coop-charsel.txt") -PathType Leaf)) { $f += [string]$op.folder }
+    }
+    return $f
 }
 
 # profile.json's entry for the manual mod <profile>\mods\$Folder: { On; Copied } (an entry without "on" is on, as
@@ -403,6 +410,41 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
         Write-Host "  ${f}: not switched on (${code}: ${text}). ${hint}" -ForegroundColor Yellow
     }
     return $on
+}
+
+# Character Select on Longshot 4 (design-v4-kit-mods P4): the 0.13 start's own step (kit-paths.ps1
+# Invoke-KitCharacterSelectStep: asked once, the Characters page for every kit, the NPC characters on the player's yes,
+# out after "Uninstall Character Select.bat", one copy) on the profile's mods folder, before the pack and the build so his
+# ExeFS is in this build; Enable-SquadalaMods then switches the kit's copy on (Get-SquadalaKitModFolders). His tool's
+# Python is the pack's (Get-SquadalaPackPython); the game RomFS it reads is taken out of the .nup only when a tool runs
+# (kit-paths.ps1 Get-KitCharselRomfs) into <home>\downloads\charsel-romfs, removed here. Returns the mods folder when the
+# step ran (Complete-SquadalaCharacterSelect after the build), else ''.
+function Invoke-SquadalaCharacterSelect([string]$Kit, [string]$SqHome, [string]$ProfileDir, [string]$Game) {
+    if (-not (Get-Command Invoke-KitCharacterSelectStep -ErrorAction SilentlyContinue) -or -not (Get-KitCharacterSelectPin $Kit)) { return '' }
+    $mods = Join-Path $ProfileDir 'mods'
+    $tools = @{ Python = ''; Nup = $Game; RomfsDir = (Join-Path $SqHome 'downloads\charsel-romfs'); Why = '' }
+    try {
+        $py = if (Get-Command Get-SquadalaPackPython -ErrorAction SilentlyContinue) { Get-SquadalaPackPython $Kit $SqHome } else { '' }
+        $tools.Python = if ($py) { $py } else { Join-Path $SqHome 'python\python.exe' }
+        New-Item -ItemType Directory -Force -Path $mods | Out-Null
+        [void](Invoke-KitCharacterSelectStep $Kit '' 15 -ModsDir $mods -Tools $tools)
+    } catch {
+        Write-Host "Character Select was not installed: $($_.Exception.Message). The game starts without it." -ForegroundColor Yellow
+    } finally {
+        foreach ($d in $tools.RomfsDir, "$($tools.RomfsDir).part") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    }
+    return $mods
+}
+
+# After the build (P4, as the 0.13 start: play.ps1 Restore-KitCharacterSelectStart / Confirm-KitCharacterSelect): built
+# (code 0) -> the state kept for an undo goes; not built -> the mods folder goes back to what the game was built with,
+# the player's answer stays and the next start tries again; 123 (another start is building) -> nothing touched.
+function Complete-SquadalaCharacterSelect([string]$Kit, [string]$ModsDir, [int]$Code) {
+    if (-not $ModsDir -or $Code -eq 123) { return }
+    try {
+        if ($Code -eq 0) { Confirm-KitCharacterSelect $Kit $ModsDir }
+        elseif (Undo-KitCharacterSelect $Kit $ModsDir) { Write-Host 'Character Select: the game could not be built with it, so it is taken back out for now (the next start tries again).' -ForegroundColor Yellow }
+    } catch { }
 }
 
 # The whole start (OWNER LOOK 1-7): find, say, install (nothing old removed before the new is whole), build on the
@@ -512,6 +554,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }
+    $csMods = Invoke-SquadalaCharacterSelect $Kit $sq $profileDir $game   # (P4: before the pack and the build, his ExeFS in this build)
     # The puppet pack beside the build (design-longshot4-install I6; puppet-pack.ps1): made from the same game file into
     # the profile's mods\_coop-puppet.new while the builder compiles; the game is started only once it is in place.
     $pack = $null
@@ -521,7 +564,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
-    $kitMods = Get-SquadalaKitModFolders $sq $profileDir
+    $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
     $modsFailed = @{}
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building' $pack
@@ -535,6 +578,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
         $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
     }
+    Complete-SquadalaCharacterSelect $Kit $csMods $code
     $shaders = Get-SquadalaShaderLines $cache
     if ($shaders) { Write-Host "  (the builder on the shaders: $($shaders -replace "`n", ' | '))" }
     if ($code -eq 123) { Write-Host 'Squadala is already running (or building in another window).' -ForegroundColor Yellow; return 1 }

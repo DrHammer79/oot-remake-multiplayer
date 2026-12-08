@@ -1196,7 +1196,7 @@ def player_liftable(codec, path, rel):
 # archives, the winner's copy gets every file of the pack another mod changed from the game's own where the winner
 # left that file as the game has it; a file both changed stays the winner's and is named. Only between the other
 # mods: the puppet pack's own actor packs are left as before (merge_members), except PACK_ARCHIVES (row 419).
-# ootrr-seed-merge (0.13.0): OOTRR 0.9.0 writes Pack/Actor/Player_Child AND Player_Adult into every seed (quick
+# ootrr-seed-merge (0.13.0): OOTRR >= 0.9.0 writes Pack/Actor/Player_Child AND Player_Adult into every seed (quick
 # gear's boots-hop drop is always on: its qol.rs sets gear_cycle = true and stacks patch_boots_hop on both player
 # packs; its Difficulty page also writes Player_Base), so these merges run in every kit with Character Select.
 # Row 519 (design-fix-519 3.6, C5: proyectskye, a seed over Character Select and the pick went back to Link): a member

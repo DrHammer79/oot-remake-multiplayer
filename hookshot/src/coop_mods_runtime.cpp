@@ -402,6 +402,9 @@ void Start() {
         if (const std::filesystem::path home = CoopStartMerge::Home(rando.game_dir); home != rando.game_dir) {
             rando.squadala_home = home.parent_path().parent_path();
         }
+        // Longshot 4: the player's game (profile.json "game", the .nup) is what ootrr build reads (design-v4-kit-mods-p2b);
+        // there is no romfs folder. v3: none.
+        rando.game_file = CoopProfileMods::GameFile(Profile());
     }
     rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {
@@ -430,7 +433,7 @@ void Start() {
     g_rando = std::make_unique<CoopRando::Rando>(*g_loader, std::move(rando));
     g_rando->Start();  // before the list for co-op is made: it may switch seeds
     CoopShopSale::SetSeedHasShops(g_rando->SeedHasShops());  // docs/items.md "One-time sales": read at Host/Join
-    CoopShopSale::SetSeedTradeShuffle(g_rando->SeedShufflesTrade());  // OOTRR 0.9.0: the trade step is OOTRR's own
+    CoopShopSale::SetSeedTradeShuffle(g_rando->SeedShufflesTrade());  // OOTRR >= 0.9.0: the trade step is OOTRR's own
     {
         // Row 331 (docs/items.md, "Randomizer tokens"): a seed that places a token off a Skulltula (or one whose
         // placements are not read: a hand-put folder) lets another one-time pickup pay for a token gain first.

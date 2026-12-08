@@ -6,8 +6,10 @@
 # player's PC from their own game file.
 #
 #   tools/release/make_kit_linux.sh --module build/hookshot/hookshot_coop.so --server build/server/coop_server \
-#       --licenses build [--release v0.1.0-beta1] [--out dist] [--no-zip]
+#       --licenses build [--release v0.1.0-beta1] [--out dist] [--no-zip] [--builders squadala-builders.json]
 #
+# --builders: the squadala-builders.json of this release (CI's squadala-builder workflow): the kit then installs Squadala
+# onto the player's Longshot 4 (scripts/longshot-install.sh). None: the kit builds the game as before.
 # --licenses: the CMake build folder that fetched ENet and fmt (_deps/enet-src, _deps/fmt-src): their
 # licence texts go in data/licenses/.
 # Out: <out>/Squadala-<release>-linux/ and, unless --no-zip, <out>/Squadala-<release>-linux.zip and its .sha256 (the
@@ -19,18 +21,20 @@
 #   start-squadala.sh (the one start file; its old name start-oot-coop.sh is gone from v0.11.4 on: update.sh --tidy
 #   points the menu and Steam entries at start-squadala.sh), revert.sh (back to the version before the last update), uninstall-character-select.sh and reinstall-character-select.sh
 #   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs), README.txt, VERSION.txt, MANIFEST.txt
-#   scripts/      start.sh, build.sh, update.sh, collect-logs.sh, lib.sh, apply_patch.py, coop.ini.template
+#   scripts/      start.sh, build.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh,
+#                 apply_patch.py, coop.ini.template, squadala-builders.json (with --builders)
 #   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-module='' server='' licenses='' release='' out=$repo/dist zip=1
+module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1
 while (($#)); do
     case $1 in
         --module) module=$2; shift ;;
         --server) server=$2; shift ;;
         --licenses) licenses=$2; shift ;;
         --release) release=$2; shift ;;
+        --builders) builders=$2; shift ;;
         --out) out=$2; shift ;;
         --no-zip) zip=0 ;;
         *) echo "make_kit_linux: unknown option $1" >&2; exit 2 ;;
@@ -41,6 +45,7 @@ die() { echo "make_kit_linux: $*" >&2; exit 1; }
 [[ -f $module ]] || die "--module: no hookshot_coop.so at '$module'"
 [[ -f $server ]] || die "--server: no coop_server at '$server'"
 [[ -d $licenses ]] || die "--licenses: no build folder at '$licenses'"
+[[ -z $builders ]] || grep -q '"linux-x64"' "$builders" 2>/dev/null || die "--builders: no list with a linux-x64 program at '$builders'"
 kind=$(file -b "$module" 2>/dev/null)   # ("ELF 64-bit LSB shared object, x86-64, ...")
 [[ $kind == *'ELF 64-bit'* && $kind == *'shared object'* && $kind == *x86-64* ]] || die "$module is not an x86-64 Linux shared object"
 file -b "$server" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "$server is not an x86-64 Linux program"
@@ -70,7 +75,10 @@ text "$src/start-squadala.sh" "$kit/start-squadala.sh"
 text "$src/README.txt" "$kit/README.txt"
 text "$src/revert.sh" "$kit/revert.sh"
 for f in uninstall-character-select.sh reinstall-character-select.sh; do text "$src/$f" "$kit/$f"; done
-for f in start.sh build.sh update.sh collect-logs.sh lib.sh character-select.sh; do text "$src/scripts/$f" "$kit/scripts/$f"; done
+for f in start.sh build.sh update.sh collect-logs.sh lib.sh character-select.sh longshot-find.sh longshot-install.sh; do
+    text "$src/scripts/$f" "$kit/scripts/$f"
+done
+[[ -z $builders ]] || text "$builders" "$kit/scripts/squadala-builders.json"
 text "$repo/tools/release/kit/scripts/apply_patch.py" "$kit/scripts/apply_patch.py"
 text "$repo/tools/release/kit/scripts/discord_status.py" "$kit/scripts/discord_status.py"
 text "$src/scripts/problem_report.py" "$kit/scripts/problem_report.py"
