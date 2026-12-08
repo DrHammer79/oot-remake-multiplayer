@@ -150,6 +150,9 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **Colour**: the healing fairy has no colour parameter (`ObjFairyParam` holds only its flying heights), so a Villain's
   fairy looks like any other. A colour of its own would need painted texture copies, as the Navi colours are made
   (puppet.md "Fairy"); not built.
+- **Look** (host option "Spirit look", human 2026-12-08): **Fairy** (default), the above, or **Navi**: no fairy actor
+  is made; the others see the Villain's puppet with its body hidden and its Navi shown in a Villain colour (the dark
+  preset), and the Villain sees their own Navi with Link hidden. The games' only **[game, U21]**.
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
@@ -359,6 +362,7 @@ setting:
 | Respawn grace | 5 s | 0 to 10 s |
 | Takeover warning | Sound | Off / Sound / Sound + glow |
 | Takeover wind-up | 0 s | 0 to 3 s |
+| Spirit look | Fairy | Fairy / Navi |
 | Malice spawns | on | on / off |
 | Starting raises | 1 | 0 to 3 |
 | A raise by time | 120 s | 0 (off) to 600 s |
@@ -376,7 +380,8 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
 `hv_leave_s`, `hv_hop_s`, `hv_near_m`, `hv_see_heroes`, `hv_show_names`, `hv_sides` (`pick` / `host`), `hv_infection` (`on` / `off`), `hv_ambush`, `hv_lock_s`,
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
-`hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
+words for the newer switches: `navi`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -389,8 +394,8 @@ In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hoo
 Villains toggle. While Heroes vs Villains is on the page has seven pages of rows, turned by a "Page 1/7" row first
 (Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
 lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
-on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4 the
-name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
+on Round goal, Round length, Infection and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
+Spirit look, the name rows, Takeover warning and Takeover wind-up; page 5 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 6 the Malice rows (only "Malice spawns" while it is
 off); page 7 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
@@ -558,6 +563,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
   the map mark are gone, and come back with the Lens.
 - **U19**: which of the game's own sounds fits "an enemy was taken", and which of its effects reads as a glow, and
   starting each on another game's enemy actor (the sound and effect calls puppets already use).
+- **U21**: the Navi look: a puppet's body can be hidden while its Navi stays shown in the Villain colour, and Navi
+  follows a flying, hidden Link closely enough to read as the spirit, on the others and on the Villain's own screen.
 - **U20**: a taken enemy can be held still for the wind-up (its AI and animation) and let go again, in the Villain's
   game and on the others.
 
