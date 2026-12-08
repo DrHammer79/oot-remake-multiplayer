@@ -352,7 +352,17 @@ squadala_install() {
         rm -f "$SQUADALA_PROGRAM.previous"
         say 'The new game is built: the program from before this update was removed.'
     fi
-    info=$(squadala_info "$SQUADALA_PROGRAM" "$profile" "$cache") && build_dir=$(longshot_info_get "$info" folder build) || true
+    # (asked once more: with no folder in install.json the log zip, the problem reports and the running-game check see no game)
+    local try found_dir=
+    for try in 1 2; do
+        info=$(squadala_info "$SQUADALA_PROGRAM" "$profile" "$cache") && found_dir=$(longshot_info_get "$info" folder build) || found_dir=
+        [[ -z $found_dir ]] || break
+    done
+    if [[ -n $found_dir ]]; then
+        build_dir=$found_dir
+    elif [[ -z $build_dir ]]; then
+        say "Squadala's program did not say where it built the game. The game starts, but bash start-squadala.sh --logs and the problem reports may miss its log. The next start asks again."
+    fi
     squadala_write_install "$sq" "${record[@]}" game_dir "$build_dir" || return 1
     if ((repair)); then
         code=0
