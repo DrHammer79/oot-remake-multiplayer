@@ -50,6 +50,23 @@ TEST_CASE("difficulty: the automatic scaler grows with each further player and s
   }
 }
 
+TEST_CASE("difficulty: our own Damage taken changes only what enemies take from our Link") {
+  using CoopDifficulty::Kind;
+  CHECK(CoopDifficulty::DamageTakenStep(100, 1) == 125);
+  CHECK(CoopDifficulty::DamageTakenStep(150, 1) == 50);
+  CHECK(CoopDifficulty::DamageTakenStep(80) == 75);
+  auto kinds = std::make_unique<CoopDifficulty::Kinds>();
+  constexpr std::uint64_t kEnemy = 0x30'0000'7000, kEnemyLife = 0x30'0000'8000, kLinkLife = 0x30'0000'9000;
+  CHECK(kinds->Mark(kEnemy, Kind::enemy));
+  CHECK(kinds->Mark(kEnemyLife, Kind::enemy_life));
+  CHECK(kinds->Mark(kLinkLife, Kind::our_link_life));
+  auto attacker_of = [&] { return kEnemy; };
+  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 0, 50) == 4);
+  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 0, 150) == 12);
+  CHECK(kinds->Step(kLinkLife, 8, Values{}, 0, attacker_of, 6, 150) == 6);  // the cap still holds
+  CHECK(kinds->Step(kEnemyLife, 8, Values{}, 0, attacker_of, 0, 50) == 8);  // enemies' life: untouched
+}
+
 TEST_CASE("difficulty: one enemy hit takes at most half of Link's maximum, unless Hard or Custom asks for more") {
   Choice c;
   CHECK(CoopDifficulty::HitCap(c, 12) == 6);   // 3 hearts: 1.5

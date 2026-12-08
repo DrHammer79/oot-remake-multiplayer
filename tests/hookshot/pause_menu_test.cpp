@@ -1014,7 +1014,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK_FALSE(v.rows[4].on);   // (List my room: off unless turned on)
     CHECK(v.rows[5].value == "Not needed");   // (the password on this network: not needed unless chosen, row 251)
     m.Open(Page::kSetGame);
-    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "New Game+", "Saves", "Original game"});
+    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "Damage taken", "New Game+", "Saves", "Original game"});
     CHECK_FALSE(m.view().rows[0].on);   // (Auto-rejoin: off unless turned on)
     m.Open(Page::kSetVoice);
     CHECK(Names(m) == std::vector<std::string>{"Proximity voice chat"});   // (off: no Voice mode row)
@@ -1832,6 +1832,17 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().auto_rejoin);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    // "Damage taken": our own, on the Game page; A and Right go up and round, Left down.
+    SelectRow(m, "Damage taken");
+    CHECK(m.options().damage_taken == 100);
+    m.Press(Input::kDecide);
+    CHECK(m.options().damage_taken == 125);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kRight);
+    m.Press(Input::kRight);
+    CHECK(m.options().damage_taken == 50);
+    m.Press(Input::kLeft);
+    CHECK(m.options().damage_taken == 150);
     // As the files have them; written back as coop-options.ini's lines.
     CoopTitleMenu::Options o;
     o.list_room = true;

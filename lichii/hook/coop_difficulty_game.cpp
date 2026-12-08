@@ -36,7 +36,8 @@ struct Glue {
     // this word, so the Life step read boss life and damage as 100% whatever the host's difficulty said.
     std::atomic<std::uint64_t> now{PackValues(Values{})};
     std::atomic<bool> told{false};  // (Navi) the server said the values (they hold New Game+ then)
-    std::atomic<bool> hit_cap{false};  // the session's choice has the per-hit cap (HitCap)
+    std::atomic<bool> hit_cap{false};
+    std::atomic<int> damage_taken{100};  // our own setting: kept through sessions  // the session's choice has the per-hit cap (HitCap)
     std::optional<Choice> wish;     // Set -> Frame
     std::optional<Choice> kept;     // the file's, read once
     bool kept_read = false;
@@ -117,6 +118,14 @@ Values Now() {
     const Values v = UnpackValues(g.now.load());
     // (Navi) New Game+ alone: our own level on the game as it is. In a session the server's values hold the host's.
     return g.told.load() ? v : proto::ngplus_difficulty(v, CoopNgPlus::Level());
+}
+
+void SetDamageTaken(int pct) {
+    TheGlue().damage_taken.store(DamageTakenStep(pct));
+}
+
+int DamageTakenNow() {
+    return TheGlue().damage_taken.load();
 }
 
 std::int32_t HitCapNow(std::int32_t max_quarters) {

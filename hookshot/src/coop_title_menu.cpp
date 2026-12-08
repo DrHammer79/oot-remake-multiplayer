@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_title_menu.h"
 
+#include "coop_difficulty.h"
+
 #include "hos_coop_host.h"
 #include "session.hpp"   // (coop::server::is_same_network: the server's own rule for a line without the password)
 
@@ -421,6 +423,10 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     // hand-set to off (same_network_open = off). The host still lets only a private source address in that way.
     o.same_network_open = !On(IniGet(options_ini, "same_network_password")) && !Off(IniGet(options_ini, "same_network_open"));
     o.auto_rejoin = On(IniGet(options_ini, "auto_rejoin"));
+    if (const std::string pct = IniGet(options_ini, "damage_taken").value_or("");
+        !pct.empty() && pct.size() <= 4 && pct.find_first_not_of("0123456789") == std::string::npos) {
+        o.damage_taken = CoopDifficulty::DamageTakenStep(std::stoi(pct));
+    }
     o.reconnect = !Off(IniGet(options_ini, "reconnect"));   // (on unless turned off: defaults-0130)
     o.original_game = On(IniGet(options_ini, "original_game"));
     o.list_room = On(IniGet(options_ini, "list_room"));
@@ -530,6 +536,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)
     o = auto_rejoin ? IniSet(o, "auto_rejoin", "on", true) : IniUnset(o, "auto_rejoin");
+    o = damage_taken == 100 ? IniUnset(o, "damage_taken") : IniSet(o, "damage_taken", std::to_string(damage_taken), true);
     o = original_game ? IniSet(o, "original_game", "on", true) : IniUnset(o, "original_game");
     // (one line for it, the kit's own: same_network_password = on while this network needs the password; the older
     // same_network_open line goes)
