@@ -4,6 +4,8 @@
 
 Online and local co-op for the Ocarina of Time remake on PC: up to 16 players see each other in the world, share progress and fight the same enemies. (The repository keeps its name, `oot-remake-multiplayer`.)
 
+**No Nintendo game files are included.** This project ships no game files, keys or firmware. Everyone must bring their own legally obtained copy of the game.
+
 **Discord:** https://discord.gg/GwtRKAqng5 for players, testers and contributors. Found a bug? Type `/bugreport` there and attach the zip from `scripts\collect-logs.cmd` ([how](docs/setup.md#reporting-a-problem)).
 
 ## Key features
