@@ -224,6 +224,25 @@ try {
     } else {
         Check ($newStamp -ne $oldStamp) 'the game''s stamp no longer matches: the next start builds the game again'
     }
+    # A clean kit: Tools\Revert.bat goes back across the layout (the old top again, the newer updater kept), and the
+    # kit's Update.bat goes forward again (design-kit-cleanup K3, its owner check).
+    if ($newClean) {
+        $ErrorActionPreference = 'Continue'
+        $o = cmd /c ('"' + (Join-Path $kit 'Tools\Revert.bat') + '" -Yes < NUL') 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $back = if (Test-Path -LiteralPath (Join-Path $kit 'VERSION.txt')) { [System.IO.File]::ReadAllLines((Join-Path $kit 'VERSION.txt'))[0] } else { '' }
+        Check ($code -eq 0 -and $back -eq $oldVersion -and -not (Test-Path -LiteralPath $kh)) "Revert across: back on $oldTag, the old layout [$code, $back] [$(@($o | Select-Object -Last 2) -join ' / ')]"
+        foreach ($f in $mine.Keys) { Check ((Sha (Join-Path $kit $f)) -eq $mine[$f]) "Revert across: kept: $f" }
+        $ErrorActionPreference = 'Continue'
+        $o = cmd /c ('"' + (Join-Path $kit 'Update.bat') + '" -Yes < NUL') 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $fwd = if (Test-Path -LiteralPath (Join-Path $kh 'VERSION.txt')) { [System.IO.File]::ReadAllLines((Join-Path $kh 'VERSION.txt'))[0] } else { '' }
+        $top2 = @(Get-ChildItem -LiteralPath $kit | ForEach-Object Name | Sort-Object)
+        Check ($code -eq 0 -and $fwd -eq $newV -and (Compare-Object $top2 $newTop).Count -eq 0) "forward again: $Tag, the top clean [$code, $fwd] [$($top2 -join ', ')]"
+        foreach ($f in $mine.Keys) { Check ((Sha (Join-Path $kh $f)) -eq $mine[$f]) "forward again: kept: $f" }
+    }
     # (the kit's Python for Character Select's tool: the one on PATH, never the WindowsApps stub; none: that part is skipped)
     $pyHome = ''
     if ($CharSel) {
