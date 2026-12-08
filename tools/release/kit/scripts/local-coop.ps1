@@ -1611,6 +1611,21 @@ function Get-KitLocalRunningIds([string]$Game) {
 }
 function Get-KitLocalRunning([string]$Game) { return @((Get-KitLocalRunningIds $Game).Keys | Sort-Object) }
 
+# (Longshot 4)
+# Player -> the process id of the game its builder runs, for the players of $Running (Get-KitV4LocalRunning's).
+function Get-KitV4LocalRunningIds($Install, [int[]]$Running) {
+    $out = @{}
+    if (-not $Running) { return $out }
+    $builders = @(Get-CimInstance Win32_Process -Filter "Name = 'Longshot.exe'" -ErrorAction SilentlyContinue)
+    foreach ($p in $Running) {
+        $b = @($builders | Where-Object { @(Get-KitV4LocalRunning $Install 4 @("$($_.CommandLine)")) -contains $p })
+        if (-not $b) { continue }
+        $g = Get-KitV4GameProcess @{ Id = $b[0].ProcessId; HasExited = $false } 0
+        if ($g) { $out[$p] = $g.Id }
+    }
+    return $out
+}
+
 # Row 446: game 1 started alone keeps the picture shape it started with (the game reads HOS_ASPECT / its output size
 # once, at its start: Hookshot patch 0047), so in its half it showed bars while the games started here filled theirs.
 # With -Restart (the module asks it only after the player pressed Start twice: "Save first"), game 1 ($HostPid, the
@@ -1693,19 +1708,6 @@ function Get-KitV4LocalRunning($Install, [int]$Players, [object[]]$Builders = $n
     for ($p = 2; $p -le 4; $p++) {
         $dir = [regex]::Escape((Get-KitV4ProfileDir $Install $p))
         if (@($Builders | Where-Object { $_ -match "--profile\s+""?$dir""?(\s|$)" }).Count) { $out += $p }
-    }
-    return $out
-}
-# Player -> the process id of the game its builder runs, for the players of $Running (Get-KitV4LocalRunning's).
-function Get-KitV4LocalRunningIds($Install, [int[]]$Running) {
-    $out = @{}
-    if (-not $Running) { return $out }
-    $builders = @(Get-CimInstance Win32_Process -Filter "Name = 'Longshot.exe'" -ErrorAction SilentlyContinue)
-    foreach ($p in $Running) {
-        $b = @($builders | Where-Object { @(Get-KitV4LocalRunning $Install 4 @("$($_.CommandLine)")) -contains $p })
-        if (-not $b) { continue }
-        $g = Get-KitV4GameProcess @{ Id = $b[0].ProcessId; HasExited = $false } 0
-        if ($g) { $out[$p] = $g.Id }
     }
     return $out
 }
