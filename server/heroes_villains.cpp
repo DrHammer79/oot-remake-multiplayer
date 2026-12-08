@@ -34,6 +34,11 @@ std::uint8_t HeroesVillains::left(std::uint8_t player) const {
   return it->second.side == HvSide::hero ? it->second.hero_left : it->second.villain_left;
 }
 
+std::size_t HeroesVillains::villain_cap() const {
+  if (settings_.villains != 0) return settings_.villains;
+  return std::max<std::size_t>(1, players_.size() / 3);
+}
+
 std::uint8_t HeroesVillains::villains() const {
   return static_cast<std::uint8_t>(
       std::count_if(players_.begin(), players_.end(), [](const auto& e) { return e.second.side == HvSide::villain; }));
@@ -250,7 +255,7 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
     return r;
   }
   const auto infected = std::count_if(players_.begin(), players_.end(), [](const auto& e) { return e.second.infected; });
-  if (want == HvSide::villain && villains() - infected >= settings_.villains) {  // (the infected take no place)
+  if (want == HvSide::villain && static_cast<std::size_t>(villains() - infected) >= villain_cap()) {  // (the infected take no place)
     answer(SideReason::villains_full);
     return r;
   }
@@ -332,7 +337,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
     if (p.wants && (phase_ != RoundPhase::running || settings_.host_sides)) {
       const HvSide want = *p.wants;
       p.wants.reset();
-      if (want != HvSide::villain || settings_.host_sides || villains() < settings_.villains) {
+      if (want != HvSide::villain || settings_.host_sides || villains() < villain_cap()) {
         become(player, want, SideReason::taken, now_us);
         tell_sides(r);
         tell_round(r, now_us);
@@ -435,7 +440,7 @@ HvResult HeroesVillains::gone(std::uint8_t player, std::uint64_t now_us) {
 
 bool HeroesVillains::lower_villains(std::uint64_t now_us, HvResult& r) {
   bool lowered = false;
-  while (!settings_.host_sides && villains() > settings_.villains) {   // (the host's picks override the number)
+  while (!settings_.host_sides && villains() > villain_cap()) {   // (the host's picks override the number)
     auto newest = players_.end();
     for (auto it = players_.begin(); it != players_.end(); ++it) {
       if (it->second.side == HvSide::villain &&
@@ -455,7 +460,7 @@ bool HeroesVillains::apply_wants(std::uint64_t now_us) {
   for (const HvSide pass : {HvSide::hero, HvSide::villain}) {  // Villains leaving free their places first
     for (auto& [n, p] : players_) {
       if (p.wants != pass || (p.side == HvSide::hero && p.dbno != DbnoState::up)) continue;
-      if (pass == HvSide::villain && !settings_.host_sides && villains() >= settings_.villains) {
+      if (pass == HvSide::villain && !settings_.host_sides && villains() >= villain_cap()) {
         p.wants.reset();
         continue;
       }

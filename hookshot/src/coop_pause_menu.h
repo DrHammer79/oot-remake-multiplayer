@@ -431,7 +431,7 @@ private:
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
         kYes, kNo, kPasteJoin, kOpenLobby, kResync,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
-        kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
+        kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
         kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
         kHvAmbush, kHvLock, kHvEngaged, kHvProtect, kHvGrace, kHvWarn, kHvWindup,
         kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,

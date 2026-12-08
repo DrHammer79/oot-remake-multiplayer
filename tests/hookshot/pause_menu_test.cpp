@@ -3220,23 +3220,36 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Press(Input::kDecide);
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Villains", "Villain lives",
-                                               "Hero respawns"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Preset", "Villains",
+                                               "Villain lives"});
+    CHECK(RowNamed(m.view(), "Preset")->value == "Casual");
+    CHECK(RowNamed(m.view(), "Villains")->value == "Automatic");
+    SelectRow(m, "Preset");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.bonus_pct == 150);
+    CHECK(RowNamed(m.view(), "Preset")->value == "Hunt");
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.bonus_pct == 100);
+    (void)m.TakeRequest();
     SelectRow(m, "Villains");
     m.Press(Input::kRight);
     REQUIRE(m.TakeRequest().has_value());
+    CHECK(m.options().hv.villains == 1);
+    CHECK(RowNamed(m.view(), "Preset")->value == "Custom");
+    m.Press(Input::kRight);
     CHECK(m.options().hv.villains == 2);
     SelectRow(m, "Villain lives");
     CHECK(RowNamed(m.view(), "Villain lives")->value == "Unlimited");
     m.Press(Input::kRight);
     CHECK(m.options().hv.villain_lives == 1);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hero respawns", "Friendly fire", "Bonus life",
+                                               "Respawn time", "Wait after leaving", "Wait between hops"});
     SelectRow(m, "Hero respawns");
     m.Press(Input::kLeft);   // (from Automatic back round to 20)
     CHECK(m.options().hv.hero_respawns == 20);
     SelectRow(m, "Page");
-    m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Friendly fire", "Bonus life", "Respawn time",
-                                               "Wait after leaving", "Wait between hops"});
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
     SelectRow(m, "Rounds");

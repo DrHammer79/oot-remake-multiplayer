@@ -147,6 +147,8 @@ class HeroesVillains {
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
   std::uint8_t villains() const;
+  // How many may be Villains: the host's number, or (auto) one for every two Heroes, at least one.
+  std::size_t villain_cap() const;
   std::uint16_t cooldown_tenths(const Player& p, std::uint64_t now_us) const;
 
   protocol::HvSettings settings_;

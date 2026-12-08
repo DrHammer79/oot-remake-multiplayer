@@ -34,7 +34,7 @@ enum class HvWarn : std::uint8_t { off = 0, sound = 1, glow = 2 };
 
 struct HvSettings {
   bool on = false;                        // heroes_villains: "on" / "off"
-  std::uint8_t villains = 1;              // hv_villains: 1 to 15
+  std::uint8_t villains = 0;              // hv_villains: 1 to 15, or 0 = "auto": one for every two Heroes
   std::uint8_t villain_lives = kHvUnlimited;  // hv_villain_lives: 1 to 20, "unlimited"
   std::uint8_t hero_respawns = kHvByMode;     // hv_hero_respawns: 0 to 20, "unlimited"
   std::uint16_t bonus_pct = 100;          // hv_bonus_pct: 0 to 400 (% of the enemy's own max life)
