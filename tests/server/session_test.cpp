@@ -10038,6 +10038,23 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   CHECK(h.session.stats().horse_hits_flood == 2);
 }
 
+TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {
+  OwnerHarness h(quiet_config());
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  h.stand(2, 2);
+  h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
+  h.clear();
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 10)}, kChannelObjectSamples);  // fire, a fall
+  CHECK(messages_to<PossessState>(h, 1).empty());
+  h.receive(1, Damage{0, placed(7), 1, 2, 0, {}, {}}, kChannelOwnership);
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 8)}, kChannelObjectSamples);
+  REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+  CHECK(messages_to<PossessState>(h, 1)[0].revealed);
+}
+
 TEST_CASE("heroes villains: a take locks the enemy to the Villain against the near rule, hits by side, a leaver frees it") {
   SessionConfig config = quiet_config();
   config.handover_back_us = 0;  // the near rule may give it back to the player it came from at once

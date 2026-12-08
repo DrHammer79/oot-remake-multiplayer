@@ -286,7 +286,7 @@ TEST_CASE("heroes villains: a player joining mid-take is told who is in what") {
   const auto revealed = all_of<PossessState>(hv.reveal(2));
   REQUIRE(revealed.size() == 1);
   CHECK(revealed[0].revealed);
-  CHECK(all_of<PossessState>(hv.hit(2, 0)).empty());
+  CHECK(all_of<PossessState>(hv.reveal(2)).empty());
   const auto late = all_of<PossessState>(hv.join(5, 0), 5);
   REQUIRE(late.size() == 1);
   CHECK(late[0].revealed);
