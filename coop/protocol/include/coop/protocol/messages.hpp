@@ -241,12 +241,13 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 586 to 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 586, 587, 589 kept)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
   round_state = 584,
   side_set = 585,
+  hv_score = 588,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2743,6 +2744,19 @@ enum class SideReason : std::uint8_t {
   infected = 7,       // Infection: a Hero taken out in a round, a Villain until it ends
 };
 
+struct ScoreEntry {
+  std::uint8_t player = 1;     // 1 to kMaxPlayers
+  std::uint8_t banished = 0;   // enemies a Villain was in that this player beat
+  std::uint8_t taken_out = 0;  // times this player was taken out as a Hero
+  bool operator==(const ScoreEntry&) const = default;
+};
+
+// HV_SCORE (588): a round's score, from the server to all after its end. Only the players with something to count.
+struct HvScore {
+  std::vector<ScoreEntry> players;
+  bool operator==(const HvScore&) const = default;
+};
+
 // SIDE_SET (585): the host puts a player on a side (hv_sides "host"; /side <name> hero|villain, the host's player
 // rows). Channel 0, from the host only, never relayed; the server answers with SIDE_STATE.
 struct SideSet {
@@ -2903,7 +2917,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit,
-                             SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet>;
+                             SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore>;
 
 MessageType type_of(const Message& message);
 

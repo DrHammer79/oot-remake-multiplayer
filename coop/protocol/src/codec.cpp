@@ -3921,6 +3921,42 @@ Error decode_body(Reader& r, SidePick& m) {
   return m.side > kHvSideOther ? Error::bad_value : Error::none;
 }
 
+// HV_SCORE: u8 count (0 to kMaxPlayers), then per player u8 player (each once), u8 banished, u8 taken out.
+Error check_hv_score(const HvScore& m) {
+  if (m.players.size() > kMaxPlayers) return Error::bad_value;
+  std::uint32_t seen = 0;
+  for (const ScoreEntry& e : m.players) {
+    if (!valid_player(e.player) || (seen & (1u << e.player)) != 0) return Error::bad_value;
+    seen |= 1u << e.player;
+  }
+  return Error::none;
+}
+
+Error encode_body(const HvScore& m, Writer& w) {
+  COOP_TRY(check_hv_score(m));
+  w.u8(static_cast<std::uint8_t>(m.players.size()));
+  for (const ScoreEntry& e : m.players) {
+    w.u8(e.player);
+    w.u8(e.banished);
+    w.u8(e.taken_out);
+  }
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HvScore& m) {
+  m = HvScore{};
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(count));
+  if (count > kMaxPlayers) return Error::bad_value;
+  m.players.resize(count);
+  for (ScoreEntry& e : m.players) {
+    COOP_READ(r.u8(e.player));
+    COOP_READ(r.u8(e.banished));
+    COOP_READ(r.u8(e.taken_out));
+  }
+  return check_hv_score(m);
+}
+
 // SIDE_SET: u8 player (1 to kMaxPlayers), u8 side (0, 1, kHvSideOther).
 Error encode_body(const SideSet& m, Writer& w) {
   if (m.player < 1 || m.player > kMaxPlayers || m.side > kHvSideOther) return Error::bad_value;
@@ -4539,6 +4575,7 @@ MessageType type_of(const Message& message) {
       MessageType::horse_hit,
       MessageType::side_pick,   MessageType::side_state,  MessageType::possess_ask,
       MessageType::possess_state, MessageType::round_state, MessageType::side_set,
+      MessageType::hv_score,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4667,6 +4704,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::possess_state:
     case MessageType::round_state:
     case MessageType::side_set:
+    case MessageType::hv_score:
       return channel == kChannelSession;
     case MessageType::flag_set:
     case MessageType::flag_state:
@@ -4761,6 +4799,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::join_knock:
     case MessageType::bomb_answer:
     case MessageType::side_state:
+    case MessageType::hv_score:
       return from == Sender::server;
     case MessageType::ping:
     case MessageType::pong:
@@ -5071,6 +5110,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::possess_state: return decode_as<PossessState>(body, out);
     case MessageType::round_state: return decode_as<RoundState>(body, out);
     case MessageType::side_set: return decode_as<SideSet>(body, out);
+    case MessageType::hv_score: return decode_as<HvScore>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);

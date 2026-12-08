@@ -340,6 +340,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   p.dbno = state;
   if (before != DbnoState::up && state == DbnoState::up) p.grace_until = now_us + rules().grace_s * 1'000'000ull;
   if (!on() || p.side != HvSide::hero || before == state) return r;
+  if (phase_ == RoundPhase::running && state == DbnoState::spectating && p.taken_out < 255) ++p.taken_out;
   if (state == DbnoState::spectating && p.hero_left != kHvUnlimited) {
     if (p.hero_left == 0) {
       p.out = true;  // spectates with no respawn
@@ -444,6 +445,9 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
     auto killer = players_.find(m.killer);
     if (killer == players_.end() || killer->second.side != HvSide::hero) out.killer = 0;
     add_malice(p, rules().malice_loss_pct, now_us);
+    if (phase_ == RoundPhase::running && out.killer != 0 && players_[out.killer].banished < 255) {
+      ++players_[out.killer].banished;
+    }
     if (p.villain_left != kHvUnlimited && p.villain_left > 0) --p.villain_left;
   } else {
     out.killer = 0;
@@ -517,6 +521,13 @@ void HeroesVillains::end_round(RoundWinner w, std::uint64_t now_us, HvResult& r)
   if (lower_villains(now_us, r) || switched || back) tell_sides(r);
   refill();
   tell_round(r, now_us);
+  if (round_settings_.score && on()) {  // (after the end's ROUND_STATE: the score follows the winner)
+    HvScore s;
+    for (const auto& [n, p] : players_) {
+      if (p.banished != 0 || p.taken_out != 0) s.players.push_back({n, p.banished, p.taken_out});
+    }
+    if (!s.players.empty()) r.out.push_back({0, s});
+  }
 }
 
 void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
@@ -556,7 +567,10 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     winner_ = RoundWinner::none;
     round_end_us_ = now_us + std::uint64_t{settings_.round_min} * 60 * kSecondUs;
     refill();
-    for (auto& [n, p] : players_) start_malice(p, now_us);
+    for (auto& [n, p] : players_) {
+      start_malice(p, now_us);
+      p.banished = p.taken_out = 0;
+    }
     tell_round(r, now_us);
     return true;
   }

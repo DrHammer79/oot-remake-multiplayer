@@ -68,6 +68,9 @@ struct HvSettings {
   bool navi_look = false;                    // "navi": the spirit looks like the Villain's Navi, not a fairy
   bool round_area = false;                   // "area": a round is bound to the scene the host starts it in
   bool swap_sides = false;                   // "swap": after a round with a winner the sides change over
+  bool banish_hearts = true;                 // "norefill" turns off: Heroes near a banish get hearts back (games')
+  bool score = true;                         // "noscore" turns off: HV_SCORE at a round's end
+  bool fanfare = true;                       // "nofanfare" turns off: the game's banner and sound (games')
   bool operator==(const HvSettings&) const = default;
 };
 

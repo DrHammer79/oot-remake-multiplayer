@@ -4127,6 +4127,10 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
   CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
   CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
+  const HvScore score{{{1, 2, 0}, {16, 0, 255}}};
+  CHECK(check_received(Message{score}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{score}, Sender::client, kChannelSession) != Error::none);
+  CHECK(encode(Message{HvScore{{{1, 1, 0}, {1, 0, 1}}}}, out) == Error::bad_value);  // a player twice
 
   const PossessAsk ask{0, ObjectId{ObjectKind::placed, 0, 7}, "Enemy_Stalfos", {1.0f, 0.0f, -2.0f}, 96};
   const Bytes b = must_encode(Message{ask});

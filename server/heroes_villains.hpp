@@ -139,6 +139,8 @@ class HeroesVillains {
     std::string scene;
     std::optional<std::uint64_t> away_since;  // a Hero outside the round's area
     bool forfeit = false;                     // stayed away: out of this round
+    std::uint8_t banished = 0;                // this round's score
+    std::uint8_t taken_out = 0;
   };
 
   protocol::SideState side_state() const;

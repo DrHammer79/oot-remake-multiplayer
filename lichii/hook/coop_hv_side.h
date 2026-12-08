@@ -52,6 +52,9 @@ public:
     // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
     std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self);
 
+    // HV_SCORE: the lines under a round's end.
+    static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);
+
     coop::protocol::HvSide SideOf(std::uint8_t player) const;
     const coop::protocol::RoundState& Round() const { return round_; }
     // POSSESS_STATE: who is in an enemy.

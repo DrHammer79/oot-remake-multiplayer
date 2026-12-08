@@ -205,6 +205,22 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
     return lines;
 }
 
+std::vector<std::string> Book::OnScore(const proto::HvScore& s, const Names& name) {
+    std::string banished, taken;
+    const auto add = [&](std::string& to, std::uint8_t player, std::uint8_t count) {
+        if (count == 0) return;
+        to += (to.empty() ? "" : ", ") + name(player) + " " + std::to_string(count);
+    };
+    for (const proto::ScoreEntry& e : s.players) {
+        add(banished, e.player, e.banished);
+        add(taken, e.player, e.taken_out);
+    }
+    std::vector<std::string> lines;
+    if (!banished.empty()) lines.push_back("Villains banished: " + banished + ".");
+    if (!taken.empty()) lines.push_back("Taken out: " + taken + ".");
+    return lines;
+}
+
 bool Book::AnyVillain() const {
     for (const proto::HvSide s : sides_) {
         if (s == proto::HvSide::villain) return true;

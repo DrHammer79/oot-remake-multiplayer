@@ -528,7 +528,7 @@ her pose and `PLAYER_RIDE`. It needs no bump of its own (an older game skips the
 ### Heroes vs Villains (580 to 585, protocol 22)
 
 A session mode where Villain players take over live enemies ([heroes-villains.md](heroes-villains.md)). Types 580 to
-585 used, 586 to 589 kept. All on channel 0. The server decides sides, takes and rounds; the Villain's game decides
+585 and 588 used, 586, 587 and 589 kept. All on channel 0. The server decides sides, takes and rounds; the Villain's game decides
 release and death of the enemy it took.
 
 | Type | Name | From | Body |
@@ -539,6 +539,7 @@ release and death of the enemy it took.
 | 583 | `POSSESS_STATE` | both | `u8` player field (the Villain), object id, `u16` epoch, `u8` status (0 released, 1 possessed, 2 died, 3 refused), `u8` reason (0 none, from a game: the Villain's own press, which the server answers with status 1 to that game alone in the 3 s after a hit on the enemy; 14 `forced`, released, from a game: the game made it leave, by a door, loading zone, ladder, crawl, talk, deep water, void out or event, and the server takes it at once; refused or released: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place, 11 no life left, 12 the enemy is too near a Hero, 13 the enemy is in a fight or has noticed a Hero; possessed: 0; refused: not 0), `u8` killer (died: 0 or the Hero, not the sender; else 0), `u16` cooldown left in tenths, `u8` revealed (0 or 1; 1 only with status 1: a hit has landed between this Villain and a Hero, either way). Server to all on a take and again when the take is first revealed (and to a player at join, one for each take running), to the asker on a refusal; the Villain's game on a release or death, relayed to all |
 | 584 | `ROUND_STATE` | both | `u8` phase (0 none, 1 running, 2 ended), `u8` winner (0 none, 1 Heroes, 2 Villains; not 0 only when ended), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (each once), `u8` left (Hero respawns or Villain lives; 255 unlimited). Server to all on start, each count change, the end and every 10 s while running, to a player at join. From the host: phase 1 starts a round, 0 stops it, the rest is not read; from another player it is dropped |
 | 585 | `SIDE_SET` | client | `u8` player (1 to 16, whom), `u8` side (0 Hero, 1 Villain, 2 the other). The host's, while its setting `hv_sides` is `host`; from anyone else, or otherwise, dropped. Not relayed; the server answers with `SIDE_STATE` |
+| 588 | `HV_SCORE` | server | `u8` count (0 to 16), then per player `u8` player (each once), `u8` banished (a Villain's enemies they beat), `u8` taken out (as a Hero). Session channel. To all after a round's end (after its `ROUND_STATE`), unless the host's `noscore` or nothing to count. Counted by the server, from the round's start |
 
 ### Emotes (`EMOTE`, protocol 17)
 
@@ -796,7 +797,8 @@ raise by time, default 120; 0 to 200 % of a raise for a lost enemy, default 50; 
 25, counted at most once a second; the default is `1,120,50,25`, on),
 `hv_more` (comma-separated words, a word not known is skipped; `navi`: the spirit looks like the Villain's Navi, the
 games'; `area`: a round is bound to the scene the host starts it in; `swap`: the sides change over after a round with a
-winner),
+winner; `norefill`, the games': no hearts for a banish; `noscore`: no `HV_SCORE`; `nofanfare`, the games': no banner or
+fanfare),
 `hv_show_names` (`always`/`after_hit`/`never`, default `after_hit`; `on` and `off` read as `always` and `never`; the games'). No entry: the default. The server reads the others (sides, takes, hits and rounds are its own), keeps the mode off in a
 race, and resets them when the session empties.
 

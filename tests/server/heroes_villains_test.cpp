@@ -699,3 +699,32 @@ TEST_CASE("heroes villains: a round bound to an area, a Hero away too long is ou
 
   CHECK(hv_settings_of(hv_wire_entries(s)) == s);
 }
+
+TEST_CASE("heroes villains: a round's score follows its end, and the reward switches travel") {
+  HvSettings s = on();
+  s.rounds = true;
+  HeroesVillains hv = with(3, s);
+  hv.pick(2, 1, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  hv.took(2, kEnemy, 1, 0);
+  CHECK(hv.from_owner(2, from_game(PossessStatus::died, 1), kS, r));
+  hv.dbno(3, DbnoState::downed, 2 * kS);
+  hv.dbno(3, DbnoState::spectating, 3 * kS);
+  HvResult end;
+  hv.round_from(true, 0, 4 * kS, end);
+  const auto score = all_of<HvScore>(end);
+  REQUIRE(score.size() == 1);
+  CHECK(score[0].players == std::vector<ScoreEntry>{{1, 1, 0}, {3, 0, 1}});
+
+  s.score = s.banish_hearts = s.fanfare = false;
+  CHECK(hv_settings_of(hv_wire_entries(s)) == s);
+  hv.set_settings(s, 5 * kS);
+  HvResult again;
+  REQUIRE(hv.round_from(true, 1, 6 * kS, again));
+  hv.dbno(3, DbnoState::up, 6 * kS);
+  hv.dbno(3, DbnoState::spectating, 7 * kS);
+  HvResult quiet;
+  hv.round_from(true, 0, 8 * kS, quiet);
+  CHECK(all_of<HvScore>(quiet).empty());
+}

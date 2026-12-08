@@ -44,6 +44,9 @@ void more_of(const std::string& v, HvSettings& s) {
     if (word == "navi") s.navi_look = true;
     if (word == "area") s.round_area = true;
     if (word == "swap") s.swap_sides = true;
+    if (word == "norefill") s.banish_hearts = false;
+    if (word == "noscore") s.score = false;
+    if (word == "nofanfare") s.fanfare = false;
     from = comma + 1;
   }
 }
@@ -55,6 +58,9 @@ std::string more_text(const HvSettings& s) {
   word(s.navi_look, "navi");
   word(s.round_area, "area");
   word(s.swap_sides, "swap");
+  word(!s.banish_hearts, "norefill");
+  word(!s.score, "noscore");
+  word(!s.fanfare, "nofanfare");
   return out;
 }
 std::string malice_text(const HvSettings& s) {
