@@ -34,6 +34,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -307,6 +308,16 @@ struct Member {
     bool runs_own = false;
 };
 
+// design-boss-sync-adult1 r8/r9 (L4): a copy's put-backs of one carried key. back: put back (N); refused: the game's
+// setter left it alone (M); lag: lag pairs (L, a watched key's); catch_up: catch-ups (C, a watched key's).
+// Uncancelled (U) = back - 2 * lag - catch_up.
+struct KeyCounts {
+    std::uint64_t back = 0;
+    std::uint64_t refused = 0;
+    std::uint64_t lag = 0;
+    std::uint64_t catch_up = 0;
+};
+
 struct Counts {
     std::uint64_t handed = 0;    // bosses made ours whose old owner's values were looked at
     std::uint64_t put = 0;       // values put into our blackboard (they differed)
@@ -319,6 +330,9 @@ struct Counts {
     std::uint64_t copy_refused = 0;  // boss-copy-sync: ... that the game's setter left alone (a locked key)
     std::uint64_t made_ours = 0;        // fix-528 phase 1: a boss made ours (role copy -> owner)
     std::uint64_t made_ours_state = 0;  // fix-528 phase 1: ... with its old owner's move state come
+    // design-boss-sync-adult1 r8 (L4): copy_back / copy_refused / lag / catch-ups by key id, over all entries since
+    // Reset (tests read it; the log's summary is each entry's own, Table::SayCounts).
+    std::map<std::uint32_t, KeyCounts> per_key;
 };
 
 // boss-copy-sync (rows 222, 286, 287): what a COPY puts back. Its own AI runs the owner's moves (the boss table puts
@@ -329,6 +343,31 @@ struct Counts {
 // side did not read. `differ`: the frame each key was first seen differing (updated: keys that agree are dropped);
 // `frame` now. The values due, in key order; a bool as 0 or 1.
 inline constexpr std::uint64_t kCopyBackFrames = 6;
+
+// design-boss-sync-adult1 r7-r9 (L2/L3, logging only): the keys whose EVERY put-back and refusal is noted with its values
+// (own -> owner's, frame) and a number per entry, so a fight's log shows whether a copy chose what its owner chose.
+// Volvagia's held hole: airdive writes it from its own hole choice (QueryVolvagiaGetHolePosNearOrderByInputNumber [62]
+// -> [65]), so a put-back that is neither half of a lag pair nor a catch-up means the copy chose another hole.
+// - lag pair: a put-back within kCopyLagFrames of the last unpaired one of the key that is its exact reverse (own ==
+//   its owner's, owner's == its own): the copy wrote the owner's choice before the owner's sample came (copy ahead).
+// - catch-up: else, the first put-back after the owner's value of the key changed (Receive arms it), while the copy
+//   still held the owner's previous value since that change (a plan reading another value disarms it): the copy had
+//   not chosen yet (copy behind).
+// The copy's own value is taken when the put-back is planned; with a plan pending across frames the copy may write
+// again before the set lands, so a catch-up may read as uncancelled or the reverse, either way rare: the frames in the
+// notes show it (review-design-boss-sync-adult1-r9 CHANGES 2).
+inline constexpr std::array kCopyWatchKeys{KeyId("DungeonBossVolvagia_HoldingAppearHoleIndex")};
+// The owner samples every 50 ms (3 frames at 60 fps); a lag pair closes about kCopyBackFrames + one sample + one-way
+// network after its first half. 60 frames (1 s at 60 fps) covers latency up to about 0.8 s.
+inline constexpr std::uint64_t kCopyLagFrames = 60;
+constexpr bool Watched(std::uint32_t key) {
+    for (const std::uint32_t k : kCopyWatchKeys) {
+        if (k == key) {
+            return true;
+        }
+    }
+    return false;
+}
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
 
@@ -398,9 +437,31 @@ private:
         // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
         // write: the lock may be over) drops the refused entry, so a lock held only for a while is not kept for good.
         std::map<std::uint32_t, std::int32_t> left_own;
-        bool copy_said = false;          // its first put-back's note
+        // design-boss-sync-adult1 r7 (L1): the keys whose first put-back / first refusal was noted (a watched key's
+        // are all noted, L2).
+        std::set<std::uint32_t> copy_said;
+        std::set<std::uint32_t> refused_said;
+        // r8 (L4): this entry's counts by key, for its summary (SayCounts) when it is forgotten.
+        std::map<std::uint32_t, KeyCounts> key_counts;
+        // r8 (L3): a watched key's own value when its put-back was planned, the last watched put-back, its number.
+        struct Watch {
+            std::uint32_t n = 0;
+            std::int32_t own = 0;
+            std::int32_t owner = 0;
+            std::uint64_t frame = 0;
+            bool paired = false;  // half of a lag pair, or a catch-up: never paired again
+        };
+        std::map<std::uint32_t, std::int32_t> copy_own;
+        std::map<std::uint32_t, Watch> last_watch;
+        std::uint32_t watch_n = 0;
+        // r9 (C): the owner's value of a watched key before its last change, and whether the next put-back may be a
+        // catch-up. A role change clears none of these (a new fight or boss is a new Entry).
+        std::map<std::uint32_t, std::int32_t> owner_prev;
+        std::map<std::uint32_t, bool> catch_up_armed;
     };
     void Note(std::string text);
+    // r8 (L4): one summary note per key of the entry with any count (mutex_ held).
+    void SayCounts(const Entry& e);
     void DropGame();  // (mutex_ held)
     // Finds what the entry carries: its blackboard and its keys in it, and its CCT (false: neither now). Reads only.
     bool Find(CoopPuppet::Guest& guest, Entry& e);
