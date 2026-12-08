@@ -52,6 +52,10 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
   screen on the wrong monitor the launcher puts it back as a window filling its monitor and says to set
   that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
 - Every game still starts windowed, so several games never stack full screen on one monitor.
+- Longshot 4: a game restarted from its own settings (Output resolution, then Restart now) comes back in
+  the same session, in its place (full screen on its own monitor, or its part of the shared screen), with
+  the launcher's run values (they are never saved); a setting you changed in that game is yours. A window
+  you dragged or resized by hand comes back in its launcher place.
 - The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
   (a monitor in `local_monitors` that is gone, fewer monitors than players for `monitors`). The start
   still goes on with a Problem: the shared or other monitor it says.
