@@ -63,6 +63,7 @@
 #include "coop_gold_mode.h"
 #include "coop_boss_beaten.h"
 #include "coop_frame_clock.h"
+#include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
 #include "coop_boss_scenes.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
@@ -633,6 +634,11 @@ public:
         }
         coop::host::SessionSettings session;
         session.game_frame_age_us = [] { return CoopFrameClock::PresentAgeUs(); };  // jitter-b
+        // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
+        session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
+        CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
+                 session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").
         session.sampler.color = settings_.color;
         CoopPuppet::SetOwnColor(settings_.color);

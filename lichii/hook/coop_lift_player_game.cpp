@@ -774,6 +774,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     } else if (g.victim.Carried()) {
         CoopPuppet::SetOurThrowVelocity(Vec3{});
     }
+    // interactions-smooth P5: the throw's origin (the carrier's hands at its let-go), read with ThrowVector.
+    CoopPuppet::SetOurThrowFrom(g.victim.ThrowFrom());
     // Row 419 (owner: "The character should be natively carried and thrown. No copies, no fake anything. The player
     // should literally be lifted and thrown."): our Link is never put, given a speed or an arc by us. The carrier's
     // real Player copy on this game lifts and holds our REAL Link with its own Lifter while held, and throws it by the
