@@ -322,6 +322,30 @@ function Set-SquadalaShortcut([string]$Kit) {
 # their launcher already downloaded are used again) once the license is accepted (--accept-licenses). The profile keeps
 # the upscalers and the licenses, so every later start and update keeps them. The kit never builds a 0.13 game here.
 $script:SquadalaUpscalerVendors = @{ dlss = 'nvidia'; fsr4 = 'amd'; xess = 'intel' }
+# Each vendor's files as the kit's Longshot 4 builder (hookshot/PIN-v4) pins them: the commit (Longshot's runtimes.rs
+# DLSS_REPO, FSR_REPO, XESS_REPO; a profile's licenses.<vendor> holds the pin it was accepted for, and a license
+# accepted for another pin is asked again) and the notice the builder shows (Vendor::license_url, Vendor::notice).
+# Moves with PIN-v4.
+$script:SquadalaVendorPins = @{
+    nvidia = @{ Pin = '9981c6350dc58c0ce21f024fd65e31e851c31689'; Repo = 'NVIDIA/DLSS'; Path = 'LICENSE.txt'
+        What = 'NVIDIA DLSS needs NVIDIA''s DLSS SDK (v310.9.16), under the NVIDIA RTX SDKs license' }
+    amd = @{ Pin = '7539ae8b6568ad29ed78a753404351daf3b5cca7'; Repo = 'GPUOpen-LibrariesAndSDKs/FidelityFX-SDK'; Path = 'Kits/FidelityFX/docs/license.md'
+        What = 'AMD FSR 4 needs AMD''s FSR runtime for Vulkan (FSR SDK v2.4.0), under AMD''s FSR SDK license' }
+    intel = @{ Pin = 'de0fb9c1c510661c571164e1418ceca8101dab69'; Repo = 'intel/xess'; Path = 'LICENSE.txt'
+        What = 'Intel XeSS needs Intel''s XeSS library (2.0.2.68), under the Intel Simplified Software License' }
+}
+
+# The builder's notice for $Vendor at its pin.
+function Get-SquadalaLicenseNotice([string]$Vendor) {
+    $v = $script:SquadalaVendorPins[$Vendor]
+    return "$($v.What): https://github.com/$($v.Repo)/blob/$($v.Pin)/$($v.Path). The files are the vendor's, not Longshot's; they stay on this PC, in the builder's cache and the game folder. Never share a game folder built with them."
+}
+
+# Whether the profile accepted $Vendor's license for the kit's builder's pin (the only acceptance the builder counts).
+function Test-SquadalaLicenseHeld([string]$ProfileDir, [string]$Vendor) {
+    $pj = Read-LongshotJson (Join-Path $ProfileDir 'profile.json')
+    return [bool]($pj -and $pj.licenses -and "$($pj.licenses.$Vendor)" -eq $script:SquadalaVendorPins[$Vendor].Pin)
+}
 
 # The builder's arguments for a change asked by one of those files: $Change '+dlss' (in) or '-dlss' (out), as
 # SQUADALA_UPSCALER carries it to the start. The whole list is given (the builder replaces the profile's list with it):
@@ -340,21 +364,16 @@ function Get-SquadalaUpscalerArgs([string]$ProfileDir, [string]$Change) {
 }
 
 # The question for the vendor's license, then the start with the change. Returns the exit code for the .bat.
-# A profile that already holds the vendor's license (accepted in Longshot, copied with the profile) is not asked again.
+# A profile that already accepted the vendor's license for the builder's pin (in Longshot, copied with the profile, or
+# here before) is not asked again; one accepted for another pin is, as Longshot asks again.
 function Invoke-SquadalaUpscalerChoice([string]$Kit, [string]$Upscaler, [bool]$On) {
     $names = @{ dlss = 'NVIDIA DLSS'; fsr4 = 'AMD FSR 4'; xess = 'Intel XeSS' }
     $vendor = $script:SquadalaUpscalerVendors[$Upscaler]
     $name = $names[$Upscaler]
     if ($On) {
-        $pj = Read-LongshotJson (Join-Path (Join-Path (Get-SquadalaHome) 'profile') 'profile.json')
-        $held = [bool]($pj -and $pj.licenses -and $pj.licenses.$vendor)
-        if (-not $held) {
-            $tools = Join-Path $Kit 'hookshot\tools'
-            $url = switch ($Upscaler) { 'dlss' { Get-KitNgxLicenseUrl $tools } 'fsr4' { Get-KitFfxLicenseUrl $tools } default { Get-KitXessLicenseUrl $tools } }
+        if (-not (Test-SquadalaLicenseHeld (Join-Path (Get-SquadalaHome) 'profile') $vendor)) {
             Write-Host ''
-            Write-Host "${name}: Squadala's game is built again on this PC with files that $($vendor.ToUpperInvariant()) gives under its own license:" -ForegroundColor Yellow
-            Write-Host "  $url"
-            Write-Host '  The game folder then holds those files: never share it, and never post builds made with them.'
+            Write-Host (Get-SquadalaLicenseNotice $vendor) -ForegroundColor Yellow
             if (Get-Command Clear-KitKeysAhead -ErrorAction SilentlyContinue) { [void](Clear-KitKeysAhead) }
             $answer = "$(Read-Host "  Accept the license and build with $name? (y/n)")".Trim()
             if ($answer -notmatch '^(?i)(y|yes|j|ja)$') {
@@ -398,7 +417,11 @@ function Remove-SquadalaV3Build([string]$Kit, [string]$SqHome) {
             $keep = Join-Path $SqHome 'saves-0.13'
             try {
                 New-Item -ItemType Directory -Force -Path $keep | Out-Null
-                Copy-Item -Path (Join-Path $saves '*') -Destination $keep -Recurse -Force -ErrorAction Stop
+                # (-LiteralPath: a kit folder may have [ ] in its name, a wildcard to -Path that copies nothing)
+                Get-ChildItem -LiteralPath $saves -Force | Copy-Item -Destination $keep -Recurse -Force -ErrorAction Stop
+                $want = @(Get-ChildItem -LiteralPath $saves -Recurse -File -Force).Count
+                $have = @(Get-ChildItem -LiteralPath $keep -Recurse -File -Force).Count
+                if ($have -lt $want) { throw "$have of $want files copied" }
             } catch {
                 return @($lines + "The 0.13 game this kit built ($game) is kept: its saves could not be copied aside ($($_.Exception.Message)).")
             }

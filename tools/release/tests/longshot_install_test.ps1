@@ -238,6 +238,23 @@ public static class FakeLongshot {
     $env:SQUADALA_UPSCALER = ''
     Check ($c1 -eq 0 -and ($b[4..9] -join '|') -eq "$theirGame|--upscaler|dlss,fsr4|--accept-licenses|nvidia|--output") "DLSS on: --upscaler dlss,fsr4 --accept-licenses nvidia ($($b[5..8] -join ' '))"
     Check ($c2 -eq 0 -and ($b2[4..7] -join '|') -eq "$theirGame|--upscaler|none|--output") "FSR 4 off: --upscaler none, no license ($($b2[5..6] -join ' '))"
+    # (the license question: a license of another pin ('x') is asked again; "n" changes nothing; the builder's pin is not asked)
+    $script:asked = 0
+    function Read-Host([string]$Prompt) { $script:asked++; return 'n' }
+    $c3 = Invoke-SquadalaUpscalerChoice $kit 'dlss' $true
+    Check ($c3 -eq 1 -and $script:asked -eq 1 -and -not (Test-SquadalaLicenseHeld $prof 'nvidia')) 'DLSS: a license accepted for another pin is asked again; "n" changes nothing'
+    Check ((Get-SquadalaLicenseNotice 'nvidia') -match 'NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE\.txt' -and (Get-SquadalaLicenseNotice 'nvidia') -match 'v310\.9\.16') 'DLSS: the builder''s license page and wording at its pin'
+    Write-File (Join-Path $root 'heldprof\profile.json') "{`"v`":1,`"licenses`":{`"nvidia`":`"9981c6350dc58c0ce21f024fd65e31e851c31689`"}}"
+    Check (Test-SquadalaLicenseHeld (Join-Path $root 'heldprof') 'nvidia') 'DLSS: a license accepted at the builder''s pin is held'
+    Remove-Item Function:\Read-Host
+    # (a 0.13 game in a kit folder with [ ] in its name: the saves are copied aside, then the game removed)
+    $bk = Join-Path $root 'Kit [2]'
+    Write-File (Join-Path $bk 'hookshot\game\image.bin') 'image'
+    Write-File (Join-Path $bk 'hookshot\game\user\save\acct\slot_00') 'b slot'
+    Write-File (Join-Path $bk 'hookshot\game\user\save\acct-coop\slot_00') 'b guest'
+    $bh = Join-Path $root 'bhome [x]'
+    [void](Remove-SquadalaV3Build $bk $bh)
+    Check (-not (Test-Path -LiteralPath (Join-Path $bk 'hookshot\game')) -and (Read-Text (Join-Path $bh 'saves-0.13\acct\slot_00')) -eq 'b slot' -and (Read-Text (Join-Path $bh 'saves-0.13\acct-coop\slot_00')) -eq 'b guest') 'a kit path with [ ]: saves (guest too) copied aside, then the 0.13 game removed'
     $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:OOT_COOP_DESKTOP 'Squadala.lnk'))
     Check ($lnk.TargetPath -eq (Join-Path $kit 'Start Squadala.bat')) 'start: the desktop shortcut runs Start Squadala.bat, not Longshot.exe'
 
