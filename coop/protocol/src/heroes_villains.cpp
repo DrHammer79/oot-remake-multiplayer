@@ -21,6 +21,26 @@ std::uint8_t count_or(const std::string& v, std::uint8_t lo, std::uint8_t hi, st
   if (v == "unlimited") return kHvUnlimited;
   return number_or<std::uint8_t>(v, lo, hi, keep);
 }
+// hv_malice: "off", or "start,seconds,loss%,hit%" (a part missing or not a number keeps its default).
+void malice_of(const std::string& v, HvSettings& s) {
+  s.malice = v != "off";
+  if (!s.malice) return;
+  std::size_t from = 0;
+  for (int i = 0; i < 4 && from <= v.size(); ++i) {
+    const std::size_t comma = std::min(v.find(',', from), v.size());
+    const std::string part = v.substr(from, comma - from);
+    if (i == 0) s.malice_start = number_or<std::uint8_t>(part, 0, 3, s.malice_start);
+    if (i == 1) s.malice_s = number_or<std::uint16_t>(part, 0, 600, s.malice_s);
+    if (i == 2) s.malice_loss_pct = number_or<std::uint8_t>(part, 0, 200, s.malice_loss_pct);
+    if (i == 3) s.malice_hit_pct = number_or<std::uint8_t>(part, 0, 100, s.malice_hit_pct);
+    from = comma + 1;
+  }
+}
+std::string malice_text(const HvSettings& s) {
+  if (!s.malice) return "off";
+  return std::to_string(s.malice_start) + ',' + std::to_string(s.malice_s) + ',' +
+         std::to_string(s.malice_loss_pct) + ',' + std::to_string(s.malice_hit_pct);
+}
 }  // namespace
 
 HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
@@ -73,6 +93,8 @@ HvSettings hv_settings_of(const std::vector<ModSetting>& settings) {
       s.warn = v == "off" ? HvWarn::off : v == "glow" ? HvWarn::glow : HvWarn::sound;
     } else if (k == "hv_windup_s") {
       s.windup_s = number_or<std::uint8_t>(v, 0, 3, s.windup_s);
+    } else if (k == "hv_malice") {
+      malice_of(v, s);
     } else if (k == "hv_sides") {
       s.host_sides = v == "host";
     } else if (k == "hv_show_names") {
@@ -119,6 +141,7 @@ std::vector<ModSetting> hv_setting_entries(const HvSettings& s) {
       {id, "hv_grace_s", std::to_string(s.grace_s)},
       {id, "hv_warn", s.warn == HvWarn::off ? "off" : s.warn == HvWarn::glow ? "glow" : "sound"},
       {id, "hv_windup_s", std::to_string(s.windup_s)},
+      {id, "hv_malice", malice_text(s)},
   };
   if (s.hero_respawns != kHvByMode) out.push_back({id, "hv_hero_respawns", count(s.hero_respawns)});
   return out;

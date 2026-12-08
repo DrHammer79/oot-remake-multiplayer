@@ -549,7 +549,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help});
 }
 
-constexpr int kHvPages = 6;   // Game modes' pages while Heroes vs Villains is on
+constexpr int kHvPages = 7;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
 
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
 
@@ -656,12 +656,26 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How long a Hero just back up is safe from Villain hits and counts as weak (0 to 10 seconds).");
         return;
     }
-    if (page >= 5) {   // who picks the sides, and the host's pick for each player
+    if (page == 5) {   // Malice: what a Villain spends to raise an enemy
+        toggle("Malice spawns", s.malice, Act::kHvMalice,
+               "On: a Villain earns Malice and spends it to raise one more enemy of a kind in the room.");
+        if (!s.malice) return;
+        choice("Starting raises", std::to_string(s.malice_start), Act::kHvMaliceStart,
+               "How many raises a new Villain has (0 to 3; a Villain holds at most 3).");
+        choice("A raise by time", s.malice_s == 0 ? std::string("Off") : std::to_string(s.malice_s) + " s",
+               Act::kHvMaliceTime, "How many seconds earn a Villain one raise on their own.");
+        choice("Malice for a loss", std::to_string(s.malice_loss_pct) + "%", Act::kHvMaliceLoss,
+               "How much of a raise a Villain gets when their enemy is beaten.");
+        choice("Malice for a hit", std::to_string(s.malice_hit_pct) + "%", Act::kHvMaliceHit,
+               "How much of a raise a Villain gets for a hit on a Hero.");
+        return;
+    }
+    if (page >= kHvPages - 1) {   // who picks the sides, and the host's pick for each player
         choice("Sides", s.host_sides ? "Host assigns" : "Players pick", Act::kHvSides,
                "Players pick: each player picks Hero or Villain. Host assigns: the host sets every side, here or "
                "with /side <name> villain, past the Villains number too.");
         if (guest || !s.host_sides || !InSession()) return;
-        const std::size_t from = static_cast<std::size_t>(page - 5) * kHvPlayerRows;
+        const std::size_t from = static_cast<std::size_t>(page - (kHvPages - 1)) * kHvPlayerRows;
         for (std::size_t i = 0; i < kHvPlayerRows && from + i < session_.sides.size(); ++i) {
             const auto& p = session_.sides[from + i];
             const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
@@ -2461,6 +2475,7 @@ void Menu::Decide(Act act) {
     case Act::kHvInfection:
     case Act::kHvAmbush:
     case Act::kHvProtect:
+    case Act::kHvMalice:
         Change(act, 0);   // (a toggle: A flips it)
         break;
     case Act::kHvVillains:
@@ -2480,6 +2495,10 @@ void Menu::Decide(Act act) {
     case Act::kHvGrace:
     case Act::kHvWarn:
     case Act::kHvWindup:
+    case Act::kHvMaliceStart:
+    case Act::kHvMaliceTime:
+    case Act::kHvMaliceLoss:
+    case Act::kHvMaliceHit:
         Change(act, 1);
         break;
     case Act::kDbnoTime:
@@ -2553,7 +2572,7 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kChat, "/side switch"};
         break;
     case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5: {
-        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - 5) * kHvPlayerRows +
+        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - (kHvPages - 1)) * kHvPlayerRows +
                               static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kHvAssign1));
         if (i >= session_.sides.size()) break;
         const auto& p = session_.sides[i];
@@ -2664,7 +2683,9 @@ void Menu::Change(Act act, int step) {
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
     case Act::kHvSides: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
-    case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup: {
+    case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
+    case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
+    case Act::kHvMaliceHit: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2721,6 +2742,17 @@ void Menu::Change(Act act, int step) {
         case Act::kHvGrace: s.grace_s = std::uint8_t(next({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, s.grace_s)); break;
         case Act::kHvWarn: s.warn = coop::protocol::HvWarn(next({0, 1, 2}, int(s.warn))); break;
         case Act::kHvWindup: s.windup_s = std::uint8_t(next({0, 1, 2, 3}, s.windup_s)); break;
+        case Act::kHvMalice: flip(s.malice); break;
+        case Act::kHvMaliceStart: s.malice_start = std::uint8_t(next({0, 1, 2, 3}, s.malice_start)); break;
+        case Act::kHvMaliceTime:
+            s.malice_s = std::uint16_t(next({0, 30, 60, 90, 120, 180, 300, 600}, s.malice_s));
+            break;
+        case Act::kHvMaliceLoss:
+            s.malice_loss_pct = std::uint8_t(next({0, 25, 50, 75, 100, 150, 200}, s.malice_loss_pct));
+            break;
+        case Act::kHvMaliceHit:
+            s.malice_hit_pct = std::uint8_t(next({0, 10, 25, 50, 100}, s.malice_hit_pct));
+            break;
         case Act::kHvNear: s.near_m = std::uint8_t(next({0, 3, 4, 5, 6, 8, 10, 15, 20, 30}, s.near_m)); break;
         default: break;
         }

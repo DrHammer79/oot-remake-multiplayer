@@ -19,6 +19,8 @@ inline constexpr std::string_view kHvModId = "coop";
 inline constexpr std::uint8_t kHvUnlimited = 255;  // a count with no limit (as ROUND_STATE's kRoundUnlimited)
 inline constexpr std::uint8_t kHvByMode = 254;     // Hero respawns not set: unlimited in free play, 3 in rounds
 inline constexpr std::uint8_t kHvRoundRespawns = 3;
+inline constexpr std::uint16_t kHvMaliceRaise = 100;  // one raise, in Malice points
+inline constexpr std::uint16_t kHvMaliceMax = 300;    // a Villain's meter holds three
 
 // When Heroes see who is in an enemy (the Lens of Truth shows it whatever this says).
 enum class HvNames : std::uint8_t { always = 0, after_hit = 1, never = 2 };
@@ -56,6 +58,12 @@ struct HvSettings {
   std::uint8_t grace_s = 5;                  // hv_grace_s: 0 to 10, how long a Hero counts as just back
   HvWarn warn = HvWarn::sound;               // hv_warn: "off" / "sound" / "glow" (the games')
   std::uint8_t windup_s = 0;                 // hv_windup_s: 0 to 3, a taken enemy holds still first (the games')
+  // Malice: what a Villain spends to raise an enemy. One key, hv_malice: "off" or "start,seconds,loss%,hit%".
+  bool malice = true;
+  std::uint8_t malice_start = 1;             // 0 to 3 raises on becoming a Villain
+  std::uint16_t malice_s = 120;              // 0 (off) to 600 seconds for one raise by time
+  std::uint8_t malice_loss_pct = 50;         // 0 to 200 (% of a raise) when the Villain's enemy dies
+  std::uint8_t malice_hit_pct = 25;          // 0 to 100 (% of a raise) for a hit on a Hero
   bool operator==(const HvSettings&) const = default;
 };
 

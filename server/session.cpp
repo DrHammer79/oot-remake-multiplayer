@@ -1391,6 +1391,7 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::
     return;
   }
   hv_.hit(victim, now_us);
+  hv_.hurt(c.number, victim, now_us);
   hv_send(hv_.reveal(victim));
   hv_send(hv_.reveal(c.number));
   send(*target, kChannelOwnership, message);
@@ -1581,6 +1582,7 @@ void Session::on_pvp_result(ConnectionId id, Connection& c, Message& message,
     return;
   }
   pending.erase(match);
+  if (m.outcome == PvpOutcome::taken || m.outcome == PvpOutcome::guard_broken) hv_.hurt(m.attacker, c.number, now_us);
   send_to_place(c.scene, id, kChannelOwnership, message);  // the attacker may be in the other era's scene
   ++stats_.pvp_results_relayed;
   ++stats_.relayed;

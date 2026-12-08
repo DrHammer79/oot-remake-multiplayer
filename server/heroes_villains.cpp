@@ -79,9 +79,48 @@ void HeroesVillains::refill() {
   }
 }
 
-void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, std::uint64_t /*now_us*/) {
+double HeroesVillains::malice_points(const Player& p, std::uint64_t now_us) const {
+  double m = p.malice;
+  if (rules().malice_s > 0 && now_us > p.malice_at) {
+    m += static_cast<double>(now_us - p.malice_at) * kHvMaliceRaise / (rules().malice_s * double(kSecondUs));
+  }
+  return std::min<double>(m, kHvMaliceMax);
+}
+
+void HeroesVillains::add_malice(Player& p, double points, std::uint64_t now_us) {
+  p.malice = std::min<double>(malice_points(p, now_us) + points, kHvMaliceMax);
+  p.malice_at = now_us;
+}
+
+void HeroesVillains::start_malice(Player& p, std::uint64_t now_us) const {
+  p.malice = rules().malice_start * double(kHvMaliceRaise);
+  p.malice_at = now_us;
+}
+
+std::uint16_t HeroesVillains::malice(std::uint8_t player, std::uint64_t now_us) const {
+  auto it = players_.find(player);
+  if (!on() || !rules().malice || it == players_.end() || it->second.side != HvSide::villain) return 0;
+  return static_cast<std::uint16_t>(malice_points(it->second, now_us));
+}
+
+void HeroesVillains::hurt(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us) {
+  auto it = players_.find(attacker);
+  if (!on() || it == players_.end() || it->second.side != HvSide::villain || side(victim) != HvSide::hero) return;
+  add_malice(it->second, rules().malice_hit_pct, now_us);
+}
+
+bool HeroesVillains::spend_malice(std::uint8_t player, std::uint64_t now_us) {
+  if (malice(player, now_us) < kHvMaliceRaise) return false;
+  add_malice(players_[player], -double(kHvMaliceRaise), now_us);
+  return true;
+}
+
+void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, std::uint64_t now_us) {
   Player& p = players_[player];
-  if (side == HvSide::villain && p.side != HvSide::villain) p.villain_since = ++order_;
+  if (side == HvSide::villain && p.side != HvSide::villain) {
+    p.villain_since = ++order_;
+    start_malice(p, now_us);
+  }
   if (side != p.side) p.out = false;  // taken out as the other side says nothing now
   p.side = side;
   p.reason = why;
@@ -104,6 +143,9 @@ void HeroesVillains::release(std::uint8_t player, PossessReason why, std::uint8_
 HvResult HeroesVillains::set_settings(const HvSettings& s, std::uint64_t now_us) {
   HvResult r;
   const HvSettings was = settings_;
+  if (phase_ != RoundPhase::running) {
+    for (auto& [n, p] : players_) add_malice(p, 0, now_us);  // the time so far counts at the old rate
+  }
   settings_ = s;
   if (!s.on) {
     if (!was.on) return r;
@@ -368,6 +410,7 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
     // The kill is a Hero's: anyone else is nobody.
     auto killer = players_.find(m.killer);
     if (killer == players_.end() || killer->second.side != HvSide::hero) out.killer = 0;
+    add_malice(p, rules().malice_loss_pct, now_us);
     if (p.villain_left != kHvUnlimited && p.villain_left > 0) --p.villain_left;
   } else {
     out.killer = 0;
@@ -424,6 +467,7 @@ bool HeroesVillains::apply_wants(std::uint64_t now_us) {
 }
 
 void HeroesVillains::end_round(RoundWinner w, std::uint64_t now_us, HvResult& r) {
+  for (auto& [n, p] : players_) add_malice(p, 0, now_us);  // the round's rate, up to its end
   phase_ = RoundPhase::ended;
   winner_ = w;
   for (auto& [n, p] : players_) release(n, PossessReason::none, 0, now_us, r);
@@ -474,6 +518,7 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     winner_ = RoundWinner::none;
     round_end_us_ = now_us + std::uint64_t{settings_.round_min} * 60 * kSecondUs;
     refill();
+    for (auto& [n, p] : players_) start_malice(p, now_us);
     tell_round(r, now_us);
     return true;
   }
@@ -537,7 +582,9 @@ HvResult HeroesVillains::removed(const ObjectId& id, std::uint64_t now_us) {
   for (auto& [n, p] : players_) {
     if (p.left != id) continue;
     p.left.reset();
-    if (!on() || now_us - p.left_at > kLeftDeathUs || p.villain_left == kHvUnlimited || p.villain_left == 0) continue;
+    if (!on() || now_us - p.left_at > kLeftDeathUs) continue;
+    add_malice(p, rules().malice_loss_pct, now_us);  // as if they had been in it
+    if (p.villain_left == kHvUnlimited || p.villain_left == 0) continue;
     --p.villain_left;
     spent = true;
   }
