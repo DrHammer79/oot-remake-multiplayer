@@ -44,7 +44,7 @@ namespace CoopStartMerge {
 
 inline constexpr const char* kOriginalFile = "coop-original.txt";   // in SavedHome(profile): the ids Original game saved
 inline constexpr const char* kKitFile = "coop-kit.txt";             // one line: the kit's folder (the kit's start writes it)
-inline constexpr const char* kOutFile = "coop-start-merge.txt";     // in the home: what the merge said, its last line why
+inline constexpr const char* kOutFile = "coop-start-merge.txt";     // OutFile(): what the merge said, its last line why
 inline constexpr const char* kSandboxEnv = "HOS_SANDBOX";
 inline constexpr const char* kEditLock = ".longshot-edit.lock";     // launcher-profile edit.rs EDIT_LOCK
 inline constexpr unsigned kLockWaitMs = 2000;                       // edit.rs WAIT
@@ -56,6 +56,11 @@ std::filesystem::path Home(const std::filesystem::path& game);
 // Where Original game keeps a profile's saved list (kOriginalFile): <profile>/squadala, for the main profile and a local
 // co-op player's profileB-D alike (each its own list; the kit's Sync-KitV4OriginalGame uses the same folder).
 std::filesystem::path SavedHome(const std::filesystem::path& profile);
+
+// The start merge's out file (kOutFile): the profile's own, SavedHome(profile)/kOutFile, so the games of one install
+// (v4 local co-op: profileB-D, one Home) never share it: Spawn holds it, unshared for writing, for the whole merge.
+// Home(game)/kOutFile only without a profile (then no merge is started, only "no profile" is written).
+std::filesystem::path OutFile(const std::filesystem::path& home, const std::filesystem::path& profile);
 
 // coop-original.txt: one id per line (UTF-8, '\n'). Read: none when the file is missing.
 std::vector<std::string> ParseSaved(std::string_view text);
