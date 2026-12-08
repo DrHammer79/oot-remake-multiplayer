@@ -42,10 +42,29 @@ inline std::filesystem::path ProfileFromEnv() {
 }
 // The pack's row name (relative to the mods folder the game reads, '/' between parts).
 inline std::string PackName() { return ProfileFromEnv().empty() ? kPackV3 : kPackV4; }
+// The folder whose subfolders are the mods the game reads (the pack's coop_puppet.json, coop_rooms.txt, coop_maps.txt,
+// coop_hud, the Character Select mod): v4 <profile>/mods, v3 <game_dir>/mods/contents/<title id>. Every reader of the
+// pack's files looks here (lichii/hook/coop_pack_dir.h), never at a folder of its own (fix-form-menu-access: on v4 the
+// module's readers looked in <game>/mods/contents/<title id>, found no pack, and the forms menu never opened).
+inline std::filesystem::path ModsDir(const std::filesystem::path& game_dir) {
+    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods";
+    return game_dir / "mods" / "contents" / "0400486024DEC000";
+}
+// The mods folder as Longshot's loader finds it (Hookshot host/mods.c): HOS_MODS, else v4 <profile>/mods, else
+// <game_dir>/mods. Its own files live here: coop-mods.list (v3), coop-one-time-keys.txt (merge_tables.py writes it to
+// --profile's mods on v4). One rule for every reader (coop_mods_runtime ModsRoot, the one-time list in coop_hookshot;
+// fix-form-menu-access-2: the one-time list was read from <game>/mods on v4, where it never is).
+inline std::filesystem::path LoaderModsDir(const std::filesystem::path& game_dir) {
+    if (const char* mods = std::getenv("HOS_MODS"); mods != nullptr && *mods != '\0') {
+        const std::string s(mods);
+        return std::filesystem::path(std::u8string(s.begin(), s.end()));
+    }
+    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods";
+    return game_dir / "mods";
+}
 // The pack's folder: v4 <profile>/mods/coop-puppet, v3 under `game_dir`.
 inline std::filesystem::path PackDir(const std::filesystem::path& game_dir) {
-    if (const std::filesystem::path profile = ProfileFromEnv(); !profile.empty()) return profile / "mods" / kPackV4;
-    return game_dir / "mods" / "contents" / "0400486024DEC000" / "coop-puppet";
+    return ModsDir(game_dir) / kPackV4;   // (the folder is coop-puppet on both)
 }
 
 struct Entry {
