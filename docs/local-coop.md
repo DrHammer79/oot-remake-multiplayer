@@ -28,7 +28,7 @@ Where each player's game goes is set in the kit's `coop-options.ini`. The **setu
 (design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
 `Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
 while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
-with a picture of the monitors and each player's box where the game will open, the monitor per player,
+with a picture of the monitors and each player's box where the game will open, the monitor and the screen (full screen or window) per player,
 the picture's shape, each player's name and tunic colour (empty = keep), and the Notes and Problems of
 the plan. Enter = Start (every key saved), Esc = Start alone. New in the window: `auto` is chosen when
 nothing is saved yet. With a saved setup the start's blue line offers **L = last setup**: it starts the
@@ -54,7 +54,7 @@ changes: the main monitor, side by side for 2 players, quarters for 3-4.
   that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
 - Every game still starts windowed, so several games never stack full screen on one monitor.
 - Longshot 4: a game restarted from its own settings (Output resolution, then Restart now) comes back in
-  the same session, in its place (full screen on its own monitor, or its part of the shared screen), with
+  the same session, in its place (full screen or a window on its own monitor, or its part of the shared screen), with
   the launcher's run values (they are never saved); a setting you changed in that game is yours. A window
   you dragged or resized by hand comes back in its launcher place.
 - The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems

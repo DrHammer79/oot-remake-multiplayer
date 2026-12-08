@@ -1266,6 +1266,12 @@ try {
     $repoF = Join-Path $release '..\..'
     $twin = 'full screen or window per player'
     Check ($script:KitLocalLayoutWords.monitors -match $twin -and (Read-File (Join-Path $repoF 'hookshot\src\coop_pause_menu.cpp')).Contains('{"monitors", "One monitor each", "One monitor each (' + $twin + ')"') -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s+local_layout = monitors .*unless local_full says window' -and (Read-File (Join-Path $repoF 'docs\local-coop.md')).Contains('`monitors`: each game on its own monitor, full screen unless `local_full` says `window`')) 'local_full (j): the monitors words are the same in the setup list, the in-game Layout help, coop-options.ini and the doc'
+    # (the layout's old names, in every doc, kit text, script and the module's menu words)
+    $old = 'Own monitor each|(?i:own monitor each in full screen|full screen, one monitor each)'
+    $texts = @(Get-ChildItem -LiteralPath (Join-Path $repoF 'docs'), (Join-Path $release 'kit'), (Join-Path $repoF 'hookshot\src') -Recurse -File | Where-Object { $_.Extension -in '.md', '.txt', '.ini', '.ps1', '.bat', '.cpp', '.h' })
+    $texts += Get-Item -LiteralPath (Join-Path $repoF 'README.md')
+    $stale = @($texts | Where-Object { (Read-File $_.FullName) -cmatch $old } | ForEach-Object { $_.Name })
+    Check ($texts.Count -gt 20 -and $stale.Count -eq 0 -and (Read-File (Join-Path $release 'kit\nucleus\README.txt')).Contains('"One monitor each"') -and (Read-File (Join-Path $repoF 'docs\play-lan.md')).Contains('one monitor each, full screen or a window per player')) "local_full (l): no file keeps the monitors layout's old name; the Nucleus README and play-lan.md say One monitor each ($($stale -join ', '))"
     $sz = [regex]::Match($lsF, 'ClientSize = New-Object System\.Drawing\.Size\((\d+), 640\)')
     $pc = [regex]::Match($lsF, '\$pa = & \$combo (\d+) \$y (\d+) @\(\)')
     Check ($lsF.Contains("'Label', 'Name', 'Color', 'Monitor', 'Screen', 'Pad'") -and $lsF.Contains('if ($c.Split -or $c.Layout -eq ''free'') { foreach ($rw in $rows) { $rw.Screen.Enabled = $false } }') -and $sz.Success -and $pc.Success -and ([int]$pc.Groups[1].Value + [int]$pc.Groups[2].Value) -eq ([int]$sz.Groups[1].Value - 12) -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^# local_full') 'local_full (k): Screen rows on/off with the player, off for split/free; the Controller column ends 12 px from the edge; coop-options.ini explains local_full'
