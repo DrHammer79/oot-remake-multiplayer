@@ -1448,6 +1448,21 @@ try {
             Check ($null -eq (Get-PuppetPackHint $tabJson $noTool)) 'row 530: ours wanted but not made (this game): nothing said, no loop'
             Remove-Item -LiteralPath $tabJson -Force
         } else { Remove-Item -LiteralPath $csExefs -Force }
+        # Row 530 round 2: Longshot 4's profile layout, his mod with his code switched OFF in profile.json: the pack tool
+        # wants ours there (build.py mod_switched_off, the off test find_characters uses), so a pack made there says
+        # 'own' and the kit says 'own' too: nothing said, no remake at every start.
+        $v4 = Join-Path $ck 'v4-530'
+        $v4Cs = Join-Path $v4 'mods\OoT CS'
+        Write-File (Join-Path $v4Cs 'characters.json') '{"format": 1, "mod": "OoT Character Select", "characters": [{"number": 0}]}'
+        Write-File (Join-Path $v4Cs 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') 'his'
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": false}]}'
+        $v4Json = Join-Path $v4 'mods\coop-puppet\coop_puppet.json'
+        Write-File $v4Json '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": true}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'own') "row 530: Longshot 4, his code switched off in profile.json: ours wanted [$(Get-KitWantedNativeTab $v4Json)]"
+        Check ($null -eq (Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))) "row 530: Longshot 4, a pack made with him off: nothing said, no remake loop [$(Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))]"
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": true}]}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'his') 'row 530: Longshot 4, switched on again: his wanted'
+        Remove-Item -LiteralPath $v4 -Recurse -Force
         Remove-Item -LiteralPath $nDst -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $nk -Recurse -Force
         if ($hadCode) { Write-File $csExefs 'his' }
