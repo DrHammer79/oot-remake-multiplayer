@@ -3,6 +3,7 @@
 // Host and Join in plain words, the addresses for a home network or VPN, and the host's save loaded after a join.
 #include <doctest/doctest.h>
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -1506,6 +1507,20 @@ TEST_CASE("title menu: a player's own settings over the shared kit's, and back i
     CHECK(IniGet(again, "LICHII_COOP_PAD") == "2");
     CHECK(IniGet(again, "auto_rejoin") == "off");
     CHECK(IniGet(again, "color") == "blue");
+}
+
+TEST_CASE("title menu: fix-local-controller-fov: a Longshot 4 game's coop-player.ini is its profile's, not the module home's") {
+    // (owner 0.14.0 rc1, 2026-12-08: "my controller is controlling both instances". Game 2's log: "coop: controller
+    // auto, keyboard focus" while profileB\squadala\coop-player.ini said LICHII_COOP_PAD=2, LICHII_COOP_KEYBOARD=off:
+    // the module looked beside the module home, which every profile's game shares, and found no player file.)
+    const std::filesystem::path home = std::filesystem::path("C:/Squadala/longshot-4.1.0") / "squadala";
+    const std::filesystem::path prof_b = std::filesystem::path("C:/Squadala") / "profileB";
+    CHECK(PlayerOptionsDir(home, prof_b) == prof_b / "squadala");   // (local-coop.ps1 Write-KitLocalPlayer's $Inst)
+    CHECK(PlayerOptionsDir(home, std::filesystem::path("C:/Squadala") / "profile") ==
+          std::filesystem::path("C:/Squadala") / "profile" / "squadala");   // (game 1: none there, the kit's file alone)
+    // v3 (no LONGSHOT_PROFILE): beside the game, local-players\playerN or a Nucleus instance, as before.
+    const std::filesystem::path v3 = std::filesystem::path("C:/kit/hookshot/game/local-players") / "player2";
+    CHECK(PlayerOptionsDir(v3, std::filesystem::path()) == v3);
 }
 
 TEST_CASE("title menu: each of Multiplayer's rows has a hint that fits the title's line") {

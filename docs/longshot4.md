@@ -204,7 +204,7 @@ module owns the selection and the page wins over the window's focus.
 | 0028 skip title | v4's own setting. When it is on the title is passed by: Host and Join are in the pause tab and the window, and Co-op Settings says so |
 | 0032 settings | the game's own settings through the bridge (patch-v4 0019) |
 | 0037 Longshot Settings | the window opens Longshot's menu |
-| 0048 local co-op Field of view | set for the run when the games are started (`LONGSHOT_SET`), never saved; a game already running keeps its own |
+| 0048 local co-op Field of view | none: undone 2026-12-08, every game keeps its player's own (the kit sets no `system/fov` entry) |
 | 0068 minimap on narrow pictures | patch-v4 0020 |
 | 0072 restart | the module restarts through the kit (`coop_ui_restart.h`). Longshot's own Restart buttons go through its builder |
 
