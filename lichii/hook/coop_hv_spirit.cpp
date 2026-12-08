@@ -133,8 +133,8 @@ Output Spirit::Step(const Input& in) {
         if (!t->scene || !in.scene || !coop::protocol::same_place(*t->scene, *in.scene) || !t->position) {
             continue;
         }
-        const float dx = t->position->x - in.position.x;
-        const float dz = t->position->z - in.position.z;
+        const float dx = (*t->position)[0] - in.position[0];
+        const float dz = (*t->position)[2] - in.position[2];
         if (best == nullptr || dx * dx + dz * dz < best_d2) {
             best = t;
             best_d2 = dx * dx + dz * dz;
