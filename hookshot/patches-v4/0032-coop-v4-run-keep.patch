@@ -16,6 +16,9 @@ cap, Field of view, Skip title off) and in no particular place. Now:
   host's C (hos_mem.c, nn_applet.c) as before.
 - host/display.c + hos_coop_rect.h: HOS_COOP_WINDOW_RECT=x,y,w,h, the window's outer rect in physical pixels: made at
   that place (its monitor's DPI step), then set to the rect after the DPI step, over HOS_WINDOW_SIZE.
+- settings_file.rs: a device with no line of its own (fullscreen_monitor, output_device; Schema::device) takes its run
+  entry as its id and name lines (0 = Auto: empty), where it set nothing before; run_set::kept holds it by its id line
+  (no line and an empty one both Auto), which the launcher's base copies.
 - switches.def rows; longshot-builder framegen_set_for_run counts LONGSHOT_KEEP as LONGSHOT_SET. Rebuilds the game.
 
 diff --git a/builder/crates/longshot-builder/src/play.rs b/builder/crates/longshot-builder/src/play.rs
@@ -71,10 +74,10 @@ index 45967d283..2ad608547 100644
              }
          }
 diff --git a/game/crates/longshot-game/src/run_set.rs b/game/crates/longshot-game/src/run_set.rs
-index 4db7b0008..4ce35da49 100644
+index 4db7b0008..c697bdc63 100644
 --- a/game/crates/longshot-game/src/run_set.rs
 +++ b/game/crates/longshot-game/src/run_set.rs
-@@ -6,29 +6,140 @@
+@@ -6,29 +6,145 @@
  //! (`api::settings::Settings`'s run value). One the setting does not take is said in the log and the player's value used;
  //! a malformed entry is said once and left out. Replaces the switches that each set one setting
  //! (`HOS_GAME_CHEATS`, `HOS_GAME_PROTECT_HEARTS`, `HOS_SKIP_OPENING`, `HOS_DISCORD_APP_ID`).
@@ -193,20 +196,25 @@ index 4db7b0008..4ce35da49 100644
 +    let mut held = BTreeMap::new();
 +    let mut left = Vec::new();
 +    for ((id, key), value) in keep {
-+        let holds = match (base.get(&(id.clone(), key.clone())), schema.find(id, key)) {
-+            (Some(was), Some((line, _))) => {
-+                let now = saved(line);
-+                if was.trim().is_empty() {
-+                    now.is_none()
++        // (a device with no line of its own, fullscreen_monitor: by its id line, no line and an empty one both Auto)
++        let device = schema.device(id, key).is_some();
++        let holds = match (base.get(&(id.clone(), key.clone())), schema.value_line(id, key)) {
++            (Some(was), Some(line)) => {
++                let now = saved(line).filter(|n| !(device && n.trim().is_empty()));
++                let mut bad = Vec::new();
++                let base_line = if was.trim().is_empty() {
++                    Some(None)
 +                } else {
-+                    let mut bad = Vec::new();
-+                    match crate::settings_file::file_value_line(schema, id, key, was, &mut bad) {
-+                        Some(was) => now.is_some_and(|n| crate::settings_now::same_text(line, &was, &n)),
-+                        None => {
-+                            let why = bad.join("; ");
-+                            left.push(format!("{id}'s {key}: its base \"{was}\" is no value of it ({why}): kept"));
-+                            true
-+                        }
++                    crate::settings_file::file_value_line(schema, id, key, was, &mut bad)
++                        .map(|w| Some(w).filter(|w| !(device && w.trim().is_empty())))
++                };
++                match base_line {
++                    Some(None) => now.is_none(),
++                    Some(Some(w)) => now.is_some_and(|n| crate::settings_now::same_text(line, &w, &n)),
++                    None => {
++                        let why = bad.join("; ");
++                        left.push(format!("{id}'s {key}: its base \"{was}\" is no value of it ({why}): kept"));
++                        true
 +                    }
 +                }
 +            }
@@ -225,7 +233,7 @@ index 4db7b0008..4ce35da49 100644
  }
  
  /// The settings the environment's switches set (a system mod's setting's `"switch"`, `gpu/vk/switches.def`'s
-@@ -173,6 +284,115 @@ mod tests {
+@@ -173,6 +289,152 @@ mod tests {
          assert_eq!(set.len(), 3);
      }
  
@@ -307,31 +315,68 @@ index 4db7b0008..4ce35da49 100644
 +    }
 +
 +    #[test]
++    fn a_kept_device_sets_its_id_line_and_holds_by_it() {
++        // (co-op, patch-v4 0032 review: fullscreen_monitor and output_device have no line of their own; their entry
++        // set nothing, so a restart came back on the profile's saved monitor)
++        let schema = crate::settings_file::Schema::native();
++        let (keep, bad) = parse("system/graphics:fullscreen_monitor=0,system/audio:output_device=0");
++        assert!(bad.is_empty(), "{bad:?}");
++        let mut bad = Vec::new();
++        let lines = crate::settings_file::overrides(&schema, &BTreeMap::new(), &[], &keep, &mut bad);
++        assert!(bad.is_empty(), "{bad:?}");
++        for l in ["fullscreen_monitor_id", "fullscreen_monitor_name", "audio_output_device_id", "audio_output_device_name"] {
++            assert!(lines.iter().any(|(k, t)| k == l && t.is_empty()), "{l}: {lines:?}");
++        }
++        // (another monitor than Auto is this PC's to choose: said, no line)
++        let (other, _) = parse("system/graphics:fullscreen_monitor=2");
++        let mut bad = Vec::new();
++        assert!(crate::settings_file::overrides(&schema, &BTreeMap::new(), &[], &other, &mut bad).is_empty());
++        assert_eq!(bad.len(), 1, "{bad:?}");
++        // (held by the id line: the launcher's base is the file's fullscreen_monitor_id; no line and "" both Auto)
++        let (one, _) = parse("system/graphics:fullscreen_monitor=0");
++        let holds = |base: &str, saved: Option<&str>| {
++            let (base, _) = parse(base);
++            let (held, _) = kept(&one, &base, &schema, |l| {
++                assert_eq!(l, "fullscreen_monitor_id");
++                saved.map(str::to_owned)
++            });
++            !held.is_empty()
++        };
++        assert!(holds("system/graphics:fullscreen_monitor=\"DISPLAY2\"", Some("DISPLAY2")));
++        assert!(!holds("system/graphics:fullscreen_monitor=\"DISPLAY2\"", Some("DISPLAY1")), "the player's monitor");
++        assert!(holds("system/graphics:fullscreen_monitor=", Some("")));
++        assert!(holds("system/graphics:fullscreen_monitor=\"\"", None));
++        assert!(!holds("system/graphics:fullscreen_monitor=", Some("DISPLAY1")), "the player's monitor");
++    }
++
++    #[test]
 +    fn a_kept_settings_saved_line_is_never_moved_by_an_older_files_migration() {
 +        // (a kept entry holds while the file's line is the base: a line options_store::migrate rewrote between the
 +        // first start and the restart would read as the player's change. None of the launcher's kept settings is one)
 +        use crate::options_store::{self, OptionsDoc};
++        // (line, its text, its setting: fullscreen_monitor is kept in its id line, settings_file::Schema::device)
 +        let kept_lines = [
-+            ("output_res", "960x1080"),
-+            ("fullscreen", "0"),
-+            ("fullscreen_mode", "1"),
-+            ("fullscreen_monitor", "0"),
-+            ("field_of_view", "100"),
-+            ("frame_rate_cap", "0"),
-+            ("mouse_camera", "2"),
++            ("output_res", "960x1080", "output_res"),
++            ("fullscreen", "0", "fullscreen"),
++            ("fullscreen_mode", "1", "fullscreen_mode"),
++            ("fullscreen_monitor_id", "", "fullscreen_monitor"),
++            ("field_of_view", "100", "field_of_view"),
++            ("frame_rate_cap", "0", "frame_rate_cap"),
++            ("mouse_camera", "2", "mouse_camera"),
 +        ];
 +        let decls: Vec<_> =
 +            crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter().cloned()).collect();
 +        for version in ["", "options_version=1\n", "options_version=5\n", "options_version=8\n"] {
 +            let mut text = version.to_owned();
-+            for (k, v) in kept_lines {
++            for (k, v, _) in kept_lines {
 +                text.push_str(&format!("{k}={v}\n"));
 +            }
 +            let doc = OptionsDoc::parse(&text);
 +            let before = options_store::read_values(&doc, &decls);
 +            let mut after = before.clone();
 +            options_store::migrate(&doc, &mut after, Some(16.0 / 9.0));
-+            for (k, _) in kept_lines {
++            for (_, _, k) in kept_lines {
++                assert!(before.contains_key(k), "{k}: {before:?}");
 +                assert_eq!(before.get(k), after.get(k), "{k} moved by migrate ({version:?})");
 +            }
 +            assert!(before.contains_key("output_res") && before.contains_key("fullscreen"), "{before:?}");
@@ -342,10 +387,77 @@ index 4db7b0008..4ce35da49 100644
      fn a_malformed_entry_is_said_and_left_out() {
          let (set, bad) =
 diff --git a/game/crates/longshot-game/src/settings_file.rs b/game/crates/longshot-game/src/settings_file.rs
-index 3fe3e2886..c97e213df 100644
+index 3fe3e2886..b094b55b2 100644
 --- a/game/crates/longshot-game/src/settings_file.rs
 +++ b/game/crates/longshot-game/src/settings_file.rs
-@@ -511,6 +511,28 @@ pub fn overrides(
+@@ -74,6 +74,9 @@ pub struct Owner {
+ #[derive(Debug, Clone, Default)]
+ pub struct Schema {
+     by_line: BTreeMap<String, Owner>,
++    /// The devices with no line of their own (a Monitor's, an output Device's), by (mod id, key): their id's line and
++    /// their name's (co-op, patch-v4 0032: a run entry of one sets these, [`one_value`]).
++    devices: BTreeMap<(String, String), (&'static str, Option<&'static str>)>,
+     /// A setting's lines before (its declaration's `renamedFrom`), by (mod id, old line): its line now.
+     renamed: BTreeMap<(String, String), String>,
+ }
+@@ -93,6 +96,7 @@ impl Schema {
+     pub fn of(decls: impl IntoIterator<Item = (String, SettingDecl)>) -> Self {
+         let mut by_line = BTreeMap::new();
+         let mut renamed = BTreeMap::new();
++        let mut devices = BTreeMap::new();
+         for (mod_id, d) in decls {
+             if d.store != Store::Options || matches!(d.native.codec, Codec::View | Codec::OutputText) {
+                 continue;
+@@ -101,6 +105,9 @@ impl Schema {
+                 for k in std::iter::once(id_key).chain(name_key) {
+                     by_line.insert(k.to_owned(), Owner { mod_id: mod_id.clone(), decl: None });
+                 }
++                if !d.native.codec.has_line() {
++                    devices.insert((mod_id.clone(), d.key.to_string()), (id_key, name_key));
++                }
+             }
+             if d.native.codec == Codec::Language {
+                 // (the game's language, `game_language=<code>` (#2794): a line of its mod's, the code as it is)
+@@ -116,7 +123,20 @@ impl Schema {
+                 by_line.insert(line, Owner { mod_id, decl: Some(d) });
+             }
+         }
+-        Self { by_line, renamed }
++        Self { by_line, renamed, devices }
++    }
++
++    /// Mod `mod_id`'s setting `key` when it is a device with no line of its own (`fullscreen_monitor`,
++    /// `output_device`): the lines its id and its name are kept in. (co-op, patch-v4 0032)
++    #[must_use]
++    pub fn device(&self, mod_id: &str, key: &str) -> Option<(&'static str, Option<&'static str>)> {
++        self.devices.get(&(mod_id.to_owned(), key.to_owned())).copied()
++    }
++
++    /// The line mod `mod_id`'s setting `key` is saved in: its own, a device's its id's. (co-op, patch-v4 0032)
++    #[must_use]
++    pub fn value_line(&self, mod_id: &str, key: &str) -> Option<&str> {
++        self.find(mod_id, key).map(|(l, _)| l).or_else(|| self.device(mod_id, key).map(|(id, _)| id))
+     }
+ 
+     /// The owner of `line`, `None` for a line no mod declares.
+@@ -482,7 +502,7 @@ pub fn overrides(
+         }
+     };
+     for ((id, key), value) in cli {
+-        if let Some((l, t)) = one_value(schema, id, key, value, bad) {
++        for (l, t) in one_value(schema, id, key, value, bad) {
+             put(&mut out, &l, t);
+         }
+     }
+@@ -504,16 +524,64 @@ pub fn overrides(
+         }
+     }
+     for ((id, key), value) in env {
+-        if let Some((l, t)) = one_value(schema, id, key, value, bad) {
++        for (l, t) in one_value(schema, id, key, value, bad) {
+             put(&mut out, &l, t);
+         }
+     }
      out
  }
  
@@ -355,13 +467,20 @@ index 3fe3e2886..c97e213df 100644
 +/// (co-op, patch-v4 0032: `crate::run_set::kept`'s base, what the launcher copied from the file.)
 +#[must_use]
 +pub fn file_value_line(schema: &Schema, id: &str, key: &str, text: &str, bad: &mut Vec<String>) -> Option<String> {
-+    let (_, Owner { decl: Some(d), .. }) = schema.find(id, key)? else { return None };
 +    let text = text.trim();
 +    let v = format!("v = {text}")
 +        .parse::<Table>()
 +        .ok()
 +        .and_then(|t| t.get("v").cloned())
 +        .unwrap_or_else(|| Value::String(text.to_owned()));
++    if schema.device(id, key).is_some() {
++        // (a device's: its id line's text, as the file keeps it, a text)
++        return Some(match v {
++            Value::String(s) => s,
++            other => other.to_string(),
++        });
++    }
++    let (_, Owner { decl: Some(d), .. }) = schema.find(id, key)? else { return None };
 +    match decode(d, &v) {
 +        Ok(t) => Some(t),
 +        Err(why) => {
@@ -371,9 +490,32 @@ index 3fe3e2886..c97e213df 100644
 +    }
 +}
 +
++/// Mod `id`'s setting `key` at `value` as its lines: its own line ([`one_line`]), or a device's id and name lines
++/// (co-op, patch-v4 0032: `fullscreen_monitor` and `output_device` have no line of their own, so their run entry set
++/// nothing before). A device's run value is 0 (Auto, Default) alone: a device is this PC's, chosen in the game; another
++/// is said in `bad`.
++fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<String>) -> Vec<(String, String)> {
++    let Some((id_line, name_line)) = schema.device(id, key) else {
++        return one_line(schema, id, key, value, bad).into_iter().collect();
++    };
++    let v = value.trim().trim_matches('"');
++    if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("default") {
++        std::iter::once(id_line).chain(name_line).map(|l| (l.to_owned(), String::new())).collect()
++    } else {
++        bad.push(format!(
++            "{id}:{key}={value}: a device's run value is 0 alone (Auto: the device is this PC's, chosen in the game)"
++        ));
++        Vec::new()
++    }
++}
++
  /// Mod `id`'s setting `key` at `value` as its line, `None` when it is none the file keeps (a script mod's: the
  /// service's) or `value` is none of its values (said in `bad`).
- fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<String>) -> Option<(String, String)> {
+-fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<String>) -> Option<(String, String)> {
++fn one_line(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<String>) -> Option<(String, String)> {
+     let (line, Owner { decl: Some(d), .. }) = schema.find(id, key)? else { return None };
+     let value = value.trim();
+     let v = value.parse::<i64>().map_or_else(
 diff --git a/game/crates/longshot-game/src/settings_now.rs b/game/crates/longshot-game/src/settings_now.rs
 index b61b26315..38db1ee3e 100644
 --- a/game/crates/longshot-game/src/settings_now.rs
