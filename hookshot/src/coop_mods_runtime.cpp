@@ -402,6 +402,9 @@ void Start() {
         if (const std::filesystem::path home = CoopStartMerge::Home(rando.game_dir); home != rando.game_dir) {
             rando.squadala_home = home.parent_path().parent_path();
         }
+        // Longshot 4: the player's game (profile.json "game", the .nup) is what ootrr build reads (design-v4-kit-mods-p2b);
+        // there is no romfs folder. v3: none.
+        rando.game_file = CoopProfileMods::GameFile(Profile());
     }
     rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {

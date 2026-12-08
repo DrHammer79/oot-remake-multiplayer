@@ -374,12 +374,16 @@ const char* OotrrName();
 // Where OOTRR is: the "ootrr" setting when set, else <game>\tools\ootrr (where the v3 kit puts it, hookshot\OOTRR.txt),
 // else <squadala_home>\tools\ootrr (Longshot 4: the v4 start's place, design-v4-kit-mods P2/P3; empty on v3), else
 // <mods>\oot-remake-randomizer.
-// Where the game's extracted files are: the "game_folder" setting when set, else OOT_ROMFS, else <game>\romfs (the
-// files the kit's build unpacked: OOTRR only reads them). A folder counts when it has Pack and System.
+// Where the game is for ootrr build (a folder or a file; design-v4-kit-mods-p2b): the "game_folder" setting when set,
+// else OOT_ROMFS (a named place is that place or none: never passed over), else Longshot 4's game file (game_file: the
+// .nup of Squadala's profile, profile.json "game"; empty on v3), else <game>\romfs or <game>\..\romfs (the files the
+// v3 kit's build unpacked). A folder counts when it has Pack and System; a named file when it ends .nup or .nx (any
+// case); game_file when it is an existing file (OOTRR checks the package itself and says "game: <why>"). OOTRR only reads.
 std::optional<std::filesystem::path> FindOotrr(const std::string& setting, const std::filesystem::path& game_dir,
                                                const std::filesystem::path& mods_root,
                                                const std::filesystem::path& squadala_home = {});
-std::optional<std::filesystem::path> FindGameFolder(const std::string& setting, const std::filesystem::path& game_dir);
+std::optional<std::filesystem::path> FindGame(const std::string& setting, const std::filesystem::path& game_dir,
+                                              const std::filesystem::path& game_file = {});
 // The kit's last OOTRR setup result, beside the game: <game>\tools\ootrr-setup.txt (v4: <squadala_home>\tools\, "ok <release>" or
 // "failed <release>: <why>", kit-paths.ps1 Install-KitOotrr / build.sh).
 inline constexpr const char* kOotrrStatusFile = "ootrr-setup.txt";
@@ -476,6 +480,9 @@ public:
         // Longshot 4: Squadala home (two folders above the module home <version>\squadala), where the v4 start keeps
         // OOTRR (tools\ootrr) and its setup result. Empty: v3 (the game folder's tools\ootrr).
         std::filesystem::path squadala_home;
+        // Longshot 4 only: the game file of Squadala's profile (profile.json "game", the player's .nup), which ootrr build
+        // reads in place (FindGame). Empty: v3 (<game>\romfs).
+        std::filesystem::path game_file;
     };
     Rando(CoopMods::Loader& loader, Hooks hooks);
     ~Rando();  // waits for a build that runs
