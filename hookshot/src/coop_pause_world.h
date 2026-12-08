@@ -169,11 +169,11 @@ struct PictureScreen {
                                        // own open state and only while that menu kind is in front; never a lone line
 };
 inline constexpr std::array<PictureScreen, 6> kPictureScreens{{
-    {"MenuBG_00", 0xf5b7168bu, MenuKind::kMenu},        // + and - menus (PlusMinusPauseCapture)
-    {"ShortCutBG_00", 0xc5a49707u, MenuKind::kQuick},   // R item choice and the ocarina's notes
-    {"SystemBG_00", 0x41d368beu, MenuKind::kNone},      // System page dialogs (back to title, reset options, amiibo, notes)
-    {"MessageLog_01", 0x8f87396du, MenuKind::kNone},    // the message log (Event.module)
-    {"EnemyInfo_00", 0x94d1edb3u, MenuKind::kNone},     // enemy info (OnLoadBancParam; not Resident)
+    {"MenuBG_00", 0xf5b7168bu, MenuKind::kMenu, MenuKind::kNone},        // + and - menus (PlusMinusPauseCapture)
+    {"ShortCutBG_00", 0xc5a49707u, MenuKind::kQuick, MenuKind::kNone},   // R item choice and the ocarina's notes
+    {"SystemBG_00", 0x41d368beu, MenuKind::kNone, MenuKind::kNone},      // System page dialogs (title, reset, ...)
+    {"MessageLog_01", 0x8f87396du, MenuKind::kNone, MenuKind::kNone},    // the message log (Event.module)
+    {"EnemyInfo_00", 0x94d1edb3u, MenuKind::kNone, MenuKind::kNone},     // enemy info (OnLoadBancParam; not Resident)
     {"PlusMenu_00", 0xc0a4dec4u, MenuKind::kNone, MenuKind::kMenu},   // the + menu's pages (Resident; docs/game-ui.md:118)
 }};
 struct PicturePane {
