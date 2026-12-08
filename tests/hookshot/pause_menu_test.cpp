@@ -3246,9 +3246,9 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Keep enemies near Heroes", "Villains see Hero names",
+    CHECK(Names(m) == std::vector<std::string>{"Page", "No takes near a Hero", "Villains see Hero names",
                                                "Show Villain names"});
-    CHECK(RowNamed(m.view(), "Keep enemies near Heroes")->value == "6 m");
+    CHECK(RowNamed(m.view(), "No takes near a Hero")->value == "6 m");
     m.Open(Page::kRules);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
     // Race mode and Heroes vs Villains are never both on, either way round.

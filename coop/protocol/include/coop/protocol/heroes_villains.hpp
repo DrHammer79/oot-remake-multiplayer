@@ -55,12 +55,4 @@ inline constexpr std::array<std::string_view, 5> kHvKinds = {"Enemy_Stalchild", 
                                                              "Enemy_Wolfos", "Enemy_Dinolfos"};
 bool hv_kind(std::string_view actor);
 
-// In a boss room a Villain takes only what the boss spawns mid-fight, never the boss or its parts: Gohma's larvae and
-// King Dodongo's babies (docs/dungeons-boss.md "Minions"; no other dungeon boss spawns any).
-inline constexpr std::array<std::string_view, 2> kHvBossMinions = {"Enemy_Gohma_Larva", "Enemy_BabyDodongo"};
-// One game makes a minion (the boss owner's the babies, the egg owner's the larvae) and shares it by a made id. Not
-// yet seen that a Villain can take that shared made object on every screen (U9). Until then no take in a boss room.
-inline constexpr bool kHvBossMinionsProven = false;
-bool hv_boss_room_take(std::string_view actor, bool proven = kHvBossMinionsProven);
-
 }  // namespace coop::protocol

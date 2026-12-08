@@ -622,7 +622,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         return;
     }
     if (page == 3) {   // what the sides can do to, and see of, each other
-        choice("Keep enemies near Heroes", s.near_m == 0 ? std::string("Off") : std::to_string(s.near_m) + " m",
+        choice("No takes near a Hero", s.near_m == 0 ? std::string("Off") : std::to_string(s.near_m) + " m",
                Act::kHvNear,
                "A Villain cannot take over an enemy this near a Hero (0 to 30 metres; Off: any enemy).");
         toggle("Villains see Hero names", s.see_heroes, Act::kHvSeeHeroes,
