@@ -570,6 +570,19 @@ Both asked for are built, as host options (see "Winning and losing"):
   left at the end win; the mode names no single winner. A "last Hero standing" winner would be one more `HV_SCORE`
   field, not asked for yet.
 
+### Invasion (a later phase)
+
+In plain co-op (the mode off), a Villain place opens now and then.
+
+- Host options: **Invasions** (off), **How often** (every 15 minutes on average, 5 to 60), **How long** (5 minutes).
+- The server opens the place and says so to all. The first player to ask for Villain (the Side row or `/side villain`)
+  takes it; nobody is made to. Not during a race, a boss fight or an event, and not with fewer than 2 players.
+- The invader plays by this design's Villain rules with one Villain life; everyone else is a Hero, and only the
+  invader and the Heroes can hurt each other. Shared progress is untouched.
+- It ends when the time runs out, the life is used or the invader leaves; they are a Hero again where they were.
+- Needs no probe of its own: it is the mode switched on for one player. It does need two `SideReason` values (open,
+  closed), which fits protocol 22 only while no release has it.
+
 ## Later phases
 
 | Phase | What | Check in game |
