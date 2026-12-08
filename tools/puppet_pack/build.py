@@ -359,39 +359,17 @@ def write_link_projects(romfs, out_romfs, dicts, table, log=print):
 
 def charsel_native_wanted(mod_dir):
     """Whether the pack makes co-op's own Characters tab (charsel_ui.py): not when the Character Select mod is in the
-    mods (its characters.json, where find_characters looks, switched on; with its NPC models or only its default
-    part) with a code patch of its own (exefs/*.ips or *.pchtxt): his files and his code are then the tab's. The kit
-    decides the same for the code patch it puts in before the game's build (kit-paths.ps1 Test-KitCharselNative), so
-    the game and the pack agree."""
-    here = os.path.abspath(mod_dir)
-    roots = [os.path.dirname(here)]
-    if os.path.basename(os.path.dirname(os.path.dirname(here))).lower() == "contents":
-        roots.append(os.path.dirname(os.path.dirname(os.path.dirname(here))))
-    for root in roots:
+    mods (character_select_mods: its characters.json, where find_characters looks, switched on; with its NPC models or
+    only its default part) with a code patch of its own (exefs/*.ips or *.pchtxt): his files and his code are then the
+    tab's. The kit decides the same for the code patch it puts in before the game's build (kit-paths.ps1
+    Test-KitCharselNative), so the game and the pack agree."""
+    for root, name, _doc in character_select_mods(mod_dir):
         try:
-            names = sorted(os.listdir(root))
+            code = os.listdir(os.path.join(root, name, "exefs"))
         except OSError:
-            continue
-        for name in names:
-            path = os.path.join(root, name, CHARACTERS_FILE)
-            if name.startswith(("-", "_", ".")) or not os.path.isfile(path):
-                continue
-            try:
-                with open(path, encoding="utf-8") as f:
-                    doc = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(doc, dict) or doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
-                continue
-            if len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
-                                                         if root == roots[0] else name)):
-                continue
-            try:
-                code = os.listdir(os.path.join(root, name, "exefs"))
-            except OSError:
-                code = []
-            if any(n.lower().endswith((".ips", ".pchtxt")) for n in code):
-                return False
+            code = []
+        if any(n.lower().endswith((".ips", ".pchtxt")) for n in code):
+            return False
     return True
 
 
@@ -491,15 +469,32 @@ def mod_list_off(mods_root, name):
     return default_off
 
 
-def find_characters(mod_dir, log=print):
-    """The Character Select mod among the mods the pack is made into: {"mod": its folder, "files":
-    {file number: [variants it has a model for]}, "heaps": {variant: {field: bytes}}, "numbers": {file:
-    stored number}, "colours": {"offset", "head"} or None}, or None. Looked for beside the pack (an emulator's load/<title id>) and in the mods
-    folder of a `contents/<title id>/<pack>` layout. A list that cannot be read is said and left out."""
+def mod_roots(mod_dir):
+    """The mods folders the pack at `mod_dir` is made beside: its parent (an emulator's load/<title id>, or Longshot 4's
+    <profile>/mods), and the mods folder of a `contents/<title id>/<pack>` layout."""
     here = os.path.abspath(mod_dir)
     roots = [os.path.dirname(here)]
     if os.path.basename(os.path.dirname(os.path.dirname(here))).lower() == "contents":
         roots.append(os.path.dirname(os.path.dirname(os.path.dirname(here))))
+    return roots
+
+
+def mod_switched_off(roots, root, name):
+    """Whether the mod folder `name` in `root` (one of mod_roots) is switched off: the Mods tab's list in the
+    `contents/<title id>/<pack>` layout (mod_list_off), the profile's profile.json for Longshot 4's <profile>/mods
+    (profile_mod_off). The one off test of the pack tool, so find_characters and charsel_native_wanted cannot drift
+    (row 530 round 2: charsel_native_wanted asked only the Mods tab)."""
+    if len(roots) > 1:
+        return mod_list_off(roots[1], f"contents/{os.path.basename(root)}/{name}" if root == roots[0] else name)
+    return os.path.basename(root).lower() == "mods" and profile_mod_off(root, name)
+
+
+def character_select_mods(mod_dir, log=None):
+    """(root, folder name, characters.json) of each Character Select mod (a characters.json of CHARACTERS_FORMAT for
+    CHARACTERS_MOD, its folder not starting with '-', '_' or '.') in mod_roots(mod_dir) that is switched on
+    (mod_switched_off), in order. `log`, when given, hears of the ones switched off and of a characters.json that
+    cannot be read."""
+    roots = mod_roots(mod_dir)
     for root in roots:
         try:
             names = sorted(os.listdir(root))
@@ -512,40 +507,54 @@ def find_characters(mod_dir, log=print):
             try:
                 with open(path, encoding="utf-8") as f:
                     doc = json.load(f)
-                if doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
-                    continue
-                if (len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
-                                                              if root == roots[0] else name))) or \
-                        (len(roots) == 1 and os.path.basename(root).lower() == "mods" and profile_mod_off(root, name)):
-                    log(f"characters: {name} is switched off in the Mods tab: no character puppets from it")
-                    continue
-                files, numbers, names = {}, {}, {}
-                for row in doc["characters"]:
-                    if row.get("picker") and "number" in row and "name" in row:
-                        names[int(row["number"])] = str(row["name"])
-                    if "file" not in row:
-                        continue
-                    n = int(row["file"])
-                    have = [v for v in VARIANTS if os.path.isfile(os.path.join(
-                        root, name, "romfs", "Model", f"{character_project(v, n)}.Player_{v}.bfres.zs"))]
-                    if have:
-                        files[n], numbers[n] = have, int(row["number"])
-                heaps = {v: {k: int(doc["actor_heaps"][v][k]) for k in CHARACTER_HEAPS} for v in VARIANTS}
-                # The mod's colour routine for a puppet (optional): main's offset and its first 16 bytes, which
-                # the hook checks before it calls it (docs/puppet.md).
-                colours = None
-                if isinstance(doc.get("puppet_colours"), dict):
-                    c = doc["puppet_colours"]
-                    offset, head = int(c["offset"]), str(c["head"]).lower()
-                    if not 0 < offset < 1 << 32 or len(head) != 32 or any(ch not in "0123456789abcdef" for ch in head):
-                        raise ValueError("puppet_colours: offset and 32 hex digits of head wanted")
-                    colours = {"offset": offset, "head": head}
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                log(f"characters: {path} could not be read ({e}): no character puppets")
+            except (OSError, ValueError) as e:
+                if log:
+                    log(f"characters: {path} could not be read ({e}): no character puppets")
                 continue
-            if files:
-                return {"mod": name, "dir": os.path.join(root, name), "files": files, "heaps": heaps,
-                        "numbers": numbers, "names": names, "colours": colours}
+            if not isinstance(doc, dict) or doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
+                continue
+            if mod_switched_off(roots, root, name):
+                if log:
+                    log(f"characters: {name} is switched off in the Mods tab: no character puppets from it")
+                continue
+            yield root, name, doc
+
+
+def find_characters(mod_dir, log=print):
+    """The Character Select mod among the mods the pack is made into: {"mod": its folder, "files":
+    {file number: [variants it has a model for]}, "heaps": {variant: {field: bytes}}, "numbers": {file:
+    stored number}, "colours": {"offset", "head"} or None}, or None. Looked for beside the pack (an emulator's load/<title id>) and in the mods
+    folder of a `contents/<title id>/<pack>` layout. A list that cannot be read is said and left out."""
+    for root, name, doc in character_select_mods(mod_dir, log):
+        path = os.path.join(root, name, CHARACTERS_FILE)
+        try:
+            files, numbers, names = {}, {}, {}
+            for row in doc["characters"]:
+                if row.get("picker") and "number" in row and "name" in row:
+                    names[int(row["number"])] = str(row["name"])
+                if "file" not in row:
+                    continue
+                n = int(row["file"])
+                have = [v for v in VARIANTS if os.path.isfile(os.path.join(
+                    root, name, "romfs", "Model", f"{character_project(v, n)}.Player_{v}.bfres.zs"))]
+                if have:
+                    files[n], numbers[n] = have, int(row["number"])
+            heaps = {v: {k: int(doc["actor_heaps"][v][k]) for k in CHARACTER_HEAPS} for v in VARIANTS}
+            # The mod's colour routine for a puppet (optional): main's offset and its first 16 bytes, which
+            # the hook checks before it calls it (docs/puppet.md).
+            colours = None
+            if isinstance(doc.get("puppet_colours"), dict):
+                c = doc["puppet_colours"]
+                offset, head = int(c["offset"]), str(c["head"]).lower()
+                if not 0 < offset < 1 << 32 or len(head) != 32 or any(ch not in "0123456789abcdef" for ch in head):
+                    raise ValueError("puppet_colours: offset and 32 hex digits of head wanted")
+                colours = {"offset": offset, "head": head}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log(f"characters: {path} could not be read ({e}): no character puppets")
+            continue
+        if files:
+            return {"mod": name, "dir": os.path.join(root, name), "files": files, "heaps": heaps,
+                    "numbers": numbers, "names": names, "colours": colours}
     return None
 
 
