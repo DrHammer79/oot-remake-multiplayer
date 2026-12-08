@@ -271,6 +271,7 @@ PossessReason HeroesVillains::check_take(std::uint8_t player, const ObjectId& id
   if (t.busy) return PossessReason::event_or_boss_room;
   if (settings_.near_m > 0 && t.hero_m && *t.hero_m <= settings_.near_m) return PossessReason::near_hero;
   if (t.shielded_m && *t.shielded_m <= std::max<double>(settings_.near_m, kShieldTakeM)) return PossessReason::near_hero;
+  if (t.engaged) return PossessReason::engaged;
   return PossessReason::none;
 }
 

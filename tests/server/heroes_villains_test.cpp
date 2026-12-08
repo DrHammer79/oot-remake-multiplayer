@@ -202,6 +202,9 @@ TEST_CASE("heroes villains: no take of an enemy near a Hero, by the host's metre
   CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::near_hero);
   near.hero_m = 6.5;
   CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::none);
+  near.engaged = true;  // far enough, but fighting
+  CHECK(hv.check_take(2, kEnemy, "Enemy_Stalchild", near, 0) == PossessReason::engaged);
+  near.engaged = false;
   s.near_m = 0;  // off
   hv.set_settings(s, 0);
   near.hero_m = 0.0;
