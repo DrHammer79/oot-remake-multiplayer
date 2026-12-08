@@ -246,6 +246,7 @@ add_executable(coop_tests
   lichii/pause_world_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pause_world_mode.cpp
   lichii/hv_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_mode.cpp
   lichii/hv_side_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_side.cpp
+  lichii/hv_spirit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_spirit.cpp
   lichii/pack_notice_test.cpp
   lichii/chat_log_test.cpp
   lichii/name_privacy_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_name_privacy.cpp

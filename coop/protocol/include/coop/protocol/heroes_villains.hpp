@@ -34,6 +34,7 @@ struct HvSettings {
   std::uint8_t round_min = 10;            // hv_round_min: 2 to 60
   std::uint8_t eject_s = 10;              // hv_eject_s: 0 to 60, the cooldown after the taken enemy died
   std::uint8_t leave_s = 3;               // hv_leave_s: 0 to 30, the cooldown after a leave
+  std::uint8_t hop_s = 3;                 // hv_hop_s: 0 to 30, between two hops of a spirit (the games')
   bool operator==(const HvSettings&) const = default;
 };
 

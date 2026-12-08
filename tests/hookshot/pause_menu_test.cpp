@@ -3234,8 +3234,8 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     CHECK(m.options().hv.hero_respawns == 20);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Friendly fire", "Bonus life", "Wait after a loss",
-                                               "Wait after leaving"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Friendly fire", "Bonus life", "Respawn time",
+                                               "Wait after leaving", "Wait between hops"});
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
     SelectRow(m, "Rounds");

@@ -3,8 +3,8 @@
 // Heroes vs Villains (docs/heroes-villains.md): the pure rules, no game. A Villain's spirit takes an enemy by running
 // into it (touch to possess, human answer 1): its place within the enemy's touch reach (flat distance at most the
 // kind's museum radius CoopEnemyForms::Kind::camera_radius_m + kTouchExtraM, height within kTouchHeightM) for
-// kTouchHoldMs in a row. A possession ends when the form goes over kLeashM from where the enemy was taken (the
-// enemy never leaves its room, "Dungeons and room waits"). The taken enemy waits hidden in the game's own
+// kTouchHoldMs in a row. A form goes as far as it likes within a scene (no leash): the taken enemy is carried at the
+// form's place so it stays loaded, and it waits there hidden in the game's own
 // "hidden during an event" brain verb, EventAIAndHidden (the BrainVerb enum, coop_enemy_forms.h kFightBrainVerb's
 // list: 62).
 #pragma once
@@ -21,7 +21,7 @@ using Place = std::array<float, 3>;  // x, y (up), z: the actor's +0x31c place
 inline constexpr float kTouchExtraM = 0.5f;
 inline constexpr float kTouchHeightM = 2.0f;
 inline constexpr std::uint64_t kTouchHoldMs = 200;
-inline constexpr float kLeashM = 20.0f;
+inline constexpr float kCarryM = 0.25f;  // the hidden enemy this far from the form's place is moved onto it
 inline constexpr std::int32_t kHiddenBrainVerb = 62;  // EventAIAndHidden
 
 constexpr bool Finite(const Place& p) {
@@ -41,17 +41,23 @@ inline bool Touching(const Place& link, const Place& enemy, float radius_m) {
     return std::fabs(link[1] - enemy[1]) <= kTouchHeightM && dx * dx + dz * dz <= reach * reach;
 }
 
-// The form is over the leash from the take place (3D distance; a place not finite: over, so it is released).
-inline bool OverLeash(const Place& taken_at, const Place& now) {
-    if (!Finite(taken_at) || !Finite(now)) {
-        return true;
+// The hidden enemy is to be moved to the form's place now (a place not finite: never written).
+inline bool NeedsCarry(const Place& enemy, const Place& form) {
+    if (!Finite(enemy) || !Finite(form)) {
+        return false;
     }
     float d2 = 0.0f;
     for (std::size_t i = 0; i < 3; ++i) {
-        const float d = now[i] - taken_at[i];
+        const float d = form[i] - enemy[i];
         d2 += d * d;
     }
-    return d2 > kLeashM * kLeashM;
+    return d2 > kCarryM * kCarryM;
+}
+
+// A possession ends because the place changes: a new scene, an event, or in a dungeon another room (a door, a shutter,
+// a crawl: the room's actors unload). Distance alone never ends it.
+constexpr bool PlaceEnds(bool new_scene, bool event, bool dungeon, bool new_room) {
+    return new_scene || event || (dungeon && new_room);
 }
 
 // The touch hold: the same enemy (its key: the actor, or the object id's hash) touched every step for kTouchHoldMs.

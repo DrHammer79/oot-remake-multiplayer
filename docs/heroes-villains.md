@@ -62,10 +62,9 @@ Two ways were weighed:
      `EnemyBase_EventAIAndHidden` (the game's own "hidden during an event" state; its AI asks no move, enemy-forms.md
      rc3) **[game]**; fallback, the bits the form anchor uses on Link (model shown bit actor+0x4ac 0x800000, our
      requester bit in the no-hit map) **[game]: do they also stop its attack sensors?**;
-   - leaves the real enemy where it was taken (no carry each frame: no per-frame setter call, and its bodies never
-     touch the form). The form is held within 20 m of that place (the leash), so the enemy stays loaded **[game,
-     U5]**. On release or death the enemy is put at the form's place with the physics-aware setter (main+0x4c6580)
-     first.
+   - carries the hidden real enemy with the form: whenever they are apart it is put at the form's place with the
+     physics-aware setter (main+0x4c6580), so it stays loaded as far as the form walks and dies or comes back there
+     (no leash, human 2026-12-08) **[game, U10]**.
    - Link: the form anchor as today (hidden, no hit, carried).
 3. **Every other game** hides its copy of that enemy the same way (from `POSSESS_STATE`, object id) and shows the
    Villain's Foe copy (PvP is on between the two sides, below). Its Link copy of the Villain stays hidden (it already is
@@ -92,9 +91,8 @@ its own logic. Possession never takes the real enemy out of that count:
 - it dies only by the game's own death (step 5), so the room's wait sees the same death it sees when a Hero kills
   an enemy no one possessed: shutters open, the chest appears, the room's clear flag is set by the game;
 - it never leaves its room: a door, a shutter, a ladder or a loading zone releases the possession first (the forms'
-  leave rules), so the enemy is put back in its room. Besides, a possession is released when the form goes more than
-  20 m from where the enemy was taken, the game's own room bounds not being known to us (**[game]**: is 20 m enough
-  for the largest rooms?);
+  leave rules), so the enemy is put back in its room. Inside a dungeon room no distance ends it (no leash, below): the room's own
+  walls and doors hold the form in;
 - a room the game has already cleared has no live enemy to take.
 
 Probe step U7 checks this in a real room before the MVP stands on it.
@@ -126,12 +124,32 @@ While a Villain possesses nothing, their Link is a **spirit**:
   drops every PvP strike or hit from a Villain who is not possessing;
 - seen by nobody, also not by enemies (their perception of the Player sees no one; **[game]**, else they chase an
   unseen spirit, harmless since it takes no hit);
-- the pad: move, jump, camera, Z-target and the pause buttons only (running into an enemy takes it; the forms button
-  is only for leaving). B, Y, X, R items and the
-  shield are kept from the game (as the forms driver keeps them from Link). A works only when the game's do action
-  (`kWorkDoAction`) is a door, a shutter, a climb or a crawl, so a spirit can travel but never talk, open a chest, lift
-  or pick up: a Villain changes no story flag and no item;
+- the pad: move, jump, camera, Z-target, the pause buttons and the forms button (hop, below). B, Y, X, R items and the
+  shield are kept from the game (as the forms driver keeps them from Link). A is let through only for the doors, climbs
+  and crawls below, so a spirit can travel but never talk, open a chest, lift or pick up: a Villain changes no story
+  flag and no item;
 - can still warp to a partner and use loading zones as anyone.
+
+### The spirit's movement (human decisions 2026-12-08)
+
+The pure rules are built (`lichii/hook/coop_hv_spirit.{h,cpp}`, `tests/lichii/hv_spirit_test.cpp`); the game glue that
+feeds them is MVP step 3.
+
+1. **It starts beside a Hero**: on picking Villain, after being thrown out (its enemy died) and so also when that
+   happens far from the Heroes. It is moved beside the nearest Hero in the same place, else the lowest player number,
+   by the path down but not out uses to put a player up beside a teammate (`CoopTeleport::Beside`, which `/teleport`
+   uses too). Within 8 m of a Hero already, nothing moves. A move the game refuses (the Hero is in a cutscene or a boss
+   fight, or is the other age) is tried again after 2 s. With teleport off for the session the spirit stays where it
+   is. Leaving an enemy on purpose does not move it.
+2. **Hop**: the forms button (left stick pressed in) moves the spirit to the next Hero by player number, the order the
+   down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
+   between hops (3 s; 0 is none).
+3. **No walls to walk through**: the spirit is the player's own Link, so the game's collision holds it.
+4. **Falls cost nothing**: a fall, a void-out, lava or deep water never takes life from a spirit (its life is put
+   back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
+5. **Doors**: A opens a plain door or shutter, climbs and crawls. Never a door with a chain lock on it (small key,
+   boss key, a shop's night lock), never a boss door even once unlocked, never a chest, a talk or an event's door. So
+   a spirit spends no key and sets no flag **[game, U12]**.
 
 ### Camera
 
@@ -185,10 +203,16 @@ Hard or not possible now, and why:
   for lag), or the Villain is paused, loading, down or in an event, or is in a boss room whose fight runs and the
   enemy is not one of that boss's minions (below). A refused enemy is not asked again for 2 s.
 - An enemy a Hero is fighting may be taken (that is the point); its fight lock does not stop it.
-- **Leave**: the forms button (left stick held in), or any of the forms' leave rules (loading zone, event, door,
-  ladder, crawlspace, talk prompt, deep water, void out), or 20 m from the take place. The enemy goes back to its own
+- **Leave**: one press of the forms button (left stick pressed in): the enemy is let go at once and the Villain is a
+  spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
+  (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
   AI where the form stood.
-- **Switch**: leave, then run into another. A cooldown after a leave (default 3 s) and after an eject (default 10 s).
+- **No leash** (human 2026-12-08): a Villain chases the Heroes as far as they like within a scene, which matters most
+  in the overworld. A new scene or an event ends the possession, and in a dungeon so does another room (a door, a
+  shutter, a crawl: the room's actors unload).
+- The player is told twice: a chat line on becoming a Villain, and a row on the Commands page.
+- **Switch**: leave, hop if wanted, run into another. A wait before the next take after a leave (default 3 s) and after
+  an eject (default 10 s, the "Respawn time" row). Neither holds the hop back.
 - **The mob dies**: eject, cooldown, the kill is the Hero's (above).
 
 ### Winning and losing (human answers 3, part 2)
@@ -241,12 +265,13 @@ setting:
 | Rounds | off (free play) | on / off |
 | Round goal | Survive | Survive / Banish |
 | Round length | 10 min | 2 to 60 min |
-| Cooldown after an eject | 10 s | 0 to 60 s |
-| Cooldown after a leave | 3 s | 0 to 30 s |
+| Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
+| Wait after leaving an enemy | 3 s | 0 to 30 s |
+| Wait between hops | 3 s | 0 to 30 s |
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
-`hv_leave_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`hv_leave_s`, `hv_hop_s`; the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -258,7 +283,7 @@ In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hoo
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
 Villains toggle. While Heroes vs Villains is on the page has three pages of rows, turned by a "Page 1/3" row first
 (Find a game's): page 1 Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain lives,
-Hero respawns; page 2 Friendly fire, Bonus life, Wait after a loss, Wait after leaving; page 3 Rounds, and with rounds
+Hero respawns; page 2 Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
 on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`). So no page
 passes 7 rows and none is more than three steps deep. Race mode moved from Game rules into Game modes (an existing
 menu changed: to be agreed in review).
@@ -345,11 +370,11 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    lock keeps the owner against the chase / hit / distance rules, release ends the lock, a leaver's possession is
    released, strikes dropped same side / spirit, kept with friendly fire on).
 2. **Hook pure rules** (`lichii/hook/coop_heroes_villains.h`): touch reach and its 0.2 s, eligibility of a target,
-   the spirit's pad filter by do action, release triggers (20 m), life hand-over with the bonus (enemy life to form,
+   the spirit's pad filter by do action, release triggers (a change of place), life hand-over with the bonus (enemy life to form,
    form life back, bonus spent first), eject and its credit, cooldowns, `/side` parsing.
-   Test: `tests/lichii/heroes_villains_test.cpp`.
+   Test: `tests/lichii/heroes_villains_test.cpp`. The spirit's movement is in `coop_hv_spirit.{h,cpp}`.
 3. **Game glue** (`coop_heroes_villains_game.cpp`): the spirit (hide on others, no hit, pad), the take (form at the
-   enemy's place, hide the real enemy where it stands), copies hidden from `POSSESS_STATE`, release, death.
+   enemy's place, hide the real enemy and carry it with the form), copies hidden from `POSSESS_STATE`, release, death.
 4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
    `tests/lichii/dbno_test.cpp` (Villains not up; a round's all-down is no Game Over).
@@ -366,7 +391,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 4. B's swing hits A: A's hearts drop, flinch, A's shield blocks it from the front.
 5. A kills B's Stalchild (it takes more hits than a plain one: the bonus): it dies on both screens, drops as a
    Stalchild does; B is a spirit again; B cannot take a new one for 10 s (banner).
-6. B takes another, then leaves with the left stick held in: the Stalchild walks on by itself on both screens.
+6. B takes another, then leaves with one press of the left stick: the Stalchild walks on by itself on both screens.
 7. `/side` on B: B is a Hero again, sees and is seen as Link.
 8. Dungeon: in a room whose bars wait on its Stalfos (Forest Temple, adult) B takes the last Stalfos, A kills it: the bars open on
    both screens.
@@ -391,7 +416,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 - **U3**: a form made at a place other than Link's (the anchor jumps there) starts and is driven as today.
 - **U4**: an enemy shown and taken to life 0 by our game's hit path in the same frame runs its whole death (drops,
   kill counter).
-- **U5**: a hidden enemy left where it was taken stays loaded while the form walks up to the 20 m leash away.
+- **U5**: a hidden enemy stays loaded while its form is far from where it was taken (see U10).
 - **U6**: real enemies attacking the possessed form (it has the player's affiliation): fun or a problem (owner call).
 - **U7**: a dungeon room's "defeat all enemies" wait keeps waiting while its last enemy is hidden, and opens on its
   death through U4's path.
@@ -400,6 +425,13 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 - **U9**: a Villain can take a boss's mid-fight minion (Gohma's larva, King Dodongo's baby), the object one game made
   and shared by a made id: it is one object, by that id, on every screen, and is not grouped with its boss (a grouped
   one is refused as `boss or group`). Needs two games.
+- **U10**: the carried enemy is not culled or despawned far from its home (a Stalchild far from Link or at daybreak, an
+  enemy that walks back home), moving it hidden does not upset its AI when it is handed back, and it stays where the
+  form left it (the default; if it runs home or breaks, it goes home instead).
+- **U11**: a spirit's fall or void-out: the life written back holds, the game puts Link on solid ground before the move
+  to a Hero, and a spirit with little life left never gets a Game Over.
+- **U12**: from the do action and the lock actors the game tells a plain door from a locked or a boss door, and a
+  plain door a spirit opens sets no flag.
 
 ## Human answers (2026-12-08)
 

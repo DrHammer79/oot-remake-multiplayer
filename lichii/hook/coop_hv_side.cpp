@@ -111,6 +111,9 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 lines.push_back(now[p] == proto::HvSide::villain
                                     ? "You are a Villain: run into an enemy to take it over."
                                     : "You are a Hero now.");
+                if (now[p] == proto::HvSide::villain) {
+                    lines.push_back("Left stick press: leave an enemy, or hop to the next Hero.");
+                }
             } else if (own_reason == proto::SideReason::villains_full) {
                 lines.push_back("Every Villain place is taken: you stay a Hero.");
             } else if (own_reason == proto::SideReason::downed) {

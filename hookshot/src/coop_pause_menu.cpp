@@ -612,10 +612,13 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "On: Heroes can hurt each other. Villains never hurt each other.");
         choice("Bonus life", std::to_string(s.bonus_pct) + "%", Act::kHvBonus,
                "Extra life a taken enemy gets, as a part of its own (0 to 400%).");
-        choice("Wait after a loss", std::to_string(s.eject_s) + " s", Act::kHvEject,
+        const auto seconds = [](int n) { return std::to_string(n) + (n == 1 ? " second" : " seconds"); };
+        choice("Respawn time", seconds(s.eject_s), Act::kHvEject,
                "How long a Villain waits to take another enemy after theirs was beaten (0 to 60 seconds).");
-        choice("Wait after leaving", std::to_string(s.leave_s) + " s", Act::kHvLeave,
+        choice("Wait after leaving", seconds(s.leave_s), Act::kHvLeave,
                "How long a Villain waits to take another enemy after leaving one (0 to 30 seconds).");
+        choice("Wait between hops", seconds(s.hop_s), Act::kHvHop,
+               "How long a Villain's spirit waits to hop to the next Hero again (0 to 30 seconds).");
         return;
     }
     toggle("Rounds", s.rounds, Act::kHvRounds,
@@ -824,6 +827,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         for (const Command& c : Commands()) {
             out.push_back({Action(c.typed), Act::kCommand, c.help});
         }
+        out.push_back({Action("Villain: left stick", "Leave, hop"), Act::kCommand,
+                       "Heroes vs Villains. Press the left stick in: in an enemy you leave it at once; as a spirit you "
+                       "hop to the next Hero. Keep it held while leaving to go to the nearest Hero."});
         break;
     }
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
@@ -2390,6 +2396,7 @@ void Menu::Decide(Act act) {
     case Act::kHvRoundMin:
     case Act::kHvEject:
     case Act::kHvLeave:
+    case Act::kHvHop:
         Change(act, 1);
         break;
     case Act::kDbnoTime:
@@ -2561,7 +2568,8 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kHv: case Act::kHvVillains: case Act::kHvLives: case Act::kHvRespawns: case Act::kHvBonus:
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
-    case Act::kHvLeave: {
+    case Act::kHvLeave:
+    case Act::kHvHop: {
         if (InSession() && !session_.by_launcher && !session_.hosting) break;   // (a guest sees the host's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
         coop::protocol::HvSettings& s = options_.hv;
@@ -2601,6 +2609,7 @@ void Menu::Change(Act act, int step) {
             break;
         case Act::kHvEject: s.eject_s = std::uint8_t(next({0, 3, 5, 10, 15, 20, 30, 45, 60}, s.eject_s)); break;
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
+        case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
         default: break;
         }
         request_ = Request{Request::Kind::kSave, {}};

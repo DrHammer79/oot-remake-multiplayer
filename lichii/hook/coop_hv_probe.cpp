@@ -115,7 +115,7 @@ public:
     }
 
 private:
-    enum class State : std::uint8_t { idle, hiding, possessing, placing, resuming };
+    enum class State : std::uint8_t { idle, hiding, possessing, carrying, placing, resuming };
     struct Taken {
         std::uint64_t actor = 0;
         std::uint64_t bsa = 0;
@@ -217,10 +217,20 @@ private:
             End(now);
             return std::nullopt;
         }
-        if (started && hv::OverLeash(t.taken_at, t.form_at)) {
-            Say("leash: the form is over 20 m from the take place: ended");
-            CoopEnemyFormsGame::EndForm();
-            return std::nullopt;
+        // The hidden enemy goes where the form goes, so it stays loaded and dies or comes back there (U10).
+        if (started && seen && hv::NeedsCarry(seen->at, t.form_at)) {
+            const auto plan = fc::SnapNow(seen->at, std::nullopt, t.form_at, std::nullopt);
+            const fc::WriteFn write = [&guest](std::uint64_t at, const void* data, std::size_t size) {
+                return guest.Write(at, data, size);
+            };
+            if (plan && fc::WriteSnap(write, t.actor, *plan, t.form_at, std::nullopt)) {
+                state_ = State::carrying;
+                CoopPuppet::Call c;
+                c.function = main + CoopPuppet::addr::kSetMatrix;
+                c.x[0] = t.actor;
+                c.x[1] = 0;
+                return c;
+            }
         }
         if (!t.form_seen && now - t.since_ms > kFormWaitMs) {
             Say("U3: the form did not start in 5 s (see the enemy forms lines): the enemy is put back");
@@ -274,6 +284,9 @@ private:
                 Say("U3: the form was refused at once (not a kind, or a form is on): the enemy is put back");
             }
             t.since_ms = now;
+            state_ = State::possessing;
+            return std::nullopt;
+        case State::carrying:
             state_ = State::possessing;
             return std::nullopt;
         case State::placing:

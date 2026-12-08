@@ -57,6 +57,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_pause_world_mode.cpp"
     "${_coop_hook}/coop_hv_mode.cpp"
     "${_coop_hook}/coop_hv_side.cpp"
+    "${_coop_hook}/coop_hv_spirit.cpp"
     "${_coop_hook}/coop_hv_side_game.cpp"
     "${_coop_hook}/coop_name_privacy.cpp"
     "${_coop_hook}/coop_scene_probe.cpp"

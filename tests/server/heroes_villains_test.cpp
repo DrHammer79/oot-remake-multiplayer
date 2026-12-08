@@ -76,6 +76,13 @@ TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ran
   CHECK(s.eject_s == 10);                // not a number: the default
   CHECK(s.goal == RoundGoal::banish);
   CHECK(s.leave_s == 3);                 // another mod's key is not ours
+  CHECK(s.hop_s == 3);                   // not sent: the default
+  const HvSettings zero = hv_settings_of({{"coop", "hv_eject_s", "0"}, {"coop", "hv_leave_s", "0"},
+                                          {"coop", "hv_hop_s", "0"}});
+  CHECK(zero.eject_s == 0);              // every wait can be off
+  CHECK(zero.leave_s == 0);
+  CHECK(zero.hop_s == 0);
+  CHECK(hv_settings_of(hv_setting_entries(zero)) == zero);
   CHECK(hv_settings_of(hv_setting_entries(s)) == s);
   CHECK(hv_kind("Enemy_Stalchild"));
   CHECK_FALSE(hv_kind("Enemy_Gohma"));
