@@ -865,10 +865,10 @@ public static class FakePy { public static int Main(string[] a) {
     $hand = Join-Path $modsP4 'My CS'
     Write-File (Join-Path $hand 'romfs\Sequence\CharacterMenu.module.ainb') 'his page'
     New-Item -ItemType Directory -Force -Path (Join-Path $hand 'exefs') | Out-Null
-    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": false}]}'
+    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": true}, {"id": "local/My CS", "path": "mods/My CS", "on": false}]}'
     $offSeen = @(Get-KitCharacterSelectCopies $modsP4 'OoT Character Select' | Where-Object { $_.Dir -eq 'My CS' -and $_.Off }).Count
     $rOff = Resolve-KitCharacterSelectCopies $ck $modsP4
-    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/My CS", "path": "mods/My CS", "on": true}]}'
+    Write-File (Join-Path $profP4 'profile.json') '{"v": 1, "name": "Squadala", "mods_recorded": 1, "mods": [{"id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": true}, {"id": "local/My CS", "path": "mods/My CS", "on": true}]}'
     $rOn = Resolve-KitCharacterSelectCopies $ck $modsP4
     Check ($offSeen -eq 1 -and -not $rOff.Changed -and $rOn.Changed -and -not (Test-Path -LiteralPath $hand) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_My CS'))) 'p4 one copy: off in profile.json -> left; on -> set aside as _My CS'
     Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 kit mods: a hand copy is never listed'
