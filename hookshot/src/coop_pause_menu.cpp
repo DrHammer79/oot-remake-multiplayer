@@ -790,6 +790,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "Joins your last friend's game again by itself: a few seconds after the game starts, and when "
                        "the connection drops without you leaving. Off: you join again yourself."});
+        out.push_back({Choice("Damage taken", std::to_string(options_.damage_taken) + "%"), Act::kDamageTaken,
+                       "How much of an enemy's hit your own Link takes. Only yours: nobody else changes."});
         out.push_back({Choice("Password on this network", options_.same_network_open ? "Not needed" : "Needed"),
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
@@ -902,7 +904,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({PageRow("Map", options_.map_players ? "On" : "Off"), Act::kOpenSetMap, "Players and their names on the map."});
         out.push_back({PageRow("Hosting", std::to_string(options_.max_players) + " players"), Act::kOpenSetHosting,
                        "What your next game uses when you host: players, room name, port, relay, the network password."});
-        out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game and Auto-rejoin."});
+        out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game, Auto-rejoin and Damage taken."});
         break;
     case Page::kYourGame:
         YourGameLines(out, host || (session_.by_launcher && session_.hosting));
@@ -2304,6 +2306,7 @@ void Menu::Decide(Act act) {
     case Act::kLocalLayout:
     case Act::kLocalFit:
     case Act::kLocalGames:
+    case Act::kDamageTaken:
         Change(act, 1);
         break;
     case Act::kVoice:
@@ -2473,6 +2476,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kAutoRejoin:
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kDamageTaken:
+        options_.damage_taken = CoopDifficulty::DamageTakenStep(options_.damage_taken, step < 0 ? -1 : 1);
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kOriginal:
@@ -3295,7 +3302,7 @@ Page Menu::SettingsGroup(Act act) {
         return Page::kSetMap;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
         return Page::kSetHosting;
-    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin:
+    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kDamageTaken:
         return Page::kSetGame;
     default:   // (Proximity voice chat, Microphone, Voice mode and the voice note)
         return Page::kSetVoice;

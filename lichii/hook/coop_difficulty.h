@@ -152,6 +152,16 @@ std::int32_t HitCap(const Choice& choice, std::int32_t max_quarters);
 // HitCap for the session's choice now (the game's side,
 // coop_difficulty_game.cpp): 0 until the server has said the difficulty.
 std::int32_t HitCapNow(std::int32_t max_quarters);
+
+// "Damage taken": each player's own setting (coop-options.ini damage_taken), percent of what an enemy's hit would
+// take from their own Link. Only in their own game: nothing of it crosses the wire.
+// The setting at `pct` (the nearest of 50, 75, 100, 125, 150), then `steps` along them, round.
+constexpr int DamageTakenStep(int pct, int steps = 0) {
+    const int at = pct < 63 ? 0 : pct < 88 ? 1 : pct < 113 ? 2 : pct < 138 ? 3 : 4;
+    return 50 + 25 * (((at + steps) % 5 + 5) % 5);
+}
+void SetDamageTaken(int pct);
+int DamageTakenNow();
 // Enemy count, folded: what an enemy that gets no copies (Treatment::fold)
 // has instead, `pct` (its life or damage %) times count_pct / 100 (enemies at
 // 200%: twice the life and twice the damage), at most 65535. Never less than
@@ -236,7 +246,7 @@ public:
     // hit takes of our Link (HitCap; 0: none). Counts what it scaled.
     template <class AttackerOf>
     std::int32_t Step(std::uint64_t component, std::int32_t sum, const Values& values, std::uint64_t now_ms,
-                      AttackerOf&& attacker, std::int32_t hit_cap = 0) noexcept {
+                      AttackerOf&& attacker, std::int32_t hit_cap = 0, int damage_taken = 100) noexcept {
         if (sum <= 0) {
             return sum;
         }
@@ -271,7 +281,8 @@ public:
                     : by == Kind::boss ? values.boss_damage_pct
                                        : Folded(values.damage_pct,
                                                 FoldCount(a->fold_key.load(std::memory_order_acquire), values.count_pct));
-                const std::int32_t took = Scaled(*s, sum, pct, &LinkTakes, 0, link_hits_);  // (100: unchanged)
+                const auto own = static_cast<std::uint16_t>(pct * damage_taken / 100);   // (our "Damage taken")
+                const std::int32_t took = Scaled(*s, sum, own, &LinkTakes, 0, link_hits_);  // (100: unchanged)
                 return hit_cap > 0 ? std::min(took, hit_cap) : took;
             }
         }
