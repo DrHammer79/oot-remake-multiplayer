@@ -249,6 +249,47 @@ Check ($req -match 'PK\x03\x04') 'the zip itself'
 $res = Send-ProblemZip "$g\ok.zip" "http://127.0.0.1:$port/v1/problem-report" $install ('e' * 32) 2000
 Check ($res.Result -eq 'retry') 'nobody listening: tried again later'
 
+# The script as the kit runs it (start.ps1 5b, problem-report.cmd): a child PowerShell, input redirected (no console).
+# Up to fix-auto-reports, dot-sourcing problem-report.ps1 reset this script's -AtStart and -Turn, so these did nothing.
+$psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$kit2 = Join-Path $tmp 'kit2'
+New-Item -ItemType Directory -Path (Join-Path $kit2 'logs') -Force | Out-Null
+$saved = @($env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP)
+$env:OOT_COOP_KIT = $kit2; $env:OOT_COOP_PROBLEM_SEND_URL = 'http://127.0.0.1:1/v1/problem-report'; $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = 'off'
+function Invoke-Kit([string]$Script, [string[]]$KitArgs) {
+    @('' | & $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts $Script) @KitArgs 2>&1 | ForEach-Object { "$_" })
+}
+$sf2 = Get-ProblemSendStateFile $kit2
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check ([bool]($out -match '^Send automatic problem reports to the Squadala team\? \(y/n\)$')) 'run as the kit: -AtStart asks'
+Check ([bool]($out -match 'no console') -and -not (Test-Path -LiteralPath $sf2)) 'no console: nothing sent, the question stays unanswered (asked again)'
+$null = Invoke-Kit 'problem-report.ps1' @('send')
+Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-report.cmd send turns sending on'
+$out = Invoke-Kit 'problem-send.ps1' @('-AtStart')
+Check (-not ($out -match '\(y/n\)')) 'answered: not asked again'
+$null = Invoke-Kit 'problem-report.ps1' @('off')
+Check ((Read-ProblemSendState $sf2).send -eq 'off') 'problem-report.cmd off turns sending off too'
+$null = Invoke-Kit 'problem-send.ps1' @('send')
+Check ((Read-ProblemSendState $sf2).send -eq 'on') 'problem-send.ps1 send'
+$env:OOT_COOP_KIT, $env:OOT_COOP_PROBLEM_SEND_URL, $env:OOT_COOP_PROBLEM_ADDRESS_LOOKUP = $saved
+
+# No kit script dot-sources a script whose param() names one of its own parameters (that rebinds the caller's).
+$params = @{}
+$kitFiles = @(Get-ChildItem -LiteralPath $scripts -Filter *.ps1)
+foreach ($f in $kitFiles) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+    $params[$f.Name] = if ($ast.ParamBlock) { @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) } else { @() }
+}
+$clash = @()
+foreach ($f in $kitFiles) {
+    foreach ($m in [regex]::Matches((Get-Content -Raw -LiteralPath $f.FullName), '\. \(Join-Path \$PSScriptRoot ''([\w.-]+\.ps1)''\)')) {
+        $t = $m.Groups[1].Value
+        $both = @($params[$t] | Where-Object { $params[$f.Name] -contains $_ })
+        if ($both -and -not ($f.Name -eq 'problem-send.ps1' -and $t -eq 'problem-report.ps1')) { $clash += "$($f.Name) . $t ($($both -join ','))" }
+    }
+}
+Check ($clash.Count -eq 0) "no dot-sourced script rebinds its caller's parameters $($clash -join '; ')"
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'all problem-send checks passed'
