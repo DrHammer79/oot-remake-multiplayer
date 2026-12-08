@@ -1616,3 +1616,76 @@ TEST_CASE("design-boss-sync-adult2 P0: the fight line names each row, each watch
     const std::vector<std::string> notes = t.TakeNotes();  // (the lines are not notes)
     CHECK(std::none_of(notes.begin(), notes.end(), [](const std::string& n) { return Has(n, "; watch "); }));
 }
+
+namespace {
+
+// design-boss-sync-adult1 Phase 2 (r6 row 2): Phantom Ganon's blackboard (s32 0 the aura, bools 0 the sky battle,
+// 1 the vanish).
+constexpr std::uint64_t kPgActor = 0xA000000;
+constexpr std::uint64_t kPgBoard = 0xB000000;
+constexpr char kPgName[] = "Enemy_DungeonBoss_PhantomGanon";
+constexpr char kPgFly[] = "IsFlyingBattleEnv";
+constexpr char kPgVanish[] = "IsEstablishDisappear";
+BrainValue Fly(bool on) { return {KeyId(kPgFly), on ? 1 : 0}; }
+BrainValue Vanish(bool on) { return {KeyId(kPgVanish), on ? 1 : 0}; }
+void PhantomGanon(FakeGuest& g, bool fly, bool vanish) {
+    g.Blackboard(kPgActor, kPgBoard, {{"Ganondorf_Common_CurrentDarknessAuraType", 0}},
+                 {{kPgFly, fly ? 1 : 0}, {kPgVanish, vanish ? 1 : 0}});
+}
+
+}  // namespace
+
+TEST_CASE("boss-sync-adult1 Phase 2: Phantom Ganon carries his sky battle and his vanish as bool rows, 7+2 in budget") {
+    const std::vector<Key> keys = KeysOf(kPgName);
+    for (const char* name : {kPgFly, kPgVanish}) {
+        CAPTURE(name);
+        const auto it = std::find_if(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; });
+        REQUIRE(it != keys.end());
+        CHECK(it->kind == Kind::boolean);
+        CHECK(it->id == KeyId(name));
+    }
+    CHECK(keys.size() == 10);  // (7 rows before, the 2 P6 rows, the CCT move state)
+    CHECK(keys.size() <= kMaxBrainValues);
+    // Not carried (no writer, design r3), and no painting key (each game's own prop, design r6).
+    for (const char* name : {"Ganondorf_Common_IsDamageTriggerForChanceTime", "IsSpecialAttackForNearPlayer",
+                             "IsTrigAppear", "IsTrigDisappear"}) {
+        CAPTURE(name);
+        CHECK(std::none_of(keys.begin(), keys.end(), [name](const Key& k) { return k.name == name; }));
+    }
+    CHECK(KeysOf("Obj_ForestTemple_PhantomGanonPainting_A_01").size() == 1);  // (its CCT move state only)
+    // A sky battle its copy left by itself is put back to the owner's after kCopyBackFrames.
+    std::map<std::uint32_t, std::uint64_t> differ;
+    CHECK(CopyPlan(keys, State({Fly(true), Vanish(false)}), State({Fly(false), Vanish(false)}), differ, 5).empty());
+    CHECK(CopyPlan(keys, State({Fly(true), Vanish(false)}), State({Fly(false), Vanish(false)}), differ,
+                   5 + kCopyBackFrames) == std::vector<BrainValue>{Fly(true)});
+}
+
+TEST_CASE("boss-sync-adult1 Phase 2: a copy's sky battle is put back, a game made his owner goes on with the old owner's vanish") {
+    Table t;
+    FakeGuest g;
+    PhantomGanon(g, false, false);
+    Publish(t, Theirs(kPgActor, kPgName));
+    t.Receive(kPgActor, State({Fly(true), Vanish(false)}));
+    CHECK(Frame(t, g).size() == 1);  // (the value block)
+    for (std::uint64_t i = 1; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.Bool(kPgBoard, 0));
+    CHECK_FALSE(g.Bool(kPgBoard, 1));
+    CHECK(t.GetCounts().copy_back == 1);
+    // The turn: the old owner's last values (back on the ground, his vanish begun) go in before his brain decides.
+    t.Receive(kPgActor, State({Fly(false), Vanish(true)}));
+    Publish(t, Ours(kPgActor, kPgName));
+    (void)Frame(t, g);
+    CHECK_FALSE(g.Bool(kPgBoard, 0));
+    CHECK(g.Bool(kPgBoard, 1));
+    // Ours now: both are sent in his samples.
+    PhantomGanon(g, true, false);
+    (void)Frame(t, g);
+    const auto sent = t.OwnerBoard(kPgActor);
+    REQUIRE(sent);
+    const std::vector<BrainValue>& v = sent->values;
+    CHECK(std::find(v.begin(), v.end(), Fly(true)) != v.end());
+    CHECK(std::find(v.begin(), v.end(), Vanish(false)) != v.end());
+}

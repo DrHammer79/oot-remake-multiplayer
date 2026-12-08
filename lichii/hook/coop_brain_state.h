@@ -269,6 +269,16 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_IsDoFirstAttackAfterForceSpecialAttack",
         Kind::boolean),
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_IsForceSpecialAttack", Kind::boolean),
+    // design-boss-sync-adult1 P6 (r3 writers): the battle he is in (sky or ground) and his ground fight's vanish, each
+    // written once per edge by another module than the one that reads it, so a copy and a game made his owner go on
+    // from the owner's:
+    // IsFlyingBattleEnv: set by brain.root [56] once at start and interruptsmalldamage [56]/[57] on the PhaseChange AS
+    //   event, not cleared in that module.
+    // IsEstablishDisappear: set by the LandBattle actionseq [13] once on Enter and the disappear module [12] on an AS event.
+    // Not carried: Ganondorf_Common_IsDamageTriggerForChanceTime, IsSpecialAttackForNearPlayer (no writer); the painting
+    // he rides out of (each game's own prop, from its own boss copy's message: design r6).
+    MakeKey("Enemy_DungeonBoss_PhantomGanon", "IsFlyingBattleEnv", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_PhantomGanon", "IsEstablishDisappear", Kind::boolean),
     // Ganondorf: the same common state, his own light ball index, the final phase and its attack count.
     MakeKey("Enemy_DungeonBoss_Ganondorf", "Ganondorf_Common_ShootLioghtBallIndex", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Ganondorf", "Ganondorf_Common_CurrentDarknessAuraType", Kind::s32),
