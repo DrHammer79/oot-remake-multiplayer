@@ -472,8 +472,8 @@ Server state per session: side per player, the possession per Villain (object id
 Villain, the round (state, goal, end time, each player's count left); dropped on leave (a Villain leaving: the object goes back to the normal owner rules, its hidden copies shown
 again on `POSSESS_STATE` released sent by the server for the leaver).
 
-**Version**: protocol 23. A protocol 22 game would skip 580-584 and so keep showing, and fighting, the hidden
-enemy while the Villain's form attacks it; and a protocol 22 server would not filter PvP by side. Both must refuse each
+**Version**: protocol 23 (22 is PR #363's). An older game would skip 580-585 and 588 and so keep showing, and fighting, the hidden
+enemy while the Villain's form attacks it; and an older server would not filter PvP by side. Both must refuse each
 other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 
 ## UI (the game's own only)
@@ -500,7 +500,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    `coop_heroes_villains.h`. The take runs into a live Stalchild, Moblin, Stalfos, Wolfos or Dinolfos for 0.2 s;
    the form starts at Link's place (a touch away). `LICHII_COOP_HV_PROBE=kill` kills the enemy on every release,
    so U4 and U7 are seen without a second player.
-1. **Protocol and server** (`server/heroes_villains.{hpp,cpp}`, glue in `server/session.cpp`): types 580-584, protocol 23, the settings from `MOD_SETTINGS`, side pick and the host's
+1. **Protocol and server** (`server/heroes_villains.{hpp,cpp}`, glue in `server/session.cpp`): types 580-585 and 588, protocol 23, the settings from `MOD_SETTINGS`, side pick and the host's
    number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
    Tests: `tests/protocol/codec_test.cpp` (each message round trip and every refused field),
    `tests/server/heroes_villains_test.cpp` and the last case of `tests/server/session_test.cpp` (the number, mode off resets sides, every refusal reason, the
@@ -526,7 +526,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
    `tests/lichii/dbno_test.cpp` (Villains not up; a round's all-down is no Game Over).
 5. **UI**: the side row and host rows in both menus, `/side` and `/round` on the Commands page, banner lines.
-6. Docs: this file (from design to built), protocol.md (580-584, version 22), sync-coverage.md (possessed enemies),
+6. Docs: this file (from design to built), protocol.md (580-585 and 588, version 23), sync-coverage.md (possessed enemies),
    play-online.md (the mode), known-issues.md.
 
 **Check in game** (MVP, two games, both child, Hyrule Field at night):

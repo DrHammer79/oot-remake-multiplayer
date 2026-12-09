@@ -51,8 +51,8 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-// 23 (22 in PR 365; 23 in this local test branch, 22 is difficulty): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). A protocol 21 game would skip
-// POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and a protocol 21 server would not keep
+// 23: Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md; 22 is #363's). An older game would
+// skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would not keep
 // sides apart in PvP, so mixed versions are refused at HELLO.
 inline constexpr std::uint16_t kProtocolVersion = 23;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
