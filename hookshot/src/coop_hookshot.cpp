@@ -158,6 +158,7 @@
 #include "coop_svc.h"
 #include "coop_time.h"
 #include "coop_mods_edits.h"
+#include "coop_menu_handoff.h"
 #include "coop_ui_ipc.h"
 #include "coop_ui_restart.h"
 #include "coop_pause.h"
@@ -5695,6 +5696,20 @@ static void StartUiWindow() {
     menu.tabs = [] { return hos_coop_menu_tabs(); };
     menu.tab_name = [](int tab) { return hos_coop_menu_tab_name(tab); };
     menu.page = [](int tab, HosCoopMenuPage* out) { return hos_coop_menu_page(tab, out); };
+    // design-menu-ux G6: the page just filled on this thread (CoopPause::HeldPage), its rows' tints and `end`.
+    menu.page_extra = [](int tab, CoopUiIpc::PageExtra* out) {
+        static CoopBoundary::Site site{"coop_menu_page_extra"};
+        return CoopExportGuard::Guard(site, false, [&]() -> bool {
+            if (!g_on || out == nullptr) return false;
+            const std::shared_ptr<const CoopMenuHandoff::Page> page = CoopPause::HeldPage(tab);
+            if (page == nullptr) return false;
+            out->tint.clear();
+            for (const CoopPauseMenu::Row& r : page->view.rows) out->tint.push_back(r.tint);
+            out->player_rgb = page->player_rgb;
+            out->end = page->view.end;
+            return true;
+        });
+    };
     menu.input = [](int tab, int event, int arg, int arg2) { return hos_coop_menu_input(tab, event, arg, arg2); };
     menu.wanted = [] { return hos_coop_menu_wanted(); };
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
