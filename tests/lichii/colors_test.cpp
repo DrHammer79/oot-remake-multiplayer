@@ -714,7 +714,9 @@ TEST_CASE("player stuns: our own Link kept until ended, an early end, a body swa
 TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose, and ends once the pose leaves it") {
     using CoopColors::PlayerStuns;
     CHECK(CoopColors::IsParalysisPose("Paralysis_St"));
+    CHECK(CoopColors::IsParalysisPose("DamageShock"));  // owner5c: the Player's Paralyze plays DamageShock
     CHECK_FALSE(CoopColors::IsParalysisPose("Wait"));
+    CHECK_FALSE(CoopColors::IsParalysisPose("Damage_S"));
     PlayerStuns p;
     const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
     bool frozen = false;
@@ -723,9 +725,16 @@ TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose,
     CHECK(p.Wants(10, body_of, pose_ok).empty());  // the flinch first (or the round was refused): no look
     CHECK(p.Wants(200, body_of, pose_ok).empty());
     frozen = true;
+    CHECK(p.TakePoseNotes().empty());
     auto w = p.Wants(300, body_of, pose_ok);
     REQUIRE(w.size() == 1);
     CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();  // seen once: one note
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].key == 2);
+    CHECK(notes[0].seen);
+    CHECK(p.Wants(400, body_of, pose_ok).size() == 1);
+    CHECK(p.TakePoseNotes().empty());
     frozen = false;  // free again: the 0, then nothing
     w = p.Wants(1200, body_of, pose_ok);
     REQUIRE(w.size() == 1);
@@ -737,7 +746,12 @@ TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose,
     CHECK(p.Wants(5100, body_of, pose_ok).empty());
     CHECK(p.Wants(7100, body_of, pose_ok).empty());
     CHECK_FALSE(p.Any());
+    notes = p.TakePoseNotes();  // the time ended unseen: one not-seen note
+    REQUIRE(notes.size() == 1);
+    CHECK_FALSE(notes[0].seen);
     // a nut's look needs no pose
     p.Start(2, 8000, 2000);
     CHECK(p.Wants(8100, body_of, pose_ok).size() == 1);
+    CHECK(p.Wants(10100, body_of, pose_ok).size() == 1);  // its time over: the 0
+    CHECK(p.TakePoseNotes().empty());  // a nut's look makes no pose notes
 }
