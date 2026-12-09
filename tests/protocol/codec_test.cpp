@@ -2553,7 +2553,7 @@ TEST_CASE("difficulty message: type 480, on the session channel, both ways") {
   Message m = Difficulty{2, false, DifficultyPreset::hard, {200, 150, 150}};
   CHECK_FALSE(sender_of(m));  // no player field: the server says who set it
   Bytes b = must_encode(m);
-  REQUIRE(b.size() == kHeaderSize + 3 + 10);
+  REQUIRE(b.size() == kHeaderSize + 3 + 20);   // (the values in force, then the host's Custom level)
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(back == m);
@@ -2574,12 +2574,24 @@ TEST_CASE("difficulty message: type 480, on the session channel, both ways") {
   b[kHeaderSize + 2] = 4;  // no such preset
   CHECK(decode(b, back) == Error::bad_value);
   b = must_encode(Difficulty{});
-  b[b.size() - 1] = 0;  // boss damage 0%: under its least
+  b[b.size() - 1] = 0;  // the Custom level's boss damage 0%: under its least
   b[b.size() - 2] = 0;
   CHECK(decode(b, back) == Error::bad_value);
   b = must_encode(Difficulty{});
-  b[b.size() - 5] = 0;  // enemies 0%: under the slider
-  b[b.size() - 6] = 0;
+  b.resize(b.size() - 10);
+  CHECK(decode(b, back) != Error::none);   // (without the Custom level)
+  b = must_encode(Difficulty{});
+  b[b.size() - 11] = 0;  // boss damage in force 0%
+  b[b.size() - 12] = 0;
+  b.resize(b.size());
+  CHECK(decode(b, back) == Error::bad_value);
+  b = must_encode(Difficulty{});
+  b[b.size() - 1] = 0;
+  b[b.size() - 2] = 0;
+  CHECK(decode(b, back) == Error::bad_value);
+  b = must_encode(Difficulty{});
+  b[b.size() - 15] = 0;  // enemies 0%: under the slider
+  b[b.size() - 16] = 0;
   CHECK(decode(b, back) == Error::bad_value);
   // The bosses' values: the automatic scaler's at 16 players are the most.
   m = Difficulty{0, true, DifficultyPreset::normal, auto_difficulty(kMaxPlayers)};
