@@ -193,6 +193,8 @@ jobs:
         run: python tools/autotest/tests/test_compare_digest.py -v
       - name: Play-test bridge client and MCP tools tests (fake bridge)
         run: python tools/autotest/tests/test_playtest_bridge.py -v
+      - name: Control bridge MCP tools tests (fake bridge)
+        run: python tools/autotest/tests/test_ctl_tools.py -v
       # (it plays tools/autotest/ingame/test_smoke.py, tools/autotest/ingame/test_rows.py and
       # tools/autotest/ingame/test_gear_link.py and tools/autotest/ingame/test_leather_link.py on two fake bridges)
       # (pytest-xdist, one worker per core: each case has its own temp folder and fake games on port 0; 19 min serial on windows)

@@ -646,6 +646,7 @@ class Bridge:
         self.waiting = {}
         self.next_id = 1
         self.closed = False
+        self.on_event = None   # called with each subscription event (a line with no "ok"); events are dropped without it
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -692,6 +693,8 @@ class Bridge:
                     except ValueError:
                         continue
                     if "ok" not in msg:
+                        if self.on_event:
+                            self.on_event(msg)
                         continue
                     with self.lock:
                         q = self.waiting.pop(msg.get("id"), None)

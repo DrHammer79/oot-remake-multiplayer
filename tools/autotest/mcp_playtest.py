@@ -29,6 +29,7 @@ import kit_screens  # noqa: E402
 import kit_swim  # noqa: E402
 import kit_setup  # noqa: E402
 import kit_songs  # noqa: E402
+import ctl_tools  # noqa: E402
 import ocarina_notes  # noqa: E402
 import kit_tools  # noqa: E402
 import kit_wait  # noqa: E402
@@ -653,15 +654,16 @@ PLAYER_TOOLS = [
     {"name": "screenshot", "description": "A PNG of this game's screen (the path: open it to see). Use sparingly; "
      "get_state is cheaper. Anything visible is proven only by a picture. A held game runs 1 frame for it.",
      "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}},
-]
+] + ctl_tools.TOOLS    # (Longshot's control bridge: ctl_tools.py)
 
 
 class Game:
     """One game's tools: its bridge client, which player it is, and the run's log folder (shared by every game's
     server, so desync_check sees them all)."""
 
-    def __init__(self, player, client, log_dir, session=None):
+    def __init__(self, player, client, log_dir, session=None, control=None):
         self.player, self.client, self.log_dir, self.session = player.lower(), client, log_dir, session
+        self.control = ctl_tools.Control(control, client)   # Longshot's control bridge (path None: the ctl_ tools say so)
         kit_setup.forget_setup(log_dir, self.player)   # a new server starts with no setup to put back
         self.match_offsets = {}   # one cursor per `log` match (the plain cursor is not moved by a match)
         self.recorder = None   # a route being recorded (record_route)
@@ -747,6 +749,9 @@ class Game:
 
     def call(self, name, args):
         _refuse_unknown_args(name, args)
+        if name in ctl_tools.NAMES:
+            self.control.client = self.client   # (a pair's InStep while the call runs)
+            return self.control.call(name, args)
         if name == "session_status":
             return self.session_status()   # (also for an ended session; never counts as a tester command)
         if name == "check_logs":
@@ -1232,6 +1237,21 @@ def serve(session, game=None, calllog=None):
             reply(id_, error={"code": -32601, "message": "no method %s" % method})
 
 
+def control_path(player, lane=None, session=None, explicit=None):
+    """Where a game's control bridge listens: --control, else the session's pipe for that game (live.py start), else the
+    lane's pipe (coop-laneN-A for p1, -B for p2), else $HOS_CONTROL. None when none is known."""
+    if explicit:
+        return explicit
+    x = live.TAGS[pc.player_index(player) - 1] if pc.player_index(player) <= len(live.TAGS) else None
+    if session and x and os.path.isfile(os.path.join(session, "session.json")):
+        pipe = ((live.load(session).get("games") or {}).get(x) or {}).get("pipe")
+        if pipe:
+            return pipe
+    if lane and x:
+        return "%s-%s" % (live.lanes.lane(int(lane))["pipe"], x)
+    return os.environ.get("HOS_CONTROL") or None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--session", help="a two-game session (live.py start): the tools state, act, shot, checkpoint, "
@@ -1240,6 +1260,8 @@ def main(argv=None):
     p.add_argument("--pair", action="store_true", help="both games' tools (p1 and p2) from one server, each call "
                    "with a `player`; every frame one game runs, the other runs too")
     p.add_argument("--port", type=int, help="that game's bridge port (default: the player's, on --lane when given)")
+    p.add_argument("--control", help="that game's Longshot control pipe or socket for the ctl_ tools (default: the "
+                   "session's or lane's pipe for the player, else $HOS_CONTROL)")
     p.add_argument("--lane", type=int, help="a test lane (tools/autotest/lanes.py): its bridge ports")
     p.add_argument("--log-dir", default="playtest-logs",
                    help="the run's checkpoint logs and shots; give every game's server the same one")
@@ -1251,7 +1273,8 @@ def main(argv=None):
         if a.player or a.port:
             p.error("--pair takes both games' ports from --lane (or the default ports): no --player or --port")
         session = os.path.abspath(a.session) if a.session else None
-        serve(None, Pair({q: Game(q, pc.Client(pc.port_for(q, a.lane)), os.path.abspath(a.log_dir), session)
+        serve(None, Pair({q: Game(q, pc.Client(pc.port_for(q, a.lane)), os.path.abspath(a.log_dir), session,
+                                   control_path(q, a.lane, session))
                           for q in ("p1", "p2")}),
               calllog=None if a.no_call_log else kit_tools.CallLog(
                   a.call_log or call_log_path(session, os.path.abspath(a.log_dir)), "oot-pair"))
@@ -1265,7 +1288,7 @@ def main(argv=None):
         return 0
     session = os.path.abspath(a.session) if a.session else None
     serve(None, Game(a.player, pc.Client(a.port or pc.port_for(a.player, a.lane)), os.path.abspath(a.log_dir),
-                     session),
+                     session, control_path(a.player, a.lane, session, a.control)),
           calllog=None if a.no_call_log else kit_tools.CallLog(
               a.call_log or call_log_path(session, os.path.abspath(a.log_dir)), "oot-" + a.player))
     return 0

@@ -525,6 +525,29 @@ and a few like them before a colon and a number are not. A name may hold an apos
 more `[tag] `. Nothing from a log goes into an issue or a pull request unmasked (AGENTS.md); quote only the lines you
 need.
 
+### Longshot's control bridge: the `ctl_` tools
+
+`tools/autotest/ctl_tools.py` adds what Longshot's own control bridge (its `docs/control.md`, `HOS_CONTROL`) can do and
+our bridge cannot. The server connects to the game's control pipe itself: `--control PIPE`, else the session's pipe for
+that game (`live.py start`), else the lane's (`coop-laneN-A` for p1, `-B` for p2), else `$HOS_CONTROL`. Without one the
+tools say so. The game is held between calls: a request the game does not answer at once runs one frame at a time until it does.
+
+| Tool | Control command | What it does |
+| --- | --- | --- |
+| `ctl_status` | `status` | fps, state, stalled, uptime, renderer, version, the map and the game snapshot |
+| `ctl_option` | `option_get`, `option_set` | the Insert menu's settings: list, read one, set one |
+| `ctl_saves` | `saves` | the save folder's slots, newest first, with caption scene |
+| `ctl_mem_read` | `mem_read`, `mem_read_many` | guest memory as hex (needs `HOS_CONTROL_MEM=ro` or `rw`; 4096 bytes at most) |
+| `ctl_mem_write` | `mem_write` | guest memory (needs `rw`; throwaway save; 256 bytes at most) |
+| `ctl_age` | `age` | Switch age (child or adult), the map reloads; sent without waiting, then 10 frames run |
+| `ctl_teleports` | `teleport` with no `to` | the teleport destinations and their map names (`warp` does the move) |
+| `ctl_watch_flags` | `subscribe` `oot` | runs N frames and returns the flags that changed and the values of named flags |
+
+Not wrapped, because the play-test tools already do it: `press`, `stick`, `sequence` and `release` (`press`, `walk_to`,
+`step`; Longshot's inputs would run while our hold is on), `shot` (`screenshot`), `quit` and `relaunch` (`quit_game`,
+`relaunch` of the session tools), `teleport` to a map (`warp`) and `subscribe` `log` (`log`). `wait` is left out: the
+game is held, so a wait for a frame, a load or a map is `step_until` and `wait_until`.
+
 ### Helpers: several calls in one
 
 `go_to_actor`, `face`, `attack`, `use_item`, `talk`, `open` and `interact` are in `tools/autotest/playtest_helpers.py` (the MCP

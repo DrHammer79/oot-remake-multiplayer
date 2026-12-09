@@ -387,7 +387,7 @@ class PlayerServer(unittest.TestCase):
                          ["get_state", "get_world", "look", "wait_until", "go_to", "record_route", "fight", "get_actor", "walk_to", "press", "boot", "type_text", "play_song", "step", "step_until", "warp", "flag", "flag_read", "setup", "preset", "save_point", "load_point", "give", "kill", "hit", "hurt", "place", "wear",
                           "dress", "assign", "chat", "menu", "go_to_actor", "face", "attack", "use_item", "talk", "get_text", "open",
                           "interact", "shoot", "climb", "push", "jump", "swim", "dive", "mount", "ride", "dismount", "checkpoint",
-                          "desync_check", "pause", "resume", "log", "check_logs", "session_status", "screenshot"])
+                          "desync_check", "pause", "resume", "log", "check_logs", "session_status", "screenshot", "ctl_status", "ctl_option", "ctl_saves", "ctl_mem_read", "ctl_mem_write", "ctl_age", "ctl_teleports", "ctl_watch_flags"])
         self.assertEqual(json.loads(out[2]["result"]["content"][0]["text"])["frame"], 1005)
         self.assertTrue(out[3]["result"]["isError"])          # the session tools are not a game's tools
 
