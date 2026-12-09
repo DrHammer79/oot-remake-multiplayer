@@ -64,6 +64,11 @@ bool SendsLegacy(std::uint8_t number, std::uint8_t cause);
 std::optional<std::int32_t> MeleeAmount(std::uint8_t number, std::uint8_t cause);
 // The object walk (coop_objects.cpp ReadPvpCopies): our game's own new hit on a _Pvp copy, for the next Frame.
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit);
+// design-owner5c-u10 (the object walk): a form's contact on player `victim`'s copy that our game zeroed (former 0: our
+// own form; n: player n's Foe copy), with its kind words and place: what a PVP_HURT of that former on that victim
+// replays (CoopPvpNative::FormSwings).
+void NoteFormSwing(std::uint8_t former, std::uint8_t victim, const coop::protocol::PvpKind& kind,
+                   const CoopPvpNative::Vec3& at);
 
 // Gap 4 (native hits on the victim; reports/pvp-native-hit.md, coop_pvp_native.h "Native hits on the victim").
 // Any thread: bit n set while player n's copy's sword may hit our Link (CoopPvpNative::GateOpen), set by Frame.
