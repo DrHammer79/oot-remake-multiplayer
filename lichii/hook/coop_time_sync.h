@@ -131,7 +131,16 @@ public:
 
     void Reset();
 
+    // Issue 385 (tests only, the play-test bridge's settime): our game opened its clock gate for an asked set. From
+    // then on every TIME_OF_DAY we send carries time_of_day::test_gate, and a game that hears the bit (a jump or the
+    // host's plain word: a guest who joins later too) opens its own gate (GateWanted), so its clock moves to the set
+    // time and runs instead of staying pinned to day. Kept through Reset: the flags stay written in our game, so a
+    // session we host later must open its joiners' gates as well.
+    void TestGateOpened() { test_gate_ = true; }
+    bool GateWanted() const { return test_gate_; }
+
 private:
+    bool test_gate_ = false;  // TestGateOpened, or the bit heard
     std::optional<std::uint32_t> last_;  // our clock at the last tick
     std::uint64_t last_at_ = 0;
     std::uint64_t sent_at_ = 0;

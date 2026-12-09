@@ -785,3 +785,62 @@ TEST_CASE("time: an asked set waits for the game's clock gate, then goes (field-
     CHECK(hold.Release(13'000'000, false, timed_out) == std::optional<std::uint32_t>(72000));  // 3 s: goes anyway
     CHECK(timed_out);
 }
+
+TEST_CASE("time: a guest's settime opens every game's clock gate and moves every clock (issue 385)") {
+    // Three games: guest A runs settime night, the host and guest C, whose kit saves never met the owl, follow.
+    Sync a;
+    Sync host;
+    Sync c;
+    std::vector<proto::Message> send;
+    a.Tick(36'000, false, 0, send);
+    host.Tick(36'000, true, 0, send);
+    c.Tick(36'000, false, 0, send);
+    CHECK_FALSE(host.GateWanted());
+    a.TestGateOpened();  // the asked set opened A's gate
+    a.GameSet(0);        // and set A's clock to midnight through the game's own function
+    send.clear();
+    a.Tick(36'005, false, 250 * kMs, send);
+    const auto jumps = Jumps(send);
+    REQUIRE(jumps.size() == 1);
+    CHECK(jumps[0].seconds == 0);
+    CHECK((jumps[0].flags & proto::time_of_day::test_gate) != 0);
+    // The server relays it to the host and to C: both open their gates and take the time.
+    auto relayed = jumps[0];
+    relayed.player_number = 2;
+    host.Receive(relayed);
+    c.Receive(relayed);
+    send.clear();
+    CHECK(host.Tick(36'010, true, 250 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK(host.GateWanted());
+    CHECK(c.Tick(36'010, false, 250 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK(c.GateWanted());
+    // The host's plain words carry the bit from then on.
+    send.clear();
+    host.Tick(10, true, 1'500 * kMs, send);
+    const auto words = Sent(send);
+    REQUIRE(words.size() == 1);
+    CHECK((words[0].flags & proto::time_of_day::test_gate) != 0);
+    // Without a settime nothing carries the bit.
+    Sync plain;
+    send.clear();
+    plain.Tick(36'000, true, 0, send);
+    REQUIRE(Sent(send).size() == 1);
+    CHECK(Sent(send)[0].flags == 0);
+}
+
+TEST_CASE("time: a guest who joins after a settime opens its gate and takes the new time (issue 385)") {
+    Sync host;
+    std::vector<proto::Message> send;
+    host.TestGateOpened();
+    host.Tick(0, true, 0, send);  // the host set midnight before this guest joined
+    const auto word = Sent(send);
+    REQUIRE(word.size() == 1);
+    Sync late;  // its clock pinned to day by the gate
+    std::vector<proto::Message> late_send;
+    late.Tick(36'000, false, 0, late_send);
+    auto relayed = word[0];
+    relayed.player_number = 1;
+    late.Receive(relayed);
+    CHECK(late.Tick(36'000, false, 250 * kMs, late_send) == std::optional<std::uint32_t>(0));
+    CHECK(late.GateWanted());
+}
