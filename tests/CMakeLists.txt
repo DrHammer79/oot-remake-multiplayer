@@ -61,6 +61,7 @@ add_executable(coop_tests
   lichii/native_guard_test.cpp
   lichii/cloth_test.cpp
   lichii/callers_test.cpp
+  lichii/time_stamper_test.cpp
   lichii/hit_replay_test.cpp
   lichii/fairy_test.cpp
   lichii/navi_state_test.cpp
