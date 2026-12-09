@@ -4630,16 +4630,26 @@ std::uint64_t ToTitleStep(int phase) {
     return tap(kPadDown, 80, 250);
 }
 
+// The left stick's directions for our pages (CoopMenuNav::StickDirs: one at a time, held past its line until let go),
+// and the d-pad bits the game's cursor gets for them where it follows ours (fix-owner7-stick-nav).
+CoopMenuNav::StickDirs g_stick_dirs;
+constexpr CoopMenuNav::StickBits kStickDirBits{kPadStickUp, kPadStickDown, kPadStickLeft, kPadStickRight};
+constexpr CoopMenuNav::StickBits kDpadDirBits{kPadUp, kPadDown, kPadLeft, kPadRight};
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
     try {
         std::uint64_t in = buttons;
-        if (stick != nullptr) {   // (the left stick as up and down for our rows; nn::hid: y up)
-            if (stick[1] > 20000) in |= kPadStickUp;
-            if (stick[1] < -20000) in |= kPadStickDown;
-            if (stick[0] > 20000) in |= kPadStickRight;
-            if (stick[0] < -20000) in |= kPadStickLeft;
+        if (stick != nullptr) {   // (the left stick as our rows' directions; nn::hid: y up)
+            in |= g_stick_dirs.Bits(stick[0], stick[1], kStickDirBits);
         }
-        if (std::uint64_t snail = 0; SnailPad(in, &snail)) return snail;   // (Character Select's Customize screen)
+        if (std::uint64_t snail = 0; SnailPad(in, &snail)) {   // (Character Select's Customize screen)
+            // (his screen moves on the d-pad's presses, which the driver follows (a repeat given as a press again):
+            // the stick's are given as the d-pad's and its axes kept from the game, or his screen walked the axes at
+            // its own stick speed beside the driver's marker. The right stick stays: it turns Link)
+            if (stick != nullptr) stick[0] = 0, stick[1] = 0;
+            return (snail & ~(kPadStickUp | kPadStickDown | kPadStickLeft | kPadStickRight)) |
+                   CoopMenuNav::StickAsDpad(snail, kStickDirBits, kDpadDirBits);
+        }
         bool typing = false;
         std::uint64_t out = 0;
         bool was = false, shown = false;
@@ -5313,17 +5323,16 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             settings_shown = shown && g_page.Which() == 1;
         }
         if (stick != nullptr) g_model_spin = shown ? static_cast<float>(stick[2]) / 32767.0f : 0.0f;   // (Link's turn)
-        if (!shown && stick != nullptr &&
-            CoopPauseTab::MenuKeysOn(false, minus_tab, g_page.Typing(),
-                                     minus_tab == static_cast<int>(MinusPage::kMultiplayer),
-                                     mv.typing)) {
-            stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;   // (row 297: the - menu's keys have the pad, not the game)
+        // (row 297 and fix-owner7-stick-nav: our - menu tab has the pad, so the game gets no stick: its own focus
+        // walked the axes at its stick speed under our tab's cursor, two highlights. The d-pad never reached it there)
+        if (!shown && stick != nullptr && minus_tab >= 0 && g_page.MinusStripOpen()) {
+            stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;
         }
+        // (our + page: the game's cursor over our rows follows Up and Down as the d-pad's (kPadPassed); the stick's
+        // up and down are given to it as the d-pad's below, never as axes, so it steps with ours at the same repeat.
+        // The right stick turns Link on the look pages: g_model_spin, read above)
         if (shown && stick != nullptr) {
-            stick[0] = 0, stick[2] = 0, stick[3] = 0;   // (only the left stick's up and down: the game's cursor over our rows)
-            if (typing || (g_page.Which() == 1 && g_set_row.load() >= 0)) {
-                stick[1] = 0;
-            }
+            stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;
         }
         if (!was && shown) {
             g_view_ms = NowMs();
@@ -5437,8 +5446,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         }
         LobbyFollow(lobby_minus, lobby_left);
         if (set_change >= 0) ChangeSetting(set_change, set_dir);
-        // (the stick's up and down bits we added are not the game's: only what it sent, filtered)
-        const std::uint64_t to_game = out & (buttons | ~(kPadStickUp | kPadStickDown | kPadStickLeft | kPadStickRight));
+        // (the stick's direction bits we added are not the game's: only what it sent, filtered. On our + page the
+        // stick's up and down passed on (kPadPassed) are the d-pad's for the game's cursor over our rows)
+        constexpr std::uint64_t kStickDirs = kPadStickUp | kPadStickDown | kPadStickLeft | kPadStickRight;
+        std::uint64_t to_game = out & (buttons | ~kStickDirs);
+        if (shown) to_game |= CoopMenuNav::StickAsDpad(out & ~buttons & (kPadStickUp | kPadStickDown), kStickDirBits,
+                                                       kDpadDirBits);
         if (buttons != 0) g_test_tab_in = buttons, g_test_tab_out = to_game;   // (TestState)
         return to_game;
     } catch (...) {
