@@ -232,6 +232,12 @@ struct Shared {
     std::atomic<bool> form_died{false};
     // Heroes vs Villains (docs/heroes-villains.md): a possession's form skips the kill gate (StartFor).
     std::atomic<bool> skip_gate{false};
+    // Heroes vs Villains: EndForm asked the end (not the player's press); a hit on the form (HoldPress), which the
+    // frame turns into: the player's press waits until this frame time; the last end's ef::Leave (LastLeave).
+    std::atomic<bool> end_asked{false};
+    std::atomic<bool> press_hit{false};
+    std::atomic<std::uint64_t> press_held_until{0};
+    std::atomic<std::uint8_t> last_leave{0};
     // Heroes vs Villains step 3: the possession's form is the Villain variant (CoopFormVillain_<X>, one team with the
     // real enemies) made at the taken enemy's place, not at our Link's (StartFor's `at`).
     std::atomic<bool> villain{false};
@@ -258,6 +264,7 @@ void EndPossession(Shared& s) noexcept {
     s.skip_gate.store(false, std::memory_order_release);
     s.villain.store(false, std::memory_order_release);
     s.start_at_set.store(false, std::memory_order_release);
+    s.press_held_until.store(0, std::memory_order_release);
 }
 
 
@@ -1609,8 +1616,17 @@ bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* 
 void EndForm() noexcept {
     Shared& s = TheShared();
     if (s.on.load(std::memory_order_acquire)) {
+        s.end_asked.store(true, std::memory_order_release);
         s.toggle.store(true, std::memory_order_release);
     }
+}
+
+void HoldPress() noexcept {
+    TheShared().press_hit.store(true, std::memory_order_release);
+}
+
+CoopEnemyForms::Leave LastLeave() noexcept {
+    return static_cast<ef::Leave>(TheShared().last_leave.load(std::memory_order_acquire));
 }
 
 bool OurFormDied() noexcept {
@@ -1894,6 +1910,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
+    const bool asked_end = s.end_asked.exchange(false, std::memory_order_acq_rel);
+    if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
+        s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
+    }
     {
         // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
         // ended when one is on (the next frame, f.restart).
@@ -1929,6 +1949,15 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             f.restart = false;
             in.toggle = true;
         }
+    }
+    if (in.toggle && f.session.On() &&
+        ef::PressHeld(s.skip_gate.load(std::memory_order_acquire), asked_end, now_ms,
+                      s.press_held_until.load(std::memory_order_acquire))) {
+        // Heroes vs Villains (docs/heroes-villains.md): no leaving a possession to dodge a loss (the server keeps it 3 s).
+        in.toggle = false;
+        f.restart = false;
+        f.switching = false;
+        Say("the possession stays: hit under 3 s ago");
     }
     if (in.toggle && !f.caller) {
         // The calc caller (and the copy director) only once a player holds the forms button: nobody else runs any of it.
@@ -2105,7 +2134,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (out.left != ef::Leave::none) {
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
     }
-    if (out.left == ef::Leave::form_dead) {
+    if (out.left != ef::Leave::none) {
+        s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
+    }
+    if (ef::OwesLethalLoss(out.left, s.skip_gate.load(std::memory_order_acquire))) {
         s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
     }
     if (ef::DeathEndsRestart(out.left)) {
