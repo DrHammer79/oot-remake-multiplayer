@@ -199,6 +199,34 @@ std::size_t SlotFor(const Player& player, std::string_view name, bool& kill) {
     return kill ? oldest : free;
 }
 
+// owner5c U2 (symptom 1: Nayru's Love not on puppets): the Link effect Player's receiver outcomes, ungated, once per
+// key and outcome on this Player (kReportedMax in all). Until now only "has no effect user" was said; a refused search
+// or a start was said only with the debug switch, so a held key that never showed left no line at all.
+bool LinkEffectCells(const Player& player) {
+    return player.cells.handle == block::kEffectHandle;
+}
+void ReportEffect(Player& player, const std::string& who, const Say& say, std::string_view name,
+                  std::string_view outcome) {
+    if (!LinkEffectCells(player) || player.reported.size() >= kReportedMax) {
+        return;
+    }
+    const std::string& label = player.who.empty() ? who : player.who;
+    std::string key(name);
+    key += '|';
+    key += outcome.substr(0, outcome.find(" ("));  // (an outcome's detail does not make it new)
+    if (!player.reported.insert(std::move(key)).second) {
+        return;
+    }
+    say("link effect: '" + std::string(name) + "' of " + label + " " + std::string(outcome) + ", effect user " +
+        Hex(player.user) + " '" + player.user_name + "' (owner5c U2; once per key)");
+}
+// Whether a name a search did not find on this user is looked for again now (kMissingRetryMs).
+bool MissingDue(const Player& player, std::string_view name, std::uint64_t now_ms) {
+    const auto it = player.missing_ms.find(name);
+    // (a name marked missing with no time, as a test may, stays missing as before)
+    return it != player.missing_ms.end() && (now_ms < it->second || now_ms - it->second >= kMissingRetryMs);
+}
+
 std::optional<CoopPuppet::Call> Emit(Player& player, CoopPuppet::Guest& guest, std::uint64_t main_base,
                                      std::uint64_t user, std::uint64_t block, std::uint64_t asset,
                                      std::size_t slot, std::uint64_t now_ms,
@@ -723,6 +751,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
     if (player.pending != Player::Step::none) {
         return std::nullopt;
     }
+    if (LinkEffectCells(player)) player.who = who;
     if (actor != player.actor || user != player.user) {
         // Made again (or its user changed): the assets found belong to the old user.
         player.actor = actor;
@@ -732,6 +761,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         player.found = false;
         player.started = {};  // the old puppet's sounds went with it
         player.carried.clear();
+        player.missing_ms.clear();
     }
     if (main_base == 0 || actor == 0 || block == 0) {
         return std::nullopt;
@@ -749,12 +779,16 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         }
     }
     if (const auto old = Expired(player, now_ms)) {
+        ReportEffect(player, who, say, player.started[*old].name, "stopped (no new start for 30 s)");
         return Kill(player, main_base, block, *old);  // not counted in the budget: it starts nothing
     }
     if (player.heard.Empty() && !player.found) {
         return std::nullopt;
     }
     if (user == 0) {
+        if (const auto first = player.heard.Pop(now_ms)) {
+            ReportEffect(player, who, say, first->name, "not started (no effect user on this body)");
+        }
         player.heard.Clear();
         if (!player.missing_said) {
             player.missing_said = true;
@@ -778,6 +812,10 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         const auto known = player.assets.find(sound->name);
         if (known == player.assets.end() || known->second != 0) {
             break;  // not looked for yet, or found
+        }
+        if (MissingDue(player, sound->name, now_ms)) {
+            player.assets.erase(known);  // owner5c U2: refused kMissingRetryMs ago: looked for again
+            break;
         }
         // not in its user: dropped (said once when looked for)
     }
@@ -805,6 +843,9 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         const std::uint64_t zero = 0;
         if (accessor == 0 || !guest.Write(block + player.cells.text, text.data(), text.size()) ||
             !guest.Write(block + player.cells.asset, &zero, sizeof zero)) {
+            ReportEffect(player, who, say, player.name,
+                         accessor == 0 ? "not started (its effect user has no asset accessor)"
+                                       : "not started (the block could not be written)");
             return std::nullopt;
         }
         c.function = main_base + addr::kSearchAsset;
@@ -812,6 +853,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         c.x[1] = block + player.cells.asset;
         c.x[2] = block + player.cells.text;
         player.pending = Player::Step::search;
+        player.search_ms = now_ms;
         return c;
     }
     bool kill = false;
@@ -986,7 +1028,8 @@ std::vector<std::string> CarryNames(const Player& player, const std::vector<Cast
         const bool started = std::any_of(player.started.begin(), player.started.end(),
                                          [&c](const Player::Started& s) { return s.name == c.name; });
         const auto asset = player.assets.find(c.name);
-        const bool missing = asset != player.assets.end() && asset->second == 0;  // not in this body's user
+        const bool missing = asset != player.assets.end() && asset->second == 0 &&  // not in this body's user ...
+                             !MissingDue(player, c.name, now_ms);                    // ... (owner5c U2: until a retry)
         const bool busy = (player.found || player.pending != Player::Step::none) && player.name == c.name;
         const auto pushed = player.carried.find(c.name);
         const bool waiting = pushed != player.carried.end() && now_ms >= pushed->second &&
@@ -1046,6 +1089,9 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
     if (done == Player::Step::kill && player.killing < player.started.size()) {
         player.started[player.killing] = {};
     }
+    if (done == Player::Step::emit) {
+        ReportEffect(player, who, say, player.name, "started (the game's emit returned " + Hex(result) + ")");
+    }
     if (done != Player::Step::search) {
         return;
     }
@@ -1053,6 +1099,9 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
     if ((result & 1) == 0 || !guest.Read(block + player.cells.asset, &asset, sizeof asset) ||
         asset == 0) {
         player.assets[player.name] = 0;
+        player.missing_ms[player.name] = player.search_ms;  // owner5c U2: looked for again after kMissingRetryMs
+        ReportEffect(player, who, say, player.name,
+                     "not started (not in this body's effect user; looked for again in 5 s)");
         if (debug) {
             say(who + ": the " + std::string(player.cells.what) + " '" + player.name + "' is not in its " +
                 player.cells.what + " user");
@@ -1060,6 +1109,7 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
         return;
     }
     player.assets[player.name] = asset;
+    player.missing_ms.erase(player.name);
     player.found = true;  // it plays as the next call
 }
 
