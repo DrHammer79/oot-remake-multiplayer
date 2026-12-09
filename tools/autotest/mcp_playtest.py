@@ -710,6 +710,7 @@ class Game:
         return out
 
     def call(self, name, args):
+        _refuse_unknown_args(name, args)
         if name == "session_status":
             return self.session_status()   # (also for an ended session; never counts as a tester command)
         if name == "check_logs":
@@ -873,6 +874,7 @@ class Game:
             return kit_tools.step_until(c, args.get("condition"), int(_bounded(args, "max_frames", 300, 1, 3600)),
                                         int(_bounded(args, "chunk", kit_tools.CHUNK, 1, kit_tools.MAX_CHUNK)))
         if name == "warp":
+            kit_setup.refuse_event(c, "the warp")
             return c.warp(args["scene"], args.get("entrance"), _bounded(args, "timeout", 60, 1, 600))
         if name == "flag":
             return c.flag(args["name"], args.get("value", 1))
@@ -971,6 +973,19 @@ CALLS_FILE = "calls.jsonl"
 # Two games from one server (--pair): every PLAYER_TOOLS tool with a `player`; the frames one game runs, the other runs too.
 NO_FRAME_TOOLS = frozenset(("get_state", "look", "get_world", "get_actor", "get_text", "checkpoint", "desync_check",
                             "pause", "resume", "log", "check_logs", "session_status"))
+def _refuse_unknown_args(name, args):
+    """An argument the tool's schema does not list is an error, never ignored: `button` for `buttons` pressed nothing
+    and said ok. `player` (a pair's) and `_shared` (the pair's own) are not the tester's."""
+    for t in PLAYER_TOOLS:
+        if t["name"] == name:
+            known = set((t.get("inputSchema") or {}).get("properties") or {}) | {"player", "_shared"}
+            bad = sorted(k for k in args if k not in known)
+            if bad:
+                raise ValueError("no argument %s for %s (it takes: %s)" % (", ".join(bad), name,
+                                                                          ", ".join(sorted(known - {"player", "_shared"})) or "none"))
+            return
+
+
 BOTH_TOOLS = frozenset(("get_state", "step", "setup", "preset", "save_point", "load_point"))   # with no `player`: both games
 ALWAYS_BOTH = frozenset(("pause", "resume"))    # both games always: one running free would leave the other behind
 IN_STEP = (" Both games run the same frames: every frame this player's game runs, the other game runs too (walks, "

@@ -56,8 +56,8 @@ def _dungeon(d, what):
 
 
 def plan(spec):
-    """The ordered bridge calls for a spec: ("flag", name, value), ("give", item), ("warp", scene, entrance) or
-    ("place", x, y, z)."""
+    """The ordered bridge calls for a spec: ("flag", name, value), ("give", item), ("warp", scene, entrance),
+    ("wear", part, item) or ("place", x, y, z)."""
     if not isinstance(spec, dict):
         raise ValueError("a spec is an object")
     bad = sorted(set(spec) - SPEC_KEYS)
@@ -113,6 +113,15 @@ def plan(spec):
         if not isinstance(w, dict) or "scene" not in w or set(w) - {"scene", "entrance"}:
             raise ValueError("warp: {scene, entrance?}")
         calls.append(("warp", _name(w["scene"], "warp.scene"), _name(w["entrance"], "warp.entrance") if w.get("entrance") else None))
+    # The sword and the shield an item list gives are put on after the warp (the age is then the loaded one): a give
+    # alone leaves "equips.weapon" null and a `fight` slash does nothing. The first of each kind is the one worn.
+    worn = {}
+    for item in spec.get("items", []):
+        for prefix, part in (("Weapon_Sword_", "weapon"), ("Weapon_Shield_", "shield")):
+            if item.startswith(prefix) and part not in worn:
+                worn[part] = item
+    for part, item in worn.items():
+        calls.append(("wear", part, item))
     p = spec.get("place")
     if p is not None:   # after the warp: a warp puts Link at the entrance, so a place before it would be lost
         if not isinstance(p, dict) or set(p) != {"x", "y", "z"}:
@@ -162,6 +171,16 @@ def _remember(log_dir, player, flags):
         json.dump(flags, fh)
 
 
+def refuse_event(client, what="warp"):
+    """A talk left at its choices (or any event) keeps `event` true, and a warp then never arrives (the module's warp
+    waits out the event and times out after its 60 s). Say so at once, before anything is written."""
+    st = pc.game_of(client.state())
+    if st.get("event") is True:
+        raise ValueError("an event is on (a talk left open at its choices, or a cutscene): %s refused, nothing was "
+                         "changed. Close it first (`talk` with a reply, or press B/A until `event` is false) and "
+                         "`wait_until event == false`" % what)
+
+
 def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None):
     """Run a spec's calls in order. Stops at the first refused call and says which; returns the answers. With
     `shared` false (the second game of a pair) the counts the share carries as deltas are left out: the first game's
@@ -175,6 +194,8 @@ def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None)
         have = pc.game_of(client.state()).get("max_life")
         if isinstance(have, int) and 4 * spec["hearts"] > have:
             raise ValueError("hearts: %d is above Link's maximum of %s hearts (give max_hearts too)" % (spec["hearts"], have / 4))
+    if any(c[0] == "warp" for c in calls):
+        refuse_event(client, "the preset/setup warp")
     for call in calls:
         try:
             if call[0] == "give":
@@ -183,6 +204,8 @@ def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None)
                 reply = client.flag(call[1], call[2])
             elif call[0] == "place":
                 reply = client.act("place %s %s %s" % tuple(repr(v) for v in call[1:]))
+            elif call[0] == "wear":
+                reply = client.act("wear %s %s" % call[1:])
             else:
                 reply = client.warp(call[1], call[2], warp_timeout)
         except Exception as e:  # the client raises its own error with the bridge's code and message
