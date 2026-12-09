@@ -207,6 +207,11 @@ public:
     bool BombShare() const { return bomb_share_; }
     // Present thread, before Tick: the pouch's "Bomb" count (a stash).
     void SetPouch(std::optional<int> count, std::uint64_t now_us) { pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: the pouch's "Bombchu" count (a bombchu put away).
+    void SetChuPouch(std::optional<int> count, std::uint64_t now_us) { chu_pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: where the other players' puppets are drawn here (their number,
+    // CoopPuppet::ShownPlace), for our bombchus' touch (CoopBombShare::ChuTouches). Empty: none known.
+    void SetPuppetPlaces(std::vector<std::pair<std::uint8_t, Vec3>> places) { puppet_places_ = std::move(places); }
     // Present thread, before Tick (bomb-putaway-0131): the copies (Copy::key) our Link's Lifter holds now, as the
     // director read them on the game's thread (Director::LiftedByUs): the game's own word on our lift.
     void SetLiftedByUs(std::set<std::uint64_t> keys) { lifted_by_us_ = std::move(keys); }
@@ -405,6 +410,7 @@ private:
         bool blown = false;
         std::uint64_t vtable = 0;
         bool flower = false;  // row 332: a lifted bomb flower fruit (placed: never handed on, never deleted)
+        bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
     };
     struct Remote {
         std::uint64_t key = 0;
@@ -423,6 +429,7 @@ private:
         bool blasted = false;         // added to TheBlasts once
         bool landed = false;          // counted in landed_ once (issue 166)
         bool impacted = false;        // its impacts asked for once (issue 166)
+        bool hidden_said = false;     // fix-owner5b-u4: "held, not made here" said once for this key
         bool effect_asked = false;    // its hit effect was asked for once (issue 166)
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
@@ -549,6 +556,8 @@ private:
     std::vector<coop::protocol::Message> bomb_inbox_;  // under inbox_mutex_
     CoopBombShare::Takes takes_;
     CoopBombShare::PouchWatch pouch_;
+    CoopBombShare::PouchWatch chu_pouch_;  // fix-owner5b-u4: SetChuPouch
+    std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
     std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)

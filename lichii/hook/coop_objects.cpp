@@ -2311,7 +2311,8 @@ public:
 
 private:
     // design-navi-target phase 3 (coop_navi_override.h): while our Navi's own target (design-form-attack B1: the Navi
-    // manager's target id, CoopFairy::NaviTargetNow) is a live _Pvp body of another player, the Navi manager's
+    // manager's target id, CoopFairy::NaviTargetNow; fix-owner5b-u6: only while ZL holds the lock, her LockingOn 1 or our ZL held)
+    // is a live _Pvp body of another player, the Navi manager's
     // attention-type override is Enemy (a direct u32 store), so
     // our own Navi flies over them in her enemy colour by her own AI; 4 (no override) back when it ends. Only a value
     // we stored is ever put back. PvP off, no session, LICHII_COOP_NAVI_STATE=0: no player lock, so it goes off.

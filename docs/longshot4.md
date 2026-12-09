@@ -74,7 +74,7 @@ Squadala home is `%LOCALAPPDATA%\Squadala` (Linux `~/.local/share/squadala`):
 | `longshot-<tag>/Longshot.exe` | our program |
 | `longshot-<tag>/builds/<name>/` | the game the builder made |
 | `longshot-<tag>/squadala/` | the module home: `hookshot_coop`, `coop.ini`, our data (patch-v4 0027) |
-| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here) |
+| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here; every module reader of the pack's files, from the forms menu to rooms, maps and the HUD, looks in this `mods/` through `CoopProfileMods::ModsDir`) |
 | `install.json` | what was found and made, with the program's SHA-256 |
 
 The module home sits two folders above the game program because a profile with accepted code mods plays
@@ -212,7 +212,10 @@ module owns the selection and the page wins over the window's focus.
 
 `mods/squadala-ui/` is the source. `tools/squadala_ui_mod.py` copies it into the patched tree as `game/mods/squadala`,
 so the game and the builder both embed it (the builder checks ipc endpoints against its own copy). It adds files only,
-needs no prompt, and a change to it needs a new program and game build to ship.
+needs no prompt, and a change to it needs a new program and game build to ship. The squadala-builder workflow copies
+it into the tree it builds and writes its stamp (`squadala_ui_mod.py --stamp`) into squadala-builders.json as
+`squadala_ui`; `make_kit_hookshot.ps1 -Builders` refuses a list without this repo's stamp. A game whose window never
+connects logs "Squadala window: no client after 30 s" once.
 
 ## 4. Phase P4 (design-longshot4-p4)
 
@@ -230,7 +233,7 @@ needs no prompt, and a change to it needs a new program and game build to ship.
 | G1 host functions and host save | R1, 2.1 | 0008, 0025 | 0022 |
 | G2 voice | 2.2 | 0009, 0033 | 0023 |
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
-| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020 | 0024 |
+| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
 | G6 two renderer rows | 2.8 | 0077, 0061 | not ported |
 | G7 Mods page, start merge, shared cache | 2.9 | 0011, 0073, 0035 | 0026 |
