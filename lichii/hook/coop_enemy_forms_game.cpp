@@ -326,6 +326,20 @@ public:
                 break;
             case Pending::move: {
                 const bool taken = result == bn::addr::kActionTaken;
+                if (hv_press_verb_ && *hv_press_verb_ == asked_verb_ && !asked_carry_) {
+                    LOG_INFO(Core, "coop: hv: {}",
+                             "possession press answer: verb " + std::to_string(asked_verb_) +
+                                 (taken ? std::string(" taken")
+                                  : result == bn::addr::kActionSlotBusy
+                                      ? std::string(" busy (asked again next frame)")
+                                      : " refused " + std::to_string(result) +
+                                            (result == bn::addr::kActionNoSlot ? " (no slot record now)" : " (lasting)")) +
+                                 ", result word " + ResultText(result_word_));
+                    if (result != bn::addr::kActionSlotBusy) {
+                        hv_press_end_due_ = taken;
+                        hv_press_verb_.reset();
+                    }
+                }
                 if (taken || result == bn::addr::kActionSlotBusy) {
                     driver_.Answer(taken, frame_no_);  // (busy: asked again next frame)
                 } else {
@@ -1216,6 +1230,9 @@ private:
                                                                (*move->place)[2] - (*p.body_at)[2])) +
                                      " m off" + (p.facing_yaw ? "" : " (no facing)") + (p.lock_at ? " (lock-on)" : "")
                                : std::string(", no place")));
+            // R4 row 4 (2026-12-09): the game's answer to that ask and how the move ended, whatever the other notes'
+            // counts (the trace ended at the press line: "form move ... asked and taken" stops after 12 asks).
+            hv_press_verb_ = move ? std::optional<std::int32_t>(move->verb) : std::nullopt;
         }
         // design-forms-487 P1 step 8: each change of slot 0's command during a move (at most kClipNotesMove a move,
         // kClipNotesForm a form).
@@ -1246,6 +1263,16 @@ private:
                 "; bound " + (ended->held_bound ? "4x" : "1x") + " (flag now " +
                 (ended->clip_done ? std::string(*ended->clip_done ? "true" : "false") : std::string("unread")) +
                 "), stepped " + (ended->stepped ? "yes" : "no");
+            if (hv_press_end_due_ && ended->verb != ef::verb::kInterruptSmallHit) {
+                hv_press_end_due_ = false;
+                LOG_INFO(Core, "coop: hv: {}",
+                         "possession move ended: verb " + std::to_string(ended->verb) + " after " +
+                             std::to_string(ended->frames) + " frames by " + EndName(ended->by) +
+                             (ended->seen ? "" : ", never seen in the slot") + ", command " +
+                             ended->command.value_or(std::string("none")) + ", slot verb now " +
+                             (slot_ ? std::to_string(slot_->verb) : std::string("unread")) + ", result word " +
+                             ResultText(result_word_) + flag);
+            }
             move_end_at_ = frame_no_;  // (F1 (2): no rest clip learned within kRestLearnFrames of a move's end)
             // An ability's end (design-form-move P1 (5), N2's check: its animation; else the kind's count, a row), with
             // the slot record's result word (design-form-actions-all F7 / N1: +0x78, 2 or 3 = finished, read each frame).
@@ -1608,6 +1635,8 @@ private:
     }
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
     int hv_press_noted_ = 0;     // Heroes vs Villains row 4: a possession's attack presses
+    std::optional<std::int32_t> hv_press_verb_;  // R4 row 4: the noted press's verb, until the game answers it
+    bool hv_press_end_due_ = false;              // R4 row 4: that move was taken: its end is logged
     int hit_refused_noted_ = 0;
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
     std::uint64_t lock_actor_ = 0;

@@ -1073,3 +1073,30 @@ TEST_CASE("form copies: a shown form that turns straight into a spirit keeps the
     c.Plan(kField, pack, u + Copies::kBridgeOffMs);
     CHECK(c.HideLinkOf().empty());
 }
+
+TEST_CASE("form copies R4 2026-12-09: an off never cuts a lost copy's hold, and a Villain's off holds kLostHoldMs") {
+    // The off 100 ms after the copy was lost: the hold still runs its kLostHoldMs (it was cut to 750 ms).
+    Copies c;
+    c.Form(On(2, 1), 0);
+    REQUIRE(c.Plan(kField, kPack, 0).size() == 1);
+    c.Live(2, 1, true, 0);
+    c.Live(2, 1, false, 5000);
+    c.Form(Off(2, 1), 5100);
+    c.Plan(kField, kPack, 7000);  // (past the 750 ms an off alone keeps)
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    CHECK(c.Explain(2, 7000).find("hold") != std::string::npos);
+    c.Plan(kField, kPack, 8000);
+    CHECK(c.HideLinkOf().empty());
+
+    // A Villain's off while its copy is still live here (dying): held kLostHoldMs for the spirit's form.
+    Copies v;
+    v.Form(On(3, 1), 0);
+    REQUIRE(v.Plan(kField, kPack, 0).size() == 1);
+    v.Live(3, 1, true, 0);
+    v.Form(Off(3, 1), 1000, Copies::kLostHoldMs);
+    v.Plan(kField, kPack, 3500);
+    CHECK(v.HideLinkOf() == std::set<std::uint8_t>{3});
+    v.Form(On(3, 2), 3600);  // the spirit, late
+    REQUIRE(v.Plan(kField, kPack, 3600).size() == 1);
+    CHECK(v.HideLinkOf() == std::set<std::uint8_t>{3});
+}

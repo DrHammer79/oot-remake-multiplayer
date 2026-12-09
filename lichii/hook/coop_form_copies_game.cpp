@@ -34,6 +34,7 @@
 #include "coop_move_probe.h"
 #include "coop_form_grab.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_side_game.h"
 #include "coop_link_sound.h"
 #include "coop_lift_player.h"
 #include "coop_objects.h"
@@ -1025,8 +1026,10 @@ void OnEvent(const coop::net::Event& event) {
         return;
     }
     if (const auto* m = std::get_if<proto::PlayerForm>(&event.message)) {
+        // R4 (2026-12-09): a Villain is never shown as Link, so its off holds the Link hidden for the spirit's form.
+        const bool villain = CoopHvMode::InForce().on && CoopHvSideGame::SideOf(m->player_number) == proto::HvSide::villain;
         std::lock_guard lock(s.mutex);
-        s.copies.Form(*m, SteadyMs());
+        s.copies.Form(*m, SteadyMs(), villain ? fc::Copies::kLostHoldMs : fc::Copies::kBridgeOffMs);
     } else if (const auto* moves = std::get_if<proto::FormMoves>(&event.message)) {
         std::lock_guard lock(s.mutex);
         s.copies.Moves(*moves);
@@ -1277,6 +1280,16 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         s.copies.Live(w.player, w.epoch, s.live.contains(KeyOf(w.player, w.epoch, w.foe)), now_ms);
     }
     s.targets = std::move(targets);
+    // R4 (2026-12-09): each change of who has their Link hidden, with the form, copy and hold state behind it.
+    static std::set<std::uint8_t> hidden_before;
+    const std::set<std::uint8_t> hidden = s.copies.HideLinkOf();
+    for (const std::uint8_t n : hidden_before) {
+        if (!hidden.contains(n)) Say("Link of player " + std::to_string(n) + " shown: " + s.copies.Explain(n, now_ms));
+    }
+    for (const std::uint8_t n : hidden) {
+        if (!hidden_before.contains(n)) Say("Link of player " + std::to_string(n) + " hidden: " + s.copies.Explain(n, now_ms));
+    }
+    hidden_before = hidden;
 }
 
 std::set<std::uint8_t> HideLinkOf() {
