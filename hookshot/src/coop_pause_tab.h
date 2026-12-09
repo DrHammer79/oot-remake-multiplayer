@@ -811,6 +811,21 @@ inline bool ListCardShown(const std::vector<ListLine>& lines, bool note_boxed) {
     return false;
 }
 
+// owner6 (2026-12-09, "the ui doesn't even fit in the background"): the buttons' column panel (P_CoopColumn_00, the
+// System page's own P_SystemBg_00) stands behind everything in that column: its rows, the page's title over them
+// (Pa_CoopTitle_00) and the help under them (Pa_CoopHelp_00). It showed with the rows alone, so on the Mods tab (no rows:
+// its list is the page) the title and the help stood on the bare backdrop, outside any panel.
+inline bool ColumnPanelShown(std::uint32_t rows, bool title, bool help) { return rows != 0 || title || help; }
+
+// owner6 ("highlights empty space"): the line the - page's focus frame goes on. In a list of co-op's own menus (raw:
+// Multiplayer's tree, the Lobby, Mods) only a line that can be picked is framed: a heading, a note or an empty pane
+// never is, whatever line the menu says is picked (a page whose rows are all notes picks none). -1: no frame.
+inline int FramedLine(int line, std::uint32_t pickable, bool raw) {
+    if (line < 0 || line >= 32) return -1;
+    if (raw && ((pickable >> line) & 1u) == 0) return -1;
+    return line;
+}
+
 // Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
 // - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
 // other pages, nor while the strip is the + menu's.
