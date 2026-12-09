@@ -14,6 +14,7 @@
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -2466,6 +2467,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
     // names (CarryNames: "started", never carried); only link_sound was told until now.
     CoopLinkSound::MadeAgain(slot.link_effect);
+    // owner5c U2 round 3: and its held pieces' (the sword trail): the same per-actor/user cache. Abandon freed the old
+    // pieces, so nothing of them still plays; want/piece stay. link_navi is left: the fairy is not made with the body.
+    CoopLinkSound::MadeAgain(slot.link_piece);
+    slot.steps_watch = {};  // row 510 F3 line: watched again for a copy made again at the old address
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();
@@ -3412,23 +3417,23 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     const std::vector<TheirActor> theirs = link == 0 ? std::vector<TheirActor>{} : OtherPlayersActors(link);
     for (auto it = magic_homes_.begin(); it != magic_homes_.end();) {   // forget the actors gone
         bool kept = it->first == link;
-        for (const auto& t : theirs) kept = kept || (t.player && t.actor == it->first);
+        for (const auto& t : theirs) kept = kept || t.actor == it->first;
         it = kept ? std::next(it) : magic_homes_.erase(it);
     }
-    bool any_player = false;
-    for (const auto& t : theirs) any_player = any_player || t.player;
-    if (link == 0 || DressedByUs(link) || !any_player) {
+    if (link == 0) {
         magic_agreed_.Forget();
         return;
     }
     const auto read = [&guest](std::uint64_t address, void* out, std::size_t size) {
         return guest.Read(address, out, size);
     };
-    const auto home = [&](std::uint64_t actor) -> std::optional<std::uint64_t> {
+    // `again`: a record not found is looked for again (kRetryMs). Real Players: theirs is made with them. Puppets and
+    // donors (fix-owner5c-u1-r2, related case): the pack's Player-model actors are looked at once; most have none.
+    const auto home = [&](std::uint64_t actor, bool again = true) -> std::optional<std::uint64_t> {
         const auto it = magic_homes_.find(actor);
         if (it != magic_homes_.end()) {
             if (it->second.at != 0 && CoopMagicRecord::StillThere(read, it->second.at)) return it->second.at;
-            if (it->second.at == 0 && now_ms < it->second.tried_ms + kRetryMs) return std::nullopt;
+            if (it->second.at == 0 && (!again || now_ms < it->second.tried_ms + kRetryMs)) return std::nullopt;
         }
         const auto at = CoopMagicRecord::Find(read, actor);
         magic_homes_[actor] = MagicHome{at.value_or(0), now_ms};
@@ -3436,7 +3441,19 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     };
     const auto ours_at = home(link);
     std::int32_t ours = 0;
-    if (!ours_at || !guest.Read(*ours_at, &ours, sizeof ours)) {
+    const bool ours_read = ours_at && guest.Read(*ours_at, &ours, sizeof ours);
+    if (ours_read) {   // fix-owner5c-u1-r2: our own record's changes, with or without other players (RecordWatch)
+        if (magic_watched_ != link) {
+            magic_watched_ = link;
+            magic_watch_.Forget();
+        }
+        if (const auto line = magic_watch_.See(ours, now_ms)) Say("magic: " + *line + " (fix-owner5c-u1-r2)");
+    }
+    if (DressedByUs(link) || theirs.empty()) {
+        magic_agreed_.Forget();
+        return;
+    }
+    if (!ours_read) {
         if (magic_missing_said_ != link) {
             magic_missing_said_ = link;
             Say("magic: our Link's magic record not found (" + Hex(link) + "): the other players' real Players' "
@@ -3455,8 +3472,7 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     std::vector<Rec> recs;
     std::vector<std::int32_t> seat_values;
     for (const auto& t : theirs) {
-        if (!t.player) continue;
-        const auto at = home(t.actor);
+        const auto at = home(t.actor, t.player);
         std::int32_t value = 0;
         if (!at || !guest.Read(*at, &value, sizeof value)) continue;
         if (magic_said_.insert(t.actor).second) {
@@ -8340,6 +8356,10 @@ void OnEvent(const coop::net::Event& event) {
         }
     } else if (event.kind == EventKind::message) {
         const auto* sample = std::get_if<coop::protocol::PlayerSample>(&event.message);
+        // fix-twinrova-0140 (coop_boss_shield.h): each player's Mirror Shield state, for our battle manager's query.
+        if (sample != nullptr) {
+            CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+        }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||
             sample->player_number >= g_anims.size()) {
             return;
