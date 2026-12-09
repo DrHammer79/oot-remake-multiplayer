@@ -5,10 +5,10 @@ docstring.
 is `menu open main` (row 170), `menu customize` `menu open customize`. Where the page then shows is F1's rule
 (coop_pause.cpp OpenAsPlayer, coop_menu_tabs_rule.h OnF1):
 - free play (a scene, not the title, no event): the game's - menu, co-op's Multiplayer tab, 10 frames later (F1's run:
-  Minus, the strip, the taps), on the page's view: state menu.minus {open, tab "multiplayer", view} with view main,
-  join, host, lan (find) or menu (customize, settings, commands, local: Settings and look, which shows co-op's own page
-  natively, so menu.coop {open, page} too). B goes back a view (coop_pause_tab.cpp BackOf: to main), B on main shuts
-  the - menu.
+  Minus, the strip, the taps), on the page asked, in the tree (design-menu-ux G3b: the old views are gone): state
+  menu.minus {open, tab "multiplayer", view "main"} always, and, for any page but main, co-op's own page shown natively
+  on the list: menu.coop {open, page}. B goes one page back (a Co-op settings group to Settings, any other page to
+  main, TreeFollow); B on main (the buttons) shuts the - menu.
 - elsewhere (the title, an event): co-op's tab of Longshot's menu, 3 frames later (CoopPause::Open's want): menu.coop
   {open, tab "multiplayer", page}; `menu close` shuts it (HOS_COOP_MENU_WANT_CLOSE, which never shuts the - menu).
 BT_FAKE_MENU=old: the f9f3b9c26 path: every page wants Longshot's co-op tab, which Longshot's menu does not carry in free
@@ -27,11 +27,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from hookshot import MENU_PAGES as PAGES   # noqa: E402  (coop_testinput.h kMenuPages, the runner's checked copy)
 
-MINUS_VIEW = {"main": "main", "join": "join", "host": "host", "find": "lan",
-              "customize": "menu", "settings": "menu", "commands": "menu", "local": "menu",
-              # (G2b: Co-op settings' groups, on Settings and look natively: ShowRunPage + FollowMenu's NativeGo)
-              "set-you": "menu", "set-voice": "menu", "set-controls": "menu", "set-map": "menu", "set-hosting": "menu",
-              "set-game": "menu"}
+# (B one page back: a Co-op settings group goes to Settings, every other page to main; coop_pause_tab_module.cpp TreeFollow)
+PARENT = {"set-you": "settings", "set-voice": "settings", "set-controls": "settings", "set-map": "settings",
+          "set-hosting": "settings", "set-game": "settings"}
 
 
 MAP_PANES = 6   # (the game's six Map content panes, coop_pause_tab_module.cpp kMapContent; as map_back_295.py)
@@ -40,14 +38,12 @@ DRAWN = 14      # (kMapUnderAfterMs 450 at 30 fps)
 
 def setup(game):
     game.mp_page = None        # co-op's tab of Longshot's menu: its page, or None (shut)
-    game.mp_minus = None       # the - menu's Multiplayer tab: (view, page), or None (shut)
+    game.mp_minus = None       # the - menu's Multiplayer tab: ("main", the tree's page), or None (shut)
     game.mp_minus_at = 0       # the frame it showed (its page drawn over the Map DRAWN frames later)
 
 
 def _show_minus(game, shown):
-    if shown not in MINUS_VIEW:   # (G2b's Your game / Invite / Game rules pages: no - menu view, its main view)
-        shown = "main"
-    game.mp_minus, game.mp_minus_at = (MINUS_VIEW[shown], shown), game.frame
+    game.mp_minus, game.mp_minus_at = ("main", shown), game.frame
 
 
 def _free_play(game):
@@ -88,23 +84,23 @@ def act(game, words):
 def press(game, buttons):
     if "B" not in buttons or not game.mp_minus:
         return False
-    if getattr(game, "mt_typing", False):   # (row 297, menu_typing.py: B is the typing keys' Cancel, not a view back)
+    if getattr(game, "mt_typing", False):   # (row 297, menu_typing.py: B is the typing keys' Cancel, not a page back)
         return False
-    view, _ = game.mp_minus
-    game.mp_minus = ("main", "main") if view != "main" else None
+    _, page = game.mp_minus
+    game.mp_minus = ("main", PARENT.get(page, "main")) if page != "main" else None
     return True
 
 
 def state(game, st):
     menu = st.setdefault("menu", {})
     if game.mp_minus and st.get("scene"):
-        view, page = game.mp_minus
+        view, page = game.mp_minus   # (view: "main" always, the bridge's field since G3b)
         menu["minus"] = {"open": True, "tab": "multiplayer", "view": view}
         mode = os.environ.get("BT_FAKE_MENU", "")
         drawn = mode != "undrawn" and game.frame >= game.mp_minus_at + DRAWN
         if mode != "nomap":
             menu["map_page"] = {"up": True, "panes": MAP_PANES, "shown": 0 if drawn else MAP_PANES}
-        if view == "menu":   # (Settings and look: co-op's own page shown natively, CoopPause::OpenNative)
+        if page != "main":   # (a page of the tree: co-op's own page shown natively on the list, CoopPause::OpenNative)
             menu["coop"] = {"open": True, "tab": "multiplayer", "page": page}
     if game.mp_page and st.get("scene"):
         menu["coop"] = {"open": True, "tab": "multiplayer", "page": game.mp_page}

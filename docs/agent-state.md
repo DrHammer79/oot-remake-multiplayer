@@ -23,16 +23,13 @@ Branch `token-share` (worker token-share). A host setting, `coop-options.ini` `g
 `FlagWatcher::keep_local`. Unit tests done; the lane run (a kill in A, the pickup in B, both modes) is open.
 See [world.md](world.md), "Gold Skulltulas: shared or not".
 
-## Work in progress: Character Select pick per age
+## Character Select pick per age
 
-Branch `char-ages`, local and not yet pushed.
+Built: the logic in `lichii/hook/coop_char_ages.h` (tests in `tests/lichii/char_ages_test.cpp`), the frame glue in
+`coop_hook.cpp`, the save-load write, the Settings rows ("Character by age", "As a child", "As an adult") and the
+character list from the mod's `characters.json`. What was played and what was not: [mods.md](mods.md).
 
-- Done: the logic in `lichii/hook/coop_char_ages.h`, with its tests in `tests/lichii/char_ages_test.cpp`; the frame
-  glue in `coop_hook.cpp` (`CharAgesFrame`, file `coop-character-ages.txt`); the Settings rows in the pause menu
-  ("Character by age", "As a child", "As an adult").
-- Open: handle the new request kind in `hookshot/src/coop_pause.cpp`; read the pickable characters from the mod's
-  `characters.json`, filtered to the files co-op knows; pause menu tests; docs in [mods.md](mods.md) and
-  [puppet.md](puppet.md); a game check (a pick per age switches at the Master Sword); then a pull request.
+- Open: the Master Sword, the Door of Time, a guest's load of the host's save, and the rows' picks after a restart.
 - Wish: the picks belong on the Characters screen. Today the picker sets the current age's pick; the Settings rows
   set either age.
 
