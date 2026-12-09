@@ -226,4 +226,46 @@ private:
     std::atomic<std::uint64_t> word_{0};
 };
 
+
+// The game's clock gate (docs/time.md "Clock gate"): its clock is pinned to a fixed daytime while HyruleField_ArriveEntrance
+// (0x804aec99, the owl's flag) is 0 or HrlField_HasEnteredFirstTime_Adult (0x8592aa82) is 1. A kit save that never met the
+// owl is gated, so an asked set (`settime`) took (the log said so) and the sky stayed day. A flag that cannot be read
+// counts as open, so a build without the flag table is not held for nothing.
+inline constexpr std::uint32_t kGateArriveFlag = 0x804aec99u;  // HyruleField_ArriveEntrance
+inline constexpr std::uint32_t kGateAdultFlag = 0x8592aa82u;   // HrlField_HasEnteredFirstTime_Adult
+inline bool ClockGateOpen(std::optional<bool> arrive, std::optional<bool> adult) {
+    return arrive != std::optional<bool>(false) && adult != std::optional<bool>(true);
+}
+
+// An asked set waits until the gate is open (our test hook lifts it, then reads it back), at least a short moment so the
+// game's own calc has run with it open, and at most a few seconds (then the set goes anyway, said in the log).
+class AskedHold {
+public:
+    static constexpr std::uint64_t kMinUs = 500'000;
+    static constexpr std::uint64_t kMaxUs = 3'000'000;
+    void Hold(std::uint32_t seconds, std::uint64_t now_us) {
+        seconds_ = seconds;
+        since_ = now_us;
+    }
+    bool Holding() const { return seconds_.has_value(); }
+    // The time to set now, or nothing yet. `timed_out` is set when the set goes with the gate still shut.
+    std::optional<std::uint32_t> Release(std::uint64_t now_us, bool gate_open, bool& timed_out) {
+        timed_out = false;
+        if (!seconds_) {
+            return std::nullopt;
+        }
+        const std::uint64_t waited = now_us - since_;
+        if ((gate_open && waited >= kMinUs) || waited >= kMaxUs) {
+            timed_out = !gate_open;
+            const auto out = seconds_;
+            seconds_.reset();
+            return out;
+        }
+        return std::nullopt;
+    }
+private:
+    std::optional<std::uint32_t> seconds_;
+    std::uint64_t since_ = 0;
+};
+
 } // namespace CoopTime
