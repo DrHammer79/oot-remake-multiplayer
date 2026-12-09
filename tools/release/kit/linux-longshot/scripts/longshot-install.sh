@@ -273,16 +273,43 @@ squadala_run() {
 # hand is the player's to accept in the Mods tab) as longshot-install.ps1 Approve-SquadalaKitModCode does: `mod installed`
 # gives each row's trust.asks and its code hash (sha256), `mod allow ID --yes --sha256 HASH` keeps that yes (no window,
 # bound to the code as it is now). Before the build, so this build has the code. Never stops the start.
+# fix-owner5b-u3 (review CHANGES 1 of fix-native-tabs-cs): only the pin's folder (KIT's data/longshot/CHARACTER-SELECT.txt
+# folder=, with the kit's coop-charsel.txt) and the pack, and only when every file in its exefs is the kit's own code
+# (sha256: the pin's code_sha256=, comma-separated; the pack's SQUADALA_PACK_CODE_SHA256, charsel-native.ips): a .ips put
+# in beside it by hand or by another tool is the player's to accept in the Mods tab, as longshot-install.ps1 does.
+SQUADALA_PACK_CODE_SHA256=e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a
+squadala_kit_code_foreign() {   # DIR HASH... : prints the exefs files (relative) whose sha256 is none of HASH
+    local dir=$1 x h ok w; shift
+    while IFS= read -r -d '' x; do
+        h=$(sha256_of "$x") || h=
+        ok=0
+        for w in "$@"; do [[ -n $w && $h == "$w" ]] && ok=1; done
+        ((ok)) || printf '%s\n' "${x#"$dir/exefs/"}"
+    done < <(find "$dir/exefs" -type f -print0 2>/dev/null)
+}
 squadala_approve_kit_code() {
-    local program=$1 profile=$2 cache=$3 d f py out pick id sha folders=() code
+    local program=$1 profile=$2 cache=$3 kit=${4:-} d f py out pick id sha folders=() code csf= cshash= foreign
+    if [[ -n $kit && -f $kit/data/longshot/CHARACTER-SELECT.txt ]]; then
+        csf=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" folder) || csf=
+        cshash=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" code_sha256) || cshash=
+    fi
     for d in "$profile"/mods/*/; do
         d=${d%/}; f=${d##*/}
-        [[ $f == coop-puppet || -f $d/coop-charsel.txt ]] || continue
+        [[ $f == coop-puppet || ( -n $csf && $f == "$csf" && -f $d/coop-charsel.txt ) ]] || continue
         compgen -G "$d/exefs/*" >/dev/null || continue
+        if [[ $f == coop-puppet ]]; then foreign=$(squadala_kit_code_foreign "$d" "$SQUADALA_PACK_CODE_SHA256")
+        else foreign=$(IFS=,; squadala_kit_code_foreign "$d" $cshash); fi
+        if [[ -n $foreign ]]; then
+            say "  $f: its exefs has code the kit did not put there ($(printf '%s' "$foreign" | tr '\n' ' ')): the kit leaves it to you; if the Mods tab says it waits, accept it there only if you trust it."
+            continue
+        fi
         folders+=("$f")
     done
     ((${#folders[@]})) || return 0
-    py=$(command -v python3 || command -v python || true)
+    py=
+    for x in python3 python; do   # (the first that runs: Windows has a python3 stub that only opens the Store)
+        command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { py=$(command -v "$x"); break; }
+    done
     if [[ -z $py ]]; then
         say "  The code patches of the kit's mods were not checked (no python3 on this PC); if the Mods tab says one waits, accept it there."
         return 0
@@ -456,7 +483,7 @@ squadala_install() {
 
     squadala_build_words "$built" "$cache"
     export OOT_COOP_KIT=$kit/data
-    squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache"   # (the kit's own mods' code in this build)
+    squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi

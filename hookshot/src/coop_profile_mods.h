@@ -120,5 +120,16 @@ std::filesystem::path GameFile(const std::filesystem::path& profile);
 void SetBoot(List list);
 std::optional<List> Boot();
 
+// owner5b 5c (fix-owner5b-u3): Longshot 4 writes no <game>/exefs_patches.txt (the v3 build list): it builds every code
+// mod into the game behind a switch, on while the mod is on and its ExeFS is accepted (<profile>/trust.json "granted"
+// has "exefs"; host log "mods: local/OoT Character Select: ExeFS ...: built into the game behind a switch: on"). Read
+// as the v3 list, the module took Character Select's code as absent (P1 26874 "a Characters tab's code in the game
+// ...: no"), so the - strip's row was laid out for three game tabs while his Characters tab drew (a "???" tab among
+// ours), and the Customize home and the randomizer's Characters layouts went the same wrong way. The same list in
+// exefs_patches.txt's format ("<mod>\t<file>\t<hash>\t<kind>\t<note>", '#' a comment) from `list` (the boot list):
+// each entry on, with a manual folder holding code files (HasCode): kind "code" when trust.json grants it exefs, else
+// "other" (not applied). Empty for no profile or a list that is not ok. Never writes.
+std::string BuiltCodeList(const std::filesystem::path& profile, const List& list);
+
 }  // namespace CoopProfileMods
 #endif
