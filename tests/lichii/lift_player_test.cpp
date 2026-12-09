@@ -2345,7 +2345,8 @@ TEST_CASE("carry-form: a form is not lifted from its start, not only once its co
     // Coordinator #257 (designer gap on 7cfc5a1fa): OurFormOn is form_live, false for up to 4 s after the start; the
     // lifted game must say busy from the Session's start (s.on).
     const std::string glue = SourceOf("coop_lift_player_game.cpp");
-    CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormStarted();") != std::string::npos);
+    CHECK(glue.find("local.formed = CoopLiftPlayer::FormedForLift(CoopEnemyFormsGame::OurFormStarted(), ") !=
+          std::string::npos);
     CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormOn()") == std::string::npos);
     const std::string forms = SourceOf("coop_enemy_forms_game.cpp");
     const auto at = forms.find("bool OurFormStarted() noexcept {");
