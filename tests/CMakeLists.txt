@@ -69,6 +69,7 @@ add_executable(coop_tests
   lichii/navi_probe_test.cpp
   lichii/map_refresh_test.cpp
   lichii/life_gauge_test.cpp
+  lichii/magic_record_test.cpp
   lichii/rooms_test.cpp
   lichii/objects_test.cpp
   lichii/objects_world_test.cpp
