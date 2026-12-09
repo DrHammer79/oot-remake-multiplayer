@@ -27,6 +27,8 @@ import kit_move  # noqa: E402
 import kit_route  # noqa: E402
 import kit_screens  # noqa: E402
 import kit_setup  # noqa: E402
+import kit_songs  # noqa: E402
+import ocarina_notes  # noqa: E402
 import kit_tools  # noqa: E402
 import kit_wait  # noqa: E402
 import playtest_client as pc  # noqa: E402
@@ -393,7 +395,7 @@ MOVE_TOOLS = [
 # One game's tools (--player): that game's play-test bridge (docs/playtest.md, "Bridge protocol").
 PLAYER_TOOLS = [
     {"name": "get_state", "description": "This game's state: scene and room, Link's position [x,y,z] in metres, "
-     "facing and camera yaw (degrees: 0 = +z, 90 = +x), life and max life (quarter hearts), rupees, age, equips, "
+     "facing and camera yaw (degrees: 0 = +z, 90 = +x), life and max life (quarter hearts), rupees, age, equips, `assigned` (the item on the button, ZR, per age: child/adult), "
      "co-op status, event/loading and the A prompt, plus words: `life_word` (full, ok, low, critical), "
      "`enemy_near` (living enemies within 10 m) and `danger` (one within 4 m); the last two are null when there is "
      "no world list (solo). The inventory is NOT in the reply unless you ask: `inventory_count` says how many items "
@@ -488,6 +490,16 @@ PLAYER_TOOLS = [
      "inputSchema": {"type": "object", "required": ["text"],
                      "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 64},
                                     "enter": {"type": "boolean"}}}},
+    {"name": "play_song", "description": "Play an Ocarina song with the pad: D-pad Left to take the ocarina out (`take_out` "
+     "false when it is already out), then each note's key held `hold` frames (24) with `gap` frames (90) between two "
+     "notes, from the one key table (ocarina_notes.py). Needs the ocarina held and Link free to play. Songs: " +
+     ", ".join(sorted(ocarina_notes.SONGS)) + ". Replies with the notes, keys and frames, and the state after the song "
+     "(`get_state`'s `event` and the log say whether the game took it).",
+     "inputSchema": {"type": "object", "required": ["song"],
+                     "properties": {"song": {"type": "string", "enum": sorted(ocarina_notes.SONGS)},
+                                    "take_out": {"type": "boolean"},
+                                    "hold": {"type": "integer", "minimum": 1, "maximum": kit_songs.MAX_TICKS},
+                                    "gap": {"type": "integer", "minimum": 1, "maximum": kit_songs.MAX_TICKS}}}},
     {"name": "step", "description": "Let the game run N frames with no input, then pause. " + PAUSED,
      "inputSchema": {"type": "object", "required": ["frames"], "properties": {"frames": FRAMES}}},
     {"name": "step_until", "description": "Let the game run in steps of `chunk` frames (8 by default, up to 60) with no "
@@ -853,6 +865,8 @@ class Game:
             return kit_screens.boot(c, args.get("slot"), float(_bounded(args, "timeout_s", kit_screens.BOOT_TIMEOUT_S, 5, 600)))
         if name == "type_text":
             return kit_screens.type_text(c, args.get("text"), bool(args.get("enter")))
+        if name == "play_song":
+            return kit_songs.play_song(c, args.get("song"), args.get("take_out", True), args.get("hold"), args.get("gap"))
         if name == "step":
             return c.step(int(args["frames"]))
         if name == "step_until":

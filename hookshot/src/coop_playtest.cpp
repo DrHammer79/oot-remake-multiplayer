@@ -410,6 +410,13 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
         out += std::string(first ? "" : ",") + "\"" + slot + "\":" + (v && !v->empty() ? Quote(*v) : "null");
         first = false;
     }
+    out += "},\"assigned\":{";   // the item on the button (ZR, the remake's one assignable button) per age; read only
+    first = true;
+    for (const char* age : {"child", "adult"}) {
+        const auto v = CoopTestInput::AssignedItem(sys, age[0] == 'c' ? "Child" : "Adult");
+        out += std::string(first ? "" : ",") + "\"" + age + "\":" + (v ? Quote(*v) : "null");
+        first = false;
+    }
     out += "},\"inventory\":{";
     first = true;
     // Every item flag, the per-player counts too (bombs, arrows, seeds, rupees): the panel's list leaves those out.
