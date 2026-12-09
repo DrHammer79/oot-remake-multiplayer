@@ -49,6 +49,29 @@ private:
     std::uint64_t since_ms_ = 0;
 };
 
+// owner5c symptom 7: the banner's text is set at most every kBannerTextMs (the pace of the downed game's DBNO_STATE,
+// kStateSendRevivingUs), at once when the caption changes (who, what: Caption). A banner text set every frame blinks
+// (row 404: the downed player's line, cured by the told share); the reviver's ring counts every frame since
+// design-interactions-smooth P4, and the give-up share always did, so each of those lines blinked. The ring and the
+// drawn line still move every frame; only the banner's text steps, ten times a second.
+inline constexpr std::uint64_t kBannerTextMs = 100;
+class BannerPace {
+public:
+    // The text to hold on the banner now: `line` (BannerLine of `view`) when the caption changed or kBannerTextMs
+    // passed since the text taken last, else that text.
+    const std::string& Text(const CoopDbno::View& view, std::string line, std::uint64_t now_ms);
+    // The caption changed at the last Text (for the log).
+    bool CaptionChanged() const { return caption_changed_; }
+    void Reset() { taken_ = false; }
+
+private:
+    bool taken_ = false;
+    bool caption_changed_ = false;
+    std::string caption_;
+    std::string text_;
+    std::uint64_t at_ms_ = 0;
+};
+
 // The line's size: the game look's size, smaller until it fits in 90% of the picture's width (never under 12 px).
 float LinePx(float width, float height, float measured_at_px, float measured_width);
 

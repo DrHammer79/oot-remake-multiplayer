@@ -29,9 +29,10 @@ function Format-KitSize([long]$Bytes) {
     if ($Bytes -ge 1KB) { return '{0:N0} KB' -f ($Bytes / 1KB) }
     return "$Bytes bytes"
 }
-function Copy-Shared([string]$From, [string]$To, [bool]$Binary) {
+function Copy-Shared([string]$From, [string]$To, [bool]$Binary, [long]$GameLogCap = -1) {
     # Opens with read/write sharing so a log the emulator still writes can be read.
-    # Text is masked on the way; only the copy is written.
+    # Text is masked on the way; only the copy is written. A game log ($GameLogCap 0 or more) is thinned and cut to
+    # $GameLogCap characters on the way (log-mask.ps1 Compress-KitGameLog).
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
     $in = [System.IO.File]::Open($From, 'Open', 'Read', 'ReadWrite, Delete')
     try {
@@ -41,6 +42,7 @@ function Copy-Shared([string]$From, [string]$To, [bool]$Binary) {
         } else {
             $reader = New-Object System.IO.StreamReader($in, $utf8, $true)
             $text = $reader.ReadToEnd()
+            if ($GameLogCap -ge 0) { $text = Compress-KitGameLog $text $GameLogCap }
             [System.IO.File]::WriteAllText($To, (Protect-LogText $text $mask), $utf8)
         }
     } finally { $in.Dispose() }
@@ -223,13 +225,29 @@ if ($WithCrashDumps) {
         Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object { @($_.FullName, "emulator\crash_dumps\$($_.Name)") }
 }
 
+# Player report (Discord 2026-12-09, fix-discord-u16): the game logs' copies share one budget, so the zip fits a
+# /bugreport upload (Discord takes 10 MB; 48 MB of log text zips to about 7 MB). The newest log first: the newest of
+# each folder up to 20 MB, a run before it (the numbered copies, name.1 to name.4) up to 6 MB, each at
+# least 1 MB, all of them 48 MB; each copy is thinned first (log-mask.ps1 Compress-KitGameLog).
+$logCaps = @{}
+$logBudget = [long]48MB
+$gamePicks = @(for ($i = 0; $i -lt $picked.Count; $i += 2) {
+    if ((Test-KitGameLogPath $picked[$i + 1]) -and (Test-Path -LiteralPath $picked[$i] -PathType Leaf)) {
+        [pscustomobject]@{ I = $i; At = (Get-Item -LiteralPath $picked[$i] -Force).LastWriteTimeUtc }
+    }
+})
+foreach ($g in @($gamePicks | Sort-Object At -Descending)) {
+    $base = if ($picked[$g.I + 1] -match '\.\d+\.(txt|log)$') { [long]6MB } else { [long]20MB }
+    $logCaps[$g.I] = [Math]::Max([long]1MB, [Math]::Min($base, $logBudget))
+    $logBudget -= $logCaps[$g.I]
+}
 $found = 0
 Write-Host 'Copying the files (addresses and names are masked in each):'
 for ($i = 0; $i -lt $picked.Count; $i += 2) {
     if (Test-Path -LiteralPath $picked[$i]) {
         $size = try { (Get-Item -LiteralPath $picked[$i] -Force).Length } catch { 0 }
         Write-Host "  $($picked[$i + 1]) ($(Format-KitSize $size))"
-        Copy-Shared $picked[$i] (Join-Path $stage $picked[$i + 1]) ($picked[$i + 1] -like 'emulator\crash_dumps\*' -or $picked[$i + 1] -like '*.dmp')
+        Copy-Shared $picked[$i] (Join-Path $stage $picked[$i + 1]) ($picked[$i + 1] -like 'emulator\crash_dumps\*' -or $picked[$i + 1] -like '*.dmp') $(if ($logCaps.ContainsKey($i)) { $logCaps[$i] } else { -1 })
         $found++
     } else {
         Write-Host "Missing: $(Protect-LogText $picked[$i] $mask)"
@@ -341,9 +359,11 @@ $events += Get-KitEventLines @{ LogName = 'Microsoft-Windows-Windows Defender/Op
 Write-Host 'Making the zip...'
 Write-LogZip $stage $zip
 Remove-Item -LiteralPath $stage -Recurse -Force
+$zipBytes = (Get-Item -LiteralPath $zip).Length
 Write-Host ''
 Write-Host "Wrote $zip"
-Write-Host "  ($($found + 1) files, $gameLogs of them game logs; the folder opens with the zip selected)"
+Write-Host "  ($($found + 1) files, $gameLogs of them game logs, $(Format-KitSize $zipBytes); the folder opens with the zip selected)"
+if ($zipBytes -gt 10MB) { Write-Host "It is over the 10 MB Discord takes: send it another way (a file sharing link) and say so in /bugreport." -ForegroundColor Yellow }
 if (-not $env:CI) { try { Start-Process explorer.exe "/select,`"$zip`"" } catch {} }
 Write-Host 'IP addresses, MAC addresses, passwords, your Windows user name and PC name are masked in it.'
 if ($logHelp) { Write-Host ''; foreach ($l in $logHelp) { Write-Host (Protect-LogText $l $mask) -ForegroundColor Yellow } }

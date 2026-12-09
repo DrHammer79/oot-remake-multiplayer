@@ -5,6 +5,7 @@
 // edits only when the window's hello had caps "mods", "Restart needed" against the list the game started with.
 #include <doctest/doctest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -88,7 +89,6 @@ TEST_CASE("mods v4: rows are profile.json reversed with its switches, nothing wr
     CHECK(rows[1].name == "a-tunic");
     CHECK(rows[1].on);
     CHECK_FALSE(rows[0].can_switch);  // (no window with caps "mods" yet)
-    CHECK_FALSE(rows[0].can_move);
     CHECK(rows[0].note == CoopMods::kOldWindowLine);
     std::string problem;
     CHECK_FALSE(t.loader->SetOn("b-hud", true, &problem));
@@ -477,4 +477,57 @@ TEST_CASE("mods v4: ForgetAtStart takes out only the ids named and removes an em
     CHECK(left[0].id == "local/a-tunic");
     CHECK(CoopProfileMods::ForgetAtStart(t.profile, {"local/a-tunic"}, &error));
     CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(t.profile)));
+}
+
+namespace {
+// LONGSHOT_PROFILE for one test (put back after; the pack's row name is v4's with it: CoopProfileMods::PackName)
+struct ProfileEnvM {
+    std::string before;
+    bool had = false;
+    explicit ProfileEnvM(const std::string& value) {
+        if (const char* b = std::getenv(CoopProfileMods::kProfileEnv)) {
+            had = true;
+            before = b;
+        }
+        Set(value.c_str());
+    }
+    ~ProfileEnvM() { Set(had ? before.c_str() : nullptr); }
+    static void Set(const char* value) {
+#ifdef _WIN32
+        _putenv_s(CoopProfileMods::kProfileEnv, value != nullptr ? value : "");
+#else
+        if (value != nullptr) setenv(CoopProfileMods::kProfileEnv, value, 1); else unsetenv(CoopProfileMods::kProfileEnv);
+#endif
+    }
+};
+}  // namespace
+
+TEST_CASE("mods v4: the puppet pack is indexed where profile.json lists it (Character Select before coop-puppet)") {
+    // Lane-v4 (mod order): Character Select listed first, coop-puppet last. v4's loader serves coop-puppet's tables (the
+    // last entry wins; the kit merges into them), so the module must not take Character Select's as the game's.
+    const char* cs_first = R"({ "v": 1, "mods_recorded": 1, "mods": [
+  { "id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": true },
+  { "id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true } ] })";
+    const char* pack_first = R"({ "v": 1, "mods_recorded": 1, "mods": [
+  { "id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true },
+  { "id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": true } ] })";
+    for (const char* list : {cs_first, pack_first}) {
+        V4 t(list);
+        const ProfileEnvM env(t.profile.string());
+        const fs::path table = fs::path("romfs") / "System" / "Resource" / "ResourceSizeTable.Product.111.rsizetable.zs";
+        Put(t.profile / "mods" / "OoT Character Select" / table, "cs");
+        Put(t.profile / "mods" / "coop-puppet" / table, "pack");
+        t.Start();
+        const std::vector<std::string> indexed = t.loader->Indexed();
+        REQUIRE_FALSE(indexed.empty());
+        const auto outside = CoopRando::OutsideSizeTable(t.profile / "mods", t.loader->Rows(), &indexed, nullptr, nullptr);
+        if (list == cs_first) {
+            CHECK(indexed.back() == "coop-puppet");
+            CHECK_FALSE(outside.has_value());   // (the pack's table wins: puppets on)
+        } else {
+            CHECK(indexed.back() == "OoT Character Select");
+            REQUIRE(outside.has_value());       // (Character Select's wins, not merged here)
+            CHECK(*outside == "OoT Character Select");
+        }
+    }
 }

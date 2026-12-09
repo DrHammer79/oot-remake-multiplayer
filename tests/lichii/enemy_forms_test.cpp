@@ -26,19 +26,48 @@ TEST_CASE("enemy forms: out of 0.13.0, no variable turns them on (forms-off-0131
     static_assert(kBuilt == (COOP_ENEMY_FORMS_BUILT != 0));
 #if !COOP_ENEMY_FORMS_BUILT
     static_assert(!kBuilt, "enemy forms are out of 0.13.0 (owner 2026-12-01); the row 342 redo's P-ON turns this on");
-    CHECK_FALSE(SwitchOn(nullptr));
-    CHECK_FALSE(SwitchOn(""));
-    CHECK_FALSE(SwitchOn("1"));
-    CHECK_FALSE(SwitchOn("on"));
+    CHECK_FALSE(SwitchOn(nullptr, true));
+    CHECK_FALSE(SwitchOn("", true));
+    CHECK_FALSE(SwitchOn("1", true));
+    CHECK_FALSE(SwitchOn("on", true));
 #endif
-    CHECK_FALSE(SwitchOn("0"));
+    CHECK_FALSE(SwitchOn("0", true));
 }
 
-TEST_CASE("enemy forms: when built, on by default and LICHII_COOP_ENEMY_FORMS=0 turns them off") {
-    CHECK(SwitchOn(nullptr, true));
-    CHECK(SwitchOn("", true));
-    CHECK(SwitchOn("1", true));
-    CHECK_FALSE(SwitchOn("0", true));
+TEST_CASE("enemy forms: when built, OFF by default, the Mods tab's Enemy forms turns them on (forms-default-off-0140)") {
+    // The tab's value (default off; in co-op the host's) decides when the variable is unset, empty or anything else.
+    CHECK_FALSE(SwitchOn(nullptr, false, true));
+    CHECK_FALSE(SwitchOn("", false, true));
+    CHECK_FALSE(SwitchOn("yes", false, true));
+    CHECK(SwitchOn(nullptr, true, true));
+    CHECK(SwitchOn("", true, true));
+    // LICHII_COOP_ENEMY_FORMS over it (lanes and tests): "0" off, "1" / "on" on.
+    CHECK_FALSE(SwitchOn("0", true, true));
+    CHECK(SwitchOn("1", false, true));
+    CHECK(SwitchOn("on", false, true));
+    // Not built: never.
+    CHECK_FALSE(SwitchOn("1", true, false));
+    // The module's value, off until it is set (the emulator's own runs: off unless the variable says "1").
+    CHECK_FALSE(TabSwitch());
+    SetTabSwitch(true);
+    CHECK(TabSwitch());
+    SetTabSwitch(false);
+    CHECK_FALSE(TabSwitch());
+}
+
+TEST_CASE("enemy forms: switched off with a form on, the form ends back to Link (Leave::switch_off)") {
+    World w;
+    w.switch_on = false;
+    w.toggle = true;  // (whatever else this frame has: the switch comes first)
+    CHECK(LeaveFor(w) == Leave::switch_off);
+    CHECK(LeaveName(Leave::switch_off) == "forms turned off");
+    Session s;
+    Session::In in;
+    in.toggle = true;
+    in.link_known = true;
+    in.start.switch_on = false;   // off: the hold starts nothing
+    CHECK(s.Step(in, 0).refused == NoStart::switch_off);
+    CHECK_FALSE(s.On());
 }
 
 TEST_CASE("enemy forms: the game's verb and attention numbers") {
@@ -1860,16 +1889,17 @@ TEST_CASE("forms-487 P1: a flag true from the ask on (the command before's) neve
     CHECK_FALSE(ended->first_not_done);
 }
 
-TEST_CASE("forms-487 P1: an unread flag and a flag false for ever both end by the plain count (B1, never 2 x)") {
+TEST_CASE("forms-487 P1 + owner5c-u8 (2): an unread flag ends by the plain count, a flag false for ever by 4 x") {
     for (const std::optional<bool> done : {std::optional<bool>{}, std::optional<bool>{false}}) {
+        const std::uint64_t count = done ? Driver::kHoldBoundTimes * 60 : 60;
         Driver d = Attacking();
-        for (std::uint64_t f = 11; f <= 69; ++f) {
+        for (std::uint64_t f = 11; f < 10 + count; ++f) {
             CHECK(NoNewAsk(d, DonePad("Attack", done), f, Slot{verb::kBasicAttack, false}));
         }
-        REQUIRE(d.Step(DonePad("Attack", done), 70, Slot{verb::kBasicAttack, false}));
+        REQUIRE(d.Step(DonePad("Attack", done), 10 + count, Slot{verb::kBasicAttack, false}));
         const auto ended = d.TakeEnded();
         CHECK(ended->by == Driver::EndBy::count);
-        CHECK(ended->frames == 60);
+        CHECK(ended->frames == count);
         CHECK(ended->clip_done == done);
     }
 }
@@ -1976,7 +2006,6 @@ TEST_CASE("forms-487 R1: a move is asked every frame until its end, start_over a
     REQUIRE(ended);
     CHECK(ended->by == Driver::EndBy::clip);
     CHECK(ended->asks == 23);  // (the first + 11..32)
-    CHECK_FALSE(ended->carry_stuck);
 }
 
 TEST_CASE("forms-487 R1: a busy or refused carry-on is no end and marks nothing refused") {
@@ -2014,38 +2043,66 @@ TEST_CASE("forms-487 R1: at rest Wait is asked every frame, not after the game r
     }
 }
 
-TEST_CASE("forms-487 R1 + B2: a re-asked move not shown stepped ends at 1 x and is asked once from then on") {
+// design-owner5c-u8 (1) + (2): no restart guard; the flag false now binds a move at 4 x its count, whatever "stepped".
+TEST_CASE("owner5c-u8: a one-clip move with the flag false (result word 4) is carried on up to 4 x, every press") {
     Driver d = Attacking();  // (Wolfos attack count 60, asked at 10)
+    static_assert(Driver::kHoldBoundTimes == 4);
     Pad p = DonePad("Attack", false);
     p.result_word = 4u;
-    for (std::uint64_t f = 11; f <= 69; ++f) {
+    for (std::uint64_t f = 11; f <= 249; ++f) {
         CAPTURE(f);
         CHECK(NoNewAsk(d, p, f, Slot{verb::kBasicAttack, false}));
     }
-    const auto m = d.Step(p, 70, Slot{verb::kBasicAttack, false});
+    const auto m = d.Step(p, 250, Slot{verb::kBasicAttack, false});
     REQUIRE(m);
     CHECK(m->verb == verb::kWait);
-    d.Answer(true, 70);
+    d.Answer(true, 250);
     const auto ended = d.TakeEnded();
     REQUIRE(ended);
     CHECK(ended->by == Driver::EndBy::count);
-    CHECK(ended->frames == 60);
-    CHECK(ended->carry_stuck);
-    CHECK(ended->asks == 60);
-    CHECK(d.CarryOff(ended->verb, ended->variant));
-    // The next bite: asked once, no carry-on.
+    CHECK(ended->frames == 240);
+    CHECK(ended->held_bound);
+    CHECK_FALSE(ended->stepped);
+    CHECK(ended->asks == 240);
+    // The next bite is carried on too (the R1 guard would ask it once only).
     Pad q = LinkPad(0.0f);
     q.attack = true;
-    REQUIRE(d.Step(q, 80, Slot{verb::kWait, false}));
-    d.Answer(true, 80);
-    for (std::uint64_t f = 81; f <= 100; ++f) {
-        CHECK_FALSE(d.Step(p, f, Slot{verb::kBasicAttack, false}));
+    REQUIRE(d.Step(q, 260, Slot{verb::kWait, false}));
+    d.Answer(true, 260);
+    REQUIRE(d.Playing());
+    std::size_t carried = 0;
+    for (std::uint64_t f = 261; f <= 300; ++f) {
+        const auto c = d.Step(p, f, Slot{verb::kBasicAttack, false});
+        if (c && d.AskedCarryOn()) {
+            ++carried;
+            d.Answer(true, f);
+        }
+    }
+    CHECK(carried == 40);
+}
+
+TEST_CASE("owner5c-u8: the flag unread or true binds a move at its plain count") {
+    for (const std::optional<bool> done : {std::optional<bool>(), std::optional<bool>(true)}) {
+        CAPTURE(done.has_value());
+        Driver d = Attacking();
+        Pad p = DonePad("Attack", done);
+        p.result_word = 1u;  // (stepped no longer stretches the bound)
+        for (std::uint64_t f = 11; f <= 69; ++f) {
+            CAPTURE(f);
+            CHECK(NoNewAsk(d, p, f, Slot{verb::kBasicAttack, false}));
+        }
+        REQUIRE(d.Step(p, 70, Slot{verb::kBasicAttack, false}));
+        const auto ended = d.TakeEnded();
+        REQUIRE(ended);
+        CHECK(ended->by == Driver::EndBy::count);
+        CHECK(ended->frames == 60);
+        CHECK_FALSE(ended->held_bound);
+        CHECK(ended->stepped);
     }
 }
 
-TEST_CASE("forms-487 R1 + B2: a move shown stepped (a clip change) with the flag false runs past 1 x up to 4 x") {
+TEST_CASE("owner5c-u8: a clip change with the flag false runs past 1 x up to 4 x") {
     Driver d = Attacking();
-    static_assert(Driver::kHoldBoundTimes == 4);
     for (std::uint64_t f = 11; f <= 249; ++f) {
         CAPTURE(f);
         CHECK(NoNewAsk(d, DonePad(f <= 20 ? "A1" : "A2", false), f, Slot{verb::kBasicAttack, false}));
@@ -2055,14 +2112,100 @@ TEST_CASE("forms-487 R1 + B2: a move shown stepped (a clip change) with the flag
     REQUIRE(ended);
     CHECK(ended->by == Driver::EndBy::count);
     CHECK(ended->frames == 240);
-    CHECK_FALSE(ended->carry_stuck);
-    // A result word other than 4 shows it stepped too; the flag true earlier on this verb as well.
-    Driver e = Attacking();
-    Pad w = DonePad("Attack", false);
-    w.result_word = 1u;
-    for (std::uint64_t f = 11; f <= 100; ++f) {
-        CHECK(NoNewAsk(e, w, f, Slot{verb::kBasicAttack, false}));
+    CHECK(ended->stepped);
+}
+
+// design-owner5c-u8 (3): the slot's root node by verb + variation.
+TEST_CASE("owner5c-u8: ReDead Walk after Walk:Paralysis starts over with changed 1, then repeats with changed 0") {
+    Driver d(Row("CoopForm_ReDead"));
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(0.0f);
+    p.special = true;
+    const auto scream = d.Step(p, 10, Slot{verb::kWait, false});
+    REQUIRE(scream);
+    CHECK(scream->verb == verb::kWalk);
+    CHECK(scream->variant == "Paralysis");
+    d.Answer(true, 10);
+    CHECK(d.SlotVariant() == "Paralysis");
+    std::optional<Move> walk;
+    std::uint64_t f = 11;
+    for (; f < 1000 && !walk; ++f) {
+        const auto m = d.Step(LinkPad(0.5f), f, Slot{verb::kWalk, false});
+        if (m && d.AskedCarryOn()) {
+            d.Answer(true, f);
+        } else if (m) {
+            walk = m;
+        }
     }
+    REQUIRE(walk);
+    CHECK(walk->verb == verb::kWalk);
+    CHECK(walk->variant.empty());
+    CHECK(walk->changed);
+    CHECK(walk->start_over);
+    d.Answer(true, f - 1);
+    CHECK(d.SlotVariant().empty());
+    const auto again = d.Step(LinkPad(0.5f), f, Slot{verb::kWalk, false});
+    REQUIRE(again);
+    CHECK(again->verb == verb::kWalk);
+    CHECK_FALSE(again->changed);
+    CHECK_FALSE(again->start_over);
+}
+
+TEST_CASE("owner5c-u8: Wolfos Jump kept during Jump:ToBehind starts over, Jump after Jump too") {
+    Driver d(Row("CoopForm_Wolfos"));
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad s = LinkPad(0.0f);
+    s.special = true;
+    s.target_slot = true;
+    s.lock_at = std::array<float, 3>{0, 0, 3};
+    const auto behind = d.Step(s, 10, Slot{verb::kWait, false});
+    REQUIRE(behind);
+    CHECK(behind->verb == 13);
+    CHECK(behind->variant == "ToBehind");
+    d.Answer(true, 10);
+    Pad j = LinkPad(0.0f);
+    j.sink = true;  // (A: jump)
+    std::optional<Move> jump;
+    std::uint64_t f = 11;
+    for (; f < 1000 && !jump; ++f) {
+        const auto m = d.Step(j, f, Slot{13, false});  // (A held: the press at the move's end is asked then)
+        if (m && d.AskedCarryOn()) {
+            d.Answer(true, f);
+        } else if (m) {
+            jump = m;
+        }
+    }
+    REQUIRE(jump);
+    CHECK(jump->verb == 13);
+    CHECK(jump->variant.empty());
+    CHECK(jump->start_over);
+    d.Answer(true, f - 1);
+    std::optional<Move> next;
+    for (; f < 2000 && !next; ++f) {
+        const auto m = d.Step(j, f, Slot{13, false});
+        if (m && d.AskedCarryOn()) {
+            d.Answer(true, f);
+        } else if (m) {
+            next = m;
+        }
+    }
+    REQUIRE(next);
+    CHECK(next->verb == 13);
+    CHECK(next->start_over);
+}
+
+// design-owner5c-u8 (5): a momentary refusal (kActionNoSlot) of Wait is asked again next frame.
+TEST_CASE("owner5c-u8: Wait refused momentarily is asked next frame, refused for good is not") {
+    Driver d(Row("CoopForm_Wolfos"));
+    REQUIRE(d.Step(LinkPad(0.0f), 1, Slot{verb::kWalk, false}));
+    d.Refused(false);
+    CHECK_FALSE(d.WaitRefused());
+    const auto m = d.Step(LinkPad(0.0f), 2, Slot{verb::kWalk, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);
+    d.Refused(true);
+    CHECK(d.WaitRefused());
+    CHECK_FALSE(d.Step(LinkPad(0.0f), 3, Slot{verb::kWalk, false}));
 }
 
 // design-forms-487 P0 (row 488): the DRIFT line's maths.
@@ -2192,7 +2335,8 @@ TEST_CASE("enemy forms actions P1: each button asks its row's Ask, verb and vari
         const auto m = Press(d, b, 1);
         CHECK((!m || (m->verb == verb::kWait && !d.AskedButton())));
     }
-    // Same verb, another variation: the game's own variation of it (Dinolfos Y plain, X Fast), no start-over.
+    // Same verb, another variation: the game's own variation of it (Dinolfos Y plain, X Fast): another root node, so
+    // design-owner5c-u8 (3) starts it over (it was asked without start_over before).
     Driver d(Row("CoopForm_Dinolfos"));
     auto m = Press(d, Driver::Button::attack, 1);
     REQUIRE(m);
@@ -2203,7 +2347,7 @@ TEST_CASE("enemy forms actions P1: each button asks its row's Ask, verb and vari
     REQUIRE(m);
     CHECK(m->verb == verb::kBasicAttack);
     CHECK(m->variant == "Fast");
-    CHECK_FALSE(m->start_over);
+    CHECK(m->start_over);
 }
 
 TEST_CASE("enemy forms actions P1: R by the stick: back step, back flip, side steps, step jump") {
