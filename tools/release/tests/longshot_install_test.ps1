@@ -482,6 +482,25 @@ public static class FakeLongshot {
     Check (-not (Test-Path $env:SQUADALA_HOME)) 'I4: uninstall delete: the Squadala folder is gone'
     Check ((@(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' '') -join ' ') -match 'not installed') 'I4: uninstall with nothing installed says so'
 
+    # --- A Longshot version update: the player's own co-op files go to the new version's module home ------------
+    $env:SQUADALA_HOME = Join-Path $root 'home-newver\Squadala'
+    Check ((Invoke-SquadalaV4Start $kit $source 6>$null) -eq 0) 'new version: the start before it: exit 0'
+    $oldHome = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0\squadala'
+    $newHome = Join-Path $env:SQUADALA_HOME 'longshot-4.1.0\squadala'
+    $mine = @('coop.ini', 'coop-options.ini', 'player-key.txt', 'coop-name-checked.txt', 'coop-player.ini', 'coop-saves.ini',
+        'coop-difficulty.ini', 'coop-ngplus.ini', 'coop-character-ages.txt', 'gold-race\playthroughs.txt')
+    foreach ($n in $mine) { Write-File (Join-Path $oldHome $n) "mine: $n" }
+    Write-File (Join-Path $oldHome 'coop-bans.txt') 'old bans'
+    Write-File (Join-Path $oldHome 'coop-start-merge.txt') 'an old run''s output'
+    Write-File (Join-Path $newHome 'coop-bans.txt') 'already there'
+    $src41 = $source.PSObject.Copy(); $src41.MadeFor = 'v4.1.0'
+    Check ((Invoke-SquadalaV4Start $kit $src41 6>$null) -eq 0) 'new version: its first start: exit 0'
+    $lost = @($mine | Where-Object { (Read-Text (Join-Path $newHome $_)) -ne "mine: $_" })
+    Check (-not $lost) "new version: the player's files are in the new folder (not: $($lost -join ', '))"
+    Check ((Read-Text (Join-Path $newHome 'coop-bans.txt')) -eq 'already there') 'new version: a file already there is not written over'
+    Check (-not (Test-Path (Join-Path $newHome 'coop-start-merge.txt'))) 'new version: a run''s output is not carried'
+    Check ((Read-Text (Join-Path $oldHome 'player-key.txt')) -eq 'mine: player-key.txt') 'new version: the folder before is left as it is'
+
     # --- 16. design-v4-kit-mods P1: the kit's own mods switched on with Longshot's own `mod enable` ---
     $env:SQUADALA_LOCALAPPDATA = $lad
     $env:SQUADALA_HOME = Join-Path $root 'home4\Squadala'
