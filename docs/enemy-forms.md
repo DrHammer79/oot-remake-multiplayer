@@ -3,8 +3,8 @@
 Status: ON again for 0.13.2 (owner 2026-12-03: "throw in everything you have built for 0.14.0 including playable
 enemies"). Out of 0.13.0 and 0.13.1 (forms-off-0131, owner 2026-12-01). The redo (full control, no enemy AI, the native swap screen,
 icons) is in: the CMake option `COOP_ENEMY_FORMS_BUILT` (lichii/hook/core.cmake, hookshot/CMakeLists.txt) now defaults
-to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. `LICHII_COOP_ENEMY_FORMS=0`
-turns forms off.
+to ON, so `CoopEnemyForms::kBuilt` is `true` and the kit's pack is made with `--enemy-forms`. Forms are off until the player turns
+them on: Mods > Enemy forms (off by default; in co-op the host's switch is everyone's, no restart) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs.
 
 ## The goal
 
@@ -88,16 +88,16 @@ the left stick press key (Longshot's default: Ctrl).
   plain Link). In a form the menu opens on Link: hold, then let go or A = back to Link. A also takes, B closes. While it
   is open A, B, the D-pad and both sticks reach neither Link, the form nor the camera.
 - The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
-  in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
-  turns them off); a pack without the form actor keeps plain Link. The module finds the form actors in the
+  in `tests/lichii/enemy_forms_test.cpp`. Forms are OFF by default (Mods > Enemy forms
+  turns them on, `hookshot/src/coop_forms_switch.*`); a pack without the form actor keeps plain Link. The module finds the form actors in the
   `coop_puppet.json` of each mod folder where the game reads the pack (`lichii/hook/coop_pack_dir.h`: Longshot 4
   `<profile>/mods`, Longshot v3 `mods/contents/<title id>`); 0.14.0-rc1 looked in the v3 folder on Longshot 4 too, so
   the menu never opened.
 
 ## How it runs (P1 step 2b, `lichii/hook/coop_enemy_forms_game.h`)
 
-On by default: the kit's pack is made with `--enemy-forms` (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's build.sh,
-the emulator's puppet-pack.ps1); `LICHII_COOP_ENEMY_FORMS=0` turns the forms off in the module. Solo and in a session
+Off by default: Mods > Enemy forms (off by default; in co-op the host's switch is everyone's, no restart) turns them on; `LICHII_COOP_ENEMY_FORMS` `0` / `1` overrides it for test runs. The kit's pack is always made with `--enemy-forms` (kit-paths.ps1 `Get-KitPackArgs`, the Linux
+kit's build.sh, the emulator's puppet-pack.ps1), so turning them on needs no new pack. Solo and in a session
 alike (nothing needs Host or Join).
 
 - **The left stick held in** (the pad hook, after down but not out; without the strip): held 0.5 s turns into the
@@ -199,7 +199,7 @@ factors and the game's own distance). Leave rules are the same for every kind.
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` sets it 0 -> 1 here through
   the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
   is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
-- With `LICHII_COOP_ENEMY_FORMS=0` nothing is read or written.
+- With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
 - `LICHII_COOP_FORMS_ALL=1` (or `on`): every kind is offered from the start, no kill needed, and nothing is written
   to the save (the log says `unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): ...`). Off unless set.
   The normal kit never sets it; the rc builder puts that line in the owner's playtest kit's `coop-options.ini` only.
