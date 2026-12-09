@@ -3226,8 +3226,9 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
                  cursor.list ? cursor.frame_line : cursor.frame_row);
         g_minus_cursor = cursor, g_minus_cursor_set = true;
     }
+    // (owner6 review: the bright line is the framed one: a heading or note the menu reports picked is neither framed nor lit)
     for (int i = 0; i < kLinePanes; ++i) {
-        g_minus_line_alpha[static_cast<std::size_t>(i)] = CoopPauseTab::MinusLineAlpha(i, g_minus_pickable, picked, list_now);
+        g_minus_line_alpha[static_cast<std::size_t>(i)] = CoopPauseTab::MinusLineAlpha(i, g_minus_pickable, framed, list_now);
     }
     // (the list on the right: each line shown with its words (MinusWords set them), its value box only with a value,
     // its arrows only where Left and Right change it; the line picked bright, as the + page's list)
