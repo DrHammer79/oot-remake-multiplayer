@@ -147,8 +147,9 @@ class Control:
             to = args.get("to")
             if to not in (None, "child", "adult"):
                 raise ValueError("to: child or adult")
-            # The game takes it at Link's next update: asked without waiting, then run a few frames and look.
-            r = self._ask("age", wait=False, **({"to": to} if to else {}))
+            # The game takes it at Link's next update: _ask runs frames until it answers (sent, sent false, refused),
+            # then a few more run for the reload to start. (With "wait": false the reply is always sent null.)
+            r = self._ask("age", **({"to": to} if to else {}))
             r["stepped"] = self.client.step(10).get("frame")
             return r
         if name == "ctl_mem_read":

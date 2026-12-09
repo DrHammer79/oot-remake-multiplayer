@@ -539,7 +539,7 @@ tools say so. The game is held between calls: a request the game does not answer
 | `ctl_saves` | `saves` | the save folder's slots, newest first, with caption scene |
 | `ctl_mem_read` | `mem_read`, `mem_read_many` | guest memory as hex (needs `HOS_CONTROL_MEM=ro` or `rw`; 4096 bytes at most) |
 | `ctl_mem_write` | `mem_write` | guest memory (needs `rw`; throwaway save; 256 bytes at most) |
-| `ctl_age` | `age` | Switch age (child or adult), the map reloads; sent without waiting, then 10 frames run |
+| `ctl_age` | `age` | Switch age (child or adult), the map reloads; frames run until the game answers (sent, sent false or refused), then 10 more |
 | `ctl_teleports` | `teleport` with no `to` | the teleport destinations and their map names (`warp` does the move) |
 | `ctl_watch_flags` | `subscribe` `oot` | runs N frames and returns the flags that changed and the values of named flags |
 

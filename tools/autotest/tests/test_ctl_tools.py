@@ -80,10 +80,10 @@ class Ctl(unittest.TestCase):
         ctl.call("ctl_saves", {})
         self.assertTrue(c.steps and set(c.steps) == {1})
 
-    def test_age_asks_without_waiting_then_steps(self):
+    def test_age_waits_for_the_answer_then_steps(self):
         ctl, b, c = make()
         r = ctl.call("ctl_age", {"to": "adult"})
-        self.assertEqual(b.sent[0], ("age", {"wait": False, "to": "adult"}))
+        self.assertEqual(b.sent[0], ("age", {"to": "adult"}))
         self.assertEqual(c.steps, [10])
         self.assertEqual(r["stepped"], 101)
 
@@ -104,6 +104,12 @@ class Ctl(unittest.TestCase):
     def test_control_path_and_tool_list(self):
         self.assertEqual(mcp_playtest.control_path("p2", explicit="x"), "x")
         self.assertEqual(mcp_playtest.control_path("p2", lane=2), "coop-lane2-B")
+        os.environ["HOS_CONTROL"] = "one-game"
+        try:   # (a pair never gives both games the one $HOS_CONTROL)
+            self.assertEqual(mcp_playtest.control_path("p2"), "one-game")
+            self.assertIsNone(mcp_playtest.control_path("p2", use_env=False))
+        finally:
+            del os.environ["HOS_CONTROL"]
         names = {t["name"] for t in mcp_playtest.PLAYER_TOOLS}
         self.assertTrue(ctl_tools.NAMES <= names)
 

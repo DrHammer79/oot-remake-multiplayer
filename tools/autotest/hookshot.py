@@ -694,7 +694,10 @@ class Bridge:
                         continue
                     if "ok" not in msg:
                         if self.on_event:
-                            self.on_event(msg)
+                            try:
+                                self.on_event(msg)
+                            except Exception:   # (a bad handler must not end the reader: replies would never come)
+                                pass
                         continue
                     with self.lock:
                         q = self.waiting.pop(msg.get("id"), None)

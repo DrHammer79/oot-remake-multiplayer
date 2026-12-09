@@ -1237,9 +1237,10 @@ def serve(session, game=None, calllog=None):
             reply(id_, error={"code": -32601, "message": "no method %s" % method})
 
 
-def control_path(player, lane=None, session=None, explicit=None):
+def control_path(player, lane=None, session=None, explicit=None, use_env=True):
     """Where a game's control bridge listens: --control, else the session's pipe for that game (live.py start), else the
-    lane's pipe (coop-laneN-A for p1, -B for p2), else $HOS_CONTROL. None when none is known."""
+    lane's pipe (coop-laneN-A for p1, -B for p2), else $HOS_CONTROL (use_env; not for --pair: it names one game).
+    None when none is known."""
     if explicit:
         return explicit
     x = live.TAGS[pc.player_index(player) - 1] if pc.player_index(player) <= len(live.TAGS) else None
@@ -1249,7 +1250,7 @@ def control_path(player, lane=None, session=None, explicit=None):
             return pipe
     if lane and x:
         return "%s-%s" % (live.lanes.lane(int(lane))["pipe"], x)
-    return os.environ.get("HOS_CONTROL") or None
+    return (os.environ.get("HOS_CONTROL") or None) if use_env else None
 
 
 def main(argv=None):
@@ -1274,7 +1275,7 @@ def main(argv=None):
             p.error("--pair takes both games' ports from --lane (or the default ports): no --player or --port")
         session = os.path.abspath(a.session) if a.session else None
         serve(None, Pair({q: Game(q, pc.Client(pc.port_for(q, a.lane)), os.path.abspath(a.log_dir), session,
-                                   control_path(q, a.lane, session))
+                                   control_path(q, a.lane, session, use_env=False))
                           for q in ("p1", "p2")}),
               calllog=None if a.no_call_log else kit_tools.CallLog(
                   a.call_log or call_log_path(session, os.path.abspath(a.log_dir)), "oot-pair"))
