@@ -264,6 +264,10 @@ TEST_CASE("hv spirit glue: a spirit's kind shows the fairy, 1 m up, never a Foe"
     // take it as made and gave up, so their Link copy stayed shown).
     CHECK_FALSE(fc::HasBsa("CoopSpiritFairy"));
     CHECK(fc::HasBsa("CoopFormCopy_Stalchild"));
+    // Heroes vs Villains shows a spirit with the Enemy forms switch off (the default) too.
+    CHECK(fc::CopiesOn(false, true));
+    CHECK(fc::CopiesOn(true, false));
+    CHECK_FALSE(fc::CopiesOn(false, false));
 }
 
 TEST_CASE("hv spirit: a Villain carried by a Hero waits for the carry's end") {
