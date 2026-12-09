@@ -3390,7 +3390,12 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
                                                                      : nullptr;
         if (why != nullptr) {
             id_kept_said_ = view->cur;
-            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (fix-discord-u12)");
+            // (fix-discord-u12-r3: the state that chose it, once per value: why copy_seen / coop were off, if so)
+            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (copy_seen " +
+                (id_session_.copy_seen ? "yes" : "no") + ", coop " + (id_session_.coop ? "yes" : "no") + ", connected " +
+                (heal_coop_.load(std::memory_order_relaxed) ? "yes" : "no") + ", seats " +
+                (CoopLocalGame::HasSeats() ? "yes" : "no") + ", scene '" + input_.scene + "', event " +
+                (input_.local_event ? "yes" : "no") + ") (fix-discord-u12)");
         }
     }
     if (view->kind == HealTargetKind::other && (!view->take || (input_.local_event && !through_event)) &&

@@ -600,8 +600,8 @@ struct HealTargetView {
 // Link's value is not readable (or ~0). `theirs`: the actors whose value may be taken back (another player's: copies,
 // parked PvP Players, local co-op seat Links; never our Link), read at the same `id_field`; `gone_ids`: their values
 // seen during this co-op session that may be gone now (a deleted copy's value left in the slot names no actor);
-// `take_none`: ~0 is taken back too (only once a copy was made in this co-op session: HealSession::copy_seen; never
-// solo). Any other value (an actor that is none of these) is left.
+// `take_none`: ~0 is taken back too (never solo; M+0x468: once a copy was made in this co-op session,
+// HealSession::copy_seen; M+0x480: copy_seen or a co-op session now, PlayerIdTakesNone). Any other value (an actor that is none of these) is left.
 inline std::optional<HealTargetView> ReadOnePlayerSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                        std::uint64_t slot, std::uint64_t id_field,
                                                        const std::vector<std::uint64_t>& theirs,
@@ -701,9 +701,12 @@ struct HealSession {
 };
 // fix-discord-u12 (player log #531, 0.13.7: M+0x480 = 0xffffffff from line 254685 to 316708 and 319971 to 331272, our
 // Link 0x63b7 alive the whole time and never put back; 5 of the 22 quick-switch menu openings fall there, and the R item
-// choice, the D-pad shortcuts and equip act on "the player" by M+0x480). A Player's teardown leaves ~0 there: a copy
-// of another player deleted at a load (far player, other scene) takes "the player" with it, and our Link, kept over
-// the load, runs no setup to write its id again. ~0 while our Link lives in a co-op session is that teardown's, so
+// choice, the D-pad shortcuts and equip act on "the player" by M+0x480). The ~0 writer is main+0xb2ed28 (and
+// 0xb2ed40 for M+0x468) in 0xb2ed00, called only at +0x240 of the teardown virtual 0xb2efc0 of an actor with a player
+// part, M = [main+0x4e78e28] (design-fix-522's scan read M only through the GOT main+0x4c7e0d0 and missed this direct
+// cell): a copy of another player deleted at a load (far player, other scene) takes "the player" with it, and our
+// Link, kept over the load, runs no setup to write its id again. patches-v4 0038 (coop.playerIdClear) skips that call
+// for another player's Player; this keeper stays the second line (v3, a copy not yet listed, an unknown writer). ~0 while our Link lives in a co-op session is that teardown's, so
 // M+0x480 takes ~0 back whenever the session is on (connected or local seats), not only once a copy was seen in it
 // (HealSession::copy_seen, cleared by any frame that is neither connected nor with a copy). Solo: never. M+0x468 keeps
 // copy_seen (its own setup writes it only when ~0; review-504 s6's "connected, no copy yet: left").
