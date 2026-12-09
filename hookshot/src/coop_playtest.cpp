@@ -405,18 +405,26 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
         std::uint64_t bsa = CoopDbno::Body::TheCrawl().OurBsa();
         if (bsa == 0) bsa = CoopDbno::OurBsaNow();
         if (bsa == 0) bsa = CoopObjects::SoloLinkBsa();  // solo: the objects walk does not run (needs a session)
+        std::string probe_why;
+        int probe_riding = -1;
+        if (bsa == 0 || !CoopRide::WeRide()) {
+            std::uint64_t probed = 0;
+            CoopObjects::ProbeLink(*g_system, CoopRuntime::MainBase(), &probed, &probe_riding, &probe_why);
+            if (bsa == 0) bsa = probed;
+        }
         std::int32_t v = 0;
         const bool read = bsa != 0 && CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(bsa, 0), &v, sizeof v);
         if (read) verb = v;
         auto riding = CoopRide::WeRide();
         if (!riding) {
             if (const int solo = CoopObjects::SoloLinkRiding(); solo >= 0) riding = solo == 1;
+            else if (probe_riding >= 0) riding = probe_riding == 1;
         }
         static int logged = 0;
         if ((!read || !riding) && logged < 3) {
             ++logged;
-            LOG_INFO(Core, "coop: playtest: motion read: verb {} (bsa {:#x}), riding {}", read ? "ok" : "none", bsa,
-                     riding ? "ok" : "none (no own animation reading)");
+            LOG_INFO(Core, "coop: playtest: motion read: verb {} (bsa {:#x}), riding {}; probe: {}", read ? "ok" : "none", bsa,
+                     riding ? "ok" : "none (no own animation reading)", probe_why.empty() ? "found" : probe_why);
         }
         out += MotionMembers(verb, riding);
     }
