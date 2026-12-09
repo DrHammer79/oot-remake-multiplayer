@@ -101,6 +101,25 @@ TEST_CASE("an unknown sample component is skipped by its length") {
   CHECK(back == Message{test::full_sample()});
 }
 
+TEST_CASE("fix-twinrova-0140: a sample carries the Mirror Shield state, component 11 (no bump)") {
+  PlayerSample s = test::full_sample();
+  s.shield_state = 3;
+  Message back;
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  // An older sender: no component, nothing.
+  REQUIRE(decode(encoded_sample(test::full_sample()), back) == Error::none);
+  CHECK_FALSE(std::get<PlayerSample>(back).shield_state.has_value());
+  // A wrong length is refused.
+  Bytes b = encoded_sample(test::full_sample());
+  put_u16(b, 11);
+  put_u16(b, 2);
+  b.push_back(1);
+  b.push_back(2);
+  fix_length(b);
+  CHECK(decode(b, back) == Error::bad_length);
+}
+
 TEST_CASE("an unknown message type is reported, not decoded") {
   Bytes b;
   put_u16(b, 60000);  // no type there (500 is LINK_SOUND)
