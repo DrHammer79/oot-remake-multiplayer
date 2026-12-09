@@ -84,6 +84,7 @@
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
 #include "coop_hv_side_game.h"
+#include "coop_hv_spirit_game.h"
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -5762,6 +5763,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 }
                 // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
                 // on the pad is the form's (coop_enemy_forms_game.h).
+                pad.buttons = CoopHvSpiritGame::OnPad(pad.buttons, s);  // Heroes vs Villains: a spirit's pad
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

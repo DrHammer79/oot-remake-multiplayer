@@ -232,6 +232,11 @@ struct Shared {
     std::atomic<bool> form_died{false};
     // Heroes vs Villains (docs/heroes-villains.md): a possession's form skips the kill gate (StartFor).
     std::atomic<bool> skip_gate{false};
+    // Heroes vs Villains step 3: the possession's form is the Villain variant (CoopFormVillain_<X>, one team with the
+    // real enemies) made at the taken enemy's place, not at our Link's (StartFor's `at`).
+    std::atomic<bool> villain{false};
+    std::atomic<bool> start_at_set{false};
+    std::array<std::atomic<float>, 3> start_at{};
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
@@ -248,6 +253,13 @@ Shared& TheShared() {
     static Shared s;
     return s;
 }
+
+void EndPossession(Shared& s) noexcept {
+    s.skip_gate.store(false, std::memory_order_release);
+    s.villain.store(false, std::memory_order_release);
+    s.start_at_set.store(false, std::memory_order_release);
+}
+
 
 // fix-493 R4.1: the Anchor's ground window, told to the pad thread (before the open's call is made). An open starts
 // with no input seen.
@@ -1571,11 +1583,16 @@ bool ChooseKind(std::string_view actor) noexcept {
     return false;
 }
 
-bool StartFor(std::string_view enemy) noexcept {
+bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at) noexcept {
     Shared& s = TheShared();
     if (s.on.load(std::memory_order_acquire)) {
         return false;
     }
+    s.villain.store(villain, std::memory_order_release);
+    if (at != nullptr) {
+        for (std::size_t i = 0; i < 3; ++i) s.start_at[i].store((*at)[i], std::memory_order_release);
+    }
+    s.start_at_set.store(at != nullptr, std::memory_order_release);
     for (const ef::Kind& k : ef::kKinds) {
         if (k.enemy == enemy) {
             if (!ChooseKind(k.actor)) {
@@ -2073,6 +2090,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         if (f.drawing) {
             // Row 479 (design-forms-0433 F3): the real base with an empty list, so the director deletes the body
             CoopSpawn::TheDirector().SetForms(main_base, {});
+            EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
             f.drawing = false;
         }
         s.key.store(0, std::memory_order_release);
@@ -2112,6 +2130,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     if (!out.want) {
         CoopSpawn::TheDirector().SetForms(main_base, {});  // row 479 F3: the body is deleted, not forgotten
+        EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
         f.drawing = false;
         s.key.store(0, std::memory_order_release);
         s.on.store(false, std::memory_order_release);
@@ -2122,6 +2141,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     c.key = CoopSpawn::Director::kFormKeyBit | out.epoch;
     c.actor = std::string(kind.actor);
     c.position = {out.at[0], out.at[1], out.at[2]};
+    if (s.skip_gate.load(std::memory_order_acquire)) {  // (a possession, StartFor)
+        if (s.villain.load(std::memory_order_acquire)) {
+            c.actor = CoopEnemyForms::VillainActor(kind.actor);
+        }
+        if (s.start_at_set.load(std::memory_order_acquire)) {
+            for (std::size_t i = 0; i < 3; ++i) c.position[i] = s.start_at[i].load(std::memory_order_acquire);
+        }
+    }
     c.place = false;  // (the driver moves it: the director only makes and deletes it)
     c.real = true;    // the pack's own actor by its name, never a stand-in
     if (!f.drawing || c.key != s.key.load(std::memory_order_relaxed)) {

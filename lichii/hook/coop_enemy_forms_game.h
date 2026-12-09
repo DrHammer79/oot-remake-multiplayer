@@ -222,7 +222,9 @@ bool ChooseKind(std::string_view actor) noexcept;
 // Heroes vs Villains (docs/heroes-villains.md; any thread): start the form of `enemy` (a kKinds `enemy` name) as the
 // forms button would, the kill gate skipped. False: not a kind, or a form is already on (nothing changes). The
 // Session's own start rules still apply (event, menu, downed, carried ...: it refuses with its line).
-bool StartFor(std::string_view enemy) noexcept;
+// Step 3: `villain` makes the Villain variant (CoopFormVillain_<X>, CoopEnemyForms::VillainActor); `at` (none: our
+// Link's place) is where the form is made: the taken enemy's place.
+bool StartFor(std::string_view enemy, bool villain = false, const std::array<float, 3>* at = nullptr) noexcept;
 // End the form that is on, as the forms button would (nothing while none is on).
 void EndForm() noexcept;
 // The live form's life ran out (its death plays; any thread).

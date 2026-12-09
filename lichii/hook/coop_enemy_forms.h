@@ -117,6 +117,14 @@ inline constexpr std::array<Form, kKinds.size()> kForms = [] {
 // The form actor to make for `enemy`, only when the installed pack has it (coop_puppet.json "forms"); none: the
 // player stays plain Link (an old pack, a pack made with forms off, a kind with no form).
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms);
+// Heroes vs Villains (docs/heroes-villains.md "One team"): the Villain variant of a form actor, the form with the
+// enemy's own affiliation (tools/puppet_pack/enemy_forms.py villain_name): "CoopForm_Stalchild" ->
+// "CoopFormVillain_Stalchild". A name that is not a form's comes back as it is.
+inline std::string VillainActor(std::string_view form_actor) {
+    constexpr std::string_view kForm = "CoopForm_";
+    if (!form_actor.starts_with(kForm)) return std::string(form_actor);
+    return "CoopFormVillain_" + std::string(form_actor.substr(kForm.size()));
+}
 // The pack's "forms" list from the manifest text (coop_puppet.json); none or not a list of names: empty.
 std::set<std::string> PackFormsIn(std::string_view manifest);
 
