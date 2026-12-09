@@ -914,6 +914,10 @@ class Session {
     // comes back to it or to its siblings.
     std::optional<ConnectionId> parent;
     std::uint8_t seat = 0;
+    // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
+    // and the BOSS_DIFFICULTY it was last told.
+    std::optional<std::uint8_t> boss_room;
+    protocol::BossDifficulty boss_told;
     // The Lobby: the player key its HELLO had (none: an old build). While
     // held: the one it came with.
     std::optional<protocol::PlayerKey> player_key;
@@ -1106,6 +1110,11 @@ class Session {
   std::size_t scaled_players() const;
   // SessionConfig::difficulty with its custom values kept within the sliders' ends.
   protocol::DifficultyChoice lobby_difficulty() const;
+  // Boss values fixed at fight start (docs/protocol.md, "Difficulty").
+  bool in_boss_room(const Connection& c, std::uint8_t boss_room) const;  // its game's, for a split-screen player
+  std::size_t counted_players(std::uint8_t boss_room) const;
+  void on_boss_hit(const Connection& c);
+  void tell_boss_difficulty();
   void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Seed gate (SessionConfig::seed_gate): the gate for a joiner against the host now; what REFUSED wrong_world says of
   // the host; the joiners who wait for the host's seed check, admitted or refused again (after the host's MOD_LIST,
@@ -1412,6 +1421,8 @@ class Session {
   protocol::DifficultyChoice difficulty_;
   std::uint8_t difficulty_set_by_ = 0;
   protocol::DifficultyValues difficulty_told_;
+  // The boss fights on now: boss room -> the players counted at its first hit.
+  std::map<std::uint8_t, std::size_t> boss_fights_;
   std::uint8_t ngplus_ = 0;  // (Navi) New Game+ level (set_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
   // host leaves until the new host sends its own; forgotten when the session

@@ -123,6 +123,7 @@ struct Options {
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    int damage_taken = 100;        // damage_taken (our own "Damage taken", percent: coop_difficulty.h)
     bool reconnect = true;         // reconnect = off (a dropped friend's game tried again even with auto_rejoin off:
                                    // on by default, defaults-0130; no menu row, the ini line only; never written)
     bool original_game = false;    // original_game (from the next start: the game as it came, coop_original.h)

@@ -5520,7 +5520,7 @@ TEST_CASE("difficulty: automatic by the number of players until the host chooses
   h.clear();
   h.join(2, "Zelda");
   const Difficulty two{0, true, DifficultyPreset::normal, auto_difficulty(2)};
-  CHECK(two.values == DifficultyValues{140, 120, 125, 200, 120});
+  CHECK(two.values == DifficultyValues{150, 105, 125, 160, 105});
   CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});  // one more player
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});  // once, not twice
   h.clear();
@@ -5569,7 +5569,7 @@ TEST_CASE("difficulty: the lobby's choice from the start, and again when the ses
   CHECK(w.session.difficulty().values == DifficultyValues{500, 25, 100, 500, 25});
 }
 
-TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
+TEST_CASE("difficulty: without scaling the host's choice is fixed, whoever joins or leaves") {
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
@@ -5609,8 +5609,10 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   CHECK(h.session.host() == 2);
   // The new host sets the sliders.
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {325, 75, 250}}, kChannelSession);
-  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 325, 75}};
+  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {325, 75, 250, 400, 50}}, kChannelSession);
+  // The bosses' own values are kept as set, to joiners too.
+  const Difficulty custom{2, false, DifficultyPreset::custom, {325, 75, 250, 400, 50}, {325, 75, 250, 400, 50}};
+  const DifficultyValues mine = custom.custom;
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{custom});
   h.clear();
   h.join(4, "Darunia");
@@ -5619,21 +5621,21 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   // Back to the automatic scaler: the values follow the players again.
   h.clear();
   h.receive(2, Difficulty{0, true, DifficultyPreset::normal, {}}, kChannelSession);
-  const Difficulty automatic{2, true, DifficultyPreset::normal, auto_difficulty(2)};
+  const Difficulty automatic{2, true, DifficultyPreset::normal, auto_difficulty(2), mine};
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{automatic});
   CHECK(h.difficulty_to(4) == std::vector<Difficulty>{automatic});
   h.clear();
   h.join(5, "Ruto");
-  const Difficulty grown{2, true, DifficultyPreset::normal, auto_difficulty(3)};
+  const Difficulty grown{2, true, DifficultyPreset::normal, auto_difficulty(3), mine};
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{grown});
   CHECK(h.difficulty_to(5) == std::vector<Difficulty>{grown});
   // A preset after the sliders, then custom with new sliders.
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::easy, {500, 400, 300}}, kChannelSession);
-  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::easy, {75, 50, 100, 75, 50}}});
+  h.receive(2, Difficulty{0, false, DifficultyPreset::easy, {}, {500, 400, 300}}, kChannelSession);   // (not custom: not read)
+  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::easy, {75, 50, 100, 75, 50}, mine}});
   h.clear();
-  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {100, 100, 300}}, kChannelSession);
-  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::custom, {100, 100, 300, 100, 100}}});
+  h.receive(2, Difficulty{0, false, DifficultyPreset::custom, {}, {100, 100, 300}}, kChannelSession);
+  CHECK(h.difficulty_to(5) == std::vector<Difficulty>{Difficulty{2, false, DifficultyPreset::custom, {100, 100, 300, 100, 100}, {100, 100, 300, 100, 100}}});
   // Everyone leaves: the next session starts automatic again.
   for (ConnectionId id : {2u, 4u, 5u}) h.session.disconnected(id, h.now);
   h.collect();
@@ -5641,6 +5643,30 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   h.clear();
   h.join(6, "Nabooru");
   CHECK(h.difficulty_to(6) == std::vector<Difficulty>{Difficulty{}});
+}
+
+TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks with a leave, Custom kept") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(1, Difficulty{0, true, DifficultyPreset::hard, {}}, kChannelSession);
+  const DifficultyValues level = preset_difficulty(DifficultyPreset::hard);
+  const Difficulty two{1, true, DifficultyPreset::hard, scaled_difficulty(level, auto_difficulty(2))};
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});
+  h.clear();
+  h.join(3, "Saria");
+  const Difficulty three{1, true, DifficultyPreset::hard, scaled_difficulty(level, auto_difficulty(3))};
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{three});
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{three});
+  h.clear();
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});
+  // Scaling off: the level's own values.
+  h.clear();
+  h.receive(1, Difficulty{0, false, DifficultyPreset::hard, {}}, kChannelSession);
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{Difficulty{1, false, DifficultyPreset::hard, level}});
 }
 
 TEST_CASE("party wait: off unless chosen, only the host changes it, a newcomer learns it, an empty session goes back") {
@@ -10036,6 +10062,78 @@ TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second 
   for (std::uint32_t i = 0; i < 12; ++i) h.receive(1, horse_hit_on(2, 2 + i), kChannelOwnership);
   CHECK(messages_to<HorseHit>(h, 2).size() == 10);
   CHECK(h.session.stats().horse_hits_flood == 2);
+}
+
+// R4: a boss fight's values are fixed from the players in the boss room when the boss takes its first hit.
+TEST_CASE("difficulty: a boss fight is fixed for the players in the room at its first hit") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");  // elsewhere the whole time
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  const auto boss = [](std::size_t players) {
+    const DifficultyValues v = auto_difficulty(players);
+    return BossDifficulty{static_cast<std::uint8_t>(players), v.boss_hp_pct, v.boss_damage_pct};
+  };
+  for (const ConnectionId id : {1, 2, 3, 4}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(4, BossDifficulty{}, kChannelSession);  // a mini-boss, outside the boss room
+  h.receive(1, in, kChannelSession);
+  h.receive(2, in, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());  // no hit yet
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 4).empty());
+  // A late joiner takes the fight's values and adds nothing.
+  h.clear();
+  h.receive(3, in, kChannelSession);
+  h.receive(3, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 3) == std::vector<BossDifficulty>{boss(2)});
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());
+  // Leavers do not lower it; one who walks out is back on the session's values.
+  h.clear();
+  h.receive(2, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{BossDifficulty{}});
+  CHECK(messages_to<BossDifficulty>(h, 1).empty());
+  // Everyone out (here: a scene change): the fight is over, and the next one counts again.
+  h.clear();
+  h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{BossDifficulty{}});
+  h.clear();
+  h.receive(2, in, kChannelSession);
+  h.receive(2, BossDifficulty{}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 2) == std::vector<BossDifficulty>{boss(1)});
+}
+
+TEST_CASE("difficulty: paused and downed players in the boss room are not counted, and keep the fight") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");
+  const BossRoom in{0, "InsideTheDekuTree", 0, BossState::in_room};
+  for (const ConnectionId id : {1, 2, 3, 4}) {
+    h.receive(id, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+    h.receive(id, in, kChannelSession);
+  }
+  h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
+  h.receive(3, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  REQUIRE(messages_to<BossDifficulty>(h, 2).size() == 1);  // told the values, though not counted
+  CHECK(messages_to<BossDifficulty>(h, 2)[0].players == 2);
+  // The two counted leave: the paused and the downed one still hold the fight.
+  h.clear();
+  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  h.receive(4, BossRoom{0, "InsideTheDekuTree", 0, BossState::left}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 2).empty());
+  CHECK(messages_to<BossDifficulty>(h, 3).empty());
 }
 
 TEST_CASE("heroes villains: only a Hero's hit on the enemy names the Villain") {

@@ -161,8 +161,12 @@ TEST_CASE("chat commands: /difficulty") {
     CHECK(ParseCommand("/difficulty HARD")->preset == Preset::hard);
     CHECK(ParseCommand("/difficulty easy")->kind == Command::Kind::change);
     CHECK(ParseCommand("/difficulty normal")->preset == Preset::normal);
-    CHECK(ParseCommand("/difficulty auto")->auto_scale);
-    CHECK(ParseCommand("/difficulty automatic")->auto_scale);
+    CHECK(ParseCommand("/difficulty auto")->scale == true);
+    CHECK(ParseCommand("/difficulty automatic")->preset == Preset::normal);
+    CHECK(ParseCommand("/difficulty scale off")->scale == false);
+    CHECK_FALSE(ParseCommand("/difficulty scale off")->preset.has_value());
+    CHECK(ParseCommand("/difficulty scale on")->scale == true);
+    CHECK(ParseCommand("/difficulty scale")->kind != Command::Kind::change);
     const auto custom = ParseCommand("/difficulty custom 150 125% 200");
     REQUIRE(custom);
     CHECK(custom->kind == Command::Kind::change);
@@ -189,10 +193,13 @@ TEST_CASE("chat commands: /difficulty") {
     now.custom = {200, 150, 150, 200, 150};
     const auto on = CoopDifficulty::Applied(now, *ParseCommand("/difficulty auto"));
     CHECK(on.auto_scale);
-    CHECK(on.preset == Preset::custom);   // (kept for when it goes off)
+    CHECK(on.preset == Preset::normal);
     const auto hard = CoopDifficulty::Applied(on, *ParseCommand("/difficulty hard"));
-    CHECK_FALSE(hard.auto_scale);
+    CHECK(hard.auto_scale);   // (a level keeps the scaling)
     CHECK(hard.preset == Preset::hard);
+    const auto fixed = CoopDifficulty::Applied(hard, *ParseCommand("/difficulty scale off"));
+    CHECK_FALSE(fixed.auto_scale);
+    CHECK(fixed.preset == Preset::hard);
     const auto mine = CoopDifficulty::Applied(hard, *custom);
     CHECK(mine.preset == Preset::custom);
     CHECK(mine.custom.hp_pct == 150);

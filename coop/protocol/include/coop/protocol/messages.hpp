@@ -51,10 +51,10 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-// 22: Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). A protocol 21 game would skip
+// 23 (22 in PR 365; 23 in this local test branch, 22 is difficulty): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). A protocol 21 game would skip
 // POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and a protocol 21 server would not keep
 // sides apart in PvP, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 22;
+inline constexpr std::uint16_t kProtocolVersion = 23;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -203,6 +203,7 @@ enum class MessageType : std::uint16_t {
   dbno_revive = 472,
   dbno_threat = 473,
   difficulty = 480,  // 480 to 489: difficulty (docs/protocol.md, "Difficulty")
+  boss_difficulty = 481,
   voice_frame = 420,  // 420 to 424: proximity voice chat (docs/protocol.md, "Voice")
   mod_list = 490,  // 490 to 499: mods (docs/protocol.md, "Mods")
   mod_settings = 491,
@@ -241,7 +242,7 @@ enum class MessageType : std::uint16_t {
   form_moves = 571,
   kill_credit = 572,
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 22; 586, 587, 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 23; 586, 587, 589 kept)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
@@ -2011,16 +2012,29 @@ struct PartyWaitMode {
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and
-// `set_by` is 0 while nobody has chosen (the automatic scaler), else the
-// host who chose. From a player: the host's choice (`set_by` 0; `values` are
-// the sliders, read only with the custom preset); the server ignores it from
-// anyone but the host and answers with what is in force.
+// `set_by` is 0 while nobody has chosen, else the host who chose. From a
+// player: the host's choice (`set_by` 0; `custom` holds the sliders, read
+// only with the custom level; `values` are not read); the server ignores it
+// from anyone but the host and answers with what is in force.
 struct Difficulty {
   std::uint8_t set_by = 0;  // 0 nobody, else a player
-  bool auto_scale = true;   // the values follow the number of players
-  DifficultyPreset preset = DifficultyPreset::normal;  // when not automatic
-  DifficultyValues values;  // each within its slider's ends
+  bool auto_scale = true;   // the level is multiplied by the player-count factor
+  DifficultyPreset preset = DifficultyPreset::normal;  // the level
+  DifficultyValues values;  // in force, each within its ends
+  DifficultyValues custom{};  // the host's Custom level, chosen or not
   bool operator==(const Difficulty&) const = default;
+};
+
+// BOSS_DIFFICULTY (protocol 22): a boss fight's values, fixed from the players
+// in the boss room when the boss took its first hit. From the server to a
+// player in that room: `players` counted (1 to 16) and the boss values to use
+// instead of DIFFICULTY's; `players` 0: DIFFICULTY's again. From a player
+// (all else at its default): a boss took a hit in its game.
+struct BossDifficulty {
+  std::uint8_t players = 0;
+  std::uint16_t boss_hp_pct = 100;
+  std::uint16_t boss_damage_pct = 100;
+  bool operator==(const BossDifficulty&) const = default;
 };
 
 // PVP_HIT: the sender's attack reached another player's Link on the sender's
@@ -2910,7 +2924,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
                              PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
-                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, VoiceFrame,
+                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
