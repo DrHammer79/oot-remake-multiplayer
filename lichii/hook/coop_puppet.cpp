@@ -3322,6 +3322,11 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
 }
 
+namespace {
+std::atomic<int> g_player_id_ours{-1};   // fix-discord-u12: PlayerIdOurs
+}  // namespace
+int PlayerIdOurs() { return g_player_id_ours.load(std::memory_order_relaxed); }
+
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
     // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
@@ -3329,6 +3334,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
+        if (this == g_main_director.load(std::memory_order_relaxed)) g_player_id_ours.store(-1, std::memory_order_relaxed);
         return;
     }
     const std::vector<TheirActor> theirs = OtherPlayersActors(link);
@@ -3341,7 +3347,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     }
     id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
     const std::optional<HealTargetView> view =
-        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, PlayerIdTakesNone(id_session_));
     if (!view) {
         id_guard_.Forget();
         return;
@@ -3371,7 +3377,22 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
             (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
             (input_.local_event ? ", in our event" : "") + ")");
     }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        g_player_id_ours.store(view->kind == HealTargetKind::ours ? 1 : 0, std::memory_order_relaxed);
+    }
     const bool through_event = PlayerIdThroughEvent(*view);
+    // fix-discord-u12: one line per value the keeper leaves (not ours and not put back), with why: no co-op session
+    // (solo), our own event (an unlisted id), or no known scene. 'ours: no' at a stuck quick-switch press = this.
+    if (view->kind != HealTargetKind::ours && view->cur != id_kept_said_) {
+        const char* why = !view->take                                ? "no co-op session (solo): left"
+                          : input_.local_event && !through_event     ? "our event runs: after it"
+                          : input_.scene.empty()                     ? "no known scene (a load): after it"
+                                                                     : nullptr;
+        if (why != nullptr) {
+            id_kept_said_ = view->cur;
+            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (fix-discord-u12)");
+        }
+    }
     if (view->kind == HealTargetKind::other && (!view->take || (input_.local_event && !through_event)) &&
         view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once

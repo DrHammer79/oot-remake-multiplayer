@@ -7291,6 +7291,50 @@ TEST_CASE("audit v4-17 #1: an unlisted id in M+0x480 is left inside our own even
     CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
 }
 
+// fix-discord-u12 (player log #531, 0.13.7: M+0x480 = 0xffffffff for ~60000 lines with our Link alive, never put
+// back; the quick-switch menu's left / right stuck): ~0 there is a Player's teardown (a copy deleted at a load). In a
+// co-op session (connected or local seats) it is taken back even when no copy was seen in the session (copy_seen
+// cleared); solo (no session, no copy) leaves it; M+0x468 keeps copy_seen.
+TEST_CASE("fix-discord-u12: ~0 in M+0x480 is taken back in a connected session with no copy seen, left solo") {
+    CoopPuppet::HealSession lonely;
+    lonely.Frame(true, false, {});
+    REQUIRE_FALSE(lonely.copy_seen);
+    CHECK(CoopPuppet::PlayerIdTakesNone(lonely));
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        const bool take = CoopPuppet::PlayerIdTakesNone(lonely);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {   // inside our own event too (#346: ~0 is no actor of an event's own)
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", true, {}, true));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", true, {}, true));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    // The session ends (not connected, no copy): solo again, ~0 is left.
+    lonely.Frame(false, false, {});
+    CHECK_FALSE(lonely.coop);
+    CHECK_FALSE(CoopPuppet::PlayerIdTakesNone(lonely));
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 6; ++i) {
+            CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {},
+                                CoopPuppet::PlayerIdTakesNone(lonely)));
+        }
+        CHECK(h.e.g.writes.empty());
+        CHECK(PlayerIdNow(h) == 0xffffffffu);
+    }
+}
+
 // #346 (the game stuck at the Kokiri Emerald after the blue warp): the reward scene is our own event and its nodes ask
 // "is this actor THE player" by M+0x480. A copy's (or a gone copy's) id there is taken back inside our event too; the
 // heal slot M+0x468 keeps waiting for the event's end (our setup writes it only when ~0).
