@@ -384,3 +384,111 @@ TEST_CASE("life gauge: fix-496: a gauge another intake keeps on Link's pair is h
     s.Reset();
     CHECK(s.Heals() == 0);
 }
+
+// owner5b U5 (symptom 7): the magic gauge's half only for a co-op write of a magic flag.
+TEST_CASE("life gauge: the refresh says whether a magic flag was written") {
+    CoopLifeGauge::Refresher r;
+    r.SetInPlay(true);
+    r.Want(100, CoopLifeGauge::kLife);
+    REQUIRE(r.Due(100 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);  // life only: the magic gauge is left alone
+    r.Want(1000);               // Link's component / a form's end
+    REQUIRE(r.Due(1000 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);
+    r.Want(2000, CoopLifeGauge::kMP);
+    r.Want(2010, CoopLifeGauge::kMaxLife);  // a later hearts write keeps the magic one
+    CHECK_FALSE(r.Due(2000 + kDelayMs));
+    REQUIRE(r.Due(2010 + kDelayMs));
+    CHECK(r.DueMagic() == CoopLifeGauge::kMP);
+    r.Want(3000, CoopLifeGauge::kMaxLife);  // handed on once
+    REQUIRE(r.Due(3000 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);
+    r.Want(4000, CoopLifeGauge::kMPMax);
+    REQUIRE(r.Due(4000 + kDelayMs));
+    CHECK(r.DueMagic() == CoopLifeGauge::kMPMax);
+}
+
+TEST_CASE("life gauge runner: a refresh for hearts only never calls the magic gauge") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK_FALSE(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kNone);  // no magic start: the start half done
+    CHECK(r.TakeEvent() == Event::kStarted);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);  // the magic gauge is there and unchanged
+    CHECK(r.Returned(1) == Call::kNone);                           // ends with the hearts step, no magic step
+    CHECK(r.TakeEvent() == Event::kEnded);
+    CHECK(r.MagicFrames() == 0);
+    CHECK(r.Idle());
+}
+
+TEST_CASE("life gauge runner: a magic want while a hearts-only run steps starts again with the magic half") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(true, true, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kMagicStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);
+    REQUIRE(r.Returned(1) == Call::kMagicStep);
+    CHECK(r.Returned(1) == Call::kNone);
+    CHECK(r.TakeEvent() == Event::kEnded);
+}
+
+TEST_CASE("life gauge runner: a hearts-only want after the magic start keeps the magic step (it alone ends that mode)") {
+    Runner r;
+    Start(r);  // with the magic half
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kMagicStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);
+    REQUIRE(r.Returned(1) == Call::kMagicStep);
+    CHECK(r.Returned(1) == Call::kNone);
+    CHECK(r.TakeEvent() == Event::kEnded);
+    // The next run, for hearts only, has no magic half again.
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK_FALSE(r.UsesMagic());
+}
+
+TEST_CASE("life gauge runner: a magic want whose start ran out mid-frame keeps the magic half") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    // the frame's calls ran out here: the start half again next frame, still with magic
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.Returned(0) == Call::kMagicStart);
+}
+
+TEST_CASE("life gauge: the magic watch says each change, then only bounces") {
+    CoopLifeGauge::MagicWatch w;
+    const auto first = w.See(240, 480, 1000);
+    REQUIRE(first);
+    CHECK(*first == "magic: MP 240 of 480 (first reading)");
+    CHECK_FALSE(w.See(240, 480, 1016));  // unchanged: nothing
+    const auto spent = w.See(228, 480, 2000);
+    REQUIRE(spent);
+    CHECK(*spent == "magic: MP 240 of 480 -> 228 of 480 (change 1)");
+    // A value fought over: 4 changes inside one second is a bounce, said once that second.
+    CHECK(w.See(240, 480, 5000));
+    CHECK(w.See(228, 480, 5016));
+    CHECK(w.See(240, 480, 5032));
+    const auto bounce = w.See(228, 480, 5048);
+    REQUIRE(bounce);
+    CHECK(bounce->find("magic: BOUNCING: 4 changes in 1 s") == 0);
+    const auto again = w.See(240, 480, 5064);  // the same second: a plain change line, not a second bounce
+    REQUIRE(again);
+    CHECK(again->find("BOUNCING") == std::string::npos);
+    // After kChangeLines plain lines only bounces are said.
+    for (int i = 0; i < CoopLifeGauge::MagicWatch::kChangeLines; ++i) w.See(i, 480, 100000 + 2000 * i);
+    CHECK_FALSE(w.See(1, 480, 900000));
+}
