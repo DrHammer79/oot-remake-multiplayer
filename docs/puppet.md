@@ -1006,7 +1006,7 @@ parameter of the horse model's own materials, set per model, so two horses in on
 | Eyes | `Mt_Eye_Inner` | `ns_param_color2`, as Link's eyes |
 
 A part with no colour is never written, so what the game itself puts there stays. A colour taken off puts the file's
-value back. Not done: young Epona, the leg hair and hooves, and a pick of another horse model.
+value back. Before Epona is yours, the ranch's own Epona is the one found, so she shows your colours. Not done: young Epona, the leg hair and hooves, and a pick of another horse model.
 
 ### Character Select's options on Link (look-link-cs, player report 293)
 

@@ -998,7 +998,7 @@ TEST_CASE("HorseLook: coat, mane and tail, saddle and eyes on their own material
     CHECK(f.calls == after);
 }
 
-TEST_CASE("HorseLook: a horse made again gets its colours again, a model without a saddle gets the rest") {
+TEST_CASE("HorseLook: a value the game put back is set again, a model without a saddle gets the rest") {
     FakeGame f({{"Mt_Body", 1, 1, {"p_model_blend_color"}}, {"Mt_Eye_Inner", 1, 1, {"x", "y", "ns_param_color2"}}});
     f.set_writes = true;
     const Game g = f.AsGame();
@@ -1007,7 +1007,7 @@ TEST_CASE("HorseLook: a horse made again gets its colours again, a model without
     c.coat = 0x102030u, c.saddle = 0xFF0000u;
     horse.Frame(g, FakeGame::kActor, FakeGame::kCell, c);
     REQUIRE(f.sets.size() == 1);
-    const std::array<float, 4> file{0.1f, 0.2f, 0.3f, 0.75f};   // the copy made again: the file's value
+    const std::array<float, 4> file{0.1f, 0.2f, 0.3f, 0.75f};   // the game put it back: the file's value
     f.W(FakeGame::Rec(0) + 0xA00, file.data(), 16);
     horse.Frame(g, FakeGame::kActor, FakeGame::kCell, c);
     REQUIRE(f.sets.size() == 2);
