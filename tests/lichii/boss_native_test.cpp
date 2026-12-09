@@ -5449,3 +5449,80 @@ TEST_CASE("native boss: fix-discord-u16-b1-3: a held owner's verb the copy is no
     CHECK(t.Totals().part_held_already == 0);
     CHECK(t.Totals().part_hold_own == 0);
 }
+
+namespace {
+
+// fix-boss-hold-multiverb: a copy at brain verb 4 whose part is dying here, its owner's verbs `held` queued (seqs from
+// 4), then its own game goes to `own` with the part still dying. Returns the SetBrainVerb verbs called after that
+// (each one taken by the game) over 20 steps.
+std::vector<std::uint32_t> HeldChainThenOwn(Table& t, const std::vector<std::int32_t>& held, std::int32_t own) {
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    FakeGuest g;
+    std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    t.SetPartsDying({kActor});
+    std::vector<BossChange> recent;
+    std::uint32_t seq = 4;
+    for (const std::int32_t v : held) {
+        recent.push_back(BossChange{seq++, BossBrain{v, false}});
+    }
+    t.Receive(kActor, BossBsa{seq - 1, held.back(), std::nullopt, recent});
+    for (int i = 0; i < 10; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    CHECK(t.CopiesHeldForParts() == std::vector<std::uint64_t>{kActor});
+    at = own;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    std::vector<std::uint32_t> called;
+    bool made = false;
+    for (int i = 0; i < 20; ++i) {
+        auto c = t.Step(g, std::exchange(made, false), 0, kMain);
+        if (c) {
+            called.push_back(c->x[1]);
+            at = static_cast<std::int32_t>(c->x[1]);
+            g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);  // (the game took it)
+            made = true;
+        }
+    }
+    CHECK(t.CopiesHeldForParts().empty());
+    CHECK(t.Totals().part_hold_own == 1);
+    return called;
+}
+
+}  // namespace
+
+TEST_CASE("native boss: fix-boss-hold-multiverb: 2 held owner's verbs, its own game at the last: neither forced") {
+    // Review watch (review-fix-discord-u16-b1-3 note 2): held 5 then 6, its own game goes to 6 by itself. Before:
+    // 5 was forced (back a phase), then 6 forced again (that phase started a second time).
+    Table t;
+    CHECK(HeldChainThenOwn(t, {5, 6}, 6).empty());
+    CHECK(t.Totals().part_held_already == 2);
+}
+
+TEST_CASE("native boss: fix-boss-hold-multiverb: 3 held owner's verbs, its own game at the middle: only the last goes in") {
+    Table t;
+    CHECK(HeldChainThenOwn(t, {5, 6, 7}, 6) == std::vector<std::uint32_t>{7});
+    CHECK(t.Totals().part_held_already == 2);
+}
+
+TEST_CASE("native boss: fix-boss-hold-multiverb: 3 held owner's verbs, its own game at the last: none forced") {
+    Table t;
+    CHECK(HeldChainThenOwn(t, {5, 6, 7}, 7).empty());
+    CHECK(t.Totals().part_held_already == 3);
+}
+
+TEST_CASE("native boss: fix-boss-hold-multiverb: its own game at the first of 2: the owner's later one still goes in once") {
+    Table t;
+    CHECK(HeldChainThenOwn(t, {5, 6}, 5) == std::vector<std::uint32_t>{6});
+    CHECK(t.Totals().part_held_already == 1);
+}
+
+TEST_CASE("native boss: fix-boss-hold-multiverb: an owner's chain back to the same verb: only up to the first is passed") {
+    // 5, 6, 5 with its own game at 5: it reached the first 5 only; the owner's 6 and its 5 after are new to it.
+    Table t;
+    CHECK(HeldChainThenOwn(t, {5, 6, 5}, 5) == std::vector<std::uint32_t>{6, 5});
+    CHECK(t.Totals().part_held_already == 1);
+}
