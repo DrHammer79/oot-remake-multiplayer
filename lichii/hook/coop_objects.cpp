@@ -2327,7 +2327,7 @@ private:
         }();
         const bool on = !off && main_base != 0 && CoopPvpNativeGame::On();
         const std::uint8_t player = on ? CoopFairy::NaviTargetNow(guest, main_base) : 0;
-        NaviPosBodies(guest, player);
+        NaviPosBodies(guest, on, player);
         const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
         const std::uint64_t field_at = CoopNaviOverride::FieldAt(read, main_base);
         if (on && field_at == 0 && !navi_manager_missing_said_) {
@@ -2347,34 +2347,55 @@ private:
     }
 
     // design-fix-494 option C (coop_navi_pos.h): the body ids for the wrap of Navi's fly-to point (patch 0075), which
-    // reads them on any thread; never our own Link's id. fix-owner5c-u4: only the shown bodies (aim + live _Pvp, never a
-    // parked one 500 m under the map) of the player our ZL lock holds (`held`, NaviTargetNow: CoopNaviState::HeldPlayer).
-    // No held lock, PvP off, no session, LICHII_COOP_NAVI_STATE=0 (held 0): empty, the wrap does nothing, her own pick of
-    // a near player is not turned into an enemy to fly over.
-    static void NaviPosBodies(CoopPuppet::Guest& guest, std::uint8_t held) {
-        std::vector<CoopNaviPos::Candidate> bodies;
-        if (held != 0 && held <= coop::protocol::kMaxPlayers) {
+    // reads them on any thread; never our own Link's id. fix-owner5c-u4: only the body DRAWN at their place
+    // (LivePvpAimActor; round 2: never LivePvpActor, which can be a plain puppet hidden for a hide) of the player our ZL
+    // lock holds (`held`, NaviTargetNow: CoopNaviState::HeldPlayer) turns Enemy. Round 2 (review item 1): every other
+    // player's body NOT drawn at their place (parked twin or donor, a lift's spare, a hidden plain puppet) goes in the
+    // parked list, held lock or not: round 3, the wrap measures a slot on one from our Link's root (TheLinkPlace), so
+    // her own pick of a body 500 m away never takes her there. PvP off, no session, LICHII_COOP_NAVI_STATE=0 (`on` false): both empty.
+    static void NaviPosBodies(CoopPuppet::Guest& guest, bool on, std::uint8_t held) {
+        std::vector<CoopNaviPos::Candidate> shown, all;
+        if (on) {
             const auto& director = CoopPuppet::TheDirector();
-            const auto parked = director.LivePvpParkedActors(held);
-            for (const u64 a : {director.LivePvpAimActor(held), director.LivePvpActor(held)}) {
+            const auto add = [&guest](std::vector<CoopNaviPos::Candidate>& to, std::uint8_t n, u64 actor, bool parked) {
                 CoopNaviPos::Candidate c;
-                c.player = held;
-                c.parked = std::find(parked.begin(), parked.end(), a) != parked.end();
-                if (a != 0 && guest.Read(a + CoopPvpNative::kActorId, &c.id, sizeof c.id)) bodies.push_back(c);
+                c.player = n;
+                c.parked = parked;
+                if (actor != 0 && guest.Read(actor + CoopPvpNative::kActorId, &c.id, sizeof c.id)) to.push_back(c);
+            };
+            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+                const u64 aim = director.LivePvpAimActor(n);
+                add(all, n, aim, false);
+                if (n == held) add(shown, n, aim, false);
+                if (const u64 live = director.LivePvpActor(n); live != aim) add(all, n, live, true);
+                add(all, n, director.LivePvpParkedActor(n), true);
+                for (const u64 a : director.LivePvpParkedActors(n)) add(all, n, a, true);
             }
         }
-        const std::vector<std::uint32_t> ids = CoopNaviPos::HeldBodyIds(held, bodies);
+        const std::vector<std::uint32_t> ids = CoopNaviPos::HeldBodyIds(held, shown);
+        const std::vector<std::uint32_t> parked = CoopNaviPos::ParkedBodyIds(all);
         static CoopNaviPos::PublishLog publish_log;  // one caller: NaviOverrideFrame (calc thread)
-        if (const auto line = publish_log.Line(held, ids.size())) LOG_INFO(Core, "{}", *line);
+        if (const auto line = publish_log.Line(held, ids.size(), parked.size())) LOG_INFO(Core, "{}", *line);
+        std::uint32_t own = CoopNaviPos::kNoId;
+        const auto link = OurLinkActor();
+        if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
+        std::array<float, 3> root{};
+        if (on && link && *link != 0 && guest.Read(*link + CoopNaviPos::addr::kActorPosition, root.data(), sizeof root) &&
+            CoopNaviPos::Finite(root)) {
+            CoopNaviPos::TheLinkPlace().Publish(root);
+        } else {
+            CoopNaviPos::TheLinkPlace().Clear();
+        }
+        if (parked.empty()) {
+            CoopNaviPos::TheParked().Clear();
+        } else {
+            CoopNaviPos::TheParked().Publish(parked, own);
+        }
         if (ids.empty()) {
             CoopNaviPos::TheBodies().Clear();
-            return;
+        } else {
+            CoopNaviPos::TheBodies().Publish(ids, own);
         }
-        std::uint32_t own = CoopNaviPos::kNoId;
-        if (const auto link = OurLinkActor(); link && *link != 0) {
-            guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
-        }
-        CoopNaviPos::TheBodies().Publish(ids, own);
     }
 
     // Gap 7: every live _Pvp body's Life component (both bodies of a player, so each stays held over every
