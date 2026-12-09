@@ -1839,6 +1839,24 @@ TEST_CASE("an emote has its number, channel and layout, and only a known range o
   CHECK(encode(Emote{17, 1}, out) == Error::bad_value);
 }
 
+TEST_CASE("a name change has its number, channel and layout, and holds a name") {
+  CHECK(static_cast<int>(MessageType::player_name) == 630);
+  CHECK(channel_of(MessageType::player_name) == kChannelSession);
+  CHECK(may_send(Sender::client, MessageType::player_name));
+  CHECK(may_send(Sender::server, MessageType::player_name));
+  Message n = PlayerName{0, "Zelda"};
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(set_sender(n, 7));
+  CHECK(sender_of(n) == 7);
+  Message back;
+  REQUIRE(decode(must_encode(PlayerName{16, "Zelda"}), back) == Error::none);
+  CHECK(std::get<PlayerName>(back) == PlayerName{16, "Zelda"});
+  Bytes out;
+  CHECK(encode(PlayerName{0, ""}, out) != Error::none);
+  CHECK(encode(PlayerName{0, std::string(kMaxNicknameChars + 1, 'a')}, out) != Error::none);
+  CHECK(encode(PlayerName{17, "a"}, out) != Error::none);
+}
+
 TEST_CASE("a player's look has its number, channel and layout, each part once") {
   CHECK(static_cast<int>(MessageType::player_look) == 430);
   CHECK(channel_of(MessageType::player_look) == kChannelSession);
