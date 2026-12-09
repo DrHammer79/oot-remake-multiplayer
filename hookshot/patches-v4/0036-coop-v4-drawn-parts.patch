@@ -1,6 +1,6 @@
 coop: v4 drawn write-back parts on the B-tree write history too (row 379; v3 0061 on v4)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0034 (0034 touches other files). Apply with: git apply hookshot/patches-v4/0035-coop-v4-drawn-parts.patch
+Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0035 (0034 and 0035 touch other files). Apply with: git apply hookshot/patches-v4/0036-coop-v4-drawn-parts.patch
 
 Row 379 (a picture flashing as the pause menu opens): a GPU buffer write over a finalized drawn 1920 x 1080 target
 makes the texture cache upload it again, whole, from guest memory ("vk: upload over a drawn image ... a GPU buffer
@@ -86,7 +86,7 @@ index 714a877fa..d321b17fd 100644
 +    // parts it took (uploaded_parts). More than kMaxParts: one part covering them all. parts_whole (a write from another
 +    // segment after the draw): the whole image is taken. draw_frame: the present the last draw was in
 +
-+public:   // (patches-v4 0035: GpuWriteHistoryBTree keeps the same parts)
++public:   // (patches-v4 0036: GpuWriteHistoryBTree keeps the same parts)
 +    static constexpr std::size_t kMaxParts = 16;
 +    struct Part {
 +        uint64_t lo, hi, value;
@@ -246,7 +246,7 @@ index eaddca04a..8e7bce16e 100644
          uint64_t first_write = 0;
          Position draw{};
          Position write{};
-+        // (oot-remake-multiplayer row 379, patches-v4 0035: as GpuWriteHistory::Image's, patch 0061) the bytes buffer
++        // (oot-remake-multiplayer row 379, patches-v4 0036: as GpuWriteHistory::Image's, patch 0061) the bytes buffer
 +        // writes replaced after the last draw, each with its timeline value (image offsets); parts_whole: the whole image
 +        uint64_t draw_frame = 0;
 +        std::vector<GpuWriteHistory::Part> parts;
@@ -360,7 +360,7 @@ index eaddca04a..8e7bce16e 100644
          return res;
      }
  
-+    // (row 379, patches-v4 0035: GpuWriteHistory::written_parts / uploaded_parts on the B-tree's images)
++    // (row 379, patches-v4 0036: GpuWriteHistory::written_parts / uploaded_parts on the B-tree's images)
 +    bool written_parts(uint64_t lo, uint64_t hi, uint32_t id, uint64_t upto, std::vector<std::pair<uint64_t, uint64_t>>& out) const {
 +        out.clear();
 +        if (lo >= hi || !id) return false;
@@ -478,7 +478,7 @@ index 83621acbc..6831bc3dd 100644
  #include "evict_retire.h"
  #include "sieve_evict.h"
  #include "gpu_write_history.h"
-+#include "drawn_parts.h"   // (oot-remake-multiplayer row 379, patches-v4 0035)
++#include "drawn_parts.h"   // (oot-remake-multiplayer row 379, patches-v4 0036)
  #include "tex_btree_get_fast.h"
  #include "wrote_regions.h"
  #include "keep_rendered.h"
@@ -486,7 +486,7 @@ index 83621acbc..6831bc3dd 100644
      static const int env = parse_tex_btree_fast_env();
      return env;
  }
-+// (oot-remake-multiplayer row 379, patches-v4 0035) the uploads of a drawn image a GPU buffer wrote over: how many took
++// (oot-remake-multiplayer row 379, patches-v4 0036) the uploads of a drawn image a GPU buffer wrote over: how many took
 +// only the written parts (the rest keeps its drawn texels) and how many the whole image from guest memory (no parts known:
 +// a write from another segment, or none done yet). 20 lines, then every 500th. History mode 1 (the B-tree) is v4's default
 +static void drawn_parts_count(int mode, bool parts) {
@@ -566,7 +566,7 @@ index 83621acbc..6831bc3dd 100644
 +    // picture came back over the 1920 x 1080 target at the pause menu's opening
 +    bool drawn_partial = false;
 +    if (gpu_dirty && tex->gpu_written && !tex->sparse) {
-+        {   // (patches-v4 0035: from the history that answers in this mode, as gpu_wrote_into)
++        {   // (patches-v4 0036: from the history that answers in this mode, as gpu_wrote_into)
 +            std::lock_guard lk(gpu_wrote_mu);
 +            const int mode = tex_btree_fast_cur_mode();
 +            sync_gpu_wrote_mode_locked(mode);
@@ -626,7 +626,7 @@ index 83621acbc..6831bc3dd 100644
      sync_gpu_wrote_mode_locked(mode);
 -    if (mode != 1) gpu_wrote.drew(tex->id, tex->gpu, end, rec_value);
 -    if (mode != 0) gpu_wrote_btree.drew(tex->id, tex->gpu, end, rec_value);
-+    if (mode != 1) gpu_wrote.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);   // (frame: row 379, patches-v4 0035)
++    if (mode != 1) gpu_wrote.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);   // (frame: row 379, patches-v4 0036)
 +    if (mode != 0) gpu_wrote_btree.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);
      tex->gpu_draw_value = rec_value;
  }

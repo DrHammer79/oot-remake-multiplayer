@@ -81,9 +81,9 @@ Esc is the module's Back (the window stays when Back went somewhere, closes when
 listening at ...`, `connected`, `disconnected`. Tests: `tests/hookshot/ui_ipc_test.cpp`, the mod's
 `test/window.test.ts` (`Longshot.exe mod test` in `game/mods/squadala` of a v4 tree, over a fake module).
 
-**Two renderer rows (v4, P4 group G6).** `0034` (row 502, v3 0077): every `nvnCommandBuffer*` call of
+**Two renderer rows (v4, P4 group G6).** `0035` (row 502, v3 0077): every `nvnCommandBuffer*` call of
 `host/nvn_native.c` goes through one null guard, so the game ending a null command buffer (two jobs on overflow slot 0)
-no longer crashes the host; the guard logs "row 502 guard" with the slot counts. `0035` (row 379, v3 0061): a drawn
+no longer crashes the host; the guard logs "row 502 guard" with the slot counts. `0036` (row 379, v3 0061): a drawn
 image takes back only the parts a GPU buffer wrote, on both write histories (the B-tree one is v4's default), instead
 of a whole upload over what was drawn; "vk: drawn parts (row 379)" counts it. See [longshot4.md](longshot4.md) 2.8.
 

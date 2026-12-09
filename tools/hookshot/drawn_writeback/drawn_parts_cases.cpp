@@ -3,7 +3,7 @@
 // compiles it with -I <patched source>/gpu/vk (the Linux AppImage ships no tests/).
 #include "gpu_write_history.h"
 #include "drawn_parts.h"
-// (v4, patches-v4 0035) -DDRAWN_HISTORY_BTREE: the same cases on GpuWriteHistoryBTree (tex_btree_get_fast.h), the history
+// (v4, patches-v4 0036) -DDRAWN_HISTORY_BTREE: the same cases on GpuWriteHistoryBTree (tex_btree_get_fast.h), the history
 // v4 runs by default (RX_VK_TEX_BTREE_GET_FAST unset = mode 1), and the parts kept across its bridge to the legacy one
 #ifdef DRAWN_HISTORY_BTREE
 #include "tex_btree_get_fast.h"
