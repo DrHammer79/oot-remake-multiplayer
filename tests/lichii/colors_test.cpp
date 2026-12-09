@@ -755,3 +755,47 @@ TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose,
     CHECK(p.Wants(10100, body_of, pose_ok).size() == 1);  // its time over: the 0
     CHECK(p.TakePoseNotes().empty());  // a nut's look makes no pose notes
 }
+
+TEST_CASE("player stuns F1: the pose is read on the shown body, a donor while the real Player is parked (owner5c u3)") {
+    using CoopColors::PlayerStuns;
+    using SlotView = CoopPuppet::Director::SlotView;
+    // P2's real Player (slot 2) parked with a stale 'Wait'; its _Pvp donor P66 is the shown body and plays the pose
+    std::vector<SlotView> slots(2);
+    slots[0].number = 2;
+    slots[0].actor = 0x200;
+    slots[0].anim_name = "Wait";
+    slots[0].parked = true;
+    slots[1].number = CoopPuppet::kDonorBase + 2;
+    slots[1].actor = 0x6600;
+    slots[1].anim_name = "Wait";
+    const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x6600 : 0; };  // LivePvpActor(2)
+    const auto pose_ok = [&](std::uint8_t k) {
+        const std::string* anim = CoopColors::ShownAnim(slots, body_of(k));
+        return anim != nullptr && CoopColors::IsParalysisPose(*anim);
+    };
+    CHECK(CoopColors::ShownAnim(slots, 0) == nullptr);
+    CHECK(CoopColors::ShownAnim(slots, 0x999) == nullptr);
+    PlayerStuns p;
+    p.Start(2, 0, 2000, true);
+    CHECK(p.Wants(10, body_of, pose_ok).empty());
+    slots[1].anim_name = "DamageShock";  // the donor plays the stun; the parked Player stays 'Wait'
+    auto w = p.Wants(300, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x6600);
+    CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].seen);
+    // the parked Player playing it while the donor is shown does not count
+    p.EndAll();
+    CHECK(p.TakePoseNotes().empty());
+    slots[1].anim_name = "Wait";
+    slots[0].anim_name = "DamageShock";
+    p.Start(2, 5000, 2000, true);
+    CHECK(p.Wants(5100, body_of, pose_ok).empty());
+    // own body shown (twin, not parked): the same lookup finds slot 2
+    const auto own = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
+    const std::string* a = CoopColors::ShownAnim(slots, own(2));
+    REQUIRE(a != nullptr);
+    CHECK(*a == "DamageShock");
+}
