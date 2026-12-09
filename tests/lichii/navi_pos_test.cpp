@@ -4,7 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <limits>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "coop_navi_pos.h"
@@ -234,13 +236,117 @@ TEST_CASE("navi pos: the publish line comes once per change") {
     CHECK_FALSE(log.Line(0, 0));  // solo / PvP off / no lock yet: quiet
     const auto held = log.Line(2, 2);
     REQUIRE(held);
-    CHECK(*held == "coop: navi pos: bodies published for P2 (held): 2 body(ies), none parked");
+    CHECK(*held == "coop: navi pos: bodies published for P2 (held): 2 shown body(ies); 0 parked body(ies): she waits by "
+                   "our Link on them");
     CHECK_FALSE(log.Line(2, 2));
     const auto none = log.Line(0, 0);
     REQUIRE(none);
-    CHECK(*none == "coop: navi pos: bodies published: none (no held lock)");
+    CHECK(*none == "coop: navi pos: bodies published: none (no held lock); 0 parked body(ies): she waits by our Link on "
+                   "them");
+    const auto parked = log.Line(0, 0, 2);  // a change in the parked list alone is said too
+    REQUIRE(parked);
+    CHECK(parked->find("; 2 parked body(ies)") != std::string::npos);
+    CHECK_FALSE(log.Line(0, 0, 2));
+    CHECK(log.Line(0, 0));  // the parked list empty again: said
     CHECK_FALSE(log.Line(0, 0));
     const auto empty = log.Line(3, 0);
     REQUIRE(empty);
     CHECK(empty->find("the held player has no shown body") != std::string::npos);
+}
+
+namespace {
+// Round 2 fakes: the game's Player chain and a parked slot (owner5c P1: 871 = P2's real Player twin, parked 500 m up).
+constexpr std::uint64_t kMain = 0x7100000000;
+constexpr std::uint64_t kLink = 0x50000;
+constexpr std::uint64_t kOut = 0x60000;  // x1, x2, x3 = kOut, kOut + 0x10, kOut + 0x20
+void PlayerChain(PosMemory& m, std::uint64_t link, std::uint32_t count = 40) {
+    m.Put<std::uint64_t>(kMain + addr::kGameSystemGot, 0x20000);
+    m.Put<std::uint64_t>(0x20000, 0x21000);                        // the game system
+    m.Put<std::uint64_t>(0x21000 + addr::kSystemPlayerHolder, 0x22000);
+    m.Put<std::uint32_t>(0x22000 + addr::kHolderCount, count);
+    m.Put<std::uint64_t>(0x22000 + addr::kHolderInner, 0x23000);
+    m.Put<std::uint64_t>(0x23000 + addr::kInnerPlayer, link);
+    m.Put<float>(link + addr::kLinkWaitPlace, 1.5f);
+    m.Put<float>(link + addr::kLinkWaitPlace + 4, 110.25f);
+    m.Put<float>(link + addr::kLinkWaitPlace + 8, -3.0f);
+}
+float F(const PosMemory& m, std::uint64_t at) {
+    float v = 0;
+    REQUIRE(m.Read(at, &v, sizeof v));
+    return v;
+}
+std::optional<std::uint32_t> Answer(PosMemory& m, const Bodies& parked, std::uint64_t slot, std::uint64_t our_link = kLink,
+                                    std::uint64_t x1 = kOut, std::uint64_t x2 = kOut + 0x10, std::uint64_t x3 = kOut + 0x20) {
+    return AnswerParked([&m](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); },
+                        [&m](std::uint64_t a, const void* i, std::size_t n) { return m.Write(a, i, n); }, kMain,
+                        our_link, slot, parked, x1, x2, x3);
+}
+}  // namespace
+
+TEST_CASE("navi pos round 2: a hidden plain puppet and every parked body are parked, the drawn one never") {
+    // P2: drawn 1292 (aim), parked twin 871, LivePvpActor a plain puppet hidden for a hide 1480 (not the aim);
+    // P3: a plain puppet hidden (aim 0, so only its parked entry) 900.
+    const std::vector<Candidate> all{{2, 1292, false}, {2, 871, true}, {2, 1480, true}, {2, 871, true},
+                                     {3, 900, true},   {2, kNoId, true}, {0, 5, true}};
+    CHECK(ParkedBodyIds(all) == std::vector<std::uint32_t>{871, 1480, 900});
+    // A body given as drawn (the aim) is never parked, even if a parked list still names it for a frame.
+    CHECK(ParkedBodyIds({{2, 1292, false}, {2, 1292, true}}).empty());
+    // Item 2: the held player's published (Enemy) bodies are the aim only; the hidden puppet is not among them.
+    CHECK(HeldBodyIds(2, {{2, 1292, false}}) == std::vector<std::uint32_t>{1292});
+}
+
+TEST_CASE("navi pos round 2: her pick of a parked body is answered with our Link's wait place (review item 1)") {
+    PosMemory m;
+    Bodies parked;
+    parked.Publish({871, 1480}, kOwn);
+    PlayerChain(m, kLink);
+    Slot(m, kSlot, kActorSlot, kPlayer, 871);
+    for (std::size_t i = 0; i < 3; ++i) m.Put<float>(kSlot + addr::kSlotSide[i], 0.5f + static_cast<float>(i));
+    SUBCASE("parked twin as her target (Player byte, no ZL): answered, the game's own Link branch") {
+        const auto id = Answer(m, parked, kSlot);
+        REQUIRE(id);
+        CHECK(*id == 871);
+        CHECK(F(m, kOut) == 1.5f);
+        CHECK(F(m, kOut + 4) == 110.25f);
+        CHECK(F(m, kOut + 8) == -3.0f);
+        CHECK(F(m, kOut + 0x10) == 0.5f);
+        CHECK(F(m, kOut + 0x18) == 2.5f);
+        CHECK(F(m, kOut + 0x20) == 0.0f);
+        CHECK(F(m, kOut + 0x28) == 0.0f);
+        CHECK(m.Byte(kSlot + addr::kSlotAffiliation) == kPlayer);  // the slot itself is never written
+    }
+    SUBCASE("the same with the Enemy byte (ZL held on that player): still answered") {
+        Slot(m, kSlot, kActorSlot, kEnemy, 871);
+        CHECK(Answer(m, parked, kSlot) == std::optional<std::uint32_t>(871));
+    }
+    SUBCASE("null outputs are not written (the game skips them too)") {
+        CHECK(Answer(m, parked, kSlot, kLink, 0, 0, 0));
+        CHECK(m.writes == 0);
+    }
+    SUBCASE("a shown body, our own Link, another kind, an empty list: the game runs") {
+        Slot(m, kSlot, kActorSlot, kPlayer, 1292);
+        CHECK_FALSE(Answer(m, parked, kSlot));
+        Slot(m, kSlot, kActorSlot, kPlayer, kOwn);
+        CHECK_FALSE(Answer(m, parked, kSlot));
+        Slot(m, kSlot, 1, kPlayer, 871);
+        CHECK_FALSE(Answer(m, parked, kSlot));
+        Slot(m, kSlot, kActorSlot, kPlayer, 871);
+        CHECK_FALSE(Answer(m, Bodies{}, kSlot));
+        CHECK_FALSE(Answer(m, parked, 0));
+        CHECK(m.writes == 0);
+    }
+    SUBCASE("the game's chain names another actor, no Player yet, or no Link from the calc thread: the game runs") {
+        CHECK_FALSE(Answer(m, parked, kSlot, kLink + 0x1000));
+        CHECK_FALSE(Answer(m, parked, kSlot, 0));
+        PlayerChain(m, kLink, 35);
+        CHECK_FALSE(Answer(m, parked, kSlot));
+        CHECK(m.writes == 0);
+    }
+    SUBCASE("a non-finite wait place or a refused write: nothing answered") {
+        m.Put<float>(kLink + addr::kLinkWaitPlace + 4, std::numeric_limits<float>::infinity());
+        CHECK_FALSE(Answer(m, parked, kSlot));
+        PlayerChain(m, kLink);
+        m.locked.insert(kOut + 0x10);
+        CHECK_FALSE(Answer(m, parked, kSlot));
+    }
 }

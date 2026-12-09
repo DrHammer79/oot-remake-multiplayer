@@ -4152,12 +4152,25 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // of her target slots (x0 the slot). For a slot holding ANOTHER player's body (the snapshot NaviOverrideFrame
         // publishes once a frame; never our own Link) its affiliation byte reads Enemy during the call, so her own AI
         // takes the manager's place (over the head) instead of the wait place beside the face; phase 1 puts Player
-        // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs.
-        // AI queries may run off the main thread: the held slot is per thread.
+        // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs,
+        // except fix-owner5c-u4 round 2: a slot holding another player's PARKED body (500 m away) is answered here with
+        // the function's own "our Link's wait place" branch (CoopNaviPos::AnswerParked; x0 1, what it always returns),
+        // so her own pick of it keeps her by our Link. AI queries may run off the main thread: the held slot is per thread.
         thread_local CoopNaviPos::Held held;
         const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
         const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
         if (phase == 0) {
+            if (const auto parked = CoopNaviPos::AnswerParked(
+                    read, write, CoopRuntime::MainBase(), CoopNaviPos::TheOurLink().load(std::memory_order_relaxed), x[0],
+                    CoopNaviPos::TheParked(), x[1], x[2], x[3])) {
+                static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
+                if (said_parked.exchange(*parked, std::memory_order_relaxed) != *parked) {
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: answered "
+                             "with our Link's wait place (she stays by our Link)", *parked);
+                }
+                x[0] = 1;
+                return 1;
+            }
             if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
                 if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
