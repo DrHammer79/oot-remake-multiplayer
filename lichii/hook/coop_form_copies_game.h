@@ -61,8 +61,10 @@ std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept;
 void LearnScreamKind(const std::array<std::uint32_t, 11>& kind);
 // design-form-damage D3 step 3, the game's Life step (any game thread): a hit on our Link (`on_form` false) or on our
 // form whose attacker is a live Foe copy is queued for PVP_HURT; true when `attacker` is one (whatever the sum).
+// design-owner5c-u10: a touch that took nothing (sum <= 0) is queued too, with why (CoopFormCopies::FoeMissWhy; `guard_on`
+// our Link's guard this frame, false for our form): said (FoeMissLine), and a guarded one goes out as PVP_HURT guarded.
 bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std::int32_t> life_after,
-                    std::uint32_t strength, bool on_form);
+                    std::uint32_t strength, bool on_form, bool guard_on = false);
 // The present thread (CoopPvpNativeGame's Frame): the PVP_HURTs of the Foe hits queued since the last call, each
 // logged ("form foe: ...", CoopFormCopies::FoeHitLine).
 std::vector<coop::protocol::PvpHurt> TakeFoeHurts();

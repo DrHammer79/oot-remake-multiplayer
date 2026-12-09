@@ -89,6 +89,7 @@
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"  // design-forms-native-463 P1 (c): IsForm, ChosenKind (our form's hits)
+#include "coop_form_copies_game.h"  // design-owner5c-u10: FoeCopyOf (a Foe's contact on a copy)
 #include "coop_emote_body.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
@@ -6560,18 +6561,41 @@ private:
             ReaderGuest guest(r);
             // Row 388: any piece our Link holds (not only slot 0's sword) is our Link's hit.
             hit.from.our_link = IsOrHolds(guest, link, attacker);
-            // design-form-attack A3m step 2: our live enemy form's own attack on a copy is ONLY shown here: no strike.
-            // The victim's game shows our form as its Foe copy (CoopFormFoe_<X>), whose swing is the enemy's own hit
-            // on their real Link (design-form-attack Part C mechanism 2). Said once per kind.
-            if (!hit.from.our_link && IsOurForm(guest, attacker)) {
-                ++pvp_form_hits_;
-                const auto* kind = CoopEnemyForms::KindOf(CoopEnemyFormsGame::ChosenKind());
-                const std::string_view enemy = kind ? kind->enemy : std::string_view("kind not known");
-                if (pvp_form_kinds_.insert(enemy).second) {
-                    LOG_INFO(Core, "coop: pvp native: form hit on P{}'s copy ({}): shown only, no strike (their game's "
-                                   "foe copy makes the hit; {} so far)", n, enemy, pvp_form_hits_);
+            // design-form-attack A3m step 2 / design-owner5c-u10: a form's contact on a copy (our live form or a piece
+            // it holds, or another player's Foe copy or its piece) is no strike and took nothing here (its Life step
+            // set the sum to 0: no flinch). The victim's game is the one judge: its Foe copy's swing is the enemy's own
+            // hit on their real Link, and its PVP_HURT replays the flinch here (CoopPvpNativeGame, ReplayFormHurt)
+            // with this contact's kind words. Said once per kind.
+            if (!hit.from.our_link) {
+                std::optional<std::uint8_t> former;
+                if (IsOurForm(guest, attacker)) {
+                    former = std::uint8_t{0};
+                } else {
+                    former = FormerOfAttacker(guest, attacker);
                 }
-                continue;
+                if (former) {
+                    coop::protocol::PvpKind words{};
+                    for (std::size_t i = 0; i < words.size(); ++i) {
+                        words[i] = (*rec)[CoopHitReplay::kRecKind + i];
+                    }
+                    words = CoopPvpNative::StrikeKind(words, (*rec)[CoopHitReplay::kRecStrength]);
+                    CoopPvpNative::Vec3 place{};
+                    std::memcpy(place.data(), &(*rec)[CoopHitReplay::kRecPlace], 12);
+                    CoopPvpNativeGame::NoteFormSwing(*former, n, words, place);
+                    ++pvp_form_hits_;
+                    std::string_view enemy = "Foe copy";
+                    if (*former == 0) {
+                        const auto* kind = CoopEnemyForms::KindOf(CoopEnemyFormsGame::ChosenKind());
+                        enemy = kind ? kind->enemy : std::string_view("kind not known");
+                    }
+                    if (pvp_form_kinds_.insert(enemy).second) {
+                        LOG_INFO(Core, "coop: pvp native: form contact on P{}'s copy ({}{}): no strike, took nothing here "
+                                       "(the victim's game judges; its PVP_HURT replays the flinch; {} so far)", n,
+                                 *former == 0 ? "our form " : "P" + std::to_string(*former) + "'s ", enemy,
+                                 pvp_form_hits_);
+                    }
+                    continue;
+                }
             }
             // Gap 8: one of our shots, blasts or casts names its made object (or is a cast): sent as a strike.
             std::optional<CoopProjectiles::OwnShots::Shot> shot;
@@ -8850,6 +8874,27 @@ void NoteOurLinkStepHit(std::uint64_t id, const std::array<std::uint32_t, 0x98 /
     if (TheLinkStepHits().size() < 16) {  // (a walk every two frames takes them; more would be a stuck walk)
         TheLinkStepHits().push_back({id, record, sum, SteadyNowMs()});
     }
+}
+
+std::optional<std::uint8_t> FormerOfAttacker(CoopPuppet::Guest& guest, std::uint64_t attacker) {
+    if (attacker == 0) {
+        return std::nullopt;
+    }
+    if (const u64 form = CoopEnemyFormsGame::OurFormActor();
+        (form != 0 && IsOrHolds(guest, form, attacker)) || CoopEnemyFormsGame::IsForm(BsaOfActor(guest, attacker))) {
+        return std::uint8_t{0};
+    }
+    if (const auto foe = CoopFormCopiesGame::FoeCopyOf(attacker)) {
+        return *foe;
+    }
+    // A piece a Foe holds (an Iron Knuckle's axe, a Lizalfos' blade): its Foe is that player's LivePvpActor.
+    for (std::uint8_t m = 1; m <= coop::protocol::kMaxPlayers; ++m) {
+        const u64 body = CoopPuppet::TheDirector().LivePvpActor(m);
+        if (body != 0 && body != attacker && CoopFormCopiesGame::FoeCopyOf(body) == m && IsOrHolds(guest, body, attacker)) {
+            return m;
+        }
+    }
+    return std::nullopt;
 }
 
 void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<float, 3>& at,
