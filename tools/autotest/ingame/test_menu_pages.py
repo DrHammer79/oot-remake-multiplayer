@@ -12,10 +12,10 @@ where Longshot's menu carries no co-op tab (LongshotTabs 0) and takes a want onl
 gpu/vk/vk_menu.cpp coop_want < coop_tabs): the module said 'opened on a page' + 'test menu open join: asked' and no page
 ever came.
 
-Judged by state, not by picture (docs/playtest.md "menu"): `menu.minus` {open, tab, view} for the - menu (views main,
-join, host, lan = Find a game, menu = Settings and look, which shows co-op's own page natively, so its page word is
-`menu.coop.page`); `menu.coop` {open, tab, page} for Longshot's tab. Each page is shut again as a player shuts it: the
-- menu with B (a view back to main, then the menu shut: coop_pause_tab.cpp BackOf), Longshot's tab with `menu close`
+Judged by state, not by picture (docs/playtest.md "menu"): `menu.minus` {open, tab, view} for the - menu (view is "main"
+always since design-menu-ux G3b: the old views are gone; the tree's page other than main shows co-op's own page natively
+on the list, so its page word is `menu.coop.page`); `menu.coop` {open, tab, page} for Longshot's tab. Each page is
+shut again as a player shuts it: the - menu with B (a page back, then the menu shut: TreeFollow), Longshot's tab with `menu close`
 (HOS_COOP_MENU_WANT_CLOSE). No look of its own: the pages' looks are each row test's shots.
 """
 import os
@@ -31,15 +31,10 @@ OPEN_FRAMES = 90      # Longshot's menu takes the module's want at its next menu
 MINUS_OPEN_FRAMES = (8000 // 1000 + 2) * FPS
 PRESS = 8             # a press held 8 frames (as test_key_items / test_map_arrow)
 B_WAIT = 30           # after each B: the view or the strip's slide (kTapGapMs 400 is 12 frames)
-MOST_B = 3            # Settings and look / Join / Host / the browser -> main -> shut (BackOf goes to main)
-MINUS_VIEW_PAGE = {"main": "main", "join": "join", "host": "host", "lan": "find"}   # (view "menu": menu.coop.page)
-# The pages the - menu's Multiplayer tab shows in free play (coop_pause_tab_module.cpp ShowRunPage): its own views above,
-# and Settings and look's (view "menu", co-op's page natively): its rows' pages and Co-op settings' six groups (G2b,
-# design-menu-ux 3.1: the Co-op settings row, then the group's page). G2b's Your game / Invite / Game rules pages and
-# those below them have no - menu view yet (ShowRunPage: its main view): the free-play step opens only these.
-MINUS_MENU_PAGES = ("customize", "settings", "commands", "local",
-                    "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game")
-MINUS_PAGES = tuple(p for p in PAGES if p in tuple(MINUS_VIEW_PAGE.values()) + MINUS_MENU_PAGES)   # (PAGES' order)
+MOST_B = 3            # a Co-op settings group -> Settings -> main -> shut (TreeFollow: B one page back)
+# The pages the - menu's Multiplayer tab shows in free play (coop_pause_tab_module.cpp ShowRunPage): every page of the
+# tree (G3b: ShowRunPage opens any page, as its button would; the old views are gone).
+MINUS_PAGES = tuple(PAGES)
 # B #171 (gate-host170-182cd53b-2 07:28, row170-host-page-B.png = the Map tab, Kakariko's map): menu.minus said the
 # Multiplayer tab (the game's tab index, CoopPauseTab MinusTab) while co-op's page still slid in over the Map page, whose
 # content showed; the shot came at present 7980, game-out-B.txt.2:4325, before 'the Map page's content under the - menu's
@@ -67,8 +62,7 @@ def page_shown(st):
     menu = (st or {}).get("menu") or {}
     minus, coop = menu.get("minus") or {}, menu.get("coop") or {}
     if minus.get("open") and minus.get("tab") == "multiplayer":
-        view = minus.get("view")
-        return "minus", (coop.get("page") if view == "menu" and coop.get("open") else MINUS_VIEW_PAGE.get(view, view))
+        return "minus", (coop.get("page") if coop.get("open") else "main")   # (view is "main" always, G3b)
     if coop.get("open"):
         return "longshot", coop.get("page")
     return None
@@ -127,9 +121,9 @@ def close_menu(pair, x):
                max_frames=OPEN_FRAMES)
 
 
-@pytest.mark.budget(600)   # (18 pages x (the - menu's run <= 10 s + 3 B) in free play)
+@pytest.mark.budget(700)   # (22 pages x (the - menu's run <= 10 s + 3 B) in free play)
 @pytest.mark.row("B #138 bridge: every page of the Multiplayer tab opens on its own (menu open main, host, join, "
-                 "local, settings, commands, customize, find; G2b's Co-op settings groups set-you .. set-game), in the home "
+                 "local, settings, commands, customize, find; G2b's Co-op settings groups set-you .. set-game, the tree's other pages), in the home "
                  "F1's rule names (C #145)")
 def test_every_page_opens_on_its_own(pair):
     with pair.setup():

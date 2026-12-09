@@ -594,6 +594,10 @@ inline constexpr std::uint64_t kEncounterWaitUs = 1'500'000;
 bool IsRunTimeSpawn(std::string_view name);
 inline constexpr float kSpawnTwinReachM = 20.0f;
 inline constexpr std::uint64_t kSpawnTwinUs = 5'000'000;
+// fix-discord-u16-b1-3: a boss part's own death here names its boss (BossesWithPartsDying) for this long at most
+// from its first life-0 read on our walk: Barinade's jellyfish is gone ~2 s after it; a part left at 0 longer is a
+// step of its fight (Kotake/Koume at the fusion), not a death in the way of the next phase.
+inline constexpr std::uint64_t kPartDyingUs = 3'000'000;
 // Player report 200 (Gerudo Fortress): an encounter is the game's whose logic made it. A copy of it in another game
 // stands for the owner's enemy; its death there runs that game's own consequences of an encounter that game never
 // began. The jail guard (Enemy_MiddleBoss_GerudoThief*) is the case: the cell's logic
@@ -1197,6 +1201,11 @@ public:
         std::array<std::uint32_t, coop::protocol::kStrikeKindWords> kind{};
     };
     std::vector<LinkStrike> TakeLinkStrikes() { return std::exchange(strikes_, {}); }
+    // fix-owner5c-u9: the kind words of the newest real scream seen here (our own screamer's on our Link, or another
+    // game's shared one), for a formed player's Foe copy's scream (CoopFormCopiesGame::LearnScreamKind).
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> ScreamKindSeen() const {
+        return scream_kind_;
+    }
 
     // Issue 200 (npc-anim). Present thread, before Tick: whether our Link is
     // in an event (a cutscene or a talk, PlayerReading::event_running). While
@@ -1602,6 +1611,10 @@ public:
     // The owner of the copy at `address` said it died: its life 0 in the owner's samples, or its
     // ObjectRemove dead (one boss death for everyone: the copy's Life step lets it die then).
     bool OwnerSaysDead(std::uint64_t address) const;
+    // fix-discord-u16-b1: the bosses (their actor addresses) one of whose parts (IsBossPart) is dying in our game:
+    // read at life 0 here and on our walk this tick (its own death not over: the game has not deleted it yet). Each once.
+    // fix-discord-u16-b1-3: only a part our walk read alive and then at 0 (a death here), for kPartDyingUs from that.
+    std::vector<std::uint64_t> BossesWithPartsDying() const;
     // Report 200: the copy at `address` (a director's copy of another player's late encounter) is to die now, and
     // it is one that never dies by its own death here (CopyGoesWithoutDeath): it goes so from now on (deleted
     // with the dead ones, never given its killing life, left out of the boss sync; its kill stays remembered for an
@@ -1810,6 +1823,11 @@ private:
         bool received_seed = false;
         // Our own hit took its life to 0 here (the DAMAGE resend's mark).
         std::uint64_t killed_at = 0;
+        // fix-discord-u16-b1-3 (BossesWithPartsDying): read alive (life > 0) on our walk once, and when our walk
+        // then first read it at life 0 (0: not since it was last alive). A part that is at 0 from its start here
+        // (Meg's dummies, Gohma's eggs) never died here.
+        bool walk_alive = false;
+        std::uint64_t walk_zero_at = 0;
         // Issue 133: resends of a DAMAGE for a copy we killed here, and when
         // its owner said it died (OBJECT_REMOVE dead; 0 = not said).
         int resent = 0;
@@ -2029,6 +2047,7 @@ private:
     };
     std::vector<LinkHit> link_hits_;
     std::vector<LinkStrike> strikes_;
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> scream_kind_;  // (ScreamKindSeen)
     bool in_event_ = false;  // issue 200: SetEvent
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)

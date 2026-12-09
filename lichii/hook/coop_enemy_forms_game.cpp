@@ -16,7 +16,9 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -120,22 +122,26 @@ ui::FormNames InstalledFormNames() {
     return names;
 }
 
-bool SwitchOnNow() {
-    static const bool on = [] {
+// forms-default-off-0140: the player's (in co-op the host's) switch, the Mods tab's "Enemy forms" (default off), or
+// LICHII_COOP_ENEMY_FORMS ("0" / "1"; read once) over it (coop_enemy_forms.h SwitchOn). Read live: the tab's value may
+// change at any time (a Set, the host's value coming or going); the frame ends a live form by it (Leave::switch_off).
+bool Wanted() {
+    static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
         std::size_t size = 0;
         if (_dupenv_s(&value, &size, "LICHII_COOP_ENEMY_FORMS") != 0 || value == nullptr) {
-            return ef::SwitchOn(nullptr);
+            return std::nullopt;
         }
-        const bool v = ef::SwitchOn(value);
+        std::string v(value);
         std::free(value);
         return v;
 #else
-        return ef::SwitchOn(std::getenv("LICHII_COOP_ENEMY_FORMS"));
+        const char* value = std::getenv("LICHII_COOP_ENEMY_FORMS");
+        return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return on;
+    return ef::SwitchOn(env ? env->c_str() : nullptr, ef::TabSwitch());
 }
 
 void Say(const std::string& text) {
@@ -248,6 +254,13 @@ Shared& TheShared() {
     return s;
 }
 
+// What the pad, the strip, the camera and the kill gate go by: the switch (Wanted), or our form not back to Link yet
+// (turned off while in a form: the frame's Session leaves with Leave::switch_off, then this is false).
+bool SwitchOnNow() {
+    const Shared& s = TheShared();
+    return Wanted() || s.on.load(std::memory_order_acquire) || s.switching.load(std::memory_order_acquire);
+}
+
 // fix-493 R4.1: the Anchor's ground window, told to the pad thread (before the open's call is made). An open starts
 // with no input seen.
 void GroundOut(bool on, bool closing) {
@@ -298,6 +311,23 @@ public:
                     // (any other answer: dropped, the pad goes on; review-0140-d. kActionNoSlot is momentary: the
                     // button stays live, review-0140-g)
                     driver_.Refused(result != bn::addr::kActionNoSlot);
+                }
+                if (asked_loco_ && asked_verb_ == ef::verb::kWait) {
+                    // design-owner5c-u8 (6): the Wait asks of a DRIFT window (taken / busy / refused).
+                    auto& count = taken                                     ? rest_asks_.taken
+                                  : result == bn::addr::kActionSlotBusy ? rest_asks_.busy
+                                                                        : rest_asks_.refused;
+                    ++count;
+                    const long long answer = static_cast<long long>(result);
+                    if (!taken && result != bn::addr::kActionSlotBusy &&
+                        std::find(wait_refused_noted_.begin(), wait_refused_noted_.end(), answer) ==
+                            wait_refused_noted_.end()) {
+                        // design-owner5c-u8 (5): once per form and answer.
+                        wait_refused_noted_.push_back(answer);
+                        Say("form loco: Wait refused (kind " + std::string(kind_->actor) + ", answer " +
+                            std::to_string(answer) + ", lasting " +
+                            (result != bn::addr::kActionNoSlot ? "yes" : "no") + ")");
+                    }
                 }
                 // design-forms-487 R1 (1): the first carry-on answer of each verb a form, logged; a carry-on is never
                 // sent to the others (their copy repeats the move itself, R1 (6)).
@@ -531,6 +561,9 @@ private:
             drift_.Reset();
             drift_noted_ = 0;
             drift_ended_noted_ = 0;
+            rest_asks_ = {};
+            wait_refused_noted_.clear();
+            move_body_noted_ = 0;
             carry_noted_.clear();
             drift_at_.clear();
             drift_off_.clear();
@@ -1104,10 +1137,13 @@ private:
                                 : std::string(", slot player unread")) +
                     ", finished " + (fin.finished ? (*fin.finished ? "yes" : "no") : "unread"));
             }
-        } else if (named && slot_ && !slot_->world &&
-                   (slot_->verb == ef::verb::kWait || slot_->verb == kind_->walk ||
-                    (kind_->run != 0 && slot_->verb == kind_->run)) &&
+        } else if (named && slot_ && !slot_->world && driver_.SlotVariant().empty() &&
+                   (slot_->verb == ef::verb::kWait ||
+                    ((slot_->verb == kind_->walk || (kind_->run != 0 && slot_->verb == kind_->run)) &&
+                     body_speed_ > Drift::kSpeed)) &&
                    (!move_end_at_ || frame_no_ - *move_end_at_ >= kRestLearnFrames)) {
+            // design-owner5c-u8 (4): only under a plain slot ask (Walk:Paralysis holds the walk verb: its Shout is no
+            // rest), and a walk / run frame only while the body moves (the walk's turn-in-place is no rest either).
             if (*command != rest_candidate_) {
                 rest_candidate_ = *command;
                 rest_run_ = 0;
@@ -1166,13 +1202,11 @@ private:
                 (ended->first_not_done ? ", first not-done at frame " + std::to_string(*ended->first_not_done)
                                        : std::string(", never not-done")) +
                 "; clips: " + (clips.empty() ? std::string("none read") : clips) + "; asks " +
-                std::to_string(ended->asks) + (ended->carry_refused ? " (a carry-on was refused)" : "");
-            if (ended->carry_stuck) {
-                // design-forms-487 R1 (5) + B2: asked once only for the rest of this form.
-                Say("form anim: carry-on did not step verb " + VerbText(ended->verb, ended->variant) + " (kind " +
-                    std::string(kind_->actor) + "): " + std::to_string(ended->asks) +
-                    " asks, no clip change, flag never true, result word 4: asked once from now on");
-            }
+                std::to_string(ended->asks) + (ended->carry_refused ? " (a carry-on was refused)" : "") +
+                // design-owner5c-u8 (8): which bound held at its end.
+                "; bound " + (ended->held_bound ? "4x" : "1x") + " (flag now " +
+                (ended->clip_done ? std::string(*ended->clip_done ? "true" : "false") : std::string("unread")) +
+                "), stepped " + (ended->stepped ? "yes" : "no");
             move_end_at_ = frame_no_;  // (F1 (2): no rest clip learned within kRestLearnFrames of a move's end)
             // An ability's end (design-form-move P1 (5), N2's check: its animation; else the kind's count, a row), with
             // the slot record's result word (design-form-actions-all F7 / N1: +0x78, 2 or 3 = finished, read each frame).
@@ -1303,13 +1337,25 @@ private:
                 CoopPuppet::Director::PlayingCommand(guest, form_).value_or(std::string("unread")) + ", body speed " +
                 Fixed(body_speed_) + " m/s" + SpeedClock() + " for " + std::to_string(Drift::kFrames) +
                 " frames; heading " + DriftHeading() + ", facing " + Deg(form_facing_) + "; " + LinkOffText() +
-                "; form masks now " + MasksText(guest) + "; Link controller state " + LinkStateText(guest));
+                "; form masks now " + MasksText(guest) + "; Link controller state " + LinkStateText(guest) +
+                RestAsksText());
         }
         if (drift_.run == 1) {
             drift_from_ = form_at_;  // (where this run started: the ended line's distance and heading)
         }
         if (was_drifting && !drift_.said) {
             DriftEnded(held ? "stick" : moving ? "move" : "slow", run_before);
+        }
+        if (drift_.run == 0) {
+            rest_asks_ = {};  // design-owner5c-u8 (6): counted per DRIFT run (from its first frame)
+        }
+        if (held && driver_.Playing() && move_body_noted_ < 8) {
+            // design-owner5c-u8 (7, P0): the body during a move with the stick held (Appear's slide: its own root
+            // motion, or Link's input reaching his controller under the form).
+            ++move_body_noted_;
+            Say("form move: body during " + VerbText(asked_verb_, asked_variant_) + ": speed " + Fixed(body_speed_) +
+                " m/s, heading " + DriftHeading() + ", facing " + Deg(form_facing_) + ", stick yaw " +
+                (p.stick_yaw ? Fixed(*p.stick_yaw) : std::string("none")) + ", " + LinkOffText());
         }
         if (!held) {
             return;
@@ -1502,7 +1548,24 @@ private:
         char m[24];
         std::snprintf(m, sizeof m, "%.2f", std::sqrt(static_cast<double>(dx * dx + dz * dz)));
         Say("form loco: DRIFT ended: " + std::to_string(frames) + " frames, " + m + " m, heading " +
-            Deg(ef::BearingDeg(dx, dz)) + ", facing " + Deg(form_facing_) + " (ended by: " + by + ")");
+            Deg(ef::BearingDeg(dx, dz)) + ", facing " + Deg(form_facing_) + " (ended by: " + by + ")" + RestAsksText());
+    }
+    // design-owner5c-u8 (6, P0): a DRIFT run's Wait asks (W1: none asked / refused; W2: taken, yet it glides).
+    struct RestAsks {
+        std::uint64_t taken = 0;
+        std::uint64_t busy = 0;
+        std::uint64_t refused = 0;
+    };
+    RestAsks rest_asks_;
+    std::vector<long long> wait_refused_noted_;  // (5): the Wait refusal answers logged this form
+    int move_body_noted_ = 0;                    // (7): the "form move: body during" lines this form
+    std::string RestAsksText() const {
+        char dy[24];
+        std::snprintf(dy, sizeof dy, "%.2f", static_cast<double>(form_at_[1] - drift_from_[1]));
+        return "; Wait asks " + std::to_string(rest_asks_.taken) + " taken, " + std::to_string(rest_asks_.busy) +
+               " busy, " + std::to_string(rest_asks_.refused) + " refused, wait_refused " +
+               (driver_.WaitRefused() ? "yes" : "no") + "; result word " + ResultText(result_word_) + "; dy " + dy +
+               " m";
     }
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
     int hit_refused_noted_ = 0;
@@ -1804,17 +1867,25 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
            std::optional<bool> adult, std::uint64_t now_ms) {
-    if (!SwitchOnNow()) {
-        static const bool said = [] {
-            Say(ef::kBuilt ? "off (LICHII_COOP_ENEMY_FORMS=0): the left stick press stays the game's"
-                           : "not in this build (CoopEnemyForms::kBuilt): the left stick press stays the game's");
-            return true;
-        }();
-        (void)said;
-        return;
-    }
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
+    const bool wanted = Wanted();
+    {
+        // forms-default-off-0140: each change of the switch, once (the Mods tab's Enemy forms; in co-op the host's).
+        static int said = -1;
+        if (said != static_cast<int>(wanted)) {
+            said = static_cast<int>(wanted);
+            Say(!ef::kBuilt ? "not in this build (CoopEnemyForms::kBuilt): the left stick press stays the game's"
+                : wanted    ? "on (Mods > Enemy forms, in co-op the host's; or LICHII_COOP_ENEMY_FORMS=1)"
+                            : "off (Mods > Enemy forms, the default; in co-op the host's): the left stick press stays "
+                              "the game's");
+        }
+    }
+    // Off: nothing runs, unless our form is still on or being cleared (turned off mid-form: the Session below leaves
+    // with Leave::switch_off, the next frames delete it and give the pad back).
+    if (!wanted && !f.session.On() && !f.switching && !f.drawing && !s.on.load(std::memory_order_acquire)) {
+        return;
+    }
     s.main_base.store(main_base, std::memory_order_release);
     g_event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
     g_menu.store(menu, std::memory_order_release);    // (design-form-move P1 (3) M3: a menu over play: Wait once)
@@ -1899,7 +1970,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.toggle_until_ms = 0;
         in.toggle = true;  // (still unknown: the Session refuses it, with its line)
     }
-    in.start.switch_on = main_base != 0;
+    in.start.switch_on = main_base != 0 && wanted;  // (off with a form on: Leave::switch_off, back to Link)
     // The chosen kind (row 0, the Stalchild, until ChooseKind picks another); kept for the form while it is on.
     const std::size_t chosen = std::min(s.chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1);
     const std::size_t kind_at = f.session.On() ? s.form_kind.load(std::memory_order_acquire) : chosen;

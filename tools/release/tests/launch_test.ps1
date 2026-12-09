@@ -113,6 +113,10 @@ try {
     [System.IO.File]::WriteAllText($opt, "auto_update = ask`r`nLICHII_COOP_PUPPET=1`r`n# EDEN_NX2_GPL=1`r`nEDEN_NX2_GPL = 1`r`nEDEN_OTHER=1`r`n")
     $o = Read-KitOptions $opt 6>$null
     Check ((($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',') -eq 'LICHII_COOP_PUPPET=1,EDEN_NX2_GPL=1') "coop-options.ini passes EDEN_NX2_* lines, not other EDEN_ ones [$(($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',')]"
+    # (coop-log-quiet: the owner's test kits write every log line with 'HOS_LOG_ALL = 1'; no other HOS_ line is passed)
+    [System.IO.File]::WriteAllText($opt, "HOS_LOG_ALL = 1`r`nHOS_LOG_SYNC=1`r`n")
+    $o = Read-KitOptions $opt 6>$null
+    Check ((($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',') -eq 'HOS_LOG_ALL=1') "coop-options.ini passes HOS_LOG_ALL, not other HOS_ lines [$(($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',')]"
     # server_allow / server_bind (net-security): read for the server, never set for the emulator.
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`nserver_allow = 25.1.2.3, 26.0.0.0/8 `r`nserver_bind=25.1.2.3`r`nLICHII_COOP_PUPPET=1`r`n")
     $said = Read-KitOptions $opt 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }
@@ -1278,6 +1282,24 @@ try {
         $csSaid = @(& { [void](Read-KitCharacterSelectToggle 'no' 1 { $null }) } 6>&1 | ForEach-Object { "$_" }) -join ' '
         Check ($csSaid -like '*not downloaded*press N or Y within 1 s*no key: the game starts without them*') "Character Select toggle: off, says which key downloads them and what no key does [$csSaid]"
         Check (-not (Read-KitCharacterSelectToggle 'yes' 1 { $null })) 'Character Select toggle: no key, no change'
+        # owner5b 1 (fix-owner5b-u3): the last game picked an NPC character and showed Link: no key downloads them
+        Check (Read-KitCharacterSelectAnswer 1 { $null } 2) 'owner5b 1: the question, the last game wanted one: no key is yes'
+        Check (-not (Read-KitCharacterSelectAnswer 5 { [pscustomobject]@{ Key = 'N' } } 2)) 'owner5b 1: the question, the last game wanted one: N is still no'
+        Check (Read-KitCharacterSelectToggle 'no' 1 { $null } 2) 'owner5b 1: off, the last game wanted one: no key downloads them'
+        Check (-not (Read-KitCharacterSelectToggle 'no' 2 { [pscustomobject]@{ Key = 'N' } } 2)) 'owner5b 1: off, the last game wanted one: N starts without them'
+        Check (-not (Read-KitCharacterSelectToggle 'yes' 1 { $null } 2)) 'owner5b 1: on: a note changes nothing'
+        $wantHome = Join-Path $env:TEMP "oot-owner5b-wanted-$PID"
+        $wantA = Join-Path $wantHome 'profile\mods'; $wantB = Join-Path $wantHome 'profileB\mods'
+        [void](New-Item -ItemType Directory -Force -Path $wantA, $wantB)
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 0) 'owner5b 1: no note, nothing wanted'
+        [System.IO.File]::WriteAllText((Join-Path $wantB 'coop-charsel-wanted.txt'), "coop-charsel-wanted 1`npick 2`n")
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 2) 'owner5b 1: the note of a local co-op profile beside it is read (P2 picked 2)'
+        [System.IO.File]::WriteAllText((Join-Path $wantB 'coop-charsel-wanted.txt'), "something else`npick 2`n")
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 0) 'owner5b 1: a note with another head is not one'
+        [System.IO.File]::WriteAllText((Join-Path $wantA 'coop-charsel-wanted.txt'), "coop-charsel-wanted 1`npick 7`n")
+        Clear-KitCharacterSelectWanted $wantA
+        Check (-not (Test-Path -LiteralPath (Join-Path $wantA 'coop-charsel-wanted.txt')) -and -not (Test-Path -LiteralPath (Join-Path $wantB 'coop-charsel-wanted.txt'))) 'owner5b 1: once asked, the notes go'
+        Remove-Item -LiteralPath $wantHome -Recurse -Force -ErrorAction SilentlyContinue
         Check (-not (Read-KitCharacterSelectToggle 'yes' 2 { [pscustomobject]@{ Key = 'Enter' } })) 'Character Select toggle: another key goes on at once, no change'
         Check ((Read-KitOptions (Join-Path $ck 'coop-options.ini')).Count -eq 0) 'Character Select: coop-options.ini''s character_select is no game switch (not passed, not "skipped")'
         $csIps = Join-Path $csDir 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips'

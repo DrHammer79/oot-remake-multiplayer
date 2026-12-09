@@ -36,6 +36,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -109,6 +110,8 @@ inline constexpr std::size_t kEndedMax = 8;               // ends waiting per pl
 inline constexpr std::uint64_t kRefreshAfterMs = 2000;    // a key is repeated once it was started this long ago
 inline constexpr std::uint64_t kRefreshEveryMs = 2000;    // and then this often while its user plays it
 inline constexpr std::uint64_t kCarryAfterMs = 1000;      // a held key this old is carried to the body shown
+inline constexpr std::uint64_t kMissingRetryMs = 5000;  // owner5c U2: a name a search did not find is looked for again
+inline constexpr std::size_t kReportedMax = 64;         // owner5c U2: outcome lines kept per Player (then no more)
 inline constexpr std::uint64_t kHeldCheckMs = 1000;       // a body's started held keys are checked against its list
 
 // --- Sending ------------------------------------------------------------------
@@ -327,6 +330,17 @@ struct Player {
     // design-nayru-puppet: held keys pushed by a carry, when (not pushed again while they wait, see CarryNames).
     std::map<std::string, std::uint64_t, std::less<>> carried;
     std::uint64_t held_check_ms = 0;  // the last ForgetStopped
+    // owner5c U2: when a search found a name missing from this user (assets 0): it is looked for again after
+    // kMissingRetryMs, so one refused search (a body made a moment ago) does not mute a held key on that body for good.
+    std::map<std::string, std::uint64_t, std::less<>> missing_ms;
+    std::uint64_t search_ms = 0;  // when the search call waiting (Step::search) was asked
+    // owner5c U2: the Link effect Player's receiver outcomes, said ungated once per key and outcome (ReportEffect),
+    // and the name of its effect user (set by the caller: HeardCall), for those lines.
+    std::set<std::string, std::less<>> reported;
+    std::string user_name;
+    std::string who;  // the label Next was last given (Finish's lines use it too)
+    // owner5c U2 review 3: keys started (emit made) and when: Next says kRefreshEveryMs later whether the user plays them.
+    std::map<std::string, std::uint64_t, std::less<>> verify_ms;
 };
 
 using Say = std::function<void(const std::string&)>;
@@ -341,6 +355,103 @@ struct Cast {
 };
 void NoteEffect(std::uint8_t player, std::string_view name, bool end, std::uint64_t now_ms);
 std::vector<Cast> Casting(std::uint8_t player, std::uint64_t now_ms);
+
+// fix-owner6-nayru: the Nayru's Love asset (ELink, emitter set Chm_Magic_Item_NayruLove_00 on Skl_Root) draws its
+// crystal through curves on the ELink user's property "Nayru's Love time left" (kNayruTimeProp). Only the game's own
+// Player code feeds it, every frame (main+0x5ea528: its timer at player+0x1634 / 60, or -1 when the timer is 0), so
+// on a body that shows another player (puppet, look donor, twin) the asset plays with nothing drawn. HeardCall feeds
+// that body's property from the held key, the same way: the value and its dirty bit.
+inline constexpr std::string_view kNayruKey = "NayruLove";
+inline constexpr std::string_view kNayruTimeProp =
+    "\xe3\x83\x8d\xe3\x83\xbc\xe3\x83\xab\xe3\x81\xae\xe6\x84\x9b\xe6\xae\x8b\xe3\x82\x8a\xe6\x99\x82\xe9\x96\x93";  // ネールの愛残り時間
+inline constexpr float kNayruLoveSeconds = 34.0f;  // NayruLoveTime (Player.game__player__PlayerGameParam)
+inline constexpr float kNayruLeastLeft = 0.05f;    // a held key past its time still shows until its end comes
+inline constexpr float kNayruOff = -1.0f;          // the game's value with no Nayru's Love
+inline constexpr std::uint64_t kNayruCheckMs = 2000;  // the value is read back once this long after the first feed
+namespace addr {
+inline constexpr std::uint64_t kUserFloats = 0x98;  // ELink user -> its 4-byte property values, by index
+inline constexpr std::uint64_t kUserDirty = 0x88;   // ELink user -> two u64 dirty words: bit (index & 63) of word (index >> 6) & 1
+}  // namespace addr
+// The value for kNayruTimeProp from a player's held keys: seconds left of kNayruLoveSeconds since its first start
+// (at least kNayruLeastLeft), or kNayruOff when it holds no kNayruKey.
+float NayruTimeLeft(const std::vector<Cast>& held, std::uint64_t now_ms);
+// Writes `value` as the user's property `index` and sets its dirty bit, as the game's Player code does; nothing when
+// it holds it already. Returns whether it wrote.
+bool WriteUserFloat(CoopPuppet::Guest& guest, std::uint64_t user, std::int32_t index, float value);
+// One shown body's feed of kNayruTimeProp (a Slot's, kept across frames).
+struct NayruFeed {
+    std::uint64_t xlink = 0;            // the body's xlink the index was looked up in (a new one: looked up again)
+    std::optional<std::int32_t> index;  // the property's index there; none: not in its table (said once)
+    bool fed = false;                   // we wrote a value other than kNayruOff that has not been put back yet
+    float value = kNayruOff;            // the last value written
+    std::uint64_t check_ms = 0;         // the read-back is due then (0: none waits)
+    bool checked = false;               // the read-back was said for this body
+};
+// Each HeardCall: on the body `actor` (ELink user `user`), the time left of `player`'s Nayru's Love; kNayruOff once
+// after it ends; nothing for a body never fed. Says once per body when the property is missing and whether a value
+// fed is still there kNayruCheckMs later (kept / overwritten by the body's own Player code).
+void FeedNayru(NayruFeed& feed, CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t user,
+               const std::vector<Cast>& held, std::uint64_t now_ms, const std::string& body,
+               const std::function<void(const std::string&)>& say);
+
+// fix-owner6-nayru-3: a body that IS a Player (a walking remote player's real Player, RemoteNative) runs the Player
+// code above every frame itself: with its timer at 0 it writes kNayruOff over any value fed from outside (the game
+// skips only an equal value), so FeedNayru cannot hold there. Such a body gets the spell the game's own way instead:
+// its Player part ([[actor + 0x270] + 0x358]) is started with the game's start (main+0x2e77f90: NayruLoveTime * 60
+// frames at part + 0x1634 / + 0x1638, -1 at + 0x163c), its own Player update counts it down (main+0x2e761e4 ->
+// 0x5ed3d0) and feeds the asset's property in the game's order (main+0x5ea528), and it is ended with the game's stop
+// (main+0x2e78050: timer 0, the property -1). Both, and the countdown, also write the one PlayerStatus "Nayru time
+// left" value (GameData 0x60890b0 / 0xd59b0d24) that a Player made later starts from (main+0x2e72038).
+namespace addr {
+inline constexpr std::uint64_t kNayruStart = 0x2e77f90;   // (Player part): the spell's timer started
+inline constexpr std::uint64_t kNayruStop = 0x2e78050;    // (Player part): timer 0, the property -1
+inline constexpr std::uint64_t kBodyParts = 0x270;        // actor -> its component table
+inline constexpr std::uint64_t kBodyPlayerPart = 0x358;   // table -> the Player part (0: not a Player)
+inline constexpr std::uint64_t kNayruTimer = 0x1634;      // Player part -> f32 frames left of Nayru's Love
+}  // namespace addr
+inline constexpr float kNayruFramesPerSecond = 60.0f;      // the start's 60.0 (0x42700000): the timer counts frames
+inline constexpr float kNayruSlackFrames = 30.0f;          // a timer this close to the time left is left alone
+inline constexpr std::uint64_t kNayruStopRetryMs = 1000;   // a stray timer is stopped again at most this often
+// One Player body's Nayru's Love timer (a Slot's, kept across frames).
+struct NayruTimer {
+    std::uint64_t part = 0;  // the body's Player part it was last seen with (another one: a new body)
+    bool on = false;         // our start ran on that part and its stop has not yet
+    enum class Ask { none, start, stop } asked = Ask::none;  // the call made, waiting for NayruTimerFinish
+    std::uint64_t stop_ms = 0;  // the last stop asked (a stray timer's)
+};
+// The Player part of `actor` (0: none or not a Player).
+std::uint64_t PlayerPart(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Each HeardCall on a Player body: the game's start when `held` has kNayruKey and our start has not run on it; while
+// held, the timer set to the time left when it is more than kNayruSlackFrames off (a joiner mid-spell, a start the
+// game cut short); the game's stop once after the end, or on a timer we never started (the body made with the
+// PlayerStatus value of our own spell). Returns the call to make, or none (the timer write is done here).
+std::optional<CoopPuppet::Call> NayruTimerNext(NayruTimer& timer, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                               std::uint64_t actor, const std::vector<Cast>& held,
+                                               std::uint64_t now_ms, const std::string& body,
+                                               const std::function<void(const std::string&)>& say);
+// The call NayruTimerNext asked ran / was not made.
+void NayruTimerFinish(NayruTimer& timer);
+void NayruTimerDropped(NayruTimer& timer);
+// fix-owner6-nayru-4 (review-fix-owner6-nayru-3 CHANGES 1): a remote body's timer (above) runs the game's own
+// countdown, which writes the one PlayerStatus "Nayru time left" each frame (main+0x2e767fc); our Link made again
+// while it ran (a door, a load) starts from it (main+0x2e72038) and would get a crystal and no damage it never cast.
+// Keeping that write off the shared PlayerStatus would be a game patch (as patch 0078 does for CurrentPos): not done
+// here. Instead: our Link's Player part and its timer are watched each frame; when the part changes (made again),
+// the old part's last timer was 0 (we were not casting; the very first Link seen is skipped), the new part's timer is
+// > 0, and a remote body's timer ran since our last Link was made -> the game's stop on our new part, once.
+struct OurNayru {
+    std::uint64_t part = 0;       // our Link's Player part last seen (0: none seen yet)
+    float last = 0.0f;            // its timer then
+    bool remote = false;          // a remote body's timer ran since that part was first seen
+    std::uint64_t stop_part = 0;  // a stop asked on this part, not yet made (asked again while it is ours)
+};
+// Each director pass: `link` our Link's actor (0: none now, nothing changes), `remote_on` any slot's NayruTimer on
+// now. Returns the game's stop on our new part when due (x0 = the part), or none.
+std::optional<CoopPuppet::Call> OurNayruNext(OurNayru& our, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                             std::uint64_t link, bool remote_on,
+                                             const std::function<void(const std::string&)>& say);
+// The stop OurNayruNext asked ran / was not made (asked again on the next pass).
+void OurNayruFinish(OurNayru& our);
 // design-nayru-puppet: a player number that left the session: its held keys go (the next player of that number
 // starts with none).
 void ForgetPlayer(std::uint8_t player);

@@ -168,7 +168,11 @@ cs="$sq/profile/mods/OoT Character Select"
 mkdir -p "$cs/exefs" "$sq/profile/mods/hand/exefs"
 echo ips >"$cs/exefs/E0F3.ips"; echo ips >"$sq/profile/mods/hand/exefs/a.ips"
 echo 'v0.2.2' >"$cs/coop-charsel.txt"
+# (fix-owner5b-u3, review CHANGES 1: the pin's folder only, and only the pinned code: code_sha256=)
+printf 'folder=OoT Character Select\ncode_sha256=%s\n' "$(sha256_of "$cs/exefs/E0F3.ips")" >"$kit/data/longshot/CHARACTER-SELECT.txt"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}, {"id": "local/hand", "kind": "files", "path": "mods/hand", "trust": {"accepted": false, "asks": true}, "sha256": "cd34"}]'
+# (review CHANGES 2: the list of mods is read with python3; a box without it says so and skips these checks)
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
 : >"$ver/calls.txt"
 out=$(inst); code=$?
 seq=$(cut -d'|' -f1 "$ver/calls.txt" | grep -E '^(mod |build )' | tr '\n' '#')
@@ -176,15 +180,105 @@ check 'code: installed, the kit copy allowed with its hash, then the build' has 
 ((code == 0)) || printf '%s\n' "$out"
 check 'code: said' has "$out" 'OoT Character Select: its code patch accepted (the kit installed it)'
 check 'code: a copy put in by hand is not allowed by the kit' bash -c '! grep -q "allow local/hand" "$1"' _ "$ver/calls.txt"
+echo foreign >"$cs/exefs/other.ips"
+: >"$ver/calls.txt"; out=$(inst)
+check 'code: a foreign .ips beside the kit code: no allow, said' bash -c '! grep -q " allow " "$1" && [[ $2 == *"did not put there (other.ips"* ]]' _ "$ver/calls.txt" "$out"
+rm -f "$cs/exefs/other.ips"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": true, "asks": false}, "sha256": "ab12"}]'
 : >"$ver/calls.txt"; out=$(inst)
 check 'code: accepted already: no allow' bash -c '! grep -q " allow " "$1" && grep -q " installed" "$1"' _ "$ver/calls.txt"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}]'
 out=$(FAKE_ALLOW_FAIL=ab12 inst); code=$?
 check 'code: refused: one line, the start goes on' bash -c '[[ $1 == 0 && $2 == *"OoT Character Select: its code patch was not accepted (exit 1). Accept it in the Mods tab."* ]]' _ "$code" "$out"
+else
+    echo "skip code: installed/said/refused (no python3 on this box: the kit says it did not check, see squadala_approve_kit_code)"
+fi
 rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
 check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
 rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
+
+# --- fix-linux-v4-charsel: Character Select on Longshot 4, the 0.13 start's own step (scripts/charsel.sh) on Squadala's
+# profile mods: asked (no terminal: the Characters page alone), his release from the downloads (offline here: zip and
+# characters.json already in <home>/downloads/charsel), switched on with Longshot's `mod enable` before the code
+# approval and the build; undone when the build fails; off after uninstall; the NPC question again after a pick of one ---
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import zipfile' >/dev/null 2>&1 </dev/null; then
+py3=$(command -v python3)
+export OOT_COOP_CHARSEL_PY=$py3 OOT_COOP_OFFLINE=1 OOT_COOP_CHARSEL_WAIT=1
+cp "$scripts/charsel.sh" "$kit/scripts/"
+CSR="$tmp/cs-rel/CS-v1/mods/OoT Character Select"
+mkdir -p "$CSR/romfs/Model" "$CSR/romfs/UI" "$CSR/exefs" "$sq/downloads/charsel"
+printf 'npc model' >"$CSR/romfs/Model/Player_Child_C000.Player_Child.bfres.zs"
+printf 'ui' >"$CSR/romfs/UI/LayoutArchiveCategory.Product.100.byml.zs"
+# (his code patch as IPS32, as linux_longshot_kit_test.sh makes it: a kept record, one per customizer region, a run record)
+"$py3" -c '
+import sys
+out = bytearray(b"IPS32")
+rec = lambda at, b: (at.to_bytes(4, "big") + len(b).to_bytes(2, "big") + b)
+out += rec(0x14910, b"keep v1")
+for a in [0x804D756C, 0x8289D600, 0x832E1620, 0x832E39D0, 0x8103AE80, 0x83BCDC10, 0x83BCCE70]:
+    out += rec(a - 0x8001FF00, b"\x01\x02\x03\x04")
+out += bytes([0x00, 0x9B, 0x77, 0xB0, 0, 0, 0, 16, 0xAA]) + b"EEOF"
+open(sys.argv[1], "wb").write(out)' "$CSR/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips"
+(cd "$tmp/cs-rel" && "$py3" -c 'import os, zipfile
+with zipfile.ZipFile("CS-v1.zip", "w") as z:
+    for r, _, fs in os.walk("CS-v1"):
+        for f in fs: z.write(os.path.join(r, f))')
+cs_dl() { cp "$tmp/cs-rel/CS-v1.zip" "$sq/downloads/charsel/CS-v1.zip"
+    printf '{"format": 1, "mod": "OoT Character Select", "characters": []}' >"$sq/downloads/charsel/characters.json"; }
+cs_dl
+printf 'release=v1\nurl=https://example.invalid/cs\nzip=CS-v1.zip\nzip_sha256=%s\nzip_folder=CS-v1/mods/OoT Character Select\nfolder=OoT Character Select\noverlay_url=https://example.invalid/characters.json\noverlay_sha256=%s\n' \
+    "$(sha256_of "$sq/downloads/charsel/CS-v1.zip")" "$(sha256_of "$sq/downloads/charsel/characters.json")" >"$kit/data/longshot/CHARACTER-SELECT.txt"
+rm -f "$kit/data/character-select-answer.txt" "$kit/data/character-select-reinstall.txt"
+sed -i 's/^[[:space:]]*character_select[[:space:]]*=.*/# character_select = ask/' "$kit/data/coop-options.ini"
+cs="$sq/profile/mods/OoT Character Select"
+export FAKE_INSTALLED='[]'
+: >"$ver/calls.txt"; out=$(inst); code=$?
+seq=$(cut -d'|' -f1 "$ver/calls.txt" | grep -E '^(mod |build )' | tr '\n' '#')
+check 'charsel v4: asked at the first start (no terminal: skipped), the Characters page into the profile, the answer kept' bash -c '
+    [[ $1 == 0 && $2 == *"NPC characters: press y to download them, n to skip"* && -f $3/coop-charsel.txt && -f $3/romfs/UI/LayoutArchiveCategory.Product.100.byml.zs ]] &&
+    grep -q "^v1 .* ui " "$3/coop-charsel.txt" && [[ ! -e $3/romfs/Model/Player_Child_C000.Player_Child.bfres.zs ]] && grep -qx no "$4/character-select-answer.txt"' \
+    _ "$code" "$out" "$cs" "$kit/data"
+((code == 0)) || printf '%s\n' "$out"
+check 'charsel v4: switched on with Longshot'"'"'s enable before the build' has "$seq" "mod --profile $sq/profile --output json enable local/OoT Character Select #"
+check 'charsel v4: enable said' has "$out" 'OoT Character Select: switched on (it was not in Longshot'"'"'s list yet)'
+check 'charsel v4: the build after the enable' bash -c '[[ $1 == *"enable local/OoT Character Select #"*"build --profile"* ]]' _ "$seq"
+check 'charsel v4: built: nothing kept for an undo' bash -c '[[ ! -e $1/_OoT\ Character\ Select.none && ! -e $1/_OoT\ Character\ Select.prev ]]' _ "$sq/profile/mods"
+# (the next start: there already, not asked; on in the list: no enable)
+printf '{"v":1,"game":"%s","mods":[{"id":"local/OoT Character Select","on":true}]}\n' "$game" >"$sq/profile/profile.json"
+: >"$ver/calls.txt"; out=$(inst)
+check 'charsel v4: next start: there already, not asked, no enable' bash -c '[[ $1 == *"(there already)"* && $1 != *"press y"* ]] && ! grep -q " enable " "$2"' _ "$out" "$ver/calls.txt"
+# (switched off by the player in the Mods tab: left off, said)
+printf '{"v":1,"game":"%s","mods":[{"id":"local/OoT Character Select","on":false}]}\n' "$game" >"$sq/profile/profile.json"
+: >"$ver/calls.txt"; out=$(inst)
+check 'charsel v4: off by the player: left off, said' bash -c '[[ $1 == *"left off (switched off in Squadala"* ]] && ! grep -q " enable " "$2"' _ "$out" "$ver/calls.txt"
+# (owner5b 1: the last game picked an NPC character: asked again, the note goes)
+printf 'coop-charsel-wanted 1\npick 7\n' >"$sq/profile/mods/coop-charsel-wanted.txt"
+out=$(inst)
+check 'charsel v4: a wanted NPC pick in the profile is said (no terminal: no question, the note kept for one)' bash -c '[[ $1 == *"your last game picked character 7"* ]] && [[ -f $2 ]]' _ "$out" "$sq/profile/mods/coop-charsel-wanted.txt"
+rm -f "$sq/profile/mods/coop-charsel-wanted.txt"
+# (reinstall-character-select.sh: set aside, his zip again, asked again; a failed build puts back what the game was built with)
+cs_dl
+bash "$kit/scripts/character-select.sh" reinstall >/dev/null
+touch "$ver/fail-build"
+out=$(inst); code=$?
+check 'charsel v4: reinstall asks again; a failed build puts the copy before back' bash -c '
+    [[ $1 == 1 && $2 == *"press y"* && $2 == *"taken back out for now"* && -f $3/coop-charsel.txt && ! -e $4/_OoT\ Character\ Select.prev ]]' _ "$code" "$out" "$cs" "$sq/profile/mods"
+rm -f "$ver/fail-build"
+# (uninstall-character-select.sh: out at the next start, kept until the build without it, then gone)
+bash "$kit/scripts/character-select.sh" uninstall >/dev/null
+out=$(inst); code=$?
+check 'charsel v4: uninstall takes it out, the build confirms it' bash -c '
+    [[ $1 == 0 && $2 == *"Character Select: uninstalled now"* && ! -e $3 && ! -e $4/_OoT\ Character\ Select.prev && ! -e $4/_OoT\ Character\ Select.none ]]' _ "$code" "$out" "$cs" "$sq/profile/mods"
+out=$(inst)
+check 'charsel v4: off stays off, nothing asked' bash -c '[[ $1 == *"Character Select: uninstalled. To put it back"* && $1 != *"press y"* && ! -e $2 ]]' _ "$out" "$cs"
+check 'charsel v4: no RomFS left in the Squadala home' bash -c '[[ ! -e $1/downloads/charsel-romfs ]]' _ "$sq"
+rm -f "$kit/data/longshot/CHARACTER-SELECT.txt" "$kit/data/character-select-answer.txt" "$kit/scripts/charsel.sh"
+rm -rf "$sq/profile/mods" "$sq/downloads/charsel"
+printf '{"v":1,"game":"%s"}\n' "$game" >"$sq/profile/profile.json"
+unset FAKE_INSTALLED OOT_COOP_CHARSEL_PY OOT_COOP_OFFLINE OOT_COOP_CHARSEL_WAIT
+else
+    echo "skip charsel v4 (no python3 on this box)"
+fi
 
 # --- The kit's own zstd ----------------------------------------------------------------------------------------------
 printf '#!/bin/sh\n' >"$kit/scripts/zstd"
