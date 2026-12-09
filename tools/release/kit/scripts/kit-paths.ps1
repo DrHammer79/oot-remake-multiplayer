@@ -270,7 +270,9 @@ function Wait-KitProcessGone([int]$Id, [int]$Seconds = 30) {
 }
 
 # Reads coop-options.ini: NAME=value lines for LICHII_COOP_* switches and the emulator's
-# own EDEN_NX2_* switches. Blank lines and lines starting with # or ; are skipped, and so
+# own EDEN_NX2_* switches, and HOS_LOG_ALL (Longshot patch 0084 / v4 0039: 1 writes every log line; the owner's test
+# kits have 'HOS_LOG_ALL = 1', players' kits nothing: their game's log holds back repeated statistics).
+# Blank lines and lines starting with # or ; are skipped, and so
 # are auto_update and verify_signature (the updater reads them, the emulator does not). 'color = <colour>'
 # is passed as LICHII_COOP_COLOR when Test-CoopColor (coop-ini.ps1) takes it. Returns an ordered table.
 function Read-KitOptions([string]$Path) {
@@ -291,7 +293,7 @@ function Read-KitOptions([string]$Path) {
             $values['LICHII_COOP_COLOR'] = $c
             continue
         }
-        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
+        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+|HOS_LOG_ALL)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
         else { Write-Host "coop-options.ini: skipped '$t' (only LICHII_COOP_NAME=value or EDEN_NX2_NAME=value lines)" }
     }
     return $values
