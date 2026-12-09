@@ -1105,6 +1105,22 @@ public static class FakePy { public static int Main(string[] a) {
     $csText = & $stepP4
     Check (-not (Test-Path -LiteralPath $hand) -and (Test-Path -LiteralPath (Join-Path $modsP4 '_My CS')) -and (& $kitOn) -and $csText -match 'set aside as _My CS') "p4 one copy: no entry for the kit's copy in a recorded list -> switched on, the hand copy on -> set aside as _My CS [$csText]"
     Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 kit mods: a hand copy is never listed'
+    # (save-profiles-v4) the kit's Save Profiles: copied into the profile's mods with kit-copy.txt and listed after the
+    # others; a later kit replaces its own copy; a hand copy (no kit-copy.txt, or changed) is left alone and not listed.
+    $spKit = Join-Path $ck 'mods\save-profiles'
+    $spDst = Join-Path $profP4 'mods\save-profiles'
+    Write-File (Join-Path $spKit 'mod.json') '{"id": "save-profiles", "version": "1.3.0", "api": 1, "code": "save_profiles.dll"}'
+    Write-File (Join-Path $spKit 'save_profiles.dll') 'dll one'
+    $spOne = Sync-SquadalaSaveProfiles $ck $profP4
+    Check ($spOne -match 'put into' -and (Test-Path -LiteralPath (Join-Path $spDst 'kit-copy.txt')) -and (@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select|save-profiles' -and -not (Sync-SquadalaSaveProfiles $ck $profP4)) "p4 save profiles: copied once, listed last, the same kit again changes nothing [$spOne]"
+    Write-File (Join-Path $spDst 'written-later.txt') 'x'
+    Write-File (Join-Path $spKit 'save_profiles.dll') 'dll two'
+    $spTwo = Sync-SquadalaSaveProfiles $ck $profP4
+    Check ($spTwo -match 'updated' -and [System.IO.File]::ReadAllText((Join-Path $spDst 'save_profiles.dll')) -match 'dll two' -and (Test-SquadalaKitSaveProfilesCopy $ck $profP4)) "p4 save profiles: a new kit's copy replaces the kit's own (a file the mod wrote there does not matter) [$spTwo]"
+    Write-File (Join-Path $spDst 'save_profiles.dll') 'dll by hand'
+    Write-File (Join-Path $spKit 'save_profiles.dll') 'dll three'
+    Check (-not (Sync-SquadalaSaveProfiles $ck $profP4) -and [System.IO.File]::ReadAllText((Join-Path $spDst 'save_profiles.dll')) -match 'by hand' -and (@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet|OoT Character Select') 'p4 save profiles: a copy changed by hand is the player''s: kept and not listed'
+    Remove-Item -LiteralPath $spKit, $spDst -Recurse -Force
     # (g) Uninstall / Reinstall Character Select.bat on a v4 kit: character-select.ps1 acts on Squadala's profile mods
     $vk = Join-Path $csRoot 'kitv4'
     foreach ($f in 'kit-paths.ps1', 'character-select.ps1', 'longshot-find.ps1', 'longshot-install.ps1', 'puppet-pack.ps1', 'coop-ini.ps1') {

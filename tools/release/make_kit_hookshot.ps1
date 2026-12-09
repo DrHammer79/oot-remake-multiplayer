@@ -49,6 +49,10 @@
 # -Builders     squadala-builders.json from CI's squadala-builder workflow for this release (design-longshot4-install I2):
 #               put in scripts\ with longshot-delta.ps1 and the kit's zstd.exe (PIN-v4's zstd-windows-x64). None: no
 #               builder list (a kit of the v3 build)
+# -SaveProfiles the Save Profiles mod's built mod folder (mod.json, save_profiles.dll, fonts\; its own repo's mod\):
+#               into mods\save-profiles, with its README.md and LICENSE from the folder above. The start puts it into
+#               the player's Longshot 4 profile and switches it on (longshot-install.ps1 Sync-SquadalaSaveProfiles). None:
+#               the kit has no Save Profiles.
 param(
     [string]$BuildDir = '',
     [string]$HookshotDll = '',
@@ -57,7 +61,8 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
     [switch]$NoZip,
     [string]$Longshot4Program = '',
-    [string]$Builders = ''
+    [string]$Builders = '',
+    [string]$SaveProfiles = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -249,6 +254,20 @@ if ($formsCache -and (Select-String -LiteralPath $formsCache -Pattern '^COOP_ENE
 # The puppet pack tool (hookshot-build.ps1 runs it with Hookshot's own Python): its modules, strings and data folders
 # (kit_pack.ps1, which tests\kit_pack_test.ps1 checks on its own in CI).
 $null = Copy-KitPack $repo $kit $Port
+
+# Save Profiles (a code mod of its own repo, GPL-3.0-or-later): its built folder as it is, no game file in it.
+if ($SaveProfiles) {
+    foreach ($need in 'mod.json', 'save_profiles.dll') {
+        if (-not (Test-Path -LiteralPath (Join-Path $SaveProfiles $need) -PathType Leaf)) { throw "-SaveProfiles $SaveProfiles has no $need (build the mod first: its build.cmd)" }
+    }
+    $spDst = Join-Path $kit 'mods\save-profiles'
+    New-Item -ItemType Directory -Force -Path $spDst | Out-Null
+    Copy-Item -Path (Join-Path $SaveProfiles '*') -Destination $spDst -Recurse -Force
+    foreach ($f in 'README.md', 'LICENSE') {
+        $p = Join-Path (Split-Path -Parent $SaveProfiles) $f
+        if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination (Join-Path $spDst $f) -Force }
+    }
+}
 
 # The Nucleus Co-op handler (split screen on one PC; docs/play-lan.md) and its few steps.
 Copy-Text (Join-Path $repo 'tools\nucleus\OoTCoop.js') (Join-Path $kit 'nucleus\OoTCoop.js')

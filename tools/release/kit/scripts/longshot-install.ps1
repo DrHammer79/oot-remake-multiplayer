@@ -514,7 +514,61 @@ function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir, [string
         $op = Get-KitCharacterSelectPin $Kit
         if ($op -and $op.folder -and (Test-Path -LiteralPath (Join-Path $ProfileDir "mods\$($op.folder)\coop-charsel.txt") -PathType Leaf)) { $f += [string]$op.folder }
     }
+    if ($Kit -and (Test-SquadalaKitSaveProfilesCopy $Kit $ProfileDir)) { $f += $script:SquadalaSaveProfilesFolder }
     return $f
+}
+
+# Save Profiles (the N64-style file select: 30 files on 5 pages, opened by the title's Continue; a co-op code mod of
+# mod.json and save_profiles.dll, no game files) ships in the kit's mods\save-profiles when the kit was made with
+# -SaveProfiles. The start copies it into <profile>\mods\save-profiles with kit-copy.txt (each file's SHA-256), and
+# Get-SquadalaKitModFolders lists that copy so Enable-SquadalaMods switches it on like the pack (a player's "off" in
+# the Mods tab stays off). A later kit replaces only its own unchanged copy: a folder without kit-copy.txt, or one
+# whose files differ from it (a hand copy, a newer release put in by hand), is the player's and is left as it is.
+$script:SquadalaSaveProfilesFolder = 'save-profiles'
+function Get-SquadalaKitCopyText([string]$Dir) {
+    $base = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
+    $lines = foreach ($f in @(Get-ChildItem -LiteralPath $base -File -Recurse -Force | Sort-Object FullName)) {
+        $rel = $f.FullName.Substring($base.Length + 1).Replace('\', '/')
+        if ($rel -eq 'kit-copy.txt') { continue }
+        "$("$((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)".ToLowerInvariant())  $rel"
+    }
+    return (@($lines) -join "`n")
+}
+# True when <profile>\mods\save-profiles is the kit's copy, as it was put there (kit-copy.txt matches its files).
+function Test-SquadalaKitSaveProfilesCopy([string]$Kit, [string]$ProfileDir) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Kit "mods\$script:SquadalaSaveProfilesFolder\mod.json") -PathType Leaf)) { return $false }
+    $dst = Join-Path $ProfileDir "mods\$script:SquadalaSaveProfilesFolder"
+    $stamp = Join-Path $dst 'kit-copy.txt'
+    if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $false }
+    # (only the files the kit put there: one the mod or the game writes into its folder later changes nothing)
+    $n = 0
+    foreach ($l in @([System.IO.File]::ReadAllLines($stamp))) {
+        if ($l -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
+        $f = Join-Path $dst ($Matches[2].Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $false }
+        if ("$((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash)".ToLowerInvariant() -cne $Matches[1]) { return $false }
+        $n++
+    }
+    return ($n -gt 0)
+}
+# Puts the kit's Save Profiles into the profile (above). Returns one line for the start, or '' when nothing changed.
+function Sync-SquadalaSaveProfiles([string]$Kit, [string]$ProfileDir) {
+    $src = Join-Path $Kit "mods\$script:SquadalaSaveProfilesFolder"
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'mod.json') -PathType Leaf)) { return '' }
+    $dst = Join-Path $ProfileDir "mods\$script:SquadalaSaveProfilesFolder"
+    $had = Test-Path -LiteralPath $dst -PathType Container
+    if ($had) {
+        if (-not (Test-SquadalaKitSaveProfilesCopy $Kit $ProfileDir)) { return '' }   # (the player's own copy)
+        if ((Get-SquadalaKitCopyText $src) -ceq [System.IO.File]::ReadAllText((Join-Path $dst 'kit-copy.txt')).Trim()) { return '' }
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
+        [System.IO.File]::WriteAllText((Join-Path $dst 'kit-copy.txt'), (Get-SquadalaKitCopyText $src) + "`n")
+    } catch {
+        return "  Save Profiles could not be put into the game's mods: $($_.Exception.Message)"
+    }
+    return $(if ($had) { '  Save Profiles: updated to the kit''s copy.' } else { '  Save Profiles: put into the game''s mods (the title''s Continue opens the file select).' })
 }
 
 # profile.json's entry for the manual mod <profile>\mods\$Folder: { On; Copied } (an entry without "on" is on, as
@@ -928,6 +982,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     }
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
+    $spLine = Sync-SquadalaSaveProfiles $Kit $profileDir
+    if ($spLine) { Write-Host $spLine }
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     # (fix-native-tabs-cs: the code patches of the kit's own mods accepted before the build reads the trust)
