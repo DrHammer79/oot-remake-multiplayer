@@ -1209,7 +1209,13 @@ private:
                           (driver_.Playing() ? ", a move plays" : "") + (p.no_input ? ", no input" : "") +
                           (strip_open ? " (strip open)" : "") +
                           (slot_ ? ", slot verb " + std::to_string(slot_->verb) + (slot_->world ? " (world)" : "")
-                                 : std::string(", slot unread")));
+                                 : std::string(", slot unread")) +
+                          // NEXT2-15 row 4: how far the move's place is from the body (a rush stops at its place).
+                          (move && move->place && p.body_at
+                               ? ", place " + Fixed(std::hypot((*move->place)[0] - (*p.body_at)[0],
+                                                               (*move->place)[2] - (*p.body_at)[2])) +
+                                     " m off" + (p.facing_yaw ? "" : " (no facing)") + (p.lock_at ? " (lock-on)" : "")
+                               : std::string(", no place")));
         }
         // design-forms-487 P1 step 8: each change of slot 0's command during a move (at most kClipNotesMove a move,
         // kClipNotesForm a form).

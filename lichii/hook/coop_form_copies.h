@@ -304,7 +304,7 @@ public:
                            std::uint64_t now_ms, std::vector<Want>* gave_up = nullptr,
                            const std::set<std::uint8_t>& pvp = {});
     // The game's side: whether `player`'s copy of `epoch` is on our actor list now.
-    void Live(std::uint8_t player, std::uint32_t epoch, bool live);
+    void Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint64_t now_ms = 0);
     // A3m step 1c: `player`'s new copy waits for their held Foe copy's delete (HoldDelete): its make time starts
     // again each frame of the hold, so a hold is never taken for a copy the game failed to make.
     void Delay(std::uint8_t player, std::uint64_t now_ms);
