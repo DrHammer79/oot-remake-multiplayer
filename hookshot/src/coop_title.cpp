@@ -33,6 +33,7 @@
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
 #include "coop_problem_ask.h"
+#include "coop_profile_mods.h"
 #include "coop_runtime.h"
 #include "coop_save.h"
 #include "coop_title_menu.h"
@@ -1418,7 +1419,9 @@ void SaveLook(const CoopLook::Look& look) {
 }
 
 std::optional<fs::path> PlayerOptionsFile() {
-    const fs::path p = CoopRuntime::GameDir() / "coop-player.ini";
+    // (Longshot 4: the profile's own <profile>\squadala, not the module home every profile shares; PlayerOptionsDir)
+    const fs::path p =
+        CoopTitleMenu::PlayerOptionsDir(CoopRuntime::GameDir(), PathOf(Env(CoopProfileMods::kProfileEnv))) / "coop-player.ini";
     std::error_code ec;
     if (!fs::exists(p, ec)) {
         return std::nullopt;

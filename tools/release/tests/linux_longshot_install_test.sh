@@ -61,6 +61,10 @@ printf '%s | cache=%s\n' "$*" "${LONGSHOT_CACHE-}" >>"$dir/calls.txt"
 case $1 in
     info) [[ -n ${FAKE_FAIL_INFO-} ]] && exit 3; printf '{\n  "build": {\n    "folder": "%s/builds/sq"\n  },\n  "platform": "linux-x64"\n}\n' "$dir" ;;
     build) [[ -f $dir/fail-build ]] && exit 7; mkdir -p "$dir/builds/sq/logs" ;;
+    mod) case " $* " in
+            *" installed "*) printf '{"ok": true, "command": "installed", "result": {"mods": %s}}\n' "${FAKE_INSTALLED:-[]}" ;;
+            *" allow "*) [[ " $* " == *" ${FAKE_ALLOW_FAIL:-none} "* ]] && exit 1; printf '{"ok": true, "result": {"accepted": true}}\n' ;;
+         esac ;;
 esac
 exit 0
 STUB
@@ -138,6 +142,60 @@ check 'a program that does not say its game folder after the build: said, the st
 out=$(inst); code=$?
 check 'the next start gets the folder' eq "$(squadala_install_get game_dir)" "$SQUADALA_HOME/longshot-4.0.0/builds/sq"
 unset SQUADALA_HOME
+
+# --- The profile's game file gone (moved, or a reinstall that kept the profile): said, the next source asked (the kit's
+# game-files.txt here; a terminal asks), the new place stored in the profile, the next start takes it ---
+moved="$root/moved games/oot.nup"
+mkdir -p "$(dirname "$moved")" && echo nup >"$moved"
+mv "$game" "$game.gone"
+printf '%s\n' "$moved" >"$kit/data/game-files.txt"
+out=$(inst); code=$?
+check 'dead game path: said, built from the new file' bash -c '[[ $1 == 0 && $2 == *"is not at $3 any more"* && $(grep "^build " "$5" | tail -n1) == *"--game $4 --output"* ]]' _ "$code" "$out" "$game" "$moved" "$ver/calls.txt"
+((code == 0)) || printf '%s\n' "$out"
+check 'dead game path: the new place stored in the profile' eq "$(json_str "$sq/profile/profile.json" game)" "$moved"
+check 'dead game path: the rest of the profile kept' eq "$(json_flat_get "$(json_flat "$sq/profile/profile.json")" language) $(json_flat_get "$(json_flat "$sq/profile/profile.json")" name)" 'en Squadala'
+rm "$kit/data/game-files.txt"
+out=$(inst); code=$?
+check 'dead game path: the next start takes the stored file and says nothing of it' bash -c '[[ $1 == 0 && $2 != *"any more"* && $(grep "^build " "$4" | tail -n1) == *"--game $3 --output"* ]]' _ "$code" "$out" "$moved" "$ver/calls.txt"
+mv "$game.gone" "$game"
+mkdir -p "$tmp/pg" && printf '{\n  "v": 1,\n  "mods": [{"id": "x"}]\n}\n' >"$tmp/pg/profile.json"
+squadala_set_profile_game "$tmp/pg" '/a "b"/g.nup'
+check 'set game: put first when the profile had none, every other byte kept' eq "$(cat "$tmp/pg/profile.json")" "$(printf '{"game": "/a \\"b\\"/g.nup", \n  "v": 1,\n  "mods": [{"id": "x"}]\n}')"
+
+# --- fix-native-tabs-cs: the kit's own Character Select copy's ExeFS code accepted before the build (no trust window);
+# a copy put in by hand (no coop-charsel.txt) is the player's; one accepted already is left ---
+cs="$sq/profile/mods/OoT Character Select"
+mkdir -p "$cs/exefs" "$sq/profile/mods/hand/exefs"
+echo ips >"$cs/exefs/E0F3.ips"; echo ips >"$sq/profile/mods/hand/exefs/a.ips"
+echo 'v0.2.2' >"$cs/coop-charsel.txt"
+# (fix-owner5b-u3, review CHANGES 1: the pin's folder only, and only the pinned code: code_sha256=)
+printf 'folder=OoT Character Select\ncode_sha256=%s\n' "$(sha256_of "$cs/exefs/E0F3.ips")" >"$kit/data/longshot/CHARACTER-SELECT.txt"
+export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}, {"id": "local/hand", "kind": "files", "path": "mods/hand", "trust": {"accepted": false, "asks": true}, "sha256": "cd34"}]'
+# (review CHANGES 2: the list of mods is read with python3; a box without it says so and skips these checks)
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
+: >"$ver/calls.txt"
+out=$(inst); code=$?
+seq=$(cut -d'|' -f1 "$ver/calls.txt" | grep -E '^(mod |build )' | tr '\n' '#')
+check 'code: installed, the kit copy allowed with its hash, then the build' has "$seq" "mod --profile $sq/profile --output json installed #mod --profile $sq/profile --output json allow local/OoT Character Select --yes --sha256 ab12 #build --profile"
+((code == 0)) || printf '%s\n' "$out"
+check 'code: said' has "$out" 'OoT Character Select: its code patch accepted (the kit installed it)'
+check 'code: a copy put in by hand is not allowed by the kit' bash -c '! grep -q "allow local/hand" "$1"' _ "$ver/calls.txt"
+echo foreign >"$cs/exefs/other.ips"
+: >"$ver/calls.txt"; out=$(inst)
+check 'code: a foreign .ips beside the kit code: no allow, said' bash -c '! grep -q " allow " "$1" && [[ $2 == *"did not put there (other.ips"* ]]' _ "$ver/calls.txt" "$out"
+rm -f "$cs/exefs/other.ips"
+export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": true, "asks": false}, "sha256": "ab12"}]'
+: >"$ver/calls.txt"; out=$(inst)
+check 'code: accepted already: no allow' bash -c '! grep -q " allow " "$1" && grep -q " installed" "$1"' _ "$ver/calls.txt"
+export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}]'
+out=$(FAKE_ALLOW_FAIL=ab12 inst); code=$?
+check 'code: refused: one line, the start goes on' bash -c '[[ $1 == 0 && $2 == *"OoT Character Select: its code patch was not accepted (exit 1). Accept it in the Mods tab."* ]]' _ "$code" "$out"
+else
+    echo "skip code: installed/said/refused (no python3 on this box: the kit says it did not check, see squadala_approve_kit_code)"
+fi
+rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
+check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
+rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
 
 # --- The kit's own zstd ----------------------------------------------------------------------------------------------
 printf '#!/bin/sh\n' >"$kit/scripts/zstd"

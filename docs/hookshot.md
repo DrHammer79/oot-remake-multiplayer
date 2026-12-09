@@ -86,9 +86,8 @@ page gets the game's settings from the control bridge's own list (`rx_control_ga
 with a value, the Insert menu's and the microphones' choice too; a set is the player's own, kept in the settings file);
 a key longer than 31 bytes, handed out cut, still finds its row. `0020` (v3 0068): the minimap's groups take one move up
 and down on a picture narrower than 16:9 (`game/mods/widescreen/src/panes.rs`), so local co-op's 8:9 windows do not
-blink the minimap. Local co-op's Field of view 150% (row 325): the games the kit starts get
-`LONGSHOT_SET=system/fov:field_of_view=150` unless their profile's `settings/settings.toml` has another Field of view; a
-game already running keeps its own (v4 has no value for one run once started; its log says so). A start that begins a
+blink the minimap. Local co-op sets no Field of view (row 325's 150% is undone,
+2026-12-08: every game keeps its player's own). A start that begins a
 session (local co-op, Host, Join) adds `system/skip-title:skip_title_screen=0` to `LONGSHOT_SET` (that row only, for the
 run; Skip opening stays the player's), so the title waits for co-op; with Skip title
 screen on, the Settings page says Host and Join are in the pause menu's Multiplayer tab. v4's own Restart buttons go

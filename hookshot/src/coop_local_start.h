@@ -27,11 +27,8 @@ inline constexpr const char* kResultFile = "start-result.txt";
 inline constexpr std::uint16_t kFirstPort = 27560;
 // How long the page waits for the launcher's answer before it says it did not answer.
 inline constexpr std::uint64_t kAnswerMs = 60000;
-// Row 325: local co-op's Field of view, as the kit gives the games it starts (local-coop.ps1 $script:KitLocalFov through
-// HOS_FOV_DEFAULT; Hookshot patch 0048). The game whose page starts the others already runs: it asks the game for it
-// (HosCoopApi::setting_set's kFovDefaultKey, for this run only, where its player kept the row's own 100%).
-inline constexpr int kLocalFov = 150;
-inline constexpr const char* kFovDefaultKey = "field_of_view_default";
+// (Row 325's local co-op Field of view, 150%, is undone (owner 2026-12-08): every game keeps its player's own; neither
+// the kit nor this page sets one.)
 
 // This game's player number among this PC's games: <game>\local-players\playerN gives N (2 to 9), else 1 (game 1, or
 // a game that is not one of them). Longshot v3: there every player's game is its own exe folder.
@@ -89,14 +86,57 @@ std::optional<Session> SessionOf(std::string_view coop_ini);
 int GamesListed(std::string_view instances_txt);
 
 // The launcher's answer (kResultFile): the players it started, the ones that ran already and the ones that did not
-// start, with its one problem line.
+// start, with its one problem line. Row R2 (design-local-seat-reshape 3.4, Longshot v4 kits only; a v3 kit never
+// writes them): restart= the games whose picture no longer fits their part, asked at Place's first press (1 in it:
+// the whole session, every running game listed), restarted= the ones its second press restarted, lost= restarted but
+// did not come back, notrefit= moved only (not started by the kit's last start, or their player chose their own
+// picture; 1: game 1 under -KeepHost). Players 1..9 there (game 1 can be one), 2..9 in the first three.
 struct Result {
     std::vector<int> started, running, failed;
+    std::vector<int> restart, restarted, lost, notrefit;
     std::string problem;
 };
 std::optional<Result> ParseResult(std::string_view text);
-// The page's line for it (at most CoopPauseTab::kListLineChars: a native list line).
+// The page's line for it (at most CoopPauseTab::kListLineChars: a native list line). Most important first: lost >
+// failed > restart (the ask) > restarted (+started) > started > notrefit > placed.
 std::string ResultNote(const Result& r);
+// What the page's help adds to the launcher's problem line for it ("" nothing): why a game was not refit, and that a
+// whole-session restart gives every game its part's picture again.
+std::string ResultHelp(const Result& r);
+
+// The Local co-op page's Start (CoopPauseMenu's kLocalStart text): "3" the games, "3 2,3" Place's confirming second
+// press with the games it restarts (row R2).
+struct Ask {
+    int games = 0;
+    std::vector<int> reshape;
+};
+Ask ParseAsk(std::string_view text);
+
+// Row R2 fallback switches (design-local-seat-reshape 5): off, Place never sends -Reshape (the kit still asks, the
+// note says so and nothing restarts), and the auto move-only order after a game came back is never sent.
+inline constexpr bool kReshapeAsk = true;
+inline constexpr bool kAutoPlace = true;
+// How long the session's player count must hold after it rose before the auto move-only order (the window exists).
+inline constexpr std::uint64_t kSettleMs = 3000;
+
+// Row R2 [R1]: game 1 sends the launcher a move-only order (-PlaceOnly) of its own when a game of its session dropped
+// and came back (Longshot's own restart brings a game back at the rect its builder was started with, maybe over
+// another game's part). The kit's running seats are builders, which live through that restart, so only the session's
+// joined count sees it: it rose above its lowest value since the last order and then held for kSettleMs. At most one
+// order a rise; none while the launcher is asked or awaited or a restart ask stands (allowed false): the count is
+// taken again as the new lowest then. Pure (local_start_test).
+class AutoPlace {
+public:
+    // Each Follow of a local session game 1 hosts; true: send the order now.
+    bool Step(std::uint64_t now_ms, int joined, bool allowed);
+    // No local session (or a new one): forget the count.
+    void Reset() { *this = AutoPlace{}; }
+
+private:
+    bool seen_ = false;
+    int lowest_ = 0, last_ = 0;
+    std::uint64_t since_ms_ = 0;   // last_ held since
+};
 
 // A join password for a session of this PC only: 12 letters and digits from `seed`.
 std::string NewPassword(std::uint64_t seed);
@@ -108,12 +148,34 @@ std::string NewPassword(std::uint64_t seed);
 // `aspect` and `local_host` are those two variables (nullptr: not set).
 bool RestartWanted(const char* aspect, const char* local_host);
 
+// What a launcher line asks beyond starting the missing games and placing every window.
+struct LineFlags {
+    // row 446: -Restart, the launcher closes this game (host_pid) and starts it again with its part's shape into the
+    // same session before the others (local-coop.ps1 Add-KitLocalCoop)
+    bool restart = false;
+    // row R2: -Reshape "2,3": Place's confirming second press, restarting those games (the kit's own restart= of the
+    // first press) to fit their part; 1 in it the whole session
+    std::vector<int> reshape;
+    // row R2 [C1]: -KeepHost, this launcher runs inside this game's job and cannot outlive it, so it never closes game 1
+    // (the kit ignores -Restart and game 1 of -Reshape, and says notrefit=1)
+    bool keep_host = false;
+    // row R2 [R1]: -PlaceOnly, only move the running games' windows: nothing started or restarted, no result file
+    // (-Restart and -Reshape are not sent with it)
+    bool place_only = false;
+};
 // The command line that runs the launcher (UTF-8; the OS part widens it): powershell with the script and its
-// arguments, each quoted. `restart`: -Restart, the launcher closes this game (host_pid) and starts it again with its
-// part's shape into the same session before the others (local-coop.ps1 Add-KitLocalCoop).
+// arguments, each quoted.
 std::string CommandLine(const std::filesystem::path& kit, const std::filesystem::path& exe, int players,
                         const Session& session, std::uint32_t host_pid, const std::filesystem::path& result,
-                        bool restart = false);
+                        const LineFlags& flags = {});
+// The two lines Launch takes: `line` outside this game's job, `in_job` the same with -KeepHost (row R2 [C1]: one rule
+// for every order, a launcher that cannot outlive game 1 never closes it).
+struct LauncherLines {
+    std::string line, in_job;
+};
+LauncherLines Lines(const std::filesystem::path& kit, const std::filesystem::path& exe, int players,
+                    const Session& session, std::uint32_t host_pid, const std::filesystem::path& result,
+                    LineFlags flags);
 
 // --- The OS part (coop_local_start_os.cpp; Windows only, elsewhere none) ---
 // Whether this game can start the others: Windows, a kit with the launcher, game 1 (ThisPlayer: not an extra game; not
@@ -131,8 +193,8 @@ bool PortFree(std::uint16_t port);
 std::filesystem::path ThisExe();
 std::uint32_t ThisPid();
 // Runs the command line with no window, outside this game's job; false when it did not start. A job that does not let
-// it out: `in_job_line` instead when given (row 446: the restart's launcher must outlive this game, so inside a job,
-// which may end it with this game, it runs without -Restart), else command_line inside the job.
+// it out: `in_job_line` instead when given (row R2 [C1]: the same line with -KeepHost, as a launcher inside the job may
+// end with this game, so it must never close it), else command_line inside the job.
 bool Launch(const std::string& command_line, const std::string& in_job_line = {});
 
 }  // namespace CoopLocalStart

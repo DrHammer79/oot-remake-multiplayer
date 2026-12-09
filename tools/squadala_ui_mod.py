@@ -8,10 +8,16 @@ the same as ours, file for file.
 
   squadala_ui_mod.py <v4 tree>           copy (replacing an older copy whole)
   squadala_ui_mod.py <v4 tree> --check   exit 1 when the tree's copy differs or is missing
+  squadala_ui_mod.py --stamp              print the stamp of our copy (stamp())
+
+The stamp goes into the builder's squadala-builders.json ("squadala_ui", the squadala-builder workflow) and
+make_kit_hookshot.ps1 -Builders refuses a list whose stamp is missing or not ours (owner5b 5a: a builder made
+without the mod has no Squadala window, and nothing said so).
 """
 
 import argparse
 import filecmp
+import hashlib
 import os
 import shutil
 import sys
@@ -46,6 +52,16 @@ def differences(source, target):
     return diff
 
 
+def stamp(root=SOURCE):
+    """The mod's stamp: SHA-256 of the lines "<file sha256>  <path>\n" of files(root), in that order (lowercase hex).
+    make_kit_hookshot.ps1 Get-KitSquadalaUiStamp makes the same from the same files."""
+    lines = []
+    for f in files(root):
+        with open(os.path.join(root, *f.split("/")), "rb") as fh:
+            lines.append("%s  %s\n" % (hashlib.sha256(fh.read()).hexdigest(), f))
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
 def copy(source, target):
     if os.path.isdir(target):
         shutil.rmtree(target)
@@ -57,9 +73,15 @@ def copy(source, target):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("tree", help="the patched Longshot v4 source tree")
+    p.add_argument("tree", nargs="?", help="the patched Longshot v4 source tree")
     p.add_argument("--check", action="store_true", help="only compare; exit 1 when it differs")
+    p.add_argument("--stamp", action="store_true", help="print our copy's stamp (no tree)")
     a = p.parse_args(argv)
+    if a.stamp:
+        print(stamp())
+        return 0
+    if not a.tree:
+        p.error("a v4 tree is needed (or --stamp)")
     if not os.path.isfile(os.path.join(a.tree, "game", "mods", "tsconfig.base.json")):
         print(f"squadala_ui_mod: {a.tree} is no Longshot v4 tree (no game/mods/tsconfig.base.json)", file=sys.stderr)
         return 2
