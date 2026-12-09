@@ -21,6 +21,7 @@
 #include "coop/protocol/mod_world.hpp"
 #include "coop_exit_thread.h"
 #include "coop_hook.h"
+#include "coop_host_sym.h"
 #include "coop_mod_plugins.h"
 #include "coop_mod_screens.h"
 #include "coop_mod_data.h"
@@ -497,6 +498,7 @@ void Start() {
         return out;
     };
     game.my_number = [] { return CoopModData::MyNumber(); };
+    game.game_function = [](const std::string& name) { return CoopHostSym::Find(name.c_str()); };
     game.take_data = [] {
         std::vector<CoopModPlugins::Game::DataChange> out;
         for (auto& c : CoopModData::TakeChanges()) {
