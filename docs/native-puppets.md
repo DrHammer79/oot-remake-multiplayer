@@ -412,7 +412,7 @@ returns before anything when not connected).
     `HookshotShoot` 5: the game's `Player.action.hookshotshoot` AI switches on
     `QueryEquipmentUserTryGetHookshotHookState` (0 done, 2 flying, 3 the hook bit a target, 4 it hit a thing) and
     runs `ExecutePlayerClimb` (ClimbType 3) on state 3. While our Link is carried with the shot as its main verb, a
-    caller (order 83 (80 to 82 are Heroes vs Villains), `coop_objects.cpp` `HookStateCaller`) asks the game's own query, main+0x2e00b00(our
+    caller (order 80, `coop_objects.cpp` `HookStateCaller`) asks the game's own query, main+0x2e00b00(our
     EquipmentUser, out), once a frame; on state 3 the lift frees itself as a struggle does (LIFT_ANSWER `freed`,
     the same regrab guard), so the game's pull takes our Link out of the hands instead of fighting the hold. Logs:
     `coop: lift: our held Link's hookshot: hook state N (...)` on each change, and the free line ends
