@@ -485,9 +485,13 @@ std::vector<Tab::Line> Tab::Lines() const {
     if (m.id == CoopRando::kId && src_.rando) {
         if (std::string r = src_.rando(); !r.empty()) note("Randomizer: " + r);
     }
+    // owner6 (2026-12-09, "buttons that don't do anything"): an About of one page is no row (A on it did nothing);
+    // its text is the help of the page's rows with none of their own, and goes before the On row's.
+    std::string about_once;
     {   // About: the note, then the description, a page of the help box at a time (A or Left / Right turns the page)
         const std::vector<std::string>& pages = AboutPages(AboutText(m, kit));
-        if (!pages.empty()) {
+        if (pages.size() == 1) about_once = pages.front();
+        if (pages.size() > 1) {
             const std::size_t at = std::min(about_page_, pages.size() - 1);
             Line a;
             a.row = Make("About", pages.size() > 1 ? std::to_string(at + 1) + "/" + std::to_string(pages.size()) : "",
@@ -502,13 +506,13 @@ std::vector<Tab::Line> Tab::Lines() const {
     // owner6 (2026-12-09): no row here that does nothing. The kit's own mods (the randomizer, Enemy forms) are pinned
     // on: their switch is their own setting below, so a mod On row (fixed) was a second, dead control. No Move up /
     // Move down either ("they don't do anything": the Squadala window's list is the order a v4 game plays).
-    if (!kit) {
+    // owner6: a mod that cannot be switched has no On row (A on it did nothing): its state shows on its list row
+    if (!kit && m.can_switch) {
         Line on;
         on.row = Make("On", "", RowKind::kToggle);
         on.row.on = m.on;
-        on.row.fixed = !m.can_switch;
         on.act = Act::kOn;
-        on.help = m.can_switch ? "Off: the game leaves this mod out from its next start." : std::string();
+        on.help = "Off: the game leaves this mod out from its next start.";
         out.push_back(on);
     }
     const std::vector<CoopMods::SettingRow> settings = src_.loader->Settings(mod_);
@@ -572,6 +576,16 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.own_help = true;
         }
         out.push_back(std::move(l));
+    }
+    if (!about_once.empty()) {
+        for (Line& l : out) {
+            if (!Selectable(l)) continue;
+            if (l.help.empty()) {
+                l.help = about_once, l.own_help = true;
+            } else if (l.act == Act::kOn) {   // (its own line is the table's: put in the player's language first)
+                l.help = about_once + " " + (l.own_help ? l.help : CoopI18n::Tr(l.help)), l.own_help = true;
+            }
+        }
     }
     return out;
 }

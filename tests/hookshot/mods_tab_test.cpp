@@ -107,10 +107,10 @@ TEST_CASE("mods tab: a mod's page moves it and changes each kind of setting") {
     CHECK(v.rows[0].kind == RowKind::kHeading);
     CHECK(v.rows[0].name == "Big HUD");
     CHECK(RowNamed(v, "By someone, version 2") > 0);
-    CHECK(v.rows[v.selected].name == "About");   // (the page opens on its text: the description)
-    CHECK(v.help == "Bigger hearts.");
-    tab.Press(Input::kDown);  // On
-    CHECK(tab.view().rows[tab.view().selected].name == "On");
+    // owner6: a one-page About is no row (A on it did nothing): the page opens on On, the description first in its help
+    CHECK(RowNamed(v, "About") < 0);
+    CHECK(v.rows[v.selected].name == "On");
+    CHECK(v.help == "Bigger hearts. Off: the game leaves this mod out from its next start.");
 
     // owner6 (2026-12-09): no Move up / Move down rows (they did nothing a v4 game plays by)
     CHECK(RowNamed(tab.view(), "Move up") < 0);
@@ -172,8 +172,7 @@ TEST_CASE("mods tab: typing stops at the setting's max_length and a long value s
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 3; ++i) tab.Press(Input::kDown);   // (About, On first; no Move rows)
-    tab.Press(Input::kDown);  // Size, look, Label
+    for (int i = 0; i < 3; ++i) tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows: Size, look, Label)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Label");
     tab.Press(Input::kDecide);
@@ -201,7 +200,7 @@ TEST_CASE("mods tab: Paste into a text row (the pad's way) and Ctrl+V while typi
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 4; ++i) tab.Press(Input::kDown);   // (About, On first; no Move rows)
+    for (int i = 0; i < 3; ++i) tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Label");
     CHECK(v.change == "Paste");
@@ -245,7 +244,7 @@ TEST_CASE("mods tab: Paste is only for text rows (a number row still steps)") {
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 2; ++i) tab.Press(Input::kDown);   // (About, On first; no Move rows)
+    tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Size");
     CHECK(v.change == "Switch");
@@ -787,4 +786,64 @@ TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, o
     REQUIRE(tab.on_mod_page());
     CHECK(RowNamed(tab.view(), "On") > 0);
     CHECK(RowNamed(tab.view(), "Move down") < 0);
+}
+
+namespace {
+// Everything a press can change that the player sees or the game keeps: the view, the page, the settings, mods' On.
+std::string Seen(const Tab& tab, const Mods& m) {
+    const CoopPauseMenu::View v = tab.view();
+    std::string out = std::to_string(v.selected) + (v.typing ? "T" : "") + (tab.on_mod_page() ? "P|" : "L|") + v.help + "|" +
+                      v.gold + "|";
+    for (const auto& r : v.rows) out += r.name + "=" + r.value + (r.on ? "1" : "0") + ";";
+    for (const auto& s : m.loader->Settings("b-hud")) out += s.setting.key + ":" + s.value + ";";
+    for (const auto& r : m.loader->Rows()) out += r.name + (r.on ? "+" : "-");
+    return out;
+}
+}  // namespace
+
+TEST_CASE("mods tab (owner6): every row the cursor can stop on acts on A, Left or Right (list and a mod's page)") {
+    // owner6 (2026-12-09): "there's still buttons that don't do anything". Each row the tab lets the cursor pick, on the
+    // list and on each mod's page, checked on a fresh tab: A, else Right, else Left changes what the player sees.
+    const auto check_page = [](const std::string& page_mod) {
+        std::size_t rows = 0;
+        {
+            Mods m;
+            Tab tab({m.loader.get(), nullptr, nullptr});
+            tab.Show();
+            if (!page_mod.empty()) {
+                tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), page_mod)));
+                tab.Press(Input::kDecide);
+                REQUIRE(tab.on_mod_page());
+            }
+            rows = tab.view().rows.size();
+        }
+        int picked = 0;
+        for (std::size_t i = 0; i < rows; ++i) {
+            Mods m;
+            Tab tab({m.loader.get(), nullptr, nullptr});
+            tab.Show();
+            if (!page_mod.empty()) {
+                tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), page_mod)));
+                tab.Press(Input::kDecide);
+            }
+            tab.Select(i);
+            if (tab.view().selected != static_cast<int>(i)) continue;   // (a heading or a note: the cursor never stops)
+            ++picked;
+            const std::string name = tab.view().rows[i].name;
+            const std::string before = Seen(tab, m);
+            bool acted = false;
+            for (const Input in : {Input::kDecide, Input::kRight, Input::kLeft}) {
+                tab.Press(in);
+                if (Seen(tab, m) != before) {
+                    acted = true;
+                    break;
+                }
+            }
+            INFO("page '" << page_mod << "' row " << i << " '" << name << "'");
+            CHECK(acted);
+        }
+        CHECK(picked > 0);
+    };
+    check_page("");          // (the list: each mod's row)
+    check_page("Big HUD 2"); // (a mod's page: On and each setting)
 }
