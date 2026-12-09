@@ -37,6 +37,7 @@ using CoopObjects::IsLateEncounter;
 using CoopObjects::kEncounterNearM;
 using CoopObjects::kEncounterWaitUs;
 using CoopObjects::kEncounterStaleUs;
+using CoopObjects::kPartDyingUs;
 
 namespace {
 
@@ -10995,4 +10996,35 @@ TEST_CASE("kill credit 2b: an endless or coming-back kind killed by P is the las
         CHECK(All<proto::KillCredit>(Tick(sync, 40 * kMs, {})).empty());
         CHECK(self_credits == 0);
     }
+}
+
+TEST_CASE("objects: fix-discord-u16-b1-3: only a part that died here names its boss, for kPartDyingUs at most") {
+    // Review note 1: parts at life 0 as a step of the fight (Meg's dummies, Gohma's eggs from their start; a part
+    // left at 0 for long) held the boss's copy up to 5 s.
+    const std::string kMeg = "Enemy_MiddleBoss_Poe_Meg";
+    const std::string kDummy = "Enemy_MiddleBoss_Poe_Meg_Dummy";
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    Sync copy;
+    // At 0 from its first read here: never a death of ours.
+    Tick(copy, 0, {Enemy(0x100, 0x11, 20, 0.0f, kMeg), Enemy(0x200, 0x12, 0, 1.0f, kDummy)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    Tick(copy, 100 * kMs, {Enemy(0x100, 0x11, 20, 0.0f, kMeg), Enemy(0x200, 0x12, 0, 1.0f, kDummy)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    // Alive, then 0 here: named, until kPartDyingUs after its first 0.
+    Sync b;
+    const auto walk = [&](std::int32_t jelly_life) {
+        return std::vector<Seen>{Enemy(0x300, 0x21, 20, 0.0f, kBoss), Enemy(0x400, 0x22, jelly_life, 1.0f, kJelly)};
+    };
+    Tick(b, 0, walk(1));
+    Tick(b, 100 * kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
+    Tick(b, 100 * kMs + kPartDyingUs - kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
+    Tick(b, 100 * kMs + kPartDyingUs, walk(0));
+    CHECK(b.BossesWithPartsDying().empty());
+    // Alive again, then 0 again: a new death, named again.
+    Tick(b, 4000 * kMs, walk(1));
+    Tick(b, 4100 * kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
 }

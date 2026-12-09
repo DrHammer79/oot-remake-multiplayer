@@ -3426,12 +3426,9 @@ public:
                 CoopBrainState::Table& board = CoopBrainState::TheTable();
                 std::vector<CoopBrainState::Member> members;
                 members.reserve(list.size());
-                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile.
-                std::vector<std::uint64_t> own = bosses.CopiesRunningOwn();
-                // fix-discord-u16-b1: a copy held while its part dies here keeps its own keys too (her jellyfish move).
-                for (const std::uint64_t held : bosses.CopiesHeldForParts()) {
-                    own.push_back(held);
-                }
+                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile;
+                // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
+                const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
                 for (const CoopBossNative::Boss& b : list) {
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner

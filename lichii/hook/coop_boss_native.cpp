@@ -1261,7 +1261,7 @@ bool Table::PartDying(const Entry& e) const {
            std::find(parts_dying_.begin(), parts_dying_.end(), e.actor) != parts_dying_.end();
 }
 
-bool Table::HoldsForParts(Entry& e) {
+bool Table::HoldsForParts(Entry& e, bool read, std::int32_t now) {
     if (!PartDying(e)) {
         if (e.part_hold_since != 0 && !e.part_hold_spent) {
             Note(e.name + ": its part is gone here after " + std::to_string(steps_ - e.part_hold_since) +
@@ -1269,6 +1269,7 @@ bool Table::HoldsForParts(Entry& e) {
         }
         e.part_hold_since = 0;
         e.part_hold_spent = false;
+        e.part_hold_verb.reset();
         return false;
     }
     if (e.part_hold_spent) {
@@ -1276,8 +1277,29 @@ bool Table::HoldsForParts(Entry& e) {
     }
     if (e.part_hold_since == 0) {
         e.part_hold_since = std::max<std::uint64_t>(steps_, 1);
+        e.part_hold_verb = read ? std::optional<std::int32_t>(now) : std::nullopt;
         ++counts_.part_holds;
         Note(e.name + ": a part of it is dying here: the owner's changes wait until it is gone (fix-discord-u16-b1)");
+    } else if (read && !e.part_hold_verb) {
+        e.part_hold_verb = now;
+    }
+    for (Entry::Due& d : e.due) {
+        d.part_held = true;  // fix-discord-u16-b1-3 (a verb its own game reaches meanwhile: skipped)
+    }
+    if (read && e.part_hold_verb && now != *e.part_hold_verb &&
+        std::any_of(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
+            const auto* brain = std::get_if<BossBrain>(&d.change.what);
+            return brain != nullptr && brain->verb == now;
+        })) {
+        // fix-discord-u16-b1-3: its own game went on, with the part still at 0, to the brain verb its owner's went
+        // to (a phase step of its fight, as Twinrova's fusion): its game is past the part, so the owner's changes go
+        // in now (that one left out as already so). Any other verb of its own keeps the hold.
+        e.part_hold_spent = true;
+        ++counts_.part_hold_own;
+        Note(e.name + ": its own game went on (brain verb " + std::to_string(*e.part_hold_verb) + " -> " +
+             std::to_string(now) + ") after " + std::to_string(steps_ - e.part_hold_since) +
+             " frames: the owner's changes go in");
+        return false;
     }
     if (steps_ - e.part_hold_since >= kPartHoldSteps) {
         e.part_hold_spent = true;
@@ -1696,6 +1718,16 @@ std::vector<std::uint64_t> Table::CopiesRunningOwn() const {
     return out;
 }
 
+std::vector<std::uint64_t> Table::CopiesKeepingOwnKeys() const {
+    std::vector<std::uint64_t> out = CopiesRunningOwn();
+    for (const std::uint64_t held : CopiesHeldForParts()) {
+        if (std::find(out.begin(), out.end(), held) == out.end()) {
+            out.push_back(held);
+        }
+    }
+    return out;
+}
+
 bool Table::CopyInOwnEvent(std::span<const std::string_view> names) const {
     std::lock_guard lock(mutex_);
     if (!brain_on_) {
@@ -1993,7 +2025,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
     }
-    if (HoldsForParts(e)) {
+    if (HoldsForParts(e, read, now)) {
         // fix-discord-u16-b1: a part of it is dying here: the owner's changes (its next phase) wait, kept in order.
         return false;
     }
@@ -2021,8 +2053,13 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             if (!std::exchange(d.counted, true)) {
                 ++counts_.brain_came;
             }
-            if (d.resync && read && now == brain->verb) {
+            if ((d.resync || d.part_held) && read && now == brain->verb) {
+                // fix-discord-u16-b1-3: also one held for a dying part that its own game took meanwhile (forced
+                // again, its phase would start a second time: another wave of jellyfish).
                 ++counts_.brain_already;
+                if (d.part_held) {
+                    ++counts_.part_held_already;
+                }
                 e.due.pop_front();  // already so
                 continue;
             }
