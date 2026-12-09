@@ -4,6 +4,7 @@
 #include "coop_heroes_villains_game.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -80,6 +81,11 @@ Shared& TheShared() {
     return s;
 }
 
+std::atomic<std::uint64_t>& HeldStore() {
+    static std::atomic<std::uint64_t> a{0};
+    return a;
+}
+
 void Send(std::variant<proto::PossessAsk, proto::PossessState> m) {
     Shared& s = TheShared();
     std::lock_guard lock(s.mutex);
@@ -88,6 +94,13 @@ void Send(std::variant<proto::PossessAsk, proto::PossessState> m) {
 
 class Possession {
 public:
+    // The enemy we hold hidden under our form (0: none, or its form died and it is to be killed).
+    std::uint64_t HeldActor() const {
+        const bool holding = state_ == State::hiding || state_ == State::possessing || state_ == State::carrying ||
+                             state_ == State::placing;
+        return taken_ && holding && !taken_->died && !release_sent_ ? taken_->actor : 0;
+    }
+
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main) {
         if (after_call) {
@@ -501,7 +514,9 @@ void NoteEnemies(std::uint64_t main, std::vector<Seen> enemies, const std::array
                 main = s.main;
             }
             if (main == 0) return std::optional<CoopPuppet::Call>{};
-            return ThePossession().Next(guest, after_call, result, main);
+            auto call = ThePossession().Next(guest, after_call, result, main);
+            HeldStore().store(ThePossession().HeldActor(), std::memory_order_relaxed);
+            return call;
         });
         return true;
     }();
@@ -539,6 +554,10 @@ void Frame(coop::host::Session* session) {
             return std::visit([&client](const auto& v) { return client.send(v); }, m);
         });
     }
+}
+
+std::uint64_t HeldActor() noexcept {
+    return HeldStore().load(std::memory_order_relaxed);
 }
 
 void NoteFormHit(std::uint8_t player) noexcept {

@@ -283,6 +283,7 @@ class Copies {
 public:
     static constexpr std::uint64_t kStaleMs = 12000;  // no PLAYER_FORM this long: off (two repeats lost, and some)
     static constexpr std::uint64_t kMakeMs = 4000;    // a wanted copy not live this long: given up for its epoch
+    static constexpr std::uint64_t kBridgeOffMs = 750;  // a shown form's off: Link kept hidden this long for a next form
     void Form(const proto::PlayerForm& m, std::uint64_t now_ms);
     void Moves(const proto::FormMoves& m);
     void Forget(std::uint8_t player);  // PLAYER_LEFT
@@ -363,6 +364,7 @@ private:
         std::uint32_t given_up = 0;   // the epoch given up (0 none)
         bool live = false;
         bool bridge = false;          // a shown form went straight to another: Link kept hidden until it is made
+        std::uint64_t bridge_until = 0;  // (an off's bridge ends here unless a new form comes first)
         bool held = false;            // HoldBack on: no ask, no place
         std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
         std::uint32_t held_epoch = 0;

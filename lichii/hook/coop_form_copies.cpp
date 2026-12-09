@@ -284,7 +284,21 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
     if (!p.form || p.form->epoch != m.epoch || p.form->scene != m.scene || p.form->on != m.on) {
         // hv-night R4: a shown form followed at once by another in the same scene (a Villain's form dies into its
         // spirit) keeps the Link copy hidden until the new copy is live or given up, never shown in between.
-        p.bridge = p.wanted && p.live && p.form && m.on && p.form->on && p.form->scene == m.scene;
+        // The Villain's game says "back to Link" a frame before its spirit's form (NEXT2-13 R4): a shown form's off
+        // keeps the Link hidden for kBridgeOffMs, and a form within it carries the bridge on (an off names no scene;
+        // a form in another scene is not planned here, which ends the bridge in Plan).
+        const bool shown = p.wanted && p.live && p.form && p.form->on;
+        const bool same = p.form && p.form->scene == m.scene;
+        const bool waiting = p.bridge && p.form && !p.form->on && now_ms < p.bridge_until;
+        if (((shown && same) || waiting) && m.on) {
+            p.bridge = true;
+            p.bridge_until = UINT64_MAX;  // (until the new copy is live or given up)
+        } else if (shown && !m.on) {
+            p.bridge = true;
+            p.bridge_until = now_ms + kBridgeOffMs;
+        } else {
+            p.bridge = false;
+        }
         p.wanted = false;  // (a new epoch or scene: its own make time and its own give-up)
         p.live = false;
         if (!p.form || p.form->epoch != m.epoch || p.form->scene != m.scene) {
@@ -346,7 +360,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
         if (!actor) {
             p.wanted = false;
             p.live = false;
-            p.bridge = false;
+            if (now_ms >= p.bridge_until || (p.form && p.form->on)) {
+                p.bridge = false;  // (an off's bridge waits out kBridgeOffMs for the next form)
+            }
             continue;
         }
         if (!p.wanted || p.wanted_actor != *actor) {
