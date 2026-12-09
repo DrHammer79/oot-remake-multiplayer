@@ -275,7 +275,7 @@ void Sender::Reset() {
 
 // ---- Copies ----
 
-void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
+void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_t off_hold_ms) {
     if (m.player_number == proto::kPlayerSelf || m.epoch == 0) {
         return;
     }
@@ -296,8 +296,10 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
             p.bridge = true;
             p.bridge_until = UINT64_MAX;  // (until the new copy is live or given up)
         } else if ((shown || waiting) && !m.on) {
+            // (R4, 2026-12-09: the off came during a lost copy's hold and cut it to kBridgeOffMs; never shorter now)
+            const std::uint64_t until = now_ms + off_hold_ms;
+            p.bridge_until = waiting ? std::max(p.bridge_until, until) : until;
             p.bridge = true;
-            p.bridge_until = now_ms + kBridgeOffMs;
         } else {
             p.bridge = false;
         }
@@ -424,6 +426,28 @@ std::set<std::uint8_t> Copies::HideLinkOf() const {
         if ((p.wanted && p.live) || p.bridge) {
             out.insert(number);
         }
+    }
+    return out;
+}
+
+std::string Copies::Explain(std::uint8_t player, std::uint64_t now_ms) const {
+    const auto it = players_.find(player);
+    if (it == players_.end()) {
+        return "no form heard (forgotten)";
+    }
+    const Player& p = it->second;
+    std::string out = p.form ? ("form " + std::string(p.form->on ? "on" : "off") + " epoch " +
+                                std::to_string(p.form->epoch) + " kind " + p.form->kind + " scene " + p.form->scene)
+                             : std::string("no form");
+    out += std::string(", copy ") + (p.wanted ? (p.live ? "live" : "wanted, not live") : "not wanted");
+    if (p.form && p.given_up == p.form->epoch) out += " (given up)";
+    if (p.form && now_ms - p.heard_ms >= kStaleMs) out += " (stale)";
+    if (!p.bridge) {
+        out += ", no hold";
+    } else if (p.bridge_until == UINT64_MAX) {
+        out += ", hold until the new copy is live";
+    } else {
+        out += ", hold " + std::to_string(p.bridge_until > now_ms ? p.bridge_until - now_ms : 0) + " ms left";
     }
     return out;
 }
