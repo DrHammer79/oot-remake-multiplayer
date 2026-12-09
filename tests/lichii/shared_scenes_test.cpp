@@ -550,6 +550,9 @@ TEST_CASE("no story cutscene shared in 0.11.3 stops being shared unless the game
         // the Great Fairies' paid heal (Dm_FairyFountain_Din:Pay, 500 rupees)
         "Dm_FairyFountain_Courage", "Dm_FairyFountain_Din", "Dm_FairyFountain_Frore", "Dm_FairyFountain_Nayru",
         "Dm_FairyFountain_Power", "Dm_FairyFountain_Wisdom",
+        // own scene (U11, Discord 531/532): the castle escape is each game's own (OWN_SCENES CrumblingGanonCastle)
+        "Dm_FinalBattle_0002", "Dm_FinalBattle_0005", "Dm_InsideGanonCastle_0110", "Dm_InsideGanonCastle_0150",
+        "Dm_InsideGanonCastle_0160", "Dm_InsideGanonCastle_0170", "Dm_InsideGanonCastle_0180", "Dm_InsideGanonCastle_0190",
     };
     std::size_t dropped = 0;
     for (const std::string_view n : CoopSharedScenes::Names()) {

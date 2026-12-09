@@ -177,8 +177,10 @@ inline void PutPlug(CoopBossNative::Request& r, std::optional<std::uint64_t> plu
     r[CoopBossNative::addr::kReqHasPlug] = plug ? 1 : 0;
 }
 
-// LICHII_COOP_ENEMY_FORMS as the forms read it (on unless "0"; read once). Always false while CoopEnemyForms::kBuilt
-// is false (forms-off-0131: out of 0.13.0).
+// The forms' switch (forms-default-off-0140): the Mods tab's "Enemy forms" (default off; in co-op the host's,
+// CoopEnemyForms::TabSwitch), or LICHII_COOP_ENEMY_FORMS "0" / "1" over it (read once), and still true while our form
+// is on after it was turned off (until the frame sends us back to Link). Always false while CoopEnemyForms::kBuilt is
+// false (forms-off-0131: out of 0.13.0).
 bool SwitchOn() noexcept;
 // LICHII_COOP_FORMS_ALL as the kill gate reads it (CoopEnemyFormsUnlock::AllSwitchOn: off unless "1"/"on"; read once).
 // Always false while CoopEnemyForms::kBuilt is false.

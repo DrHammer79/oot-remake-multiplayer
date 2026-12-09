@@ -50,7 +50,6 @@ struct Row {
     bool has_files = false;
     bool has_code = false;
     bool can_switch = false;  // SetOn works; when not, `note` says why
-    bool can_move = false;    // Move works
     std::size_t settings = 0;
     std::string note;         // a problem or a hint in plain English; empty: none
 };
@@ -154,6 +153,10 @@ public:
     // One of the host's values as it came, also for a key no manifest of this game has (the randomizer's hand_seed):
     // nullopt when not a guest or the host sent none.
     std::optional<std::string> HostValue(std::string_view id, std::string_view key) const;
+    // A shared setting whose host value is never kept as this player's own (SetHostValues keeps the others'): leaving
+    // the co-op game brings the player's own saved value back. For a switch the player opts in to (Enemy forms,
+    // forms-default-off-0140 r2: a guest of a host with forms on must not have them on in their own games after).
+    void KeepOwn(std::string_view id, std::string_view key);
 
     Restart RestartNeeded() const;
     // Something changed a mod's files under the running game (the randomizer made a new seed): a restart is needed
@@ -226,6 +229,7 @@ private:
     const Profile p4_;
     const bool v4_;
     bool list_ok_ = true;                           // v4: profile.json is a list
+    CoopProfileMods::List list_;                    // v4: profile.json as last read (PlaceOwnPacks)
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
@@ -251,6 +255,7 @@ private:
     std::map<std::string, std::string> skipped_;         // name -> why: its code crashed or hung the last start
     std::vector<SettingFn> on_setting_;
     std::vector<std::string> pinned_;                    // PinOn
+    std::vector<std::string> keep_own_;                  // "id\nkey": KeepOwn
     std::optional<std::map<std::string, std::string>> host_values_;  // id + newline + key -> the host's value
 };
 

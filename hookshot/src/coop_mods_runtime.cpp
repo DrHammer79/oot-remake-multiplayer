@@ -31,6 +31,8 @@
 #include "coop_part_fallback.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
+#include "coop_enemy_forms.h"
+#include "coop_forms_switch.h"
 #include "coop_rando.h"
 #include "coop_shop_sale.h"
 #include "coop_story.h"
@@ -383,6 +385,11 @@ void Start() {
                 CoopRuntime::Log("coop: original game off: the saved mods are on (Restart needed for those with code)");
             });
         }
+    }
+    if constexpr (CoopEnemyForms::kBuilt) {
+        // forms-default-off-0140: the Enemy forms row (off by default; in co-op the host's), before the list for
+        // co-op is made (its shared value goes with the randomizer's).
+        CoopFormsSwitch::Start(*g_loader, [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); });
     }
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };

@@ -598,6 +598,72 @@ TEST_CASE("lift player: carried as Ruto: Link's own Ruto carry counts as a lift,
     CHECK(kCarriedPose == "Eaten");
 }
 
+TEST_CASE("lift player: fix-carry-hookshot-pull, a held Link's hookshot that bites frees the carry") {
+    const auto lifted = [](Victim& v, std::uint64_t now) {
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+    };
+    const auto shooting = [](std::optional<std::int32_t> state, std::int32_t main = verb::kHookshotShoot) {
+        Local l = Here();
+        l.main_verb = main;
+        l.hook_state = state;
+        return l;
+    };
+    // The game's own selector (hookshotshoot.module node 4): 0 done, 2 flying, 3 the pull, 4 hit a thing.
+    CHECK(hook_state::kTryGet == 0x2e00b00);
+    CHECK(hook_state::kActorComponents == 0x270);
+    CHECK(hook_state::kComponentEquipmentUser == 0x200);
+    CHECK(hook_state::kPull == 3);
+    // Read only while carried with the shot as the main verb.
+    CHECK(HookStateWanted(true, verb::kHookshotShoot));
+    CHECK_FALSE(HookStateWanted(false, verb::kHookshotShoot));
+    CHECK_FALSE(HookStateWanted(true, verb::kWait));
+    CHECK_FALSE(HookStateWanted(true, std::nullopt));
+    CHECK(HookPulls(verb::kHookshotShoot, hook_state::kPull));
+    for (const std::int32_t s : {hook_state::kDone, hook_state::kFlying, hook_state::kHitThing, 1, 5}) {
+        CHECK_FALSE(HookPulls(verb::kHookshotShoot, s));
+    }
+    CHECK_FALSE(HookPulls(verb::kHookshotShoot, std::nullopt));
+    CHECK_FALSE(HookPulls(verb::kWait, hook_state::kPull));  // a stale state after the shot: no free
+    CHECK_FALSE(HookPulls(std::nullopt, hook_state::kPull));
+    {
+        // Aim, fly, hit a thing: still held. The bite (3): freed at once, as a struggle, with the regrab guard.
+        Victim v;
+        lifted(v, 0);
+        std::uint64_t now = 0;
+        for (const auto state : {std::optional<std::int32_t>{}, std::optional<std::int32_t>{hook_state::kFlying},
+                                 std::optional<std::int32_t>{hook_state::kHitThing}}) {
+            now += 16'000;
+            v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+            const auto s = v.Frame(shooting(state), now);
+            CHECK_FALSE(s.freed);
+            CHECK_FALSE(s.hooked);
+            CHECK(s.input_off);
+            CHECK(v.By() == 1);
+        }
+        now += 16'000;
+        const auto s = v.Frame(shooting(hook_state::kPull), now);
+        REQUIRE(s.freed);
+        CHECK(s.hooked);
+        CHECK_FALSE(s.struggled);
+        CHECK(*s.freed == proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::freed, 0});
+        CHECK_FALSE(s.input_off);
+        CHECK(v.By() == 0);
+        CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now + 1).refusal ==
+              proto::LiftRefusal::busy);
+        CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now + kFreeGraceUs).refusal ==
+              proto::LiftRefusal::none);
+    }
+    {
+        // A pull state read while the main verb is no longer the shot (a stale read): held on.
+        Victim v;
+        lifted(v, 0);
+        const auto s = v.Frame(shooting(hook_state::kPull, verb::kWait), 16'000);
+        CHECK_FALSE(s.freed);
+        CHECK(v.By() == 1);
+    }
+}
+
 TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held button or slow presses do not") {
     const auto lifted = [](Victim& v, std::uint64_t now) {
         REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
@@ -3352,6 +3418,49 @@ TEST_CASE("interactions-smooth P1: the thrown game takes the first mark and igno
     CHECK(thrown[0] == doctest::Approx(0.0f).epsilon(1e-5));
     CHECK(thrown[1] == 170.0f);
     CHECK(thrown[2] == doctest::Approx(120.0f));
+}
+
+// interactions-smooth P5: the thrown game moves the landing by the gap between the carrier's let-go (the mark's
+// place) and our Link's start at our copy of the carrier's hands (drawn D behind): the same game flight from there.
+TEST_CASE("interactions-smooth P5: the throw origin gap moves the landing, the game's flight kept") {
+    namespace th = third_hold;
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{0.0f, 0.0f, kMarkSpeed});
+    REQUIRE(v.ThrowFrom());
+    CHECK(*v.ThrowFrom() == Vec3{1, 2, 3});  // the mark's place
+    // A repeat of the mark from elsewhere does not move it.
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {9, 9, 9}, 4, Vec3{kMarkSpeed, 0.0f, 0.0f}, {}}, now += kFrame);
+    CHECK(*v.ThrowFrom() == Vec3{1, 2, 3});
+    // Running 6 m/s, D - L 95 ms: our Link starts 0.57 m behind the carrier's let-go, along the throw (+x).
+    const Vec3 game{120.0f, 170.0f, 0.0f};
+    const auto gap = th::ThrowOriginGap(Vec3{10.57f, 5.0f, 0.0f}, Vec3{10.0f, 4.2f, 0.0f});
+    REQUIRE(gap);
+    CHECK((*gap)[1] == 0.0f);  // flat only: the up part (the flight time) is the game's
+    const Vec3 thrown = th::ThrowVectorFrom(game, *gap);
+    CHECK(thrown[1] == 170.0f);
+    CHECK(thrown[2] == doctest::Approx(0.0f));
+    // The game's flat 120 flies ~6.4 m; the moved flight lands 0.57 m further: start + flight = the carrier's landing.
+    const float flown = thrown[0] * th::kThrowMetresPerFlatUnit;
+    CHECK(10.0f + flown == doctest::Approx(10.57f + game[0] * th::kThrowMetresPerFlatUnit).epsilon(1e-4));
+    // Sideways (the carrier walked across its throw): the gap is added the same way.
+    const Vec3 side = th::ThrowVectorFrom(game, Vec3{0.0f, 0.0f, -0.4f});
+    CHECK(side[2] * th::kThrowMetresPerFlatUnit == doctest::Approx(-0.4f));
+    // Noise, a teleport, not finite: no gap. No flat part or a bad vector: kept.
+    CHECK_FALSE(th::ThrowOriginGap(Vec3{1.0f, 0.0f, 1.0f}, Vec3{1.05f, 3.0f, 1.0f}));
+    CHECK_FALSE(th::ThrowOriginGap(Vec3{5.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, 0.0f}));
+    CHECK_FALSE(th::ThrowOriginGap(Vec3{std::nanf(""), 0.0f, 0.0f}, Vec3{}));
+    CHECK(th::ThrowVectorFrom(Vec3{0.0f, 170.0f, 0.0f}, Vec3{0.5f, 0.0f, 0.0f}) == Vec3{0.0f, 170.0f, 0.0f});
+    CHECK(std::isnan(th::ThrowVectorFrom(Vec3{std::nanf(""), 170.0f, 0.0f}, Vec3{0.5f, 0.0f, 0.0f})[0]));
+    // Ended (taken again, freed): no origin is kept for the next throw.
+    v.Reset();
+    CHECK_FALSE(v.ThrowFrom());
+    // The director's note step reads it with the heading, and logs every throw's gap.
+    const std::string src = SourceOf("coop_puppet.cpp");
+    const auto at = src.find("case Throw::note:");
+    REQUIRE(at != std::string::npos);
+    const std::string block = src.substr(at, src.find("case Throw::reset:", at) - at);
+    CHECK(block.find("th::ThrowVectorFrom(headed, *gap)") != std::string::npos);
+    CHECK(block.find("throw origin: ") != std::string::npos);
 }
 
 TEST_CASE("carry-hold-rc13 (row 430): the carrier's Lifter waits while parked, settling or busy, no try spent") {
