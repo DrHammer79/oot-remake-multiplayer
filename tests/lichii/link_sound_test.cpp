@@ -1417,3 +1417,80 @@ TEST_CASE("link effect: owner5c U2 round 2: 2 s after a start the body says whet
         playing.clear();
     }
 }
+
+namespace {
+// fix-owner6-nayru: a body with an xlink whose first property table holds kNayruTimeProp at `index`.
+constexpr std::uint64_t kNActor = 0x40000, kNHolder = 0x41000, kNXLink = 0x42000, kNTable = 0x43000,
+                        kNEntries = 0x44000, kNUser = 0x46000, kNValues = 0x47000;
+void PutNayruBody(FakeGuest& g, std::int32_t index) {
+    g.Put<std::uint64_t>(kNActor + 0x270, kNHolder);
+    g.Put<std::uint64_t>(kNHolder + 0x68, kNXLink);
+    g.Put<std::uint64_t>(kNXLink + 0x60, kNTable);
+    g.Put<std::uint64_t>(kNXLink + 0x68, 0);
+    g.Put<std::int32_t>(kNTable + 0x18, index + 1);
+    g.Put<std::uint64_t>(kNTable + 0x20, kNEntries);
+    for (std::int32_t i = 0; i <= index; ++i) {
+        const std::uint64_t entry = 0x45000 + 0x100u * static_cast<std::uint64_t>(i);
+        const std::string name = i == index ? std::string(kNayruTimeProp) : "other" + std::to_string(i);
+        g.Put<std::uint64_t>(kNEntries + 8u * static_cast<std::uint64_t>(i), entry);
+        g.Put<std::uint64_t>(entry + 0x8, entry + 0x20);
+        g.Put<std::int32_t>(entry + 0x10, static_cast<std::int32_t>(name.size() + 1));
+        g.PutText(entry + 0x20, name);
+    }
+    g.Put<std::uint64_t>(kNUser + addr::kUserFloats, kNValues);
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty, 0);
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty + 8, 0);
+    g.Map(kNValues, 0x400);
+}
+}  // namespace
+
+TEST_CASE("link effect: fix-owner6-nayru: the time left is from the held key's first start, -1 without one") {
+    CHECK(NayruTimeLeft({}, 5000) == kNayruOff);
+    CHECK(NayruTimeLeft({Cast{"DinFire", 1000, 1000}}, 5000) == kNayruOff);
+    CHECK(NayruTimeLeft({Cast{"NayruLove", 9000, 1000}}, 5000) == doctest::Approx(30.0f));  // since_ms, not at_ms
+    CHECK(NayruTimeLeft({Cast{"NayruLove", 99000, 1000}}, 99000) == doctest::Approx(kNayruLeastLeft));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru: the write sets the value and its dirty bit in word 0 or 1, nothing when equal") {
+    FakeGuest g;
+    PutNayruBody(g, 0);
+    CHECK(WriteUserFloat(g, kNUser, 5, 12.5f));
+    CHECK(g.Get<float>(kNValues + 20) == 12.5f);
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == (1ull << 5));
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty, 0);
+    CHECK_FALSE(WriteUserFloat(g, kNUser, 5, 12.5f));  // it holds it: no write, no dirty bit
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == 0);
+    CHECK(WriteUserFloat(g, kNUser, 100, -1.0f));  // 100: word 1, bit 36 (the upper half)
+    CHECK(g.Get<float>(kNValues + 400) == -1.0f);
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty + 8) == (1ull << 36));
+    CHECK_FALSE(WriteUserFloat(g, 0, 5, 1.0f));
+    CHECK_FALSE(WriteUserFloat(g, kNUser, -1, 1.0f));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru: the body is fed while the key is held, -1 once after, and says the read-back") {
+    FakeGuest g;
+    PutNayruBody(g, 3);
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    NayruFeed f;
+    FeedNayru(f, g, kNActor, kNUser, {}, 1000, "P2 on P66", say);  // never cast: nothing written
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == 0);
+    CHECK(f.index == 3);
+    const std::vector<Cast> held{Cast{"NayruLove", 1000, 1000}};
+    FeedNayru(f, g, kNActor, kNUser, held, 2000, "P2 on P66", say);
+    CHECK(g.Get<float>(kNValues + 12) == doctest::Approx(33.0f));
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == (1ull << 3));
+    REQUIRE(said.size() == 1);
+    g.Put<float>(kNValues + 12, -1.0f);  // the body's own Player code wrote over it
+    FeedNayru(f, g, kNActor, kNUser, held, 4500, "P2 on P66", say);
+    REQUIRE(said.size() == 2);
+    CHECK(said[1].find("overwritten") != std::string::npos);
+    CHECK(g.Get<float>(kNValues + 12) == doctest::Approx(30.5f));  // fed again
+    FeedNayru(f, g, kNActor, kNUser, held, 9000, "P2 on P66", say);
+    CHECK(said.size() == 2);  // the read-back is said once per body
+    FeedNayru(f, g, kNActor, kNUser, {}, 10000, "P2 on P66", say);  // ended: -1 once
+    CHECK(g.Get<float>(kNValues + 12) == kNayruOff);
+    g.Put<float>(kNValues + 12, 7.0f);
+    FeedNayru(f, g, kNActor, kNUser, {}, 11000, "P2 on P66", say);  // not ours any more: left alone
+    CHECK(g.Get<float>(kNValues + 12) == 7.0f);
+}

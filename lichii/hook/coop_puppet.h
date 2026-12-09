@@ -1602,6 +1602,7 @@ private:
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
+        CoopLinkSound::NayruFeed nayru;  // fix-owner6-nayru: its body's 'Nayru time left' feed (HeardCall)
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
         CoopLinkSound::NaviRed navi_red;  // row 316: their Navi's red (Status_Red), on their fairy
