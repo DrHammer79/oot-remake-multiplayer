@@ -2249,6 +2249,15 @@ std::atomic<u64>& TheLinkLifeAt() {
     return ms;
 }
 // Rows 93/103 (OurLinkActor): our Link's actor as the last walk saw it, and when (steady ms; 0: never).
+std::atomic<u64>& SoloLinkBsaAtomic() {
+    static std::atomic<u64> v{0};
+    return v;
+}
+std::atomic<int>& SoloLinkRidingAtomic() {
+    static std::atomic<int> v{-1};
+    return v;
+}
+
 std::atomic<u64>& TheLinkActor() {
     static std::atomic<u64> actor{0};
     return actor;
@@ -4972,6 +4981,16 @@ private:
                 if (const auto at = r.Get<std::array<float, 3>>(a + kActorPosition)) {
                     player = coop::protocol::Vec3{(*at)[0], (*at)[1], (*at)[2]};
                 }
+                // mcp-swim: the play-test state's motion read, solo (the BSA and the ride activity).
+                const auto table = r.Ptr(a + kActorComponents);
+                const auto bsa = table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentBsa) : std::nullopt;
+                SoloLinkBsaAtomic().store(bsa.value_or(0), std::memory_order_release);
+                const auto anim = Animation(r, a);
+                SoloLinkRidingAtomic().store(
+                    anim ? (coop::host::activity_of(std::string_view(anim->name)) == coop::host::Activity::riding ? 1
+                                                                                                                  : 0)
+                         : -1,
+                    std::memory_order_release);
             }
             stamps.emplace(a, stamp);
             names.emplace(a, std::move(known));
@@ -8584,6 +8603,9 @@ std::optional<std::uint64_t> OurLinkGuardWords() {
     }
     return words;
 }
+
+std::uint64_t SoloLinkBsa() { return SoloLinkBsaAtomic().load(std::memory_order_acquire); }
+int SoloLinkRiding() { return SoloLinkRidingAtomic().load(std::memory_order_acquire); }
 
 std::optional<std::uint64_t> OurLinkActor() {
     const u64 at = TheLinkActorAt().load();

@@ -34,6 +34,7 @@
 #include "coop_camera.h"
 #include "coop_dbno_body.h"    // TheCrawl().OurBsa
 #include "coop_dbno_game.h"    // OurBsaNow
+#include "coop_objects.h"      // SoloLinkBsa, SoloLinkRiding
 #include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
@@ -403,10 +404,14 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
         // The crawl's copy is set only by the DBNO frame (connected); the objects walk's own copy always.
         std::uint64_t bsa = CoopDbno::Body::TheCrawl().OurBsa();
         if (bsa == 0) bsa = CoopDbno::OurBsaNow();
+        if (bsa == 0) bsa = CoopObjects::SoloLinkBsa();  // solo: the objects walk does not run (needs a session)
         std::int32_t v = 0;
         const bool read = bsa != 0 && CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(bsa, 0), &v, sizeof v);
         if (read) verb = v;
-        const auto riding = CoopRide::WeRide();
+        auto riding = CoopRide::WeRide();
+        if (!riding) {
+            if (const int solo = CoopObjects::SoloLinkRiding(); solo >= 0) riding = solo == 1;
+        }
         static int logged = 0;
         if ((!read || !riding) && logged < 3) {
             ++logged;
