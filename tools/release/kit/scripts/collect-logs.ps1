@@ -227,12 +227,12 @@ if ($WithCrashDumps) {
 
 # Player report (Discord 2026-12-09, fix-discord-u16): the game logs' copies share one budget, so the zip fits a
 # /bugreport upload (Discord takes 10 MB; 48 MB of log text zips to about 7 MB). The newest log first: the newest of
-# each folder up to 20 MB, a run before it (longshot_log.1.txt to .4.txt, squadala-run.1.log) up to 6 MB, each at
+# each folder up to 20 MB, a run before it (the numbered copies, name.1 to name.4) up to 6 MB, each at
 # least 1 MB, all of them 48 MB; each copy is thinned first (log-mask.ps1 Compress-KitGameLog).
 $logCaps = @{}
 $logBudget = [long]48MB
 $gamePicks = @(for ($i = 0; $i -lt $picked.Count; $i += 2) {
-    if ($picked[$i + 1] -match '(?i)(^|\\)(longshot_log[^\\]*\.txt|hookshot_log[^\\]*\.txt|squadala-run[^\\]*\.log)$' -and (Test-Path -LiteralPath $picked[$i] -PathType Leaf)) {
+    if ((Test-KitGameLogPath $picked[$i + 1]) -and (Test-Path -LiteralPath $picked[$i] -PathType Leaf)) {
         [pscustomobject]@{ I = $i; At = (Get-Item -LiteralPath $picked[$i] -Force).LastWriteTimeUtc }
     }
 })
