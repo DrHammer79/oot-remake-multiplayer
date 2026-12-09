@@ -74,7 +74,7 @@ index 7c8e4c31d..322fdbe1e 100644
 +shape = "data"
 +thread = "worker"
 +args = ["x19:ptr:actor"]
-+signature = "14000000/fc000000 94000000/fc000000 f9413a68 b5000008/ff00001f"   # (b *; bl *; ldr x8, [x19, #0x270]; cbnz x8, *)
++signature = "17ffffa8 94000000/fc000000 f9413a68 b5000008/ff00001f"   # (b -0x160; bl *; ldr x8, [x19, #0x270]; cbnz x8, *)
 +signature_offset = 0x23c
 +offset = 0x240
 +at = "replace"
