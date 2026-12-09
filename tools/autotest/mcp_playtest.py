@@ -25,6 +25,7 @@ import kit_fight  # noqa: E402
 import kit_look  # noqa: E402
 import kit_move  # noqa: E402
 import kit_route  # noqa: E402
+import kit_screens  # noqa: E402
 import kit_setup  # noqa: E402
 import kit_tools  # noqa: E402
 import kit_wait  # noqa: E402
@@ -474,6 +475,19 @@ PLAYER_TOOLS = [
          "buttons": {"type": "array", "items": {"type": "string", "enum": list(pc.BUTTONS)}},
          "stick_angle": {"type": "number"}, "stick_strength": {"type": "number", "minimum": 0, "maximum": 1},
          "frames": FRAMES}}},
+    {"name": "boot", "description": "From the title to play, by the state's `screen` (title, load_list, load_question, "
+     "system_window: A on the focused button once it is ready; other screens and loads: a few frames run). `slot`: the "
+     "save list's place to load (0 the first; default the one focused, the newest). Ends `ok` in play, or says why "
+     "(stuck, timeout). Replies with the steps taken and the state.",
+     "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 99},
+                                                      "timeout_s": {"type": "number", "minimum": 5, "maximum": 600}}}},
+    {"name": "type_text", "description": "Type text (1 to 64 printable ASCII characters) into the co-op field that "
+     "has the keys (Settings > Your name, a room name, a password: open it with its row and A first), as the PC "
+     "keyboard would; `enter` true presses Enter after it. Refused when no field took it. Replies with how many "
+     "characters were taken, the field's typed length and the screen.",
+     "inputSchema": {"type": "object", "required": ["text"],
+                     "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 64},
+                                    "enter": {"type": "boolean"}}}},
     {"name": "step", "description": "Let the game run N frames with no input, then pause. " + PAUSED,
      "inputSchema": {"type": "object", "required": ["frames"], "properties": {"frames": FRAMES}}},
     {"name": "step_until", "description": "Let the game run in steps of `chunk` frames (8 by default, up to 60) with no "
@@ -835,6 +849,10 @@ class Game:
             strength = float(args.get("stick_strength", 0))
             stick = [float(args.get("stick_angle", 0)), strength] if strength > 0 else None
             return c.input(stick, buttons, int(args.get("frames", 2)))
+        if name == "boot":
+            return kit_screens.boot(c, args.get("slot"), float(_bounded(args, "timeout_s", kit_screens.BOOT_TIMEOUT_S, 5, 600)))
+        if name == "type_text":
+            return kit_screens.type_text(c, args.get("text"), bool(args.get("enter")))
         if name == "step":
             return c.step(int(args["frames"]))
         if name == "step_until":
