@@ -927,7 +927,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
             break;
         case CoopPvpNative::CopyStunLook::start_on_pose:
-            CoopPvpStunGame::CopyLook(r.player_number, true, true);  // F1: only while the copy shows Paralysis
+            CoopPvpStunGame::CopyLook(r.player_number, true, true);  // F1: only while the copy shows the stun pose
+            LOG_INFO(Core, "coop: pvp stun: P{} was stunned by P{}'s boomerang (strike {}): stun look on our copy "
+                           "(on its pose, up to {} ms)", r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
             break;
         case CoopPvpNative::CopyStunLook::end:
             CoopPvpStunGame::CopyLook(r.player_number, false);
