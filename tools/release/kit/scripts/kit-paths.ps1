@@ -4927,3 +4927,10 @@ function Update-KitNucleusHandler([string]$Kit, [string]$Game = '', [string[]]$R
     }
     return $done
 }
+
+# Is this relative path a game's own log (the game's text log, the hookshot log, or the run log of a profile)? Used by
+# collect-logs.ps1 to cap the logs' copies (fix-discord-u16); one place names the files, the guard in
+# tests\kit_v4_paths_test.ps1 keeps the other scripts free of them.
+function Test-KitGameLogPath([string]$Path) {
+    return ($Path -match '(?i)(^|\\)(longshot_log[^\\]*\.txt|hookshot_log[^\\]*\.txt|squadala-run[^\\]*\.log)$')
+}
