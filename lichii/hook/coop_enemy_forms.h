@@ -20,6 +20,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -1006,5 +1007,32 @@ void ClearFormShared(S& s) {
     s.form_life.store(0, std::memory_order_release);
     s.form_life_now.store(-1, std::memory_order_release);
 }
+
+// Row 4 probe (read only): what a plain Moblin's own Target slots hold while it chases a Link, so a form's slot can
+// later be filled the same way. Per slot: the kind byte (+0x12a, 2 = an actor), the affiliation byte (+0xdf, 3 Player,
+// 1 Enemy), the target's actor id (+0x18), the flags (+0x120, bit 1 = a place) and the place (+0xe0). Nothing is
+// written. A line is logged when a slot's shape (all but the place) changes; the place moves every frame.
+struct SlotSeen {
+    bool read = false;
+    std::uint8_t kind = 0;
+    std::uint8_t affiliation = 0;
+    std::uint32_t actor_id = 0;
+    std::uint32_t flags = 0;
+    std::array<float, 3> place{};
+};
+inline constexpr std::size_t kProbeSlots = 4;
+using SlotsSeen = std::array<SlotSeen, kProbeSlots>;
+constexpr bool SameShape(const SlotSeen& a, const SlotSeen& b) {
+    return a.read == b.read && (!a.read || (a.kind == b.kind && a.affiliation == b.affiliation &&
+                                            a.actor_id == b.actor_id && a.flags == b.flags));
+}
+constexpr bool SameShape(const SlotsSeen& a, const SlotsSeen& b) {
+    for (std::size_t n = 0; n < kProbeSlots; ++n) {
+        if (!SameShape(a[n], b[n])) return false;
+    }
+    return true;
+}
+// "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; ..."
+std::string ProbeText(const SlotsSeen& slots);
 
 }  // namespace CoopEnemyForms
