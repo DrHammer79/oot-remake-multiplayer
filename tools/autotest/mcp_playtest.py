@@ -630,9 +630,10 @@ PLAYER_TOOLS = [
 ]
 
 
-# The tools under which a scene change is a walk through an exit (kit_exits.Watch): moves, presses and waits.
-EXIT_WATCH_TOOLS = {"walk_to", "go_to", "go_to_actor", "interact", "open", "press", "climb", "jump", "push", "step",
-                    "step_until", "wait_until", "get_state", "look", "get_world"}
+# The tools under which Link walks through an exit (kit_exits.Watch). Only the moves set the place before the exit;
+# the waits and reads may only finish a crossing a move started (a door's event, then its load).
+EXIT_MOVE_TOOLS = {"walk_to", "go_to", "go_to_actor", "interact", "open", "press", "climb", "jump", "push"}
+EXIT_WAIT_TOOLS = {"step", "step_until", "wait_until", "get_state", "look", "get_world"}
 
 
 class Game:
@@ -741,10 +742,10 @@ class Game:
             # Link itself, so it forgets the last place and records nothing
             watch = getattr(self, "exit_watch", None) or kit_exits.Watch()
             saved = len(watch.saved)
-            if name in EXIT_WATCH_TOOLS:
-                watch.active = True
+            if name in EXIT_MOVE_TOOLS or name in EXIT_WAIT_TOOLS:
+                watch.begin(moving=name in EXIT_MOVE_TOOLS)
             else:
-                watch.active, watch.last, watch.prev = False, None, None
+                watch.reset()
             # no reply carries the whole inventory or the world list unless asked for (get_state inventory=true)
             raw = self._call(name, args)
             if len(watch.saved) > saved and isinstance(raw, dict):

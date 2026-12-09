@@ -129,6 +129,42 @@ class ExitsTest(unittest.TestCase):
         self.assertFalse(out["arrived"])
         self.assertIn("no chain of recorded exits", out["reason"])
 
+    def test_a_scene_change_the_game_makes_itself_is_not_an_exit(self):
+        watch = kit_exits.Watch(self.data, self.inc)
+        at = lambda scene, z, **kw: dict({"scene": scene, "pos": [0.0, 100.0, z], "life": 12, "facing": 0.0}, **kw)
+        # A walk ends in FieldA; a song warp (not a move: the server resets the watch), then a step sees FieldA a
+        # while longer and then the warp's scene: nothing is saved.
+        watch.begin(moving=True)
+        watch.see(at("FieldA", 10.0))
+        watch.see(at("FieldA", 12.0))
+        watch.end()
+        watch.reset()                                     # play_song
+        watch.begin(moving=False)                         # step
+        for st in (at("FieldA", 12.0), at("FieldA", 12.0, loading=True), at("Town", 0.0)):
+            watch.see(st)
+        watch.end()
+        # A walk that ended standing, then a load the host drives under a step: nothing either.
+        watch.begin(moving=True)
+        watch.see(at("FieldA", 10.0))
+        watch.see(at("FieldA", 12.0))
+        watch.end()
+        watch.begin(moving=False)
+        for st in (at("FieldA", 12.0, event=True), at("FieldA", 12.0, loading=True), at("Woods", -30.0)):
+            watch.see(st)
+        watch.end()
+        self.assertEqual(watch.saved, [])
+        # A door: the walk ends in the door's event, a step sees its load and the new scene: that is an exit.
+        watch.begin(moving=True)
+        watch.see(at("FieldA", 10.0))
+        watch.see(at("FieldA", 12.0))
+        watch.see(at("FieldA", 12.5, event=True))
+        watch.end()
+        watch.begin(moving=False)
+        for st in (at("FieldA", 12.5, loading=True), at("Woods", -30.0)):
+            watch.see(st)
+        watch.end()
+        self.assertEqual(watch.saved, [("FieldA", "exit-to-woods")])
+
 
 if __name__ == "__main__":
     unittest.main()
