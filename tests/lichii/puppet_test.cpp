@@ -4408,6 +4408,52 @@ TEST_CASE("row 510: a shown real Player plays its player's relayed sounds, as a 
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("fix-owner6-nayru-3: a shown real Player gets the game's Nayru start/stop on its Player part, a puppet none") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    constexpr std::uint64_t kPart = 0x77000;  // (GiveComponents' Player part)
+    const auto count = [](const std::vector<Call>& calls, std::uint64_t at) {
+        return std::count_if(calls.begin(), calls.end(), [at](const Call& c) {
+            return c.function == kBase + at && c.x[0] == kPart;
+        });
+    };
+    SUBCASE("real Player (RemoteNative): the timer, not the property") {
+        Target t = At(1, 0, 0, 0, "Player_Child");
+        MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+        g.guest.Map(kPart, 0x2000);
+        CoopLinkSound::NoteEffect(1, "NayruLove", false, 300);
+        d.SetInput(Wants({t}));
+        auto calls = Frame(d, g, 300);
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStart) == 1);
+        g.guest.Set(kPart + CoopLinkSound::addr::kNayruTimer, 34.0f * 60.0f);  // the game's start
+        std::vector<Call> later;
+        for (std::uint64_t now = 333; now < 700; now += 33) {
+            for (const Call& c : Frame(d, g, now)) later.push_back(c);
+        }
+        CHECK(count(later, CoopLinkSound::addr::kNayruStart) == 0);  // started once
+        CoopLinkSound::NoteEffect(1, "NayruLove", true, 700);
+        calls = Frame(d, g, 733);
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStop) == 1);
+    }
+    SUBCASE("puppet: no timer call even with a Player part there (fed instead, FeedNayru)") {
+        MakeLive(d, g);
+        GiveComponents(g);
+        g.guest.Map(kPart, 0x2000);
+        CoopLinkSound::NoteEffect(1, "NayruLove", false, 300);
+        std::vector<Call> calls;
+        for (std::uint64_t now = 300; now < 600; now += 33) {
+            for (const Call& c : Frame(d, g, now)) calls.push_back(c);
+        }
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStart) == 0);
+        CoopLinkSound::NoteEffect(1, "NayruLove", true, 600);
+    }
+    CHECK(g_native_fails.empty());
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
