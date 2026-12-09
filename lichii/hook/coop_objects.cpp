@@ -3428,6 +3428,7 @@ public:
                 }
             }
             TheBossMain().store(main_);
+            bosses.SetPartsDying(sync_.BossesWithPartsDying());  // fix-discord-u16-b1 (before Publish's step)
             bosses.Publish(list);
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
                 bosses.Receive(address, state, sync_.BossVariantsIn(address));  // (row 222 part 2: its variations)
@@ -3440,8 +3441,9 @@ public:
                 CoopBrainState::Table& board = CoopBrainState::TheTable();
                 std::vector<CoopBrainState::Member> members;
                 members.reserve(list.size());
-                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile.
-                const std::vector<std::uint64_t> own = bosses.CopiesRunningOwn();
+                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile;
+                // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
+                const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
                 for (const CoopBossNative::Boss& b : list) {
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner

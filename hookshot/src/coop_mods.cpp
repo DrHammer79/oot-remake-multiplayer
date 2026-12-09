@@ -547,7 +547,6 @@ std::vector<Row> Loader::Rows() const {
         std::string edit_why;
         const bool can_edit = !v4_ || CanEditLocked(&edit_why);
         r.can_switch = reachable && !pinned && (exe_reads_list_ || !GameSees(*m)) && can_edit && !ModuleOnlyLocked(*m);
-        r.can_move = reachable && exe_reads_list_ && can_edit;
         const int held = Held(*m);
         if (v4_ && p4_.edits != nullptr && p4_.edits->Pending(IdOf(m->name))) {
             r.note = kSavingLine;   // (its request waits for the window's answer)

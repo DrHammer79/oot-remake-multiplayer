@@ -2,8 +2,8 @@
 //
 // The enemy forms' switch in the Mods tab (forms-default-off-0140, owner 2026-12-09: "enemy transformations off by
 // default, turned on in the mods tab"; docs/enemy-forms.md, docs/mods.md). The game writes a control mod
-// mods/oot-remake-enemy-forms/mod.json, as the randomizer's (coop_rando.h): its row in the Mods tab reads "Enemy forms"
-// with a Settings button, its page has the one toggle "Enemy forms" (default off). The setting is shared, so in co-op
+// mods/oot-remake-enemy-forms/mod.json, as the randomizer's (coop_rando.h): its row in the Mods tab is the one toggle
+// "Enemy forms" (default off; owner6: no page, no second control). The setting is shared, so in co-op
 // the host's value is everyone's (locked on a guest's page); it needs no restart: each change reaches
 // CoopEnemyForms::SetTabSwitch at once (lichii/hook/coop_enemy_forms.h SwitchOn), and a form that is on when it goes off
 // goes back to Link (Leave::switch_off). Written only by a module built with the forms (CoopEnemyForms::kBuilt).
