@@ -2798,3 +2798,22 @@ TEST_CASE("enemy forms: row 510 F2: a Link gone clears every 'in a form' value a
     CHECK(s.form_life.load() == 0);
     CHECK(s.form_life_now.load() == -1);
 }
+
+TEST_CASE("Row 4 probe: a slot line is logged on a shape change, not on a moved place") {
+    namespace ef = CoopEnemyForms;
+    ef::SlotsSeen a{};
+    a[0] = {.read = true, .kind = 2, .affiliation = 3, .actor_id = 0x1a2, .flags = 0x3, .place = {1.f, 2.f, 3.f}};
+    ef::SlotsSeen b = a;
+    b[0].place = {5.f, 6.f, 7.f};
+    CHECK(ef::SameShape(a, b));  // (the place moves every frame)
+    b[0].flags = 0x1;
+    CHECK_FALSE(ef::SameShape(a, b));
+    b = a;
+    b[2].read = true;
+    CHECK_FALSE(ef::SameShape(a, b));
+    ef::SlotsSeen c{};
+    c[1].kind = 9;  // (an unread slot's bytes are not compared)
+    CHECK(ef::SameShape(ef::SlotsSeen{}, c));
+    CHECK(ef::ProbeText(a) ==
+          "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; s2 unread; s3 unread");
+}

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 
 namespace CoopEnemyForms {
 
@@ -1045,6 +1046,25 @@ void StrayAsks::Reset() {
     }
     total_.store(0, std::memory_order_relaxed);
     said_ = 0;
+}
+
+std::string ProbeText(const SlotsSeen& slots) {
+    std::string line;
+    for (std::size_t n = 0; n < kProbeSlots; ++n) {
+        const SlotSeen& t = slots[n];
+        char text[160];
+        if (!t.read) {
+            std::snprintf(text, sizeof text, "s%zu unread", n);
+        } else {
+            std::snprintf(text, sizeof text, "s%zu kind %u aff %u id %#x flags %#x place (%.2f, %.2f, %.2f)", n,
+                          static_cast<unsigned>(t.kind), static_cast<unsigned>(t.affiliation), t.actor_id, t.flags,
+                          static_cast<double>(t.place[0]), static_cast<double>(t.place[1]),
+                          static_cast<double>(t.place[2]));
+        }
+        line += text;
+        if (n + 1 < kProbeSlots) line += "; ";
+    }
+    return line;
 }
 
 }  // namespace CoopEnemyForms

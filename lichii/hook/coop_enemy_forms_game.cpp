@@ -43,6 +43,7 @@
 #include "coop_form_grab.h"
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
+#include "coop_navi_pos.h"  // row 4 probe: the slot's kind, affiliation and actor id offsets
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
@@ -496,6 +497,7 @@ private:
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             return;
         }
+        ProbeMoblin(guest, main);
         std::array<float, 3> at{};
         link_facing_.reset();
         const bool at_read = guest.Read(link_ + kActorPosition, at.data(), sizeof at);
@@ -1076,6 +1078,61 @@ private:
                (t.HoldsPlace() ? " place (" + Fixed(t.place[0]) + ", " + Fixed(t.place[1]) + ", " + Fixed(t.place[2]) + ")"
                                : std::string(" no place"));
     }
+    // Row 4 probe (read only, coordinator's option b): a plain Moblin's own Target slots 0-3 in full, logged when their
+    // shape changes (ef::SameShape), at most kProbeLines lines a session. Never written; for the form's fill later.
+    static ef::SlotSeen ReadSlotSeen(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t n) {
+        namespace ba = CoopBrainState::addr;
+        namespace na = CoopNaviPos::addr;
+        ef::SlotSeen t;
+        std::uint64_t components = 0;
+        std::uint64_t target = 0;
+        if (!guest.Read(actor + kActorComponents, &components, sizeof components) || components == 0 ||
+            components == ~std::uint64_t{0} || !guest.Read(components + ba::kComponentTarget, &target, sizeof target) ||
+            target == 0 || target == ~std::uint64_t{0}) {
+            return t;
+        }
+        const std::uint64_t slot = target + ba::kTargetSlots + n * ba::kTargetSlotSize;
+        t.read = guest.Read(slot + na::kSlotKind, &t.kind, sizeof t.kind) &&
+                 guest.Read(slot + na::kSlotAffiliation, &t.affiliation, sizeof t.affiliation) &&
+                 guest.Read(slot + na::kSlotActorId, &t.actor_id, sizeof t.actor_id) &&
+                 guest.Read(slot + ba::kTargetSlotFlags, &t.flags, sizeof t.flags) &&
+                 guest.Read(slot + ba::kTargetSlotPos, t.place.data(), sizeof t.place);
+        return t;
+    }
+    static constexpr std::uint32_t kProbeLines = 40;
+    void ProbeMoblin(CoopPuppet::Guest& guest, std::uint64_t main) {
+        if (probe_lines_ >= kProbeLines) {
+            return;
+        }
+        if (probe_moblin_ != 0 && !CoopFairy::ActorPresent(guest, probe_moblin_)) {
+            probe_moblin_ = 0;
+        }
+        if (probe_moblin_ == 0) {
+            if (frames_ % kFindEveryFrames != 1) {
+                return;
+            }
+            probe_moblin_ = CoopFairy::FindActor(guest, main, "Enemy_Moblin");  // (exact: not the club Moblin)
+            probe_have_ = false;
+            if (probe_moblin_ == 0) {
+                return;
+            }
+        }
+        ef::SlotsSeen now;
+        for (std::uint32_t n = 0; n < ef::kProbeSlots; ++n) {
+            now[n] = ReadSlotSeen(guest, probe_moblin_, n);
+        }
+        if (probe_have_ && ef::SameShape(now, probe_last_)) {
+            return;
+        }
+        probe_have_ = true;
+        probe_last_ = now;
+        ++probe_lines_;
+        std::uint32_t link_id = 0;
+        guest.Read(link_ + CoopFormAnchor::addr::kActorId, &link_id, sizeof link_id);
+        Say("probe: plain Moblin " + Hex(probe_moblin_) + " target slots (our Link id " + Hex(link_id) +
+            "): " + ef::ProbeText(now));
+    }
+
     // Step 1 (read-only): the form's Target slots 0-3 at the first ask of each move of this form (N2's data).
     void NoteSlots(CoopPuppet::Guest& guest, std::int32_t verb, std::string_view variant) {
         const std::string what = VerbText(verb, variant);
@@ -1642,6 +1699,10 @@ private:
     std::uint64_t lock_actor_ = 0;
     std::uint32_t lock_id_ = 0;
     int lock_noted_ = 0;
+    std::uint64_t probe_moblin_ = 0;  // row 4 probe: the plain Moblin watched (read only)
+    ef::SlotsSeen probe_last_{};
+    bool probe_have_ = false;
+    std::uint32_t probe_lines_ = 0;
     std::set<std::string> slots_noted_;  // P3 step 1: the moves whose first ask logged the Target slots (this form)
     int aim_noted_ = 0;                  // P3: the "slot 0 <- lock-on place" lines
     std::uint64_t kept_hidden_frames_ = 0;  // form to form: frames Link was kept hidden with no form (phase 4)
