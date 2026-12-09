@@ -688,6 +688,7 @@ struct Glue {
     std::uint64_t probe_frames = 0;
     std::uint64_t red_ms = 0;
     bool navi_state_started = false;  // this frame's NaviStateStep began (the calc thread)
+    std::uint64_t proof_ms = 0;       // fix-owner5b-u6: the last fairy proof line (the calc thread)
     bool navi_state_call = false;     // the call in flight is NaviStateStep's
 
     // Row 316 (Status_Red): the calc thread, at a frame's start, every CoopLinkSound::kTrackEveryMs: whether our own
@@ -734,6 +735,40 @@ struct Glue {
             }
         }
         CoopNaviProbe::Store(std::move(s));
+    }
+
+    // fix-owner5b-u6 (owner5b symptom 4, "P2 has no fairy"): every kProofEveryMs, one line per live fairy: where the
+    // game has her (her actor's place), where her player's body is drawn here (CoopPuppet::ShownBodyPlace), the show
+    // her director acts on, and whether the game draws her (her actor's visible bits, the same two bits a parked real
+    // Player has cleared: Director::NativeHide). Read only. Her director never runs NativeHide (only a native slot
+    // does), so a 'drawn no' or a 'far' here is the cause to follow, not the parked real Player.
+    static constexpr std::uint64_t kProofEveryMs = 5000;
+    static constexpr std::uint32_t kVisibleBits = 0x800000u | 0x10000u;  // (Director::kNativeHideBits)
+    static constexpr std::uint64_t kActorFlags = 0x4AC;                  // (CoopCharColours::kActorFlags)
+    static constexpr float kProofFarM = 3.0f;
+    void ProofFairies(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+        if (proof_ms != 0 && now_ms - std::min(now_ms, proof_ms) < kProofEveryMs) return;
+        proof_ms = now_ms;
+        const auto xyz = [](const Vec3& v) { return fmt::format("({:.2f}, {:.2f}, {:.2f})", v[0], v[1], v[2]); };
+        for (const auto& slot : director->Slots()) {
+            if (slot.phase != CoopPuppet::Phase::live || slot.actor == 0) continue;
+            const std::uint8_t player = CoopPuppet::PlayerOf(slot.number);
+            Vec3 at{};
+            const bool at_ok = ReadValue(guest, slot.actor + CoopPuppet::addr::kActorPosition, at);
+            std::uint32_t flags = 0;
+            const bool flags_ok = ReadValue(guest, slot.actor + kActorFlags, flags);
+            const std::optional<Vec3> body = CoopPuppet::ShownBodyPlace(player);
+            const char* show = slot.shown == CoopPuppet::Show::show   ? "show"
+                               : slot.shown == CoopPuppet::Show::hold ? "hold"
+                                                                      : "hide";
+            const bool drawn = flags_ok && (flags & kVisibleBits) == kVisibleBits;
+            const bool far = at_ok && body && Distance(at, *body) > kProofFarM;
+            LOG_INFO(Core, "fairy coop: P{} fairy at {}, body at {}, drawn {} (visible bits {:#x} of {:#x}, show {}{}){}",
+                     player, at_ok ? xyz(at) : std::string("(unread)"), body ? xyz(*body) : std::string("(none shown)"),
+                     flags_ok ? (drawn ? "yes" : "no") : "unread", flags & kVisibleBits, kVisibleBits, show,
+                     slot.number != player ? fmt::format(", slot {}", slot.number) : std::string(),
+                     far ? fmt::format(": {:.1f} m from the body", Distance(at, *body)) : std::string());
+        }
     }
 
     Glue() {
@@ -809,6 +844,7 @@ struct Glue {
             if (!after_call) {
                 ProbeNavi(guest, now_ms);
                 NoteNaviRed(guest, now_ms);
+                ProofFairies(guest, now_ms);
                 navi_state_started = false;
             }
             if (!after_call && wings) {
