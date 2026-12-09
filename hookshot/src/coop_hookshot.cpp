@@ -4204,12 +4204,26 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // publishes once a frame; never our own Link) its affiliation byte reads Enemy during the call, so her own AI
         // takes the manager's place (over the head) instead of the wait place beside the face; phase 1 puts Player
         // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs.
-        // AI queries may run off the main thread: the held slot is per thread.
+        // fix-owner5c-u4 round 3: for a slot holding another player's PARKED body (500 m away) the slot's root reads our
+        // Link's root and its byte Player during the call (CoopNaviPos::EnterParked), so the game's own Player branch
+        // puts her beside our Link's shoulder; phase 1 puts both back. Round 4: all three points that branch can read
+        // (slot+0x20 root, +0x2c mode-8 root, +0x68 attention point) are swapped, not only the root. AI queries may run off the main thread: the held
+        // slot is per thread.
         thread_local CoopNaviPos::Held held;
         const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
         const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
         if (phase == 0) {
-            if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
+            if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
+                                         CoopNaviPos::TheLinkPlace().Get(), held)) {
+                static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
+                if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
+                    const auto& p = held.points_was;
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: "
+                             "measured from our Link (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
+                             "mode-8 root ({:.1f} {:.1f} {:.1f}), attention ({:.1f} {:.1f} {:.1f}) -> ours", held.id,
+                             p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2]);
+                }
+            } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
                 if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
