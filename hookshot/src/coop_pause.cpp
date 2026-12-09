@@ -221,13 +221,20 @@ bool LauncherLive() {
 // it is not. The client goes as the menu's own does (CoopHook::End; CoopHook::Begin may run again), and coop.ini's
 // server and join password lines are commented out, so the next start of this game by hand is solo (a launcher
 // writes them again at its own start).
+// A local co-op seat (player 2-9 of this PC's session, v4 profileB..): its coop.ini's session lines are player 1's game
+// on this PC (127.0.0.1 only), the one game it can join; they are kept, and its own Join goes there (Join).
+bool ThisLocalSeat() {
+    return CoopLocalStart::LocalSeat(std::getenv(CoopLocalStart::kProfileEnv));
+}
+
 void EndLauncher(const char* why) {
     if (!g_coop_on) return;
     g_coop_on = false;
     CoopHook::End();
     CoopLobby::Forget();   // (the Lobby tab shows nobody once co-op is left, as the menu's own Leave)
     const std::string before = ReadText(CoopIni());
-    const std::string after = CoopTitleMenu::IniUnset(CoopTitleMenu::IniUnset(before, "server"), "password");
+    const std::string after = ThisLocalSeat() ? before   // (kept: the way back to player 1's game; the kit writes them anyway)
+                                              : CoopTitleMenu::IniUnset(CoopTitleMenu::IniUnset(before, "server"), "password");
     const bool kept = after == before || WriteText(CoopIni(), after);
     LOG_INFO(Core, "coop: multiplayer tab: co-op that came with the game's start ended: {}{}", why,
              after == before ? "" : kept ? " (coop.ini's server line commented out)" : " (coop.ini could not be written)");
@@ -336,6 +343,7 @@ std::vector<std::string> StatusLines(const HosCoopStatus& st, const CoopLobby::S
     v.invite = st.invite;
     v.answer = st.answer;
     v.copied = g_copied;
+    v.local_seat = !v.host && ThisLocalSeat();
     if (v.host && v.state == HOS_COOP_HOSTING && !g_lan_lines.empty() && g_lan_password == st.password) {
         return g_lan_lines;
     }
@@ -448,6 +456,17 @@ const std::string& ExefsList() {
                 for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0 && t.size() < (1u << 20);) t.append(buf, n);
                 std::fclose(f);
             }
+        }
+        // owner5b 5c: Longshot 4 writes no such file (its code mods are built in behind a switch): the same list from
+        // profile.json (the boot list) and trust.json (CoopProfileMods::BuiltCodeList).
+        if (const auto profile = CoopProfileMods::ProfileFromEnv(); t.empty() && !profile.empty()) {
+            const auto boot = CoopProfileMods::Boot();
+            t = CoopProfileMods::BuiltCodeList(profile, boot ? *boot : CoopProfileMods::Read(profile));
+            std::size_t code = 0;
+            for (std::size_t at = 0; (at = t.find("\tcode\t", at)) != std::string::npos; ++at) ++code;
+            LOG_INFO(Core, "coop: pause: Longshot 4: the game's code mods from profile.json and trust.json ({}): {} built in "
+                           "and on{}",
+                     boot ? "the boot list" : "read now", code, code != 0 ? "" : " (none)");
         }
         return t;
     }();
@@ -837,7 +856,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     // A public game (the Host page's Game row): anyone joins with no password, relay only, always listed.
     h.public_game = o.public_game ? 1u : 0u;
     // The host's kept bans (by player key), beside coop.ini: a player banned once stays out of every game hosted here.
-    const std::string bans_file = CoopFiles::Utf8Path(CoopRuntime::GameDir() / "coop-bans.txt");
+    const std::string bans_file = CoopFiles::Utf8Path(CoopFiles::PlayerDir() / "coop-bans.txt");
     h.bans_file = bans_file.c_str();
     if (o.public_game) h.relay_list = shown.c_str();
     g_hosted_public = o.public_game;
@@ -885,6 +904,19 @@ bool Join(const std::string& text_in, bool keeps_game) {
     namespace nat = coop::server::nat;
     // A bare name ("mypc", "forest-gang"): a PC on the home network first, then a room on the relay.
     std::string text = text_in;
+    if (ThisLocalSeat() && !g_auto_join) {
+        // A local co-op seat joins player 1's game on this PC: it hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so
+        // game 1's code or address, pasted here, never reached it ("Your friend could not be reached", 0.14.0-rc1).
+        if (const auto seat = CoopTitleMenu::LocalSeatJoinLine(ReadText(CoopIni()))) {
+            const bool typed = !CoopTitleMenu::Trim(text).empty() && CoopTitleMenu::Trim(text) != *seat;
+            LOG_INFO(Core, "coop: multiplayer tab: join: a local co-op seat: player 1's game on this PC ({}){}",
+                     seat->substr(0, seat->find(' ')), typed ? " (what was typed is not used: game 1 takes only this PC's games)" : "");
+            text = *seat;
+        } else {
+            LOG_INFO(Core, "coop: multiplayer tab: join: a local co-op seat with no server line in {}: the typed text is joined",
+                     CoopFiles::Utf8Path(CoopIni()));
+        }
+    }
     std::string fallback;   // (a bare name joined as a PC: its room, should no game answer there)
     const auto bare = CoopTitleMenu::BareJoinName(text);
     const std::string relay(CoopTitleMenu::Trim(g_menu.options().relay));
@@ -1032,7 +1064,8 @@ void Save() {
                 }
             }
             g_original_was_on = g_menu.options().original_game;
-        } else if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
+        } else if (!CoopOriginal::ApplyMods(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()),
+                                             g_menu.options().original_game, why)) {
             LOG_WARNING(Core, "coop: original game: {}", why);
             ok = false;
         }
@@ -1900,18 +1933,7 @@ void LocalAct(const LocalOrder& order) {
                  order.restart ? "; it restarts this game first with its part of the screen's shape (row 446)"
                  : !order.reshape.empty() ? "; it restarts the confirmed games to fit their part (row R2)"
                                           : "");
-        // Row 325: this game, player 1, takes local co-op's Field of view as the games the launcher starts do (they get
-        // HOS_FOV_DEFAULT), for this run only and where its player kept the row's own 100% (patch 0048 fov_default; the
-        // game reads it at each camera update, no restart).
-        int code = 0;
-        const bool set =
-            CoopLongshotSettings::Set(CoopLocalStart::kFovDefaultKey, CoopLocalStart::kLocalFov, &code).has_value();
-        LOG_INFO(Core, "coop: multiplayer tab: local co-op: Field of view {}% for this run: {}", CoopLocalStart::kLocalFov,
-                 set ? "set" : code == -2 ? "the player's own kept"
-                     // (Longshot v4: no Field of view for one run once started, design-longshot4-ui 0048 answer (a):
-                     // the games the launcher starts get it through LONGSHOT_SET; this one keeps its own, never saved)
-                     : "not set: this game has no Field of view for one run (Longshot v4: the games the launcher "
-                       "starts get it), it keeps its own");
+        // (no Field of view set here: row 325's 150% is undone, every game keeps its player's own)
         return;
     }
     MenuLock lock(__func__);
