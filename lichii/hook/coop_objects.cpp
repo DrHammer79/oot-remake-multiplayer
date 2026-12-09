@@ -5011,6 +5011,31 @@ private:
                                                            "names: [{}])", actors.size(), player_like));
         PublishWorld(r, player, frame, solo_names_, true);
     }
+    // mcp-swim: the play-test state's own read of our Link (any thread, reads only, no walk state touched): needs no
+    // session, no solo walk and no store. `why` says what is missing.
+public:
+    void ProbeLink(Core::System& system, u64 main, u64* bsa, int* riding, std::string* why) {
+        Reader r(system.ApplicationMemory());
+        std::vector<u64> actors;
+        if (main == 0 || !ListActors(r, main, actors)) {
+            *why = main == 0 ? "no game main base" : "the actor list could not be read whole";
+            return;
+        }
+        for (const u64 a : actors) {
+            const std::string name = r.Name(a);
+            if (name != "Player_Child" && name != "Player_Adult") continue;
+            const auto table = r.Ptr(a + kActorComponents);
+            *bsa = (table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentBsa) : std::nullopt).value_or(0);
+            const auto anim = Animation(r, a);
+            *riding = anim ? (coop::host::activity_of(std::string_view(anim->name)) == coop::host::Activity::riding
+                                  ? 1 : 0)
+                           : -1;
+            *why = *bsa ? "" : "our Link found but its BSA pointer reads 0";
+            return;
+        }
+        *why = fmt::format("no Player_Child/Player_Adult among {} actors", actors.size());
+    }
+private:
     // mcp-swim: one line each time the solo walk's state changes, so an empty motion read explains itself.
     void SoloSay(const std::string& why) {
         if (why == solo_said_) return;
@@ -8621,6 +8646,10 @@ std::optional<std::uint64_t> OurLinkGuardWords() {
         return std::nullopt;
     }
     return words;
+}
+
+void ProbeLink(Core::System& system, std::uint64_t main, std::uint64_t* bsa, int* riding, std::string* why) {
+    Instance().ProbeLink(system, main, bsa, riding, why);
 }
 
 std::uint64_t SoloLinkBsa() { return SoloLinkBsaAtomic().load(std::memory_order_acquire); }
