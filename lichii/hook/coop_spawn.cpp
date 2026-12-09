@@ -1311,7 +1311,15 @@ void Sync::Hands(Own& m, bool first) {
         m.out_of_hands = 0;
         return;
     }
-    switch (CoopBombShare::LifterSays(our_held_, m.actor_id)) {
+    auto lift = CoopBombShare::LifterSays(our_held_, m.actor_id);
+    // fix-owner5b-u4-3: only a liftable kind is ever in our Lifter (a bomb). A bombchu is not liftable
+    // (docs/native-puppets.md: no Liftable), so the Lifter, read, never holds it: its 'not it' is no word on
+    // a bombchu (it let the held chu go after kLeaveHandsWalks, and it fell through the puppet's hands on
+    // every other game). For a kind the Lifter cannot hold, only 'holds' counts; else the box and animation.
+    if (info->kind != CoopProjectiles::Kind::bomb && lift == CoopBombShare::Lift::not_it) {
+        lift = CoopBombShare::Lift::unknown;
+    }
+    switch (lift) {
     case CoopBombShare::Lift::holds:
         // Row 390: our Link's Lifter holds this bomb's own actor (the game's own word): held, however its
         // place jumps between two reads (rc4 A: 'bombs held' 1/0/1 within one carry, top speed 20 m/s on a

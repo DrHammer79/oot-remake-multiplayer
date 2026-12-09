@@ -3059,6 +3059,64 @@ TEST_CASE("anim-sync-all P2: another player's hook copy takes that player's pose
     CHECK(CoopSpawn::PoseTargetsOf(pose_of, {}).empty());
 }
 
+// fix-owner5b-u4-3 (review CHANGES 1): a bombchu is not liftable, so a read Lifter (holding nothing, or something
+// else) is no word on it: held by the box, let go out of the box after kLeaveHandsWalks. A bomb still goes by the Lifter.
+TEST_CASE("spawn: fix-owner5b-u4-3: a read Lifter does not let our held bombchu go, the box does") {
+    for (const bool lifter_other : {false, true}) {  // false: the Lifter holds nothing; true: something else
+        CAPTURE(lifter_other);
+        CoopSpawn::Sync sync;
+        std::vector<proto::Message> send;
+        std::vector<Copy> copies;
+        const std::map<std::uint64_t, std::uint64_t> none;
+        std::uint64_t now = 1'000'000;
+        sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        CoopLiftPlayer::GameHeld held;  // state 0: holds nothing
+        if (lifter_other) {
+            held.state = 1;
+            held.id = 0x77;
+        }
+        sync.SetOurHeld(held);
+        auto chu = [](proto::Vec3 at) {
+            Seen s = Bomb(0x6000, at);
+            s.name = "Item_Bombchu";
+            s.actor_id = 0x42;  // Explodes() gives a bombchu its id too
+            return s;
+        };
+        for (int walk = 0; walk < 6; ++walk) {
+            now += 33 * kMs;
+            sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 0.0f})}, none, send, copies);
+            CHECK(sync.HeldMine() == 1);
+        }
+        for (const auto& s : Of<proto::ObjectSample>(send)) {
+            CHECK(HeldBit(s.state));
+        }
+        // Out of the box: let go after kLeaveHandsWalks.
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 3.0f})}, none, send, copies);
+        CHECK(sync.HeldMine() == 1);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 3.0f})}, none, send, copies);
+        CHECK(sync.HeldMine() == 0);
+    }
+    // A bomb with the same read Lifter is let go (row 390 unchanged).
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    sync.SetOurHeld(CoopLiftPlayer::GameHeld{});
+    Seen bomb = Bomb(0x6000, {0.0f, 1.3f, 0.0f});
+    bomb.actor_id = 0x42;
+    for (int walk = 0; walk < 3; ++walk) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {bomb}, none, send, copies);
+    }
+    CHECK(sync.HeldMine() == 0);
+}
+
 // fix-owner5b-u4 (owner5b symptom 3): P1 26206 our bombchu in the hands sent not held, P2 40271 its copy made free (it
 // fell through the hands), P1 26506 put away after 5049 ms sent as exploded, P2 41230 "copy 7 exploded".
 TEST_CASE("spawn: fix-owner5b-u4: our bombchu in the hands is sent held, and put away it is picked up by its own pouch") {
