@@ -449,6 +449,134 @@ squadala_pack_step() {
     return 0
 }
 
+# fix-linux-v4-charsel: Character Select on Longshot 4, as longshot-install.ps1 Invoke-SquadalaCharacterSelect (design-v4-kit-mods
+# P4): the 0.13 start's own step (scripts/charsel.sh charsel_step: asked once, the Characters page for every kit, the NPC
+# characters on the player's yes, asked again with yes as the default when the last game picked one of them
+# (coop-charsel-wanted.txt in the profile's mods), out after uninstall-character-select.sh, again after
+# reinstall-character-select.sh) on Squadala's profile mods, before the code approval and the build so his ExeFS is in this
+# build. His tool's Python is Longshot's builder's (build.sh --builder-only: data/longshot/LINUX.txt's AppImage, once, the
+# same Longshot release whose tools.lock Python the Windows kit uses); the game RomFS it reads is taken out of the .nup only
+# when it runs, into <home>/downloads/charsel-romfs, removed here. The kit's copy is switched on (squadala_enable_mod) before
+# the one-copy check. Never stops the start. Prints nothing on stdout but the step's lines.
+# squadala_charsel KIT PROFILE GAME PROGRAM CACHE
+squadala_charsel() {
+    local kit=$1 profile=$2 game=$3 program=$4 cache=$5 sq py
+    [[ -f $kit/data/longshot/CHARACTER-SELECT.txt && -f $kit/scripts/charsel.sh ]] || return 0
+    sq=$(squadala_home)
+    py=${OOT_COOP_CHARSEL_PY:-$kit/data/builder/image/usr/python/bin/python3}   # (OOT_COOP_CHARSEL_PY: tests)
+    if [[ -z ${OOT_COOP_CHARSEL_PY-} ]]; then
+        if ! (KIT=$kit bash "$kit/scripts/build.sh" --builder-only) 9>&- || [[ ! -x $py ]]; then
+            say "Character Select was not installed: Longshot's builder (its Python runs his tool) could not be had (said why above). The game and co-op work without it; start again to retry."
+            return 0
+        fi
+        # (numpy: his tool and his characters' voices; as build.sh does for the pack)
+        if ! "$py" -I -c 'import numpy' >/dev/null 2>&1; then
+            "$py" -I -m pip install --quiet numpy >/dev/null 2>&1 || true
+        fi
+    fi
+    (
+        KIT=$kit DATA=$kit/data LS=$kit/data/longshot PY=$py offline=${OOT_COOP_OFFLINE-}
+        CS_HOME=$profile/mods CS_DL=$sq/downloads/charsel CS_ROMFS=$sq/downloads/charsel-romfs CS_NUP=$game
+        mkdir -p "$CS_HOME"
+        . "$kit/scripts/charsel.sh"
+        charsel_step
+        folder=$(charsel_folder) || folder=
+        [[ -n $folder && -f $CS_HOME/$folder/coop-charsel.txt ]] && squadala_enable_mod "$program" "$profile" "$cache" "$folder"
+        charsel_copies
+    ) || say 'Character Select: its step stopped (said why above). The game starts without a change to it.'
+    rm -rf "$sq/downloads/charsel-romfs" "$sq/downloads/charsel-romfs.part"
+    return 0
+}
+
+# After the build, as Complete-SquadalaCharacterSelect: built (0) -> the state kept for an undo goes; not built -> the
+# profile's mods go back to what the game was built with (the answer stays, the next start tries again); 123 (another
+# start is building) -> nothing touched. squadala_charsel_done KIT PROFILE CODE
+squadala_charsel_done() {
+    local kit=$1 profile=$2 code=$3
+    [[ -f $kit/data/longshot/CHARACTER-SELECT.txt && -f $kit/scripts/charsel.sh ]] || return 0
+    ((code != 123)) || return 0
+    (
+        DATA=$kit/data LS=$kit/data/longshot CS_HOME=$profile/mods
+        . "$kit/scripts/charsel.sh"
+        if ((code == 0)); then charsel_confirm
+        elif charsel_undo; then say 'Character Select: the game could not be built with it, so it is taken back out for now (the next start tries again).'
+        fi
+    ) || true
+    return 0
+}
+
+# squadala_enable_mod PROGRAM PROFILE CACHE FOLDER: the kit's own mod <profile>/mods/FOLDER switched on in Longshot's list with
+# Longshot's own `mod --profile P --output json enable ID`, as longshot-install.ps1 Enable-SquadalaMods: a folder the list
+# does not name is entered off ("copied") once the list is recorded, so the kit's fresh copy would stay off and its code out
+# of the game. No entry, or off with "copied" (Longshot's own record) -> enable; on -> nothing; off without "copied" (the
+# player switched it off in the Mods tab) -> left off, said. ID: its mod.toml's id, else local/FOLDER (Get-KitModId).
+# A failed enable is one line; the start goes on. Reads profile.json with python3 (said and skipped without it).
+squadala_enable_mod() {
+    local program=$1 profile=$2 cache=$3 f=$4 py= x st id out code=0 err
+    [[ -d $profile/mods/$f ]] || return 0
+    for x in python3 python; do
+        command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { py=$(command -v "$x"); break; }
+    done
+    if [[ -z $py ]]; then
+        say "  $f: not checked in Longshot's list (no python3 on this PC); if it is off in the Mods tab, switch it on there."
+        return 0
+    fi
+    st=$("$py" -I -B -c '
+import json, os, re, sys
+mods, f = sys.argv[1], sys.argv[2]
+mid = "local/" + f
+try:
+    with open(os.path.join(mods, f, "mod.toml"), encoding="utf-8") as t:
+        for line in t:
+            m = re.match(r"\s*id\s*=\s*\"([^\"]+)\"", line)
+            if m:
+                mid = m.group(1)
+                break
+except OSError:
+    pass
+state = "none"
+try:
+    with open(os.path.join(os.path.dirname(mods), "profile.json"), encoding="utf-8") as p:
+        j = json.load(p)
+    for e in (j.get("mods") or []) if isinstance(j, dict) else []:
+        if isinstance(e, dict) and e.get("id") == mid:
+            state = "on" if e.get("on", True) is True else ("copied" if e.get("copied") is True else "off")
+            break
+except (OSError, ValueError):
+    pass
+print(state + "\t" + mid)
+' "$profile/mods" "$f") || { say "  $f: Longshot's list could not be read; if it is off in the Mods tab, switch it on there."; return 0; }
+    id=${st#*$'\t'} st=${st%%$'\t'*}
+    case $st in
+        on) return 0 ;;
+        off) say "  $f: left off (switched off in Squadala's Mods tab; switch it on there to have it in the game)."; return 0 ;;
+    esac
+    out=$( (cd "${program%/*}" && LONGSHOT_CACHE=$cache "$program" mod --profile "$profile" --output json enable "$id") </dev/null 2>/dev/null 9>&-) || code=$?
+    if ((code == 0)); then
+        say "  $f: switched on ($([[ $st == none ]] && echo "it was not in Longshot's list yet" || echo "it was off in Longshot's list"))"
+        return 0
+    fi
+    err=$(printf '%s' "$out" | "$py" -I -B -c '
+import json, sys
+c = t = ""
+for line in sys.stdin.read().splitlines():
+    line = line.strip()
+    if line.startswith("{"):
+        try:
+            e = (json.loads(line) or {}).get("error") or {}
+        except (ValueError, AttributeError):
+            continue
+        c, t = str(e.get("code") or ""), str(e.get("text") or "")
+print(c + ": " + t if c else "")
+') || err=
+    case $err in
+        needs_trust:*) say "  $f: not switched on ($err). Accept it in the Mods tab." ;;
+        not_found:*) say "  $f: not switched on ($err). Its folder is missing: the next start puts it back." ;;
+        *) say "  $f: not switched on (${err:-exit $code}). Switch it on in the Mods tab." ;;
+    esac
+    return 0
+}
+
 # squadala_install KIT [--game FILE] [--repair]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
@@ -576,10 +704,12 @@ squadala_install() {
 
     squadala_build_words "$built" "$cache"
     export OOT_COOP_KIT=$kit/data
+    squadala_charsel "$kit" "$profile" "$game" "$SQUADALA_PROGRAM" "$cache"   # (before the code approval and the build: his ExeFS in this build)
     squadala_pack_step "$kit" "$profile" "$cache" "$game"
     squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
+    squadala_charsel_done "$kit" "$profile" "$code"
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi
     if ((code != 0)); then
         say "The game build did not finish (code $code). The builder said why above; its log is build.log in $cache/work."

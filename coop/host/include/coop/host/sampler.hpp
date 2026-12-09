@@ -58,7 +58,9 @@ inline constexpr std::uint64_t kStallMinUs = 50'000;
 // the puppet to rest at the stall's time, its Follower rested it, then the next frame's sample rushed it on. The
 // others draw kFloorUs (100 ms) late, so a game frame that comes within kStillStallUs is still in time to be
 // joined to the one before (no stop, no carrying on past the last sample): only a stall longer than that is a
-// standstill worth saying. Below the 100 ms show delay floor (coop_show_delay.h kFloorUs) by a 10 ms margin.
+// standstill worth saying. Below the old 100 ms show delay floor by a 10 ms margin. interactions-smooth P6 put the
+// floor at 60 ms (coop/presence kLanFloorUs), but a LAN's delay is its aim (90th percentile age + 60 ms margin, ~65-80
+// ms): a 60-90 ms stall is carried on with its velocity (Settings::extrapolate_us) and joined, no stop; kept.
 inline constexpr std::uint64_t kStillStallUs = 90'000;
 inline std::uint64_t frame_aligned_us(std::uint64_t server_now_us, std::uint64_t age_us) {
   if (age_us == 0 || age_us > kFrameAgeMaxUs || age_us > server_now_us) return server_now_us;

@@ -22,7 +22,7 @@
 #   start-squadala.sh (the one start file; its old name start-oot-coop.sh is gone from v0.11.4 on: update.sh --tidy
 #   points the menu and Steam entries at start-squadala.sh), revert.sh (back to the version before the last update), uninstall-character-select.sh and reinstall-character-select.sh
 #   (Snail's mod out of the game, or made again: scripts/character-select.sh sets the answer, then the start runs), README.txt, VERSION.txt, MANIFEST.txt
-#   scripts/      start.sh, build.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh,
+#   scripts/      start.sh, build.sh, charsel.sh, update.sh, collect-logs.sh, lib.sh, longshot-find.sh, longshot-install.sh,
 #                 apply_patch.py, coop.ini.template, squadala-builders.json and zstd (with --builders)
 #   data/         coop-options.ini, server/coop_server, longshot/ (PIN, LINUX.txt, patches/, hookshot_coop.so),
 #                 tools/puppet_pack/, docs/ (SETUP-LINUX.md, KNOWN-ISSUES.md), licenses/
@@ -76,7 +76,7 @@ text "$src/start-squadala.sh" "$kit/start-squadala.sh"
 text "$src/README.txt" "$kit/README.txt"
 text "$src/revert.sh" "$kit/revert.sh"
 for f in uninstall-character-select.sh reinstall-character-select.sh; do text "$src/$f" "$kit/$f"; done
-for f in start.sh build.sh update.sh collect-logs.sh lib.sh character-select.sh longshot-find.sh longshot-install.sh; do
+for f in start.sh build.sh charsel.sh update.sh collect-logs.sh lib.sh character-select.sh longshot-find.sh longshot-install.sh; do
     text "$src/scripts/$f" "$kit/scripts/$f"
 done
 if [[ -n $builders ]]; then

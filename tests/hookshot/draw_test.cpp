@@ -844,6 +844,45 @@ TEST_CASE("dbno banner hold: downed and reviving always, spectating a few second
     CHECK(h.Want(watch, 900'000));
 }
 
+TEST_CASE("dbno banner pace: the reviver's ring steps the banner's text ten times a second, a new caption at once") {
+    // owner5c symptom 7: the reviver's ring counts every frame (P4); a banner text set every frame blinks (row 404).
+    using View = CoopDbno::View;
+    CoopDbnoDraw::BannerPace pace;
+    View rev{View::Kind::reviving, "Saria", 30'000'000, 0.0f, false};
+    CHECK(pace.Text(rev, CoopDbnoDraw::Line(rev), 0) == "Hold B to revive Saria  0:30");
+    CHECK(pace.CaptionChanged());
+    rev.holding = true;                                    // B pressed: "Reviving" at once
+    rev.progress = 0.25f;
+    CHECK(pace.Text(rev, CoopDbnoDraw::Line(rev), 16) == "Reviving Saria  0:30  25%");
+    CHECK(pace.CaptionChanged());
+    int sets = 0;
+    std::string last = "Reviving Saria  0:30  25%";
+    for (std::uint64_t ms = 33; ms <= 1016; ms += 17) {   // one second at 60 fps, the ring counting each frame
+        rev.progress = 0.25f + static_cast<float>(ms) / 5000.0f;
+        const std::string t = pace.Text(rev, CoopDbnoDraw::Line(rev), ms);
+        CHECK_FALSE(pace.CaptionChanged());
+        if (t != last) {
+            ++sets;
+            last = t;
+        }
+    }
+    CHECK(sets <= 10);                                    // ten a second at most (was ~20: one per new percent)
+    CHECK(sets >= 9);                                     // and it still moves
+    rev.holding = false;                                   // let go: "Hold B" at once, not up to 100 ms late
+    CHECK(pace.Text(rev, CoopDbnoDraw::Line(rev), 1020) == "Hold B to revive Saria  0:30");
+    // The downed player's give-up share counts every frame too (row 330): the same pace.
+    View down{View::Kind::downed, "", 32'000'000, 0.0f, false};
+    down.can_give_up = true;
+    down.give_up = 0.10f;
+    CHECK(pace.Text(down, CoopDbnoDraw::Line(down), 2000) == "You are down  0:32  Giving up 10%");
+    down.give_up = 0.125f;
+    CHECK(pace.Text(down, CoopDbnoDraw::Line(down), 2017) == "You are down  0:32  Giving up 10%");
+    CHECK(pace.Text(down, CoopDbnoDraw::Line(down), 2100) == "You are down  0:32  Giving up 12%");
+    pace.Reset();                                          // down ended: the next line is taken at once
+    CHECK(pace.Text(rev, CoopDbnoDraw::Line(rev), 2101) == "Hold B to revive Saria  0:30");
+    CHECK(pace.CaptionChanged());
+}
+
 TEST_CASE("dbno line: fits the picture's width, smaller on a narrow one, never under 12 px") {
     // 16:9, a short line: the game look's size.
     CHECK(CoopDbnoDraw::LinePx(1920, 1080, 20, 300) == doctest::Approx(32.4f));

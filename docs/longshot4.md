@@ -235,7 +235,7 @@ connects logs "Squadala window: no client after 30 s" once.
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
 | G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
-| G6 two renderer rows | 2.8 | 0077, 0061 | not ported |
+| G6 two renderer rows | 2.8 | 0077, 0061 | 0035, 0036 |
 | G7 Mods page, start merge, shared cache | 2.9 | 0011, 0073, 0035 | 0026 |
 
 **2.1 Host save.** The staged-save code is still in `host/nn_fs.c`; the save root is the profile's `saves/`. The guest
@@ -257,9 +257,17 @@ override live textures; the override is applied where the renderer reads guest m
 **2.7 Crash report.** Nothing is sent to Longshot: no report addresses, issue links point to our page, the pipeline
 list is not offered, and co-op's own log lines are left out of what a report would send. The local log keeps them.
 
-**2.8 Two renderer rows.** v3 0077 (crash when putting on a tunic) placed sites inside a draw job that on v4 lose the
-GPU device, and v3 0061 (a flash when the pause menu opens) patches a write history v4 does not use by default. Both
-are left out until v4 shows the fault; a fix must not replace instructions inside the draw job.
+**2.8 Two renderer rows.** v4 still has both causes, so both are fixed in the host, not inside the draw job (whose
+sites lose the GPU device on v4, as v3 0077 placed them).
+- Row 502 (crash when putting on a tunic, v3 0077), patch-v4 0035: the game still ends a null command buffer when two
+  jobs share overflow slot 0, and v4's `n_nvnCommandBufferEndRecording` (`host/nvn_native.c`) used it without a check.
+  Every `nvnCommandBuffer*` call now goes through one null guard: a null buffer's end returns an empty recording, the
+  other calls do nothing, and one log line ("row 502 guard") names which of the two slot counts was behind it. The two
+  jobs still share the slot for that frame, so one pass may miss a frame.
+- Row 379 (a flash when the pause menu opens, v3 0061), patch-v4 0036: after a GPU buffer write v4 still uploads a
+  drawn image whole over what was drawn (`gpu/vk/vk_texture.cpp`) and leaves out write-backs over 1 MB
+  (`vk_memory.cpp`). 0061's "only the parts written" is applied to both write histories, the B-tree one v4 uses by
+  default included; one count line ("vk: drawn parts (row 379)"). Tests: `tools/hookshot/drawn_writeback_test.py`.
 
 ### P4 2.9: Mods page, start merge, shared cache (G7)
 

@@ -281,6 +281,21 @@ if ((v4)); then
     export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA LONGSHOT_CACHE=$SQUADALA_CACHE
     kit_window_env
     kit_steam_input_hint
+    # Your own Link's tunic files in the profile's co-op pack (as below for 0.13, and the Windows v4 start's
+    # Set-SquadalaSelfTunic): without the own tile the game's start merge leaves a mod's Link models on the game's
+    # shared tunic and your colour never shows on your own Link (owner5c symptom 2).
+    v4_pack=$SQUADALA_PROFILE/mods/coop-puppet
+    v4_py=$(command -v python3 || true)
+    if [[ -f $v4_pack/coop_puppet.json && -n $v4_py && -f $DATA/tools/puppet_pack/self_tunic.py ]]; then
+        own=$("$v4_py" -I -B "$DATA/tools/puppet_pack/self_tunic.py" --pack "$v4_pack" --options "$DATA/coop-options.ini" \
+            2>/dev/null) || own=''
+        if [[ -n $own ]]; then
+            export LICHII_COOP_SELF_TUNIC=$own
+            say "Your Link: the $own tunic files in the co-op pack (your coop-options.ini color is painted on in the game)."
+        else
+            unset LICHII_COOP_SELF_TUNIC
+        fi
+    fi
     export OOT_COOP_KIT_START=1 OOT_COOP_RESTART_LOOP=1
     cd "${SQUADALA_PROGRAM%/*}"
     kit_run_game "$SQUADALA_PROGRAM" play --profile "$SQUADALA_PROFILE" --output user

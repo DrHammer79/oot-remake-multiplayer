@@ -241,8 +241,8 @@ for ($d = Split-Path -Parent $HookshotDll; $d -and -not $formsCache; $d = Split-
 }
 if ($formsCache -and (Select-String -LiteralPath $formsCache -Pattern '^COOP_ENEMY_FORMS_BUILT:BOOL=(ON|1|TRUE|YES)$' -Quiet)) {
     [System.IO.File]::WriteAllLines((Join-Path $hsKit 'ENEMY-FORMS.txt'), [string[]]@(
-        'This kit''s hookshot_coop.dll was built with enemy forms in (COOP_ENEMY_FORMS_BUILT=ON): a row 342 test kit.',
-        'Its puppet pack is made with --enemy-forms. Normal kits have no such file.'))
+        'This kit''s hookshot_coop.dll has the enemy forms built in (COOP_ENEMY_FORMS_BUILT=ON), so its puppet pack is made with --enemy-forms.',
+        'The forms are off at the start: turn them on in the pause menu, Mods > Enemy forms (in co-op the host''s choice counts).'))
     Write-Host "Enemy forms: ON in this module ($formsCache): hookshot\ENEMY-FORMS.txt written."
 }
 

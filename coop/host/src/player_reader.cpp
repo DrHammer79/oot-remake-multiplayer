@@ -8,6 +8,7 @@
 
 #include "addresses.hpp"
 #include "coop/host/game_flags.hpp"
+#include "coop/host/mirror_shield.hpp"
 #include "coop/protocol/codec.hpp"
 
 namespace coop::host {
@@ -580,7 +581,8 @@ std::optional<PlayerReading> PlayerReader::read() {
   if (!position) return std::nullopt;
   PlayerReading reading;
   reading.position = *position;
-  reading.link_actor = find_player_actor().has_value();  // issue #341: the GameUI copy outlives Link
+  const auto link = find_player_actor();
+  reading.link_actor = link.has_value();  // issue #341: the GameUI copy outlives Link
   reading.rotation = read_rotation();
   reading.age = read_age();
   reading.scene = read_scene();
@@ -598,6 +600,13 @@ std::optional<PlayerReading> PlayerReader::read() {
   reading.animation = read_animation();
   if (as_vars_memo_ != nullptr) reading.as_vars = read_as_vars(*as_vars_memo_);
   reading.equipment = read_equipment();
+  if (link) {
+    // fix-twinrova-0140: the Mirror Shield state the battle manager of the boss owner's game asks of our copy there.
+    const auto read = [this](std::uint64_t a, void* out, std::size_t n) {
+      return memory_.read(a, std::span<std::uint8_t>(static_cast<std::uint8_t*>(out), n));
+    };
+    reading.shield_state = mirror_shield::state_of(read, *link);
+  }
   if (const auto life = read_life()) reading.dead = *life <= 0;
   return reading;
 }
