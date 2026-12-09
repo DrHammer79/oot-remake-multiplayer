@@ -103,6 +103,14 @@ struct Boot {
 Boot BootOriginal(const std::filesystem::path& profile, const std::filesystem::path& home, bool original_on,
                   bool confined, Io& io);
 
+// The module's own switches saved last run (CoopProfileMods::kSwitchFile, Loader::AskOn: no Squadala window could make
+// them; a game the kit starts has none), made in profile.json at boot under the NAMED EXCEPTION's rules above: the
+// "on" value of an entry, or one entry added for a folder with none; code-free mods only, and asking no net/ipc
+// permission to be switched on. One that may not be made here (or a confined game, a busy lock, a write that failed)
+// stays in the file for the Loader (sent to a window that comes) and the next start. The file is removed once every
+// switch in it is as asked. Returns the log lines.
+std::vector<std::string> BootSwitches(const std::filesystem::path& profile, bool confined, Io& io);
+
 // The Co-op settings page turned Original game ON while the module runs (v4): the on ids saved to the home's file (a
 // first time only: a second ON keeps the player's own list), then the window asked to switch the rest off. false and
 // `why`: the file could not be written (nothing is asked then).

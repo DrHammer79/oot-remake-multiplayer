@@ -473,3 +473,60 @@ TEST_CASE("start merge: Original game leaves Longshot's system mods as they are"
     CHECK(KeptByOriginal(CoopProfileMods::Entry{"system/graphics", "", true}));
     CHECK_FALSE(KeptByOriginal(CoopProfileMods::Entry{"someone/systems", "", true}));
 }
+
+TEST_CASE("start merge: the module's switches of last run are made at boot, a code mod and a path out of mods/ are left") {
+    // fix-v4-rando-switch: the randomizer switched its seed on in a game with no Squadala window (the kit's start);
+    // the next start puts it in profile.json before the game reads it (an OOTRR seed folder with no entry: added).
+    Profile p("start-merge-switches");
+    p.List(kAll);
+    Put(p.profile / "mods" / "randomizer-X-open-1" / "romfs" / "a.bin", "x");
+    Put(p.profile / "mods" / "randomizer-X-open-1" / "mod.toml", "id = \"local/randomizer-x-open-1\"\n");
+    {
+        const auto parsed = CoopProfileMods::ParseSwitches("# c\r\non\tlocal/a\tmods/a\r\noff\tlocal/a\tmods/a\nbad\n");
+        REQUIRE(parsed.size() == 1);   // (the last line of an id wins; a comment and a bad line are skipped)
+        CHECK(parsed[0].id == "local/a");
+        CHECK_FALSE(parsed[0].on);
+        CHECK(parsed[0].path == "mods/a");
+    }
+    std::string error;
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/grass", "mods/grass", false}, &error));
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/grass", "mods/grass", true}, &error));   // (the last wins)
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/randomizer-x-open-1", "mods/randomizer-X-open-1", true}, &error));
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/code", "mods/code", true}, &error));
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/evil", "mods/../profile.json", true}, &error));
+    REQUIRE(CoopProfileMods::AskAtStart(p.profile, {"local/coop-puppet", "mods/coop-puppet", true}, &error));   // (on)
+    FakeIo confined_io;
+    const std::vector<std::string> c = BootSwitches(p.profile, true, confined_io);
+    CHECK(confined_io.locks == 0);
+    CHECK(Has(c, "left to Squadala's window"));
+    CHECK_FALSE(p.On("local/grass"));
+    FakeIo io;
+    const std::vector<std::string> log = BootSwitches(p.profile, false, io);
+    CHECK(io.locks == 1);
+    CHECK(io.releases == 1);
+    CHECK(io.writes == 1);
+    CHECK(p.On("local/grass"));
+    CHECK(p.On("local/randomizer-x-open-1"));
+    CHECK_FALSE(p.On("local/code"));   // (code: the builder's stamp, Longshot's to switch)
+    CHECK(Has(log, "switched as this game asked last run"));
+    CHECK(Has(log, "local/code on"));
+    const std::vector<CoopProfileMods::Switch> left = CoopProfileMods::ReadSwitches(p.profile);
+    REQUIRE(left.size() == 2);
+    CHECK(left[0].id == "local/code");
+    CHECK(left[1].id == "local/evil");
+    bool evil = false;
+    for (const auto& e : p.Read().entries) evil = evil || e.id == "local/evil";
+    CHECK_FALSE(evil);
+    // a busy lock writes nothing and keeps the file
+    FakeIo busy;
+    busy.lock = Lock::kBusy;
+    CHECK(Has(BootSwitches(p.profile, false, busy), "the next start tries again"));
+    CHECK(busy.writes == 0);
+    CHECK(CoopProfileMods::ReadSwitches(p.profile).size() == 2);
+    // all made: the file is removed
+    Put(CoopProfileMods::SwitchFile(p.profile), CoopProfileMods::SwitchesText({{"local/grass", "mods/grass", true}}));
+    FakeIo io2;
+    CHECK(BootSwitches(p.profile, false, io2).empty());
+    CHECK(io2.writes == 0);
+    CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(p.profile)));
+}

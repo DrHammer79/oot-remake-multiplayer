@@ -358,6 +358,72 @@ TEST_CASE("hookshot: the null page is armed before the first puppet create reach
     CHECK(src.find("CoopPuppetConfig::Configure(PerceivedSafe())") != std::string::npos);
 }
 
+// owner5b-u1 (symptom 8): v4 has no hos_coop_draw bridge, so DrawScene never ran and its per-frame steps (the form
+// strip's StripCanShow, the party HUD's blocks, free play) never happened. BuildScene holds them; the frame site steps
+// it (SceneStep) before NativeStep whenever Hookshot's present thread does not ask for the scene.
+TEST_CASE("hookshot: the scene's per-frame steps run on the game's thread when Hookshot never draws (owner5b-u1)") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto build = src.find("static CoopDraw::Scene BuildScene() {");
+    const auto draw = src.find("CoopDraw::Scene DrawScene() {");
+    const auto step = src.find("static void SceneStep() {");
+    REQUIRE(build != std::string::npos);
+    REQUIRE(draw != std::string::npos);
+    REQUIRE(step != std::string::npos);
+    CHECK(build < draw);
+    CHECK(draw < step);
+    for (const char* in_build : {"CoopEnemyFormsGame::StripCanShow(true);", "CoopPauseTab::SetFreePlay(free_play);",
+                                 "g_party.blocks = std::move(party);"}) {
+        const auto at = src.find(in_build, build);
+        CHECK_MESSAGE((at != std::string::npos && at < draw), in_build);
+    }
+    CHECK(src.find("return BuildScene();", draw) < step);
+    CHECK(src.find("(void)BuildScene();", step) != std::string::npos);
+    const auto scene_step = src.find("        SceneStep();");
+    const auto native_step = src.find("        NativeStep(ctx);");
+    REQUIRE(scene_step != std::string::npos);
+    REQUIRE(native_step != std::string::npos);
+    CHECK(scene_step < native_step);
+    CHECK(native_step - scene_step < 200);
+    // v4's bridge has no draw export (the reason): if one comes, SceneStep steps aside by itself (g_present_scene_ms)
+    CHECK(src.find("g_present_scene_ms.store(SteadyMs()") != std::string::npos);
+}
+
+// fix-v4-camera: v4 never called hos_coop_camera_wanted / hos_coop_camera, so CoopCamera::Latest() was always empty
+// (no name tags, markers or map marks). patches-v4 0034 hands each scene draw's camera block from the renderer, as v3's
+// patch 0001 did: the same block (CameraBlockOk, kCameraMatrix), the module's exports by name, every scene draw.
+TEST_CASE("hookshot: v4's renderer hands the scene's camera to the module (patches-v4 0034, fix-v4-camera)") {
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0034-coop-v4-camera.patch");
+    const std::string cpp = NewFile(v4, "gpu/vk/vk_coop_camera.cpp");
+    REQUIRE(!cpp.empty());
+    for (const char* in_cpp : {"\"hos_coop_camera_wanted\"", "\"hos_coop_camera\"", "\"hookshot_coop.dll\"",
+                               "\"hookshot_coop.so\"", "camera_size < 0x130", "VK_FORMAT_B10G11R11_UFLOAT_PACK32",
+                               "float block[0x130 / 4];", "texture_frame_no()",
+                               "memory_read_as_submitted(camera, block, sizeof block)"}) {
+        CHECK_MESSAGE(cpp.find(in_cpp) != std::string::npos, in_cpp);
+    }
+    // (the block the module checks: the target's size at 0x120, the world-to-clip matrix at 0x30, within 0x130 floats)
+    CHECK(CoopHookshot::kCameraMatrix == 0x30 / sizeof(float));
+    float block[0x130 / 4] = {};
+    block[0x120 / 4] = 1920.0f;
+    block[0x124 / 4] = 1080.0f;
+    block[0xa8 / 4] = -1.0f;
+    CHECK(CoopHookshot::CameraBlockOk(block, 1920.0f, 1080.0f));
+    CHECK_FALSE(CoopHookshot::CameraBlockOk(block, 1280.0f, 720.0f));
+    // (called in draw()'s scene block, before the upscalers' gates, with uniform buffer 3 = NVN's binding 0)
+    const auto scene = v4.find(" if (at.n && at.color[0] && at.depth) {");
+    const auto call = v4.find("+        coop::note_scene_draw(at.color[0], at.width, at.height, s.ubo[0][0].addr, s.ubo[0][0].size);");
+    const auto gate = v4.find("         const bool temporal_scene_on =");
+    REQUIRE(scene != std::string::npos);
+    REQUIRE(call != std::string::npos);
+    REQUIRE(gate != std::string::npos);
+    CHECK(scene < call);
+    CHECK(call < gate);
+    // (the module's side, unchanged: what the renderer calls)
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(src.find("COOP_HOOKSHOT_EXPORT int hos_coop_camera_wanted(uint64_t frame, float width, float height) {") != std::string::npos);
+    CHECK(src.find("COOP_HOOKSHOT_EXPORT void hos_coop_camera(uint64_t frame, const float* block, float width, float height) {") != std::string::npos);
+}
+
 // rc3 smoke (0.13.0): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
 // so every game logged "no input wraps" and the native player never ran. It is set from the hello, after the mask.
 TEST_CASE("hookshot: the native player's wraps are set from the world hello, after its mask") {
