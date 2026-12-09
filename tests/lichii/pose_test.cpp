@@ -735,6 +735,33 @@ TEST_CASE("pose: a timed track is shown at now - kShowDelayMs, whenever the pose
     }
 }
 
+// interactions-smooth P6 (design N5): 30 poses a second (33 ms apart), arriving 5-25 ms after they were made (a LAN
+// with jitter), shown 60 ms late (the new floor): the next pose is always in hand, so every 16 ms frame steps evenly.
+TEST_CASE("pose: 30 poses a second on a LAN stay even at the 60 ms show delay floor") {
+    CoopPose::Track t;
+    int pushed = 0;
+    const auto made = [](int i) { return 1000 + 33 * static_cast<std::uint64_t>(i); };
+    const auto arrives = [&](int i) { return made(i) + 5 + 10 * static_cast<std::uint64_t>(i % 3); };
+    std::optional<float> last;
+    int frames = 0;
+    for (std::uint64_t now = 1100; now <= 1600; now += 16) {
+        while (arrives(pushed) <= now) {
+            t.Push(OneBone({0, 0, 0, 1}, static_cast<float>(pushed)), arrives(pushed), made(pushed));
+            ++pushed;
+        }
+        const auto pose = t.At(now, 60);
+        REQUIRE(pose);
+        const float x = pose->bones[0].translation->at(0);
+        CHECK(Near(x, static_cast<float>(now - 60 - 1000) / 33.0f, 1e-3f));  // never held at the newest pose
+        if (last) {
+            CHECK(Near(x - *last, 16.0f / 33.0f, 1e-3f));
+        }
+        last = x;
+        ++frames;
+    }
+    CHECK(frames > 30);
+}
+
 TEST_CASE("pose: a late timed pose is left out, an untimed one goes back to arrival order") {
     CoopPose::Track t;
     t.Push(OneBone({0, 0, 0, 1}, 0.0f), 1000, 900);

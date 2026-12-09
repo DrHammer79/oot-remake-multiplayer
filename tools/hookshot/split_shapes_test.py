@@ -8,7 +8,7 @@ of the source and compiled with a fake output size. Checked: HOS_ASPECT is read 
 or a number, never "8:9" as 8; a split screen window's narrow HOS_OUTPUT_RES (1:2 to 5:4) is taken from the switch
 only, while output_res= and the Insert menu keep 5:4 to 48:9; the pictures of the narrow shapes (height kept, cameras
 at the ratio, HUD at full width), and without the switches the same ratios give the game's own picture as before;
-0048: HOS_FOV_DEFAULT (the kit's local co-op start sets 150) and, while the game runs, the module's setting_set
+0048: HOS_FOV_DEFAULT (the kit no longer sets it, 2026-12-08) and, while the game runs, the module's setting_set
 "field_of_view_default" (the game whose Local co-op page starts the others) start the menu's Field of view there through
 one rule (fov_default): for the run only (env_override: never saved), only over the row's own 100%, on the row's steps
 (50..150 by 5), read at each camera update (host/oot_fov.c: no restart).

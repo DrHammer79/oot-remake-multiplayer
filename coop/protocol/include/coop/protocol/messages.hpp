@@ -254,6 +254,7 @@ enum class SampleComponent : std::uint16_t {
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
   as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
   as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
+  shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -747,6 +748,9 @@ struct PlayerSample {
   std::optional<Age> age;
   std::optional<Animation> animation;
   std::optional<AsVars> as_vars;
+  // fix-twinrova-0140 (component 11, no bump): the sender's Link's Mirror Shield state, as the game's main+0x3062350
+  // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
+  std::optional<std::uint32_t> shield_state;
   bool operator==(const PlayerSample&) const = default;
 };
 

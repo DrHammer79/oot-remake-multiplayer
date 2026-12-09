@@ -74,7 +74,7 @@ Squadala home is `%LOCALAPPDATA%\Squadala` (Linux `~/.local/share/squadala`):
 | `longshot-<tag>/Longshot.exe` | our program |
 | `longshot-<tag>/builds/<name>/` | the game the builder made |
 | `longshot-<tag>/squadala/` | the module home: `hookshot_coop`, `coop.ini`, our data (patch-v4 0027) |
-| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here) |
+| `profile/` | `profile.json`, `settings/`, `saves/`, `mods/` (the puppet pack is a mod here; every module reader of the pack's files, from the forms menu to rooms, maps and the HUD, looks in this `mods/` through `CoopProfileMods::ModsDir`) |
 | `install.json` | what was found and made, with the program's SHA-256 |
 
 The module home sits two folders above the game program because a profile with accepted code mods plays
@@ -204,7 +204,7 @@ module owns the selection and the page wins over the window's focus.
 | 0028 skip title | v4's own setting. When it is on the title is passed by: Host and Join are in the pause tab and the window, and Co-op Settings says so |
 | 0032 settings | the game's own settings through the bridge (patch-v4 0019) |
 | 0037 Longshot Settings | the window opens Longshot's menu |
-| 0048 local co-op Field of view | set for the run when the games are started (`LONGSHOT_SET`), never saved; a game already running keeps its own |
+| 0048 local co-op Field of view | none: undone 2026-12-08, every game keeps its player's own (the kit sets no `system/fov` entry) |
 | 0068 minimap on narrow pictures | patch-v4 0020 |
 | 0072 restart | the module restarts through the kit (`coop_ui_restart.h`). Longshot's own Restart buttons go through its builder |
 
@@ -212,7 +212,10 @@ module owns the selection and the page wins over the window's focus.
 
 `mods/squadala-ui/` is the source. `tools/squadala_ui_mod.py` copies it into the patched tree as `game/mods/squadala`,
 so the game and the builder both embed it (the builder checks ipc endpoints against its own copy). It adds files only,
-needs no prompt, and a change to it needs a new program and game build to ship.
+needs no prompt, and a change to it needs a new program and game build to ship. The squadala-builder workflow copies
+it into the tree it builds and writes its stamp (`squadala_ui_mod.py --stamp`) into squadala-builders.json as
+`squadala_ui`; `make_kit_hookshot.ps1 -Builders` refuses a list without this repo's stamp. A game whose window never
+connects logs "Squadala window: no client after 30 s" once.
 
 ## 4. Phase P4 (design-longshot4-p4)
 
@@ -230,9 +233,9 @@ needs no prompt, and a change to it needs a new program and game build to ship.
 | G1 host functions and host save | R1, 2.1 | 0008, 0025 | 0022 |
 | G2 voice | 2.2 | 0009, 0033 | 0023 |
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
-| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020 | 0024 |
+| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
-| G6 two renderer rows | 2.8 | 0077, 0061 | not ported |
+| G6 two renderer rows | 2.8 | 0077, 0061 | 0035, 0036 |
 | G7 Mods page, start merge, shared cache | 2.9 | 0011, 0073, 0035 | 0026 |
 
 **2.1 Host save.** The staged-save code is still in `host/nn_fs.c`; the save root is the profile's `saves/`. The guest
@@ -254,9 +257,17 @@ override live textures; the override is applied where the renderer reads guest m
 **2.7 Crash report.** Nothing is sent to Longshot: no report addresses, issue links point to our page, the pipeline
 list is not offered, and co-op's own log lines are left out of what a report would send. The local log keeps them.
 
-**2.8 Two renderer rows.** v3 0077 (crash when putting on a tunic) placed sites inside a draw job that on v4 lose the
-GPU device, and v3 0061 (a flash when the pause menu opens) patches a write history v4 does not use by default. Both
-are left out until v4 shows the fault; a fix must not replace instructions inside the draw job.
+**2.8 Two renderer rows.** v4 still has both causes, so both are fixed in the host, not inside the draw job (whose
+sites lose the GPU device on v4, as v3 0077 placed them).
+- Row 502 (crash when putting on a tunic, v3 0077), patch-v4 0035: the game still ends a null command buffer when two
+  jobs share overflow slot 0, and v4's `n_nvnCommandBufferEndRecording` (`host/nvn_native.c`) used it without a check.
+  Every `nvnCommandBuffer*` call now goes through one null guard: a null buffer's end returns an empty recording, the
+  other calls do nothing, and one log line ("row 502 guard") names which of the two slot counts was behind it. The two
+  jobs still share the slot for that frame, so one pass may miss a frame.
+- Row 379 (a flash when the pause menu opens, v3 0061), patch-v4 0036: after a GPU buffer write v4 still uploads a
+  drawn image whole over what was drawn (`gpu/vk/vk_texture.cpp`) and leaves out write-backs over 1 MB
+  (`vk_memory.cpp`). 0061's "only the parts written" is applied to both write histories, the B-tree one v4 uses by
+  default included; one count line ("vk: drawn parts (row 379)"). Tests: `tools/hookshot/drawn_writeback_test.py`.
 
 ### P4 2.9: Mods page, start merge, shared cache (G7)
 
@@ -288,6 +299,16 @@ The kit's start does the same before the builder and stays the main path.
 merge (`tools/puppet_pack/merge_tables.py --profile`) runs at every start, including v4's own Restart. It is stamped: with
 nothing changed it writes nothing. Not run in Original game, in a sandboxed game, or with `OOT_COOP_START_MERGE=0`.
 The kit is found through `coop-kit.txt`; a path from a file only says where to look for two fixed file names.
+
+**Local co-op player 2-4.** Each such game's own co-op folder is `<profile>\squadala` (the folder of the coop.ini the
+bridge picks): coop.ini, coop-player.ini (its controller), player-key.txt, gold-race, coop-saves.ini and the host's
+coop-bans.txt are read there, by the module and by the emulator code's ConfigDir
+(`hookshot/compat/common/fs/path_util.h` = `CoopFiles::PlayerDir()`). Before 0.14.0-rc2 the emulator code read the module
+home's coop.ini (no server line), so player 2 never joined player 1's game. Player 1 and a single online game keep the
+module home unless their profile has its own coop.ini (as before: the Multiplayer tab already read that one).
+Player 1's game hosts on 127.0.0.1 only, so a code or address from its Host page never reaches it: a player 2-4 game's
+own Join (Multiplayer tab) always joins player 1's game from its coop.ini, keeps those lines when it ends the start's
+co-op, and a failed join says "Player 1's game on this PC could not be reached" (not "Your friend ...").
 
 **P-C, shared cache writes.** Two games can share one game folder, so cache files are written to a per-process
 stand-in and moved over; if the move is refused, that game serves its own stand-in (`hos_zs_write_shared`).

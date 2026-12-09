@@ -8,6 +8,9 @@ export const MAX_FRAME = 60000;
 /** A row as the module says it (hos_coop_menu.h HosCoopMenuRow) */
 export interface Row {
   name: string; value: string; kind: number; on: number; left: number; right: number; fixed: number;
+  /** design-menu-ux 3.4.1 (G6): the row's colour (coop_menu_tint.h): 0 or missing the window's, 1-16 a player's
+   *  (the page's tint_rgb), 17 dim, 18 gold */
+  tint?: number;
 }
 /** hos_coop_menu.h's row kinds */
 export const ACTION = 0, CHOICE = 1, TOGGLE = 2, HEADING = 3, NOTE = 4;
@@ -16,6 +19,30 @@ export const ACTION = 0, CHOICE = 1, TOGGLE = 2, HEADING = 3, NOTE = 4;
 export interface Page {
   tab: number; rev: number; rows: Row[]; selected: number; typing: number;
   help_title: string; help: string; hint: string; gold: string; change: string; confirm: string; back: string;
+  /** G6: 1 = open at the rows' end and follow it while rows come, unless the player scrolled away (the chat) */
+  end?: number;
+  /** G6: tint 1..16's colours, "#rrggbb", sent when a row has a player's tint */
+  tint_rgb?: string[];
+  /** G6: rows the module left out at the front (the page's 50000-byte budget); the row numbers here are already the
+   *  window's own (the module adds cut back) */
+  cut?: number;
+}
+
+/** coop_menu_tint.h's numbers */
+export const TINT_DIM = 17, TINT_GOLD = 18;
+/** kGold's colour (coop_menu_tint.h kGoldRgb) and kDim's alpha (kDimAlpha 150/255) */
+export const GOLD = "#ffce52", DIM_OPACITY = 150 / 255;
+
+/** A row's tint as a text style: a colour, a fade, or nothing (the window's own colour) */
+export function tintLook(row: Row, page: Page): { color?: string; opacity?: number } | null {
+  const t = row.tint ?? 0;
+  if (t >= 1 && t <= 16) {
+    const c = page.tint_rgb?.[t - 1];
+    return c && /^#[0-9a-f]{6}$/i.test(c) ? { color: c } : null;
+  }
+  if (t === TINT_GOLD) return { color: GOLD };
+  if (t === TINT_DIM) return { opacity: DIM_OPACITY };
+  return null;
 }
 
 /** A tab's picture (hos_coop_menu_picture.h, row 0019): `live` 1 = the game shows through (the camera turns around

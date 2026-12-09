@@ -154,6 +154,11 @@ void BeforeMods(const fs::path& game, const fs::path& profile_given) {
         if (!original && (!boot.when_window.empty() || !boot.left_out.empty())) {
             SetPending(std::move(boot), SavedHome(profile) / kOriginalFile);
         }
+        // The module's own switches of last run (a randomizer seed on or off) that no window could make: now, before
+        // the game reads the list. (Original game on: kept for the first start with it off.)
+        if (!original) {
+            for (auto& l : BootSwitches(profile, confined, *io)) Say(std::move(l));
+        }
     }
     // (1) the boot read: the list this run uses (after the edit above, before the game reads it)
     CoopProfileMods::SetBoot(CoopProfileMods::Read(profile));
