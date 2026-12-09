@@ -728,7 +728,7 @@ TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press
     CHECK(tab.view().gold == "Reset the game to use the changes.");
 }
 
-TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list; no page, no dead On row") {
+TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no page, no dead On row") {
     Mods m;
     Put(m.root / CoopFormsSwitch::kId / "mod.json", CoopFormsSwitch::ManifestText());
     m.loader->Refresh();
@@ -769,7 +769,7 @@ TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list; no
     CHECK_FALSE(forms_on());   // (the player's own again)
 }
 
-TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page; other mods keep theirs") {
+TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, other mods keep theirs") {
     Mods m;
     Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
     m.loader->Refresh();
