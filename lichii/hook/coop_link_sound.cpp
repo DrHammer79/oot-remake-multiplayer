@@ -67,6 +67,27 @@ std::vector<std::string>& ProbeLines() {  // under CaughtMutex
     static std::vector<std::string> v;
     return v;
 }
+// owner5b U5 (symptom 2, NOT proven: no log line said a Nayru's Love cast reached the sender): each effect key our
+// Link's effects user (piece 0) or a held piece plays, named once, unsampled; and a held key's first repeat. The send
+// lines are sampled (first 20, then every 200th), so a NayruLove start was never certain to show.
+constexpr std::size_t kFirstSeenMax = 64;
+std::set<std::pair<std::uint8_t, std::string>>& FirstSeen() {  // under CaughtMutex
+    static std::set<std::pair<std::uint8_t, std::string>> seen;
+    return seen;
+}
+std::set<std::string>& FirstRepeated() {  // under CaughtMutex
+    static std::set<std::string> seen;
+    return seen;
+}
+void NoteFirst(std::uint8_t piece, const std::string& name) {  // under CaughtMutex
+    if (FirstSeen().size() >= kFirstSeenMax || !FirstSeen().emplace(piece, name).second) return;
+    ProbeLines().push_back("coop: link effect: our Link's " +
+                           (piece == 0 ? std::string("effects user")
+                            : piece == kNaviPiece ? std::string("Navi")
+                            : "held piece " + std::to_string(piece - 1)) +
+                           " plays '" + name + "' (first time; owner5b U5)");
+}
+
 std::vector<EffectOut>& CaughtEffects() {  // under CaughtMutex
     static std::vector<EffectOut> v;
     return v;
@@ -328,6 +349,10 @@ void TrackOurEffects(std::string_view playing, std::uint64_t now_ms, std::uint8_
         return;  // design-nayru-puppet: only our Link's own held keys (Nayru's Love, the spin charge) are repeated
     }
     for (auto& name : OurEnds(piece).Refresh(playing, now_ms)) {
+        if (FirstRepeated().size() < kFirstSeenMax && FirstRepeated().insert(name).second) {
+            ProbeLines().push_back("coop: link effect: held key '" + name +
+                                   "' still played after 2 s: sent again every 2 s (design-nayru-puppet; first repeat)");
+        }
         if (CaughtEffects().size() < kCaughtMax) {
             CaughtEffects().push_back(EffectOut{std::move(name), false, 0});  // the same start again (not Started)
         }
@@ -409,6 +434,7 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
         if (name.empty() || CaughtEffects().size() >= kCaughtMax) {
             return false;
         }
+        NoteFirst(piece, name);
         OurEnds(piece).Started(name, SteadyMs());
         CaughtEffects().push_back(EffectOut{std::move(name), false, piece});
         return true;
@@ -1240,8 +1266,13 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
     static Limiter effect_limiter;  // the frame's thread only; an end always goes (one per start)
     static std::uint64_t effects_sent = 0;
     session->with_client([&](coop::net::Client& c) {
+        static std::set<std::pair<std::uint8_t, std::string>> held_back;  // owner5b U5: first hold-back per key
         for (auto& e : effects) {
             if (!e.end && !effect_limiter.Allow(e.name, now_ms)) {
+                if (held_back.size() < 64 && held_back.emplace(e.piece, e.name).second) {
+                    LOG_INFO(Core, "coop: link effect '{}'{} held back by the rate limit (first time)", e.name,
+                             e.piece != 0 ? " of held piece " + std::to_string(e.piece - 1) : std::string());
+                }
                 continue;
             }
             // The first ones, then every 200th: enough to see it work, no spam (the probe: every one, for the tests).
