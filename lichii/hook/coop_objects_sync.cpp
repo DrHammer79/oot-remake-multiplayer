@@ -1813,6 +1813,25 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     return nullptr;
 }
 
+std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, o] : objects_) {
+        // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
+        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
+            o.seen_at != last_tick_us_) {
+            continue;
+        }
+        const GroupPart* part = PartOf(o.name);
+        for (const auto& [boss_address, boss] : objects_) {
+            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+                std::find(out.begin(), out.end(), boss_address) == out.end()) {
+                out.push_back(boss_address);
+            }
+        }
+    }
+    return out;
+}
+
 bool Sync::GoesWithoutDeath(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {

@@ -1251,6 +1251,57 @@ void Table::SetNotBegun(std::vector<std::string> bodies) {
     not_begun_ = std::move(bodies);
 }
 
+void Table::SetPartsDying(std::vector<std::uint64_t> bosses) {
+    std::lock_guard lock(mutex_);
+    parts_dying_ = std::move(bosses);
+}
+
+bool Table::PartDying(const Entry& e) const {
+    return e.role == Role::copy && !e.dying && !e.plain &&
+           std::find(parts_dying_.begin(), parts_dying_.end(), e.actor) != parts_dying_.end();
+}
+
+bool Table::HoldsForParts(Entry& e) {
+    if (!PartDying(e)) {
+        if (e.part_hold_since != 0 && !e.part_hold_spent) {
+            Note(e.name + ": its part is gone here after " + std::to_string(steps_ - e.part_hold_since) +
+                 " frames: the owner's changes go in");
+        }
+        e.part_hold_since = 0;
+        e.part_hold_spent = false;
+        return false;
+    }
+    if (e.part_hold_spent) {
+        return false;
+    }
+    if (e.part_hold_since == 0) {
+        e.part_hold_since = std::max<std::uint64_t>(steps_, 1);
+        ++counts_.part_holds;
+        Note(e.name + ": a part of it is dying here: the owner's changes wait until it is gone (fix-discord-u16-b1)");
+    }
+    if (steps_ - e.part_hold_since >= kPartHoldSteps) {
+        e.part_hold_spent = true;
+        Note(e.name + ": its dying part still here after " + std::to_string(kPartHoldSteps) +
+             " frames: the owner's changes go in");
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::uint64_t> Table::CopiesHeldForParts() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    if (!brain_on_) {
+        return out;
+    }
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.part_hold_since != 0 && !e.part_hold_spent && PartDying(e)) {
+            out.push_back(e.actor);
+        }
+    }
+    return out;
+}
+
 void Table::SetDying(std::vector<std::string> bodies) {
     std::lock_guard lock(mutex_);
     if (bodies == dying_) {
@@ -1942,6 +1993,10 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
     }
+    if (HoldsForParts(e)) {
+        // fix-discord-u16-b1: a part of it is dying here: the owner's changes (its next phase) wait, kept in order.
+        return false;
+    }
     const bool zero = read && now == 0 && e.wanted->brain_verb != 0 && e.due.empty() && !e.dying && !e.released;
     if (!zero) {
         e.zero_steps = 0;
@@ -2473,6 +2528,7 @@ void Table::Reset() {
         slot.store(0, std::memory_order_relaxed);
     }
     not_begun_.clear();
+    parts_dying_.clear();
     dying_.clear();
     shot_ends_.clear();
     stream_notes_ = 0;
