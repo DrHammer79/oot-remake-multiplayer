@@ -22,8 +22,8 @@ Sources of every value (worker-rules "no guessed values"):
   refused-A (max=0); the module's line hookshot/src/coop_pause.cpp:1230 (Request::Kind::kDifficulty).
 - the Difficulty row: coop_pause_menu.cpp DifficultyLines Choice("Difficulty", ...) on the Settings page (:808) and the
   Host page; the Custom sliders' first row 'Enemy life' (the same lines).
-- in play: Co-op settings = test_menu_pages.open_page(x, "settings") -> ("minus", "settings"); A gives its list the pad
-  (RowAction::kMenuTab); the moves and the presses: test_menu_typing (PRESS, WAIT, SETTINGS_ROW, tap; the steps to a row: the page's own row count).
+- in play: Co-op settings = test_menu_pages.open_page(x, "settings") -> ("minus", "settings"); its list has the pad at
+  once (the tree's page, G3b); the moves and the presses: test_menu_typing (PRESS, WAIT, tap; the steps to a row: the page's own row count).
 - the title (the lanes' pack): 'coop: title: the title's own menu: Continue, New Game, Multiplayer, Options'
   (coop_title.cpp:1492; hookshot_log-A.txt:705 of difficulty-309d7180); its rows CoopTitleMenu::MenuFor
   (coop_title_menu.cpp:1120): with a save Continue 0, New Game 1, Options 2, Multiplayer 3; Multiplayer's rows Join 0,
@@ -48,7 +48,7 @@ import pytest
 
 from pair import SetupFail, kept_difficulty
 from test_menu_pages import open_page, close_menu, page_shown
-from test_menu_typing import SETTINGS_ROW, minus, coop, tap
+from test_menu_typing import minus, coop, tap
 
 BOOT = "live-lobby-hard"
 HARD = r"coop: difficulty: Hard"
@@ -160,9 +160,6 @@ def test_lobby_difficulty_from_first_player(pair):
     for x in both:
         home, page = open_page(pair, x, "settings")
         assert (home, page) == ("minus", "settings"), "%s: Co-op settings in free play showed in %s %s" % (x, home, page)
-        m = minus(pair.state(x))
-        assert m.get("row") == SETTINGS_ROW, "%s: the rows' cursor is not on Co-op settings: menu.minus %s" % (x, m)
-        tap(pair, x, "A")     # (RowAction::kMenuTab: its rows on the list, which has the pad)
         pair.until("%s: the list has the pad on Co-op settings (state menu.minus.list)" % x,
                    lambda: minus(pair.state(x)).get("list") and page_shown(pair.state(x)) == ("minus", "settings")
                    or None, max_frames=60)
