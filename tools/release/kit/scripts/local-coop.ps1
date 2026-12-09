@@ -2315,7 +2315,11 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $began = Get-Date
     $problem = ''
     $script:KitLocalPadDir = Get-KitLocalV4PadDir $l1
-    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)   # (before a restart: game 1 started again takes player 1's number)
+    # (player 1 is locked here, unlike Add-KitLocalCoop's -Skip1: on v3 game 1 already runs with its controllers open and
+    # is never started again, so its pad needs no claim. On v4 game 1 may be restarted below (Restart-KitLocalHostV4) and
+    # its builder then opens the pads again, so player 1's pad is held in the table with the others until the windows are
+    # placed, and no later game is given its number)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
     $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false
     # (before game 1's restart: its module reads the session's games from it at its start, as Add-KitLocalCoop on v3;
