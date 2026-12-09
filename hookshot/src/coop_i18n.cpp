@@ -183,6 +183,7 @@ constexpr Entry kzh_Hans[] = {
      "这个游戏旁边没找到联机套件：只保存了你的名字（coop.ini）。"},
     {"Saved. Co-op is on: some settings count the next time you host or join.",
      "已保存。本局联机在跑：部分设置下次开房/加入时才生效。"},
+    {"Saved. Your new name counts now.", "已保存。新名字现在就生效。"},
     {"Link wears it when this menu closes.", "关闭此菜单后林克就会换上。"},
 
     // ---- Lines built around a code, a name or a number -------------------
@@ -673,6 +674,9 @@ constexpr Entry kzh_Hans[] = {
     {"reconnected as player {}", "已重新连上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 离开了"},
+    {"that name is in use here or not allowed: you are still {}", "这个名字这里有人在用，或者不允许：你还叫 {}"},
+    {"you are now called {}", "你现在叫 {}"},
+    {"{} is now called {}", "{} 现在叫 {}"},
     {"server {}", "服务器：{}"},
     {"and {} more", "还有 {} 个"},
     {"teleport: next to {}", "传送：已经到 {} 身边"},
@@ -1631,6 +1635,7 @@ constexpr Entry kzh_Hant[] = {
      "這個遊戲旁邊沒找到連線套件：只儲存了你的名字（coop.ini）。"},
     {"Saved. Co-op is on: some settings count the next time you host or join.",
      "已儲存。本局連線在跑：部分設定下次開房/加入時才生效。"},
+    {"Saved. Your new name counts now.", "已儲存。新名字現在就生效。"},
     {"Link wears it when this menu closes.", "關閉此選單後林克就會換上。"},
 
     {"No {} yet.", "還沒有{}。"},
@@ -2109,6 +2114,9 @@ constexpr Entry kzh_Hant[] = {
     {"reconnected as player {}", "已重新連上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 離開了"},
+    {"that name is in use here or not allowed: you are still {}", "這個名稱這裡有人在用，或者不允許：你還叫 {}"},
+    {"you are now called {}", "你現在叫 {}"},
+    {"{} is now called {}", "{} 現在叫 {}"},
     {"server {}", "伺服器：{}"},
     {"and {} more", "還有 {} 個"},
     {"teleport: next to {}", "傳送：已經到 {} 身邊"},
@@ -3342,6 +3350,10 @@ constexpr Shape kShapes[] = {
     // The chat's own notices with a number or a note (lichii/hook/coop_hook.cpp:
     // "joined as player 2", "server <refusal>"). They are counted lines, not
     // names, so they come after the name forms.
+    // A new name (lichii/hook/coop_hook.cpp).
+    {"that name is in use here or not allowed: you are still ", "",
+     "that name is in use here or not allowed: you are still {}", false},
+    {"you are now called ", "", "you are now called {}", false},
     {"joined as player ", "", "joined as player {}", false},
     {"reconnected as player ", "", "reconnected as player {}", false},
     // The note after "server " is the refusal line (it starts "refused: "), and
@@ -3900,6 +3912,8 @@ std::string FillAll(const char* text, const std::string_view* parts, int count) 
 }
 
 constexpr SplitShape kSplitShapes[] = {
+    // another player's new name (coop_hook.cpp)
+    {{"", " is now called ", ""}, 0, 3, "{} is now called {}", 0},
     // the host's difficulty notice (coop_difficulty.cpp Describe): numbers, plus the preset or the player count
     {{"Difficulty: Automatic (", " players): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 0, 7, "Difficulty: Automatic ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
     {{"Difficulty: Automatic (", " player): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 0, 7, "Difficulty: Automatic ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
