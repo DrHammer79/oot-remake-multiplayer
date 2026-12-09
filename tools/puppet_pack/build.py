@@ -4163,7 +4163,39 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     log(f"talk marks: {', '.join(manifest['talk_marks']) or 'none (the font has none of them)'}")
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
+    write(os.path.join(mod_dir, MOD_TOML), mod_toml().encode())
     return manifest
+
+
+# Longshot 4 (issue 353, Q3 and Q4): the pack is one manifest mod, id local/coop-puppet (Longshot's convention for a mod
+# never published, docs/modding/manifest.md "Ids"). It has no exefs/ and runs no code, so it asks for no permission:
+# its romfs/ is served as an emulator mod's (manifest.md, "A folder with a manifest brings no code"). The version
+# changes only when the pack's form does. No licence field: the pack is made from the player's own game.
+MOD_TOML = "mod.toml"
+MOD_ID = "local/coop-puppet"
+MOD_VERSION = "1.0.0"
+# Longshot 4's most bytes for a mod's shipped files together (modtool sources.rs MOD_MAX; `mod add`, `mod import`).
+MOD_MAX = 512 << 20
+
+
+def mod_toml():
+    """The pack's mod.toml (manifest.md fields id, name, version; description is what the launcher shows)."""
+    return ("#:schema https://longshot.magicbean.dev/schemas/mod.schema.json\n"
+            f'id = "{MOD_ID}"\n'
+            'name = "Squadala co-op puppets"\n'
+            f'version = "{MOD_VERSION}"\n'
+            'description = "The other players\' Links, their looks and the co-op menus, made from your own game by '
+            'the Squadala kit."\n')
+
+
+def shipped_bytes(mod_dir):
+    """The bytes of `mod_dir` that Longshot 4 counts against MOD_MAX: every file but those under a name that starts
+    with "." (modtool files.rs ships; its other left-out names are a script mod's tools, which a pack never has)."""
+    total = 0
+    for root, dirs, files in os.walk(mod_dir):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        total += sum(os.path.getsize(os.path.join(root, f)) for f in files if not f.startswith("."))
+    return total
 
 
 def load_root(user_dir):
@@ -4393,6 +4425,9 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
         print(f"error: {len(deep)} file(s) of the puppet pack cannot be read by the game: "
               f"{longpath.move_hint(deep[0])}", file=sys.stderr)
         return 1
+    size = shipped_bytes(mod_dir)
+    over = " - over Longshot's limit of 512 MiB for one mod (mod add)" if size > MOD_MAX else ""
+    print(f"pack size: {size / (1 << 20):.0f} MiB as Longshot counts a mod{over}")
     print(f"done: {mod_dir}")
     return 0
 
