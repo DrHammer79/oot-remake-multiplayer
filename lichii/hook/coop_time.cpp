@@ -28,9 +28,11 @@
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/memory.h"
+#include "coop/host/game_flags.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_every.h"
+#include "coop_flags.h"
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_time_sync.h"
@@ -158,6 +160,8 @@ struct Glue {
     std::uint64_t catch_ups_dropped_logged = 0;
     Sync sync;
     Setter setter;
+    AskedHold asked_hold;  // an asked set waits for the clock gate (tests only)
+    bool gate_lift_logged = false;
     Stamper stamper;
     // U15: what Read saw last (the record's days word and the flags), and how long our clock has stood.
     std::uint32_t read_days = 0;
@@ -310,7 +314,36 @@ struct Glue {
         if (main != 0) {  // tests only (settime): in solo too, before the session's gate
             if (const auto asked = g_asked_set.Take()) {
                 LOG_INFO(Core, "coop: time: test set to {} (asked)", *asked);
-                setter.Want(main, *asked);
+                asked_hold.Hold(*asked, CoopEvery::NowUs());
+                gate_lift_logged = false;
+            }
+            if (asked_hold.Holding()) {  // the game's clock gate shut means the sky stays day: open it first
+                const auto now_real = CoopEvery::NowUs();
+                CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
+                coop::host::GameFlags flags(memory);
+                const auto arrive = flags.get_bool(kGateArriveFlag);
+                const auto adult = flags.get_bool(kGateAdultFlag);
+                const bool open = ClockGateOpen(arrive, adult);
+                if (!open) {
+                    if (!gate_lift_logged) {
+                        gate_lift_logged = true;
+                        LOG_INFO(Core, "coop: time: test set: the game's clock gate is shut (owl flag {}, first adult night flag {}): opening it",
+                                 arrive ? static_cast<int>(*arrive) : -1, adult ? static_cast<int>(*adult) : -1);
+                    }
+                    if (arrive == std::optional<bool>(false)) {
+                        coop::host::GameFlags::set_bool(memory, kGateArriveFlag, true);
+                    }
+                    if (adult == std::optional<bool>(true)) {
+                        coop::host::GameFlags::set_bool(memory, kGateAdultFlag, false);
+                    }
+                }
+                bool timed_out = false;
+                if (const auto t = asked_hold.Release(now_real, open, timed_out)) {
+                    if (timed_out) {
+                        LOG_INFO(Core, "coop: time: test set: the clock gate is still shut after 3 s: setting anyway");
+                    }
+                    setter.Want(main, *t);
+                }
             }
         }
         const auto step =
