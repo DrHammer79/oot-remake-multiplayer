@@ -3531,7 +3531,6 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             CoopPvpNative::CopyStepHit hit;
             hit.life = a;
             hit.sum = *sum;
-            hit.form_zeroed = form_former.has_value();
             if (std::int32_t hurt = 0; CoopRuntime::Read(a + CoopPvpNative::kCopyLifeHurt, &hurt, sizeof hurt)) {
                 hit.sum = hurt;
             }

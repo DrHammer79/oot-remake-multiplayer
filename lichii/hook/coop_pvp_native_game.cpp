@@ -151,6 +151,9 @@ struct Glue {
     CoopPvpNative::FormSwings form_swings;
     bool form_was_on = false;
     std::uint64_t form_ended_us = 0;
+    // fix-owner5c-u10-nits: our game's newest own hit (our Link's or our shot's) on each player's copy (mutex): a
+    // PVP_HURT naming us after the form ended is that hit's, already flinched here, not the form's late one.
+    std::array<std::uint64_t, proto::kMaxPlayers + 1> own_hit_us{};
     std::uint32_t form_replays = 0;
     std::uint32_t form_guarded = 0;
     std::uint32_t form_no_body = 0;
@@ -312,6 +315,9 @@ void NoteCopyHit(const CoopPvpNative::CopyHit& hit) {
     }
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    if ((hit.from.our_link || hit.own_shot) && hit.victim != 0 && hit.victim <= proto::kMaxPlayers) {
+        g.own_hit_us[hit.victim] = SteadyUs();
+    }
     Queue(g.copy_hits, hit);
 }
 
@@ -336,6 +342,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.copy_hits.clear();
         g.hurts.clear();
         g.form_swings.Reset();
+        g.own_hit_us = {};
         return;
     }
     if (event.kind != EventKind::message) {
@@ -1023,12 +1030,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             const std::uint64_t former_body = former != 0 ? CoopPuppet::TheDirector().LivePvpActor(former) : 0;
             const bool shows_foe = former_body != 0 && CoopFormCopiesGame::FoeCopyOf(former_body) == former;
             CoopPvpNative::FormSwings::Found found;
+            std::uint64_t own_hit_us = 0;
             {
                 std::lock_guard lock(g.mutex);
                 found = g.form_swings.For(former, h.player_number, at_us);
+                own_hit_us = g.own_hit_us[h.player_number];
             }
             const bool held = found.source == CoopPvpNative::FormSwings::Source::contact;
-            if (!CoopPvpNative::ReplayFormHurt(h, self, formed, g.form_ended_us, shows_foe, at_us, held)) {
+            if (!CoopPvpNative::ReplayFormHurt(h, self, formed, g.form_ended_us, shows_foe, at_us, held, own_hit_us)) {
                 continue;
             }
             // The victim's shown body: their Link's _Pvp copy, or their Foe copy while they are formed (D3: the Foe is
