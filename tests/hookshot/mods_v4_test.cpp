@@ -376,6 +376,8 @@ TEST_CASE("mods v4: an ask the boot could not make is shown at the next run's st
     t.edits.Answer(1, true, "", {});
     (void)t.loader->PollEdits();
     CHECK(t.Row("b-hud", rows)->on);
+    CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());   // (made: the next start has nothing left to make)
+    CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(t.profile)));
     // with a window, a refused ask is profile.json's again
     V4 w;
     w.Start();
@@ -387,4 +389,92 @@ TEST_CASE("mods v4: an ask the boot could not make is shown at the next run's st
     w.edits.Answer(1, false, "refused", {});
     (void)w.loader->PollEdits();
     CHECK_FALSE(w.Row("b-hud", rows)->on);
+}
+
+TEST_CASE("mods v4: a switch through the window after a saved ask is the last choice (the file and the ask are dropped)") {
+    // review-fix-v4-rando-switch CHANGES 1+2: an ask saved with no window, then the player (SetOn) or the module (AskOn)
+    // switches the same mod through a window that came: the next boot must not switch it back, the row must not stay asked.
+    std::vector<CoopMods::Row> rows;
+    {
+        V4 t;   // the page's SetOn(off) before the queued ask was sent
+        t.Start();
+        CHECK(t.loader->AskOn("b-hud", true));
+        REQUIRE(CoopProfileMods::ReadSwitches(t.profile).size() == 1);
+        CHECK(t.Row("b-hud", rows)->on);
+        t.edits.SetCaps(true);
+        CHECK(t.loader->SetOn("b-hud", false));
+        CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());
+        CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(t.profile)));
+        std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+        REQUIRE(sent.size() == 1);   // (the off only: the queued on is never sent after it)
+        CHECK(sent[0].find("local/b-hud") != std::string::npos);
+        CHECK(sent[0].find("false") != std::string::npos);
+        t.loader->Tick();
+        CHECK(t.edits.TakeJson(true, 0).empty());
+        t.edits.Answer(1, true, "", {});   // (profile.json has b-hud off, as before)
+        (void)t.loader->PollEdits();
+        CHECK_FALSE(t.Row("b-hud", rows)->on);   // (not shown as asked any more)
+        CHECK(Get(t.profile / "profile.json") == kTwo);
+    }
+    {
+        V4 t;   // the queued ask sent and made by the window, then the page switches it off
+        t.Start();
+        CHECK(t.loader->AskOn("b-hud", true));
+        t.edits.SetCaps(true);
+        t.loader->Tick();
+        REQUIRE(t.edits.TakeJson(true, 0).size() == 1);
+        Put(t.profile / "profile.json", R"({ "v": 1, "mods": [ { "id": "local/a-tunic", "path": "mods/a-tunic", "on": true },
+  { "id": "local/b-hud", "path": "mods/b-hud", "on": true } ] })");
+        t.edits.Answer(1, true, "", {});
+        (void)t.loader->PollEdits();
+        CHECK(t.Row("b-hud", rows)->on);
+        CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());   // (made: a later window switch is not undone)
+        CHECK(t.loader->SetOn("b-hud", false));
+        REQUIRE(t.edits.TakeJson(true, 0).size() == 1);
+        CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());
+    }
+    {
+        V4 t;   // the module's own AskOn(off) through a window that came (randomizer turned off)
+        t.Start();
+        CHECK(t.loader->AskOn("b-hud", true));
+        t.edits.SetCaps(true);
+        CHECK(t.loader->AskOn("b-hud", false));
+        CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());
+        const std::vector<std::string> sent = t.edits.TakeJson(true, 0);
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0].find("false") != std::string::npos);
+        t.loader->Tick();
+        CHECK(t.edits.TakeJson(true, 0).empty());   // (the earlier on is not sent after it)
+        CHECK_FALSE(t.Row("b-hud", rows)->on);
+    }
+    {
+        V4 t;   // a file left by an earlier run, then the page's SetOn(off) in this run
+        std::string error;
+        REQUIRE(CoopProfileMods::AskAtStart(t.profile, {"local/b-hud", "mods/b-hud", true}, &error));
+        t.Start();
+        CHECK(t.Row("b-hud", rows)->on);
+        t.edits.SetCaps(true);
+        CHECK(t.loader->SetOn("b-hud", false));
+        CHECK(CoopProfileMods::ReadSwitches(t.profile).empty());
+        REQUIRE(t.edits.TakeJson(true, 0).size() == 1);
+        t.loader->Tick();
+        CHECK(t.edits.TakeJson(true, 0).empty());
+        t.edits.Answer(1, true, "", {});
+        (void)t.loader->PollEdits();
+        CHECK_FALSE(t.Row("b-hud", rows)->on);
+    }
+}
+
+TEST_CASE("mods v4: ForgetAtStart takes out only the ids named and removes an empty file") {
+    V4 t;
+    std::string error;
+    CHECK(CoopProfileMods::ForgetAtStart(t.profile, {"local/b-hud"}, &error));   // (no file: nothing to do)
+    REQUIRE(CoopProfileMods::AskAtStart(t.profile, {"local/b-hud", "mods/b-hud", true}, &error));
+    REQUIRE(CoopProfileMods::AskAtStart(t.profile, {"local/a-tunic", "mods/a-tunic", false}, &error));
+    CHECK(CoopProfileMods::ForgetAtStart(t.profile, {"local/b-hud"}, &error));
+    const std::vector<CoopProfileMods::Switch> left = CoopProfileMods::ReadSwitches(t.profile);
+    REQUIRE(left.size() == 1);
+    CHECK(left[0].id == "local/a-tunic");
+    CHECK(CoopProfileMods::ForgetAtStart(t.profile, {"local/a-tunic"}, &error));
+    CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(t.profile)));
 }

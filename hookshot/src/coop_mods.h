@@ -217,6 +217,9 @@ private:
     bool ModuleOnlyIdLocked(std::string_view id) const;   // locked: the row with that IdOf is module-only
     void DropModuleOnlyLocked(State& state) const;        // locked: module-only rows taken out of state.off
     void ApplyAskedLocked();                              // locked, v4: asked_ over state_ (dropped once the list has it)
+    // locked, v4: m's earlier ask is done with: out of asked_ and when_window_, and (`file`) out of the profile's
+    // coop-switch.txt, so the next boot never makes an older choice. True when there was one in asked_ or when_window_.
+    bool ForgetAskLocked(const Mod& m, bool file);
 
     const std::filesystem::path root_;
     const Hooks hooks_;
