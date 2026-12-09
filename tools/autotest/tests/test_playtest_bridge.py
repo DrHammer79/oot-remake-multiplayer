@@ -342,13 +342,26 @@ class WalkTo(unittest.TestCase):
         self.assertFalse(r["arrived"])
         self.assertEqual(r["reason"], "scene changed")
 
-    def test_times_out_against_a_wall(self):
+    def test_stops_blocked_against_a_wall_and_says_by_what(self):
         game = FakeGame()
         game.wall_x = 1.0
-        r = self.walk(game, 5.0, 0.0, max_frames=200)
+        r = self.walk(game, 5.0, 0.0, max_frames=600)
         self.assertFalse(r["arrived"])
-        self.assertEqual(r["reason"], "timed out")
-        self.assertEqual(r["frames"], 200)
+        self.assertTrue(r["reason"].startswith("blocked: no nearer"), r["reason"])
+        self.assertLessEqual(r["frames"], (pc.BLOCK_PUSHES + 2) * 8)   # not the whole 600 frames into the wall
+        self.assertEqual(r["blocked"]["by"], "wall")
+
+    def test_blocked_reason_reads_the_prompt_the_heights_and_the_actors_ahead(self):
+        st = {"pos": [0.0, 10.0, 0.0], "prompt": None, "world": {"actors": []}}
+        self.assertEqual(pc.blocked_reason(dict(st, prompt="Dive"), (0, 5))["by"], "water")
+        self.assertEqual(pc.blocked_reason(st, (0, 5), target_y=12.0)["by"], "ledge")
+        self.assertEqual(pc.blocked_reason(dict(st, prompt="Climb"), (0, 5))["by"], "ledge")
+        ahead = {"actors": [{"id": 9, "name": "Obj_WoodFence_A_01", "kind": "other", "pos": [0.2, 10.0, 1.5]},
+                            {"id": 8, "name": "Obj_Kakariko_Door_A_09", "kind": "door", "pos": [0.0, 10.0, -1.5]}]}
+        b = pc.blocked_reason(dict(st, world=ahead), (0, 5))
+        self.assertEqual((b["by"], b["id"]), ("fence", 9))   # the door is behind Link: not in the way
+        self.assertEqual(pc.blocked_reason(dict(st, world=ahead), (0, -5))["by"], "door")
+        self.assertEqual(pc.blocked_reason(st, (0, 5))["by"], "wall")
 
 
 class PlayerServer(unittest.TestCase):
