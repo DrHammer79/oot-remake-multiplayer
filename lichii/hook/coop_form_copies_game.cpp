@@ -1068,6 +1068,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                             : std::string("on: the others' forms show as the enemy") +
                                   (foes ? " (PvP on: their foe copy, whose swing hits our Link as the enemy's)"
                                         : " (the pack has no foe copy: a form never hits our Link)"));
+        if (!f.pack->contains(std::string(fc::kSpiritActor))) {
+            LOG_INFO(Core, "coop: hv: the puppet pack has no {}: a Villain's spirit shows as their Link (install the "
+                           "pack built with the Heroes vs Villains actors)",
+                     fc::kSpiritActor);
+        }
     }
     const std::uint64_t now_ms = SteadyMs();
 

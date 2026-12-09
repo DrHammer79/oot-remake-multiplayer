@@ -157,6 +157,34 @@ private:
     bool fired_ = false;
 };
 
+// Heroes vs Villains (docs/heroes-villains.md "Leave"): in a possession one press of the forms button leaves at once,
+// no hold (hv-night row 6: a 6- or 15-frame tap did nothing under the strip's and the toggle's half-second hold). A
+// press begun before the possession is not one. The whole press is ours (never the strip's, the toggle's or the
+// game's) until let go. One Step per pad read.
+class PossessLeave {
+public:
+    struct Out {
+        bool leave = false;  // this read: the press that leaves
+        bool eat = false;    // this read's stick press is ours
+    };
+    Out Step(bool held, bool possessing) {
+        if (!held) {
+            down_ = ours_ = false;
+            return {};
+        }
+        if (!down_) {
+            down_ = true;
+            ours_ = possessing;
+            return {possessing, possessing};
+        }
+        return {false, ours_};
+    }
+
+private:
+    bool down_ = false;  // held at the last read
+    bool ours_ = false;  // this press began in a possession
+};
+
 // The forms button (the left stick pressed in, design-ootrr-buttons 2.5: the D-pad is the game's and OOTRR's) while
 // the game's banner cannot show the strip. Only while `armed` (StickArmed: a form could start now, or one is on) a
 // hold is counted, and the toggle fires once it has lasted HoldToggle::kHoldMs; an armed hold is kept from the game
