@@ -1,6 +1,6 @@
 coop: v4 Longshot Settings opens the Insert menu (v3 0037): game_insert_menu_show through the bridge's host_sym
 
-Base: Longshot v4.1.0 + patches-v4 0001-0033. Apply with: git apply hookshot/patches-v4/0034-coop-v4-longshot-menu.patch
+Base: Longshot v4.1.0 + patches-v4 0001-0040. Apply with: git apply hookshot/patches-v4/0041-coop-v4-longshot-menu.patch
 
 The pause menu's System page has the co-op button Longshot Settings (oot-remake-multiplayer hookshot/src
 coop_pause_tab_module.cpp OpenLongshotMenu). On v3 it opens Longshot's own menu through hos_coop_menu_wanted's
