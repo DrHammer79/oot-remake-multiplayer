@@ -452,12 +452,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     body.event = reading && coop::host::event_holds_downed_link(reading->event_running.value_or(false),
                                                                  reading->event_whose);
     {
-        // U13: downed with the free Ocarina out, the game gets B (OnPad, DownedOcarinaPad) until its event ends.
+        // U13: downed with the free Ocarina's free play out, the game gets B (OnPad, DownedOcarinaPad) until its event ends.
         // Should the game keep it out past kHoldFrames, the down crawls as before (the old way: at least it moves).
         constexpr std::uint32_t kHoldFrames = 300;
         static std::uint32_t frames = 0;
+        // Round 2 (review-discord-u13): only the free play by its own request; a staged song event classed "ocarina"
+        // by our Link's animation (Malon's lesson, a song's reaction) never gets B.
         const bool out_now = body.lying && reading &&
-                             coop::host::free_ocarina_out(reading->event_running.value_or(false), reading->event_whose);
+                             coop::host::free_ocarina_out(reading->event_running.value_or(false), reading->event_whose,
+                                                          reading->free_play);
         frames = out_now ? frames + (frames <= kHoldFrames ? 1 : 0) : 0;
         if (frames == kHoldFrames + 1) {
             LOG_INFO(Core, "coop: dbno: U13: the free Ocarina stayed out {} frames of B: the down crawls under it",
@@ -475,7 +478,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             } else {
                 LOG_INFO(Core, "coop: dbno: U13: the free Ocarina's down is over after {} pad reads ({})",
                          g.ocarina_reads.load(std::memory_order_relaxed),
-                         body.lying ? "its event ended: the down goes on" : "our Link is up");
+                         !body.lying ? "our Link is up"
+                         : out_now   ? "B did not close it: the down crawls under it"
+                                     : "its event ended: the down goes on");
             }
         }
     }
