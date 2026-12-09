@@ -829,7 +829,6 @@ TEST_CASE("mods: the Loader switches, moves and says when a restart is needed") 
     CHECK(rows[0].name == "c");   // the last by name wins first
     CHECK(rows[0].on_now);
     CHECK(rows[1].title == "Bee");
-    CHECK(rows[1].can_move);
 
     std::string problem;
     REQUIRE(loader.SetOn("a", false, &problem));
@@ -941,7 +940,6 @@ TEST_CASE("mods: an applied file from another game that runs now is this run's (
             CAPTURE(r.name);
             CHECK(r.on_now == (r.name == "a"));
             CHECK(r.can_switch);
-            CHECK(r.can_move);
             CHECK(r.note.find("built before the mod loader") == std::string::npos);
         }
         std::string problem;

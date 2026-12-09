@@ -29,7 +29,7 @@ A mod made for an emulator's `load\<title id>\<name>\romfs` folder works the sam
 ### The Mods tab
 
 - Each mod is a row: its name, version and author, whether it is on, and a note when something is wrong.
-- **On / off** and **up / down**. The first row wins a file two mods have.
+- **On / off**.
 - **Settings**: a mod's own page (toggles, choices, numbers, text). A **text** setting: Enter types into it (Ctrl+V or Shift+Insert pastes the clipboard after what is typed; Enter keeps it, Esc leaves the old value). Without typing, **Left / Right** on the row (or a click on its sides) is **Paste**: the value becomes the whole clipboard, which is how a pad player sets a long string. Every text setting of every mod works this way and keeps its `max_length` (a longer paste is refused with a line saying so, never cut). A value longer than the row shows its start and end; while typing the row shows the end and a line under it counts the characters.
 - **The randomizer's row** reads **OoT Remake Randomizer** with a **Settings** button and no Off / On: press it to open its page, where the **Randomizer** switch, its seed, its settings and its status line are.
 - **Restart needed**: game files and code are read only when the game starts. The tab says what changes at the next start; nothing is ever rebuilt.
