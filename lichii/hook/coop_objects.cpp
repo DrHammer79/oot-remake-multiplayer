@@ -182,6 +182,8 @@ void NoteBossDeleted(std::uint64_t address);  // below: the game's delete reques
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
 std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool after_call);  // carry-held-grav
+std::optional<CoopPuppet::Call> HookStateCaller(CoopPuppet::Guest& guest, bool after_call,
+                                                std::uint64_t result);  // fix-carry-hookshot-pull
 std::optional<CoopPuppet::Call> HeldGravityCaller(CoopPuppet::Guest& guest, bool after_call);  // + held copies
 void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyGravity)
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
@@ -3094,6 +3096,13 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
                                        return HeldGravityCaller(guest, after_call);
+                                   });
+                // fix-carry-hookshot-pull: while carried with the hookshot out, the hook's state by the game's own
+                // query (CoopLiftPlayer::hook_state); the lift frame frees the carry when the hook pulls our Link.
+                CoopSvc::AddCaller(CoopCallerOrders::kHookState,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       return HookStateCaller(guest, after_call, result);
                                    });
                 // ai-switches: another player on our step switch: its contact bool through the game's set-bool.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchStand,
@@ -8798,6 +8807,81 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
     c.function = function;
     c.x[0] = p;
     c.s0 = *want;
+    return c;
+}
+
+// fix-carry-hookshot-pull (design-carry-free-actions N6 b; CoopLiftPlayer::hook_state): one game call a frame at most,
+// only while our Link is carried (in the hands) and its main verb is HookshotShoot: main+0x2e00b00(our EquipmentUser,
+// block) with a 16-byte block from the game's malloc (once a game process). Its answer goes to the lift frame
+// (CoopLiftPlayerGame::SetOurHookState); any other frame says none. Each state read while held is logged once a change.
+std::optional<CoopPuppet::Call> HookStateCaller(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {
+    namespace hs = CoopLiftPlayer::hook_state;
+    enum class Pending { none, malloc, query };
+    static Pending pending = Pending::none;
+    static u64 block = 0;
+    static u64 seen_main = 0;
+    static bool malloc_tried = false;
+    static bool miss_said = false;
+    static std::int32_t said = -1;
+    const u64 main = TheBossMain().load();
+    if (after_call) {
+        switch (std::exchange(pending, Pending::none)) {
+        case Pending::malloc:
+            block = result;
+            LOG_INFO(Core, "coop: lift: hook state block {:#x} (fix-carry-hookshot-pull)", block);
+            break;
+        case Pending::query: {
+            std::int32_t state = -1;
+            const bool read = (result & 1) != 0 && guest.Read(block, &state, sizeof state);
+            CoopLiftPlayerGame::SetOurHookState(read ? std::optional<std::int32_t>(state) : std::nullopt);
+            if (read && std::exchange(said, state) != state) {
+                LOG_INFO(Core, "coop: lift: our held Link's hookshot: hook state {} ({})", state,
+                         CoopLiftPlayer::HookStateText(state));
+            }
+            break;
+        }
+        case Pending::none:
+            break;
+        }
+        return std::nullopt;
+    }
+    if (main != 0 && main != seen_main) {  // a new game process: the old block is not its memory
+        seen_main = main;
+        block = 0;
+        malloc_tried = false;
+        miss_said = false;
+    }
+    if (main == 0 || !CoopLiftPlayer::HookStateWanted(CoopLiftPlayerGame::Carried(), CoopPuppet::OurLinkMainVerb())) {
+        CoopLiftPlayerGame::SetOurHookState(std::nullopt);
+        said = -1;
+        return std::nullopt;
+    }
+    const auto link = OurLinkActor();
+    u64 table = 0, user = 0;
+    if (!link || !guest.Read(*link + hs::kActorComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + hs::kComponentEquipmentUser, &user, sizeof user) || user == 0) {
+        CoopLiftPlayerGame::SetOurHookState(std::nullopt);
+        if (!std::exchange(miss_said, true)) {
+            LOG_WARNING(Core, "coop: lift: our Link's EquipmentUser not read (table {:#x}): a hookshot pull in the "
+                              "hands is not seen", table);
+        }
+        return std::nullopt;
+    }
+    if (block == 0) {
+        if (std::exchange(malloc_tried, true)) return std::nullopt;  // (no memory: never again this game process)
+        CoopPuppet::Call c;
+        c.function = main + CoopPuppet::addr::kMalloc;
+        c.x[0] = 0x10;
+        pending = Pending::malloc;
+        return c;
+    }
+    const std::int32_t unset = -1;
+    if (!guest.Write(block, &unset, sizeof unset)) return std::nullopt;
+    CoopPuppet::Call c;
+    c.function = main + hs::kTryGet;
+    c.x[0] = user;
+    c.x[1] = block;
+    pending = Pending::query;
     return c;
 }
 
