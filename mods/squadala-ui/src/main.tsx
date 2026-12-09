@@ -46,7 +46,7 @@ const s = styles({
   note: { color: "$muted" },
   // G6: a HEADING with a value (the chat's name row: the name in its colour, the time right, dim)
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "spaceBetween", gap: 16 },
-  time: { color: "$muted", opacity: DIM_OPACITY },
+  time: { opacity: DIM_OPACITY },
   // G6: an `end` page's rows (the chat): they scroll in this room, kept at the newest while the player is there
   log: { maxSize: { height: 560 }, flexDirection: "column", gap: 4 },
   help: { flexDirection: "column", gap: 6, padding: 12, border: 2, borderColor: "$border", borderRadius: "$radius" },

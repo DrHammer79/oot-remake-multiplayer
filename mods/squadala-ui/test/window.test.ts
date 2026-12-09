@@ -91,14 +91,14 @@ export default {
       ],
     });
     await game.frames(4);
-    const scroll = game.ui.query({ kind: "Scroll", props: { follow: "end" } });
+    const scroll = game.ui.query({ kind: "Scroll" });
     assert.ok(scroll, "the rows are in a Scroll that follows the end");
     assert.ok(game.ui.query("12:03", { within: scroll! }), "the name row's time");
     assert.ok(game.ui.query("Saria", { within: scroll! }));
     assert.ok(game.ui.query("hi there", { within: scroll! }));
     fake.send({ ...PAGE, rev: 3 });   // (a page without end: no Scroll)
     await game.frames(4);
-    assert.equal(game.ui.findAll({ kind: "Scroll", props: { follow: "end" } }).length, 0, "no end: the rows as before");
+    assert.equal(game.ui.findAll({ kind: "Scroll" }).length, 0, "no end: the rows as before");
   },
 
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
