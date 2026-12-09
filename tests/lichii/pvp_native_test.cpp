@@ -2088,26 +2088,34 @@ TEST_CASE("owner5c-u10: ReplayFormHurt replays a landed form hit on the attacker
     h.amount = 8;
     h.life = 40;
     // Our own form (we are 2): while formed.
-    CHECK(ReplayFormHurt(h, 2, true, 0, false, kNow, false));
+    CHECK(ReplayFormHurt(h, 2, true, 0, false, kNow, false, 0));
     // Not formed, never were: our Link's hit, already shown by our game.
-    CHECK_FALSE(ReplayFormHurt(h, 2, false, 0, false, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, 0, false, kNow, true, 0));
     // Late: the form ended 1 s ago and a contact on that victim is held.
-    CHECK(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true));
-    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, false));  // (our Link's hit after it)
-    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - kFormHurtLateUs - 1, false, kNow, true));
+    CHECK(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, false, 0));  // (no contact held)
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - kFormHurtLateUs - 1, false, kNow, true, 0));
+    // fix-owner5c-u10-nits: a hit of our own (Link or shot) on that victim after the form ended: its PVP_HURT names us
+    // too and our game already flinched the copy, so no replay (no double flinch); one before the form ended does not
+    // count.
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 500'000));
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 1'000'000));
+    CHECK(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 2'000'000));
+    // (while formed, our own hits are not looked at)
+    CHECK(ReplayFormHurt(h, 2, true, 0, false, kNow, false, kNow - 100));
     // A third game (we are 3): only a former we show as a Foe copy.
-    CHECK(ReplayFormHurt(h, 3, false, 0, true, kNow, false));
-    CHECK_FALSE(ReplayFormHurt(h, 3, false, 0, false, kNow, false));
-    CHECK_FALSE(ReplayFormHurt(h, 3, true, 0, false, kNow, true));  // (our form is not this hit's former)
+    CHECK(ReplayFormHurt(h, 3, false, 0, true, kNow, false, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 3, false, 0, false, kNow, false, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 3, true, 0, false, kNow, true, 0));  // (our form is not this hit's former)
     // Our own hurt (we are the victim): our game took it natively.
-    CHECK_FALSE(ReplayFormHurt(h, 1, true, 0, true, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(h, 1, true, 0, true, kNow, true, 0));
     // Took nothing / guarded: no flinch anywhere.
     proto::PvpHurt g = h;
     g.amount = 0;
-    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
     g = h;
     g.flags = proto::pvp_hurt::guarded;
-    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
     CHECK(GuardedOurForm(g, 2));
     CHECK_FALSE(GuardedOurForm(g, 3));
     CHECK_FALSE(GuardedOurForm(h, 2));
@@ -2115,13 +2123,13 @@ TEST_CASE("owner5c-u10: ReplayFormHurt replays a landed form hit on the attacker
     g = h;
     g.life = 0;
     g.flags = proto::pvp_hurt::died;
-    CHECK(ReplayFormHurt(g, 2, true, 0, false, kNow, false));
+    CHECK(ReplayFormHurt(g, 2, true, 0, false, kNow, false, 0));
     // Bad numbers, no self.
     g = h;
     g.attacker = 1;
-    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true));
-    CHECK_FALSE(ReplayFormHurt(h, 0, true, 0, true, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 0, true, 0, true, kNow, true, 0));
     g = h;
     g.attacker = proto::kMaxPlayers + 1;
-    CHECK_FALSE(ReplayFormHurt(g, 3, true, 0, true, kNow, true));
+    CHECK_FALSE(ReplayFormHurt(g, 3, true, 0, true, kNow, true, 0));
 }
