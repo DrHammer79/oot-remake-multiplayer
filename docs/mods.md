@@ -209,7 +209,7 @@ COOP_MOD_EXPORT int coop_mod_start(const CoopModApi *a) {
 }
 ```
 
-The table (version 1, and versions 2 and 3 below): `log`, `main_base`, `read`, `write` (guest addresses; offsets in our docs are from `main_base`), `setting`, `on_frame`, `on_overlay` (rectangles and text over the picture), `on_key` (key downs on Hookshot), `on_setting`, `hook` and `has_hook` (game functions of the runtime's hook list, before and after, with the registers), `restart_needed`. Register only inside `coop_mod_start`. Keep each callback short; never wait on the game. Calls that take `self` want the table you were given. A later version only adds entries at the end: check `api->version`.
+The table (version 1, and versions 2 to 5 below): `log`, `main_base`, `read`, `write` (guest addresses; offsets in our docs are from `main_base`), `setting`, `on_frame`, `on_overlay` (rectangles and text over the picture), `on_key` (key downs on Hookshot), `on_setting`, `hook` and `has_hook` (game functions of the runtime's hook list, before and after, with the registers), `restart_needed`. Register only inside `coop_mod_start`. Keep each callback short; never wait on the game. Calls that take `self` want the table you were given. A later version only adds entries at the end: check `api->version`.
 
 Mods are loaded first row first and started at the first frame. `coop_mod_stop` (optional) runs at exit.
 
@@ -244,6 +244,10 @@ Version 4 gives a mod a data channel (issue 250): small values of its own, by ke
 - `players(api, out, cap)` fills `CoopModPlayer` entries (number, `self`, name) of everyone in the session, by number, and answers how many there are (0 when not in a session); `my_number(api)` is this game's player number, 0 when not in a session.
 
 The rules: a mod sets only its own player's values and only under its own id, and gets only values of its own id; a player has at most 8 keys per mod and 16 mods with values. Values are state (who wears what, a mode, a score), not a stream: a game sends a changed value at most every quarter second and only the newest value of each key, and the server passes on at most 4 changes a second of a player: past that a key waits its turn and then goes with its newest value (a change undone before its turn is never passed on). `MOD_DATA` is relayed while a player is held (kept out of the host's world because its randomizer seed is not the host's): nothing tells the other players' mods that the sender is held, so never change the world (flags, items, actors) from another player's value. Nothing is sent to anyone outside the session, and nothing is kept after a player leaves. Co-op keeps the mod id `coop` for its own values (the puppet skin, key `skin`). The wire is `MOD_DATA` (492) in [protocol.md](protocol.md), "Mods".
+
+### The game's co-op functions (version 5)
+
+Version 5 adds `game_function(api, name)`: one of the game's co-op functions by its name (names that start with `hos_coop_`, for example `hos_coop_fs_save_root`), found the way co-op finds it: from the table the game hands to co-op first (Longshot v4 exports none of them from its exe), from the exe's exports after (older builds). It answers NULL when this game build has none of that name or the name does not start with `hos_coop_`. Cast it to the type the game's patch declares. Any thread. A mod that uses it says `"api": 5` in `mod.json`; a mod that must also load on an older co-op checks `api->version >= 5` and falls back to `GetProcAddress` on the exe.
 
 The mod never sees an address: the module finds the game's functions itself (the button's decide, the save list's read, the screens' classes). The same entries are meant to carry over to the add-on interface of co-op 1.0, where only the runtime under them changes. On Hookshot the screens come through patch 0030's menu screen hook; no other game patch is needed.
 
