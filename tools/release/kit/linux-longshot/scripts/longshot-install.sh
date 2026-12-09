@@ -384,9 +384,13 @@ squadala_pack_stamp() {   # KIT PROFILE: one line that changes when the pack mus
     done
     printf '%s' "$stamp"
 }
+SQUADALA_PACK_MADE=0   # 1 when the step ends with a current pack in place (--pack says so)
 squadala_pack_step() {
+    SQUADALA_PACK_MADE=0
     local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 code=0 program=${SQUADALA_PROGRAM-}
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
+    # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
+    [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
     if [[ ! -f $tool/build.py ]]; then
         say "  No puppet pack: this kit has no pack tool ($tool/build.py). The other players show as names only."
         return 0
@@ -399,6 +403,7 @@ squadala_pack_step() {
     [[ -f $mod/coop_puppet.json ]] && had=1
     if [[ -z ${SQUADALA_PACK_FRESH-} && -n $stamp && -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$stamp" ]]; then
         say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
+        SQUADALA_PACK_MADE=1
         return 0
     fi
     say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
@@ -434,6 +439,7 @@ squadala_pack_step() {
         return 0
     fi
     rm -rf "$old"
+    SQUADALA_PACK_MADE=1
     say '  Puppet pack: made.'
     if ((!had)) && [[ -n $program ]]; then
         (cd "${program%/*}" && LONGSHOT_CACHE=$cache "$program" mod --profile "$profile" --output json enable local/coop-puppet) </dev/null >/dev/null 2>&1 9>&- || code=$?

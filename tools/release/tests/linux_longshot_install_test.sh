@@ -226,15 +226,23 @@ check 'pack: a new one is switched on, before the build' bash -c '
 out=$(inst)
 check 'pack: the next start does not make it again' bash -c '[[ $2 == *"puppet pack: up to date"* && ! -s $1 && $(cat "$3/coop_puppet.json") == v1 ]]' _ "$PACK_RUNS" "$out" "$pk"
 echo '# tool changed' >>"$tooldir/build.py"
-out=$(FAKE_PACK_FAIL=1 FAKE_PACK_BODY=v2 inst); code=$?
+FAKE_PACK_FAIL=1 FAKE_PACK_BODY=v2 squadala_install "$kit" </dev/null >"$tmp/pack-fail.out" 2>&1; code=$?
+check 'pack: a failed make says so for --pack (SQUADALA_PACK_MADE 0)' eq "$SQUADALA_PACK_MADE" 0
+out=$(cat "$tmp/pack-fail.out")
 check 'pack: a make that fails leaves the one from before, no half folder, the start goes on' bash -c '
     [[ $1 == 0 && $2 == *"the one from before stays"* && $(cat "$3/coop_puppet.json") == v1 && ! -e $4/mods/_coop-puppet.new ]]' _ "$code" "$out" "$pk" "$sq/profile"
 : >"$ver/calls.txt"
+# (killed between the two renames: the pack sits in _coop-puppet.old and mods/coop-puppet is gone)
+mv "$pk" "$sq/profile/mods/_coop-puppet.old"
+out=$(FAKE_PACK_FAIL=1 inst)
+check 'pack: killed between the renames: the pack in _coop-puppet.old is put back, not deleted' bash -c '
+    [[ $(cat "$1/coop_puppet.json") == v1 && ! -e $2/mods/_coop-puppet.old ]]' _ "$pk" "$sq/profile"
 out=$(FAKE_PACK_BODY=v2 inst); code=$?
 check 'pack: the tool changed: made again and swapped in, not switched on again' bash -c '
     [[ $1 == 0 && $(cat "$2/coop_puppet.json") == v2 && ! -e $3/mods/_coop-puppet.old ]] && ! grep -q " enable " "$4"' _ "$code" "$pk" "$sq/profile" "$ver/calls.txt"
 : >"$PACK_RUNS"
-out=$(SQUADALA_PACK_FRESH=1 FAKE_PACK_BODY=v3 inst)
+SQUADALA_PACK_FRESH=1 FAKE_PACK_BODY=v3 squadala_install "$kit" </dev/null >"$tmp/pack-fresh.out" 2>&1
+check 'pack: --pack made it (SQUADALA_PACK_MADE 1)' eq "$SQUADALA_PACK_MADE" 1
 check 'pack: --pack (FRESH) makes it whatever the stamp says' bash -c '[[ $(cat "$1/coop_puppet.json") == v3 && -s $2 ]]' _ "$pk" "$PACK_RUNS"
 else
     echo "skip pack: (no python3 on this box)"
@@ -256,6 +264,11 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     code=$?
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
+    OOT_COOP_NO_SHORTCUT=1 FAKE_PACK_FAIL=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack1.out" 2>&1; code=$?
+    check 'start.sh --pack: a failed make fails, no game started' bash -c '[[ $1 != 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "was not made" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack1.out"
+    : >"$ver/calls.txt"
+    OOT_COOP_NO_SHORTCUT=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack2.out" 2>&1; code=$?
+    check 'start.sh --pack: made, builds, no game started, no update check' bash -c '[[ $1 == 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "Done: the puppet pack" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack2.out"
     echo 'coop: a line' >"$ver/builds/sq/logs/longshot_log.txt"
     mkdir -p "$kit/data/game" && echo 'coop: another game' >"$kit/data/game/longshot_log.txt"
     bash "$kit/scripts/collect-logs.sh" </dev/null >"$tmp/logs.out" 2>&1
