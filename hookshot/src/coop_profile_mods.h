@@ -118,6 +118,10 @@ std::string SwitchesText(const std::vector<Switch>& switches);
 std::vector<Switch> ReadSwitches(const std::filesystem::path& profile);
 // One switch added to the profile's file (an earlier one of the same id replaced). false and `error`: not written.
 bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error);
+// Those ids taken out of the profile's file (the file removed when none is left): a switch made since (the window, the
+// page's SetOn, profile.json has it now) is the last choice, so the next boot must not make an older ask. true when
+// there was nothing to take out; false and `error`: the file could not be written.
+bool ForgetAtStart(const std::filesystem::path& profile, const std::vector<std::string>& ids, std::string* error);
 
 }  // namespace CoopProfileMods
 #endif
