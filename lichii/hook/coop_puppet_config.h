@@ -62,6 +62,9 @@ struct CharacterScan {
     bool has_pack = false;                         // HasPack
 };
 void RescanCharacters();   // asks for a new scan; returns at once
+// Ends the scan's worker and waits for it (CoopHook::Shutdown): Rescan does nothing afterwards, CharactersWait no longer
+// waits.
+void StopCharacterScans();
 std::shared_ptr<const CharacterScan> Characters();   // the last scan, or null before the first; never waits
 // As Characters, but waits for the first scan when none has finished (the save fix and the menu, which need an answer);
 // null only when it failed.

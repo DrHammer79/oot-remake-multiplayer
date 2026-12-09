@@ -4161,9 +4161,17 @@ void Stop(bool quiet) {
     }
 }
 
+void StopWorkers();   // (below)
+
 struct AtExit {
     ~AtExit() {
         Stop(true);
+#ifndef COOP_HOOKSHOT
+        // A program ended without Shutdown (Lichii and Linux run the static destructors on a normal exit): the workers
+        // stop before more of them go. Never on Longshot: it ends with ExitProcess, which kills the workers first, maybe
+        // with a lock of theirs held (hookshot/src/coop_exit_thread.h).
+        StopWorkers();
+#endif
     }
 } g_at_exit;
 
@@ -4478,14 +4486,15 @@ CoopCharAges::Picks& CharAges() {   // (with g_char_ages_mutex)
     }();
     return picks;
 }
-// (with g_char_ages_mutex, so the writes keep the changes' order; the file is written on a worker)
-void SaveCharAges(const CoopCharAges::Stored& s) {
-    // Never destroyed, as CoopPuppetConfig's character scan.
+CoopBackgroundScan::WriteLater& CharAgesWrites() {
+    // Never destroyed, as CoopPuppetConfig's character scan: Shutdown stops it (StopWorkers).
     static auto* file = new CoopBackgroundScan::WriteLater(CharAgesFile(), [](const char* what) {
         LOG_WARNING(Core, "coop: characters: coop-character-ages.txt not saved: {}", what);
     });
-    file->Write(CoopCharAges::Format(s));
+    return *file;
 }
+// (with g_char_ages_mutex, so the writes keep the changes' order; the file is written on a worker)
+void SaveCharAges(const CoopCharAges::Stored& s) { CharAgesWrites().Write(CoopCharAges::Format(s)); }
 
 // What the game thread's wraps read (AtSaveLoaded): a copy of the picks and of the installed models, so a wrap never
 // waits on g_char_ages_mutex nor reads a file.
@@ -4716,7 +4725,10 @@ void PickGuardFrame(Core::System& system) {
     }
     // Character Select's own model files (row 519 3.2: not the pack's map), scanned again every 10 s on a worker: the
     // present thread never waits for the disk (a hitch every 10 s on a hard disk or an SD card).
-    if (tick++ % 600 == 0) CoopPuppetConfig::RescanCharacters();
+    if (tick++ % 600 == 0) {
+        CoopPuppetConfig::RescanCharacters();
+        CharAgesWrites().Retry();   // (a failed save of the picks, tried again)
+    }
     static std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan;
     if (auto latest = CoopPuppetConfig::Characters(); latest != scan) {
         scan = std::move(latest);
@@ -4887,8 +4899,18 @@ void OnFrameBody(Core::System& system) {
 }
 }  // namespace
 
+namespace {
+// The disk workers (the character scan, the picks' file) stopped and joined, a pick still waiting written: from
+// Shutdown (Lichii's window close, Longshot's co-op stop), while every thread is alive and before any static goes.
+void StopWorkers() {
+    CoopPuppetConfig::StopCharacterScans();
+    CharAgesWrites().Stop();
+}
+}  // namespace
+
 void Shutdown() {
     Stop(false);
+    StopWorkers();
 }
 
 std::string OwnRelease() {

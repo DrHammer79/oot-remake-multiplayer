@@ -31,13 +31,20 @@ public:
     explicit Scan(Make make, Failed failed = {}) : make_(std::move(make)), failed_(std::move(failed)) {}
     Scan(const Scan&) = delete;
     Scan& operator=(const Scan&) = delete;
-    ~Scan() {
+    ~Scan() { Stop(); }
+
+    // Ends the worker and waits for it: a scan running now finishes first, an ask not started is dropped. Afterwards
+    // Request does nothing and First no longer waits. For the hook's stop (CoopHook::Shutdown), before the statics the
+    // scan reads are destroyed; never from the worker itself. Calling it again does nothing.
+    void Stop() {
+        std::thread worker;
         {
             std::lock_guard lock(mutex_);
             stop_ = true;
+            worker.swap(worker_);
         }
         changed_.notify_all();
-        if (worker_.joinable()) worker_.join();
+        if (worker.joinable()) worker.join();
     }
 
     // Asks for a new scan and returns at once. Asks made while a scan runs make one more after it.
@@ -56,9 +63,9 @@ public:
     // that cannot go on without an answer. Null only when that scan threw.
     std::shared_ptr<const T> First() {
         std::unique_lock lock(mutex_);
-        if (finished_ == 0) {
+        if (finished_ == 0 && !stop_) {
             if (!asked_ && !running_) RequestLocked();
-            changed_.wait(lock, [this] { return finished_ != 0; });
+            changed_.wait(lock, [this] { return finished_ != 0 || stop_; });
         }
         return latest_;
     }
@@ -71,6 +78,7 @@ public:
 
 private:
     void RequestLocked() {
+        if (stop_) return;
         if (!worker_.joinable()) worker_ = std::thread([this] { Work(); });
         asked_ = true;
         changed_.notify_all();
@@ -117,7 +125,7 @@ class WriteLater {
 public:
     using Failed = std::function<void(const char*)>;
     explicit WriteLater(std::filesystem::path file, Failed failed = {})
-        : file_(std::move(file)), worker_([this] { return WritePending(); }, std::move(failed)) {}
+        : file_(std::move(file)), failed_(failed), worker_([this] { return WritePending(); }, std::move(failed)) {}
 
     void Write(std::string text) {
         {
@@ -128,6 +136,29 @@ public:
     }
     std::uint64_t Finished() const { return worker_.Finished(); }   // (tests)
 
+    // Writes again a text whose write failed (it is kept until a newer one comes); nothing when none waits.
+    void Retry() {
+        bool waiting;
+        {
+            std::lock_guard lock(mutex_);
+            waiting = pending_.has_value();
+        }
+        if (waiting) worker_.Request();
+    }
+
+    // Ends the worker (Scan::Stop), then writes a text still waiting on this thread, so a pick made just before the
+    // game closes is kept. A failure is told to Failed. Write and Retry do nothing afterwards.
+    void Stop() {
+        worker_.Stop();
+        try {
+            WritePending();
+        } catch (const std::exception& e) {
+            if (failed_) failed_(e.what());
+        } catch (...) {
+            if (failed_) failed_("unknown");
+        }
+    }
+
 private:
     bool WritePending() {
         std::optional<std::string> text;
@@ -136,18 +167,26 @@ private:
             text.swap(pending_);
         }
         if (!text) return false;   // (an earlier pass already took the latest)
-        std::filesystem::path tmp = file_;
-        tmp += ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::trunc);
-            out << *text;
-            out.close();
-            if (!out) throw std::runtime_error("could not be written");
+        try {
+            std::filesystem::path tmp = file_;
+            tmp += ".tmp";
+            {
+                std::ofstream out(tmp, std::ios::trunc);
+                out << *text;
+                out.close();
+                if (!out) throw std::runtime_error("could not be written");
+            }
+            std::filesystem::rename(tmp, file_);
+        } catch (...) {
+            // Kept for Retry and Stop, unless a newer text came meanwhile (that one is written instead).
+            std::lock_guard lock(mutex_);
+            if (!pending_) pending_ = std::move(text);
+            throw;
         }
-        std::filesystem::rename(tmp, file_);
         return true;
     }
     const std::filesystem::path file_;
+    const Failed failed_;
     std::mutex mutex_;
     std::optional<std::string> pending_;   // (mutex_)
     Scan<bool> worker_;                    // (last: its thread stops before the rest goes)
