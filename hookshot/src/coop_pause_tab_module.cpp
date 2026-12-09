@@ -4003,7 +4003,7 @@ BOOL CALLBACK FindGameWindow(HWND h, LPARAM out) {
 // keys only while the game's window is in front, so the F1 this used to post to the window did nothing with the window
 // behind (a pad in hand, a second screen) and had no way at all on Linux (SDL's window gets no messages). Now one
 // call for both systems and any window. Longshot v4 has no hos_coop_menu tabs and never reads that want: there the
-// game's own game_insert_menu_show (patches-v4 0034, through host_sym) opens its Insert menu (coop_longshot_menu.h).
+// game's own game_insert_menu_show (patches-v4 0041, through host_sym) opens its Insert menu (coop_longshot_menu.h).
 constexpr bool CanOpenLongshotMenu() { return true; }
 bool OpenLongshotMenu() {
     static const auto show = reinterpret_cast<CoopLongshotMenu::ShowFn>(CoopHostSym::Find(CoopLongshotMenu::kShowName));
@@ -5014,7 +5014,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             if (g_page.TakeOpenLongshotMenu()) {
                 const bool opened = OpenLongshotMenu();
                 LOG_INFO(Core, "coop: pause tab: Longshot Settings: {}",
-                         opened ? "Longshot's Insert menu opened (game_insert_menu_show, patches-v4 0034)"
+                         opened ? "Longshot's Insert menu opened (game_insert_menu_show, patches-v4 0041)"
                                 : "Longshot's own menu asked for (hos_coop_menu_wanted, whichever window is in front)");
             }
             if (g_page.TakeRefusedA()) {
