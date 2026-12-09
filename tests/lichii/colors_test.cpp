@@ -792,7 +792,9 @@ TEST_CASE("player stuns F1: the pose is read on the shown body, a donor while th
     slots[1].anim_name = "Wait";
     slots[0].anim_name = "DamageShock";
     p.Start(2, 5000, 2000, true);
-    CHECK(p.Wants(5100, body_of, pose_ok).empty());
+    w = p.Wants(5100, body_of, pose_ok);  // (only the 0 for the earlier look)
+    CHECK(std::none_of(w.begin(), w.end(), [](const auto& x) { return x.look.has_value(); }));
+    CHECK(p.Wants(5200, body_of, pose_ok).empty());
     // own body shown (twin, not parked): the same lookup finds slot 2
     const auto own = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
     const std::string* a = CoopColors::ShownAnim(slots, own(2));
