@@ -3560,7 +3560,8 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
             a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
-            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
+            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
+            CoopDifficulty::DamageTakenNow());
         t_life_pass = 0;
         t_life_dead = 0;
         bool judged = false;

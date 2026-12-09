@@ -41,7 +41,7 @@ bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
     case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
-    case Page::kDifficulty:
+    case Page::kDifficulty: case Page::kCustomDifficulty:
         return true;
     default:
         return false;
@@ -1014,7 +1014,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK_FALSE(v.rows[4].on);   // (List my room: off unless turned on)
     CHECK(v.rows[5].value == "Not needed");   // (the password on this network: not needed unless chosen, row 251)
     m.Open(Page::kSetGame);
-    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "New Game+", "Saves", "Original game"});
+    CHECK(Names(m) == std::vector<std::string>{"Auto-rejoin", "Damage taken", "New Game+", "Saves", "Original game"});
     CHECK_FALSE(m.view().rows[0].on);   // (Auto-rejoin: off unless turned on)
     m.Open(Page::kSetVoice);
     CHECK(Names(m) == std::vector<std::string>{"Proximity voice chat"});   // (off: no Voice mode row)
@@ -1832,6 +1832,17 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().auto_rejoin);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    // "Damage taken": our own, on the Game page; A and Right go up and round, Left down.
+    SelectRow(m, "Damage taken");
+    CHECK(m.options().damage_taken == 100);
+    m.Press(Input::kDecide);
+    CHECK(m.options().damage_taken == 125);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kRight);
+    m.Press(Input::kRight);
+    CHECK(m.options().damage_taken == 50);
+    m.Press(Input::kLeft);
+    CHECK(m.options().damage_taken == 150);
     // As the files have them; written back as coop-options.ini's lines.
     CoopTitleMenu::Options o;
     o.list_room = true;
@@ -2318,7 +2329,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     m.SetTitle(true);
     m.Open(Page::kHost);
     CHECK_FALSE(m.TakeRequest().has_value());   // (not hosted on opening)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Difficulty", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Start hosting"});
     // (the cursor on Start hosting: one A hosts with the choices as they are, as most hosts want; Up to change them)
     CHECK(Selected(m) == "Start hosting");
     SelectRow(m, "Who can join");
@@ -2330,13 +2341,13 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     CHECK(m.view().rows[2].cell == -1);
     m.Press(Input::kRight);   // (Anyone: the room name row)
     (void)m.TakeRequest();
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Difficulty", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Level", "Scale with players", "Start hosting"});
     CHECK(m.view().rows[0].cell == 1);
     CHECK(SelectedValue(m) == "Public");
     m.Press(Input::kDecide);   // (A flips it back, as the left and right do)
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 0);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Difficulty", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Start hosting"});
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 1);
@@ -2520,29 +2531,25 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     CHECK_FALSE(m.options().pvp);   // (a guest's file untouched)
 }
 
-TEST_CASE("pause tab: Difficulty rows: Automatic, Easy, Normal, Hard, Custom as the host's choice") {
+TEST_CASE("pause tab: Difficulty rows: Easy, Normal, Hard, Custom, the scaling apart") {
     using CoopDifficulty::Choice;
     using CoopDifficulty::Preset;
-    Choice c;   // (the server's start: automatic)
-    CHECK(DifficultyIndex(c) == 0);
-    c.auto_scale = false;
-    CHECK(DifficultyIndex(c) == 2);   // (normal)
-    const CoopDifficulty::Values hard = coop::protocol::preset_difficulty(Preset::hard);
-    // Each row's choice, and round both ways.
-    CHECK(DifficultyAt(c, hard, 0).auto_scale);
-    CHECK(DifficultyAt(c, hard, 1).preset == Preset::easy);
-    CHECK_FALSE(DifficultyAt(c, hard, 1).auto_scale);
-    CHECK(DifficultyAt(c, hard, 3).preset == Preset::hard);
-    CHECK(DifficultyAt(c, hard, 5).auto_scale);    // (past Custom: Automatic)
-    CHECK(DifficultyAt(c, hard, -1).preset == Preset::custom);
-    // Custom from Hard starts at Hard's values (the sliders open where the game is).
-    const Choice custom = DifficultyAt(DifficultyAt(c, hard, 3), hard, 4);
+    Choice c;   // (the server's start: Normal, scaled)
+    CHECK(DifficultyIndex(c) == 1);
+    // Each row's choice, and round both ways; the scaling stays as it was.
+    CHECK(DifficultyAt(c, 0).preset == Preset::easy);
+    CHECK(DifficultyAt(c, 2).preset == Preset::hard);
+    CHECK(DifficultyAt(c, 2).auto_scale);
+    CHECK(DifficultyAt(c, 4).preset == Preset::easy);   // (past Custom: Easy)
+    CHECK(DifficultyAt(c, -1).preset == Preset::custom);
+    // Custom from Hard starts at Hard's values (the sliders open where the level is).
+    const Choice custom = DifficultyAt(DifficultyAt(c, 2), 3);
     CHECK(custom.preset == Preset::custom);
     CHECK(custom.custom.hp_pct == 200);
     CHECK(custom.custom.damage_pct == 150);
     CHECK(custom.custom.count_pct == 150);
     for (int i = 0; i < kDifficultyRows; ++i) {
-        CHECK(DifficultyIndex(DifficultyAt(c, hard, i)) == i);
+        CHECK(DifficultyIndex(DifficultyAt(c, i)) == i);
     }
 }
 
@@ -2560,12 +2567,12 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     m.Open(Page::kRules);   // (design-menu-ux 3.1: Game rules > Difficulty, its own page)
     CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
     m.Open(Page::kDifficulty);
-    REQUIRE(RowNamed(m.view(), "Difficulty") != nullptr);
-    CHECK(RowNamed(m.view(), "Difficulty")->value == "Normal");
-    CHECK(RowNamed(m.view(), "Difficulty")->kind == RowKind::kChoice);
-    CHECK_FALSE(RowNamed(m.view(), "Difficulty")->fixed);
+    REQUIRE(RowNamed(m.view(), "Level") != nullptr);
+    CHECK(RowNamed(m.view(), "Level")->value == "Normal");
+    CHECK(RowNamed(m.view(), "Level")->kind == RowKind::kChoice);
+    CHECK_FALSE(RowNamed(m.view(), "Level")->fixed);
     CHECK(RowNamed(m.view(), "Enemy life") == nullptr);   // (not Custom)
-    SelectRow(m, "Difficulty");
+    SelectRow(m, "Level");
     CHECK(m.view().help.find("life 100%, damage 100%, enemies 100%") != std::string::npos);
     m.Press(Input::kRight);   // Normal -> Hard
     auto r = m.TakeRequest();
@@ -2574,7 +2581,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     auto asked = CoopDifficulty::ParseChoice(r->text);
     REQUIRE(asked);
     CHECK(asked->preset == Preset::hard);
-    CHECK_FALSE(asked->auto_scale);
+    CHECK_FALSE(asked->auto_scale);   // (the level leaves the scaling alone)
     CHECK(SelectedValue(m) == "Hard");   // (shown until the server says it)
     m.SetDifficulty(st, 2);              // (the server has not said it yet: still Hard)
     CHECK(SelectedValue(m) == "Hard");
@@ -2585,12 +2592,22 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(asked);
     CHECK(asked->preset == Preset::custom);
     CHECK(asked->custom.hp_pct == 200);
-    // The server says it: the three sliders show its values.
+    // The server says it: what is in force on this page, the sliders on Custom values.
     st.choice = *asked;
     st.values = coop::protocol::clamp_difficulty(asked->custom);
     m.SetDifficulty(st, 2);
+    for (const char* name : {"Level", "Scale with players", "In force: enemies", "In force: bosses", "Custom values"}) {
+        INFO(name);
+        REQUIRE(RowNamed(m.view(), name) != nullptr);
+        CHECK(Fits(*RowNamed(m.view(), name)));
+    }
+    CHECK(RowNamed(m.view(), "In force: enemies")->value == "200% / 150%");
+    CHECK(RowNamed(m.view(), "In force: bosses")->fixed);
+    SelectRow(m, "Custom values");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kCustomDifficulty);
     const View v = m.view();
-    for (const char* name : {"Difficulty", "Enemy life", "Enemy damage", "Enemies"}) {
+    for (const char* name : {"Enemy life", "Enemy damage", "Enemies", "Boss life", "Boss damage"}) {
         INFO(name);
         REQUIRE(RowNamed(v, name) != nullptr);
         CHECK(Fits(*RowNamed(v, name)));
@@ -2605,7 +2622,25 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     REQUIRE(asked);
     CHECK(asked->custom.hp_pct == 175);
     CHECK(asked->custom.damage_pct == 150);
+    CHECK(asked->custom.boss_hp_pct == 175);   // (it followed: the two were the same)
     CHECK(SelectedValue(m) == "175%");
+    SelectRow(m, "Boss life");
+    m.Press(Input::kRight);   // its own from here
+    SelectRow(m, "Enemy life");
+    m.Press(Input::kLeft);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->custom.hp_pct == 150);
+    CHECK(asked->custom.boss_hp_pct == 200);
+    SelectRow(m, "Boss life");
+    m.Press(Input::kDecide);   // A steps a boss row up, as the enemy rows
+    r = m.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
+    CHECK(asked->custom.boss_hp_pct == 225);
     SelectRow(m, "Enemies");
     for (int i = 0; i < 10; ++i) {   // (to its end, 300%: no request past it)
         m.Press(Input::kRight);
@@ -2614,6 +2649,8 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(SelectedValue(m) == "300%");
     m.Press(Input::kRight);
     CHECK_FALSE(m.TakeRequest());
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kDifficulty);
 
     // A guest: the host's choice, dimmed, nothing asked.
     DifficultyState guest = st;
@@ -2623,25 +2660,29 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     g.SetSession(Joined());
     g.SetDifficulty(guest, 2);
     g.Open(Page::kDifficulty);
-    REQUIRE(RowNamed(g.view(), "Difficulty") != nullptr);
-    CHECK(RowNamed(g.view(), "Difficulty")->fixed);
-    CHECK(RowNamed(g.view(), "Difficulty")->value == "Custom");
-    CHECK(RowNamed(g.view(), "Enemy life") == nullptr);
-    SelectRow(g, "Difficulty");
+    REQUIRE(RowNamed(g.view(), "Level") != nullptr);
+    CHECK(RowNamed(g.view(), "Level")->fixed);
+    CHECK(RowNamed(g.view(), "Level")->value == "Custom");
+    CHECK(RowNamed(g.view(), "Custom values") == nullptr);
+    REQUIRE(RowNamed(g.view(), "In force: bosses") != nullptr);
+    SelectRow(g, "Level");
     CHECK(g.view().help.find("Only the host can change it") != std::string::npos);
     CHECK(g.view().help.find("life 200%") != std::string::npos);
     g.Press(Input::kRight);
     g.Press(Input::kDecide);
     CHECK_FALSE(g.TakeRequest());
 
-    // Solo (co-op idle): the next lobby's choice (Host settings is the lobby-creation step): Automatic until picked.
+    // Solo (co-op idle): the next lobby's choice (Host settings is the lobby-creation step): Normal, scaled, until picked.
     Menu s;
     s.Show(CoopTitleMenu::Options{});
     s.Open(Page::kDifficulty);
-    REQUIRE(RowNamed(s.view(), "Difficulty") != nullptr);
-    CHECK_FALSE(RowNamed(s.view(), "Difficulty")->fixed);
-    CHECK(RowNamed(s.view(), "Difficulty")->value == "Automatic");
-    SelectRow(s, "Difficulty");
+    REQUIRE(RowNamed(s.view(), "Level") != nullptr);
+    CHECK_FALSE(RowNamed(s.view(), "Level")->fixed);
+    CHECK(RowNamed(s.view(), "Level")->value == "Normal");
+    REQUIRE(RowNamed(s.view(), "Scale with players") != nullptr);
+    CHECK(RowNamed(s.view(), "Scale with players")->value == "On");
+    CHECK(Fits(*RowNamed(s.view(), "Scale with players")));
+    SelectRow(s, "Level");
     CHECK(s.view().help.find("For the game you host") != std::string::npos);
     s.Press(Input::kRight);
     r = s.TakeRequest();
@@ -2649,8 +2690,15 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(r->kind == Request::Kind::kDifficulty);
     asked = CoopDifficulty::ParseChoice(r->text);
     REQUIRE(asked);
+    CHECK(asked->auto_scale);
+    CHECK(asked->preset == Preset::hard);
+    SelectRow(s, "Scale with players");
+    s.Press(Input::kLeft);
+    r = s.TakeRequest();
+    REQUIRE(r);
+    asked = CoopDifficulty::ParseChoice(r->text);
+    REQUIRE(asked);
     CHECK_FALSE(asked->auto_scale);
-    CHECK(asked->preset == Preset::easy);
 }
 
 // The owner (2026-11-25): difficulty is picked when making the lobby. The Host pages (the title's and the pause
@@ -2668,18 +2716,18 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
         st.next.preset = Preset::hard;
         m.SetDifficulty(st, 1);
         m.Open(Page::kHost);
-        if (!title) m.Open(Page::kDifficulty);   // (the pause menu: Host a game > Game rules > Difficulty)
+        if (!title) m.Open(Page::kDifficulty);   // (the pause menu: Host a game > Game rules > Difficulty page)
         const auto names = Names(m);
-        const auto diff = std::find(names.begin(), names.end(), "Difficulty");
+        const auto diff = std::find(names.begin(), names.end(), "Level");
         REQUIRE(diff != names.end());
         if (title) {
             CHECK(std::find(diff, names.end(), "Start hosting") != names.end());   // (picked before the start)
         }
-        REQUIRE(RowNamed(m.view(), "Difficulty") != nullptr);
-        CHECK(RowNamed(m.view(), "Difficulty")->value == "Hard");
-        CHECK_FALSE(RowNamed(m.view(), "Difficulty")->fixed);
-        CHECK(Fits(*RowNamed(m.view(), "Difficulty")));
-        SelectRow(m, "Difficulty");
+        REQUIRE(RowNamed(m.view(), "Level") != nullptr);
+        CHECK(RowNamed(m.view(), "Level")->value == "Hard");
+        CHECK_FALSE(RowNamed(m.view(), "Level")->fixed);
+        CHECK(Fits(*RowNamed(m.view(), "Level")));
+        SelectRow(m, "Level");
         m.Press(Input::kRight);   // Hard -> Custom, at Hard's values
         auto r = m.TakeRequest();
         REQUIRE(r);
@@ -2691,12 +2739,20 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
         CHECK(SelectedValue(m) == "Custom");   // (shown until the module has kept it)
         st.next = *asked;
         m.SetDifficulty(st, 1);
-        for (const char* name : {"Enemy life", "Enemy damage", "Enemies"}) {
+        const Page from = m.page();
+        REQUIRE(RowNamed(m.view(), "Custom values") != nullptr);
+        CHECK(Fits(*RowNamed(m.view(), "Custom values")));
+        SelectRow(m, "Custom values");
+        m.Press(Input::kDecide);
+        CHECK(m.page() == Page::kCustomDifficulty);
+        for (const char* name : {"Enemy life", "Enemy damage", "Enemies", "Boss life", "Boss damage"}) {
             INFO(name);
             REQUIRE(RowNamed(m.view(), name) != nullptr);
             CHECK(Fits(*RowNamed(m.view(), name)));
         }
         CHECK(RowNamed(m.view(), "Enemy life")->value == "200%");
+        m.Press(Input::kBack);
+        CHECK(m.page() == from);
     }
     // Hosting: the title's Host page is the code and Stop; the lobby's difficulty is the session's then.
     Menu h;
@@ -2704,7 +2760,7 @@ TEST_CASE("pause tab: Host page: the lobby's Difficulty is picked before Start h
     h.SetTitle(true);
     h.SetSession(Hosting(1));
     h.Open(Page::kHost);
-    CHECK(RowNamed(h.view(), "Difficulty") == nullptr);
+    CHECK(RowNamed(h.view(), "Level") == nullptr);
 }
 
 TEST_CASE("pause tab: Settings: Character by age shows only with the mod, then the two rows pick round the list") {
@@ -3339,7 +3395,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     SelectRow(m, "Difficulty");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kDifficulty);
-    CHECK(Names(m).front() == "Difficulty");
+    CHECK(Names(m).front() == "Level");
     m.Press(Input::kBack);
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kYourGame);
