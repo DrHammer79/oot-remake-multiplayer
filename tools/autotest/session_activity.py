@@ -28,7 +28,7 @@ def port_key(port):
 
 
 def pipe_key(name):
-    return "pipe-%s" % name
+    return "pipe-%s" % str(name).replace("\\\\.\\pipe\\", "")   # (with or without the pipe prefix: hookshot.pipe_name)
 
 
 def _file(key, folder=None):
