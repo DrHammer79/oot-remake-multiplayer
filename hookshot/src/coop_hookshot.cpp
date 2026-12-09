@@ -1100,13 +1100,13 @@ void NativeTags(void* ctx) {
             }
         }
     }
-    {   // owner5b-u1 (symptom 6): what the tags had to go by, every 10 s (v4 hands no camera: hos_coop_camera unused)
+    {   // owner5b-u1 (symptom 6): what the tags had to go by, every 10 s (on v4 the camera comes from patches-v4 0034)
         static std::uint64_t said_ms = 0;
         if (const std::uint64_t t = SteadyMs(); t - said_ms >= 10000) {
             said_ms = t;
             LOG_INFO(Core, "coop: native tags: {} markers, {} spots, camera {}",
                      markers ? std::to_string(markers->items.size()) : std::string("no"), spots.size(),
-                     CoopCamera::Latest() ? "yes" : "no (no hos_coop_camera from this Longshot: no markers)");
+                     CoopCamera::Latest() ? "yes" : "no (no hos_coop_camera from this game yet: no markers)");
         }
     }
     static std::uint64_t last_tags_ms = 0;
