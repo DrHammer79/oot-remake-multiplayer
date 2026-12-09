@@ -1204,6 +1204,18 @@ try {
     Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'red' -and (Read-Text $stTile) -eq 'REDS') 'self tunic v4: an older pack (no green.bin): your colour''s tile'
     $env:LICHII_COOP_COLOR = $savedColor; $env:LICHII_COOP_SELF_TUNIC = $savedSelf; $env:LICHII_COOP_TUNICS = $savedTunics
 } finally { Remove-Item -LiteralPath $stRoot -Recurse -Force -ErrorAction SilentlyContinue }
+# review-owner5c-u5 (1): a make that ends DURING the build is switched in by Invoke-SquadalaBuilder's
+# Update-SquadalaPackMake (Done set there); the own tunic files go in after the build whenever a make ran, not only
+# when it still ran after the build. Checked on the start's code: after the build, a Set-SquadalaSelfTunic call guarded
+# by $pack alone, not inside the "$pack -and -not $pack.Done" wait block.
+$stAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'longshot-install.ps1'), [ref]$null, [ref]$null)
+$stFn = $stAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SquadalaV4Start' }, $true)
+$stBuild = $stFn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-SquadalaBuilder' }, $true)
+$stAfter = @($stFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Set-SquadalaSelfTunic' -and $n.Extent.StartOffset -gt $stBuild.Extent.StartOffset }, $true))
+$stGuards = @($stAfter | ForEach-Object {
+    $p = $_.Parent; while ($p -and -not ($p -is [System.Management.Automation.Language.IfStatementAst])) { $p = $p.Parent }
+    if ($p) { $p.Clauses[0].Item1.Extent.Text.Trim() } else { '' } })
+Check ($stAfter.Count -ge 1 -and ($stGuards -contains '$pack') -and -not ($stGuards | Where-Object { $_ -match 'Done' })) 'self tunic v4: after the build whenever a make ran (also a make that ended during the build, Done already)'
 
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
