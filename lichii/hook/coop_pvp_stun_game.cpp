@@ -144,21 +144,33 @@ void ShowLooks(State& s, CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         }
         return false;
     };
-    // F1: a boomerang's look only while the player's puppet plays the paralysis pose (the director's slots: this is
-    // the calc thread, where Slots() is read).
+    // F1: a boomerang's look only while the player's SHOWN body (body_of: their own puppet, or their _Pvp donor while
+    // their real Player is parked) plays the paralysis pose (the director's slots: this is the calc thread, where
+    // Slots() is read).
     std::optional<std::vector<CoopPuppet::Director::SlotView>> slots;
-    const auto pose_ok = [&](std::uint8_t key) {
+    const auto shown_anim = [&](std::uint8_t key) -> const std::string* {
         if (!slots) {
             slots = director.Slots();
         }
-        for (const auto& slot : *slots) {
-            if (slot.number == key && CoopColors::IsParalysisPose(slot.anim_name)) {
-                return true;
-            }
-        }
-        return false;
+        return CoopColors::ShownAnim(*slots, body_of(key));
+    };
+    const auto pose_ok = [&](std::uint8_t key) {
+        const std::string* anim = shown_anim(key);
+        return anim != nullptr && CoopColors::IsParalysisPose(*anim);
     };
     s.looks.Show(guest, s.stuns.Wants(now_ms, body_of, pose_ok), alive);
+    for (const auto& note : s.stuns.TakePoseNotes()) {
+        // F1: once per boomerang look, the pose the copy showed (owner5c symptom 5: the look waited for a pose
+        // the copy never played)
+        const std::string* shown = shown_anim(note.key);
+        const std::string anim = shown != nullptr ? "'" + *shown + "'" : std::string("no shown body");
+        if (note.seen) {
+            LOG_INFO(Core, "coop: pvp stun: P{}'s copy shows the stun pose {}: boomerang stun look on", note.key, anim);
+        } else {
+            LOG_INFO(Core, "coop: pvp stun: P{}'s copy never showed the stun pose in {} ms (last {}): no boomerang "
+                           "stun look (refused, or the shown body never played it)", note.key, CoopPvpStun::kStunMs, anim);
+        }
+    }
     if (const auto line = s.looks.Say(now_ms * 1000)) {
         LOG_INFO(Core, "coop: pvp stun: {}", *line);
     }

@@ -207,8 +207,15 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     } else if (const auto* hurt = std::get_if<proto::PvpHurt>(&event.message)) {
         const auto line = HurtLine(*hurt, client.player_number(), NameOf(client, hurt->player_number),
                                    NameOf(client, hurt->attacker));
-        LOG_INFO(Core, "coop: pvp: P{} hurt by P{}: {} (life {}, flags {})", hurt->player_number,
-                 hurt->attacker, hurt->amount, hurt->life, hurt->flags);
+        // fix-owner5c-u10-nits: a guarded hurt (every receiver gets one per guarded swing) is said throttled.
+        static std::atomic<std::uint32_t> guarded_said{0};
+        const bool guarded = (hurt->flags & proto::pvp_hurt::guarded) != 0;
+        if (const auto n = guarded ? guarded_said.fetch_add(1, std::memory_order_relaxed) + 1 : 1;
+            n <= 16 || (n & (n - 1)) == 0) {
+            LOG_INFO(Core, "coop: pvp: P{} hurt by P{}: {} (life {}, flags {}{})", hurt->player_number,
+                     hurt->attacker, hurt->amount, hurt->life, hurt->flags,
+                     guarded ? fmt::format("; {} guarded so far", n) : std::string());
+        }
         if (line) {
             std::lock_guard lock(g.mutex);
             g.Line(*line);

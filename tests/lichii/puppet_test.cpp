@@ -4408,6 +4408,52 @@ TEST_CASE("row 510: a shown real Player plays its player's relayed sounds, as a 
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("fix-owner6-nayru-3: a shown real Player gets the game's Nayru start/stop on its Player part, a puppet none") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    constexpr std::uint64_t kPart = 0x77000;  // (GiveComponents' Player part)
+    const auto count = [](const std::vector<Call>& calls, std::uint64_t at) {
+        return std::count_if(calls.begin(), calls.end(), [at](const Call& c) {
+            return c.function == kBase + at && c.x[0] == kPart;
+        });
+    };
+    SUBCASE("real Player (RemoteNative): the timer, not the property") {
+        Target t = At(1, 0, 0, 0, "Player_Child");
+        MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+        g.guest.Map(kPart, 0x2000);
+        CoopLinkSound::NoteEffect(1, "NayruLove", false, 300);
+        d.SetInput(Wants({t}));
+        auto calls = Frame(d, g, 300);
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStart) == 1);
+        g.guest.Set(kPart + CoopLinkSound::addr::kNayruTimer, 34.0f * 60.0f);  // the game's start
+        std::vector<Call> later;
+        for (std::uint64_t now = 333; now < 700; now += 33) {
+            for (const Call& c : Frame(d, g, now)) later.push_back(c);
+        }
+        CHECK(count(later, CoopLinkSound::addr::kNayruStart) == 0);  // started once
+        CoopLinkSound::NoteEffect(1, "NayruLove", true, 700);
+        calls = Frame(d, g, 733);
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStop) == 1);
+    }
+    SUBCASE("puppet: no timer call even with a Player part there (fed instead, FeedNayru)") {
+        MakeLive(d, g);
+        GiveComponents(g);
+        g.guest.Map(kPart, 0x2000);
+        CoopLinkSound::NoteEffect(1, "NayruLove", false, 300);
+        std::vector<Call> calls;
+        for (std::uint64_t now = 300; now < 600; now += 33) {
+            for (const Call& c : Frame(d, g, now)) calls.push_back(c);
+        }
+        CHECK(count(calls, CoopLinkSound::addr::kNayruStart) == 0);
+        CoopLinkSound::NoteEffect(1, "NayruLove", true, 600);
+    }
+    CHECK(g_native_fails.empty());
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
@@ -7288,6 +7334,73 @@ TEST_CASE("audit v4-17 #1: an unlisted id in M+0x480 is left inside our own even
     CHECK(PlayerIdNow(h) == 0xdbbu);
     for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
     CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, true));
+    CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+}
+
+// fix-discord-u12 (player log #531, 0.13.7: M+0x480 = 0xffffffff for ~60000 lines with our Link alive, never put
+// back; the quick-switch menu's left / right stuck): ~0 there is a Player's teardown (a copy deleted at a load). In a
+// co-op session (connected or local seats) it is taken back even when no copy was seen in the session (copy_seen
+// cleared); solo (no session, no copy) leaves it; M+0x468 keeps copy_seen.
+TEST_CASE("fix-discord-u12: ~0 in M+0x480 is taken back in a connected session with no copy seen, left solo") {
+    CoopPuppet::HealSession lonely;
+    lonely.Frame(true, false, {});
+    REQUIRE_FALSE(lonely.copy_seen);
+    CHECK(CoopPuppet::PlayerIdTakesNone(lonely));
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        const bool take = CoopPuppet::PlayerIdTakesNone(lonely);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    {   // inside our own event too (#346: ~0 is no actor of an event's own)
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", true, {}, true));
+        CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", true, {}, true));
+        CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+    }
+    // The session ends (not connected, no copy): solo again, ~0 is left.
+    lonely.Frame(false, false, {});
+    CHECK_FALSE(lonely.coop);
+    CHECK_FALSE(CoopPuppet::PlayerIdTakesNone(lonely));
+    {
+        HealGame h;
+        CoopPuppet::HealGuard guard;
+        PlayerId(h, 0xffffffffu);
+        h.e.g.writes.clear();
+        for (int i = 0; i < 6; ++i) {
+            CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {},
+                                CoopPuppet::PlayerIdTakesNone(lonely)));
+        }
+        CHECK(h.e.g.writes.empty());
+        CHECK(PlayerIdNow(h) == 0xffffffffu);
+    }
+}
+
+// fix-discord-u12-r3 (log #531 254028-254685, the real order): a copy is seen (P1's Player spawned), a load deletes it
+// (connected, no copy now), the copy's teardown (main+0xb2ed28; patches-v4 0038 skips it on v4) leaves ~0 in M+0x480
+// with our Link kept. The keeper waits for a known scene, then takes it back.
+TEST_CASE("fix-discord-u12-r3: copy seen, load, ~0 from the copy's teardown, taken back after the load") {
+    CoopPuppet::HealSession session;
+    session.Frame(true, true, {0x1234u});
+    REQUIRE(session.copy_seen);
+    session.Frame(true, false, {});   // the load: the copy is gone, the session goes on
+    CHECK(session.copy_seen);
+    CHECK(session.gone_ids.count(0x1234u) == 1);
+    const bool take = CoopPuppet::PlayerIdTakesNone(session);
+    CHECK(take);
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    PlayerId(h, 0xffffffffu);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "", false, {}, take));
+    CHECK(h.e.g.writes.empty());   // no known scene (the load): after it
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+    CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
     CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
 }
 
