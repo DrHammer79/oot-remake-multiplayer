@@ -23,6 +23,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_life_gauge.h"
 #include "coop_lift_player.h"
+#include "coop_lift_player_game.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
@@ -354,7 +355,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const proto::HvSettings settings = CoopHvMode::InForce();
     const bool villain = settings.on && main_base != 0 && CoopHvSideGame::MySide() == proto::HvSide::villain;
     const bool formed = CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn();
-    const bool active = villain && !formed;
+    const bool active = CoopHvSpirit::SpiritOn(villain, formed,
+                                               CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff(),
+                                               CoopLiftPlayerGame::Lifting());
     s.active.store(active, std::memory_order_release);
 
     // The Heroes, as down but not out builds its teammates (coop_dbno_game.cpp).
