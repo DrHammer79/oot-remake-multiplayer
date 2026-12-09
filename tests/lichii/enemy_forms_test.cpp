@@ -26,19 +26,48 @@ TEST_CASE("enemy forms: out of 0.13.0, no variable turns them on (forms-off-0131
     static_assert(kBuilt == (COOP_ENEMY_FORMS_BUILT != 0));
 #if !COOP_ENEMY_FORMS_BUILT
     static_assert(!kBuilt, "enemy forms are out of 0.13.0 (owner 2026-12-01); the row 342 redo's P-ON turns this on");
-    CHECK_FALSE(SwitchOn(nullptr));
-    CHECK_FALSE(SwitchOn(""));
-    CHECK_FALSE(SwitchOn("1"));
-    CHECK_FALSE(SwitchOn("on"));
+    CHECK_FALSE(SwitchOn(nullptr, true));
+    CHECK_FALSE(SwitchOn("", true));
+    CHECK_FALSE(SwitchOn("1", true));
+    CHECK_FALSE(SwitchOn("on", true));
 #endif
-    CHECK_FALSE(SwitchOn("0"));
+    CHECK_FALSE(SwitchOn("0", true));
 }
 
-TEST_CASE("enemy forms: when built, on by default and LICHII_COOP_ENEMY_FORMS=0 turns them off") {
-    CHECK(SwitchOn(nullptr, true));
-    CHECK(SwitchOn("", true));
-    CHECK(SwitchOn("1", true));
-    CHECK_FALSE(SwitchOn("0", true));
+TEST_CASE("enemy forms: when built, OFF by default, the Mods tab's Enemy forms turns them on (forms-default-off-0140)") {
+    // The tab's value (default off; in co-op the host's) decides when the variable is unset, empty or anything else.
+    CHECK_FALSE(SwitchOn(nullptr, false, true));
+    CHECK_FALSE(SwitchOn("", false, true));
+    CHECK_FALSE(SwitchOn("yes", false, true));
+    CHECK(SwitchOn(nullptr, true, true));
+    CHECK(SwitchOn("", true, true));
+    // LICHII_COOP_ENEMY_FORMS over it (lanes and tests): "0" off, "1" / "on" on.
+    CHECK_FALSE(SwitchOn("0", true, true));
+    CHECK(SwitchOn("1", false, true));
+    CHECK(SwitchOn("on", false, true));
+    // Not built: never.
+    CHECK_FALSE(SwitchOn("1", true, false));
+    // The module's value, off until it is set (the emulator's own runs: off unless the variable says "1").
+    CHECK_FALSE(TabSwitch());
+    SetTabSwitch(true);
+    CHECK(TabSwitch());
+    SetTabSwitch(false);
+    CHECK_FALSE(TabSwitch());
+}
+
+TEST_CASE("enemy forms: switched off with a form on, the form ends back to Link (Leave::switch_off)") {
+    World w;
+    w.switch_on = false;
+    w.toggle = true;  // (whatever else this frame has: the switch comes first)
+    CHECK(LeaveFor(w) == Leave::switch_off);
+    CHECK(LeaveName(Leave::switch_off) == "forms turned off");
+    Session s;
+    Session::In in;
+    in.toggle = true;
+    in.link_known = true;
+    in.start.switch_on = false;   // off: the hold starts nothing
+    CHECK(s.Step(in, 0).refused == NoStart::switch_off);
+    CHECK_FALSE(s.On());
 }
 
 TEST_CASE("enemy forms: the game's verb and attention numbers") {

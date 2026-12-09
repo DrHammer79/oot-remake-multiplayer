@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The enemy forms' switch in the Mods tab (coop_forms_switch.h).
+
+#include "coop_forms_switch.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+#include "coop_enemy_forms.h"
+#include "coop_mod_library.h"
+#include "coop_mods.h"
+
+namespace CoopFormsSwitch {
+
+void Start(CoopMods::Loader& loader, const std::function<void(const std::string&)>& log) {
+    const auto say = [&log](const std::string& line) {
+        if (log) log("enemy forms: " + line);
+    };
+    const std::filesystem::path folder = loader.Root() / kId;
+    const std::filesystem::path file = folder / CoopMods::kManifestFile;
+    const std::string text = ManifestText();
+    std::string have;
+    if (std::ifstream in(file, std::ios::binary); in) {
+        have.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (have != text) {
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        if (!out) {
+            say("could not write " + CoopMods::ToUtf8(file) + ": no Enemy forms row in the Mods tab, forms stay off");
+            return;
+        }
+        loader.Refresh();
+    }
+    if (loader.PinOn(kId)) {
+        say("its row in the Mods tab was off: switched on (its own Enemy forms setting is the switch)");
+    }
+    const bool on = On(loader.Value(kId, kKey));
+    CoopEnemyForms::SetTabSwitch(on);
+    say(std::string("Mods > Enemy forms is ") + (on ? "on" : "off") + " at the start");
+    loader.OnSetting([log](const std::string& id, const std::string& key, const std::string& value) {
+        if (id != kId || key != kKey) return;
+        CoopEnemyForms::SetTabSwitch(On(value));
+        if (log) log(std::string("enemy forms: Mods > Enemy forms is ") + (On(value) ? "on" : "off") + " now");
+    });
+}
+
+}  // namespace CoopFormsSwitch

@@ -5,9 +5,22 @@
 #include "coop_enemy_forms.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace CoopEnemyForms {
+
+namespace {
+std::atomic<bool> g_tab_switch{false};  // forms-default-off-0140: off until the Mods tab's value says on
+}  // namespace
+
+void SetTabSwitch(bool on) noexcept {
+    g_tab_switch.store(on, std::memory_order_release);
+}
+
+bool TabSwitch() noexcept {
+    return g_tab_switch.load(std::memory_order_acquire);
+}
 
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms) {
     for (const Form& f : kForms) {

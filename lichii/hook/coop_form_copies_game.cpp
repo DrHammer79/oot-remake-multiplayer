@@ -14,6 +14,8 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -194,24 +196,27 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form (coop_enemy_forms.h SwitchOn: on unless LICHII_COOP_ENEMY_FORMS=0; always off while
-// CoopEnemyForms::kBuilt is false, so a peer's PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent).
+// The same switch as our own form (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
+// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false). Off: a peer's
+// PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent, and Frame's Stop deletes every copy and shows
+// their Link again (forms-default-off-0140: read live, the switch may change mid-game).
 bool SwitchOnNow() {
-    static const bool on = [] {
+    static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
         std::size_t size = 0;
         if (_dupenv_s(&value, &size, "LICHII_COOP_ENEMY_FORMS") != 0 || value == nullptr) {
-            return CoopEnemyForms::SwitchOn(nullptr);
+            return std::nullopt;
         }
-        const bool v = CoopEnemyForms::SwitchOn(value);
+        std::string v(value);
         std::free(value);
         return v;
 #else
-        return CoopEnemyForms::SwitchOn(std::getenv("LICHII_COOP_ENEMY_FORMS"));
+        const char* value = std::getenv("LICHII_COOP_ENEMY_FORMS");
+        return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return on;
+    return CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch());
 }
 
 std::set<std::string> InstalledCopies() {

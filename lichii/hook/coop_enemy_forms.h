@@ -49,11 +49,26 @@ namespace CoopEnemyForms {
 #endif
 inline constexpr bool kBuilt = COOP_ENEMY_FORMS_BUILT != 0;
 
-// With kBuilt: LICHII_COOP_ENEMY_FORMS=0 turns forms off; unset, empty or any other value is on. Without it: off,
-// whatever the variable says. (`built` is for the unit tests of the rule only.)
-constexpr bool SwitchOn(const char* env_value, bool built = kBuilt) {
-    return built && (env_value == nullptr || std::string_view(env_value) != "0");
+// forms-default-off-0140 (owner 2026-12-09: "enemy transformations off by default, turned on in the mods tab"): the
+// switch is the Mods tab's "Enemy forms" toggle (`tab_on`: hookshot/src/coop_forms_switch.h, default off; in co-op the
+// host's value). LICHII_COOP_ENEMY_FORMS overrides it for lanes and tests: "0" off, "1" or "on" on; unset, empty or any
+// other value: the tab's. Without kBuilt: off, whatever either says. (`built` is for the unit tests of the rule only.)
+constexpr bool SwitchOn(const char* env_value, bool tab_on, bool built = kBuilt) {
+    if (!built) {
+        return false;
+    }
+    if (env_value != nullptr && std::string_view(env_value) == "0") {
+        return false;
+    }
+    if (env_value != nullptr && (std::string_view(env_value) == "1" || std::string_view(env_value) == "on")) {
+        return true;
+    }
+    return tab_on;
 }
+// The Mods tab's value as the module last read it (start, a change, the host's value coming or going): any thread.
+// False until the module sets it (the emulator's own runs, a test: off unless the variable says "1").
+void SetTabSwitch(bool on) noexcept;
+bool TabSwitch() noexcept;
 
 // The game's action verbs a form asks (see the top).
 namespace verb {
