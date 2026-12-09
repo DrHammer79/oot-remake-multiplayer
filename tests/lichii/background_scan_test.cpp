@@ -106,3 +106,59 @@ TEST_CASE("background write: the latest text ends up in the file, whole, and an 
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("background write: a failed write is kept and Retry writes it once the folder is there") {
+    namespace fs = std::filesystem;
+    std::random_device rd;
+    const fs::path dir = fs::temp_directory_path() / ("coop-write-retry-" + std::to_string(rd()));
+    const fs::path file = dir / "picks.txt";   // (its folder is missing: the write fails)
+    std::atomic<int> failed{0};
+    CoopBackgroundScan::WriteLater out(file, [&](const char*) { ++failed; });
+    out.Write("kept");
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (out.Finished() == 0 && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(failed == 1);
+    fs::create_directories(dir);
+    out.Retry();
+    std::string seen;
+    while (seen != "kept" && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::ifstream in(file);
+        std::getline(in, seen);
+    }
+    CHECK(seen == "kept");
+    out.Stop();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("background scan: Stop joins the worker, a text still waiting is written, nothing runs or waits after it") {
+    std::atomic<int> made{0};
+    CoopBackgroundScan::Scan<int> scan([&] { return ++made; });
+    scan.Request();
+    scan.Stop();
+    const int after_stop = made;
+    scan.Request();                                   // (does nothing now)
+    scan.Stop();                                      // (twice is fine)
+    CHECK(made == after_stop);
+    CoopBackgroundScan::Scan<int> never([] { return 1; });
+    never.Stop();
+    CHECK(never.First() == nullptr);                  // (no hang: no scan will come)
+
+    namespace fs = std::filesystem;
+    std::random_device rd;
+    const fs::path dir = fs::temp_directory_path() / ("coop-write-stop-" + std::to_string(rd()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "picks.txt";
+    {
+        CoopBackgroundScan::WriteLater out(file);
+        out.Write("last");
+        out.Stop();                                   // (joined: the file is whole now, on this thread if need be)
+        std::ifstream in(file);
+        std::string seen;
+        std::getline(in, seen);
+        CHECK(seen == "last");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

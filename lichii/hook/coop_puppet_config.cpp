@@ -400,8 +400,9 @@ std::string CharacterListText() {
 }
 
 CoopBackgroundScan::Scan<CharacterScan>& CharacterScans() {
-    // Never destroyed: Longshot ends the game with ExitProcess, which ends the worker and then runs the module's static
-    // destructors (hookshot/src/coop_exit_thread.h), so there is nothing to join.
+    // Never destroyed: CoopHook::Shutdown stops and joins it (StopCharacterScans) before any static goes. Longshot ends
+    // the game with ExitProcess, which kills the worker before the module's static destructors run
+    // (hookshot/src/coop_exit_thread.h): a destructor's join there could wait on a lock the dead worker held.
     static auto* scans = new CoopBackgroundScan::Scan<CharacterScan>(
         [] {
             CharacterScan out;
@@ -420,6 +421,7 @@ CoopBackgroundScan::Scan<CharacterScan>& CharacterScans() {
 }  // namespace
 
 void RescanCharacters() { CharacterScans().Request(); }
+void StopCharacterScans() { CharacterScans().Stop(); }
 std::shared_ptr<const CharacterScan> Characters() { return CharacterScans().Latest(); }
 std::shared_ptr<const CharacterScan> CharactersWait() { return CharacterScans().First(); }
 
