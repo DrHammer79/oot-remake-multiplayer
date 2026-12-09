@@ -98,6 +98,7 @@ TEST_CASE("background write: the latest text ends up in the file, whole, and an 
         while (seen != "two" && std::chrono::steady_clock::now() < end) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             if (out.Finished() == 0) continue;
+            out.Retry();   // (Windows: the rename fails while this loop holds the file open; the text is kept for it)
             std::ifstream in(file);
             std::getline(in, seen);
         }
