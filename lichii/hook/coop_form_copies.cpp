@@ -428,6 +428,47 @@ bool RepeatsEachFrame(std::int32_t verb, const Loco& kind, std::string_view vari
     return variant.empty() && !kind.hop && verb != 0 && (verb == kind.walk || verb == kind.run);
 }
 
+bool IsScreamAsk(std::string_view enemy, const proto::FormMove& move) {
+    const bool screamer = (enemy.starts_with("Enemy_ReDead") || enemy.starts_with("Enemy_Gibdo")) &&
+                          enemy.find("_Dictionary") == std::string_view::npos;
+    return screamer && move.variant == kScreamVariant;
+}
+
+ScreamReach ScreamReaches(const Place& copy, const std::optional<Rows>& rows, const Place& link) {
+    const float dx = link[0] - copy[0], dy = link[1] - copy[1], dz = link[2] - copy[2];
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+        return ScreamReach::unknown;
+    }
+    const float flat = std::sqrt(dx * dx + dz * dz);
+    if (flat > kScreamReachM) {
+        return ScreamReach::far;
+    }
+    if (std::fabs(dy) > kScreamHighM) {
+        return ScreamReach::other_floor;
+    }
+    if (!RowsUsable(rows) || flat < 0.01f) {
+        return ScreamReach::in;
+    }
+    const float fx = (*rows)[2], fz = (*rows)[8];
+    const float fl = std::sqrt(fx * fx + fz * fz);
+    if (!(fl > 1e-4f)) {
+        return ScreamReach::in;
+    }
+    const float cosine = (fx * dx + fz * dz) / (fl * flat);
+    return cosine >= std::cos(kScreamAngleDeg * 3.14159265f / 180.0f) ? ScreamReach::in : ScreamReach::behind;
+}
+
+std::string_view ScreamReachName(ScreamReach r) {
+    switch (r) {
+    case ScreamReach::in: return "in its reach";
+    case ScreamReach::far: return "too far (over 5.5 m)";
+    case ScreamReach::other_floor: return "on another floor (over 2.5 m up or down)";
+    case ScreamReach::behind: return "outside its front (over 45 degrees)";
+    case ScreamReach::unknown: return "place unknown";
+    }
+    return "?";
+}
+
 Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {
     if (!RowsUsable(rows) || ((*rows)[2] == 0.0f && (*rows)[8] == 0.0f)) {
         return at;

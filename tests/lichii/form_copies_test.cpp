@@ -558,6 +558,30 @@ Rows Facing(float deg) {
 }
 }  // namespace
 
+TEST_CASE("fix-owner5c-u9: a ReDead / Gibdo scream ask on a copy, and whether our Link is in its reach") {
+    const proto::FormMove scream{3, Act(1, 9.0f), "Paralysis"};
+    const proto::FormMove walk{4, Act(1, 9.0f), ""};
+    CHECK(IsScreamAsk("Enemy_ReDead", scream));
+    CHECK(IsScreamAsk("Enemy_Gibdo", scream));
+    CHECK_FALSE(IsScreamAsk("Enemy_ReDead", walk));         // (the plain walk after it)
+    CHECK_FALSE(IsScreamAsk("Enemy_Wolfos", scream));       // (no RedeadParam)
+    CHECK_FALSE(IsScreamAsk("Enemy_ReDead_Dictionary", scream));
+    CHECK_FALSE(IsScreamAsk("", scream));                   // (kind not known yet)
+    const Place copy{10, 2, 20};
+    // Facing(90): its front is +x.
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 2, 20}) == ScreamReach::in);
+    CHECK(ScreamReaches(copy, Facing(90), Place{15.4f, 2, 20}) == ScreamReach::in);
+    CHECK(ScreamReaches(copy, Facing(90), Place{15.6f, 2, 20}) == ScreamReach::far);
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 5, 20}) == ScreamReach::other_floor);
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 2, 22}) == ScreamReach::in);       // (33.7 degrees off its front)
+    CHECK(ScreamReaches(copy, Facing(90), Place{12, 2, 23}) == ScreamReach::behind);   // (56 degrees off)
+    CHECK(ScreamReaches(copy, Facing(90), Place{7, 2, 20}) == ScreamReach::behind);    // (behind it)
+    CHECK(ScreamReaches(copy, std::nullopt, Place{7, 2, 20}) == ScreamReach::in);      // (no rotation: distance only)
+    CHECK(ScreamReaches(copy, Facing(90), Place{10, 2, 20}) == ScreamReach::in);       // (on its place)
+    CHECK(ScreamReaches(copy, Facing(90), Place{std::nanf(""), 2, 20}) == ScreamReach::unknown);
+    CHECK(ScreamReachName(ScreamReach::behind) == "outside its front (over 45 degrees)");
+}
+
 TEST_CASE("form move r5 P2: a received Walk: one changed ask, then a changed-0 ask EVERY frame 4 m along the facing") {
     Copy c;
     proto::BossAction walk = Act(1, 9.0f);
