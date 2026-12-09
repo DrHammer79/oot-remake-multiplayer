@@ -29,13 +29,14 @@ def in_play(state):
 
 def boot(client, slot=None, timeout_s=BOOT_TIMEOUT_S, clock=time.monotonic):
     """From the title to play. On each look: in play, done; on a screen of PRESS_ON with its focus ready, A (on the save
-    list, `slot` first: DOWN or UP until focused_index is `slot`); otherwise let STEP_FRAMES frames run. Stops with
+    list, `slot` first); otherwise let STEP_FRAMES frames run. Stops with
     `stuck` when A on one screen and focus changes nothing SAME_SCREEN_TRIES times, and with `timeout`.
     Returns {"ok", "why", "steps": [[screen, focused, did], ...] (the last 30), "state"}."""
     if slot is not None and (not isinstance(slot, int) or slot < 0 or slot > 99):
-        raise ValueError("slot: the save list's place, 0 the first (0 to 99)")
+        raise ValueError("slot: the save list's place counted from the newest save, 0 the newest (0 to 99)")
     end = clock() + float(timeout_s)
     steps, same, last = [], 0, None
+    top = want = None   # the list's focus when it first showed (the newest save), and the focused_index `slot` means
     st = client.state()
     while True:
         scr = screen_of(st)
@@ -51,15 +52,22 @@ def boot(client, slot=None, timeout_s=BOOT_TIMEOUT_S, clock=time.monotonic):
         did = "wait"
         if name in PRESS_ON and scr.get("ready"):
             index = scr.get("focused_index")
-            if name == "load_list" and slot is not None and index is not None and index != slot:
-                did = "DOWN" if index < slot else "UP"
+            if name == "load_list" and slot is not None and index is not None and top is None:
+                # The list opens on the newest save and focused_index counts DOWN from it (NEXT89: DOWN lowers it, the
+                # newest save is the highest index), so slot k is the index k below where the list opened.
+                top, want = index, index - slot
+            if name == "load_list" and want is not None and index is not None and index != want:
+                if want < 0 or (last and len(last) == 4 and last[3] == "DOWN" and index > last[2]):
+                    return {"ok": False, "why": "slot %d is past the end of the save list (the focus wrapped round at index "
+                            "%s; the newest save was index %s)" % (slot, index, top), "steps": steps[-30:], "state": st}
+                did = "DOWN" if index > want else "UP"
                 key = (name, focused, index, did)   # the same focus after a DOWN or UP: the list does not take it
                 same = same + 1 if key == last else 1
                 last = key
                 if same > SLOT_MOVE_TRIES:
-                    return {"ok": False, "why": "the save list's focus does not follow %s (focused %s, index %s, slot %d "
+                    return {"ok": False, "why": "the save list's focus does not follow %s (focused %s, index %s, index %s "
                             "wanted): the slot cannot be picked from here; boot with no slot (the focused save) or "
-                            "choose it by hand" % (did, focused, index, slot), "steps": steps[-30:], "state": st}
+                            "choose it by hand" % (did, focused, index, want), "steps": steps[-30:], "state": st}
             else:
                 did = "A"
                 key = (name, focused, index)
