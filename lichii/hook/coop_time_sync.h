@@ -139,8 +139,18 @@ public:
     // cleared on Reset, so a game that once joined a test session does not open the gates of later sessions' joiners.
     void TestGateOpened() { test_gate_own_ = true; }
     bool GateWanted() const { return test_gate_own_ || test_gate_heard_; }
+    // Issue 385, in-game run of 92496dff2: a guest's settime set only its own clock. Its own set was left to be read
+    // as a jump, and a guest's jump is not sent within kAfterLoadUs of a load or while a game set covers it, so the
+    // host never heard it. The rule: a settime (host's or guest's) is the group's time. AskedSet (present thread, the
+    // asked set handed to the setter) sends it as a jump at the next Tick, whatever the read jump rules say (dropped
+    // when no Tick comes within kSetCoversUs), and our clock's jump to it in that time is not sent again or taken
+    // back as a guest's reload.
+    void AskedSet(std::uint32_t seconds, std::uint64_t now_us);
 
 private:
+    std::optional<std::uint32_t> asked_;       // AskedSet's time, for kSetCoversUs from asked_at_
+    std::uint64_t asked_at_ = 0;
+    bool asked_send_ = false;                  // asked_ still to go out as a jump
     bool test_gate_own_ = false;    // TestGateOpened: kept through Reset
     bool test_gate_heard_ = false;  // the bit heard this session: cleared on Reset
     std::optional<std::uint32_t> last_;  // our clock at the last tick

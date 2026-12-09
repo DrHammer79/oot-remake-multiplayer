@@ -160,7 +160,8 @@ struct Glue {
     std::uint64_t catch_ups_dropped_logged = 0;
     Sync sync;
     Setter setter;
-    AskedHold asked_hold;  // an asked set waits for the clock gate (tests only)
+    AskedHold asked_hold;
+    bool asked_local = false;  // asked_hold holds our own settime (not a time taken from the group)  // an asked set waits for the clock gate (tests only)
     bool gate_lift_logged = false;
     Stamper stamper;
     // U15: what Read saw last (the record's days word and the flags), and how long our clock has stood.
@@ -340,6 +341,7 @@ struct Glue {
             if (const auto asked = g_asked_set.Take()) {
                 LOG_INFO(Core, "coop: time: test set to {} (asked)", *asked);
                 asked_hold.Hold(*asked, CoopEvery::NowUs());
+                asked_local = true;  // issue 385: this hold is our settime, sent to the group when set
                 sync.TestGateOpened();  // issue 385: the others open their gates too
             }
             if (asked_hold.Holding()) {  // the game's clock gate shut means the sky stays day: open it first
@@ -351,6 +353,10 @@ struct Glue {
                         LOG_INFO(Core, "coop: time: test set: the clock gate is still shut after 3 s: setting anyway");
                     }
                     setter.Want(main, *t);
+                    if (asked_local && session != nullptr && now_us != 0) {
+                        sync.AskedSet(*t, now_us);  // issue 385: the group's time, the host's too
+                    }
+                    asked_local = false;
                 }
             }
         }
@@ -410,6 +416,7 @@ struct Glue {
             const bool open = asked_hold.Holding() ? false : LiftGate(system, main);
             if (target && !open) {
                 asked_hold.Hold(*target, CoopEvery::NowUs());
+                asked_local = false;  // a time we took, not ours to send
                 target.reset();
             }
         }
