@@ -206,6 +206,10 @@ factors and the game's own distance). Leave rules are the same for every kind.
 - `LICHII_COOP_FORMS_ALL=1` (or `on`): every kind is offered from the start, no kill needed, and nothing is written
   to the save (the log says `unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): ...`). Off unless set.
   The normal kit never sets it; the rc builder puts that line in the owner's playtest kit's `coop-options.ini` only.
+- Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
+  closed) raises each kind's counter in every `slot_NN/progress.sav` under ROOT to its kind's number (never lowers
+  one; a second run changes nothing) after a copy to `ROOT/forms-unlock-backup/<time>/`. ROOT is a Longshot 4 kit
+  home (`profile*/saves/save*/...`) or a Longshot 3 game (`user/save/...`); `--check` only reports.
 
 ## Co-op: the others see the enemy (P3, `lichii/hook/coop_form_copies.h`, `coop_form_copies_game.h`)
 
