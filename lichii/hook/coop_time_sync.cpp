@@ -50,6 +50,7 @@ void Sync::GameSet(std::uint32_t seconds) {
 }
 
 void Sync::Reset() {
+    test_gate_heard_ = false;  // issue 385: only our own test set's gate outlives the session
     game_set_.reset();
     game_set_at_.reset();
     last_.reset();
@@ -173,7 +174,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     std::optional<std::uint32_t> target;
     std::optional<std::uint32_t> host_word;  // the host's latest plain word this tick
     for (const auto& t : inbox) {
-        if ((t.flags & proto::time_of_day::test_gate) != 0) test_gate_ = true;  // issue 385: a test set's gate
+        if ((t.flags & proto::time_of_day::test_gate) != 0) test_gate_heard_ = true;  // issue 385: a test set's gate
         const auto off = static_cast<std::uint32_t>(std::abs(Ahead(*now, t.seconds)));
         if ((t.flags & proto::time_of_day::jump) != 0) {
             if (off > kDriftSeconds) {
@@ -258,7 +259,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         sent_once_ = true;
     }
 
-    if (test_gate_) {  // issue 385: every game that hears us opens its clock gate too
+    if (GateWanted()) {  // issue 385: every game that hears us opens its clock gate too
         for (auto& m : send) std::get<proto::TimeOfDay>(m).flags |= proto::time_of_day::test_gate;
     }
 

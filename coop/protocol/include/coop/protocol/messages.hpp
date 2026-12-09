@@ -51,9 +51,11 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-// 22 (issue 385): TIME_OF_DAY flag bit 1 (time_of_day::test_gate, the play-test settime's clock gate). A protocol 21
-// game or server refuses the bit as bad_value and drops the message, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 22;
+// 24 (issue 385, branch settime-guests): TIME_OF_DAY flag bit 1 (time_of_day::test_gate, the play-test settime's
+// clock gate). A protocol 21 game or server refuses the bit as bad_value and drops the message, so mixed versions are
+// refused at HELLO. 22 and 23 are taken by other branches (hv-real-player, heroes-villains); renumber at merge if
+// needed.
+inline constexpr std::uint16_t kProtocolVersion = 24;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.

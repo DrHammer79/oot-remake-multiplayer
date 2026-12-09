@@ -844,3 +844,26 @@ TEST_CASE("time: a guest who joins after a settime opens its gate and takes the 
     CHECK(late.Tick(36'000, false, 250 * kMs, late_send) == std::optional<std::uint32_t>(0));
     CHECK(late.GateWanted());
 }
+
+TEST_CASE("time: a heard test gate is forgotten on Reset, our own is kept (issue 385)") {
+    Sync guest;
+    std::vector<proto::Message> send;
+    guest.Tick(36'000, false, 0, send);
+    proto::TimeOfDay heard{};
+    heard.player_number = 1;
+    heard.seconds = 0;
+    heard.flags = proto::time_of_day::jump | proto::time_of_day::test_gate;
+    guest.Receive(heard);
+    guest.Tick(36'000, false, 250 * kMs, send);
+    CHECK(guest.GateWanted());
+    guest.Reset();  // the session ends; the next one this game hosts
+    CHECK_FALSE(guest.GateWanted());
+    send.clear();
+    guest.Tick(0, true, 0, send);
+    const auto words = Sent(send);
+    REQUIRE(words.size() == 1);
+    CHECK((words[0].flags & proto::time_of_day::test_gate) == 0);
+    guest.TestGateOpened();
+    guest.Reset();
+    CHECK(guest.GateWanted());
+}
