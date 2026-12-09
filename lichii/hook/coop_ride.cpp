@@ -7,6 +7,7 @@
 #include "coop/host/scene.hpp"
 #include "coop_objects_sync.h"  // QuatOf, FrameAfter
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -672,6 +673,9 @@ Glue& TheGlue() {
     return glue;
 }
 
+// WeRide: -1 not known, 0 on foot, 1 riding (set by Frame, read by any thread).
+std::atomic<int> g_we_ride{-1};
+
 std::uint64_t SteadyUs() {
     return std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now().time_since_epoch())
@@ -689,6 +693,12 @@ void Frame(Core::System& system, std::uint64_t main_base, coop::host::Session* s
     if (off) {
         return;
     }
+    g_we_ride.store(own_animation ? (coop::host::activity_of(std::string_view(own_animation->name)) ==
+                                             coop::host::Activity::riding
+                                         ? 1
+                                         : 0)
+                                  : -1,
+                    std::memory_order_relaxed);
     // Steady time on both sides: Receive stamps with it too (the network thread).
     TheGlue().Frame(system, main_base, session, scene, local_event, own_position, own_rotation,
                     own_animation, SteadyUs(), server_now_us, owns_epona);
@@ -699,6 +709,11 @@ void OnEvent(const coop::net::Event& event) {
     if (!off) {
         TheGlue().Receive(event, SteadyUs());
     }
+}
+
+std::optional<bool> WeRide() {
+    const int v = g_we_ride.load(std::memory_order_relaxed);
+    return v < 0 ? std::nullopt : std::optional<bool>(v == 1);
 }
 
 } // namespace CoopRide
