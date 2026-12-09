@@ -198,3 +198,49 @@ TEST_CASE("navi pos: the snapshot keeps at most kMax ids and never our own Link"
     b.Publish({}, kOwn);
     CHECK(b.Empty());
 }
+
+TEST_CASE("navi pos: only the held player's shown bodies are published (fix-owner5c-u4, owner5c symptom 6)") {
+    // owner5c P1 log: P2's live body 872, its twin 871 and a parked one 1292 (500 m under the map); P3's 900.
+    const std::vector<Candidate> bodies{{2, 872, false}, {2, 871, false}, {2, 1292, true}, {3, 900, false},
+                                        {2, 872, false}, {2, kNoId, false}};
+    SUBCASE("no held lock (her own pick, no ZL): nothing, the wrap leaves every slot alone") {
+        CHECK(HeldBodyIds(0, bodies).empty());
+        Fixture f;
+        f.bodies.Publish(HeldBodyIds(0, bodies), kOwn);
+        Slot(f.m, kSlot, kActorSlot, kPlayer, 872);
+        CHECK_FALSE(f.Enter(kSlot));
+        CHECK(f.m.writes == 0);
+    }
+    SUBCASE("ZL holds P2: P2's shown bodies once each, never the parked one, never P3's") {
+        const auto ids = HeldBodyIds(2, bodies);
+        CHECK(ids == std::vector<std::uint32_t>{872, 871});
+        Fixture f;
+        f.bodies.Publish(ids, kOwn);
+        Slot(f.m, kSlot, kActorSlot, kPlayer, 1292);
+        CHECK_FALSE(f.Enter(kSlot));  // the parked body: she is never sent 500 m down
+        Slot(f.m, kSlot + 0x130, kActorSlot, kPlayer, 900);
+        CHECK_FALSE(f.Enter(kSlot + 0x130));  // another player, not held
+        Slot(f.m, kSlot + 0x260, kActorSlot, kPlayer, 872);
+        CHECK(f.Enter(kSlot + 0x260));
+        CHECK(f.Leave());
+    }
+    SUBCASE("a held player with only parked bodies: nothing") {
+        CHECK(HeldBodyIds(2, {{2, 1292, true}}).empty());
+    }
+}
+
+TEST_CASE("navi pos: the publish line comes once per change") {
+    PublishLog log;
+    CHECK_FALSE(log.Line(0, 0));  // solo / PvP off / no lock yet: quiet
+    const auto held = log.Line(2, 2);
+    REQUIRE(held);
+    CHECK(*held == "coop: navi pos: bodies published for P2 (held): 2 body(ies), none parked");
+    CHECK_FALSE(log.Line(2, 2));
+    const auto none = log.Line(0, 0);
+    REQUIRE(none);
+    CHECK(*none == "coop: navi pos: bodies published: none (no held lock)");
+    CHECK_FALSE(log.Line(0, 0));
+    const auto empty = log.Line(3, 0);
+    REQUIRE(empty);
+    CHECK(empty->find("the held player has no shown body") != std::string::npos);
+}

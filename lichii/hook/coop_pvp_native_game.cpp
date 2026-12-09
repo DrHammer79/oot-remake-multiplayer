@@ -146,6 +146,18 @@ struct Glue {
     std::array<std::uint64_t, proto::kPvpOutcomeMax + 1> outcomes{};
     FormLifeCheck form_check;  // design-form-damage D1 (N6), present thread only
     std::uint32_t form_checks_said = 0;
+    // design-owner5c-u10: the victims' PVP_HURTs (mutex) and the form contacts our game zeroed (mutex); our form's
+    // state for a late hurt (present thread).
+    std::deque<proto::PvpHurt> hurts;
+    CoopPvpNative::FormSwings form_swings;
+    bool form_was_on = false;
+    std::uint64_t form_ended_us = 0;
+    // fix-owner5c-u10-nits: our game's newest own hit (our Link's or our shot's) on each player's copy (mutex): a
+    // PVP_HURT naming us after the form ended is that hit's, already flinched here, not the form's late one.
+    std::array<std::uint64_t, proto::kMaxPlayers + 1> own_hit_us{};
+    std::uint32_t form_replays = 0;
+    std::uint32_t form_guarded = 0;
+    std::uint32_t form_no_body = 0;
 };
 
 Glue& TheGlue() {
@@ -242,7 +254,9 @@ std::int32_t OnOurLinkStep(std::uint64_t attacker, const CoopPvpNative::Vec3& fr
     if (life_before) {
         life_after = std::max(*life_before - std::max(sum, 0), 0);
     }
-    if (CoopFormCopiesGame::NoteFoeStepHit(attacker, sum, life_after, strength, false)) {
+    // design-owner5c-u10: a touch that took nothing says why; our guard (the game's bit) makes it a guarded PVP_HURT.
+    const bool guard_on = sum <= 0 && CoopPvpNative::GuardOn(CoopObjects::OurLinkGuardWords(), std::nullopt);
+    if (CoopFormCopiesGame::NoteFoeStepHit(attacker, sum, life_after, strength, false, guard_on)) {
         return sum;
     }
     Glue& g = TheGlue();
@@ -287,12 +301,24 @@ void ForgetInLedger(std::uint8_t number) {
 }
 } // namespace
 
+void NoteFormSwing(std::uint8_t former, std::uint8_t victim, const proto::PvpKind& kind, const CoopPvpNative::Vec3& at) {
+    if (!On()) {
+        return;
+    }
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    g.form_swings.Note(former, victim, kind, at, SteadyUs());
+}
+
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit) {
     if (!On()) {
         return;
     }
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    if ((hit.from.our_link || hit.own_shot) && hit.victim != 0 && hit.victim <= proto::kMaxPlayers) {
+        g.own_hit_us[hit.victim] = SteadyUs();
+    }
     Queue(g.copy_hits, hit);
 }
 
@@ -315,6 +341,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.strikes.clear();
         g.results.clear();
         g.copy_hits.clear();
+        g.hurts.clear();
+        g.form_swings.Reset();
+        g.own_hit_us = {};
         return;
     }
     if (event.kind != EventKind::message) {
@@ -341,6 +370,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         Queue(g.strikes, *s);
     } else if (const auto* r = std::get_if<proto::PvpResult>(&event.message)) {
         Queue(g.results, *r);
+    } else if (const auto* hurt = std::get_if<proto::PvpHurt>(&event.message)) {
+        Queue(g.hurts, *hurt);  // design-owner5c-u10: a form's hit the victim judged (Frame, ReplayFormHurt)
     } else if (const auto* os = std::get_if<proto::ObjectSpawn>(&event.message)) {
         // Gap 8: another player's made object (its id says whose; MadePaths takes made objects only).
         if (os->id.maker != client.player_number() && os->state.position) {
@@ -383,6 +414,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     std::deque<proto::PvpStrike> strikes;
     std::deque<proto::PvpResult> results;
     std::deque<CoopPvpNative::CopyHit> copy_hits;
+    std::deque<proto::PvpHurt> hurts;
     {
         std::lock_guard lock(g.mutex);
         peers = g.native_peers;
@@ -392,6 +424,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         strikes.swap(g.strikes);
         results.swap(g.results);
         copy_hits.swap(g.copy_hits);
+        hurts.swap(g.hurts);
+        // design-owner5c-u10: a player who left or joined: none of their form contacts (as former or victim).
+        for (std::uint8_t n = 1; forget != 0 && n <= proto::kMaxPlayers; ++n) {
+            if ((forget & Bit(n)) != 0) g.form_swings.Forget(n);
+        }
+        if (reset) g.form_swings.Reset();
     }
     if (reset) {
         g.seq_gate.Reset();
@@ -498,6 +536,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.own_scene = scene;
             g.own.Clear();
             g.guard.Clear();
+            std::lock_guard lock(g.mutex);
+            g.form_swings.Reset();  // design-owner5c-u10: a load starts the form contacts again (new copies)
         }
         if (reading) {
             g.own.Push(server_now_us, reading->position);
@@ -929,7 +969,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
             break;
         case CoopPvpNative::CopyStunLook::start_on_pose:
-            CoopPvpStunGame::CopyLook(r.player_number, true, true);  // F1: only while the copy shows Paralysis
+            CoopPvpStunGame::CopyLook(r.player_number, true, true);  // F1: only while the copy shows the stun pose
+            LOG_INFO(Core, "coop: pvp stun: P{} was stunned by P{}'s boomerang (strike {}): stun look on our copy "
+                           "(on its pose, up to {} ms)", r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
             break;
         case CoopPvpNative::CopyStunLook::end:
             CoopPvpStunGame::CopyLook(r.player_number, false);
@@ -960,6 +1002,72 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                          r.player_number, r.seq, static_cast<int>(r.outcome), r.amount, r.life);
             }
             break;
+        }
+    }
+
+    // design-owner5c-u10: one judge for a form's hit. Our game's own form contact on a copy took nothing (its Life step
+    // set the sum to 0); the victim's game judged it and its PVP_HURT says what landed: the game's own hit is replayed on
+    // our copy of the victim (its flinch), with the kind words of the contact we zeroed. Our own form's hits (attacker
+    // = us) and, in a third game, the hits of a former we show as a Foe copy.
+    {
+        const bool formed = CoopEnemyFormsGame::OurFormActor() != 0;
+        const std::uint64_t at_us = SteadyUs();
+        if (g.form_was_on && !formed) {
+            g.form_ended_us = at_us;
+        }
+        g.form_was_on = formed;
+        for (const proto::PvpHurt& h : hurts) {
+            if (CoopPvpNative::GuardedOurForm(h, self)) {
+                if (const auto n = ++g.form_guarded; n <= 16 || (n & (n - 1)) == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{} guarded our form's swing (no flinch on our copy; {} so far)",
+                             h.player_number, n);
+                }
+                continue;
+            }
+            if (h.player_number == 0 || h.player_number > proto::kMaxPlayers || h.attacker == 0 ||
+                h.attacker > proto::kMaxPlayers) {
+                continue;
+            }
+            const std::uint8_t former = h.attacker == self ? 0 : h.attacker;
+            const std::uint64_t former_body = former != 0 ? CoopPuppet::TheDirector().LivePvpActor(former) : 0;
+            const bool shows_foe = former_body != 0 && CoopFormCopiesGame::FoeCopyOf(former_body) == former;
+            CoopPvpNative::FormSwings::Found found;
+            std::uint64_t own_hit_us = 0;
+            {
+                std::lock_guard lock(g.mutex);
+                found = g.form_swings.For(former, h.player_number, at_us);
+                own_hit_us = g.own_hit_us[h.player_number];
+            }
+            const bool held = found.source == CoopPvpNative::FormSwings::Source::contact;
+            if (!CoopPvpNative::ReplayFormHurt(h, self, formed, g.form_ended_us, shows_foe, at_us, held, own_hit_us)) {
+                continue;
+            }
+            // The victim's shown body: their Link's _Pvp copy, or their Foe copy while they are formed (D3: the Foe is
+            // their LivePvpActor, CopyLives holds it).
+            const std::uint64_t body = CoopPuppet::TheDirector().LivePvpActor(h.player_number);
+            if (body == 0) {
+                if (const auto n = ++g.form_no_body; (n & (n - 1)) == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{} took {} form hit but no copy of them is shown here ({} so "
+                                   "far)", h.player_number,
+                             former == 0 ? std::string("our") : "P" + std::to_string(former) + "'s",
+                             n);
+                }
+                continue;
+            }
+            CoopPvpNative::Vec3 at = found.at;
+            if (!held && shown[h.player_number].known) {
+                at = shown[h.player_number].position;  // (no contact's place: the victim where our copy shows them)
+            }
+            CoopObjects::ReplayOnCopy(body, h.amount, at, found.kind);
+            const char* kind_from = held                                                      ? "from contact"
+                                    : found.source == CoopPvpNative::FormSwings::Source::older ? "older"
+                                                                                               : "none";
+            if (const auto n = ++g.form_replays; n <= 64 || (n & (n - 1)) == 0) {
+                LOG_INFO(Core, "coop: pvp native: P{} took {} form's hit ({} quarters, life {}{}): flinch replayed on "
+                               "our copy (kind {}; {} so far)", h.player_number,
+                         former == 0 ? std::string("our") : "P" + std::to_string(former) + "'s", h.amount, h.life,
+                         (h.flags & proto::pvp_hurt::died) != 0 ? ", defeated" : "", kind_from, n);
+            }
         }
     }
 

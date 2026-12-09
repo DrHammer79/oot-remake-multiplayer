@@ -11,6 +11,7 @@
 #include "coop_lift_player_game.h"
 
 #include "coop/protocol/scene_place.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -106,6 +107,9 @@ struct Glue {
     // Our Link is lifted (Victim::Carried): Read() gives its samples the carried pose (CarriedPose).
     std::atomic<bool> carried{false};
     std::atomic<bool> lifting{false};  // our Link holds another player (Lifting)
+    // fix-carry-hookshot-pull: SetOurHookState's last answer (-1 none) and its stamp (SteadyUs, 0 none).
+    std::atomic<std::int32_t> hook_state{-1};
+    std::atomic<std::uint64_t> hook_state_us{0};
     // Break free: the pad reads' struggle bits (NotePad, the pad thread) and the new presses not yet taken.
     std::atomic<std::uint64_t> pad_bits{0};
     std::atomic<int> presses{0};
@@ -176,6 +180,12 @@ bool Carried() {
 
 bool Lifting() {
     return On() && TheGlue().lifting.load(std::memory_order_relaxed);
+}
+
+void SetOurHookState(std::optional<std::int32_t> state) {
+    Glue& g = TheGlue();
+    g.hook_state.store(state.value_or(-1), std::memory_order_relaxed);
+    g.hook_state_us.store(state ? std::max<std::uint64_t>(SteadyUs(), 1) : 0, std::memory_order_release);
 }
 
 bool OurInputOff() {
@@ -631,6 +641,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Heroes vs Villains: a spirit is not lifted either (FormedForLift).
     local.formed = CoopLiftPlayer::FormedForLift(CoopEnemyFormsGame::OurFormStarted(), CoopHvSpiritGame::Active());
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
+    // fix-carry-hookshot-pull: the hook state the game thread read this frame (HookStateCaller); stale: none.
+    if (const std::int32_t hs = g.hook_state.load(std::memory_order_relaxed);
+        hs >= 0 && InputOffFresh(g.hook_state_us.load(std::memory_order_acquire), SteadyUs())) {
+        local.hook_state = hs;
+    }
     // Row 438: a carrier is held here only by its real Player copy or by the seat ride (Local::can_hold).
     // Row 511 G1: and per ask (below): THIS carrier's real Player with its Lifter, and our Link's Liftable.
     const bool native_on = CoopNativePlayerGame::On();
@@ -783,6 +798,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     } else if (g.victim.Carried()) {
         CoopPuppet::SetOurThrowVelocity(Vec3{});
     }
+    // interactions-smooth P5: the throw's origin (the carrier's hands at its let-go), read with ThrowVector.
+    CoopPuppet::SetOurThrowFrom(g.victim.ThrowFrom());
     // Row 419 (owner: "The character should be natively carried and thrown. No copies, no fake anything. The player
     // should literally be lifted and thrown."): our Link is never put, given a speed or an arc by us. The carrier's
     // real Player copy on this game lifts and holds our REAL Link with its own Lifter while held, and throws it by the
@@ -862,6 +879,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         LOG_INFO(Core, "coop: lift: our Link freed itself from P{}{}", step.freed->lifter,
                  step.freed->refusal == proto::LiftRefusal::not_young ? " (not a young Link now)"
                  : step.struggled                                     ? " (struggled free)"
+                 : step.hooked ? " (its hookshot bit a target: the game's own pull takes it out of the hands)"
                  : step.not_held ? " (the carrier's copy here does not hold our Link: no half carry)"
                                  : "");
         send.emplace_back(*step.freed);

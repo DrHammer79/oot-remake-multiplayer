@@ -34,6 +34,7 @@
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_time_sync.h"
+#include "coop_time_stamper.h"
 
 namespace CoopTime {
 namespace {
@@ -46,6 +47,14 @@ constexpr std::uint64_t kTimeNow = 0x20;
 constexpr std::uint64_t kTimeNowOverride = 0x50;
 constexpr std::uint64_t kTimeAsked = 0x48;
 constexpr std::uint64_t kSetTime = 0x34522d0;
+// U15: the game's day-time stamp (AI node OneShotGameDataSetDayTimeStruct, execute main+0x28dc8b0; the flows'
+// EventTriggerSetDayTimeStruct): the low word of [WorldMgr + 0x578]'s virtual slot 5 (+0x28), a count of in-game
+// minutes that QueryGameDataCheckElapsedTime (main+0x2a01fb0) subtracts a stored stamp from (main+0x3420f00).
+constexpr std::uint64_t kDayClock = 0x578;
+constexpr std::uint64_t kDayClockNowSlot = 0x28;
+constexpr std::uint64_t kMainTextSize = 0x3c47000;  // main's text (coop_puppet.h): a slot outside it is not called
+constexpr std::uint64_t kStandLogUs = 30'000'000;   // U15: a clock standing this long is logged once
+constexpr std::uint64_t kStandLogsMax = 50;
 constexpr int kCallerOrder = CoopCallerOrders::kTime;  // after the puppets, spawn (10), fairy (20), objects (30)
 constexpr std::uint64_t kDebugEveryUs = 2'000'000;
 
@@ -102,6 +111,9 @@ private:
     std::optional<std::uint32_t> pending_;
 };
 
+using CoopTimeStamper::Stamper;
+constexpr CoopTimeStamper::Layout kStampAt{kWorldMgrPtr, kDayClock, kDayClockNowSlot, kMainTextSize};
+
 template <typename T>
 std::optional<T> Get(Core::Memory::Memory& memory, std::uint64_t address) {
     if (address < 0x1000 || !memory.IsValidVirtualAddressRange(address, sizeof(T))) {
@@ -145,6 +157,14 @@ struct Glue {
     std::uint64_t catch_ups_dropped_logged = 0;
     Sync sync;
     Setter setter;
+    Stamper stamper;
+    // U15: what Read saw last (the record's days word and the flags), and how long our clock has stood.
+    std::uint32_t read_days = 0;
+    std::uint32_t read_flags = 0;
+    std::optional<std::uint32_t> stand_value;
+    std::uint64_t stand_since = 0;
+    bool stand_logged = false;
+    std::uint64_t stand_logs = 0;
 
     Glue() {
         on = Env("LICHII_COOP_TIME") != "0";
@@ -171,12 +191,13 @@ struct Glue {
                 test_drift = static_cast<std::uint32_t>(v);
             }
         }
-        if (on) {
-            CoopSvc::AddCaller(kCallerOrder, [this](CoopPuppet::Guest& guest, bool after_call,
-                                                    std::uint64_t, std::uint64_t) {
-                return setter.Step(guest, after_call);
-            });
-        }
+        // The clock's setter (time shared only) and the day-time stamp (U15: always, it is the game's own
+        // trade state, not the shared clock) share one caller; a result goes to the stamper only if it made the call.
+        CoopSvc::AddCaller(kCallerOrder, [this](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                                std::uint64_t) -> std::optional<CoopPuppet::Call> {
+            return CoopTimeStamper::Turn(stamper, kStampAt, guest, after_call, result, on,
+                                         [&] { return setter.Step(guest, false); });
+        });
         LOG_INFO(Core, "coop: time {}", on ? "shared" : "off (LICHII_COOP_TIME=0)");
     }
 
@@ -198,6 +219,8 @@ struct Glue {
         if (!raw) {
             return std::nullopt;
         }
+        read_flags = flags;
+        read_days = (*raw)[3];
         if (debug && now_us - debug_at >= kDebugEveryUs) {
             debug_at = now_us;
             LOG_INFO(Core,
@@ -249,6 +272,35 @@ struct Glue {
                  *current / 60 % 60, *current % 60, value / 3600, value / 60 % 60, value % 60);
     }
 
+    // U15 (holy, 2026-12-08: Sacred Forest Meadow never turned night): one line when our clock has stood for
+    // kStandLogUs and one when it runs again, with the record's day word and flags, so a log shows where and how
+    // long the game kept its clock still (indoors, a dungeon, a menu, an event, or the clock gate of docs/time.md).
+    void Standing(std::optional<std::uint32_t> now, std::uint64_t now_us) {
+        if (!now) {
+            stand_value.reset();
+            stand_logged = false;
+            return;
+        }
+        if (stand_value != now) {
+            if (stand_logged) {
+                LOG_INFO(Core, "coop: time: our clock runs again at {:02}:{:02}:{:02} (day {}) after standing {} s (U15)",
+                         *now / 3600, *now / 60 % 60, *now % 60, read_days, (now_us - stand_since) / 1'000'000);
+            }
+            stand_value = now;
+            stand_since = now_us;
+            stand_logged = false;
+            return;
+        }
+        if (!stand_logged && now_us - stand_since >= kStandLogUs && stand_logs < kStandLogsMax) {
+            stand_logged = true;
+            ++stand_logs;
+            LOG_INFO(Core,
+                     "coop: time: our clock stands at {:02}:{:02}:{:02} (day {}, flags {:#x}) for {} s: indoors, a "
+                     "dungeon, a menu or event, or the game's clock gate (docs/time.md; U15)",
+                     *now / 3600, *now / 60 % 60, *now % 60, read_days, read_flags, kStandLogUs / 1'000'000);
+        }
+    }
+
     void Frame(Core::System& system, std::uint64_t main, coop::host::Session* session,
                std::uint64_t now_us, bool in_event, bool paused) {
         if (!on) {
@@ -271,6 +323,7 @@ struct Glue {
             return;
         }
         const auto now = Read(system, main, now_us);
+        Standing(now, now_us);
         if (step == CoopSessionGate::Step::join) {
             joined_at = now_us;
             test_set.Joined(now_us);
@@ -360,6 +413,14 @@ void OnGameSet(std::uint32_t seconds, std::uint32_t mode, std::int32_t days) {
         LOG_INFO(Core, "coop: time: the game set its clock to {:02}:{:02}:{:02} (mode {}, days {}; set {} of this run)",
                  seconds / 3600 % 100, seconds / 60 % 60, seconds % 60, mode, days, n);
     }
+}
+
+void WantDayTimeStamp(std::uint64_t main_base) {
+    TheGlue().stamper.Want(main_base);
+}
+
+std::optional<std::uint32_t> TakeDayTimeStamp() {
+    return TheGlue().stamper.Take();
 }
 
 void SaveLoaded(std::uint64_t server_now_us) {

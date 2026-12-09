@@ -121,6 +121,43 @@ inline constexpr std::int32_t kUseItem = 238;
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
 
+// fix-carry-hookshot-pull (design-carry-free-actions N6, option b): the hook's state, read with the game's own query.
+// The pull is inside HookshotShoot 5 (romfs Player_Base/Child AI/Player.action.hookshotshoot.module.ainb): node 19
+// QueryEquipmentUserTryGetHookshotHookState gives State, and the S32 selector node 4 runs case 3 as ExecutePlayerClimb
+// (ClimbType 3, MainActionStatus 148): Link is pulled to where the hook bit. Read from the game's code (build
+// e0f3ccfaf50065ae; reports/main.flat, the same text words as dump/main.plain): the query's getName main+0x29f3250 sits
+// in vtable main+0x4a81fa0 at the place QueryEquipmentUserIsEquipStateDrawnAny's has 0x29f20c0; slot 34 of that
+// vtable (QueryEquipmentUserIsEquipStateDrawnAny's calc 0x29f1f90) is main+0x29f3180: EquipmentUser = main+0x7f7690
+// ([[actor+0x270]+0x200]), then main+0x2e00b00(EquipmentUser, s32* state) answers bool (w0 bit 0) and writes the state
+// (byte +0xde of the hook's record, found by the equipped hookshot's name).
+namespace hook_state {
+inline constexpr std::uint64_t kTryGet = 0x2e00b00;          // main+: bool (EquipmentUser*, s32* out)
+inline constexpr std::uint64_t kActorComponents = 0x270;     // actor+: the component table (main+0x7f7690)
+inline constexpr std::uint64_t kComponentEquipmentUser = 0x200;  // table+: EquipmentUser (main+0x7f7698)
+inline constexpr std::int32_t kDone = 0;       // node 4 case 0: the shot is over (result success)
+inline constexpr std::int32_t kFlying = 2;     // case 2: the hook out, the aim/shoot animations
+inline constexpr std::int32_t kPull = 3;       // case 3: bit a target: ExecutePlayerClimb pulls Link to it
+inline constexpr std::int32_t kHitThing = 4;   // case 4: hit a thing (QueryHookshotIsHitEntity: drawn to Link)
+}  // namespace hook_state
+// Read the hook state this frame: only while carried (in the hands, not thrown) and our Link's main verb is the shot.
+inline constexpr bool HookStateWanted(bool carried, std::optional<std::int32_t> main_verb) {
+    return carried && main_verb.has_value() && *main_verb == verb::kHookshotShoot;
+}
+// Our hookshot pulls our Link now: its own verb is the shot and the hook bit a target (state 3).
+inline constexpr bool HookPulls(std::optional<std::int32_t> main_verb, std::optional<std::int32_t> state) {
+    return main_verb.has_value() && *main_verb == verb::kHookshotShoot && state.has_value() &&
+           *state == hook_state::kPull;
+}
+inline const char* HookStateText(std::int32_t state) {
+    switch (state) {
+    case hook_state::kDone: return "the shot is over";
+    case hook_state::kFlying: return "the hook flies";
+    case hook_state::kPull: return "the hook bit a target: the game pulls our Link to it (the carry is freed)";
+    case hook_state::kHitThing: return "the hook hit a thing (drawn to our Link; the carry stays)";
+    default: return "other (the game's failure branch)";
+    }
+}
+
 // What our Link's own lift is doing, from its action verbs.
 enum class OurLift : std::uint8_t {
     none,       // no lift
@@ -436,6 +473,35 @@ inline Vec3 ThrowVector(const Vec3& game, const Vec3& measured) {
     const float heading = std::sqrt(measured[0] * measured[0] + measured[2] * measured[2]);
     if (flat < kThrowVectorMinFlat || heading < kThrowHeadingMinSpeed) return game;
     return Vec3{measured[0] / heading * flat, game[1], measured[2] / heading * flat};
+}
+// interactions-smooth P5 (design 6, Phase 5): the throw's ORIGIN. The carrier's game throws its copy of us from ITS
+// Link's hands at the let-go (the mark's place, LIFT_PLACE.position = the Lifter's release_). Our Link is thrown from
+// OUR copy of the carrier's hands, and that copy is drawn D (CoopShowDelay::Us) behind the carrier's game while the
+// mark comes L after the let-go: our Link starts where the carrier was D - L before its throw (LAN: ~95 ms; online
+// ~90-200 ms). Walking (1.4-3 m/s) that is 0.1-0.3 m, running (~6 m/s) 0.5-1.2 m: both copies fly the same game
+// throw, so ours lands that far from where the carrier's screen shows it (the 'thrown copy eased X m' of P1).
+// The flight time is the game's (its up part is kept), so the flat distance flown is linear in the flat part:
+// throw-fable's thrown children flew 5.6-7.2 m (mid 6.4 m) from the set-up's flat 120 units (throw-dist-fable, all
+// 4 throws: flat 120.0, up 170.0). The gap is added to the flat part as gap / kThrowMetresPerFlatUnit: the same
+// flight, its landing moved by the gap. Under kThrowOriginMinM: noise (nothing). Over kThrowOriginMaxM: no walk
+// drift (a lag spike, a teleport): nothing, logged.
+inline constexpr float kThrowMetresPerFlatUnit = 6.4f / 120.0f;  // metres flown per flat game unit (throw-fable)
+inline constexpr float kThrowOriginMinM = 0.1f;
+inline constexpr float kThrowOriginMaxM = 2.0f;
+// The flat gap (y 0) from our Link's place at the throw to the carrier's hands at its let-go, when it is a walk drift.
+inline std::optional<Vec3> ThrowOriginGap(const Vec3& from, const Vec3& ours) {
+    const Vec3 gap{from[0] - ours[0], 0.0f, from[2] - ours[2]};
+    if (!std::isfinite(gap[0]) || !std::isfinite(gap[2])) return std::nullopt;
+    const float m = std::sqrt(gap[0] * gap[0] + gap[2] * gap[2]);
+    if (m < kThrowOriginMinM || m > kThrowOriginMaxM) return std::nullopt;
+    return gap;
+}
+// The throw vector (game units) whose landing is moved by the flat gap (metres); up kept. A vector with no flat part
+// (kThrowVectorMinFlat: the set-up wrote no forward throw) or not finite: kept.
+inline Vec3 ThrowVectorFrom(const Vec3& thrown, const Vec3& gap) {
+    if (!std::isfinite(thrown[0]) || !std::isfinite(thrown[1]) || !std::isfinite(thrown[2])) return thrown;
+    if (std::sqrt(thrown[0] * thrown[0] + thrown[2] * thrown[2]) < kThrowVectorMinFlat) return thrown;
+    return Vec3{thrown[0] + gap[0] / kThrowMetresPerFlatUnit, thrown[1], thrown[2] + gap[2] / kThrowMetresPerFlatUnit};
 }
 // The angle (degrees, 0..180) between the flat parts of two vectors; 0 when either has none.
 inline float FlatAngleDeg(const Vec3& a, const Vec3& b) {
@@ -1755,6 +1821,9 @@ struct Local {
     // carry-form (owner 12-04: "the carry prompt should go away when you're a form"): our player is an enemy form
     // (CoopEnemyFormsGame::OurFormOn): never lifted (busy). A Heroes vs Villains spirit too (FormedForLift).
     bool formed = false;
+    // fix-carry-hookshot-pull (design-carry-free-actions N6 b): our Link's hook state as the game's own query gives it
+    // (hook_state::kTryGet), read only while carried with HookshotShoot as the main verb; not read: none.
+    std::optional<std::int32_t> hook_state;
 };
 
 // Local::formed: our player is an enemy form from its start, or a Heroes vs Villains spirit (CoopHvSpiritGame::Active:
@@ -1823,6 +1892,7 @@ public:
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
         bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
+        bool hooked = false;                       // fix-carry-hookshot-pull: freed, our hookshot bit (HookPulls)
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
         bool flying = false;
@@ -1852,7 +1922,7 @@ public:
         } else if (by_ != 0 && by_ != m.player_number && !thrown_) {
             a.refusal = proto::LiftRefusal::busy;  // in another player's hands (thrown: out of them, may be caught)
         } else if (by_ == 0 && free_us_ != 0 && now_us >= free_us_ && now_us - free_us_ < kFreeGraceUs) {
-            a.refusal = proto::LiftRefusal::busy;  // just struggled free: not caught again at once
+            a.refusal = proto::LiftRefusal::busy;  // just struggled (or hooked) free: not caught again at once
         } else if (local.lifting) {
             a.refusal = proto::LiftRefusal::busy;
         } else if (local.down) {
@@ -1886,6 +1956,7 @@ public:
             got_off_ = false;
             out_us_ = 0;
             throw_velocity_ = Vec3{};
+            throw_from_.reset();
         }
         return a;
     }
@@ -1908,6 +1979,7 @@ public:
             thrown_us_ = now_us;
             held_at_throw_ = held_last_;
             throw_velocity_ = *m.velocity;  // the mark's velocity: its heading only (ThrowVector)
+            throw_from_ = m.position;       // interactions-smooth P5: the carrier's hands at its let-go
             return;
         }
         place_us_ = now_us;
@@ -2008,6 +2080,12 @@ public:
             why = proto::LiftRefusal::freed;  // struggled free
             s.struggled = true;
             free_us_ = now_us;
+        } else if (HookPulls(local.main_verb, local.hook_state)) {
+            // fix-carry-hookshot-pull: our hookshot bit a target; the game pulls our Link to it (inside HookshotShoot).
+            // Freed as a struggle (the carrier is told, the same regrab guard), so the pull is not held in the hands.
+            why = proto::LiftRefusal::freed;
+            s.hooked = true;
+            free_us_ = now_us;
         }
         if (why != proto::LiftRefusal::none) {
             s.freed = proto::LiftAnswer{proto::kPlayerSelf, by_, why, lift_};
@@ -2026,6 +2104,8 @@ public:
     bool Thrown() const { return by_ != 0 && thrown_; }
     // carry-fable S3: the velocity of the throw (the carrier game's measure), while thrown.
     std::optional<Vec3> ThrowVelocity() const { return Thrown() ? std::optional<Vec3>(throw_velocity_) : std::nullopt; }
+    // interactions-smooth P5: where the carrier's game let go of its copy of us (the mark's place), while thrown.
+    std::optional<Vec3> ThrowFrom() const { return Thrown() ? throw_from_ : std::nullopt; }
     // carry-fable S2: the director's word that our Link is off the seat after a throw (CoopPuppet::OurLinkGotOff).
     void SetGotOff(bool off) { got_off_ = off && by_ != 0 && thrown_; }
     // Row 460: the director's read of our thrown Link's Liftable state (CoopPuppet::OurLinkThrownState).
@@ -2045,6 +2125,7 @@ private:
         got_off_ = false;
         out_us_ = 0;
         throw_velocity_ = Vec3{};
+        throw_from_.reset();
     }
     void ResetLanding() {
         thrown_state_ = ThrownState::unseen;
@@ -2078,6 +2159,7 @@ private:
     bool got_off_ = false;         // carry-fable S2: off the seat since the throw (SetGotOff)
     std::uint64_t out_us_ = 0;     // carry-walk-fable: thrown, since when out of the carrier's hands (0: not, not known)
     Vec3 throw_velocity_{};        // carry-fable S3: the throw's measured velocity (Place)
+    std::optional<Vec3> throw_from_;  // interactions-smooth P5: the mark's place (Place)
 };
 
 // lift-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's

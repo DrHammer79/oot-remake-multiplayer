@@ -1760,7 +1760,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
+    CHECK(objects.find("NaviPosBodies(guest, player);") != std::string::npos);  // once a frame: the held player only (fix-owner5c-u4)
+    CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -3001,6 +3002,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // G5: a line per open, capped; no once-a-session gate.
     CHECK(src.find("g_said_kinds") == std::string::npos);
     CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
+    // Phase 2: a held row the game shows again is hidden again and said (the check of the read: the fills' visible bit
+    // is ours), and the + menu's page changes are said with what we hold hidden; a menu's own screen has no lone line.
+    CHECK(src.find(": the game showed it again: hidden again (said once a session)") != std::string::npos);
+    CHECK(src.find("SayLine(std::string(\"coop: pause world: menu page change\") + PlusLook(ctx)") != std::string::npos);
+    CHECK(src.find("kPictureScreens[s].with != MenuKind::kNone) continue;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {

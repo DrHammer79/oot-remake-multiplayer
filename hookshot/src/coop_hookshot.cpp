@@ -160,6 +160,7 @@
 #include "coop_svc.h"
 #include "coop_time.h"
 #include "coop_mods_edits.h"
+#include "coop_menu_handoff.h"
 #include "coop_ui_ipc.h"
 #include "coop_ui_restart.h"
 #include "coop_pause.h"
@@ -2387,6 +2388,7 @@ static CoopDraw::Scene BuildScene() {
     if (g_native_chat.load()) {
         static std::mutex hold_mutex;
         static CoopDbnoDraw::BannerHold hold;
+        static CoopDbnoDraw::BannerPace pace;   // (owner5c symptom 7: its text steps ten times a second, never each frame)
         std::lock_guard hold_lock(hold_mutex);   // (BuildScene: the present's thread, draw_wanted, or SceneStep)
         const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                            std::chrono::steady_clock::now().time_since_epoch())
@@ -2398,12 +2400,17 @@ static CoopDraw::Scene BuildScene() {
                 +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; })) {
             CoopNativeUi::HoldBanner(*strip);
         } else if (s.dbno && hold.Want(*s.dbno, now_ms)) {
-            CoopNativeUi::HoldBanner(CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth));
+            CoopNativeUi::HoldBanner(
+                pace.Text(*s.dbno, CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth), now_ms));
+            if (pace.CaptionChanged()) {   // (which line the banner holds: the open / close lines do not say)
+                LOG_INFO(Core, "coop: dbno: banner line: {}", CoopDbnoDraw::Caption(*s.dbno));
+            }
         } else if (CoopNativeUi::HeldBanner()) {
             CoopNativeUi::EndBanner();
         }
         if (!s.dbno) {
             hold.Reset();
+            pace.Reset();
         }
         s.dbno.reset();   // (nothing drawn: the game's banner has it, or had it and let notices go on)
     } else {
@@ -3501,6 +3508,20 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 }
             }
         }
+        // design-owner5c-u10 (coop_pvp_native.h FormSwings): one judge for a form's hit, the victim's game. A _Pvp copy
+        // (a Link copy, or a formed player's Foe copy: their LivePvpActor, CopyLives holds it) hit by our form or a piece
+        // it holds, or by a Foe copy or its piece, takes nothing here (the sum is set to 0 at the CopyLives step below:
+        // no flinch); the victim's PVP_HURT replays the game's hit on it when the hit really landed. Read only on a
+        // frame with damage that is not our own replay.
+        std::optional<std::uint8_t> form_former;
+        if (*sum > 0 && replay_taken == CoopHitReplay::kNoId && CoopPvpNative::TheCopyLives().Holds(a)) {
+            CoopPvpNative::CopyRecord rec{};
+            if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
+                CoopPvpNative::RecordHasAttack(rec)) {
+                BridgeGuest guest;
+                form_former = CoopObjects::FormerOfAttacker(guest, CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead));
+            }
+        }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
         // The record holds an attack for this one frame (the next step takes the emptied slot) and the walk runs
         // every two, so the walk read half of the hits with no count, no kind and no strength. The count is the
@@ -3604,6 +3625,33 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // PvP (gap 7, coop_pvp_native.h CopyLives): a _Pvp copy takes the hit and its reaction, never its death, and
         // a step without a hit gives it back its full life (the attacker sees the game's own flinch on it).
+        if (form_former) {
+            // design-owner5c-u10 L1: the form's contact takes nothing on this copy (the victim's game judges it).
+            static std::atomic<std::uint32_t> form_zeroed_said{0};
+            if (const auto n = form_zeroed_said.fetch_add(1, std::memory_order_relaxed) + 1;
+                n <= 64 || (n & (n - 1)) == 0) {
+                std::uint8_t victim = 0;
+                bool foe = false;
+                for (std::uint8_t m = 1; victim == 0 && m <= coop::protocol::kMaxPlayers; ++m) {
+                    const std::uint64_t body = CoopPuppet::TheDirector().LivePvpActor(m);
+                    std::uint64_t table = 0, life = 0;
+                    if (body != 0 &&
+                        CoopRuntime::Read(body + CoopBossNative::addr::kActorComponents, &table, sizeof table) &&
+                        table != 0 &&
+                        CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &life, sizeof life) &&
+                        life == a) {
+                        victim = m;
+                        foe = CoopFormCopiesGame::FoeCopyOf(body) == m;
+                    }
+                }
+                LOG_INFO(Core, "coop: pvp native: form contact on {}'s {} by {}: sum {} -> 0 (the victim judges; {} so far)",
+                         victim != 0 ? "P" + std::to_string(victim) : std::string("a parked body"),
+                         foe ? "Foe copy" : "copy",
+                         *form_former == 0 ? std::string("our form") : "P" + std::to_string(*form_former) + "'s Foe",
+                         *sum, n);
+            }
+            *sum = 0;
+        }
         if (CoopPvpNative::TheCopyLives().Holds(a)) {
             if (const auto life = life_now()) {
                 if (const auto held = CoopPvpNative::TheCopyLives().Step(a, *life, *sum)) {
@@ -5650,6 +5698,20 @@ static void StartUiWindow() {
     menu.tabs = [] { return hos_coop_menu_tabs(); };
     menu.tab_name = [](int tab) { return hos_coop_menu_tab_name(tab); };
     menu.page = [](int tab, HosCoopMenuPage* out) { return hos_coop_menu_page(tab, out); };
+    // design-menu-ux G6: the page just filled on this thread (CoopPause::HeldPage), its rows' tints and `end`.
+    menu.page_extra = [](int tab, CoopUiIpc::PageExtra* out) {
+        static CoopBoundary::Site site{"coop_menu_page_extra"};
+        return CoopExportGuard::Guard(site, false, [&]() -> bool {
+            if (!g_on || out == nullptr) return false;
+            const std::shared_ptr<const CoopMenuHandoff::Page> page = CoopPause::HeldPage(tab);
+            if (page == nullptr) return false;
+            out->tint.clear();
+            for (const CoopPauseMenu::Row& r : page->view.rows) out->tint.push_back(r.tint);
+            out->player_rgb = page->player_rgb;
+            out->end = page->view.end;
+            return true;
+        });
+    };
     menu.input = [](int tab, int event, int arg, int arg2) { return hos_coop_menu_input(tab, event, arg, arg2); };
     menu.wanted = [] { return hos_coop_menu_wanted(); };
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {

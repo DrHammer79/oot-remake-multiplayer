@@ -181,7 +181,7 @@ PACK_SIZE_MARGIN = 0x1000
 # (`IsPrepareVisibleOff`), so in the player logs every seed copy was made and none was seen.
 # A stand-in is the shootable's model only, with the shared default components the puppet uses:
 # no physics, sensor, attack, AI, effects or sound. It is drawn wherever the hook puts it and can
-# hit nothing (the hook's CoopSpawn::StandIn has the same names; CoopShot_Bomb is in HeldStandIn). A romfs without the source pack
+# hit nothing (the hook's CoopSpawn::StandIn has the same names; CoopShot_Bomb and CoopShot_Bombchu are in HeldStandIn). A romfs without the source pack
 # (the tests' made-up one) gets no stand-in.
 STAND_INS = (
     ("Shootable_DekuSeed", "CoopShot_Seed"),
@@ -195,6 +195,10 @@ STAND_INS = (
     # its physics body's fall between the hook's places and dropped out of the puppet's hands; the
     # stand-in has no body. It keeps the bomb's animations, so its fuse can blink.
     ("Item_Bomb", "CoopShot_Bomb"),
+    # fix-owner5c-u6 (owner5c: "bombchu is invisible in puppets hands"): the bombchu the same way. The game's own
+    # Item_Bombchu fell through the hands (no Lifter holds a copy one), so fix-owner5b-u4 made none while held; the
+    # stand-in (no body) is drawn there. It keeps the bombchu's animations (LiftableExplodeObject_Bombchu).
+    ("Item_Bombchu", "CoopShot_Bombchu"),
     # Issue 85: another player's thrown boomerang. The game's own one made here homed on this
     # game's enemies and hit them.
     ("Weapon_Boomerang", "CoopShot_Boomerang"),
@@ -231,6 +235,7 @@ STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "Re
 # length is its animation set's ChainExtend, issue 85).
 STAND_IN_EXTRA_COMPONENTS = {
     "CoopShot_Bomb": ("ASRef", "ASInfoRef", "AnimationRef"),
+    "CoopShot_Bombchu": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShot_Hook": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShot_HookLong": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopRide_Epona": ("ASRef", "ASInfoRef", "AnimationRef"),

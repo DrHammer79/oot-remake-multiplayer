@@ -320,6 +320,23 @@ public:
                     // button stays live, review-0140-g)
                     driver_.Refused(result != bn::addr::kActionNoSlot);
                 }
+                if (asked_loco_ && asked_verb_ == ef::verb::kWait) {
+                    // design-owner5c-u8 (6): the Wait asks of a DRIFT window (taken / busy / refused).
+                    auto& count = taken                                     ? rest_asks_.taken
+                                  : result == bn::addr::kActionSlotBusy ? rest_asks_.busy
+                                                                        : rest_asks_.refused;
+                    ++count;
+                    const long long answer = static_cast<long long>(result);
+                    if (!taken && result != bn::addr::kActionSlotBusy &&
+                        std::find(wait_refused_noted_.begin(), wait_refused_noted_.end(), answer) ==
+                            wait_refused_noted_.end()) {
+                        // design-owner5c-u8 (5): once per form and answer.
+                        wait_refused_noted_.push_back(answer);
+                        Say("form loco: Wait refused (kind " + std::string(kind_->actor) + ", answer " +
+                            std::to_string(answer) + ", lasting " +
+                            (result != bn::addr::kActionNoSlot ? "yes" : "no") + ")");
+                    }
+                }
                 // design-forms-487 R1 (1): the first carry-on answer of each verb a form, logged; a carry-on is never
                 // sent to the others (their copy repeats the move itself, R1 (6)).
                 if (asked_carry_ && carry_noted_.size() < kCarryNotes &&
@@ -552,6 +569,9 @@ private:
             drift_.Reset();
             drift_noted_ = 0;
             drift_ended_noted_ = 0;
+            rest_asks_ = {};
+            wait_refused_noted_.clear();
+            move_body_noted_ = 0;
             carry_noted_.clear();
             drift_at_.clear();
             drift_off_.clear();
@@ -1125,10 +1145,13 @@ private:
                                 : std::string(", slot player unread")) +
                     ", finished " + (fin.finished ? (*fin.finished ? "yes" : "no") : "unread"));
             }
-        } else if (named && slot_ && !slot_->world &&
-                   (slot_->verb == ef::verb::kWait || slot_->verb == kind_->walk ||
-                    (kind_->run != 0 && slot_->verb == kind_->run)) &&
+        } else if (named && slot_ && !slot_->world && driver_.SlotVariant().empty() &&
+                   (slot_->verb == ef::verb::kWait ||
+                    ((slot_->verb == kind_->walk || (kind_->run != 0 && slot_->verb == kind_->run)) &&
+                     body_speed_ > Drift::kSpeed)) &&
                    (!move_end_at_ || frame_no_ - *move_end_at_ >= kRestLearnFrames)) {
+            // design-owner5c-u8 (4): only under a plain slot ask (Walk:Paralysis holds the walk verb: its Shout is no
+            // rest), and a walk / run frame only while the body moves (the walk's turn-in-place is no rest either).
             if (*command != rest_candidate_) {
                 rest_candidate_ = *command;
                 rest_run_ = 0;
@@ -1187,13 +1210,11 @@ private:
                 (ended->first_not_done ? ", first not-done at frame " + std::to_string(*ended->first_not_done)
                                        : std::string(", never not-done")) +
                 "; clips: " + (clips.empty() ? std::string("none read") : clips) + "; asks " +
-                std::to_string(ended->asks) + (ended->carry_refused ? " (a carry-on was refused)" : "");
-            if (ended->carry_stuck) {
-                // design-forms-487 R1 (5) + B2: asked once only for the rest of this form.
-                Say("form anim: carry-on did not step verb " + VerbText(ended->verb, ended->variant) + " (kind " +
-                    std::string(kind_->actor) + "): " + std::to_string(ended->asks) +
-                    " asks, no clip change, flag never true, result word 4: asked once from now on");
-            }
+                std::to_string(ended->asks) + (ended->carry_refused ? " (a carry-on was refused)" : "") +
+                // design-owner5c-u8 (8): which bound held at its end.
+                "; bound " + (ended->held_bound ? "4x" : "1x") + " (flag now " +
+                (ended->clip_done ? std::string(*ended->clip_done ? "true" : "false") : std::string("unread")) +
+                "), stepped " + (ended->stepped ? "yes" : "no");
             move_end_at_ = frame_no_;  // (F1 (2): no rest clip learned within kRestLearnFrames of a move's end)
             // An ability's end (design-form-move P1 (5), N2's check: its animation; else the kind's count, a row), with
             // the slot record's result word (design-form-actions-all F7 / N1: +0x78, 2 or 3 = finished, read each frame).
@@ -1324,13 +1345,25 @@ private:
                 CoopPuppet::Director::PlayingCommand(guest, form_).value_or(std::string("unread")) + ", body speed " +
                 Fixed(body_speed_) + " m/s" + SpeedClock() + " for " + std::to_string(Drift::kFrames) +
                 " frames; heading " + DriftHeading() + ", facing " + Deg(form_facing_) + "; " + LinkOffText() +
-                "; form masks now " + MasksText(guest) + "; Link controller state " + LinkStateText(guest));
+                "; form masks now " + MasksText(guest) + "; Link controller state " + LinkStateText(guest) +
+                RestAsksText());
         }
         if (drift_.run == 1) {
             drift_from_ = form_at_;  // (where this run started: the ended line's distance and heading)
         }
         if (was_drifting && !drift_.said) {
             DriftEnded(held ? "stick" : moving ? "move" : "slow", run_before);
+        }
+        if (drift_.run == 0) {
+            rest_asks_ = {};  // design-owner5c-u8 (6): counted per DRIFT run (from its first frame)
+        }
+        if (held && driver_.Playing() && move_body_noted_ < 8) {
+            // design-owner5c-u8 (7, P0): the body during a move with the stick held (Appear's slide: its own root
+            // motion, or Link's input reaching his controller under the form).
+            ++move_body_noted_;
+            Say("form move: body during " + VerbText(asked_verb_, asked_variant_) + ": speed " + Fixed(body_speed_) +
+                " m/s, heading " + DriftHeading() + ", facing " + Deg(form_facing_) + ", stick yaw " +
+                (p.stick_yaw ? Fixed(*p.stick_yaw) : std::string("none")) + ", " + LinkOffText());
         }
         if (!held) {
             return;
@@ -1523,7 +1556,24 @@ private:
         char m[24];
         std::snprintf(m, sizeof m, "%.2f", std::sqrt(static_cast<double>(dx * dx + dz * dz)));
         Say("form loco: DRIFT ended: " + std::to_string(frames) + " frames, " + m + " m, heading " +
-            Deg(ef::BearingDeg(dx, dz)) + ", facing " + Deg(form_facing_) + " (ended by: " + by + ")");
+            Deg(ef::BearingDeg(dx, dz)) + ", facing " + Deg(form_facing_) + " (ended by: " + by + ")" + RestAsksText());
+    }
+    // design-owner5c-u8 (6, P0): a DRIFT run's Wait asks (W1: none asked / refused; W2: taken, yet it glides).
+    struct RestAsks {
+        std::uint64_t taken = 0;
+        std::uint64_t busy = 0;
+        std::uint64_t refused = 0;
+    };
+    RestAsks rest_asks_;
+    std::vector<long long> wait_refused_noted_;  // (5): the Wait refusal answers logged this form
+    int move_body_noted_ = 0;                    // (7): the "form move: body during" lines this form
+    std::string RestAsksText() const {
+        char dy[24];
+        std::snprintf(dy, sizeof dy, "%.2f", static_cast<double>(form_at_[1] - drift_from_[1]));
+        return "; Wait asks " + std::to_string(rest_asks_.taken) + " taken, " + std::to_string(rest_asks_.busy) +
+               " busy, " + std::to_string(rest_asks_.refused) + " refused, wait_refused " +
+               (driver_.WaitRefused() ? "yes" : "no") + "; result word " + ResultText(result_word_) + "; dy " + dy +
+               " m";
     }
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
     int hit_refused_noted_ = 0;
