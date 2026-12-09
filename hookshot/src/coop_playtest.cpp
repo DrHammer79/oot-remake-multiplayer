@@ -29,7 +29,9 @@
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
+#include "coop_boss_native.h"  // ActionVerbAt (state: our Link's verb)
 #include "coop_camera.h"
+#include "coop_dbno_body.h"    // TheCrawl().OurBsa
 #include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
@@ -44,6 +46,8 @@
 #include "coop_pause_world.h"
 #include "coop_navi_probe.h"
 #include "coop_playtest_core.h"
+#include "coop_ride.h"    // WeRide
+#include "coop_runtime.h"
 #include "coop_puppet.h"  // row 499: equip_slot_ours (CoopPuppet::TheDirector().EquipSlotOurs)
 #include "coop_talk_text.h"
 #include "coop_teleport_game.h"
@@ -79,6 +83,7 @@ constexpr SocketHandle kNoSocket = -1;
 
 namespace CoopPlaytest {
 namespace {
+static_assert(kVerbSwim == CoopDbno::Body::verb::kSwim && kVerbWaterDive == CoopDbno::Body::verb::kWaterDive);
 
 using namespace std::chrono_literals;
 using CoopModJson::Value;
@@ -366,6 +371,14 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
     {
         auto& store = CoopWorldSnapshot::TheStore();
         out += BodyMember(store.Enabled() ? store.Get() : std::nullopt, WorldListNow());
+    }
+    {
+        // mcp-swim: our Link's main action verb (swimming) and the ride module's read (riding).
+        std::optional<std::int32_t> verb;
+        const std::uint64_t bsa = CoopDbno::Body::TheCrawl().OurBsa();
+        std::int32_t v = 0;
+        if (bsa != 0 && CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(bsa, 0), &v, sizeof v)) verb = v;
+        out += MotionMembers(verb, CoopRide::WeRide());
     }
     {
         const auto camera = CoopCamera::Latest();
