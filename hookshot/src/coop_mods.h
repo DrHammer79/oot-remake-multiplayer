@@ -50,7 +50,6 @@ struct Row {
     bool has_files = false;
     bool has_code = false;
     bool can_switch = false;  // SetOn works; when not, `note` says why
-    bool can_move = false;    // Move works
     std::size_t settings = 0;
     std::string note;         // a problem or a hint in plain English; empty: none
 };

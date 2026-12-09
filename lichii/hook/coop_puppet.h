@@ -1602,6 +1602,8 @@ private:
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
+        CoopLinkSound::NayruFeed nayru;  // fix-owner6-nayru: its body's 'Nayru time left' feed (HeardCall)
+        CoopLinkSound::NayruTimer nayru_timer;  // fix-owner6-nayru-3: its real Player body's Nayru timer (HeardCall)
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
         CoopLinkSound::NaviRed navi_red;  // row 316: their Navi's red (Status_Red), on their fairy
@@ -1662,7 +1664,7 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop, carrier_pose, throw_kind
+        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
@@ -1913,6 +1915,8 @@ private:
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
     int calls_ = 0;  // this frame
     bool own_asked_ = false;      // OwnState asked this frame
+    bool our_nayru_asked_ = false;  // fix-owner6-nayru-4: OurNayruNext asked this frame
+    CoopLinkSound::OurNayru our_nayru_;  // fix-owner6-nayru-4: our Link's Nayru timer across remakes
     std::size_t own_next_ = 0;    // the CoopPuppetOwn::kSlots index asked next
     std::size_t own_index_ = 0;   // the one a Pending::own_state call asks
     std::size_t first_slot_ = 0;  // where this frame's Step starts (round robin)
