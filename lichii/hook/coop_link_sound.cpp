@@ -1090,6 +1090,52 @@ void NayruTimerDropped(NayruTimer& timer) {
     timer.asked = NayruTimer::Ask::none;  // asked again next HeardCall
 }
 
+std::optional<CoopPuppet::Call> OurNayruNext(OurNayru& our, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                             std::uint64_t link, bool remote_on,
+                                             const std::function<void(const std::string&)>& say) {
+    if (remote_on) {
+        our.remote = true;
+    }
+    const std::uint64_t part = PlayerPart(guest, link);
+    float frames = 0.0f;
+    if (main_base == 0 || part == 0 || !guest.Read(part + addr::kNayruTimer, &frames, sizeof frames) ||
+        !std::isfinite(frames)) {
+        return std::nullopt;  // no Link now (a load): the old part's last timer is kept
+    }
+    CoopPuppet::Call c;
+    c.function = main_base + addr::kNayruStop;
+    c.x[0] = part;
+    if (our.stop_part != 0) {
+        if (our.stop_part == part && frames > 0.0f) {
+            return c;  // the stop was not made: asked again
+        }
+        our.stop_part = 0;
+    }
+    if (part == our.part) {
+        our.last = frames;
+        return std::nullopt;
+    }
+    const bool seen_before = our.part != 0;
+    const float old = our.last;
+    const bool remote = our.remote;
+    our.part = part;
+    our.last = frames;
+    our.remote = remote_on;
+    if (!seen_before || old > 0.0f || frames <= 0.0f || !remote) {
+        return std::nullopt;  // our own spell carried over (the game's restore), or nothing of theirs
+    }
+    our.stop_part = part;
+    if (say) {
+        say("coop: nayru: our Link made again with " + std::to_string(frames) +
+            " frames of Nayru's Love we did not cast (another player's spell in PlayerStatus): the game's stop on it");
+    }
+    return c;
+}
+
+void OurNayruFinish(OurNayru& our) {
+    our.stop_part = 0;
+}
+
 Player::Cells EffectCells() {
     Player::Cells c;
     c.asset = block::kEffectAsset;

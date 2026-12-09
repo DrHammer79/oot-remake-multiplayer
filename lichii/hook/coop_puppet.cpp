@@ -475,6 +475,20 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
             return call;
         }
     }
+    // fix-owner6-nayru-4: our Link made again with another player's Nayru time (the shared PlayerStatus value their
+    // body's countdown writes): the game's stop on our new part, once. Never on our own cast (see OurNayruNext).
+    if (!our_nayru_asked_) {
+        our_nayru_asked_ = true;
+        const bool remote_on = std::any_of(slots_.begin(), slots_.end(),
+                                           [](const Slot& s) { return s.nayru_timer.on; });
+        if (auto call = CoopLinkSound::OurNayruNext(our_nayru_, guest, input_.main_base,
+                                                    CoopPose::FindPlayer(guest, input_.main_base), remote_on,
+                                                    [this](const std::string& line) { Say(line); })) {
+            pending_ = Pending::our_nayru;
+            ++calls_;
+            return call;
+        }
+    }
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
@@ -732,8 +746,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     calls_ = 0;
     own_asked_ = false;
-    if (pending_ == Pending::own_state) {
-        pending_ = Pending::none;  // not made: asked again this frame
+    our_nayru_asked_ = false;
+    if (pending_ == Pending::own_state || pending_ == Pending::our_nayru) {
+        pending_ = Pending::none;  // not made: asked again this frame (our_nayru_.stop_part kept)
     }
     first_slot_ = slots_.empty() ? 0 : (first_slot_ + 1) % slots_.size();
     if (const std::uint32_t reset = native_reset_.exchange(0, std::memory_order_relaxed); reset != 0) {
@@ -1661,6 +1676,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         pending_ = Pending::none;
         return;
     }
+    if (pending_ == Pending::our_nayru) {
+        CoopLinkSound::OurNayruFinish(our_nayru_);
+        pending_ = Pending::none;
+        return;
+    }
     Slot& slot = SlotFor(pending_slot_);
     const std::string who = "P" + std::to_string(slot.number);
     switch (pending_) {
@@ -1980,6 +2000,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         break;
     case Pending::own_state:  // taken above
+    case Pending::our_nayru:  // taken above
     case Pending::none:
         break;
     }
