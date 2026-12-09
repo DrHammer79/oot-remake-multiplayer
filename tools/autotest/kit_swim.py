@@ -35,6 +35,8 @@ MAX_FRAMES = 600
 CHUNK = 8
 STUCK_LOOKS = 4
 RIDE_STUCK_LOOKS = 8       # a standing horse turns and speeds up slowly (#388: 0.3 m in 32 frames)
+RIDE_STALL_FRAMES = 60     # on the horse: moved less than RIDE_STALL_M in this many frames is `stuck` (NEXT104: a
+RIDE_STALL_M = 0.5         # rocky corner held her ~200 frames while each look still crept a little nearer)
 RIDE_CHUNK = 30            # frames per push on the horse: she turns on the spot first (her place does not change)
 STEP_M = 0.1              # a look that brings Link less than this nearer made no progress
 EPONA = "Animal_Epona_Adult"   # the horse actor (test_epona.py EPONA)
@@ -78,10 +80,12 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
         return km._out(out, "not " + word, "the state's `%s` is false: Link is not %s" % (key, word), st)
     watch = km._Watch(st)
     still, best = 0, None
+    seen = []   # (riding: the horse's own places only, [frames, x, y, z]; never Link's sampled pos)
     stuck_looks = RIDE_STUCK_LOOKS if key == "riding" else STUCK_LOOKS
     while True:
         st = km._st(client)
-        pos = (locate(st) if locate else None) or km._pos(st)
+        found = locate(st) if locate else None
+        pos = found or km._pos(st)
         if pos is None:
             return km._out(out, "stuck", pc.no_position_reason(st), st)
         dist = math.hypot(x - pos[0], z - pos[2])
@@ -94,6 +98,12 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
         if _flag(st, key) is False:
             return km._out(out, "left", "the state's `%s` went false at %.2f m from the point (%s)" % (
                 key, dist, "out of the water" if key == "swimming" else "off the horse"), st)
+        if key == "riding" and found:
+            seen.append([out["frames"], pos[0], pos[1], pos[2]])
+            stall = _stalled(seen)
+            if stall is not None:
+                return km._out(out, "stuck", "the horse moved %.2f m in the last %d frames (%.2f m left): blocked (a "
+                               "wall, a ledge) or not walking" % (stall[0], stall[1], dist), st)
         if best is not None and dist > best - STEP_M:
             still += 1
             if still >= stuck_looks:
@@ -128,6 +138,20 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
         if isinstance(r, dict):   # (what the pad hook did: the in-game check reads these when nothing moves)
             out["move"] = {k: r.get(k) for k in ("reads", "no_camera", "stick", "view")}
         out["frames"] += n
+
+
+def _stalled(trace):
+    """(metres, frames) when the newest trace point is under RIDE_STALL_M from the newest point at least
+    RIDE_STALL_FRAMES frames older; None while she moves, the trace is shorter, or she has not yet got going (moved
+    RIDE_STALL_M from the first point: a standing horse turns on the spot and speeds up slowly)."""
+    f1, x1, _, z1 = trace[-1]
+    if not any(math.hypot(x - trace[0][1], z - trace[0][3]) >= RIDE_STALL_M for _, x, _, z in trace):
+        return None
+    for f0, x0, _, z0 in reversed(trace[:-1]):
+        if f1 - f0 >= RIDE_STALL_FRAMES:
+            moved = math.hypot(x1 - x0, z1 - z0)
+            return (moved, f1 - f0) if moved < RIDE_STALL_M else None
+    return None
 
 
 def swim(client, x, z, tolerance=0.8, max_frames=MAX_FRAMES, chunk=CHUNK):
