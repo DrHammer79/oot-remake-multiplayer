@@ -3505,6 +3505,20 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 }
             }
         }
+        // design-owner5c-u10 (coop_pvp_native.h FormSwings): one judge for a form's hit, the victim's game. A _Pvp copy
+        // (a Link copy, or a formed player's Foe copy: their LivePvpActor, CopyLives holds it) hit by our form or a piece
+        // it holds, or by a Foe copy or its piece, takes nothing here (the sum is set to 0 at the CopyLives step below:
+        // no flinch); the victim's PVP_HURT replays the game's hit on it when the hit really landed. Read only on a
+        // frame with damage that is not our own replay.
+        std::optional<std::uint8_t> form_former;
+        if (*sum > 0 && replay_taken == CoopHitReplay::kNoId && CoopPvpNative::TheCopyLives().Holds(a)) {
+            CoopPvpNative::CopyRecord rec{};
+            if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
+                CoopPvpNative::RecordHasAttack(rec)) {
+                BridgeGuest guest;
+                form_former = CoopObjects::FormerOfAttacker(guest, CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead));
+            }
+        }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
         // The record holds an attack for this one frame (the next step takes the emptied slot) and the walk runs
         // every two, so the walk read half of the hits with no count, no kind and no strength. The count is the
@@ -3516,6 +3530,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             CoopPvpNative::CopyStepHit hit;
             hit.life = a;
             hit.sum = *sum;
+            hit.form_zeroed = form_former.has_value();
             if (std::int32_t hurt = 0; CoopRuntime::Read(a + CoopPvpNative::kCopyLifeHurt, &hurt, sizeof hurt)) {
                 hit.sum = hurt;
             }
@@ -3607,6 +3622,33 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // PvP (gap 7, coop_pvp_native.h CopyLives): a _Pvp copy takes the hit and its reaction, never its death, and
         // a step without a hit gives it back its full life (the attacker sees the game's own flinch on it).
+        if (form_former) {
+            // design-owner5c-u10 L1: the form's contact takes nothing on this copy (the victim's game judges it).
+            static std::atomic<std::uint32_t> form_zeroed_said{0};
+            if (const auto n = form_zeroed_said.fetch_add(1, std::memory_order_relaxed) + 1;
+                n <= 64 || (n & (n - 1)) == 0) {
+                std::uint8_t victim = 0;
+                bool foe = false;
+                for (std::uint8_t m = 1; victim == 0 && m <= coop::protocol::kMaxPlayers; ++m) {
+                    const std::uint64_t body = CoopPuppet::TheDirector().LivePvpActor(m);
+                    std::uint64_t table = 0, life = 0;
+                    if (body != 0 &&
+                        CoopRuntime::Read(body + CoopBossNative::addr::kActorComponents, &table, sizeof table) &&
+                        table != 0 &&
+                        CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &life, sizeof life) &&
+                        life == a) {
+                        victim = m;
+                        foe = CoopFormCopiesGame::FoeCopyOf(body) == m;
+                    }
+                }
+                LOG_INFO(Core, "coop: pvp native: form contact on {}'s {} by {}: sum {} -> 0 (the victim judges; {} so far)",
+                         victim != 0 ? "P" + std::to_string(victim) : std::string("a parked body"),
+                         foe ? "Foe copy" : "copy",
+                         *form_former == 0 ? std::string("our form") : "P" + std::to_string(*form_former) + "'s Foe",
+                         *sum, n);
+            }
+            *sum = 0;
+        }
         if (CoopPvpNative::TheCopyLives().Holds(a)) {
             if (const auto life = life_now()) {
                 if (const auto held = CoopPvpNative::TheCopyLives().Step(a, *life, *sum)) {

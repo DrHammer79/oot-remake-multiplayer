@@ -142,8 +142,29 @@ float YawDegrees(const Rows& rows) {
     return static_cast<float>(std::atan2(rows[2], rows[8]) * 180.0 / 3.14159265358979323846);
 }
 
+FoeMiss FoeMissWhy(std::optional<std::int32_t> life_before, bool guard_on) {
+    if (life_before && *life_before <= 0) {
+        return FoeMiss::downed;
+    }
+    return guard_on ? FoeMiss::guard : FoeMiss::no_damage;
+}
+
 std::optional<proto::PvpHurt> HurtOf(const FoeHit& h) {
-    if (h.player == 0 || h.player > proto::kMaxPlayers || h.amount <= 0) {
+    if (h.player == 0 || h.player > proto::kMaxPlayers) {
+        return std::nullopt;
+    }
+    if (h.miss) {
+        if (*h.miss != FoeMiss::guard) {
+            return std::nullopt;
+        }
+        proto::PvpHurt guarded;
+        guarded.attacker = h.player;
+        guarded.amount = 0;
+        guarded.life = std::clamp<std::int32_t>(h.life_after.value_or(0), 0, proto::kMaxPvpLife);
+        guarded.flags = proto::pvp_hurt::guarded;
+        return guarded;
+    }
+    if (h.amount <= 0) {
         return std::nullopt;
     }
     proto::PvpHurt hurt;
@@ -160,6 +181,16 @@ std::string FoeHitLine(const FoeHit& h, std::string_view kind) {
     return "form foe: P" + std::to_string(h.player) + "'s " + (kind.empty() ? std::string("form") : std::string(kind)) +
            " hit our " + (h.on_form ? "form" : "Link") + ": " + std::to_string(h.amount) + " quarters, strength " +
            strength + ", life " + (h.life_after ? std::to_string(*h.life_after) : std::string("not read"));
+}
+
+std::string FoeMissLine(const FoeHit& h, std::string_view kind) {
+    const char* why = !h.miss                         ? "no damage"
+                      : *h.miss == FoeMiss::downed    ? "downed"
+                      : *h.miss == FoeMiss::guard     ? "guard"
+                                                      : "no damage";
+    return "form foe: P" + std::to_string(h.player) + "'s " + (kind.empty() ? std::string("form") : std::string(kind)) +
+           " touched our " + (h.on_form ? "form" : "Link") + ": sum " + std::to_string(std::min(h.amount, 0)) + " (" +
+           why + ")";
 }
 
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
