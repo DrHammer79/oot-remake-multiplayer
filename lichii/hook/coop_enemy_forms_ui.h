@@ -71,8 +71,9 @@ using ProgressFn = std::function<std::optional<Count>(std::string_view enemy)>;
 // The strip: Link first, then each of `kinds` (the forms table, in its order; Link entries in it are skipped) whose
 // actor the installed pack has (`pack_forms`, CoopEnemyForms::PackFormsIn) and that `unlocked` allows. A kind listed
 // twice is listed once. design-form-unlock-counts phase 3, with `progress`: each entry carries its count, and after
-// the unlocked kinds come the kinds on the way (1 <= kills < needed, not unlocked; never-killed kinds are not listed),
-// `locked`, in the table's order.
+// the unlocked kinds come the kinds on the way (1 <= kills < needed, not unlocked), then the kinds not killed yet
+// (0 < needed; fix-owner7-forms-hold: so the menu opens on a save with nothing killed), all `locked`, each group in
+// the table's order. A kind whose count was not read is not listed.
 std::vector<Entry> StripEntries(const std::vector<Entry>& kinds, const std::set<std::string>& pack_forms,
                                 const UnlockedFn& unlocked, const ProgressFn& progress = nullptr);
 // How many entries can be taken (Link and the unlocked kinds: every entry not `locked`).

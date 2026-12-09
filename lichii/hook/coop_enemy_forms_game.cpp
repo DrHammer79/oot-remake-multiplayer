@@ -2053,7 +2053,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         for (const ui::Entry& e : entries) {
             locked.push_back(e.locked);
         }
-        strip_kinds = ui::Takeable(entries) - 1;  // (armed only when there is a form to take; Link not counted)
+        // (armed when the menu has a form to show, takeable or not: fix-owner7-forms-hold, owner 12-09: with nothing
+        // unlocked a hold did nothing at all; now it opens on Link with each kind's "kills/needed", a pick of one
+        // refused as before. Link not counted.)
+        strip_kinds = entries.size() - 1;
         std::lock_guard lock(s.pad_mutex);
         if (s.strip.Open()) {
             // (a kind reached its number while the strip shows: it moves up among the forms; the cursor stays on it)
