@@ -26,7 +26,9 @@ TEST_CASE("heroes villains possess: our ask answered") {
     using S = proto::PossessStatus;
     CHECK(hp::ActFor(State(2, 7, S::possessed), 2, Id(7), std::nullopt) == hp::Act::take);
     CHECK(hp::ActFor(State(2, 7, S::refused), 2, Id(7), std::nullopt) == hp::Act::refused);
-    CHECK(hp::ActFor(State(2, 8, S::possessed), 2, Id(7), std::nullopt) == hp::Act::none);  // not what we asked
+    CHECK(hp::ActFor(State(2, 8, S::possessed), 2, Id(7), std::nullopt) == hp::Act::stale);  // not what we asked
+    // A take that comes after our ask's timeout is released at once (the server would keep the lock).
+    CHECK(hp::ActFor(State(2, 7, S::possessed), 2, std::nullopt, std::nullopt) == hp::Act::stale);
     CHECK(hp::ActFor(State(2, 7, S::possessed), 0, Id(7), std::nullopt) == hp::Act::none);  // not in a session
 }
 
@@ -51,9 +53,13 @@ TEST_CASE("heroes villains possess: the messages and the killer") {
     CHECK(ask.kind == "Enemy_Stalchild");
     CHECK(ask.life == 0xffff);
     CHECK(ask.at[2] == 3.0f);
-    CHECK(hp::Ended(Id(7), false, 4).killer == 0);
-    CHECK(hp::Ended(Id(7), true, 4).status == proto::PossessStatus::died);
-    CHECK(hp::Ended(Id(7), true, 4).killer == 4);
+    CHECK(hp::Ended(Id(7), false, 4, true).killer == 0);
+    CHECK(hp::Ended(Id(7), true, 4, false).status == proto::PossessStatus::died);
+    CHECK(hp::Ended(Id(7), true, 4, false).killer == 4);
+    CHECK(hp::Ended(Id(7), true, 4, false).reason == proto::PossessReason::none);
+    // The player's own press is reason none (held 3 s after a hit); a door, a zone, an event or a gone enemy forced.
+    CHECK(hp::Ended(Id(7), false, 0, true).reason == proto::PossessReason::none);
+    CHECK(hp::Ended(Id(7), false, 0, false).reason == proto::PossessReason::forced);
     hp::LastHit hit;
     CHECK(hit.Killer(100) == 0);
     hit.Note(3, 1000);
@@ -64,4 +70,25 @@ TEST_CASE("heroes villains possess: the messages and the killer") {
 TEST_CASE("heroes villains possess: the Villain variant's actor name") {
     CHECK(CoopEnemyForms::VillainActor("CoopForm_Stalchild") == "CoopFormVillain_Stalchild");
     CHECK(CoopEnemyForms::VillainActor("Enemy_Moblin") == "Enemy_Moblin");
+}
+
+TEST_CASE("heroes villains possess: the press is held 3 s after a hit, the game's ends never") {
+    const std::uint64_t until = 1000 + CoopEnemyForms::kPossessNoLeaveMs;
+    CHECK(CoopEnemyForms::PressHeld(true, false, 1000, until));
+    CHECK(CoopEnemyForms::PressHeld(true, false, until - 1, until));
+    CHECK_FALSE(CoopEnemyForms::PressHeld(true, false, until, until));
+    CHECK_FALSE(CoopEnemyForms::PressHeld(true, true, 1000, until));   // EndForm (a gone enemy, the server)
+    CHECK_FALSE(CoopEnemyForms::PressHeld(false, false, 1000, until)); // a plain form
+}
+
+TEST_CASE("heroes villains possess: the form's death does not down the Villain") {
+    CHECK(CoopEnemyForms::OwesLethalLoss(CoopEnemyForms::Leave::form_dead, false));
+    CHECK_FALSE(CoopEnemyForms::OwesLethalLoss(CoopEnemyForms::Leave::form_dead, true));
+    CHECK_FALSE(CoopEnemyForms::OwesLethalLoss(CoopEnemyForms::Leave::button, false));
+}
+
+TEST_CASE("heroes villains possess: our copies are shown again when we leave the session") {
+    CHECK_FALSE(hp::ShowCopy(false, 2));
+    CHECK(hp::ShowCopy(true, 2));
+    CHECK(hp::ShowCopy(false, 0));
 }

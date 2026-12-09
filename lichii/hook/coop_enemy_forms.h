@@ -632,6 +632,18 @@ enum class Leave : std::uint8_t {
     form_dead,    // design-form-damage D1: the form's own life ran out and its death ended (Link down, as any killing hit)
 };
 std::string_view LeaveName(Leave l);
+// design-form-damage D1: a form that died owes Link's lethal loss, but not a Heroes vs Villains possession's (the
+// Villain is not hurt: docs/heroes-villains.md step 5; the taken enemy dies in its place).
+constexpr bool OwesLethalLoss(Leave l, bool possession) {
+    return l == Leave::form_dead && !possession;
+}
+// Heroes vs Villains: the player's own end of a possession (the forms button, a strip pick) waits while a hit on the
+// form is under 3 s old (`until`: the hit's time + 3 s). An end the game asks (EndForm: a gone enemy, the server) is
+// never held.
+inline constexpr std::uint64_t kPossessNoLeaveMs = 3000;  // (the server's HeroesVillains::kLeaveHitUs)
+constexpr bool PressHeld(bool possession, bool asked_end, std::uint64_t now_ms, std::uint64_t until_ms) {
+    return possession && !asked_end && now_ms < until_ms;
+}
 struct World {
     bool toggle = false;
     std::optional<std::int32_t> link_life;

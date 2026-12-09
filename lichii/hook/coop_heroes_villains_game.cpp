@@ -109,7 +109,8 @@ public:
         for (const proto::PossessState& m : in) {
             OnState(m, self, now);
         }
-        if (auto c = Copies(guest, enemies, main)) {
+        if (self == 0) OutOfSession();
+        if (auto c = Copies(guest, enemies, main, self)) {
             return c;
         }
         switch (state_) {
@@ -134,7 +135,8 @@ private:
         std::int32_t life = 0;
         bool form_seen = false;
         bool died = false;
-        bool server_ended = false;  // the server ended it (leash, round): no message back
+        bool server_ended = false;  // the server ended it (leash, round) or we left the session: no message back
+        bool by_press = false;      // the player's own forms-button end (reason none; any other end is forced)
         std::uint64_t since_ms = 0;
     };
     struct Copy {  // another player's possession: our copy of the enemy hidden
@@ -177,6 +179,11 @@ private:
         case hp::Act::dead_copy:
             if (auto it = copies_.find(m.id); it != copies_.end()) it->second.show = true;
             break;
+        case hp::Act::stale:
+            // A take we no longer wait for (after our ask's timeout): the server holds it, the others hide the enemy.
+            Say("late take of " + std::to_string(m.id.value) + ": released");
+            Send(hp::Ended(m.id, false, 0, false));
+            break;
         case hp::Act::none:
             // Our own release turned down (hit just before it): asked again a little later.
             if (m.player_number == self && m.status == proto::PossessStatus::possessed && release_sent_) {
@@ -187,12 +194,27 @@ private:
         }
     }
 
+    // Out of the session: no more ends come. Our copies shown again (Copies), our own possession ended here.
+    void OutOfSession() {
+        asked_.reset();
+        go_ = false;
+        if (!taken_) return;
+        if (release_sent_ && state_ == State::idle) {
+            release_sent_ = false;
+            taken_.reset();
+        } else if (!taken_->server_ended) {
+            taken_->server_ended = true;
+            CoopEnemyFormsGame::EndForm();
+        }
+    }
+
     // Other players' possessions: our copy's brain verb 62 while possessed, its old verb after.
     std::optional<CoopPuppet::Call> Copies(CoopPuppet::Guest& guest, const std::vector<Seen>& enemies,
-                                           std::uint64_t main) {
+                                           std::uint64_t main, std::uint8_t self) {
         if (state_ != State::idle && state_ != State::possessing) return std::nullopt;
         for (auto it = copies_.begin(); it != copies_.end();) {
             Copy& c = it->second;
+            c.show = hp::ShowCopy(c.show, self);
             if (c.actor == 0) {
                 for (const Seen& e : enemies) {
                     if (e.id && *e.id == it->first) c.actor = e.actor;
@@ -248,7 +270,7 @@ private:
                                          std::uint64_t main) {
         if (release_sent_ && release_again_ms_ != 0 && now >= release_again_ms_) {
             release_again_ms_ = 0;
-            Send(hp::Ended(taken_->id, taken_->died, 0));
+            Send(hp::Ended(taken_->id, taken_->died, 0, taken_->by_press));
         }
         if (release_sent_ && now - release_at_ms_ > hp::kReleaseWaitMs) {  // no answer: given up
             release_sent_ = false;
@@ -362,6 +384,8 @@ private:
             Say("the Villain form did not start in 5 s: " + t.name + " is put back");
         } else if (started || !t.form_seen) {
             return std::nullopt;
+        } else {
+            t.by_press = !t.died && CoopEnemyFormsGame::LastLeave() == ef::Leave::button;
         }
         if (seen) {
             if (auto c = Place(guest, t.actor, seen->at, t.form_at, main)) {
@@ -385,6 +409,10 @@ private:
             state_ = copy_return_;
             return std::nullopt;
         case State::hiding: {
+            if (taken_->server_ended) {  // ended while it was being hidden: no form, the enemy back
+                Say("the possession ended before the form: " + taken_->name + " is put back");
+                return Resume(main);
+            }
             const std::array<float, 3> at = taken_->form_at;
             if (!CoopEnemyFormsGame::StartFor(taken_->name, true, &at)) {
                 Say("the Villain form was refused at once: " + taken_->name + " is put back");
@@ -424,7 +452,7 @@ private:
                 killer = s.last_hit.Killer(now);
                 s.last_hit.Reset();
             }
-            Send(hp::Ended(t.id, t.died, killer));
+            Send(hp::Ended(t.id, t.died, killer, t.by_press));
             Say(std::string(t.died ? "died" : "released") + ": " + t.name + " at " + At(t.form_at) +
                 (t.died ? ", killer P" + std::to_string(killer) : std::string()));
             release_sent_ = true;
@@ -517,6 +545,7 @@ void NoteFormHit(std::uint8_t player) noexcept {
     Shared& s = TheShared();
     std::lock_guard lock(s.mutex);
     s.last_hit.Note(player, NowMs());
+    CoopEnemyFormsGame::HoldPress();  // (held only while a possession's form is on)
 }
 
 }  // namespace CoopHvGame

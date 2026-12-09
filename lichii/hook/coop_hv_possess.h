@@ -24,6 +24,7 @@ enum class Act : std::uint8_t {
     hide_copy,    // another player's, possessed: our copy of the enemy hidden
     show_copy,    // another player's, released: our copy back (the owner's place follows by the object sync)
     dead_copy,    // another player's, died: our copy back too; its death comes by the object sync
+    stale,        // ours, possessed, but not what we wait for (it came after our ask's timeout): released at once
 };
 
 // `self` 0: not in a session (nothing). `asked`: the id of our open POSSESS_ASK, `taken`: the id of our possession.
@@ -34,7 +35,7 @@ inline Act ActFor(const proto::PossessState& m, std::uint8_t self, const std::op
         switch (m.status) {
         case proto::PossessStatus::possessed:
             if (taken && *taken == m.id) return Act::none;  // (our own release turned down after a hit: still in)
-            return asked && *asked == m.id ? Act::take : Act::none;
+            return asked && *asked == m.id ? Act::take : Act::stale;
         case proto::PossessStatus::refused:
             return asked && *asked == m.id ? Act::refused : Act::none;
         case proto::PossessStatus::released:
@@ -52,6 +53,12 @@ inline Act ActFor(const proto::PossessState& m, std::uint8_t self, const std::op
     return Act::none;
 }
 
+// Our copy of another player's possessed enemy is shown again once that possession ended (`ended`) or once we are
+// out of the session (`self` 0: no one tells us its end any more).
+inline bool ShowCopy(bool ended, std::uint8_t self) {
+    return ended || self == 0;
+}
+
 inline proto::PossessAsk Ask(const proto::ObjectId& id, std::string kind, const std::array<float, 3>& at,
                              std::int32_t life) {
     proto::PossessAsk m;
@@ -62,13 +69,15 @@ inline proto::PossessAsk Ask(const proto::ObjectId& id, std::string kind, const 
     return m;
 }
 
-// The Villain's own end: released (its press, reason none) or died (`killer`: the last Hero to hit the form within
-// kKillerMs; 0 nobody, the server also clears a killer that is not a Hero).
-inline proto::PossessState Ended(const proto::ObjectId& id, bool died, std::uint8_t killer) {
+// The Villain's end: died (`killer`: the last Hero to hit the form within kKillerMs; 0 nobody, the server also clears
+// a killer that is not a Hero) or released. A release by the player's own press (`by_press`: the forms button) is
+// reason none, which the server holds 3 s after a hit; every other release (a door, a loading zone, an event, the
+// enemy gone, the form never made) is reason forced, taken at once.
+inline proto::PossessState Ended(const proto::ObjectId& id, bool died, std::uint8_t killer, bool by_press) {
     proto::PossessState m;
     m.id = id;
     m.status = died ? proto::PossessStatus::died : proto::PossessStatus::released;
-    m.reason = proto::PossessReason::none;
+    m.reason = died || by_press ? proto::PossessReason::none : proto::PossessReason::forced;
     m.killer = died ? killer : 0;
     return m;
 }
