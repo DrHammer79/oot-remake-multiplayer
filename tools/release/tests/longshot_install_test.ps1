@@ -553,25 +553,40 @@ public static class FakeLongshot {
     $kitF = @('OoT Character Select', 'coop-puppet')
     Check ((Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>$null) -eq 0 -and -not (Test-Path -LiteralPath $calls)) 'code (g): no exefs, no call'
     Write-File (Join-Path $csKit 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') 'ips'
+    # (fix-owner5b-u3, review CHANGES 1: the kit accepts only its own code, pinned: Character Select's code_sha256=)
+    $gKit = Join-Path $root 'g-kit'
+    $gIps = (Get-FileHash -LiteralPath (Join-Path $csKit 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-File (Join-Path $gKit 'hookshot\CHARACTER-SELECT.txt') ("release=v1`nurl=https://example.invalid/cs`nzip=CS.zip`nzip_sha256=$('0' * 64)`nzip_folder=CS/mods/OoT Character Select`nfolder=OoT Character Select`noverlay_url=https://example.invalid/c.json`noverlay_sha256=$('1' * 64)`ncode_sha256=$gIps`n")
     $asks = '[{"id": "local/coop-puppet", "kind": "manual", "trust": {"accepted": true, "asks": false}, "sha256": null}, {"id": "local/OoT Character Select", "kind": "files", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}]'
     $env:FAKE_INSTALLED = $asks
     $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>&1)
+    Check ("$($said[-1])" -eq '0' -and -not ((Read-Text $calls) -match '\|allow\|') -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'code the kit did not put there')) 'code (g): no kit pin (no code_sha256): not accepted by the kit, said'
+    Remove-Item -LiteralPath $calls -Force
+    Write-File (Join-Path $csKit 'exefs\other.ips') 'foreign'
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
+    Check ("$($said[-1])" -eq '0' -and -not ((Read-Text $calls) -match '\|allow\|') -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'did not put there \(other\.ips\)')) 'code (g): a foreign .ips beside the kit''s code: no allow call, the file named'
+    Remove-Item -LiteralPath (Join-Path $csKit 'exefs\other.ips') -Force
+    Remove-Item -LiteralPath $calls -Force
+    $packIps = Join-Path $PSScriptRoot '..\..\puppet_pack\charsel\data\charsel-native.ips'
+    Check ((Get-FileHash -LiteralPath $packIps -Algorithm SHA256).Hash.ToLowerInvariant() -eq $script:SquadalaPackCodeSha256) 'code (g): the pack''s pinned code is charsel-native.ips as the repo has it'
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ })
     Check ("$($said[-1])" -eq '1' -and $cl.Count -eq 2 -and $cl[0] -eq "6:mod|--profile|$p4|--output|json|installed" -and $cl[1] -eq "10:mod|--profile|$p4|--output|json|allow|local/OoT Character Select|--yes|--sha256|ab12") "code (g): installed, then allow with Longshot's hash [$($cl -join ' / ')]"
     Check ((($said | ForEach-Object { "$_" }) -join "`n") -match 'OoT Character Select: its code patch accepted') 'code (g): said'
     Remove-Item -LiteralPath $calls -Force
     $env:FAKE_INSTALLED = $asks.Replace('"accepted": false, "asks": true', '"accepted": true, "asks": false')
-    $n = Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>$null
+    $n = Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>$null
     Check ($n -eq 0 -and @((Read-Text $calls) -split "`n" | Where-Object { $_ }).Count -eq 1) 'code (g): accepted already: no allow'
     Remove-Item -LiteralPath $calls -Force
     $env:FAKE_INSTALLED = $asks
     $env:FAKE_ALLOW_FAIL = 'local/OoT Character Select'
-    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF 6>&1)
+    $said = @(Approve-SquadalaKitModCode $exeP $p4 'c' $kitF $gKit 6>&1)
     $env:FAKE_ALLOW_FAIL = ''
     Check ("$($said[-1])" -eq '0' -and ((($said | ForEach-Object { "$_" }) -join "`n") -match 'OoT Character Select: its code patch was not accepted \(content_changed: local/OoT Character Select: its files are not the ones shown\)\. Accept it in the Mods tab\.')) 'code (g): refused: one line, the start goes on'
     # (the start: the kit's mods' code accepted after their switch, before the one build; here the pack's own exefs)
     Set-P1Profile '{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true}' -Folder
-    Write-File (Join-Path $p4 'mods\coop-puppet\exefs\x.ips') 'ips'
+    New-Item -ItemType Directory -Force -Path (Join-Path $p4 'mods\coop-puppet\exefs') | Out-Null
+    Copy-Item -LiteralPath $packIps -Destination (Join-Path $p4 'mods\coop-puppet\exefs\x.ips') -Force   # (the kit's own pack code)
     $env:FAKE_INSTALLED = '[{"id": "local/coop-puppet", "kind": "files", "trust": {"accepted": false, "asks": true}, "sha256": "cd34"}]'
     $r = Invoke-P1Start
     $env:FAKE_INSTALLED = ''
@@ -1165,6 +1180,43 @@ nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x010
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# owner5c symptom 2: the v4 start puts your own tunic files into the profile's co-op pack (Set-SquadalaSelfTunic), as
+# the 0.13 start's Use-KitPuppetPack: without the own tile the game's start merge leaves Character Select's Link models
+# on the game's shared tunic and your colour never shows on your own Link.
+$stRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sq-selftunic-' + [guid]::NewGuid().ToString('N'))
+try {
+    $stProfile = Join-Path $stRoot 'profile'
+    $stPack = Join-Path $stProfile 'mods\coop-puppet'
+    $stTile = Join-Path $stPack 'romfs\Tex\Angin_Tile_S_Alb.bntx.zs'
+    $savedColor = $env:LICHII_COOP_COLOR; $savedSelf = $env:LICHII_COOP_SELF_TUNIC; $savedTunics = $env:LICHII_COOP_TUNICS
+    Remove-Item env:LICHII_COOP_TUNICS -ErrorAction SilentlyContinue
+    $env:LICHII_COOP_SELF_TUNIC = 'stale'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq '' -and -not $env:LICHII_COOP_SELF_TUNIC) 'self tunic v4: no pack in the profile: nothing, the switch cleared'
+    Write-File (Join-Path $stPack 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
+    Write-File (Join-Path $stPack 'coop_self\red.Angin_Tile_S_Alb.bntx.zs') 'REDS'
+    Write-File (Join-Path $stPack 'coop_look\green.bin') 'LOOK'
+    Write-File (Join-Path $stPack 'coop_puppet.json') ('{"tunics":{"green":"x","red":"y"},"look_files":{"green":"coop_look/green.bin"},' +
+        '"self_files":{"green":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/green.Angin_Tile_S_Alb.bntx.zs"},' +
+        '"red":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/red.Angin_Tile_S_Alb.bntx.zs"}}}')
+    $env:LICHII_COOP_COLOR = 'red'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'green' -and (Read-Text $stTile) -eq 'GREENS' -and $env:LICHII_COOP_SELF_TUNIC -eq 'green') 'self tunic v4: the pack paints: green''s own tile put in whatever the colour, LICHII_COOP_SELF_TUNIC green'
+    Remove-Item -LiteralPath (Join-Path $stPack 'coop_look\green.bin')
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'red' -and (Read-Text $stTile) -eq 'REDS') 'self tunic v4: an older pack (no green.bin): your colour''s tile'
+    $env:LICHII_COOP_COLOR = $savedColor; $env:LICHII_COOP_SELF_TUNIC = $savedSelf; $env:LICHII_COOP_TUNICS = $savedTunics
+} finally { Remove-Item -LiteralPath $stRoot -Recurse -Force -ErrorAction SilentlyContinue }
+# review-owner5c-u5 (1): a make that ends DURING the build is switched in by Invoke-SquadalaBuilder's
+# Update-SquadalaPackMake (Done set there); the own tunic files go in after the build whenever a make ran, not only
+# when it still ran after the build. Checked on the start's code: after the build, a Set-SquadalaSelfTunic call guarded
+# by $pack alone, not inside the "$pack -and -not $pack.Done" wait block.
+$stAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'longshot-install.ps1'), [ref]$null, [ref]$null)
+$stFn = $stAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SquadalaV4Start' }, $true)
+$stBuild = $stFn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-SquadalaBuilder' }, $true)
+$stAfter = @($stFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Set-SquadalaSelfTunic' -and $n.Extent.StartOffset -gt $stBuild.Extent.StartOffset }, $true))
+$stGuards = @($stAfter | ForEach-Object {
+    $p = $_.Parent; while ($p -and -not ($p -is [System.Management.Automation.Language.IfStatementAst])) { $p = $p.Parent }
+    if ($p) { $p.Clauses[0].Item1.Extent.Text.Trim() } else { '' } })
+Check ($stAfter.Count -ge 1 -and ($stGuards -contains '$pack') -and -not ($stGuards | Where-Object { $_ -match 'Done' })) 'self tunic v4: after the build whenever a make ran (also a make that ended during the build, Done already)'
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
 
