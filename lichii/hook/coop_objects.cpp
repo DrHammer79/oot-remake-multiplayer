@@ -2347,8 +2347,8 @@ private:
     // (LivePvpAimActor; round 2: never LivePvpActor, which can be a plain puppet hidden for a hide) of the player our ZL
     // lock holds (`held`, NaviTargetNow: CoopNaviState::HeldPlayer) turns Enemy. Round 2 (review item 1): every other
     // player's body NOT drawn at their place (parked twin or donor, a lift's spare, a hidden plain puppet) goes in the
-    // parked list, held lock or not: the wrap answers a slot on one with our Link's wait place, so her own pick of a
-    // body 500 m away never takes her there. PvP off, no session, LICHII_COOP_NAVI_STATE=0 (`on` false): both empty.
+    // parked list, held lock or not: round 3, the wrap measures a slot on one from our Link's root (TheLinkPlace), so
+    // her own pick of a body 500 m away never takes her there. PvP off, no session, LICHII_COOP_NAVI_STATE=0 (`on` false): both empty.
     static void NaviPosBodies(CoopPuppet::Guest& guest, bool on, std::uint8_t held) {
         std::vector<CoopNaviPos::Candidate> shown, all;
         if (on) {
@@ -2375,7 +2375,13 @@ private:
         std::uint32_t own = CoopNaviPos::kNoId;
         const auto link = OurLinkActor();
         if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
-        CoopNaviPos::TheOurLink().store(link.value_or(0), std::memory_order_relaxed);
+        std::array<float, 3> root{};
+        if (on && link && *link != 0 && guest.Read(*link + CoopNaviPos::addr::kActorPosition, root.data(), sizeof root) &&
+            CoopNaviPos::Finite(root)) {
+            CoopNaviPos::TheLinkPlace().Publish(root);
+        } else {
+            CoopNaviPos::TheLinkPlace().Clear();
+        }
         if (parked.empty()) {
             CoopNaviPos::TheParked().Clear();
         } else {
