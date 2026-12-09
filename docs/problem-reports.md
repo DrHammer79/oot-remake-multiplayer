@@ -22,7 +22,7 @@ side: a few lines a session, and only problems not reported before.
   reported before, it writes `logs\coop-report-<date>.zip` and says: send it with `/bugreport` in the Discord. Nothing is
   written when there is nothing new; the newest 10 zips are kept. Nothing here can stop the start (any error skips this
   step).
-- **At any time:** `scripts\problem-report.cmd` makes a report at once, whatever the answer.
+- **At any time:** `scripts\problem-report.cmd` (in the 0.14.0 kit, `scripts\` and `logs\` are inside `Squadala files\`) makes a report at once, whatever the answer.
 - **Changing the answer:** `scripts\problem-report.cmd on` or `scripts\problem-report.cmd off` (off turns sending off
   too), `scripts\problem-report.cmd send` or `nosend` (the kit's README says so too). Linux:
   `bash start-squadala.sh --problem-reports on|off|send|nosend`.

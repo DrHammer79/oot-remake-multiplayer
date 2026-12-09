@@ -26,6 +26,7 @@
 //   every other game deletes its copy, no explosion.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -43,6 +44,8 @@ namespace proto = coop::protocol;
 
 // The one shared actor that changes hands.
 inline bool IsBomb(std::string_view actor) { return actor == "Item_Bomb"; }
+// fix-owner5b-u4: the bombchu, held in the hands and put away as a bomb is (never handed over: not IsBomb).
+inline bool IsBombchu(std::string_view actor) { return actor == "Item_Bombchu"; }
 
 inline constexpr std::uint64_t kAnswerWaitUs = 1'500'000;  // then the lift is dropped
 inline constexpr std::uint64_t kAnnounceEveryUs = 5'000'000;  // BOMB_SHARE
@@ -255,9 +258,37 @@ inline proto::RemoveReason GoneReason(bool taken, bool blown, bool pouch_rose,
 // pouch's "Bomb" count rose by one around then went back in the bag (the
 // game's put-away, the same word GoneReason takes for a taken one): picked
 // up, never exploded, however long it lived. A bomb flower's fruit is never
-// stashed; bombchus are never held, so never put away.
+// stashed. fix-owner5b-u4 (owner5b: "putting it away blows it up there"): a
+// bombchu is held and put away too; `pouch_rose` is then its own pouch's
+// ("Bombchu") word, the caller reads the pouch of the actor's kind.
 inline bool Stashed(std::string_view actor, bool flower, bool pouch_rose) {
-    return IsBomb(actor) && !flower && pouch_rose;
+    return pouch_rose && ((IsBomb(actor) && !flower) || IsBombchu(actor));
+}
+
+// fix-owner5b-u4: another player's bombchu while they hold it is not made
+// here. The pack has no liftless bombchu stand-in (CoopSpawn::HeldStandIn:
+// Item_Bomb only) and no Lifter holds a copy bombchu, so the game's own
+// Item_Bombchu put in the hands each frame falls between two places and runs
+// its own AI (owner5b: "falls through the hands"). The let-go makes it.
+inline bool HiddenWhileHeld(std::string_view actor, bool held) { return held && IsBombchu(actor); }
+
+// fix-owner5b-u4 (owner: "bombchus go through puppets"): a bombchu goes off
+// when the game's collision touches a wall or a target; another player's
+// puppet has no body and (PvP off) no sensor, so ours ran through it. Ours,
+// out of the hands, this near a puppet's drawn place (its feet) touches it:
+// sideways within kChuTouchReachM, from kChuTouchLowM to kChuTouchHighM above
+// the feet (a bombchu climbs walls). Bombs go off by their fuse, not a touch.
+inline constexpr float kChuTouchReachM = 0.6f;
+inline constexpr float kChuTouchLowM = -0.5f;
+inline constexpr float kChuTouchHighM = 1.9f;
+inline bool ChuTouches(const proto::Vec3& chu, const proto::Vec3& feet) {
+    const float dx = chu[0] - feet[0];
+    const float dz = chu[2] - feet[2];
+    const float up = chu[1] - feet[1];
+    if (!std::isfinite(dx) || !std::isfinite(dz) || !std::isfinite(up)) {
+        return false;  // no place
+    }
+    return dx * dx + dz * dz <= kChuTouchReachM * kChuTouchReachM && up >= kChuTouchLowM && up <= kChuTouchHighM;
 }
 
 // Row 390: what our Link's Lifter says of one of our own bombs (by its own

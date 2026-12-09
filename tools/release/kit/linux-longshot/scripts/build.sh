@@ -481,7 +481,38 @@ part_check() {
     [[ -f $DATA/tools/puppet_pack/part_check.py ]] || return 0
     "$PY" -I -B "$DATA/tools/puppet_pack/part_check.py" "$@" 2>&1
 }
+# owner5b 1 (fix-owner5b-u3), as kit-paths.ps1 Get-KitCharacterSelectWanted: the character the last game wanted (the
+# module's note coop-charsel-wanted.txt: "coop-charsel-wanted 1", then "pick <n>", written when it put a pick whose model
+# is not here back to Link), 0 when none. MODS: the folder holding his mod; in a profile*/mods, every profile beside it too.
+charsel_wanted_files() {
+    local mods=$1 prof=${1%/*} d
+    printf '%s\n' "$mods/coop-charsel-wanted.txt"
+    [[ ${mods##*/} == mods && ${prof##*/} == profile* ]] || return 0
+    for d in "${prof%/*}"/profile*/mods; do
+        [[ $d != "$mods" ]] && printf '%s\n' "$d/coop-charsel-wanted.txt"
+    done
+    return 0
+}
+charsel_wanted() {
+    local f head pick
+    while IFS= read -r f; do
+        [[ -f $f ]] || continue
+        head='' pick=''
+        { IFS= read -r head; IFS= read -r pick || true; } <"$f" || continue
+        head=${head%$'\r'} pick=${pick%$'\r'}
+        if [[ $head =~ ^[[:space:]]*"coop-charsel-wanted 1"[[:space:]]*$ && $pick =~ ^pick\ ([0-9]{1,5})[[:space:]]*$ ]] &&
+           ((10#${BASH_REMATCH[1]} > 0)); then
+            printf '%s\n' "$((10#${BASH_REMATCH[1]}))"; return 0
+        fi
+    done < <(charsel_wanted_files "$1")
+    printf '0\n'
+}
+charsel_clear_wanted() {
+    local f
+    while IFS= read -r f; do rm -f "$f"; done < <(charsel_wanted_files "$1")
+}
 charsel_step() {
+    local wanted=0 asked=0
     local pin=$LS/CHARACTER-SELECT.txt choice='' line rel url zip zsha zfolder folder ourl osha iurl isha want dir new dl why='' part have derive=0 json ips a=''
     [[ -f $pin ]] || return 0
     rel=$(pin_get "$pin" release || true) url=$(pin_get "$pin" url || true) zip=$(pin_get "$pin" zip || true)
@@ -528,6 +559,12 @@ charsel_step() {
         say 'Character Select: uninstalled now (the game is built again without it). To put it back: run reinstall-character-select.sh.'
         return 0
     fi
+    # (owner5b 1: the last game put a pick of his NPC characters back to Link, as they were not downloaded: asked again
+    # with yes as the default; the note goes once asked, so a start without a terminal keeps it)
+    if [[ $choice != yes ]]; then
+        wanted=$(charsel_wanted "$CS_HOME")
+        ((wanted)) && say "Character Select: your last game picked character $wanted, which needs the NPC characters (not downloaded)."
+    fi
     have=$(head -n1 "$CS_HOME/$folder/coop-charsel.txt" 2>/dev/null | tr -d '\r' || true)
     local -a hf0=()
     read -r -a hf0 <<<"$have"
@@ -544,16 +581,20 @@ charsel_step() {
         say "  Its NPC characters (Saria, Sheik, Darunia and over a hundred more) are an extra download from Snail's own"
         say '  GitHub page (a 145 MB download, about 1.1 GB on disk, made from your game in a few minutes, once). Without them you play as Link, and the page tells you when a character is not'
         say '  downloaded. The Legend of Zelda: Ocarina of Time and its characters belong to Nintendo.'
-        local q='NPC characters: press y to download them, n to skip' s
+        local q='NPC characters: press y to download them, n to skip' s nokey=skip
         choice=no
         if kit_tty; then
+            if ((wanted)); then
+                nokey=download asked=1
+                say "  Your last game picked character $wanted on the Characters page and showed Link: it needs them, so no key downloads them."
+            fi
             for ((s = ${OOT_COOP_CHARSEL_WAIT:-15}; s > 0; s--)); do
-                printf '\r%s (no key in %d s: skip)  ' "$q" "$s"
+                printf '\r%s (no key in %d s: %s)  ' "$q" "$s" "$nokey"
                 if IFS= read -r -s -n 1 -t 1 a; then break; fi
                 a=timeout
             done
-            [[ $a == [yY] ]] && choice=yes
-            if [[ $choice == yes ]]; then printf 'y\n'; elif [[ $a == timeout ]]; then printf 'no key\n'; else printf 'n\n'; fi
+            [[ $a == [yY] || ( $a == timeout && $wanted != 0 ) ]] && choice=yes
+            if [[ $a == timeout ]]; then printf 'no key\n'; elif [[ $choice == yes ]]; then printf 'y\n'; else printf 'n\n'; fi
         else
             say "$q: skipped (no terminal)"
         fi
@@ -563,6 +604,20 @@ charsel_step() {
         [[ -f $DATA/coop-options.ini ]] && sed -i "s/^[[:space:]]*character_select[[:space:]]*=.*/character_select = $choice/" "$DATA/coop-options.ini"
         if [[ $choice == yes ]]; then say '  Downloading them now (once).'; say "$take_out"
         else say '  Skipped: you play as Link.'; say "$get_later"; fi
+    elif kit_tty && ((wanted)); then
+        # (owner5b 1: off and wanted, as Read-KitCharacterSelectToggle: the full wait; n starts without them, no key or
+        # another key downloads them)
+        say "NPC characters (Characters page): not downloaded, and your last game picked character $wanted (shown as Link). They download now (145 MB, about 1.1 GB on disk); press n within ${OOT_COOP_CHARSEL_WAIT:-15} s to start without them."
+        asked=1
+        if ! IFS= read -r -s -n 1 -t "${OOT_COOP_CHARSEL_WAIT:-15}" a; then a=''; fi
+        if [[ $a == [nN] ]]; then
+            say '  n: the game starts without them.'
+        else
+            choice=yes
+            say '  downloading them now.'
+            printf '%s\n' "$choice" >"$DATA/character-select-answer.txt"
+            [[ -f $DATA/coop-options.ini ]] && sed -i "s/^[[:space:]]*character_select[[:space:]]*=.*/character_select = $choice/" "$DATA/coop-options.ini"
+        fi
     elif kit_tty; then
         # (row 206: on or off from the kit itself, no file to edit; coop-options.ini's line follows the change. Off: n (the
         # in-game page says "press N at the kit's start") or y downloads them; on: n takes them out; another key goes on)
@@ -574,6 +629,7 @@ charsel_step() {
             [[ -f $DATA/coop-options.ini ]] && sed -i "s/^[[:space:]]*character_select[[:space:]]*=.*/character_select = $choice/" "$DATA/coop-options.ini"
         fi
     fi
+    if ((asked)) || [[ $choice == yes ]]; then charsel_clear_wanted "$CS_HOME"; fi
     part=ui
     [[ $choice == yes ]] && part=full
     want="$rel $zsha $osha ${isha:--} $part cz4a"   # (cz4a, row 314: the characters' arm stubs folded for the hand IK. cz2, row 242: the default part keeps Link own textures; an older ui copy is never derived from. cz2v: his voice files deleted. cz3, row 280: it keeps Model/Player_Dark_Animation.Skeleton. cz3g, row 280: each part is checked by part_check.py)

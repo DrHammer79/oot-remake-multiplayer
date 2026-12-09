@@ -72,6 +72,11 @@ std::shared_ptr<const CharacterScan> CharactersWait();
 // Row 519 (3.5): coop-charsel-values.txt's text (tools/puppet_pack/merge_tables.py write_charsel_values, beside the mods
 // where ModRoots look; the first found), or nothing.
 std::optional<std::string> CharselValuesText();
+// owner5b 1 (fix-owner5b-u3): our own pick reset to Link because its model is not here (Snail's NPC characters not
+// downloaded; P2 10076 "pick 2 has no model here ... back to 0"): coop-charsel-wanted.txt beside the Character Select
+// mod's folder ("coop-charsel-wanted 1", then "pick <n>"), so the kit's next start downloads them by default
+// (kit-paths.ps1 Get-KitCharacterSelectWanted; it removes the note once it has asked). No such mod or pick <= 0: nothing.
+void NoteWantedPick(std::int32_t pick);
 #endif
 
 }  // namespace CoopPuppetConfig

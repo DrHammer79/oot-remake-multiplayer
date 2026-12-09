@@ -359,6 +359,118 @@ function Read-SquadalaLongshotFolder {
     return ($line.Trim().Trim('"'))
 }
 
+# The Squadala profile's game file (profile.json "game"; a relative one is the profile's, as the builder reads it,
+# build.md:296), or '' when it names none. $Pj: the profile.json read (Read-LongshotJson).
+function Get-SquadalaProfileGame([string]$ProfileDir, $Pj) {
+    if (-not $Pj -or -not $Pj.game) { return '' }
+    $g = [string]$Pj.game
+    if (-not [System.IO.Path]::IsPathRooted($g)) { $g = Join-Path $ProfileDir $g }
+    return $g
+}
+
+# The game file this start builds from. Every stored path is checked before it is used: $Stored (the Squadala
+# profile's, Get-SquadalaProfileGame), else the found Longshot profile's ($Base.Game), else the 0.13 kit's remembered
+# file or the question (Get-SquadalaGameFile). A stored file that is gone (moved, renamed, its drive not there, a
+# reinstall after an uninstall that kept the profile) is said and the next source is asked, so a dead path is never
+# taken again; the caller stores the answer in the profile (Set-SquadalaProfileGame). '' when none is there.
+function Resolve-SquadalaGame([string]$Kit, [string]$Stored, $Base) {
+    if ($Stored) {
+        if (Test-Path -LiteralPath $Stored) { return $Stored }
+        Write-Host "Your game file is not at $Stored any more (moved, renamed, or its drive is not there)." -ForegroundColor Yellow
+    }
+    if ($Base -and $Base.Game -and (Test-Path -LiteralPath $Base.Game)) { return [string]$Base.Game }
+    $g = Get-SquadalaGameFile $Kit
+    if ($g -and (Test-Path -LiteralPath $g)) { return [System.IO.Path]::GetFullPath($g) }
+    return ''
+}
+
+# The top-level member $Key of the JSON object in $Text: @{ Open (the object's '{'); At, End (its value's span; At -1:
+# no such member) }, or $null when $Text holds no object.
+function Find-SquadalaJsonMember([string]$Text, [string]$Key) {
+    $n = $Text.Length
+    $want = '"' + $Key + '"'
+    $depth = 0; $open = -1; $i = 0
+    while ($i -lt $n) {
+        $c = $Text[$i]
+        if ($c -eq '"') {
+            $s = $i; $i++
+            while ($i -lt $n -and $Text[$i] -ne '"') { if ($Text[$i] -eq '\') { $i++ }; $i++ }
+            $i++
+            if ($depth -eq 1 -and $Text.Substring($s, [math]::Min($i, $n) - $s) -eq $want) {
+                $k = $i
+                while ($k -lt $n -and " `t`r`n".Contains($Text[$k])) { $k++ }
+                if ($k -lt $n -and $Text[$k] -eq ':') {
+                    $vs = $k + 1
+                    while ($vs -lt $n -and " `t`r`n".Contains($Text[$vs])) { $vs++ }
+                    $ve = $vs
+                    if ($ve -lt $n -and $Text[$ve] -eq '"') {
+                        $ve++
+                        while ($ve -lt $n -and $Text[$ve] -ne '"') { if ($Text[$ve] -eq '\') { $ve++ }; $ve++ }
+                        $ve++
+                    } else { while ($ve -lt $n -and -not ",}] `t`r`n".Contains($Text[$ve])) { $ve++ } }
+                    if ($ve -gt $n) { return $null }
+                    return [pscustomobject]@{ Open = $open; At = $vs; End = $ve }
+                }
+            }
+            continue
+        }
+        if ($c -eq '{' -or $c -eq '[') { if ($depth -eq 0) { if ($c -ne '{') { return $null }; $open = $i }; $depth++ }
+        elseif ($c -eq '}' -or $c -eq ']') { $depth--; if ($depth -eq 0) { break } }
+        $i++
+    }
+    if ($open -lt 0) { return $null }
+    return [pscustomobject]@{ Open = $open; At = -1; End = -1 }
+}
+
+# The Squadala profile's "game" set to $Game, as v4's own editors write profile.json (the same way as kit-paths.ps1
+# Sync-KitOriginalProfile): under <profile>\.longshot-edit.lock, the new text to profile.json.bak first, then profile.json
+# rewritten in place, the .bak removed; only the "game" value changes (put first in the object when it had none),
+# every other byte is kept. '' when written, else the line to say (the game is still built from $Game this start).
+function Set-SquadalaProfileGame([string]$ProfileDir, [string]$Game) {
+    $file = Join-Path $ProfileDir 'profile.json'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $wait = if ($script:KitProfileLockWaitMs) { $script:KitProfileLockWaitMs } else { 2000 }
+    $lock = $null
+    try {
+        $lock = [System.IO.File]::Open((Join-Path $ProfileDir '.longshot-edit.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+        $until = (Get-Date).AddMilliseconds($wait)
+        $locked = $false
+        while (-not $locked) {
+            try { $lock.Lock(0, [long]::MaxValue); $locked = $true }
+            catch [System.IO.IOException] {
+                if ((Get-Date) -ge $until) { return "Squadala's profile is being changed by Longshot: the game file's new place is not stored yet (the next start asks again)." }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        $bytes = [System.IO.File]::ReadAllBytes($file)
+        $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+        $text = $enc.GetString($bytes, $(if ($bom) { 3 } else { 0 }), $bytes.Length - $(if ($bom) { 3 } else { 0 }))
+        $m = Find-SquadalaJsonMember $text 'game'
+        if (-not $m) { return "Squadala's profile ($file) cannot be read: the game file's new place is not stored (the next start asks again)." }
+        $v = ConvertTo-Json $Game
+        if ($m.At -ge 0) { $next = $text.Substring(0, $m.At) + $v + $text.Substring($m.End) }
+        else {
+            $k = $m.Open + 1
+            while ($k -lt $text.Length -and " `t`r`n".Contains($text[$k])) { $k++ }
+            $sep = if ($k -lt $text.Length -and $text[$k] -eq '}') { '' } else { ', ' }
+            $next = $text.Substring(0, $m.Open + 1) + '"game": ' + $v + $sep + $text.Substring($m.Open + 1)
+        }
+        $out = $enc.GetBytes($next)
+        if ($bom) { $out = [byte[]](0xEF, 0xBB, 0xBF) + $out }
+        $bak = "$file.bak"
+        [System.IO.File]::WriteAllBytes($bak, $out)
+        $fs = [System.IO.File]::Open($file, 'Open', 'ReadWrite', 'ReadWrite, Delete')
+        try { $fs.Write($out, 0, $out.Length); $fs.SetLength($out.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+        Remove-Item -LiteralPath $bak -Force
+        return ''
+    } catch {
+        return "The game file's new place could not be stored in Squadala's profile ($($_.Exception.Message)); its copy, if any, is $file.bak."
+    } finally {
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
 # The game file when there is no Longshot profile to take it from: the 0.13 kit's remembered file
 # (hookshot\game-files.txt), else asked once.
 function Get-SquadalaGameFile([string]$Kit) {
@@ -491,6 +603,93 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
         Write-Host "  ${f}: not switched on (${code}: ${text}). ${hint}" -ForegroundColor Yellow
     }
     return $on
+}
+
+# fix-native-tabs-cs (owner, 0.14.0-rc1 2026-12-08: an NPC pick on the Characters page said Snail's mod was needed):
+# Longshot 4.1 builds a mod's ExeFS code only once the player accepted it, a mod of the emulators' layout too (no
+# mod.toml: api loader/mod.rs plain_code_row; exefs.rs "not applied: it waits for the player to accept it"), so the code
+# patch of the Character Select copy the kit installs for the player was never in the game. The kit accepts the code of
+# ITS OWN copies ($Folders: Get-SquadalaKitModFolders, the pack's and Character Select's with the kit's stamp; a copy put
+# in by hand is the player's to accept in the Mods tab) as a launcher that asked the player itself does (modtool
+# cmd/allow.rs: `mod allow <id> --yes --sha256 <hash>`, no window, the yes bound to the code as it is now). The hash is
+# Longshot's own: `mod --profile <p> --output json installed` gives each row's "trust" ("asks") and "sha256" (state.rs:
+# a files row's code hash). Only folders with files in exefs\ are looked up; one line per id not accepted, the start goes
+# on. Run before the build, so this build has the code. Player N's profile gets player 1's trust.json (local-coop.ps1
+# Initialize-KitV4LocalProfile; a yes is bound to the copy's content, the same in player N's mirror). Returns how many.
+# fix-owner5b-u3 (review CHANGES 1 of fix-native-tabs-cs): the yes is the kit's only for the code the kit itself put in
+# its copy, not for whatever sits in the folder now (another .ips dropped into "mods\OoT Character Select\exefs" by
+# hand, a tool or a mod manager would be trusted silently, the very thing Longshot's window is for). The SHA-256 of the
+# kit's own code for $Folder, lower case: Character Select's pin code_sha256= (comma-separated; his release's .ips
+# without his customizer, as Complete-KitCharacterSelectFolder writes it: moves with release=), the pack's the kit's
+# charsel-native.ips (tools/puppet_pack/charsel/data, charsel_ui.write_code_patch copies it as it is; a test checks
+# the two agree). @() when none is pinned: nothing is accepted by the kit.
+$script:SquadalaPackCodeSha256 = 'e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a'
+function Get-SquadalaKitCodeHashes([string]$Kit, [string]$Folder) {
+    if ($Folder -eq 'coop-puppet') { return @($script:SquadalaPackCodeSha256) }
+    if (-not $Kit -or -not (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) { return @() }
+    $op = Get-KitCharacterSelectPin $Kit
+    if (-not $op -or "$($op.folder)" -ne $Folder) { return @() }
+    return @("$($op.code_sha256)" -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ -match '^[0-9a-f]{64}$' })
+}
+# The files under $Dir\exefs (any depth) whose SHA-256 is not one of $Hashes, by their name under exefs.
+function Get-SquadalaForeignCode([string]$Dir, [string[]]$Hashes) {
+    $ex = Join-Path $Dir 'exefs'
+    $out = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $ex -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        $h = "$((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)".ToLowerInvariant()
+        if (@($Hashes) -notcontains $h) { $out += $f.FullName.Substring($ex.Length).TrimStart('\') }
+    }
+    return $out
+}
+function Approve-SquadalaKitModCode([string]$Exe, [string]$ProfileDir, [string]$Cache, [string[]]$Folders, [string]$Kit = '') {
+    $asking = @(@($Folders) | Where-Object { $_ -and @(Get-ChildItem -LiteralPath (Join-Path $ProfileDir "mods\$_\exefs") -File -ErrorAction SilentlyContinue).Count })
+    if (-not $asking.Count) { return 0 }
+    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'installed') $Cache
+    $rows = $null
+    foreach ($l in @("$($r.Out)" -split "`n")) {
+        $t = $l.Trim()
+        if (-not $t.StartsWith('{')) { continue }
+        try { $j = $t | ConvertFrom-Json } catch { continue }
+        if ($j.result -and $null -ne $j.result.mods) { $rows = @($j.result.mods) }
+    }
+    if ($r.Code -ne 0 -or $null -eq $rows) {
+        Write-Host "  The code patches of the kit's mods could not be checked (Longshot.exe mod installed: exit $($r.Code)); if the Mods tab says one waits, accept it there." -ForegroundColor Yellow
+        return 0
+    }
+    $done = 0
+    foreach ($f in $asking) {
+        $id = Get-KitModId (Join-Path $ProfileDir 'mods') $f
+        $row = @($rows | Where-Object { $_ -and "$($_.id)" -ceq $id }) | Select-Object -First 1
+        if (-not $row -or -not $row.trust -or $row.trust.asks -ne $true) { continue }
+        $name = if ($f -eq 'coop-puppet') { 'co-op pack' } else { $f }
+        $foreign = @(Get-SquadalaForeignCode (Join-Path $ProfileDir "mods\$f") (Get-SquadalaKitCodeHashes $Kit $f))
+        if ($foreign.Count) {
+            Write-Host "  ${name}: its code patch waits to be accepted, and its exefs has code the kit did not put there ($($foreign -join ', ')): the kit leaves it to you; accept it in the Mods tab only if you trust it." -ForegroundColor Yellow
+            continue
+        }
+        $sha = "$($row.sha256)"
+        if (-not $sha) {
+            Write-Host "  ${name}: its code patch waits to be accepted and Longshot gave no hash of it: accept it in the Mods tab." -ForegroundColor Yellow
+            continue
+        }
+        $a = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'allow', $id, '--yes', '--sha256', $sha) $Cache
+        if ($a.Code -eq 0) {
+            Write-Host "  ${name}: its code patch accepted (the kit installed it), so it is in this build" -ForegroundColor Green
+            $done++
+            continue
+        }
+        $code = ''; $text = ''
+        foreach ($l in @("$($a.Out)" -split "`n")) {
+            $t = $l.Trim()
+            if (-not $t.StartsWith('{')) { continue }
+            try { $j = $t | ConvertFrom-Json } catch { continue }
+            if ($j.error) { $code = "$($j.error.code)"; $text = "$($j.error.text)" }
+        }
+        if (-not $code) { $code = "exit $($a.Code)" }
+        if (-not $text) { $text = (("$($a.Err)" -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) -as [string]).Trim() }
+        Write-Host "  ${name}: its code patch was not accepted (${code}: ${text}). Accept it in the Mods tab." -ForegroundColor Yellow
+    }
+    return $done
 }
 
 # Character Select on Longshot 4 (design-v4-kit-mods P4): the 0.13 start's own step (kit-paths.ps1
@@ -668,17 +867,21 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if ($Repair) { Write-Host 'Repair: Squadala''s game program was checked against this kit (and written again if it differed); the game folder is checked after the build.' }
     [void](Install-SquadalaModule $Kit $versionDir)
     $profileDir = Join-Path $sq 'profile'
-    $game = ''
     $pj = Read-LongshotJson (Join-Path $profileDir 'profile.json')
-    if ($pj -and $pj.game) { $game = [string]$pj.game }
-    elseif ($base -and $base.Game -and (Test-Path -LiteralPath $base.Game)) { $game = $base.Game }
-    else { $game = Get-SquadalaGameFile $Kit }
-    if (-not $game -or -not (Test-Path -LiteralPath $game)) {
+    $stored = Get-SquadalaProfileGame $profileDir $pj
+    $game = Resolve-SquadalaGame $Kit $stored $base
+    if (-not $game) {
         Write-Host 'Squadala needs your game file (the .nup) to build the game. Start Squadala again and drag it into the window.' -ForegroundColor Yellow
         return 1
     }
     $v3Game = if (Get-Command Get-KitHookshotGame -ErrorAction SilentlyContinue) { Get-KitHookshotGame $Kit } else { '' }
     $made = New-SquadalaProfile $profileDir $(if ($base) { $base.Profile } else { '' }) $game $v3Game
+    # (a profile made before keeps the game file it named: a new one found or asked this start is stored in it, so the
+    # next start reads the file that is there and asks nothing; Resolve-SquadalaGame)
+    if (-not $made -and $stored -ne $game) {
+        $w = Set-SquadalaProfileGame $profileDir $game
+        if ($w) { Write-Host $w -ForegroundColor Yellow }
+    }
     if ($made) {
         switch ($script:SquadalaSavesFrom) {
             'v3' { Write-Host 'Your saves from this kit''s 0.13 game were copied once into Squadala. That game folder is left as it is.' }
@@ -727,6 +930,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
+    # (fix-native-tabs-cs: the code patches of the kit's own mods accepted before the build reads the trust)
+    [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)
     # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
     # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
     # (not on -Restart, the game's menu restart: its console may take no answer while the game is closed, so a question
@@ -748,6 +953,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
     if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
         Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
+        [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)   # (a mod switched in after the first build: its code too)
         $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
     }
     Complete-SquadalaCharacterSelect $Kit $csMods $code

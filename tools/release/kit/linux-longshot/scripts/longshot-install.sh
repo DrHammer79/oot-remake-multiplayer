@@ -191,6 +191,43 @@ squadala_new_profile() {
     printf '%s\n' "$json" >"$dir/profile.json.new" && mv -f "$dir/profile.json.new" "$dir/profile.json"
 }
 
+# squadala_profile_game DIR: the game file the Squadala profile DIR names (profile.json "game"; a relative one is the
+# profile's, as the builder reads it). Fails when it names none.
+squadala_profile_game() {
+    local g
+    g=$(json_str "$1/profile.json" game) && [[ -n $g ]] || return 1
+    [[ $g == /* ]] || g=$1/$g
+    printf '%s\n' "$g"
+}
+
+# squadala_set_profile_game DIR GAME: profile.json's "game" (the first, as json_str reads it) set to GAME, or put first in
+# the object when it has none; every other byte kept. Written as Longshot's editors do: under DIR/.longshot-edit.lock
+# (flock, waited for up to 2 s, when flock is there), the new text to profile.json.bak first, then profile.json
+# rewritten in place, the .bak removed.
+squadala_set_profile_game() {
+    local file=$1/profile.json text next v re='"game"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"'
+    [[ -f $file ]] || return 0
+    v="\"game\": \"$(json_esc "$2")\""
+    (
+        if command -v flock >/dev/null 2>&1; then
+            exec 9>"$1/.longshot-edit.lock" || exit 1
+            flock -w 2 9 || exit 1
+        fi
+        text=$(cat -- "$file"; printf x) || exit 1
+        text=${text%x}
+        if [[ $text =~ $re ]]; then
+            next=${text%%"${BASH_REMATCH[0]}"*}$v${text#*"${BASH_REMATCH[0]}"}
+        elif [[ $text == *'{'* ]]; then
+            local rest=${text#*'{'} sep=', '
+            [[ $rest =~ ^[[:space:]]*\} ]] && sep=
+            next=${text%%'{'*}'{'$v$sep$rest
+        else
+            exit 1
+        fi
+        printf '%s' "$next" >"$file.bak" && printf '%s' "$next" >"$file" && rm -f -- "$file.bak"
+    )
+}
+
 # squadala_write_install HOME KEY VALUE...: install.json, what was found and made; written beside, then moved over.
 squadala_write_install() {
     local to=$1/install.json sep=
@@ -228,11 +265,102 @@ squadala_run() {
     return "$code"
 }
 
+# squadala_approve_kit_code PROGRAM PROFILE CACHE (fix-native-tabs-cs, owner 0.14.0-rc1: "Make sure it handles it for
+# people who download our kit so they don't have to do that"): Longshot 4.1 builds a mod's ExeFS code only once the
+# player accepted it, a mod of the emulators' layout too ("not applied: it waits for the player to accept it"), so a
+# Character Select copy the kit put in had no code in the game and its NPC picks said Snail's mod was missing. The kit
+# accepts the code of ITS OWN copies (mods/coop-puppet and a folder with the kit's coop-charsel.txt; a copy put in by
+# hand is the player's to accept in the Mods tab) as longshot-install.ps1 Approve-SquadalaKitModCode does: `mod installed`
+# gives each row's trust.asks and its code hash (sha256), `mod allow ID --yes --sha256 HASH` keeps that yes (no window,
+# bound to the code as it is now). Before the build, so this build has the code. Never stops the start.
+# fix-owner5b-u3 (review CHANGES 1 of fix-native-tabs-cs): only the pin's folder (KIT's data/longshot/CHARACTER-SELECT.txt
+# folder=, with the kit's coop-charsel.txt) and the pack, and only when every file in its exefs is the kit's own code
+# (sha256: the pin's code_sha256=, comma-separated; the pack's SQUADALA_PACK_CODE_SHA256, charsel-native.ips): a .ips put
+# in beside it by hand or by another tool is the player's to accept in the Mods tab, as longshot-install.ps1 does.
+SQUADALA_PACK_CODE_SHA256=e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a
+squadala_kit_code_foreign() {   # DIR HASH... : prints the exefs files (relative) whose sha256 is none of HASH
+    local dir=$1 x h ok w; shift
+    while IFS= read -r -d '' x; do
+        h=$(sha256_of "$x") || h=
+        ok=0
+        for w in "$@"; do [[ -n $w && $h == "$w" ]] && ok=1; done
+        ((ok)) || printf '%s\n' "${x#"$dir/exefs/"}"
+    done < <(find "$dir/exefs" -type f -print0 2>/dev/null)
+}
+squadala_approve_kit_code() {
+    local program=$1 profile=$2 cache=$3 kit=${4:-} d f py out pick id sha folders=() code csf= cshash= foreign
+    if [[ -n $kit && -f $kit/data/longshot/CHARACTER-SELECT.txt ]]; then
+        csf=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" folder) || csf=
+        cshash=$(pin_get "$kit/data/longshot/CHARACTER-SELECT.txt" code_sha256) || cshash=
+    fi
+    for d in "$profile"/mods/*/; do
+        d=${d%/}; f=${d##*/}
+        [[ $f == coop-puppet || ( -n $csf && $f == "$csf" && -f $d/coop-charsel.txt ) ]] || continue
+        compgen -G "$d/exefs/*" >/dev/null || continue
+        if [[ $f == coop-puppet ]]; then foreign=$(squadala_kit_code_foreign "$d" "$SQUADALA_PACK_CODE_SHA256")
+        else foreign=$(IFS=,; squadala_kit_code_foreign "$d" $cshash); fi
+        if [[ -n $foreign ]]; then
+            say "  $f: its exefs has code the kit did not put there ($(printf '%s' "$foreign" | tr '\n' ' ')): the kit leaves it to you; if the Mods tab says it waits, accept it there only if you trust it."
+            continue
+        fi
+        folders+=("$f")
+    done
+    ((${#folders[@]})) || return 0
+    py=
+    for x in python3 python; do   # (the first that runs: Windows has a python3 stub that only opens the Store)
+        command -v "$x" >/dev/null 2>&1 && "$x" -c '' >/dev/null 2>&1 </dev/null && { py=$(command -v "$x"); break; }
+    done
+    if [[ -z $py ]]; then
+        say "  The code patches of the kit's mods were not checked (no python3 on this PC); if the Mods tab says one waits, accept it there."
+        return 0
+    fi
+    out=$( (cd "${program%/*}" && LONGSHOT_CACHE=$cache "$program" mod --profile "$profile" --output json installed) </dev/null 2>/dev/null 9>&-) || out=
+    pick=$(printf '%s' "$out" | "$py" -I -B -c '
+import json, sys
+rows = None
+for line in sys.stdin.read().splitlines():
+    line = line.strip()
+    if line.startswith("{"):
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        mods = (j.get("result") or {}).get("mods") if isinstance(j, dict) else None
+        if isinstance(mods, list):
+            rows = mods
+if rows is None:
+    sys.exit(3)
+for f in sys.argv[1:]:
+    for r in rows:
+        if isinstance(r, dict) and (r.get("id") == "local/" + f or r.get("path") == "mods/" + f):
+            if (r.get("trust") or {}).get("asks") is True:
+                print("%s\t%s\t%s" % (f, r.get("id"), r.get("sha256") or ""))
+            break
+' "${folders[@]}") || {
+        say "  The code patches of the kit's mods could not be checked (Squadala's program gave no list of mods); if the Mods tab says one waits, accept it there."
+        return 0
+    }
+    while IFS=$'\t' read -r f id sha; do
+        [[ -n $f ]] || continue
+        sha=${sha%$'\r'}
+        [[ $f == coop-puppet ]] && f='co-op pack'
+        if [[ -z $sha ]]; then
+            say "  $f: its code patch waits to be accepted and Longshot gave no hash of it: accept it in the Mods tab."
+            continue
+        fi
+        code=0
+        (cd "${program%/*}" && LONGSHOT_CACHE=$cache exec "$program" mod --profile "$profile" --output json allow "$id" --yes --sha256 "$sha") </dev/null >/dev/null 2>&1 9>&- || code=$?
+        if ((code == 0)); then say "  $f: its code patch accepted (the kit installed it), so it is in this build"
+        else say "  $f: its code patch was not accepted (exit $code). Accept it in the Mods tab."; fi
+    done <<<"$pick"
+    return 0
+}
+
 # squadala_install KIT [--game FILE] [--repair]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
     local kit=$1 repair=0 game_arg= sq list bases was_from= none= asked= found line how base= facts= theirs tag version_dir
-    local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= v3= built=0 code=0
+    local base_exe= base_sha= base_tag= base_profile= base_upscalers= base_game= cache= profile game= stored= v3= built=0 code=0
     local kit_release module_sha was_release was_module was_sha info build_dir record free
     shift
     while (($#)); do
@@ -302,7 +430,14 @@ squadala_install() {
 
     profile=$(squadala_profile_dir)
     game=$game_arg
-    [[ -n $game ]] || game=$(json_str "$profile/profile.json" game) || game=
+    # (every stored path is checked before it is used: the profile's game file that is gone (moved, renamed, its drive not
+    # mounted, a reinstall after an uninstall that kept the profile) is said and the next source is asked; the answer is
+    # stored in the profile below, so a dead path is never taken again; Resolve-SquadalaGame on Windows)
+    stored=$(squadala_profile_game "$profile") || stored=
+    if [[ -z $game && -n $stored ]]; then
+        if [[ -f $stored ]]; then game=$stored
+        else say "Your game file is not at $stored any more (moved, renamed, or its drive is not mounted)."; fi
+    fi
     [[ -z $game && -n $base_game && -f $base_game ]] && game=$base_game
     if [[ -z $game && -f $kit/data/game-files.txt ]]; then
         IFS= read -r game <"$kit/data/game-files.txt" || true
@@ -333,6 +468,10 @@ squadala_install() {
         say "Squadala's profile could not be made in $profile."
         return 1
     fi
+    if ((code == 2)) && [[ $stored != "$game" ]]; then
+        squadala_set_profile_game "$profile" "$game" ||
+            say "The game file's new place could not be stored in Squadala's profile (the next start asks again)."
+    fi
     [[ -n $cache ]] || cache=$(longshot_cache "$version_dir")
     record=(v 1 kit "$kit" version_dir "$version_dir" program_sha256 "$SQUADALA_SHA" made_for "v$tag"
         longshot_from "${base:-$asked}" longshot_none "$([[ -n $base ]] && echo no || echo yes)" longshot_tag "$base_tag"
@@ -344,6 +483,7 @@ squadala_install() {
 
     squadala_build_words "$built" "$cache"
     export OOT_COOP_KIT=$kit/data
+    squadala_approve_kit_code "$SQUADALA_PROGRAM" "$profile" "$cache" "$kit"   # (the kit's own mods' code in this build)
     code=0
     squadala_run "$SQUADALA_PROGRAM" "$cache" Building build --profile "$profile" --game "$game" --output user || code=$?
     if ((code == 123)); then say 'Squadala is already running (or building in another window).'; return 1; fi

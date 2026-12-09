@@ -1915,6 +1915,18 @@ public:
             }
         }
         if (game_store) {  // issue 88: what the session left in MaxLife (docs/items.md)
+            {  // owner5b U5 (symptom 7): our own magic, read only; each change and any bounce said (coop_life_gauge.h)
+                static CoopLifeGauge::MagicWatch magic_watch;  // the session frame's thread only
+                const auto mp = game_store->read(coop::protocol::FlagKey{CoopLifeGauge::kMP, 0});
+                const auto mp_max = game_store->read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
+                if (mp && mp_max && mp->kind == coop::protocol::FlagKind::int32 &&
+                    mp_max->kind == coop::protocol::FlagKind::int32) {
+                    if (const auto line = magic_watch.See(static_cast<std::int32_t>(mp->value),
+                                                          static_cast<std::int32_t>(mp_max->value), SteadyMs())) {
+                        LOG_INFO(Core, "coop: {}", *line);
+                    }
+                }
+            }
             const auto max_life = game_store->read(coop::protocol::FlagKey{0xfbe01da1u, 0});
             {  // row 238: the HUD gauges' refresh waits (a little) until MaxLife and our Link's own max agree
                 const auto link = CoopObjects::OurLife();
@@ -2549,7 +2561,7 @@ private:
             return;
         }
         coop::host::GameFlags::on_int_written([](std::uint32_t hash, std::int32_t) {
-            if (CoopLifeGauge::Shown(hash)) CoopLifeGauge::TheRefresher().Want(SteadyMs());
+            if (CoopLifeGauge::Shown(hash)) CoopLifeGauge::TheRefresher().Want(SteadyMs(), hash);
         });
         struct Step {
             CoopLifeGauge::Runner runner;
@@ -2557,6 +2569,7 @@ private:
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2/G3: at-once writes, self-heal count
+            int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
@@ -2638,8 +2651,18 @@ private:
             bool form_find_back = false;
             if (!after_call) {
                 const bool idle = r.Idle();
-                next = r.Frame(base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs()),
-                               base_ != 0 && CoopLifeGauge::TheRefresher().InPlay());
+                const bool due = base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs());
+                // owner5b U5: the magic gauge's half only for a co-op write of MP / MPMax (coop_life_gauge.h)
+                const std::uint32_t magic_why = due ? CoopLifeGauge::TheRefresher().DueMagic() : 0u;
+                next = r.Frame(due, base_ != 0 && CoopLifeGauge::TheRefresher().InPlay(), magic_why != 0);
+                if (magic_why != 0) {
+                    ++s.magic_asks;
+                    LOG_INFO(Core, "coop: life gauge: magic start asked ({} written by co-op; {} so far)",
+                             magic_why == CoopLifeGauge::kMP ? "MP" : "MPMax", s.magic_asks);
+                } else if (due) {
+                    LOG_INFO(Core, "coop: life gauge: refresh asked for hearts only (no magic flag written): the "
+                                   "magic gauge is left alone");
+                }
                 if (idle) s.max_before = -1;
                 s.form_find = false;
                 if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
@@ -2676,9 +2699,9 @@ private:
             switch (r.TakeEvent()) {
             case Event::kStarted:
                 s.state_start = magic_state(r.Magic());
-                LOG_INFO(Core, "coop: life gauge: started: HUD max {}, magic state 0x{:02x} timer {:.0f}",
+                LOG_INFO(Core, "coop: life gauge: started: HUD max {}, magic state 0x{:02x} timer {:.0f} ({})",
                          s32_at(r.Hearts() + lg::kGaugeMax), s.state_start < 0 ? 0 : s.state_start,
-                         magic_timer(r.Magic()));
+                         magic_timer(r.Magic()), r.UsesMagic() ? "with the magic half" : "hearts only");
                 break;
             case Event::kEnded: {
                 const std::uint64_t hearts = r.Hearts();
@@ -4754,6 +4777,7 @@ void PickGuardFrame(Core::System& system) {
                        "characters not downloaded): back to {}{}",
                  pick.value_or(0), *step.set, CoopSave::TitleUp() ? " (on the title, before a load)" : "");
         g_pick_said = true;
+        CoopPuppetConfig::NoteWantedPick(pick.value_or(0));   // (owner5b 1: the kit's next start downloads them)
     }
     if (!step.set) CharAgesFrame(memory, pick, files);
 }

@@ -3,6 +3,7 @@
 // Host and Join in plain words, the addresses for a home network or VPN, and the host's save loaded after a join.
 #include <doctest/doctest.h>
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -1508,6 +1509,20 @@ TEST_CASE("title menu: a player's own settings over the shared kit's, and back i
     CHECK(IniGet(again, "color") == "blue");
 }
 
+TEST_CASE("title menu: fix-local-controller-fov: a Longshot 4 game's coop-player.ini is its profile's, not the module home's") {
+    // (owner 0.14.0 rc1, 2026-12-08: "my controller is controlling both instances". Game 2's log: "coop: controller
+    // auto, keyboard focus" while profileB\squadala\coop-player.ini said LICHII_COOP_PAD=2, LICHII_COOP_KEYBOARD=off:
+    // the module looked beside the module home, which every profile's game shares, and found no player file.)
+    const std::filesystem::path home = std::filesystem::path("C:/Squadala/longshot-4.1.0") / "squadala";
+    const std::filesystem::path prof_b = std::filesystem::path("C:/Squadala") / "profileB";
+    CHECK(PlayerOptionsDir(home, prof_b) == prof_b / "squadala");   // (local-coop.ps1 Write-KitLocalPlayer's $Inst)
+    CHECK(PlayerOptionsDir(home, std::filesystem::path("C:/Squadala") / "profile") ==
+          std::filesystem::path("C:/Squadala") / "profile" / "squadala");   // (game 1: none there, the kit's file alone)
+    // v3 (no LONGSHOT_PROFILE): beside the game, local-players\playerN or a Nucleus instance, as before.
+    const std::filesystem::path v3 = std::filesystem::path("C:/kit/hookshot/game/local-players") / "player2";
+    CHECK(PlayerOptionsDir(v3, std::filesystem::path()) == v3);
+}
+
 TEST_CASE("title menu: each of Multiplayer's rows has a hint that fits the title's line") {
     using namespace CoopTitleMenu;
     for (const bool live : {true, false}) {
@@ -1518,4 +1533,28 @@ TEST_CASE("title menu: each of Multiplayer's rows has a hint that fits the title
             CHECK(std::string(MenuHint(sub.rows[i].action)).size() <= 135);
         }
     }
+}
+
+TEST_CASE("title menu: fix-local-same-world-2: a local co-op seat joins player 1's game on this PC") {
+    // (the kit's coop.ini for player 2, local-coop.ps1 Write-KitLocalPlayer)
+    const std::string ini = "# Local co-op\nserver = 127.0.0.1\nport = 27560\nname = Player 2\npassword = abc123\n";
+    const auto line = LocalSeatJoinLine(ini);
+    REQUIRE(line.has_value());
+    CHECK(*line == "127.0.0.1:27560 abc123");
+    const auto t = ReadJoin(*line, CodeResult{});
+    const auto* a = std::get_if<JoinAddress>(&t);
+    REQUIRE(a != nullptr);
+    CHECK(a->server == "127.0.0.1:27560");
+    CHECK(a->password == "abc123");
+    // (the server line commented out by an older build's Join, or a player 1 file: nothing, the typed text is used)
+    CHECK_FALSE(LocalSeatJoinLine("# server = 127.0.0.1\nport = 27560\n").has_value());
+    CHECK(LocalSeatJoinLine("server = 127.0.0.1:27561\nport = 27560\n") == std::optional<std::string>("127.0.0.1:27561"));
+
+    HostView v;
+    v.state = HOS_COOP_FAILED;
+    CHECK(PlainStatus(v).front() == "Your friend could not be reached.");
+    v.local_seat = true;
+    const auto s = PlainStatus(v);
+    REQUIRE(!s.empty());
+    CHECK(s.front() == "Player 1's game on this PC could not be reached.");
 }
