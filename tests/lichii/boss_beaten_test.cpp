@@ -1187,3 +1187,70 @@ TEST_CASE("boss beaten: U14 an area wait with no end of its own is named and end
         CHECK_FALSE(has(a.TakeNotes(), "flag writes given here"));
     }
 }
+
+TEST_CASE("boss beaten: U14 r3 the limit counts from when ONE hold began, never from the first wait frame") {
+    const BeatenSet& s = Gohma();
+    const std::string deku(CoopBoss::RoomByIndex(0)->scene);
+    const std::vector<std::uint8_t> rec{0};
+    const std::function<bool(std::uint8_t)> held = [](std::uint8_t) { return true; };
+    const auto has = [](const std::vector<std::string>& notes, std::string_view part) {
+        return std::any_of(notes.begin(), notes.end(),
+                           [&](const std::string& n) { return n.find(part) != std::string::npos; });
+    };
+    constexpr std::uint64_t t0 = 1'000'000;
+    constexpr std::uint64_t kS = 1'000'000;
+    const CoopBossBeaten::WaitWhy playing{"an event playing in our game", true};
+    const CoopBossBeaten::WaitWhy director{"its death event the boss director still holds", false};
+    const CoopBossBeaten::WaitWhy asked{"our ask for the next part of its death", false};
+    {  // a 40 s death event, then the director's last tick (1 frame of a no-end hold): nothing given; 15 s of it: given
+        CoopBossBeaten::WaitWhy now = playing;
+        const std::function<CoopBossBeaten::WaitWhy(std::uint8_t)> why = [&](std::uint8_t) { return now; };
+        Flags f = Alive(s);
+        Apply a;
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0, why).empty());
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + 40 * kS, why).empty());
+        now = director;  // the event ended this frame; Director::Tick runs after Check: its event_ is a tick late
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + 40 * kS + 16'667, why).empty());
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + 40 * kS + 2 * 16'667, why).empty());
+        CHECK_FALSE(has(a.TakeNotes(), "given now"));
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + 40 * kS + 16'667 + Apply::kHoldGiveUpUs - 1, why)
+                  .empty());
+        const std::vector<Write> w =
+            a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + 40 * kS + 16'667 + Apply::kHoldGiveUpUs, why);
+        CHECK_FALSE(w.empty());
+        const std::vector<std::string> notes = a.TakeNotes();
+        CHECK(has(notes, "waited 15 s in its area on: its death event the boss director still holds (no end of its own) "
+                         "(55 s in all): given now"));
+    }
+    {  // Twinrova: Koume/Kotake's event, a short director hold, our ask, the SageOfSpirit_BossChange event, a lag tick:
+       // every part well past 15 s in all, none given mid-sequence; the sequence's end leaves no hold: no wait
+        CoopBossBeaten::WaitWhy now = playing;
+        const std::function<CoopBossBeaten::WaitWhy(std::uint8_t)> why = [&](std::uint8_t) { return now; };
+        Flags f = Alive(s);
+        Apply a;
+        std::uint64_t t = t0;
+        const auto step = [&](const CoopBossBeaten::WaitWhy& hold, std::uint64_t for_us) {
+            now = hold;
+            for (std::uint64_t end = t + for_us; t <= end; t += kS / 2) {
+                CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t, why).empty());
+            }
+        };
+        step(playing, 30 * kS);
+        step(director, 10 * kS);
+        step(asked, 3 * kS);
+        step(playing, 60 * kS);
+        step(director, 14 * kS);
+        step(playing, 89 * kS);
+        CHECK_FALSE(has(a.TakeNotes(), "given now"));
+        CHECK_FALSE(a.Check(deku, true, rec, std::ref(f), kNear, [](std::uint8_t) { return false; }, t, why).empty());
+    }
+    {  // the same hold the whole time still ends at its own limit (no restart while it stays)
+        const std::function<CoopBossBeaten::WaitWhy(std::uint8_t)> why = [&](std::uint8_t) { return director; };
+        Flags f = Alive(s);
+        Apply a;
+        for (std::uint64_t t = t0; t < t0 + Apply::kHoldGiveUpUs; t += kS) {
+            CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t, why).empty());
+        }
+        CHECK_FALSE(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kHoldGiveUpUs, why).empty());
+    }
+}

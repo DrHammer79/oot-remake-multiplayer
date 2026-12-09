@@ -433,31 +433,40 @@ bool Apply::WaitedOut(std::uint8_t room, std::uint8_t key, const std::string& wh
     if (now_us == 0) {
         return false;
     }
-    const auto it = std::find_if(waits_.begin(), waits_.end(), [&](const auto& w) { return w.first == room; });
+    const WaitWhy w = why ? why(room) : WaitWhy{"our own death of it may run here", true};
+    auto it = std::find_if(waits_.begin(), waits_.end(), [&](const Wait& x) { return x.room == room; });
     if (it == waits_.end()) {
-        waits_.emplace_back(room, now_us);
+        waits_.push_back(Wait{room, now_us, now_us, std::string(w.hold), w.ends_itself});
         return false;
     }
-    const std::uint64_t held = now_us >= it->second ? now_us - it->second : 0;
-    const WaitWhy w = why ? why(room) : WaitWhy{"our own death of it may run here", true};
+    if (it->hold != w.hold || it->ends_itself != w.ends_itself) {
+        // review r2: another hold (an event ended, the director's state of this tick or of a next part, a new
+        // event): its own clock from now, so this frame never gives
+        it->since = now_us;
+        it->hold = std::string(w.hold);
+        it->ends_itself = w.ends_itself;
+        return false;
+    }
+    const std::uint64_t held = now_us >= it->since ? now_us - it->since : 0;
+    const std::uint64_t total = now_us >= it->began ? now_us - it->began : 0;
     const std::uint64_t limit = w.ends_itself ? kEventGiveUpUs : kHoldGiveUpUs;
-    const std::string hold(w.hold);
     if (held < limit) {
         if (held >= kWaitNoteUs) {
-            Note(room, key, what + " has waited " + std::to_string(held / 1'000'000) + " s in its area on: " + hold +
+            Note(room, key, what + " has waited " + std::to_string(held / 1'000'000) + " s in its area on: " + it->hold +
                                 " (ends by itself; given at " + std::to_string(limit / 1'000'000) + " s) (U14)");
         }
         return false;
     }
     Note(room, static_cast<std::uint8_t>(key + 1),
-         what + " waited " + std::to_string(held / 1'000'000) + " s in its area on: " + hold +
-             (w.ends_itself ? "" : " (no end of its own)") + ": given now, as when no death of ours can run (U14)");
+         what + " waited " + std::to_string(held / 1'000'000) + " s in its area on: " + it->hold +
+             (w.ends_itself ? "" : " (no end of its own)") + " (" + std::to_string(total / 1'000'000) +
+             " s in all): given now, as when no death of ours can run (U14)");
     waits_.erase(it);
     return true;
 }
 
 void Apply::Unwait(std::uint8_t room) {
-    std::erase_if(waits_, [&](const auto& w) { return w.first == room; });
+    std::erase_if(waits_, [&](const Wait& w) { return w.room == room; });
 }
 
 void Apply::Note(std::uint8_t room, std::uint8_t reason, std::string line) {
