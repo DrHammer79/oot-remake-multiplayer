@@ -18,10 +18,13 @@
 // the glue is coop_hookshot.cpp Wrap (HOS_COOP_WRAP_NAVI_POS) and coop_objects.cpp NaviOverrideFrame (the snapshot).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace CoopNaviPos {
@@ -112,6 +115,48 @@ bool Leave(Read&& read, Write&& write, Held& held) {
     const std::uint8_t player = kPlayer;
     return write(slot + addr::kSlotAffiliation, &player, sizeof player);
 }
+
+// fix-owner5c-u4 (owner5c symptom 6, "P1's Navi disappeared and never came back"): the snapshot held EVERY other
+// player's body (live, parked 500 m under the map, native twins) whenever PvP was on, so her own pick of a near player
+// with no ZL (held back by owner5b u6 for the override and NAVI_STATE only) still went Enemy here and she flew over
+// that body, and over a PARKED one 500 m down (owner5c P1 log: "navi own: on P2 (id 1292): off body (... 500.29 ...)").
+// Only the bodies of the player her ZL lock holds (CoopNaviState::HeldPlayer, the one NaviTargetNow returns) go in, and
+// none of their parked ones; no held lock: empty, so the wrap does nothing.
+struct Candidate {
+    std::uint8_t player = 0;
+    std::uint32_t id = kNoId;
+    bool parked = false;
+};
+inline std::vector<std::uint32_t> HeldBodyIds(std::uint8_t held, const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids;
+    if (held == 0) return ids;
+    for (const Candidate& c : bodies) {
+        if (c.player != held || c.parked || c.id == kNoId) continue;
+        if (std::find(ids.begin(), ids.end(), c.id) == ids.end()) ids.push_back(c.id);
+    }
+    return ids;
+}
+
+// One line each time what is published changes: "for P<n> (held)" or "none (no held lock)". Nothing before the first
+// held lock (solo, PvP off).
+class PublishLog {
+public:
+    std::optional<std::string> Line(std::uint8_t held, std::size_t count) {
+        if (held == held_ && count == count_) return std::nullopt;
+        held_ = held;
+        count_ = count;
+        if (held == 0 || count == 0) {
+            return std::string("coop: navi pos: bodies published: none (") +
+                   (held == 0 ? "no held lock" : "the held player has no shown body") + ")";
+        }
+        return "coop: navi pos: bodies published for P" + std::to_string(held) + " (held): " + std::to_string(count) +
+               " body(ies), none parked";
+    }
+
+private:
+    std::uint8_t held_ = 0;
+    std::size_t count_ = 0;
+};
 
 // The one snapshot the glue publishes and the wrap reads.
 inline Bodies& TheBodies() {
