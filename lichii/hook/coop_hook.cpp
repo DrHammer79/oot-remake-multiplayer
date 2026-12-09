@@ -3328,7 +3328,7 @@ private:
                 chat_.Add("that name is in use here or not allowed: you are still " + event.nickname, true);
             } else if (event.text != event.nickname) {
                 chat_.Add((event.player == client.player_number() ? std::string("you are") : event.text + " is") +
-                              " now " + event.nickname,
+                              " now called " + event.nickname,
                           true);
             }
             break;
