@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,10 @@
 #include "coop_pause_menu.h"
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
+
+namespace CoopMenuHandoff {
+struct Page;
+}
 
 namespace CoopPause {
 
@@ -46,6 +51,9 @@ void Tick();
 int Tabs();
 const char* TabName(int tab);
 bool Page(int tab, HosCoopMenuPage* out);
+// The page this thread's last Page(tab) filled (null: none yet), for what the v4 window's `page` carries beyond
+// hos_coop_menu.h (design-menu-ux G6: rows' tints, `end`). The same thread, right after Page.
+std::shared_ptr<const CoopMenuHandoff::Page> HeldPage(int tab);
 // hos_coop_menu_picture.h's export (patch 0019): the Customize page's live window onto your own Link (the camera:
 // coop_look_view.h), else its flat picture of him.
 bool Picture(int tab, HosCoopMenuPicture* out);
