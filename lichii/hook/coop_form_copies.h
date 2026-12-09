@@ -69,6 +69,10 @@ inline float LiftFor(std::string_view actor) { return actor == kSpiritActor ? 1.
 // stripped of it (docs/heroes-villains.md "The spirit": BSARef out): live once its actor is there, and the copy
 // director puts it at the Villain's place each frame (Copy::place), as it does our own fairy.
 inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
+// Whether the others' form copies are shown: the host's Enemy forms switch, or Heroes vs Villains (its spirits are sent as
+// forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
+// drawn under the fairy).
+inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows
