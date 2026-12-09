@@ -172,13 +172,14 @@ def _remember(log_dir, player, flags):
 
 
 def refuse_event(client, what="warp"):
-    """A talk left at its choices (or any event) keeps `event` true, and a warp then never arrives (the module's warp
-    waits out the event and times out after its 60 s). Say so at once, before anything is written."""
+    """A talk left at its choices keeps `event` true and the screen is `talk`; a warp then never arrives (60 s timeout).
+    Say so at once, before anything is written. Only that case: a warp during a cutscene is the bridge's own event
+    route (docs/playtest.md, warp) and stays allowed."""
     st = pc.game_of(client.state())
-    if st.get("event") is True:
-        raise ValueError("an event is on (a talk left open at its choices, or a cutscene): %s refused, nothing was "
-                         "changed. Close it first (`talk` with a reply, or press B/A until `event` is false) and "
-                         "`wait_until event == false`" % what)
+    screen = st.get("screen") if isinstance(st.get("screen"), dict) else {}
+    if st.get("event") is True and screen.get("name") == "talk":
+        raise ValueError("a talk is open (a text box left at its choices): %s refused, nothing was changed. Close it "
+                         "first (`talk` with a reply, or press A/B until `screen.name` is not talk)" % what)
 
 
 def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None):

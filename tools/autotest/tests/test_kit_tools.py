@@ -177,9 +177,10 @@ class StepUntilTool(unittest.TestCase):
     def test_a_warp_with_an_event_on_is_refused_and_says_why(self):
         # a talk left at its choices keeps `event` true; the warp then waited 60 s and failed (NEXT86)
         self.game.event = True
+        self.game.screen = {"name": "talk"}
         with self.assertRaises(ValueError) as e:
             self.tool.call("warp", {"scene": "KokiriForest_Child"})
-        self.assertIn("an event is on", str(e.exception))
+        self.assertIn("a talk is open", str(e.exception))
         self.assertEqual([m for m in self.game.log if m["cmd"] == "warp"], [])
 
     def test_bad_arguments_are_refused(self):

@@ -119,11 +119,16 @@ class Apply(unittest.TestCase):
     def test_a_warp_with_an_event_on_writes_nothing_and_says_why(self):
         # NEXT86: a talk left at its choices keeps `event` true and the next preset's warp failed after 60 s
         c = Fake()
-        c.state = lambda: {"max_life": 40, "event": True}
+        c.state = lambda: {"max_life": 40, "event": True, "screen": {"name": "talk"}}
         with self.assertRaises(ValueError) as e:
             ks.apply(c, {"hearts": 3, "warp": {"scene": "S"}})
-        self.assertIn("an event is on", str(e.exception))
+        self.assertIn("a talk is open", str(e.exception))
         self.assertEqual(c.log, [])
+        c.state = lambda: {"max_life": 40, "event": True, "screen": {"name": "game"}}   # a cutscene: the event route
+        ks.apply(c, {"warp": {"scene": "S"}})
+        self.assertEqual(c.log, [("warp", "S", None)])
+        c.log.clear()
+        c.state = lambda: {"max_life": 40, "event": True}
         ks.apply(c, {"hearts": 3})   # no warp: an event does not matter
 
     def test_a_refusal_says_which_step_and_what_was_done(self):
