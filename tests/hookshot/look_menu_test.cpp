@@ -56,7 +56,7 @@ TEST_CASE("look menu: every part on the list, by item, under its heading") {
                                           [](const CoopLook::PartInfo& i) { return !CoopLook::IsCharacterPart(i.part); });
     CHECK(parts == static_cast<int>(link_parts));
     CHECK(link_parts == static_cast<std::ptrdiff_t>(CoopLook::kParts) - 6);
-    CHECK(headings == 13);   // Tunic, 3 shields, 3 swords, Boots, Gauntlets, Eyes, Hair (0.11.9), Link (look-link-cs), Navi (row 316)
+    CHECK(headings == 14);   // Tunic, 3 shields, 3 swords, Boots, Gauntlets, Eyes, Hair (0.11.9), Link (look-link-cs), Navi (row 316), Epona
     CHECK(v.rows[static_cast<std::size_t>(v.selected)].kind == 1);   // a part, not a heading
     CHECK(v.rows[static_cast<std::size_t>(RowOf(page, "Hylian Shield", "Frame"))].value == "Default");
     CHECK(v.back == "Back");
@@ -246,7 +246,7 @@ TEST_CASE("look menu (0.11.9): the Character page: three pages of six, ZL and ZR
     auto v = page.view();
     REQUIRE(v.rows.size() == 7);                    // the heading and six parts: one screen (as the Shields page)
     CHECK(v.rows[0].kind == 3);
-    CHECK(v.rows[0].name == "Link (page 1 of 6)");
+    CHECK(v.rows[0].name == "Link (page 1 of 7)");
     CHECK(v.rows[1].name == "Eye Colour");
     CHECK(v.rows[2].name == "Kokiri Tunic");
     CHECK(v.rows[3].name == "Cap Trim");
@@ -256,35 +256,43 @@ TEST_CASE("look menu (0.11.9): the Character page: three pages of six, ZL and ZR
     CHECK(v.selected == 1);
     page.Press(Input::kPageNext);
     v = page.view();
-    CHECK(v.rows[0].name == "Hair and clothes (page 2 of 6)");   // (look-link-cs, every Link)
+    CHECK(v.rows[0].name == "Hair and clothes (page 2 of 7)");   // (look-link-cs, every Link)
     page.Press(Input::kPageNext);
     v = page.view();
-    CHECK(v.rows[0].name == "Shields (page 3 of 6)");
+    CHECK(v.rows[0].name == "Shields (page 3 of 7)");
     CHECK(v.rows[1].name == "Hylian Shield Frame");
     CHECK(v.rows[6].name == "Deku Shield");
     page.Press(Input::kPageNext);
     v = page.view();
-    CHECK(v.rows[0].name == "Swords (page 4 of 6)");
+    CHECK(v.rows[0].name == "Swords (page 4 of 7)");
     CHECK(v.rows[4].name == "Master Sword Hilt");
     CHECK(v.rows[4].value == "red");
     CHECK(v.rows[6].name == "Biggoron's Sword Hilt");
     page.Press(Input::kPageNext);
     v = page.view();
-    CHECK(v.rows[0].name == "Boots and gauntlets (page 5 of 6)");
+    CHECK(v.rows[0].name == "Boots and gauntlets (page 5 of 7)");
     REQUIRE(v.rows.size() == 3);
     CHECK(v.rows[1].name == "Boots");
     CHECK(v.rows[2].name == "Gauntlets");
     page.Press(Input::kPageNext);
     v = page.view();
-    CHECK(v.rows[0].name == "Navi (page 6 of 6)");   // (row 316: her three parts and the Preset row)
+    CHECK(v.rows[0].name == "Navi (page 6 of 7)");   // (row 316: her three parts and the Preset row)
     REQUIRE(v.rows.size() == 5);
     CHECK(v.rows[1].name == "Navi's Body");
     CHECK(v.rows[2].name == "Navi's Glow");
     CHECK(v.rows[3].name == "Navi's Wings");
     CHECK(v.rows[4].name == "Navi Preset");
     CHECK(v.rows[4].value == "Default");
+    page.Press(Input::kPageNext);                   // Epona, the last page
+    CHECK(page.GroupShown() == CoopLookMenu::kHorseGroup);
+    v = page.view();
+    CHECK(v.rows[0].name == "Epona (page 7 of 7)");
+    REQUIRE(v.rows.size() == 5);
+    CHECK(v.rows[1].name == "Epona's Coat");
+    CHECK(v.rows[4].name == "Epona's Eyes");
     page.Press(Input::kPageNext);                   // round to the first
-    CHECK(page.view().rows[0].name == "Link (page 1 of 6)");
+    CHECK(page.view().rows[0].name == "Link (page 1 of 7)");
+    page.Press(Input::kPagePrev);
     page.Press(Input::kPagePrev);
     page.Press(Input::kPagePrev);
     page.Press(Input::kPagePrev);
@@ -316,10 +324,10 @@ TEST_CASE("look menu (look-link-cs, report 293): Character Select's options on e
     page.SetPaged(true);
     page.Open(Look{});
     page.SetCharacter(0, false);
-    CHECK(page.GroupsOffered() == 6u);              // (no model rows asked: C #132, co-op's own paint and flag)
+    CHECK(page.GroupsOffered() == 7u);              // (no model rows asked: C #132, co-op's own paint and flag)
     page.Press(Input::kPageNext);
     auto v = page.view();
-    CHECK(v.rows[0].name == "Hair and clothes (page 2 of 6)");
+    CHECK(v.rows[0].name == "Hair and clothes (page 2 of 7)");
     REQUIRE(v.rows.size() == 5);
     CHECK(v.rows[1].name == "Hair Colour");
     CHECK(v.rows[2].name == "Vest Colour");
@@ -348,7 +356,7 @@ TEST_CASE("look menu (look-link-cs, report 293): Character Select's options on e
     page.Press(Input::kBack);
     // Rows told by a model (a Link without the mod's hair palette) change nothing on Link's page.
     page.SetRows(2 | 32 | 0x80);
-    CHECK(page.GroupsOffered() == 6u);
+    CHECK(page.GroupsOffered() == 7u);
     CHECK(page.view().rows.size() == 5);
     // X on Link resets his parts, the mod's among them.
     page.Press(Input::kResetAll);
@@ -365,11 +373,11 @@ TEST_CASE("look menu (npc-customize): a character other than Link: its own parts
     page.SetCharacter(9, false);
     auto v = page.view();
     REQUIRE(v.rows.size() == 7);                    // (rows not known yet: every row)
-    CHECK(v.rows[0].name == "Character (page 1 of 2)");   // (row 316: and Navi's page)
+    CHECK(v.rows[0].name == "Character (page 1 of 3)");   // (row 316: and Navi's page)
     CHECK(v.rows[1].name == "Hair Colour");
     CHECK(v.rows[6].name == "Equipment");
     CHECK(v.rows[6].value == "Shown");
-    CHECK(page.GroupsOffered() == 2u);
+    CHECK(page.GroupsOffered() == 3u);
     // Saria's model: hair, eyes, Clothing Colour 1 and 2 (CoopCharColours::Rows: 1 | 2 | 4 | 8 | 32 | known)
     page.SetRows(1 | 2 | 4 | 8 | 32 | 0x80);
     v = page.view();
@@ -407,13 +415,13 @@ TEST_CASE("look menu (npc-customize): a character other than Link: its own parts
     CHECK(page.look()[Part::eyes] == 0x112233u);
     page.SetCharacter(9, true);
     v = page.view();
-    CHECK(v.rows[0].name == "Character (page 1 of 4)");
+    CHECK(v.rows[0].name == "Character (page 1 of 5)");
     page.Press(Input::kPageNext);
-    CHECK(page.view().rows[0].name == "Shields (page 2 of 4)");   // (its held gear, once shown to work)
+    CHECK(page.view().rows[0].name == "Shields (page 2 of 5)");   // (its held gear, once shown to work)
     page.Press(Input::kPageNext);
-    CHECK(page.view().rows[0].name == "Swords (page 3 of 4)");
+    CHECK(page.view().rows[0].name == "Swords (page 3 of 5)");
     page.SetCharacter(0, true);                     // Link again: every page
-    CHECK(page.view().rows[0].name == "Link (page 1 of 6)");
+    CHECK(page.view().rows[0].name == "Link (page 1 of 7)");
 }
 
 TEST_CASE("look menu (C4-4): Cap Trim on Hoods is a switch, off as 0.11.12, no mixer") {
@@ -478,8 +486,8 @@ TEST_CASE("look menu (row 316): Navi's page on every character, the Dark preset 
     page.Press(Input::kBack);
     // A character other than Link: its own page and Navi's (she is always yours).
     page.SetCharacter(9, false);
-    CHECK(page.GroupsOffered() == 2u);
+    CHECK(page.GroupsOffered() == 3u);
     page.Press(Input::kPageNext);
     CHECK(page.GroupShown() == CoopLookMenu::kNaviGroup);
-    CHECK(page.view().rows[0].name == "Navi (page 2 of 2)");
+    CHECK(page.view().rows[0].name == "Navi (page 2 of 3)");
 }

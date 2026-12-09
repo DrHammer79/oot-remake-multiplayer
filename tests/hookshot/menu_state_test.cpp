@@ -60,7 +60,7 @@ TEST_CASE("menu state: a character's Customize screen gives its model's own rows
     const auto s = FromDriver(d, true, true);
     const auto j = Json(Tab{}, s);
     CHECK(Has(j, "\"customize_screen\":{\"open\":true,\"driven\":true,"));
-    CHECK(Has(j, "\"page_no\":1,\"pages\":2"));   // (row 316: and Navi's page)
+    CHECK(Has(j, "\"page_no\":1,\"pages\":3"));   // (row 316: and Navi's page; Epona's)
     CHECK(Has(j, "{\"option\":0,\"label\":\"Hair Colour\","));
     CHECK(Has(j, "{\"option\":1,\"label\":\"Eye Colour\","));
     CHECK(Has(j, "\"focused\":0,\"focused_label\":\"Hair Colour\""));
@@ -81,19 +81,19 @@ TEST_CASE("menu state: Link's pages count as the title does, and Y turns them") 
     Driver d;
     auto s = OpenFor(d, 0);
     CHECK(s.page_no == 1);
-    CHECK(s.pages == 6);   // (look-link-cs: Hair and clothes; row 316: Navi)
-    CHECK(Has(s.texts.title, "(page 1 of 6)"));
+    CHECK(s.pages == 7);   // (look-link-cs: Hair and clothes; row 316: Navi; Epona)
+    CHECK(Has(s.texts.title, "(page 1 of 7)"));
     CHECK(Has(Json(Tab{}, s), "{\"option\":0,\"label\":\"Eye Colour\","));
-    for (int page = 2; page <= 6; ++page) {
+    for (int page = 2; page <= 7; ++page) {
         d.Pad(CoopSnailCustom::kY);
         s = FromDriver(d, true, true);
         CHECK(s.page_no == page);
-        CHECK(Has(s.texts.title, "(page " + std::to_string(page) + " of 6)"));
+        CHECK(Has(s.texts.title, "(page " + std::to_string(page) + " of 7)"));
     }
     d.Pad(CoopSnailCustom::kY);   // (past the last: back to the first)
     s = FromDriver(d, true, true);
     CHECK(s.page_no == 1);
-    CHECK(Has(Json(Tab{}, s), "\"page_no\":1,\"pages\":6"));
+    CHECK(Has(Json(Tab{}, s), "\"page_no\":1,\"pages\":7"));
 }
 
 TEST_CASE("menu state: the mixer is said, and a screen co-op does not drive gives no rows") {

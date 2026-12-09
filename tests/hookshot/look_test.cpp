@@ -278,7 +278,7 @@ TEST_CASE("look: every part has its number, a key and a row, and the numbers nev
     CHECK(static_cast<int>(Part::navi_body) == 30);   // (row 316)
     CHECK(static_cast<int>(Part::navi_glow) == 31);
     CHECK(static_cast<int>(Part::navi_wings) == 32);
-    CHECK(CoopLook::kParts == 33);
+    CHECK(CoopLook::kParts == 37);
 }
 
 TEST_CASE("look (look-link-cs): Link's vest, leather and equipment are saved and read back") {
@@ -317,6 +317,31 @@ TEST_CASE("look (row 316): Navi's three parts are saved and read back, the Dark 
     CHECK(CoopLook::IsNaviPart(Part::navi_glow));
     CHECK_FALSE(CoopLook::IsNaviPart(Part::link_gear));
     CHECK_FALSE(CoopLook::IsCharacterPart(Part::navi_body));   // (on every character's Customize: Navi is yours)
+}
+
+// Epona's four parts: saved, read back and sent as any colour (join mid-game and 3+ players: the same PLAYER_LOOK, one
+// per player, as every part).
+TEST_CASE("look: Epona's four parts are saved, read back and sent to the others") {
+    Look look;
+    look[Part::horse_coat] = CoopColors::Parse("black");
+    look[Part::horse_mane] = CoopColors::Parse("white");
+    look[Part::horse_saddle] = CoopColors::Parse("red");
+    look[Part::horse_eyes] = CoopColors::Parse("blue");
+    std::string ini;
+    CHECK(CoopLook::WriteSettings(look, ini, nullptr));
+    CHECK(ini.find("look_horse_coat") != std::string::npos);
+    CHECK(ini.find("look_horse_eyes") != std::string::npos);
+    std::vector<std::string> errors;
+    CHECK(CoopLook::ReadParts(ini, &errors) == look);
+    CHECK(errors.empty());
+    const auto wire = CoopLook::Wire(look);
+    REQUIRE(wire.size() == 4);
+    CHECK(wire[0].first == 33);
+    CHECK(wire[3].first == 36);
+    CHECK(CoopLook::FromWire(wire) == look);
+    CHECK(CoopLook::IsHorsePart(Part::horse_saddle));
+    CHECK_FALSE(CoopLook::IsHorsePart(Part::navi_wings));
+    CHECK_FALSE(CoopLook::IsCharacterPart(Part::horse_coat));   // (on every character's Customize: Epona is yours)
 }
 
 TEST_CASE("look (row 354): Dark = an indigo body, a dim violet glow (never pink, never black), pale wings") {
@@ -1053,7 +1078,7 @@ TEST_CASE("look parts: every gear part has a texture, every texture once") {
             parts.insert(r.part);
         }
     }
-    CHECK(parts.size() == CoopLook::kParts - 13);   // (row 316: Navi body + wings have texture rows; row 354: the glow is her halo, none)   // (and a character's six: CoopCharColours, no texture of ours; Cap trim on hoods: a switch;
+    CHECK(parts.size() == CoopLook::kParts - 17);   // (row 316: Navi body + wings have texture rows; row 354: the glow is her halo, none)   // (and a character's six: CoopCharColours, no texture of ours; Cap trim on hoods: a switch;
                                                     //  look-link-cs: Link's vest (tunic textures: vest-link) and equipment (a switch); leather-link: the leather has its own)
                                                     //  hair-link: the hair has its texture row, Mt_Hairs_Player_Adult_Alb;
                                                     //  both in: vest + equipment are the 2 new parts with no row of ours, -13 + 1)
