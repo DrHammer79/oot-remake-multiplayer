@@ -54,12 +54,14 @@ inline constexpr int kHeldGravity = 75;   // carry-held-grav: our Link's gravity
 inline constexpr int kLiftHeldStill = 78; // row 419: our Link's Liftable gate (LiftGateStep, coop_objects.cpp); no speed or put
 inline constexpr int kPvpStun = 79;       // design-pvp-nut-stun: a nut's stun of our Link, Paralyze then Wait (coop_pvp_stun_game.h)
 inline constexpr int kHvProbe = 80;       // Heroes vs Villains step 0: the probe's hide, place and resume (coop_hv_probe.h)
+inline constexpr int kHvSpirit = 82;      // Heroes vs Villains step 3: a spirit's hide, flight and unseen (coop_hv_spirit_game.h)
+inline constexpr int kHvGame = 81;        // Heroes vs Villains step 3: the possession's hide, carry, place and resume (coop_heroes_villains_game.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
-                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHvProbe};
+                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHvProbe, kHvGame, kHvSpirit};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

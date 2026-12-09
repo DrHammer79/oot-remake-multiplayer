@@ -4,8 +4,10 @@
 #include <vector>
 
 #include "coop_enemy_forms.h"
+#include "coop_form_copies.h"
 #include "coop_hv_life.h"
 #include "coop_hv_spirit.h"
+#include "coop_hv_spirit_game.h"
 
 namespace {
 
@@ -215,4 +217,47 @@ TEST_CASE("heroes villains: a possessed enemy has its life in force plus the bon
     CHECK(CoopHvLife::BackLife(0, 8, 150) == 1);
     CHECK(CoopHvLife::BackLife(CoopHvLife::FormLife(3, 3, 0, 150), 3, 150) == 3);  // take and leave changes nothing
     CHECK(CoopHvLife::BackLife(CoopHvLife::FormLife(1, 1, 0, 50), 1, 50) == 1);
+}
+
+// --- The spirit's glue: its pure parts (coop_hv_spirit_game.h, coop_form_copies.h) ---
+
+TEST_CASE("hv spirit glue: the pad keeps the sticks, ZL and pause, A only when the game's A crawls or climbs") {
+    namespace g = CoopHvSpiritGame;
+    namespace pad = CoopEnemyFormsGame::pad;
+    const std::uint64_t all = pad::a | pad::b | pad::x | pad::y | pad::l | pad::r | pad::zl | pad::zr | pad::plus |
+                              pad::minus | pad::down | pad::stick_l | pad::stick_r | pad::stick_l_dirs |
+                              pad::stick_r_dirs;
+    const std::uint64_t passed = pad::zl | pad::plus | pad::minus | pad::stick_r | pad::stick_l_dirs | pad::stick_r_dirs;
+    CHECK(g::SpiritPad(all, false) == passed);
+    CHECK(g::SpiritPad(all, true) == (passed | pad::a));
+    const auto asks = g::AsksOf(pad::x | pad::stick_l);
+    CHECK(asks.up);
+    CHECK_FALSE(asks.down);
+    CHECK(asks.hop);
+    CHECK(g::AsksOf(pad::b).down);
+}
+
+TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") {
+    namespace g = CoopHvSpiritGame;
+    CHECK(g::DoorCandidate("Obj_DoorShutter"));
+    CHECK(g::DoorCandidate("Obj_SwitchShutter_A"));
+    CHECK_FALSE(g::DoorCandidate("Enemy_Stalchild"));
+    CHECK_FALSE(g::DoorCandidate("Obj_Do"));
+    CHECK(g::BossDoor("Obj_DoorBoss"));
+    CHECK_FALSE(g::BossDoor("Obj_DoorShutter"));
+    const std::array<float, 9> facing_x{0, 0, 2, 0, 1, 0, 0, 0, 0};
+    const auto d = g::DoorOf({1, 2, 3}, facing_x, false);
+    REQUIRE(d);
+    CHECK(d->face_x == doctest::Approx(1.0f));
+    CHECK(d->face_z == doctest::Approx(0.0f));
+    CHECK(d->foot[1] == doctest::Approx(2.0f));
+    CHECK_FALSE(g::DoorOf({0, 0, 0}, std::array<float, 9>{}, false));
+}
+
+TEST_CASE("hv spirit glue: a spirit's kind shows the fairy, 1 m up, never a Foe") {
+    namespace fc = CoopFormCopies;
+    CHECK(fc::CopyActorFor(fc::kSpiritKind, true, {}) == std::optional<std::string>("CoopSpiritFairy"));
+    CHECK_FALSE(fc::SpiritActorFor("Enemy_Stalchild"));
+    CHECK(fc::LiftFor("CoopSpiritFairy") == doctest::Approx(1.0f));
+    CHECK(fc::LiftFor("CoopFormCopy_Stalchild") == doctest::Approx(0.0f));
 }
