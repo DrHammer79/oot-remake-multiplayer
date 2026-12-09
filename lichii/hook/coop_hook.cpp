@@ -1873,16 +1873,16 @@ public:
                          return !reading || reading->event_running.value_or(true) || CoopBoss::DeathMayRun(room);
                      },
                      CoopEvery::NowUs(),
-                     [&](std::uint8_t room) -> CoopBossBeaten::WaitWhy {
+                     [&](std::uint8_t room) {
                          // U14: the hold's name; only an event playing in our game ends by itself
                          if (!reading || !reading->event_running) {
-                             return {"our game's event state unread", false};
+                             return CoopBossBeaten::WaitWhy{"our game's event state unread", false};
                          }
                          if (*reading->event_running) {
-                             return {"an event playing in our game", true};
+                             return CoopBossBeaten::WaitWhy{"an event playing in our game", true};
                          }
                          const char* hold = CoopBoss::DeathHold(room);
-                         return {hold != nullptr ? hold : "nothing now", false};
+                         return CoopBossBeaten::WaitWhy{hold != nullptr ? hold : "nothing now", false};
                      })) {
                 const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
                 const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(w.room);
