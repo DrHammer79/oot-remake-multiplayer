@@ -110,13 +110,24 @@ squadala_fetch_builder() {
     rm -rf "$stage"
 }
 
-# squadala_install_module KIT VERSIONDIR: the co-op module's one home on v4, <version>/squadala/: hookshot_coop.so and
+# The player's own co-op files in a module home (as longshot-install.ps1's $SquadalaPlayerFiles; gold-race is a folder).
+SQUADALA_PLAYER_FILES='coop.ini coop-options.ini player-key.txt coop-player.ini coop-name-checked.txt coop-bans.txt
+    coop-saves.ini coop-difficulty.ini coop-ngplus.ini coop-character-ages.txt gold-race'
+
+# squadala_install_module KIT VERSIONDIR [PREVIOUSVERSIONDIR]: the co-op module's one home on v4, <version>/squadala/: hookshot_coop.so and
 # any library beside it, the window icon, coop.ini and coop-options.ini (when there is none), coop-kit.txt (the kit's
-# data folder).
+# data folder). A new Longshot version has a new, empty home, so first the player's own files are copied from the version
+# before (install.json's version_dir). A file already there is never written over.
 squadala_install_module() {
-    local kit=$1 to=$2/squadala so
+    local kit=$1 to=$2/squadala before=${3-} so n
     [[ -f $kit/data/longshot/hookshot_coop.so ]] || { say "No data/longshot/hookshot_coop.so in this kit: co-op cannot be put in."; return 1; }
     mkdir -p "$to" || return 1
+    if [[ -n $before ]]; then
+        for n in $SQUADALA_PLAYER_FILES; do
+            [[ -e $before/squadala/$n && ! -e $to/$n ]] || continue
+            cp -a -- "$before/squadala/$n" "$to/$n" || { say "Your co-op file $n could not be copied from $before."; return 1; }
+        done
+    fi
     for so in "$kit"/data/longshot/*.so; do
         cp -f -- "$so" "$to/${so##*/}.new" && mv -f -- "$to/${so##*/}.new" "$to/${so##*/}" || return 1
     done
@@ -399,7 +410,7 @@ squadala_install() {
     elif [[ -n $was_sha && ($was_module != "$module_sha" || $was_release != "$kit_release") ]]; then
         say "Updating Squadala (${was_release:-an older version} -> ${kit_release:-a test build}): co-op files only, seconds. Your saves are kept."
     fi
-    squadala_install_module "$kit" "$version_dir" || return 1
+    squadala_install_module "$kit" "$version_dir" "$(squadala_install_get version_dir)" || return 1
 
     profile=$(squadala_profile_dir)
     game=$game_arg
