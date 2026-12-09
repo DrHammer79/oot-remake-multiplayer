@@ -1013,6 +1013,83 @@ void FeedNayru(NayruFeed& feed, CoopPuppet::Guest& guest, std::uint64_t actor, s
     feed.value = value;
 }
 
+std::uint64_t PlayerPart(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0, part = 0;
+    if (actor == 0 || !guest.Read(actor + addr::kBodyParts, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + addr::kBodyPlayerPart, &part, sizeof part)) {
+        return 0;
+    }
+    return part;
+}
+
+std::optional<CoopPuppet::Call> NayruTimerNext(NayruTimer& timer, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                               std::uint64_t actor, const std::vector<Cast>& held,
+                                               std::uint64_t now_ms, const std::string& body,
+                                               const std::function<void(const std::string&)>& say) {
+    const std::uint64_t part = PlayerPart(guest, actor);
+    if (main_base == 0 || part == 0 || timer.asked != NayruTimer::Ask::none) {
+        return std::nullopt;
+    }
+    if (part != timer.part) {  // another body (or made again): nothing of ours runs on it yet
+        timer = NayruTimer{};
+        timer.part = part;
+    }
+    float frames = 0.0f;
+    if (!guest.Read(part + addr::kNayruTimer, &frames, sizeof frames) || !std::isfinite(frames)) {
+        return std::nullopt;
+    }
+    const float left = NayruTimeLeft(held, now_ms);
+    CoopPuppet::Call c;
+    c.x[0] = part;
+    if (left != kNayruOff) {
+        if (!timer.on) {
+            timer.asked = NayruTimer::Ask::start;
+            c.function = main_base + addr::kNayruStart;
+            if (say) {
+                say("coop: nayru: " + body + ": the game's start on its Player (" + std::to_string(left) +
+                    " s left)");
+            }
+            return c;
+        }
+        // The game's start set the whole NayruLoveTime; its own update counts it down from there. Only a timer far
+        // from the time left (a joiner who heard the key late, a timer the game ended or never ticked) is set.
+        const float want = left * kNayruFramesPerSecond;
+        if (std::fabs(frames - want) > kNayruSlackFrames) {
+            guest.Write(part + addr::kNayruTimer, &want, sizeof want);
+        }
+        return std::nullopt;
+    }
+    // Not held: the game's stop once after our start; also on a timer we did not start (a Player made while our own
+    // spell ran starts from the PlayerStatus value: it would show our crystal on them), not more often than
+    // kNayruStopRetryMs.
+    if (timer.on || (frames > 0.0f && (timer.stop_ms == 0 || now_ms >= timer.stop_ms + kNayruStopRetryMs))) {
+        timer.asked = NayruTimer::Ask::stop;
+        timer.stop_ms = now_ms;
+        c.function = main_base + addr::kNayruStop;
+        if (say) {
+            say("coop: nayru: " + body + ": the game's stop on its Player (" +
+                (timer.on ? std::string("their spell ended") : "a timer they did not cast: " + std::to_string(frames) +
+                                                                    " frames") +
+                ")");
+        }
+        return c;
+    }
+    return std::nullopt;
+}
+
+void NayruTimerFinish(NayruTimer& timer) {
+    if (timer.asked == NayruTimer::Ask::start) {
+        timer.on = true;
+    } else if (timer.asked == NayruTimer::Ask::stop) {
+        timer.on = false;
+    }
+    timer.asked = NayruTimer::Ask::none;
+}
+
+void NayruTimerDropped(NayruTimer& timer) {
+    timer.asked = NayruTimer::Ask::none;  // asked again next HeardCall
+}
+
 Player::Cells EffectCells() {
     Player::Cells c;
     c.asset = block::kEffectAsset;

@@ -393,6 +393,45 @@ struct NayruFeed {
 void FeedNayru(NayruFeed& feed, CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t user,
                const std::vector<Cast>& held, std::uint64_t now_ms, const std::string& body,
                const std::function<void(const std::string&)>& say);
+
+// fix-owner6-nayru-3: a body that IS a Player (a walking remote player's real Player, RemoteNative) runs the Player
+// code above every frame itself: with its timer at 0 it writes kNayruOff over any value fed from outside (the game
+// skips only an equal value), so FeedNayru cannot hold there. Such a body gets the spell the game's own way instead:
+// its Player part ([[actor + 0x270] + 0x358]) is started with the game's start (main+0x2e77f90: NayruLoveTime * 60
+// frames at part + 0x1634 / + 0x1638, -1 at + 0x163c), its own Player update counts it down (main+0x2e761e4 ->
+// 0x5ed3d0) and feeds the asset's property in the game's order (main+0x5ea528), and it is ended with the game's stop
+// (main+0x2e78050: timer 0, the property -1). Both, and the countdown, also write the one PlayerStatus "Nayru time
+// left" value (GameData 0x60890b0 / 0xd59b0d24) that a Player made later starts from (main+0x2e72038).
+namespace addr {
+inline constexpr std::uint64_t kNayruStart = 0x2e77f90;   // (Player part): the spell's timer started
+inline constexpr std::uint64_t kNayruStop = 0x2e78050;    // (Player part): timer 0, the property -1
+inline constexpr std::uint64_t kBodyParts = 0x270;        // actor -> its component table
+inline constexpr std::uint64_t kBodyPlayerPart = 0x358;   // table -> the Player part (0: not a Player)
+inline constexpr std::uint64_t kNayruTimer = 0x1634;      // Player part -> f32 frames left of Nayru's Love
+}  // namespace addr
+inline constexpr float kNayruFramesPerSecond = 60.0f;      // the start's 60.0 (0x42700000): the timer counts frames
+inline constexpr float kNayruSlackFrames = 30.0f;          // a timer this close to the time left is left alone
+inline constexpr std::uint64_t kNayruStopRetryMs = 1000;   // a stray timer is stopped again at most this often
+// One Player body's Nayru's Love timer (a Slot's, kept across frames).
+struct NayruTimer {
+    std::uint64_t part = 0;  // the body's Player part it was last seen with (another one: a new body)
+    bool on = false;         // our start ran on that part and its stop has not yet
+    enum class Ask { none, start, stop } asked = Ask::none;  // the call made, waiting for NayruTimerFinish
+    std::uint64_t stop_ms = 0;  // the last stop asked (a stray timer's)
+};
+// The Player part of `actor` (0: none or not a Player).
+std::uint64_t PlayerPart(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Each HeardCall on a Player body: the game's start when `held` has kNayruKey and our start has not run on it; while
+// held, the timer set to the time left when it is more than kNayruSlackFrames off (a joiner mid-spell, a start the
+// game cut short); the game's stop once after the end, or on a timer we never started (the body made with the
+// PlayerStatus value of our own spell). Returns the call to make, or none (the timer write is done here).
+std::optional<CoopPuppet::Call> NayruTimerNext(NayruTimer& timer, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                               std::uint64_t actor, const std::vector<Cast>& held,
+                                               std::uint64_t now_ms, const std::string& body,
+                                               const std::function<void(const std::string&)>& say);
+// The call NayruTimerNext asked ran / was not made.
+void NayruTimerFinish(NayruTimer& timer);
+void NayruTimerDropped(NayruTimer& timer);
 // design-nayru-puppet: a player number that left the session: its held keys go (the next player of that number
 // starts with none).
 void ForgetPlayer(std::uint8_t player);
