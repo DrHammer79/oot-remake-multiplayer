@@ -634,13 +634,17 @@ std::string g_snail_failed_said;   // (the panes last named as not set: said onc
 bool g_snail_wait = false;   // his screen open, his panes not found in its layout: co-op waits (keys kept from his rows)
 CoopMenuNav::Repeat g_snail_repeat;     // his screen's held Up / Down (SnailPad)
 std::uint64_t g_snail_repress = 0;     // a repeat let go at the last read, pressed again at this one (SnailPad)
-std::uint64_t g_snail_kept = 0;        // a B or - co-op took (its mixer), held back from him until let go (GameKeys)
+std::uint64_t g_snail_kept = 0;        // a B, - or move co-op took, held back from him until let go (GameKeys)
 std::atomic<bool> g_snail_driven{false};   // (CharacterCustomizeOpen: any thread)
 // menu-customize-01113: his screen's keys as the game's guide keys (the pack's Pa_CoopKeyY_00 / Pa_CoopKeyA_00 in his
 // layout, stored hidden: merge_tables.py add_snail_keys), looked up at each opening (0: not in this layout, a kit not
 // merged again: the title keeps its worded hints). g_snail_keys_on: what each shows now (-1 not set yet).
 std::uint64_t g_snail_key_page = 0, g_snail_key_mix = 0;
 std::array<int, 2> g_snail_keys_on{-1, -1};
+// His focus marker (N_Mark_00: the line under the value, ZL and ZR beside it), hidden while it stands on a place with
+// no option (a page or the mixer opened with fewer than the one before had).
+std::uint64_t g_snail_mark = 0;
+bool g_snail_mark_hidden = false;
 
 // chartab-0121 (owner, v0.12.0: "no more indicator to pick the exact hue or change page"): a copied part's text panes
 // are not given their "<part>-<pane>" labels by the game when its layout is made (the - tabs' copies Pa_Category_04..06
@@ -652,6 +656,8 @@ void SnailKeysLookUp(void* ctx, std::uint64_t layout) {
     g_snail_key_page = FindOwnPane(ctx, layout, "Pa_CoopKeyY_00");
     g_snail_key_mix = FindOwnPane(ctx, layout, "Pa_CoopKeyA_00");
     g_snail_keys_on = {-1, -1};
+    g_snail_mark = FindOwnPane(ctx, layout, "N_Mark_00");
+    g_snail_mark_hidden = false;   // (his opening animation shows it)
     bool texts = g_snail_key_page != 0 && g_snail_key_mix != 0;
     std::string said;
     for (const char* key : CoopSnailCustom::kKeyParts) {
@@ -683,10 +689,18 @@ void SnailKeysShow(void* ctx, CoopSnailCustom::Driver::Keys on) {
     }
 }
 
+// Hidden at every update while it is to be (his moves play on it); shown again only after co-op hid it.
+void SnailMarkShow(void* ctx, bool shown) {
+    if (g_snail_mark == 0 || (shown && !g_snail_mark_hidden)) return;
+    SetVisible(ctx, g_snail_mark, shown);
+    g_snail_mark_hidden = !shown;
+}
+
 // His screen left while its layout is still there (it reads closed): the keys hidden, as his own panes close.
 void SnailKeysHide(void* ctx) {
     if (g_snail_open) SnailKeysShow(ctx, {});
     g_snail_key_page = g_snail_key_mix = 0;
+    g_snail_mark = 0;   // (his closing animation hides it, his next opening shows it)
 }
 std::size_t CountOf(const std::string& text, const char* what) {
     std::size_t n = 0;
@@ -773,6 +787,7 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
             g_snail_edge_ms = 0;
             if (!open_now) SnailKeysHide(ctx);   // (read closed: hidden; its panes gone: not touched)
             g_snail_key_page = g_snail_key_mix = 0;
+            g_snail_mark = 0;
             SnailClose(open_now ? "its panes are gone" : "closed");
         }
         return;
@@ -834,12 +849,14 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
         g_snail_changed = true;
     }
     SnailKeysShow(ctx, g_snail.KeysNow());
+    SnailMarkShow(ctx, g_snail.MarkShown());
     const auto t = g_snail.Shown();
     if (t == g_snail_shown) return;
     std::string failed;
     const SnailWritten w = SnailWrite(ctx, t, failed);
     if (w == SnailWritten::kNoPlaceholders) {
         SnailKeysShow(ctx, {});   // (his keys are the game's again: none of co-op's shown)
+        SnailMarkShow(ctx, true);
         g_snail.Close();   // (his screen stays; its keys are kept from the game: the fallback)
         g_snail_fallback = true;
         LOG_INFO(Core, "coop: characters: Character Select's Customize screen: {} is not in its messages (start the "
@@ -851,6 +868,7 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
         // (every pane gone from under co-op while open: wait for them as at an opening, his keys kept from his rows;
         // the key parts went with them: not touched)
         g_snail_key_page = g_snail_key_mix = 0;
+        g_snail_mark = 0;
         g_snail.Close();
         g_snail_wait = true;
         LOG_INFO(Core, "coop: characters: Character Select's Customize screen: none of his panes is in its layout now: "
