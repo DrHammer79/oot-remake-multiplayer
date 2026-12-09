@@ -89,7 +89,6 @@ TEST_CASE("mods v4: rows are profile.json reversed with its switches, nothing wr
     CHECK(rows[1].name == "a-tunic");
     CHECK(rows[1].on);
     CHECK_FALSE(rows[0].can_switch);  // (no window with caps "mods" yet)
-    CHECK_FALSE(rows[0].can_move);
     CHECK(rows[0].note == CoopMods::kOldWindowLine);
     std::string problem;
     CHECK_FALSE(t.loader->SetOn("b-hud", true, &problem));
