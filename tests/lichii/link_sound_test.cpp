@@ -531,6 +531,9 @@ TEST_CASE("link effect: a puppet plays a key in the effect cells on its effect u
     CHECK(said == std::vector<std::string>{"P2 effect 'DinFire'",
                                            "link effect: 'DinFire' of P2 started (the game's emit returned 0x1), "
                                            "effect user 0x50000 '' (owner5c U2; once per key)",
+                                           // owner5c U2 round 2: 2 s later its user did not list it (this fake plays nothing)
+                                           "link effect: 'DinFire' of P2 started but not playing 2 s later (the emit made "
+                                           "no effect), effect user 0x50000 '' (owner5c U2; once per key)",
                                            "P2 effect 'DinFire' ended"});
 }
 
@@ -1315,4 +1318,70 @@ TEST_CASE("link effect: owner5c U2: no effect user is said per key, and sounds a
         Finish(*q, 0, g, kBlock, "P2", say, false);
     }
     CHECK(said.empty());
+}
+
+TEST_CASE("link effect: owner5c U2 round 2: each refusal reason is its own line, and a body made again says them again") {
+    FakeGuest bad = Puppet();
+    bad.Put<std::uint64_t>(kUser + addr::kUserResource, 0);  // no asset accessor
+    FakeGuest g = Puppet();
+    Player p = EffectPlayer();
+    p.user_name = "Player";
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    Budget b1;
+    p.heard.Push("NayruLove", 1000);
+    CHECK_FALSE(Next(p, b1, bad, kMain, kActor, kUser, kBlock, 1000, none, "P2 on P66", say, false));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].find("not started (its effect user has no asset accessor)") != std::string::npos);
+    Budget b2;
+    p.heard.Push("NayruLove", 1100);
+    REQUIRE(Next(p, b2, g, kMain, kActor, kUser, kBlock, 1100, none, "P2 on P66", say, false));
+    Finish(p, 0, g, kBlock, "P66", say, false);  // a second, other reason: said too (round 1 kept only the first)
+    REQUIRE(said.size() == 2);
+    CHECK(said[1].find("not started (not in this body's effect user; looked for again in 5 s)") != std::string::npos);
+    // Made again at the same address (a scene load): the assets, started names and lines start over.
+    MadeAgain(p);
+    Budget b3;
+    p.heard.Push("NayruLove", 1200);
+    auto c = Next(p, b3, g, kMain, kActor, kUser, kBlock, 1200, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);  // looked for at once, no 5 s wait from the old body
+    Finish(p, 0, g, kBlock, "P66", say, false);
+    REQUIRE(said.size() == 3);
+    CHECK(said[2] == said[1]);
+}
+
+TEST_CASE("link effect: owner5c U2 round 2: 2 s after a start the body says whether its effect user plays the key") {
+    FakeGuest g = Puppet();
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    std::string playing;
+    const auto list = [&playing] { return playing; };
+    for (const bool plays : {true, false}) {
+        Player p = EffectPlayer();
+        Budget b;
+        said.clear();
+        p.heard.Push("NayruLove", 1000);
+        REQUIRE(Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, list, "P2 on P66", say, false));
+        g.Put<std::uint64_t>(kBlock + block::kEffectAsset, 0xa11);
+        Finish(p, 1, g, kBlock, "P66", say, false);
+        auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1001, list, "P2 on P66", say, false);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kEmit);
+        Finish(p, 1, g, kBlock, "P66", say, false);
+        REQUIRE(said.size() == 1);
+        CHECK(Next(p, b, g, kMain, kActor, kUser, kBlock, 2000, list, "P2 on P66", say, false) == std::nullopt);
+        CHECK(said.size() == 1);  // not yet due
+        playing = plays ? "Other, NayruLove" : "Other";
+        CHECK_FALSE(Next(p, b, g, kMain, kActor, kUser, kBlock, 3001, list, "P2 on P66", say, false));
+        REQUIRE(said.size() == 2);
+        CHECK(said[1].find(plays ? "'NayruLove' of P2 on P66 started and playing 2 s later"
+                                 : "'NayruLove' of P2 on P66 started but not playing 2 s later (the emit made no effect)") !=
+              std::string::npos);
+        CHECK(p.verify_ms.empty());
+        CHECK_FALSE(Next(p, b, g, kMain, kActor, kUser, kBlock, 9000, list, "P2 on P66", say, false));
+        CHECK(said.size() == 2);  // once
+        playing.clear();
+    }
 }

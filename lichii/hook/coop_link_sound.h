@@ -339,6 +339,8 @@ struct Player {
     std::set<std::string, std::less<>> reported;
     std::string user_name;
     std::string who;  // the label Next was last given (Finish's lines use it too)
+    // owner5c U2 review 3: keys started (emit made) and when: Next says kRefreshEveryMs later whether the user plays them.
+    std::map<std::string, std::uint64_t, std::less<>> verify_ms;
 };
 
 using Say = std::function<void(const std::string&)>;
