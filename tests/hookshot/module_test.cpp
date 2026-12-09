@@ -1760,7 +1760,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
+    CHECK(objects.find("NaviPosBodies(guest, player);") != std::string::npos);  // once a frame: the held player only (fix-owner5c-u4)
+    CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
