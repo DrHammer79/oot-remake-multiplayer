@@ -32,6 +32,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <string_view>
 #include <optional>
 #include <string>
 #include <vector>
@@ -67,10 +68,19 @@ public:
     }
     // Each frame: `owned_live` = the live OwnedHorseList reads her; `ready` = our Link an adult in play, no event,
     // menu, pause or load.
-    void Frame(bool owned_live, bool ready) {
+    // `list`: what the live list reads when it does not read her (for the probe's note).
+    void Frame(bool owned_live, bool ready, std::string_view list = "has no Epona") {
         std::lock_guard lock(mutex_);
         seen_ = (wanted_ && owned_live && ready) ? seen_ + 1 : 0;
-        probe_seen_ = (probe_ && owned_live && ready) ? probe_seen_ + 1 : 0;
+        // U14 (review C2): the probe settles on `ready` alone; at the settle frame a list without her ends it with
+        // one note and no manager call (the likeliest "the song does nothing"), so it ends once per area either way.
+        probe_seen_ = (probe_ && ready) ? probe_seen_ + 1 : 0;
+        if (probe_ && probe_seen_ >= kSettleFrames && !owned_live) {
+            probe_ = false;
+            probe_seen_ = 0;
+            notes_.push_back("Epona's Song in " + probe_scene_ + ": OwnedHorseList " + std::string(list) +
+                             ": the song finds no horse here (U14)");
+        }
     }
     bool Waiting() const {
         std::lock_guard lock(mutex_);

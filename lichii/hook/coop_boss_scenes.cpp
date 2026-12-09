@@ -604,21 +604,32 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
 }
 
 bool Director::DeathMayRun(std::uint8_t boss) const {
+    return DeathHold(boss) != nullptr;
+}
+
+const char* Director::DeathHold(std::uint8_t boss) const {
     if (boss >= fights_.size()) {
-        return false;
+        return nullptr;
     }
-    if (event_ || (playing_ && playing_->boss == boss && playing_->kind == Kind::outro)) {
-        return true;
+    if (event_) {
+        return "an event in our game at the boss director's last tick";
+    }
+    if (playing_ && playing_->boss == boss && playing_->kind == Kind::outro) {
+        return "the boss director plays its death";
     }
     const Fight& f = fights_[boss];
-    if (f.wait_copy_since != 0 || (f.asked_at != 0 && last_now_ - f.asked_at <= kJoinUs)) {
-        return true;
+    if (f.wait_copy_since != 0) {
+        return "the wait for our copy of it to read dead";
+    }
+    if (f.asked_at != 0 && last_now_ - f.asked_at <= kJoinUs) {
+        return "our game's ask of its death";
     }
     std::lock_guard lock(inbox_mutex_);
-    return std::any_of(inbox_.begin(), inbox_.end(), [&](const proto::Message& m) {
+    const bool start = std::any_of(inbox_.begin(), inbox_.end(), [&](const proto::Message& m) {
         const auto* s = std::get_if<proto::BossScene>(&m);
         return s != nullptr && s->boss == boss && s->kind == proto::BossSceneKind::outro_start;
     });
+    return start ? "an outro_start of it not yet taken by the boss director" : nullptr;
 }
 
 std::atomic<std::uint16_t>& RefusedDeaths() {

@@ -161,8 +161,22 @@ std::optional<std::uint32_t> Read(const GameIo& io, std::uint32_t hash);
 // One of Check's writes: an Enum write (`is_enum`) through the Enum setter, a Bool through the store.
 bool WriteTo(const GameIo& io, const Write& w);
 
+// U14 (Discord 532: a player could not take the warp after a temple): what an area wait holds on (Apply::Check's
+// `why`), and whether it ends by itself (an event playing in our game: the death cutscene) or may hold for ever
+// (unread state, the boss director's own state, an outro_start never taken).
+struct WaitWhy {
+    std::string_view hold;
+    bool ends_itself = false;
+};
+
 class Apply {
 public:
+    // U14: a wait in the boss's area (the beaten set, a put-back) is named in the log once it held kWaitNoteUs, and
+    // ends (the set is given, as when no death of ours can run) once it held kHoldGiveUpUs on a hold that may last
+    // for ever, or kEventGiveUpUs on one that ends by itself. The room's logic then makes the warp from the flags.
+    static constexpr std::uint64_t kWaitNoteUs = 15'000'000;
+    static constexpr std::uint64_t kHoldGiveUpUs = 15'000'000;
+    static constexpr std::uint64_t kEventGiveUpUs = 90'000'000;
     // At each hook frame: `scene` nothing while loading; `place_known` once Link's position reads. Only at a scene
     // load (boss-away-crash, review of c78d17c4): the rooms `beaten` holds when a scene is first seen are the ones
     // given in it, each once, once Link's place reads, in a scene that is not the boss's. A boss beaten while we stand
@@ -195,7 +209,8 @@ public:
                              std::span<const std::uint8_t> beaten,
                              const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read,
                              const std::function<bool(std::uint8_t)>& near,
-                             const std::function<bool(std::uint8_t)>& death_here = {});
+                             const std::function<bool(std::uint8_t)>& death_here = {}, std::uint64_t now_us = 0,
+                             const std::function<WaitWhy(std::uint8_t)>& why = {});
     // Row 138 (4): the host loaded a save. The beaten set's Bools are each game's own, so its FLAG_RESET never sets
     // them back, while a boss's quest that is shared (`quests_shared`: CoopQuests, Get_StoneOfForest,
     // Get_StoneOfFire, Get_StoneOfWater, SageOfForest, SageOfFire) is written to the host's step. A guest that held
@@ -230,6 +245,12 @@ public:
 
 private:
     void Note(std::uint8_t room, std::uint8_t reason, std::string line);
+    // U14: one more frame of an area wait for `room`; true once it held its limit (the wait ends: give). No clock
+    // (now_us 0): waits, the older rule. `what` names the wait, `key` its two note keys (key: still waits, key+1: given).
+    bool WaitedOut(std::uint8_t room, std::uint8_t key, const std::string& what, std::uint64_t now_us,
+                   const std::function<WaitWhy(std::uint8_t)>& why);
+    void Unwait(std::uint8_t room);
+    std::vector<std::pair<std::uint8_t, std::uint64_t>> waits_;  // U14: room, when its area wait began
     std::vector<std::string> notes_;
     std::vector<std::uint16_t> noted_;
     std::vector<std::uint8_t> reverts_;  // HostReset's rooms not yet checked

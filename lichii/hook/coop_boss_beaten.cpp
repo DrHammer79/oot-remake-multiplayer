@@ -194,17 +194,20 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
                                 std::span<const std::uint8_t> beaten,
                                 const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read,
                                 const std::function<bool(std::uint8_t)>& near,
-                                const std::function<bool(std::uint8_t)>& death_here) {
+                                const std::function<bool(std::uint8_t)>& death_here, std::uint64_t now_us,
+                                const std::function<WaitWhy(std::uint8_t)>& why) {
     if (!scene) {
         scene_.reset();  // loading: the scene after it (the same one too) checks again
         loaded_.clear();
         checked_.clear();
+        waits_.clear();
         return {};
     }
     if (!scene_ || *scene_ != *scene) {
         scene_ = scene;
         loaded_.assign(beaten.begin(), beaten.end());  // a later record change waits for the next load
         checked_.clear();
+        waits_.clear();
     }
     if (!place_known) {
         return {};
@@ -230,7 +233,8 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             it = reverts_.erase(it);  // beaten again since the reset: Apply gives the set below
             continue;
         }
-        if (InDungeon(room, *scene) && near(room) && (!death_here || death_here(room))) {
+        if (InDungeon(room, *scene) && near(room) && (!death_here || death_here(room)) &&
+            !WaitedOut(room, 13, std::string(set->boss) + ": the put-back after the host's save load", now_us, why)) {
             // In (or before) the boss room while our own death of it may run (its event writes the set itself):
             // after it. Row 159: not until we walk out. The shared quest has the host's step at once, so the room's
             // logic shows the boss again live while our warp stays up (a mix); the Bools go back there too.
@@ -239,6 +243,7 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             ++it;
             continue;
         }
+        Unwait(room);
         const std::optional<std::uint32_t> step = read(set->quest);
         if (!step) {
             Note(room, 2, std::string(set->boss) + ": the put-back after the host's save load waits: its quest is "
@@ -278,10 +283,13 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
                 ++it;  // Ganondorf's and Ganon's end sequence reads Defeat_Ganon live: the next scene
                 continue;
             }
-        } else if (InDungeon(room, *scene) && near(room) && (!death_here || death_here(room))) {
+        } else if (InDungeon(room, *scene) && near(room) && (!death_here || death_here(room)) &&
+                   !WaitedOut(room, 15, std::string(set->boss) + ": the put-back to the host's alive boss", now_us,
+                              why)) {
             ++it;  // our own death of it may run there: after it
             continue;
         }
+        Unwait(room);
         const std::optional<std::uint32_t> step = read(set->quest);
         if (!step) {
             ++it;
@@ -323,15 +331,16 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             continue;
         }
         const bool in_area = InDungeon(room, *scene) && near(room);
-        if (InDungeon(room, *scene)) {
-            if (near(room) && (!death_here || death_here(room))) {
-                // U14 (Discord 532: a player could not take the warp after a temple; no log of theirs): why the
-                // warp is not given yet in the boss's area. Once per boss.
-                Note(room, 10, std::string(set->boss) + ": beaten by the group; in its area the beaten set (its warp) "
-                                                        "waits while our own death of it may run here (U14)");
-                continue;  // in (or before) the boss room while our own death of it may run (D9): after it
+        if (in_area && (!death_here || death_here(room))) {
+            // In (or before) the boss room while our own death of it may run (D9): after it. U14 (Discord 532: a
+            // player could not take the warp after a temple): some of those holds have no end of their own, so the
+            // wait is named after kWaitNoteUs and ends at its limit (WaitedOut).
+            if (!WaitedOut(room, 20, std::string(set->boss) + ": beaten by the group; in its area the beaten set (its "
+                                                              "warp)",
+                           now_us, why)) {
+                continue;
             }
-        } else if (KeptScene(room, *scene)) {
+        } else if (!InDungeon(room, *scene) && KeptScene(room, *scene)) {
             continue;  // Ganondorf's and Ganon's end sequence: the next scene gives it
         }
         checked_.push_back(room);
@@ -354,8 +363,9 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
                 *same = Write{room, set->quest, true, set->step, set->quest_name};
             }
         }
-        if (in_area) {
-            // U14: in the boss's area with no death of ours left to run: what the room's logic gets for its warp.
+        Unwait(room);
+        if (in_area && out.size() > before) {
+            // U14: the warp came from co-op here: the flags the room's logic makes it from.
             Note(room, 11, std::string(set->boss) + ": beaten by the group; in its area no death of ours can run: " +
                                std::to_string(out.size() - before) +
                                " flag writes given here, the room's logic makes the warp from them (U14)");
@@ -418,6 +428,38 @@ void Apply::HostAlive(std::uint16_t known, std::uint16_t alive, bool quests_shar
     }
 }
 
+bool Apply::WaitedOut(std::uint8_t room, std::uint8_t key, const std::string& what, std::uint64_t now_us,
+                      const std::function<WaitWhy(std::uint8_t)>& why) {
+    if (now_us == 0) {
+        return false;
+    }
+    const auto it = std::find_if(waits_.begin(), waits_.end(), [&](const auto& w) { return w.first == room; });
+    if (it == waits_.end()) {
+        waits_.emplace_back(room, now_us);
+        return false;
+    }
+    const std::uint64_t held = now_us >= it->second ? now_us - it->second : 0;
+    const WaitWhy w = why ? why(room) : WaitWhy{"our own death of it may run here", true};
+    const std::uint64_t limit = w.ends_itself ? kEventGiveUpUs : kHoldGiveUpUs;
+    const std::string hold(w.hold);
+    if (held < limit) {
+        if (held >= kWaitNoteUs) {
+            Note(room, key, what + " has waited " + std::to_string(held / 1'000'000) + " s in its area on: " + hold +
+                                " (ends by itself; given at " + std::to_string(limit / 1'000'000) + " s) (U14)");
+        }
+        return false;
+    }
+    Note(room, static_cast<std::uint8_t>(key + 1),
+         what + " waited " + std::to_string(held / 1'000'000) + " s in its area on: " + hold +
+             (w.ends_itself ? "" : " (no end of its own)") + ": given now, as when no death of ours can run (U14)");
+    waits_.erase(it);
+    return true;
+}
+
+void Apply::Unwait(std::uint8_t room) {
+    std::erase_if(waits_, [&](const auto& w) { return w.first == room; });
+}
+
 void Apply::Note(std::uint8_t room, std::uint8_t reason, std::string line) {
     const auto key = static_cast<std::uint16_t>(room << 8 | reason);
     if (std::find(noted_.begin(), noted_.end(), key) == noted_.end()) {
@@ -444,6 +486,7 @@ void Apply::HostReset(bool quests_shared) {
 }
 
 void Apply::Reset() {
+    waits_.clear();
     reverts_.clear();
     rewinds_.clear();
     scene_.reset();

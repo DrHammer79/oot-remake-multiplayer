@@ -1125,3 +1125,65 @@ TEST_CASE("boss beaten: the host's step reaching our quest a frame after its res
         CHECK(b.Check(std::string("KokiriForest"), true, {}, std::ref(kept), kAway).empty());
     }
 }
+
+TEST_CASE("boss beaten: U14 an area wait with no end of its own is named and ends, a playing event waits longer") {
+    const BeatenSet& s = Gohma();
+    const std::string deku(CoopBoss::RoomByIndex(0)->scene);
+    const std::vector<std::uint8_t> rec{0};
+    const std::function<bool(std::uint8_t)> held = [](std::uint8_t) { return true; };
+    const auto has = [](const std::vector<std::string>& notes, std::string_view part) {
+        return std::any_of(notes.begin(), notes.end(),
+                           [&](const std::string& n) { return n.find(part) != std::string::npos; });
+    };
+    constexpr std::uint64_t t0 = 1'000'000;
+    {  // a hold that may last for ever (the boss director's own state): given at kHoldGiveUpUs, named
+        const std::function<CoopBossBeaten::WaitWhy(std::uint8_t)> why = [](std::uint8_t) {
+            return CoopBossBeaten::WaitWhy{"an outro_start of it not yet taken by the boss director", false};
+        };
+        Flags f = Alive(s);
+        Apply a;
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0, why).empty());
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kHoldGiveUpUs - 1, why).empty());
+        CHECK(a.TakeNotes().empty());  // a normal kill's wait says nothing
+        const std::vector<Write> w = a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kHoldGiveUpUs, why);
+        CHECK_FALSE(w.empty());
+        const std::vector<std::string> notes = a.TakeNotes();
+        CHECK(has(notes, "outro_start of it not yet taken"));
+        CHECK(has(notes, "given now"));
+        CHECK(has(notes, "flag writes given here"));
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kHoldGiveUpUs + 1, why).empty());  // once
+    }
+    {  // an event playing in our game (the death cutscene): named at kWaitNoteUs, given only at kEventGiveUpUs
+        const std::function<CoopBossBeaten::WaitWhy(std::uint8_t)> why = [](std::uint8_t) {
+            return CoopBossBeaten::WaitWhy{"an event playing in our game", true};
+        };
+        Flags f = Alive(s);
+        Apply a;
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0, why).empty());
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kWaitNoteUs, why).empty());
+        CHECK(has(a.TakeNotes(), "has waited 15 s in its area on: an event playing in our game"));
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kEventGiveUpUs - 1, why).empty());
+        CHECK_FALSE(a.Check(deku, true, rec, std::ref(f), kNear, held, t0 + Apply::kEventGiveUpUs, why).empty());
+    }
+    {  // the hold ends between: the clock starts again at the next wait; no clock (now 0): waits for ever
+        Flags f = Alive(s);
+        Apply a;
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, held, t0).empty());
+        CHECK(a.Check(deku, true, rec, std::ref(f), kAway, held, t0 + 1).size() > 0);  // walked out: given there
+        Apply b;
+        for (std::uint64_t t = 0; t < 3; ++t) {
+            CHECK(b.Check(deku, true, rec, std::ref(f), kNear, held, 0).empty());
+        }
+        CHECK(b.Check(deku, true, rec, std::ref(f), kNear, held, 0).empty());
+    }
+    {  // our own kill (the set already matches): no "flag writes given here" line
+        Flags f = Alive(s);
+        for (const auto& b : s.bools) {
+            f.v[b.hash] = b.value ? 1 : 0;
+        }
+        f.v[s.quest] = s.step;
+        Apply a;
+        CHECK(a.Check(deku, true, rec, std::ref(f), kNear, [](std::uint8_t) { return false; }, t0).empty());
+        CHECK_FALSE(has(a.TakeNotes(), "flag writes given here"));
+    }
+}
