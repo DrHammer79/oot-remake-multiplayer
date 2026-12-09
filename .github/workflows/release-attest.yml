@@ -51,7 +51,8 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "oot-coop-$TAG.zip" --pattern "oot-coop-$TAG.zip.sha256" --pattern "Update.bat" \
             --pattern "oot-coop-$TAG-windows.zip" --pattern "oot-coop-$TAG-windows.zip.sha256" \
-            --pattern "Squadala-$TAG-windows.zip" --pattern "Squadala-$TAG-windows.zip.sha256"
+            --pattern "Squadala-$TAG-windows.zip" --pattern "Squadala-$TAG-windows.zip.sha256" \
+            --pattern "Squadala-$TAG-windows.sha256"
           ls -l
           # The Windows kit: Squadala-<tag>-windows.zip from v0.11.3 on, the only name from v0.11.4 on; oot-coop-<tag>.zip
           # (every release up to v0.11.3) and oot-coop-<tag>-windows.zip (v0.11.0 to v0.11.2) are the same file where a
@@ -61,7 +62,12 @@ jobs:
           first=''
           for f in "Squadala-$TAG-windows.zip" "oot-coop-$TAG.zip" "oot-coop-$TAG-windows.zip"; do
             if [ ! -f "$f" ]; then continue; fi
-            sha256sum -c "$f.sha256"
+            # From 0.14.0 the Windows kit's checksum is Squadala-<tag>-windows.sha256 (design-kit-cleanup Q1: the updaters of
+            # 0.11.3-0.13.7 take a release only with <zip>.sha256, and cannot install a clean kit).
+            sum="$f.sha256"
+            if [ ! -f "$sum" ] && [ -f "${f%.zip}.sha256" ]; then sum="${f%.zip}.sha256"; fi
+            if [ ! -f "$sum" ]; then echo "::error::release $TAG has $f but no $f.sha256 nor ${f%.zip}.sha256"; exit 1; fi
+            sha256sum -c "$sum"
             if [ -z "$first" ]; then first=$f; else cmp -s "$first" "$f" || { echo "::error::$first and $f differ"; exit 1; }; fi
           done
           # The Linux kit (issue 127), when the release has one: its update.sh checks it too.

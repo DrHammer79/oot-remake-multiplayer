@@ -14,11 +14,14 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include "common/fs/path_util.h"
+#include "coop_pack_dir.h"
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -33,6 +36,7 @@
 #include "coop_link_sound.h"
 #include "coop_lift_player.h"
 #include "coop_objects.h"
+#include "coop_objects_sync.h"
 #include "coop_puppet.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
@@ -45,6 +49,10 @@ namespace {
 namespace fc = CoopFormCopies;
 namespace cg = CoopFormGrab;
 namespace bn = CoopBossNative;
+// fix-owner5c-u9: a Foe copy's scream reach is row 230's (RedeadParam), and its kind words are a strike's.
+static_assert(fc::kScreamReachM == CoopObjects::kScreamReachM && fc::kScreamHighM == CoopObjects::kScreamHighM &&
+              fc::kScreamAngleDeg == CoopObjects::kScreamAngleDeg);
+static_assert(coop::protocol::kStrikeKindWords == CoopObjects::kPvpKindWords);
 namespace proto = coop::protocol;
 
 constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;      // 0x270
@@ -193,31 +201,34 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form (coop_enemy_forms.h SwitchOn: on unless LICHII_COOP_ENEMY_FORMS=0; always off while
-// CoopEnemyForms::kBuilt is false, so a peer's PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent).
+// The same switch as our own form (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
+// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false). Off: a peer's
+// PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent, and Frame's Stop deletes every copy and shows
+// their Link again (forms-default-off-0140: read live, the switch may change mid-game).
 bool SwitchOnNow() {
-    static const bool on = [] {
+    static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
         std::size_t size = 0;
         if (_dupenv_s(&value, &size, "LICHII_COOP_ENEMY_FORMS") != 0 || value == nullptr) {
-            return CoopEnemyForms::SwitchOn(nullptr);
+            return std::nullopt;
         }
-        const bool v = CoopEnemyForms::SwitchOn(value);
+        std::string v(value);
         std::free(value);
         return v;
 #else
-        return CoopEnemyForms::SwitchOn(std::getenv("LICHII_COOP_ENEMY_FORMS"));
+        const char* value = std::getenv("LICHII_COOP_ENEMY_FORMS");
+        return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return on;
+    return CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch());
 }
 
 std::set<std::string> InstalledCopies() {
     // Every mod folder's coop_puppet.json under LoadDir/<title id>, as our own form's InstalledForms reads them.
     std::set<std::string> copies;
     std::error_code ec;
-    const auto title = Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir) / "0400486024DEC000";
+    const auto title = CoopPackDir::ModsDir();
     // ++ with an error_code: a folder gone or denied mid-scan ends the scan instead of throwing.
     for (std::filesystem::directory_iterator it(title, ec), end; !ec && it != end; it.increment(ec)) {
         const auto& mod = *it;
@@ -274,6 +285,12 @@ struct Shared {
     std::map<std::uint64_t, std::uint8_t> foes;
     std::atomic<std::size_t> foe_count{0};
     std::atomic<std::uint32_t> foe_hits{0};
+    // fix-owner5c-u9: Foe contacts on our Link that took nothing (sum <= 0: guard, invincible frames, a no-life hit),
+    // logged at the first 8 and powers of 2.
+    std::atomic<std::uint32_t> foe_zero{0};
+    // fix-owner5c-u9: the kind words of the newest real scream seen here (LearnScreamKind; scream_mutex).
+    std::mutex scream_mutex;
+    std::optional<std::array<std::uint32_t, CoopObjects::kPvpKindWords>> scream_kind;
     // design-form-damage D3 step 3: Foe hits the Life step saw, for the next TakeFoeHurts (foe_hit_mutex).
     std::mutex foe_hit_mutex;
     std::vector<fc::FoeHit> foe_hit_queue;
@@ -413,6 +430,7 @@ private:
         bool said_no_rotation = false;  // "has no rotation in the sample" (once a copy)
         int refusals = 0;
         std::uint32_t asks_noted = 0;
+        std::uint32_t scream_seq = 0;  // fix-owner5c-u9: the scream move whose hit was judged (once per scream)
         // design-form-move round 5 P2:
         fc::Loco loco;                            // its player's kind (PLAYER_FORM)
         std::optional<proto::FormMove> repeat;    // the move asked every frame until the next (design-forms-487 R1 (6))
@@ -661,10 +679,13 @@ private:
     std::optional<CoopPuppet::Call> Move(CoopPuppet::Guest& guest, std::uint64_t key, State& st) {
         Shared& s = TheShared();
         fc::Copies::Next next;
+        std::string kind;
         {
             std::lock_guard lock(s.mutex);
             next = s.copies.After(st.player, st.epoch, st.done);
+            kind = s.copies.FormKindOf(st.player).value_or(std::string());
         }
+        LookAfterScream(guest);
         if (!st.said_drive) {
             st.said_drive = true;
             Say("player " + std::to_string(st.player) + "'s copy: their moves drive it now (asked with no AI node)");
@@ -713,9 +734,66 @@ private:
             }
             return std::nullopt;
         }
+        if (fresh && st.foe && move.seq != st.scream_seq && fc::IsScreamAsk(kind, move)) {
+            Scream(guest, st, move, kind);
+        }
         proto::BossAction action = move.action;
         action.changed = ask->changed;
         return Ask(guest, key, st, action, move.seq, move.variant);
+    }
+
+    // fix-owner5c-u9 (owner5c 8c): a formed player's ReDead / Gibdo scream on its Foe copy. The copy has no AI node, so
+    // the scream's own sensor attack (on the AI's target) touches nobody: our Link takes the scream's hit here when it
+    // stands in its reach (row 230's path: the game's own no-life hit, its SleepParalysis reaction). Once per scream.
+    void Scream(CoopPuppet::Guest& guest, State& st, const proto::FormMove& move, const std::string& kind) {
+        st.scream_seq = move.seq;
+        const std::string who = "form foe: P" + std::to_string(st.player) + "'s " + kind + " scream (seq " +
+                                std::to_string(move.seq) + ") on its copy";
+        fc::Place link{};
+        const auto actor = CoopObjects::OurLinkActor();
+        if (st.actor == 0 || !actor || *actor == 0 || !guest.Read(*actor + kActorPosition, link.data(), sizeof link)) {
+            Say(who + ": our Link's place not read: no scream hit");
+            return;
+        }
+        const float dx = link[0] - st.at[0], dz = link[2] - st.at[2];
+        char metres[48];
+        std::snprintf(metres, sizeof metres, "%.1f m, %.1f m up", static_cast<double>(std::sqrt(dx * dx + dz * dz)),
+                      static_cast<double>(link[1] - st.at[1]));
+        const fc::ScreamReach reach = fc::ScreamReaches(st.at, st.rows_at, link);
+        if (reach != fc::ScreamReach::in) {
+            Say(who + ": our Link " + metres + ", " + std::string(fc::ScreamReachName(reach)) + ": not frozen");
+            return;
+        }
+        std::optional<std::array<std::uint32_t, CoopObjects::kPvpKindWords>> learnt;
+        {
+            Shared& s = TheShared();
+            std::lock_guard lock(s.scream_mutex);
+            learnt = s.scream_kind;
+        }
+        // (no real scream seen in this game yet: the kind words row 230's diag logged at our Link's Life step for a
+        // ReDead scream, reports enemies-proof-230 "kind [1 0 0x14 0 0x220000 ...]", the rest 0)
+        static constexpr std::array<std::uint32_t, CoopObjects::kPvpKindWords> kLoggedScreamKind{1, 0, 0x14, 0, 0x220000};
+        CoopObjects::HurtOurLinkNative(0, link, st.at, learnt.value_or(kLoggedScreamKind));
+        Say(who + ": our Link " + metres + ", in its reach: the game's scream hit asked on our Link, no life (kind " +
+            (learnt ? std::string("of a real scream seen here") : std::string("[1 0 0x14 0 0x220000] from row 230's log")) +
+            ")");
+        scream_look_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        scream_look_player_ = st.player;
+    }
+
+    // fix-owner5c-u9: whether the scream hit froze our Link: its AS command 0.5 s after it was asked ('Paralysis' when
+    // frozen, as the row 230 look reads), once.
+    void LookAfterScream(CoopPuppet::Guest& guest) {
+        if (!scream_look_at_ || std::chrono::steady_clock::now() < *scream_look_at_) {
+            return;
+        }
+        scream_look_at_.reset();
+        const auto actor = CoopObjects::OurLinkActor();
+        const std::string playing = actor && *actor != 0
+                                        ? CoopPuppet::Director::PlayingCommand(guest, *actor).value_or("unread")
+                                        : std::string("unread");
+        Say("form foe: our Link plays '" + playing + "' 0.5 s after P" + std::to_string(scream_look_player_) +
+            "'s scream hit" + (playing.find("Paralysis") != std::string::npos ? " (frozen)" : " (NOT frozen)"));
     }
 
     // design-form-actions-all P2: the address of variation `name` in our request block (none: no slot, names unwritten).
@@ -839,6 +917,8 @@ private:
     bool names_ok_ = false;  // the variation names are in block_
     bool malloc_tried_ = false;
     std::map<std::uint64_t, State> states_;
+    std::optional<std::chrono::steady_clock::time_point> scream_look_at_;  // fix-owner5c-u9 (LookAfterScream)
+    std::uint8_t scream_look_player_ = 0;
 };
 
 Caller& TheCaller() {
@@ -1199,6 +1279,18 @@ std::set<std::uint8_t> HideLinkOf() {
     return s.copies.HideLinkOf();
 }
 
+void LearnScreamKind(const std::array<std::uint32_t, 11>& kind) {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.scream_mutex);
+    if (s.scream_kind != kind) {
+        s.scream_kind = kind;
+        char text[160];
+        std::snprintf(text, sizeof text, "[%x %x %x %x %x %x %x %x %x %x %x]", kind[0], kind[1], kind[2], kind[3],
+                      kind[4], kind[5], kind[6], kind[7], kind[8], kind[9], kind[10]);
+        Say(std::string("form foe: a real scream's kind words seen here, used for a Foe copy's scream: ") + text);
+    }
+}
+
 std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept {
     Shared& s = TheShared();
     if (actor == 0 || s.foe_count.load(std::memory_order_acquire) == 0) {
@@ -1213,15 +1305,23 @@ std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept {
 }
 
 bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std::int32_t> life_after,
-                    std::uint32_t strength, bool on_form) {
+                    std::uint32_t strength, bool on_form, bool guard_on) {
     const auto foe = FoeCopyOf(attacker);
     if (!foe) {
         return false;
     }
-    if (sum <= 0) {
-        return true;  // (guarded, or its invincible frames: the game took nothing, no PVP_HURT)
-    }
     Shared& s = TheShared();
+    if (sum <= 0) {
+        // (guarded, or its invincible frames, or a no-life hit: the game took nothing, no PVP_HURT). fix-owner5c-u9:
+        // logged, so a Foe contact is never invisible on the victim's side.
+        const std::uint32_t n = s.foe_zero.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 8 || (n & (n - 1)) == 0) {
+            Say("form foe: P" + std::to_string(*foe) + "'s copy touched our " + (on_form ? "form" : "Link") +
+                " and the game took nothing (sum " + std::to_string(sum) + ", strength " + std::to_string(strength) +
+                "; guard, invincible frames or a no-life hit): no PVP_HURT (" + std::to_string(n) + " so far)");
+        }
+        return true;
+    }
     std::lock_guard lock(s.foe_hit_mutex);
     if (s.foe_hit_queue.size() < kFoeHitsQueued) {
         fc::FoeHit h;
@@ -1230,6 +1330,11 @@ bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std:
         h.life_after = life_after;
         h.strength = strength;
         h.on_form = on_form;
+        if (sum <= 0) {
+            // design-owner5c-u10: the game took nothing (sum <= 0: life after = life before). The victim's game is the
+            // one judge of a form's hit: the miss is said, and a guard is told to the former's game (no flinch there).
+            h.miss = fc::FoeMissWhy(life_after, guard_on);
+        }
         s.foe_hit_queue.push_back(h);
     }
     return true;
@@ -1249,8 +1354,14 @@ std::vector<proto::PvpHurt> TakeFoeHurts() {
             std::lock_guard lock(s.mutex);
             kind = s.copies.FormKindOf(h.player).value_or(std::string());
         }
-        const std::uint32_t n = s.foe_hits.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (n <= 64 || (n & (n - 1)) == 0) {
+        if (h.miss) {
+            static std::uint32_t misses = 0;  // (present thread only)
+            if (const std::uint32_t m = ++misses; m <= 64 || (m & (m - 1)) == 0) {
+                Say(fc::FoeMissLine(h, kind) + (*h.miss == fc::FoeMiss::guard ? " (PVP_HURT guarded; " : " (not sent; ") +
+                    std::to_string(m) + " so far)");
+            }
+        } else if (const std::uint32_t n = s.foe_hits.fetch_add(1, std::memory_order_relaxed) + 1;
+                   n <= 64 || (n & (n - 1)) == 0) {
             Say(fc::FoeHitLine(h, kind) + " (the game's own hit; PVP_HURT; " + std::to_string(n) + " so far)");
         }
         if (const auto hurt = fc::HurtOf(h)) {

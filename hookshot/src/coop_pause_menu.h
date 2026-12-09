@@ -248,6 +248,9 @@ struct View {
     std::string change;        // the prompts' words; "": no such prompt
     std::string confirm;
     std::string back;
+    // design-menu-ux 3.4.3: open at the END of the rows and stay there while rows are added, unless the player scrolled
+    // (the chat). The v4 window's `page` field `end` (G6); the native list windows the rows itself (CoopLobbyTab).
+    bool end = false;
 };
 
 class Menu {

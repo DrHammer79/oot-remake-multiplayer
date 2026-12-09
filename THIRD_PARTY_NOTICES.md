@@ -45,7 +45,7 @@ Code copied in from other projects gets an entry here, with its copyright line a
 
 ## Downloaded on the player's PC by the kit's game build (not in the kit)
 
-The kit's game build (`scripts\hookshot-build.ps1`, run by `Start Squadala.bat`; `Build-Hookshot-Coop.bat` in the older emulator kits; `scripts/build.sh` in the Linux kit) downloads these into the kit's `hookshot\` folder on the player's own PC and builds the game there. None of them is in this repository or in a kit. The source is fetched at the commit in `hookshot/PIN` and the build tools named in the `tools.lock` of the Longshot release in `tools/release/kit/hookshot/TOOLS.txt`; each download is checked against the SHA-256 that release publishes. The game they build comes from the player's own files and is never shared.
+The kit's game build (`scripts\hookshot-build.ps1`, run by `Start Squadala.bat`; `Build-Hookshot-Coop.bat` in the older emulator kits; `scripts/build.sh` in the Linux kit) downloads these (the `hookshot\...` folders named below are the 0.13 kit's and the Linux kit's; from 0.14.0 the Windows kit keeps them under `%LOCALAPPDATA%\Squadala` and Longshot's build cache) into the kit's `hookshot\` folder on the player's own PC and builds the game there. None of them is in this repository or in a kit. The source is fetched at the commit in `hookshot/PIN` and the build tools named in the `tools.lock` of the Longshot release in `tools/release/kit/hookshot/TOOLS.txt`; each download is checked against the SHA-256 that release publishes. The game they build comes from the player's own files and is never shared.
 
 | Component | Where it goes | Licence | Source |
 |---|---|---|---|

@@ -819,9 +819,32 @@ View Tab::view() const {
         v.help_title = CoopI18n::Tr("Lobby");
     }
     v.gold = note_;
+    v.end = page_ == Page::kChat;   // (design-menu-ux 3.3: the window opens the chat at its newest rows)
     v.confirm = CoopI18n::Tr(v.typing ? "Send" : "Choose");
     v.back = BackTaken() ? CoopI18n::Tr("Back") : CoopI18n::Tr("Close");
     return v;
+}
+
+Tab Tab::OnTop(std::size_t row) const {
+    Tab top = *this;
+    top.page_ = Page::kTop;
+    top.player_ = 0;
+    top.asked_ = Act::kNone;
+    top.typing_ = false;
+    top.typed_.clear();
+    top.note_.clear();
+    top.request_.reset();
+    top.selected_ = row;
+    top.Clamp();
+    return top;
+}
+
+View Tab::Top(std::size_t row) const {
+    return OnTop(row).view();
+}
+
+View Tab::Preview(std::size_t row) const {
+    return OnTop(0).Child(row);
 }
 
 View Tab::Child(std::size_t row) const {

@@ -488,12 +488,12 @@ try {
     Set-KitLocalEnvironment 3 27561 'pw' 0
     Check ("$env:LONGSHOT_SET" -notmatch 'output_res') "v4 0029: the next game does not keep the one before's output_res ($env:LONGSHOT_SET)"
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'the next game: the shape of the one before is not kept'
-    # (row 325: every game of the session starts its Field of view at 150%, Hookshot patch 0048's HOS_FOV_DEFAULT)
+    # (fix-local-controller-fov, row 325 undone: no game of the session gets a Field of view; each keeps its player's own)
     $fovs = @()
-    foreach ($pl in 1, 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; $fovs += "$env:HOS_FOV_DEFAULT" }
-    Check (($fovs -join ',') -eq '150,150,150') "row 325: games 1, 2 and 4 start with HOS_FOV_DEFAULT=150 ($($fovs -join ','))"
+    foreach ($pl in 1, 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; $fovs += "$env:HOS_FOV_DEFAULT" + ($(if ("$env:LONGSHOT_SET" -match 'system/fov') { 'set' } else { '' })) }
+    Check (($fovs -join ',') -eq ',,') "fix-local-controller-fov: games 1, 2 and 4 start with no HOS_FOV_DEFAULT and no LONGSHOT_SET Field of view ($($fovs -join ','))"
     foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-    Check (-not $env:HOS_FOV_DEFAULT) 'row 325: HOS_FOV_DEFAULT is put back with the other run variables (a game started alone after it: none)'
+    Check (-not $env:HOS_FOV_DEFAULT) 'HOS_FOV_DEFAULT stays put back with the other run variables (a game never inherits one)'
     $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
     Check (-not ($lcText -match "KitLocalKeys \+ @\('OOT_COOP_LOCAL_HOST'.*\{ \`$saved")) 'the starts put back every variable of KitLocalRunKeys (one list)'
     foreach ($k in 'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'HOS_FULLSCREEN', 'OOT_COOP_LOCAL_HOST') { Check ($script:KitLocalRunKeys -contains $k) "the starts put back $k" }
@@ -504,31 +504,19 @@ try {
     Check ((Add-KitEnvEntry '' 'skip-title') -eq 'skip-title') 'v4: a list with one entry'
     Check ((Add-KitEnvEntry 'discord, skip-title' 'skip-title') -eq 'discord,skip-title') 'v4: an entry already there is not doubled, the player''s kept'
     Check ((Add-KitEnvEntry 'system/fov:field_of_view=90,system/cheats:debug_tools=1' 'system/fov:field_of_view=150') -eq 'system/cheats:debug_tools=1,system/fov:field_of_view=150') 'v4: a LONGSHOT_SET entry for the same mod:key is replaced, the others kept'
-    $prof = Join-Path $root 'v4-profile'
-    Check ((Get-KitLocalFovRunSet '') -eq 'system/fov:field_of_view=150') 'v4 0048: no profile (system mods at their defaults): Field of view 150'
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: no settings.toml yet: Field of view 150'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`nfield_of_view = 120`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: a field_of_view under another mod''s table is not the Field of view'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`n`r`n[`"system/fov`"]`r`nfield_of_view = 120`r`n[lines]`npad_a = `"1,2`"`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq '') 'v4 0048: the player chose 120%: no LONGSHOT_SET entry (their choice wins)'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 100 # kept`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: the row''s own 100%: Field of view 150'
     $was = $script:KitLocalListsAtLoad
     $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=1' }
     Set-KitLocalEnvironment 2 27561 'pw' 0
-    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0,system/fov:field_of_view=150') "v4 0048 + 0028: a game of the session starts with Skip title screen off and the Field of view entry, the player's other entries kept ($env:LONGSHOT_SET)"
+    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0') "v4 0028: a game of the session starts with Skip title screen off, no Field of view entry, the player's other entries kept ($env:LONGSHOT_SET)"
     Check (-not $env:HOS_SYSTEM_MODS_OFF) 'v4 0028: no system mod turned off'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 130`n"
-    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
-    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0') "v4 0048: game 1 whose player chose 130%: no Field of view entry, Skip title screen still off ($env:LONGSHOT_SET)"
     $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $null }
-    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
+    Set-KitLocalEnvironment 1 27561 'pw' 0 @{}
     Check ($env:LONGSHOT_SET -eq 'system/skip-title:skip_title_screen=0') "v4 0028: no entries of the player's: Skip title screen off alone ($env:LONGSHOT_SET)"
     $script:KitLocalListsAtLoad = $was
     foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
     $playText = Read-File (Join-Path $scripts 'play.ps1')
     Check ($playText -match "if \(\`$Mode -in 'host', 'join', 'change'\) \{[^}]*Set-KitSessionLists") 'v4 0028: play.ps1''s Host and Join starts turn Skip title screen off for the run'
-    Check ($lcText -match '(?s)LICHII_COOP_LOCAL_SPLIT = "\$Players".{0,400}Set-KitSessionLists -Fov') 'v4: split screen''s game starts with the same two lists'
+    Check ($lcText -match '(?s)LICHII_COOP_LOCAL_SPLIT = "\$Players".{0,400}Set-KitSessionLists\b') 'v4: split screen''s game starts with the same list (Skip title screen off)'
 
     # --- The session's port and password ---
     $p = Get-KitLocalPort
@@ -760,7 +748,7 @@ try {
     Check ($r.State -eq 'restarted' -and $sleeper.HasExited -and $r.Game) 'row 446: game 1 closed and started again'
     Check ($global:r446.Aspect -eq "$($c1[0]):$($c1[1])" -and $global:r446.Out -match '^\d+x\d+$') "row 446: game 1 starts again with its half's shape ($($global:r446.Aspect), $($global:r446.Out))"
     Check ($global:r446.Local -eq '27561:pw446') 'row 446: game 1 hosts the same session again (same port and password: the others join it)'
-    Check ($global:r446.Pad -eq '1' -and $global:r446.Kb -eq 'focus' -and $global:r446.Full -eq '0' -and $global:r446.Fov -eq "$script:KitLocalFov") 'row 446: game 1 as Start Squadala starts it (controller 1, keyboard, a window, local FOV)'
+    Check ($global:r446.Pad -eq '1' -and $global:r446.Kb -eq 'focus' -and $global:r446.Full -eq '0' -and $global:r446.Fov -eq '') 'row 446: game 1 as Start Squadala starts it (controller 1, keyboard, a window, its own Field of view)'
     Check ($global:r446.Again -eq '' -and $global:r446.Color -eq 'blue') 'row 446: no HOS_RESTART_OF of the old game; its kit colour kept'
     Check ("$env:HOS_RESTART_OF" -eq '4242' -and -not $env:OOT_COOP_LOCAL_HOST -and -not $env:HOS_ASPECT) 'row 446: the launcher''s own variables are put back'
     $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -Close $kill -Launch { [pscustomobject]@{ HasExited = $true; Id = 0 } }
@@ -836,7 +824,7 @@ try {
     Check ($null -ne $g -and $g.Closed -eq 0) 'split screen: "on 3" from the game: that one game plays, not closed'
     Check (-not $global:splitStale) 'split screen: an earlier start''s answer is taken away before the game starts'
     Check ($global:splitSeen['LICHII_COOP_LOCAL_SPLIT'] -eq '3') 'split screen: the game starts with LICHII_COOP_LOCAL_SPLIT=3'
-    Check ($global:splitSeen['HOS_FOV_DEFAULT'] -eq '150') 'split screen: Field of view 150% (row 325)'
+    Check (-not $global:splitSeen['HOS_FOV_DEFAULT']) 'split screen: no Field of view set (row 325 undone: the player''s own)'
     Check (-not $global:splitSeen['LICHII_COOP_PAD'] -and -not $global:splitSeen['OOT_COOP_LOCAL_HOST'] -and -not $global:splitSeen['HOS_FULLSCREEN']) 'split screen: every controller, no session hosted, the player''s own full screen'
     Check ($env:LICHII_COOP_PAD -eq 'kept' -and -not $env:LICHII_COOP_LOCAL_SPLIT) 'split screen: the variables are put back after the start'
     $env:LICHII_COOP_PAD = $null

@@ -19,6 +19,7 @@
 #define COOP_UI_IPC_CODEC_H
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -85,8 +86,21 @@ std::vector<std::string> SocketDirs(const char* xdg_runtime_dir, const char* tmp
 // hos_coop_menu_input's event for an `input` message's `ev`; nullopt for an unknown word (the frame is ignored).
 std::optional<int> InputEvent(std::string_view ev);
 
-// The `page` message for a tab's page (strings copied at once, as hos_coop_menu.h asks).
-std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page);
+// design-menu-ux 3.4 (G6): what the v4 window's `page` carries beyond hos_coop_menu.h's page (that v3 export is not
+// edited; a v3 build shows no tint). Asked right after the page on the same thread, so it is the same page's.
+struct PageExtra {
+    std::vector<std::uint8_t> tint;              // each row's colour (coop_menu_tint.h); a row past the end: 0
+    std::array<std::uint32_t, 16> player_rgb{};  // tint 1..16's colour, 0xRRGGBB (the player's name colour)
+    bool end = false;                            // open at the rows' end and follow it (the chat)
+};
+// A page with `end` over this many bytes loses its OLDEST history first (design-menu-ux 3.3): its leading HEADING and
+// NOTE rows, a message at a time (a name row and the untinted text rows under it), never a row that can be selected.
+inline constexpr std::size_t kPageBudget = 50000;
+
+// The `page` message for a tab's page (strings copied at once, as hos_coop_menu.h asks). Rows carry `tint` when it is
+// not 0; the page carries `end` 1, and `tint_rgb` (16 "#rrggbb") when a row has a player's tint, and `cut` (the
+// rows dropped at the front: the window's row numbers are the module's minus cut) when the budget cut any.
+std::string PageJson(int tab, std::uint64_t rev, const HosCoopMenuPage& page, const PageExtra* extra = nullptr);
 
 // The `picture` message's body for a tab's picture (hos_coop_menu_picture.h): `live` and its shapes, each
 // [rgba, outline, x0, y0, x1, y1, ...]; at most HOS_COOP_MENU_MAX_SHAPES, 3 to HOS_COOP_MENU_SHAPE_POINTS points each
@@ -127,6 +141,9 @@ struct MenuCalls {
     std::function<int()> tabs;
     std::function<const char*(int tab)> tab_name;
     std::function<int(int tab, HosCoopMenuPage* out)> page;
+    // design-menu-ux G6: the same page's tints and `end` (PageExtra), asked right after `page` on the same thread.
+    // Unset or false: none (no tint, no end).
+    std::function<bool(int tab, PageExtra* out)> page_extra;
     std::function<int(int tab, int event, int arg, int arg2)> input;
     std::function<int()> wanted;   // once: each call says the next thing (hos_coop_menu_wanted)
     // The window's text field: the typed row's whole text (code points). false: that row is not being typed into.
@@ -191,6 +208,7 @@ private:
     int shown_ = -1;
     std::vector<std::string> tabs_;
     std::string last_page_;   // the last page sent for shown_ (its JSON without rev)
+    int row_cut_ = 0;         // rows the last page sent dropped at its front (kPageBudget): added to the window's rows
     std::uint64_t rev_ = 0;
     Rect rect_;
     std::string last_picture_;   // the last picture sent for shown_ (its body without rev; "": none sent)

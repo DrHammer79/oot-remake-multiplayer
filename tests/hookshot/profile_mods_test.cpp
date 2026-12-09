@@ -151,6 +151,69 @@ TEST_CASE("profile mods: the puppet pack's folder and row name, v4 by LONGSHOT_P
     }
 }
 
+TEST_CASE("profile mods: the module's pack readers look where the game reads the pack (fix-form-menu-access)") {
+    // lichii/hook/coop_pack_dir.h ModsDir: InstalledForms, InstalledCopies, PackStandIns, PackManifests, rooms, maps and
+    // the HUD scan its subfolders. On Longshot 4 that is <profile>/mods (the pack the game loads); the old
+    // <game>/mods/contents/<title id> has no pack there, so the forms menu never opened.
+    const std::filesystem::path game = std::filesystem::path("g") / "builds" / "default";
+    {
+        ProfileEnv v3(nullptr);
+        CHECK(CoopProfileMods::ModsDir(game) == game / "mods" / "contents" / "0400486024DEC000");
+        CHECK(CoopProfileMods::PackDir(game).parent_path() == CoopProfileMods::ModsDir(game));
+    }
+    {
+        ProfileEnv v4("prof");
+        CHECK(CoopProfileMods::ModsDir(game) == std::filesystem::path("prof") / "mods");
+        CHECK(CoopProfileMods::PackDir(game).parent_path() == CoopProfileMods::ModsDir(game));
+        CHECK(CoopProfileMods::ModsDir(game) != game / "mods" / "contents" / "0400486024DEC000");
+    }
+}
+
+struct HosModsEnv {
+    std::string before;
+    bool had = false;
+    explicit HosModsEnv(const char* value) {
+        if (const char* b = std::getenv("HOS_MODS")) {
+            had = true;
+            before = b;
+        }
+        Set(value);
+    }
+    ~HosModsEnv() { Set(had ? before.c_str() : nullptr); }
+    static void Set(const char* value) {
+#ifdef _WIN32
+        _putenv_s("HOS_MODS", value != nullptr ? value : "");
+#else
+        if (value != nullptr) setenv("HOS_MODS", value, 1); else unsetenv("HOS_MODS");
+#endif
+    }
+};
+
+TEST_CASE("profile mods: the loader's mods folder, where the one-time list is (fix-form-menu-access-2)") {
+    // coop_hookshot reads LICHII_COOP_ONE_TIME_KEYS from LoaderModsDir/coop-one-time-keys.txt; merge_tables.py writes it
+    // to --profile's mods on Longshot 4 (a.mods = <profile>/mods). It read <game>/mods there: one-time pickups off on v4.
+    const std::filesystem::path game = std::filesystem::path("g") / "builds" / "default";
+    {
+        ProfileEnv v3(nullptr);
+        HosModsEnv none(nullptr);
+        CHECK(CoopProfileMods::LoaderModsDir(game) == game / "mods");
+    }
+    {
+        ProfileEnv v4("prof");
+        HosModsEnv none(nullptr);
+        CHECK(CoopProfileMods::LoaderModsDir(game) == std::filesystem::path("prof") / "mods");
+        CHECK(CoopProfileMods::LoaderModsDir(game) / "coop-one-time-keys.txt" ==
+              std::filesystem::path("prof") / "mods" / "coop-one-time-keys.txt");
+        CHECK(CoopProfileMods::LoaderModsDir(game) != game / "mods");
+        CHECK(CoopProfileMods::LoaderModsDir(game) == CoopProfileMods::PackDir(game).parent_path());
+    }
+    {
+        ProfileEnv v4("prof");
+        HosModsEnv set("elsewhere");
+        CHECK(CoopProfileMods::LoaderModsDir(game) == std::filesystem::path("elsewhere"));
+    }
+}
+
 TEST_CASE("profile mods: Longshot 4's game file is profile.json \"game\" (design-v4-kit-mods-p2b)") {
     const auto dir = ModTestDir("profile_mods_game");
     std::error_code ec;
@@ -179,5 +242,35 @@ TEST_CASE("profile mods: Longshot 4's game file is profile.json \"game\" (design
     CHECK(GameFile(dir).empty());
     put("[\"game\"]");
     CHECK(GameFile(dir).empty());
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("profile mods: Longshot 4's code list from profile.json and trust.json (fix-owner5b-u3, 5c)") {
+    const auto dir = ModTestDir("profile_mods_code_list");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "mods" / "OoT Character Select" / "exefs");
+    std::filesystem::create_directories(dir / "mods" / "coop-puppet" / "romfs");
+    std::filesystem::create_directories(dir / "mods" / "Other Code" / "exefs");
+    std::ofstream(dir / "mods" / "OoT Character Select" / "exefs" / "E0F3.ips", std::ios::binary) << "IPS32";
+    std::ofstream(dir / "mods" / "Other Code" / "exefs" / "A1.ips", std::ios::binary) << "IPS32";
+    const List list = Parse("{\"mods\": [{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\", \"on\": true},"
+                            "{\"id\": \"local/OoT Character Select\", \"path\": \"mods/OoT Character Select\", \"on\": true},"
+                            "{\"id\": \"local/Other Code\", \"path\": \"mods/Other Code\", \"on\": false}]}");
+    REQUIRE(list.ok);
+    CHECK(BuiltCodeList({}, list).empty());   // v3: no profile
+    // no trust.json: his code is not accepted, so not applied ("other")
+    std::string t = BuiltCodeList(dir, list);
+    CHECK(t.find("OoT Character Select\t-\t-\tother\t") != std::string::npos);
+    CHECK(t.find("\tcode\t") == std::string::npos);
+    CHECK(t.find("coop-puppet") == std::string::npos);   // no code files
+    CHECK(t.find("Other Code") == std::string::npos);    // off
+    std::ofstream(dir / "trust.json", std::ios::binary)
+        << "{\"mods\": [{\"id\": \"local/OoT Character Select\", \"accepted\": \"sha256:cc\", \"granted\": [\"exefs\"]}]}";
+    t = BuiltCodeList(dir, list);
+    CHECK(t.find("OoT Character Select\t-\t-\tcode\t") != std::string::npos);
+    std::ofstream(dir / "trust.json", std::ios::binary)
+        << "{\"mods\": [{\"id\": \"local/OoT Character Select\", \"granted\": []}]}";
+    CHECK(BuiltCodeList(dir, list).find("\tcode\t") == std::string::npos);
     std::filesystem::remove_all(dir, ec);
 }

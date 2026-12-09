@@ -1813,6 +1813,26 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     return nullptr;
 }
 
+std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, o] : objects_) {
+        // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
+        // fix-discord-u16-b1-3: a death here only (read alive, then 0), and only kPartDyingUs from it.
+        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
+            o.seen_at != last_tick_us_ || o.walk_zero_at == 0 || last_tick_us_ - o.walk_zero_at >= kPartDyingUs) {
+            continue;
+        }
+        const GroupPart* part = PartOf(o.name);
+        for (const auto& [boss_address, boss] : objects_) {
+            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+                std::find(out.begin(), out.end(), boss_address) == out.end()) {
+                out.push_back(boss_address);
+            }
+        }
+    }
+    return out;
+}
+
 bool Sync::GoesWithoutDeath(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
@@ -2980,6 +3000,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (life->life > 0) {
                 o.killed_at = 0;  // alive again: a later kill is a new one
             }
+            if (life->life > 0) {
+                o.walk_alive = true;  // fix-discord-u16-b1-3
+                o.walk_zero_at = 0;
+            } else if (o.walk_alive && o.walk_zero_at == 0) {
+                o.walk_zero_at = std::max<std::uint64_t>(now_us, 1);
+            }
             if (o.kill_given_until != 0) {
                 const auto own = owners_.find(o.id);
                 if (now_us >= o.kill_given_until || own == owners_.end() || own->second.player != self) {
@@ -3208,6 +3234,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (s->life) {
             o.life = s->life->life;
             o.max = s->life->max;
+            o.walk_alive = s->life->life > 0;  // fix-discord-u16-b1-3 (first seen at 0: no death of ours)
         }
         if (const auto bound = bound_.find(s->address); bound != bound_.end()) {
             // A copy the director made of a decided or announced one.
@@ -3683,6 +3710,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     std::to_string(hit.took) + " quarters): not a scream, not shared");
             } else {
                 o.strike_out = proto::ObjectStrike{++o.strike_seq, hit.kind};
+                scream_kind_ = hit.kind;  // fix-owner5c-u9 (ScreamKindSeen)
                 o.strike_show_until = now_us + kHitShowUs;
                 o.sent_once = false;  // at once, not at the next sample
                 notes_.emplace_back("scream: our " + o.name + " froze our Link ('" + anim + "', " +
@@ -4863,6 +4891,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.
                 o->strike_seq_in = sample->state.strike->seq;
+                if (IsScreamer(o->name)) {
+                    scream_kind_ = sample->state.strike->kind;  // fix-owner5c-u9 (ScreamKindSeen)
+                }
                 const proto::Vec3 at =
                     sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
                 const std::optional<proto::Quat> facing = sample->state.rotation;

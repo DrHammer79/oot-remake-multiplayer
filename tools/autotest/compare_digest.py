@@ -189,6 +189,9 @@ def main(argv=None):
             games.append(Game(path, f))
     for g in games:
         print("%s: %d ticks, %d objects" % (g.label(), len(g.ticks), len(g.objects)))
+        if not g.ticks and not g.objects:
+            # log-quiet phase 2: digest lines are debug lines, held back by a release game (patch coop-log-quiet).
+            print("%s: no digest lines: the game ran without HOS_LOG_ALL=1" % g.label())
     total_points = 0
     total_desyncs = 0
     for ga, gb in itertools.combinations(games, 2):

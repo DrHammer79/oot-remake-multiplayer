@@ -658,7 +658,7 @@ function coopLinkMissing(game, inst) {
 }
 
 // Notes this player's instance folder in nucleus-players\instances.txt beside the game ("<player>=<folder>", one line
-// per player, the newest start wins), so scripts\collect-logs.cmd finds every game's log (the instances are in
+// per player, the newest start wins), so collect-logs.cmd finds every game's log (the instances are in
 // Nucleus's own folder, not in the kit).
 function coopNoteInstance(mine, player, inst) {
     var path = coopPath(mine, "instances.txt"), lines = coopRead(path).split(/\r?\n/), out = [];
