@@ -6,15 +6,13 @@ Cause (hookshot/src/coop_pause_tab_module.cpp, fix menu-typing-297): co-op's men
 takes the - menu's tabs too.
 
 The path driven, the one a player has in or out of a session: `menu open settings` (test_menu_pages.open_page: the
-- menu, view "menu", the rows' cursor on Co-op settings, coop_pause_tab_module.cpp ShowRunPage + MinusViewChanged),
-A on that row (RowAction::kMenuTab: its rows on the list, which has the pad), Room name (coop_pause_menu.cpp
-Page::kSettings, a row in or out of a session: Geno's "server name" is the room name the relay finds), A. Not the Host
-view's Host settings row: the lane's default boot comes with co-op on (coop_pause_tab.cpp ActionFor View::kHost:
-in a session row 1 is the Join view, not Host settings).
+- menu's Multiplayer tab on the tree's Settings page, coop_pause_tab_module.cpp ShowRunPage + TreeFollow; design-menu-ux
+G3b: no row-cursor step, the page's list has the pad at once), Room name (coop_pause_menu.cpp Page::kSettings, a row in
+or out of a session: Geno's "server name" is the room name the relay finds), A.
 
 | Check | Source |
 |---|---|
-| co-op's Settings page on the - menu, its row the cursor's | state menu.minus {view "menu", row 1 (kTabSettings), list}, menu.coop.page "settings" |
+| co-op's Settings page on the - menu, its list with the pad | state menu.minus {view "main", list}, menu.coop.page "settings" |
 | Room name focused | menu.coop.focused_name (coop_menu_state.cpp TabJson; co-op's own row names only) |
 | A types into it | menu.coop.typing (CoopPauseMenu View::typing) |
 | the keys show (the row 297 bug: they did not) | menu.minus.keys (coop_menu_state.h Minus::keys) |
@@ -33,7 +31,6 @@ PRESS = 8          # a press held 8 frames (test_menu_pages PRESS)
 WAIT = 20          # frames after each press: the view, the list or the keys come (kTapGapMs 400 is 12 frames)
 MOST_STEPS = 14    # Up, then Down, at most this many each to Room name (the Settings page has ~12 rows)
 ROOM = "Room name"   # coop_pause_menu.cpp Page::kSettings' row
-SETTINGS_ROW = 1     # coop_pause_tab.h kTabSettings: Co-op settings, the rows' second (kMenuTabNames)
 
 
 def minus(st):
@@ -68,9 +65,6 @@ def room_name_keys(pair, x):
     B: no typing, no keys."""
     home, page = open_page(pair, x, "settings")
     assert (home, page) == ("minus", "settings"), "%s: Co-op settings in free play showed in %s %s" % (x, home, page)
-    m = minus(pair.state(x))
-    assert m.get("row") == SETTINGS_ROW, "%s: the rows' cursor is not on Co-op settings: menu.minus %s" % (x, m)
-    tap(pair, x, "A")         # (RowAction::kMenuTab: its rows on the list, which has the pad)
     pair.until("%s: the list has the pad on Co-op settings (state menu.minus.list)" % x,
                lambda: minus(pair.state(x)).get("list") and page_shown(pair.state(x)) == ("minus", "settings") or None,
                max_frames=60)

@@ -2,7 +2,7 @@
 // squadala_ui_mod.py puts it there). game.ipc puts a fake module at the window's endpoint that speaks the module's side
 // of "squadala-ui" v1 (hookshot/src/coop_ui_ipc_codec.h): hello_r, a page, input_r, want.
 import type { FakeGame, Tests } from "longshot/testing";
-import { Frames, frame } from "../src/proto.ts";
+import { DIM_OPACITY, Frames, GOLD, frame, tintLook } from "../src/proto.ts";
 import { SET_MAX, handle } from "../src/mods.ts";
 import type { Host, HostRow } from "../src/mods.ts";
 
@@ -61,6 +61,46 @@ async function opened(game: FakeGame, fake: Fake): Promise<void> {
 const inputs = (fake: Fake, ev?: string) => fake.got.filter((m) => m.t === "input" && (!ev || m.ev === ev));
 
 export default {
+  // design-menu-ux G6: a row's tint as the window draws it (coop_menu_tint.h numbers; the page's tint_rgb)
+  "G6 tint: a player's colour from tint_rgb, gold, dim; 0, unknown or a bad colour is the window's own": async (_game, assert) => {
+    const rgb = Array.from({ length: 16 }, (_, i) => (i === 2 ? "#40c0ff" : "#000000"));
+    const page = { ...PAGE, tint_rgb: rgb };
+    const r = PAGE.rows[0];
+    assert.deepEqual(tintLook({ ...r, tint: 3 }, page), { color: "#40c0ff" });
+    assert.deepEqual(tintLook({ ...r, tint: 18 }, page), { color: GOLD });
+    assert.deepEqual(tintLook({ ...r, tint: 17 }, page), { opacity: DIM_OPACITY });
+    assert.equal(tintLook(r, page), null);                              // (no tint: an older module)
+    assert.equal(tintLook({ ...r, tint: 0 }, page), null);
+    assert.equal(tintLook({ ...r, tint: 3 }, PAGE), null);              // (no tint_rgb: no colour)
+    assert.equal(tintLook({ ...r, tint: 99 }, page), null);
+    assert.equal(tintLook({ ...r, tint: 3 }, { ...page, tint_rgb: ["red"] }), null);
+  },
+
+  "G6 end: the chat page's rows scroll, following the end; a name row shows its time": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    const rgb = Array.from({ length: 16 }, () => "#ff8040");
+    fake.send({
+      ...PAGE, rev: 2, end: 1, tint_rgb: rgb, selected: 3,
+      rows: [
+        { name: "Saria", value: "12:03", kind: 3, on: 0, left: 0, right: 0, fixed: 0, tint: 2 },
+        { name: "hi there", value: "", kind: 4, on: 0, left: 0, right: 0, fixed: 0 },
+        { name: "New", value: "", kind: 4, on: 0, left: 0, right: 0, fixed: 0, tint: 18 },
+        { name: "Say something", value: "", kind: 0, on: 0, left: 0, right: 0, fixed: 0 },
+        { name: "Quick message", value: "Hi!", kind: 1, on: 0, left: 0, right: 1, fixed: 0 },
+      ],
+    });
+    await game.frames(4);
+    const scroll = game.ui.query({ kind: "Scroll" });
+    assert.ok(scroll, "the rows are in a Scroll that follows the end");
+    assert.ok(game.ui.query("12:03", { within: scroll! }), "the name row's time");
+    assert.ok(game.ui.query("Saria", { within: scroll! }));
+    assert.ok(game.ui.query("hi there", { within: scroll! }));
+    fake.send({ ...PAGE, rev: 3 });   // (a page without end: no Scroll)
+    await game.frames(4);
+    assert.equal(game.ui.findAll({ kind: "Scroll" }).length, 0, "no end: the rows as before");
+  },
+
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
     assert.equal(game.system, true);
     assert.ok(game.granted.has("ipc") && game.granted.has("ui.window"));

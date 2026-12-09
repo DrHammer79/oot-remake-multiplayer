@@ -2056,4 +2056,107 @@ inline CopyStunLook CopyStunOf(const proto::PvpResult& r, std::uint8_t self) {
     return landed && r.amount > 0 ? CopyStunLook::end : CopyStunLook::none;
 }
 
+// --- design-owner5c-u10: one judge for a form's hit (the victim's game) ---
+//
+// Owner symptom 8d (owner5c 9624a0a0b): a form's hit shown on the attacker's screen did not always land on the victim.
+// Two games judged one swing: the attacker's game (our form vs the victim's _Pvp copy: the copy's Life step took the hit
+// and played the game's flinch) and the victim's (the former's Foe copy vs their real Link, later and coarser). Now the
+// victim's game is the only judge: every other game's local form-vs-copy contact takes nothing (sum 0 in the copy's Life
+// step: no flinch), and the flinch on its copy of the victim is the game's own hit replayed (ReplayOnCopy) when the
+// victim's PVP_HURT for that former arrives, with the kind words of the contact that game zeroed (FormSwings).
+
+// A late PVP_HURT for our form's hit (the form ended meanwhile) still replays this long after the form ended.
+inline constexpr std::uint64_t kFormHurtLateUs = 3'000'000;
+// A zeroed contact's kind words are the ones a PVP_HURT of that former on that victim replays for this long.
+inline constexpr std::uint64_t kFormSwingKeepUs = 3'000'000;
+
+// The newest zeroed form contact per (former, victim): former 0 is our own form, 1..kMaxPlayers another player's Foe.
+// Present thread only (the walk notes, CoopPvpNativeGame's Frame reads).
+class FormSwings {
+public:
+    enum class Source : std::uint8_t { contact, older, none };
+    struct Found {
+        proto::PvpKind kind{};
+        Vec3 at{};
+        Source source = Source::none;
+    };
+    void Note(std::uint8_t former, std::uint8_t victim, const proto::PvpKind& kind, const Vec3& at, std::uint64_t now_us) {
+        if (former > proto::kMaxPlayers || victim == 0 || victim > proto::kMaxPlayers) return;
+        Swing& s = swings_[former][victim];
+        s.kind = kind;
+        s.at = at;
+        s.at_us = now_us == 0 ? 1 : now_us;
+    }
+    // The kind for a PVP_HURT of `former` on `victim` now: that pair's contact while fresh; else the former's newest
+    // contact on any victim (any age, its kind words only); else none (kind 0).
+    Found For(std::uint8_t former, std::uint8_t victim, std::uint64_t now_us) const {
+        Found f;
+        if (former > proto::kMaxPlayers || victim == 0 || victim > proto::kMaxPlayers) return f;
+        const Swing& s = swings_[former][victim];
+        if (s.at_us != 0 && now_us >= s.at_us && now_us - s.at_us <= kFormSwingKeepUs) {
+            f.kind = s.kind;
+            f.at = s.at;
+            f.source = Source::contact;
+            return f;
+        }
+        const Swing* newest = nullptr;
+        for (const Swing& o : swings_[former]) {
+            if (o.at_us != 0 && (newest == nullptr || o.at_us > newest->at_us)) newest = &o;
+        }
+        if (newest != nullptr) {
+            f.kind = newest->kind;
+            f.source = Source::older;
+        }
+        return f;
+    }
+    // A zeroed contact of `former` on `victim` is held (fresh).
+    bool Holds(std::uint8_t former, std::uint8_t victim, std::uint64_t now_us) const {
+        return For(former, victim, now_us).source == Source::contact;
+    }
+    // A player left or joined: nothing of theirs, as former or victim.
+    void Forget(std::uint8_t player) {
+        if (player == 0 || player > proto::kMaxPlayers) return;
+        swings_[player] = {};
+        for (auto& row : swings_) row[player] = {};
+    }
+    void Reset() { swings_ = {}; }
+
+private:
+    struct Swing {
+        proto::PvpKind kind{};
+        Vec3 at{};
+        std::uint64_t at_us = 0;  // 0: none
+    };
+    std::array<std::array<Swing, proto::kMaxPlayers + 1>, proto::kMaxPlayers + 1> swings_{};
+};
+
+// A PVP_HURT received (`self` our number): replay the game's hit on our copy of the victim? Yes when it names a form's
+// hit this game zeroed: our own (attacker == self) while we are formed, or within kFormHurtLateUs after our form
+// ended (`form_ended_us`, 0 never) when a contact on that victim is held (`contact_held`) and our game has made no
+// hit of its own on that victim's copy since the form ended (`own_hit_us`, our Link's or our shot's newest, 0 never:
+// that hit's PVP_HURT names us too, and the game already flinched the copy for it); or a third game's, whose former we
+// show as a Foe copy (`shows_foe_of_former`). Never our own hurt, a guarded one or one that took nothing.
+inline bool ReplayFormHurt(const proto::PvpHurt& h, std::uint8_t self, bool formed_now, std::uint64_t form_ended_us,
+                           bool shows_foe_of_former, std::uint64_t now_us, bool contact_held,
+                           std::uint64_t own_hit_us) {
+    if (self == 0 || h.player_number == self || h.player_number == 0 || h.player_number > proto::kMaxPlayers ||
+        h.attacker == 0 || h.attacker > proto::kMaxPlayers || h.attacker == h.player_number) {
+        return false;
+    }
+    if (h.amount <= 0 || (h.flags & proto::pvp_hurt::guarded) != 0) return false;
+    if (h.attacker == self) {
+        if (formed_now) return true;
+        return form_ended_us != 0 && now_us >= form_ended_us && now_us - form_ended_us <= kFormHurtLateUs &&
+               contact_held && (own_hit_us == 0 || own_hit_us < form_ended_us);
+    }
+    return shows_foe_of_former;
+}
+
+// Our form's swing was guarded by the victim (PVP_HURT guarded, attacker = us): said, no flinch replayed.
+inline bool GuardedOurForm(const proto::PvpHurt& h, std::uint8_t self) {
+    return self != 0 && h.attacker == self && h.player_number != self && h.player_number != 0 &&
+           (h.flags & proto::pvp_hurt::guarded) != 0;
+}
+
 }  // namespace CoopPvpNative
+
