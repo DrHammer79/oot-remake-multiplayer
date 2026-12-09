@@ -44,6 +44,8 @@ MOUNT_NEAR_M = 1.5        # test_epona.py BESIDE: the old rows got on from 1.5 m
 PRESS_FRAMES = 12         # test_epona.py: 'press A 12'
 MOUNT_WAIT = 150          # test_epona.py: 'wait 150' after each press
 MOUNT_TRIES = 2
+WALK_FRAMES_PER_M = 25    # the walk's frame budget per metre to a far horse (NEXT110: 41-45 m, 120 frames gave 5 m)
+WALK_SLACK = 120          # ... plus this many frames
 DISMOUNT_STOP = 30        # frames with no stick before the press when the horse's place is not in the world list
 DISMOUNT_SETTLE = 240     # at most this many frames for the horse to stand (looked at every SETTLE_LOOK frames)
 SETTLE_LOOK = 10
@@ -284,6 +286,21 @@ def _wait_riding(client, want, frames, out):
     return False
 
 
+def _walk_to_horse(client, ident, name, frames, out):
+    """go_to_actor in calls of at most ph.MAX_FRAMES until it arrives, stops for a reason other than the call's frame
+    limit, or `frames` are used. Adds the frames to out["frames"]; the last walk's result (`reason` 'timed out' when the
+    budget ran out)."""
+    left = max(1, frames)
+    while True:
+        walk = ph.go_to_actor(client, ident, name, near_m=MOUNT_NEAR_M, max_frames=min(ph.MAX_FRAMES, left))
+        used = max(1, walk.get("frames", 0))
+        out["frames"] += walk.get("frames", 0)
+        out["walk"] = {k: walk.get(k) for k in ("arrived", "reason", "distance")}
+        left -= used
+        if walk.get("arrived") or walk.get("reason") != "timed out" or left <= 0:
+            return walk
+
+
 def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
     """Get on the horse: the nearest `name` (or the actor `ident` from get_world), walked to within MOUNT_NEAR_M,
     turned to, A pressed PRESS_FRAMES frames, then up to MOUNT_WAIT frames for `riding`; MOUNT_TRIES rounds. Results:
@@ -303,13 +320,18 @@ def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
             return km._out(out, "no horse", "no %s in the world list (adult Link in Hyrule Field or Lon Lon Ranch; "
                            "Epona's Song calls her)" % name, st)
         ident = horse.get("id")
+    horse_pos = _horse_at(client, ident)
+    here = km._pos(km._st(client))
+    far = math.dist(here, horse_pos) if horse_pos and here else 0.0
+    budget = max(max_frames, int(far * WALK_FRAMES_PER_M) + WALK_SLACK)   # (scales with the distance to her)
     for attempt in range(1, MOUNT_TRIES + 1):
-        walk = ph.go_to_actor(client, ident, name, near_m=MOUNT_NEAR_M,
-                              max_frames=max(1, min(ph.MAX_FRAMES, max_frames - out["frames"])))
-        out["frames"] += walk.get("frames", 0)
-        out["walk"] = {k: walk.get(k) for k in ("arrived", "reason", "distance")}
+        walk = _walk_to_horse(client, ident, name, budget - out["frames"], out)
         if not walk.get("arrived"):
-            return km._out(out, "not reached", "the walk to %s: %s" % (name, walk.get("reason")), km._st(client))
+            d = walk.get("distance")
+            why = walk.get("reason")
+            if why == "timed out" and d is not None:
+                why = "%s %.0f m away, could not reach" % (name, d)
+            return km._out(out, "not reached", "the walk to %s: %s" % (name, why), km._st(client))
         f = ph.face(client, ident, name)
         out["frames"] += (f.get("turn") or {}).get("frames", 0)
         client.input(None, ["A"], PRESS_FRAMES)
@@ -317,7 +339,7 @@ def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
         out["tries"] = attempt
         if _wait_riding(client, True, MOUNT_WAIT, out):
             return km._out(out, "mounted", "on %s after %d press(es)" % (name, attempt), km._st(client))
-        if out["frames"] >= max_frames:
+        if out["frames"] >= budget:
             break
     return km._out(out, "not mounted", "A beside %s gave no ride after %d tries" % (name, out.get("tries", 0)),
                    km._st(client))

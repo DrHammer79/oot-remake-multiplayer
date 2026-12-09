@@ -149,6 +149,21 @@ class KitSwimTest(unittest.TestCase):
         self.assertEqual(ks.dismount(g)["result"], "not riding")
         self.assertEqual(ks.ride(g, 0.0, 0.0)["result"], "not riding")
 
+    def test_mount_walks_to_a_far_horse_and_says_how_far_when_it_cannot(self):
+        # NEXT110: Epona 41-45 m away; a 120-frame walk gave 5 m and a bare timeout.
+        g = Sim(horse=(43.0, 0.0, 0.0))
+        out = ks.mount(g, max_frames=120)
+        self.assertEqual(out["result"], "mounted", out)
+        g = Sim(horse=(43.0, 0.0, 0.0))
+        old = ks.WALK_FRAMES_PER_M, ks.WALK_SLACK
+        ks.WALK_FRAMES_PER_M, ks.WALK_SLACK = 1, 0
+        try:
+            out = ks.mount(g, max_frames=120)
+        finally:
+            ks.WALK_FRAMES_PER_M, ks.WALK_SLACK = old
+        self.assertEqual(out["result"], "not reached", out)
+        self.assertIn("m away, could not reach", out["reason"])
+
     def test_ride_follows_the_horse_and_dismount_waits_for_her_to_stand(self):
         # #388 in the game: Link's sampled pos stayed at the mount point while ridden (ride said 'stuck'), and A while
         # she still galloped after the stick gave no dismount.
