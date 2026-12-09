@@ -110,7 +110,7 @@ index 000000000..63607e075
 +        if (!cw) return;
 +    }
 +    // (the scene's colour target, as v3: B10G11R11 with depth, not a small pass: reflections, shadows, half-size copies)
-+    if (!color0 || !camera || camera_size < 0x130 || width < 640 || height < 360 ||
++    if (!color0 || !camera || camera_size < 0x130 || width < 160 || height < 90 ||
 +        color0->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
 +        return;
 +    const uint64_t frame = texture_frame_no();
