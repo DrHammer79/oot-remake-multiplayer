@@ -617,6 +617,39 @@ check 'Character Select: an ask line by hand asks even with the NPC part there (
 sed -i 's/^character_select = .*/character_select = yes/' "$D/coop-options.ini"
 cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"
 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >/dev/null 2>&1
+# owner5b 1 (fix-owner5b-u3): the last game picked an NPC character and showed Link (the module's note): no key downloads
+# them. The prompts run here with kit_tty forced on in this kit copy: no input is "no key", a piped letter is that key.
+cp "$kit/scripts/lib.sh" "$tmp/lib-lc.sh"
+note="$D/game/mods/coop-charsel-wanted.txt"
+cs_want() { printf 'coop-charsel-wanted 1\npick 2\n' >"$note"; }
+cs_no() { sed -i 's/^character_select = .*/character_select = no/' "$D/coop-options.ini"; cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"; }
+cs_no; cs_want
+OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-w0.txt" 2>&1
+check 'owner5b 1: no terminal: nothing asked, the note kept for a start that can ask' \
+    bash -c '[ -f "$2" ] && grep -q "last game picked character 2" "$1" && grep -qx "character_select = no" "$3/coop-options.ini"' _ "$tmp/build-w0.txt" "$note" "$D"
+printf '\nkit_tty() { true; }\n' >>"$kit/scripts/lib.sh"
+printf 'n' | OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" >"$tmp/build-w1.txt" 2>&1
+check 'owner5b 1: off, wanted: n starts without them, the note goes' \
+    bash -c 'grep -q "n: the game starts without them" "$1" && [ ! -e "$2" ] && grep -qx "character_select = no" "$3/coop-options.ini"' _ "$tmp/build-w1.txt" "$note" "$D"
+cs_no; cs_want
+OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-w2.txt" 2>&1
+check 'owner5b 1: off, wanted: no key downloads them, the note goes' \
+    bash -c 'grep -q "press n within 15 s to start without them" "$1" && [ ! -e "$2" ] && grep -qx "character_select = yes" "$3/coop-options.ini" && grep -q "^v1 .* full cz4a$" "$4/coop-charsel.txt"' _ "$tmp/build-w2.txt" "$note" "$D" "$CS"
+sed -i 's/^character_select = .*/character_select = ask/' "$D/coop-options.ini"; cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"; cs_want
+OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-w3.txt" 2>&1
+check 'owner5b 1: the question, wanted: no key is yes, the note goes' \
+    bash -c 'grep -q "s: download)" "$1" && [ ! -e "$2" ] && grep -qx "character_select = yes" "$3/coop-options.ini"' _ "$tmp/build-w3.txt" "$note" "$D"
+sed -i 's/^character_select = .*/character_select = ask/' "$D/coop-options.ini"; cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"; cs_want
+printf 'n' | OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" >"$tmp/build-w4.txt" 2>&1
+check 'owner5b 1: the question, wanted: n is still no' \
+    bash -c '[ ! -e "$2" ] && grep -qx "character_select = no" "$3/coop-options.ini"' _ "$tmp/build-w4.txt" "$note" "$D"
+cs_no; printf 'something else\npick 2\n' >"$note"
+OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-w5.txt" 2>&1
+check 'owner5b 1: a note with another head is not one' \
+    bash -c '! grep -q "last game picked character" "$1" && grep -qx "character_select = no" "$2/coop-options.ini"' _ "$tmp/build-w5.txt" "$D"
+rm -f "$note"; cp "$tmp/lib-lc.sh" "$kit/scripts/lib.sh"
+sed -i 's/^character_select = .*/character_select = yes/' "$D/coop-options.ini"; cp "$tmp/cs-rel/CS-v1.zip" "$D/builder/charsel/CS-v1.zip"
+OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >/dev/null 2>&1
 # uninstall-character-select.sh: off; the start takes the kit's copy out, later starts leave it out.
 bash "$kit/scripts/character-select.sh" uninstall >"$tmp/cs-un.txt" 2>&1; export CODE=$?
 check 'uninstall-character-select.sh: the answer is off (coop-options.ini line too), says how to put it back' \

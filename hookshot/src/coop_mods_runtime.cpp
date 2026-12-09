@@ -31,6 +31,8 @@
 #include "coop_part_fallback.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
+#include "coop_enemy_forms.h"
+#include "coop_forms_switch.h"
 #include "coop_rando.h"
 #include "coop_shop_sale.h"
 #include "coop_story.h"
@@ -384,6 +386,11 @@ void Start() {
             });
         }
     }
+    if constexpr (CoopEnemyForms::kBuilt) {
+        // forms-default-off-0140: the Enemy forms row (off by default; in co-op the host's), before the list for
+        // co-op is made (its shared value goes with the randomizer's).
+        CoopFormsSwitch::Start(*g_loader, [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); });
+    }
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };
     rando.game_dir = CoopRuntime::GameDir();
@@ -644,7 +651,7 @@ bool SeedRowsOff(const std::string& keep, std::string* problem) {
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
         if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
-            ok = g_loader->SetOn(r.name, false, problem) && ok;
+            ok = g_loader->AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
         }
     }
     return ok;

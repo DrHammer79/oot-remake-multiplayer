@@ -142,6 +142,18 @@ bool BannerHold::Want(const CoopDbno::View& view, std::uint64_t now_ms) {
     return now_ms - since_ms_ < kSpectateHoldMs;
 }
 
+const std::string& BannerPace::Text(const CoopDbno::View& view, std::string line, std::uint64_t now_ms) {
+    std::string caption = Caption(view);
+    caption_changed_ = !taken_ || caption != caption_;
+    if (caption_changed_ || now_ms - at_ms_ >= kBannerTextMs) {
+        taken_ = true;
+        caption_ = std::move(caption);
+        text_ = std::move(line);
+        at_ms_ = now_ms;
+    }
+    return text_;
+}
+
 float LinePx(float width, float height, float measured_at_px, float measured_width) {
     const float px = std::clamp(height * 0.03f, 14.0f, 40.0f);
     if (!(measured_at_px > 0.0f) || !(measured_width > 0.0f)) {

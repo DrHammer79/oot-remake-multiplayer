@@ -270,7 +270,9 @@ function Wait-KitProcessGone([int]$Id, [int]$Seconds = 30) {
 }
 
 # Reads coop-options.ini: NAME=value lines for LICHII_COOP_* switches and the emulator's
-# own EDEN_NX2_* switches. Blank lines and lines starting with # or ; are skipped, and so
+# own EDEN_NX2_* switches, and HOS_LOG_ALL (Longshot patch 0084 / v4 0039: 1 writes every log line; the owner's test
+# kits have 'HOS_LOG_ALL = 1', players' kits nothing: their game's log holds back repeated statistics).
+# Blank lines and lines starting with # or ; are skipped, and so
 # are auto_update and verify_signature (the updater reads them, the emulator does not). 'color = <colour>'
 # is passed as LICHII_COOP_COLOR when Test-CoopColor (coop-ini.ps1) takes it. Returns an ordered table.
 function Read-KitOptions([string]$Path) {
@@ -291,7 +293,7 @@ function Read-KitOptions([string]$Path) {
             $values['LICHII_COOP_COLOR'] = $c
             continue
         }
-        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
+        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+|HOS_LOG_ALL)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
         else { Write-Host "coop-options.ini: skipped '$t' (only LICHII_COOP_NAME=value or EDEN_NX2_NAME=value lines)" }
     }
     return $values
@@ -1976,8 +1978,11 @@ function Clear-KitKeysAhead([scriptblock]$ReadKey = $null) {
 # giving a key object or $null). The Characters page itself comes with every kit either way.
 # The kit's one rule for a timed question (launcher-clarity, 0.12.0): its line says what Y does, what N does and what
 # no key does, with the seconds left; after the answer one line says what happened and how to change it later.
-function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey = $null) {
+# owner5b 1 (fix-owner5b-u3): $Wanted > 0 (Get-KitCharacterSelectWanted: the last game picked that character and showed
+# Link, as it was not downloaded) makes no key a yes: the player already chose one of them in the game.
+function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey = $null, [int]$Wanted = 0) {
     $q = 'NPC characters: press Y to download them, N to skip'
+    $noKey = if ($Wanted -gt 0) { 'download' } else { 'skip' }
     Write-Host ''
     Write-Host 'The Characters page (in the - menu) comes with the kit: Character Select by Snail (snaildev99).'
     Write-Host '  Its NPC characters (Saria, Sheik, Darunia and over a hundred more) are an extra download from Snail''s own'
@@ -1985,13 +1990,14 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
     Write-Host '  downloaded. The Legend of Zelda: Ocarina of Time and its characters belong to Nintendo.'
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
+    if ($Wanted -gt 0) { Write-Host "  Your last game picked character $Wanted on the Characters page and showed Link: it needs them, so no key downloads them." -ForegroundColor Yellow }
     if ($redirected -and -not $ReadKey) { Write-Host "$($q): skipped (no console)"; return $false }
     if (-not $ReadKey) { [void](Clear-KitKeysAhead) }
     $end = (Get-Date).AddSeconds($Seconds)
     $left = -1
     while ((Get-Date) -lt $end) {
         $now = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r$q (no key in $left s: skip)  " }
+        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r$q (no key in $left s: $noKey)  " }
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
         if ($key) {
             if ("$($key.Key)" -eq 'Y') { Write-Host 'Y'; return $true }
@@ -2001,7 +2007,34 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
         Start-Sleep -Milliseconds 100
     }
     Write-Host 'no key'
-    return $false
+    return ($Wanted -gt 0)
+}
+
+# owner5b 1 (fix-owner5b-u3): the character the last game wanted (the module's note coop-charsel-wanted.txt, lichii
+# coop_puppet_config NoteWantedPick: "coop-charsel-wanted 1", then "pick <n>", written when it put a pick whose model is
+# not here back to Link), 0 when none. $ModsDir: the folder holding his mod; on Longshot 4 (<home>\profile\mods) every
+# profile beside it too (local co-op: each game has its own, profileB...).
+function Get-KitCharacterSelectWantedFiles([string]$ModsDir) {
+    if (-not $ModsDir) { return @() }
+    $dirs = @($ModsDir)
+    $prof = Split-Path -Parent $ModsDir
+    if ((Split-Path -Leaf $ModsDir) -eq 'mods' -and (Split-Path -Leaf $prof) -like 'profile*') {
+        $dirs += @(Get-ChildItem -LiteralPath (Split-Path -Parent $prof) -Directory -Filter 'profile*' -ErrorAction SilentlyContinue |
+                   ForEach-Object { Join-Path $_.FullName 'mods' })
+    }
+    return @($dirs | Select-Object -Unique | ForEach-Object { Join-Path $_ 'coop-charsel-wanted.txt' })
+}
+function Get-KitCharacterSelectWanted([string]$ModsDir) {
+    foreach ($f in (Get-KitCharacterSelectWantedFiles $ModsDir)) {
+        $lines = @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue)
+        if ($lines.Count -ge 2 -and "$($lines[0])".Trim() -eq 'coop-charsel-wanted 1' -and "$($lines[1])" -match '^pick (\d{1,5})\s*$' -and [int]$Matches[1] -gt 0) {
+            return [int]$Matches[1]
+        }
+    }
+    return 0
+}
+function Clear-KitCharacterSelectWanted([string]$ModsDir) {
+    foreach ($f in (Get-KitCharacterSelectWantedFiles $ModsDir)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
 
 # How to change the NPC characters later, said after the answer or a change (build.sh says the same lines).
@@ -3099,8 +3132,12 @@ function Get-KitPackCharactersKey($Json) {
 # within $Seconds changes it. Off: N (the in-game page says "press N at the kit's start") or Y downloads them; on: N
 # takes them out. Any other key goes on at once (a local co-op digit is kept: Save-KitLocalDigit). $true when changed. No console (a scripted start): no wait, no change.
 # $ReadKey: tests.
-function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scriptblock]$ReadKey = $null) {
+# owner5b 1 (fix-owner5b-u3): off with $Wanted > 0 (the last game picked that character and showed Link): no key or Y
+# downloads them, N starts without them.
+function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scriptblock]$ReadKey = $null, [int]$Wanted = 0) {
+    $wants = $Choice -ne 'yes' -and $Wanted -gt 0
     $now = if ($Choice -eq 'yes') { "on. To take them out press N within $Seconds s (no key: they stay)." }
+           elseif ($wants) { "not downloaded, and your last game picked character $Wanted (shown as Link). They download now (145 MB, about 1.1 GB on disk); press N within $Seconds s to start without them." }
            else { "not downloaded. To download them now (145 MB, about 1.1 GB on disk) press N or Y within $Seconds s (no key: the game starts without them)." }
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
@@ -3112,16 +3149,19 @@ function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scri
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
         if ($key) {
             $k = "$($key.Key)"
+            if ($wants -and $k -eq 'N') { Write-Host '  N: the game starts without them.'; return $false }
             if ($k -eq 'N' -or ($k -eq 'Y' -and $Choice -ne 'yes')) {
                 Write-Host $(if ($Choice -eq 'yes') { '  N: taking them out now.' } else { "  $($k): downloading them now." })
                 return $true
             }
             [void](Save-KitLocalDigit $key)   # (row 302: a 2 pressed for local co-op goes on too, and is kept for its question)
-            return $false
+            if ($wants) { Write-Host '  downloading them now.' }
+            return $wants
         }
         Start-Sleep -Milliseconds 100
     }
-    return $false
+    if ($wants) { Write-Host '  no key: downloading them now.' }
+    return $wants
 }
 
 # The NPC part already in the game's mods folder: the kit's own copy (stamped) of any release, made with its NPC
@@ -3312,6 +3352,11 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
         Write-Host 'Character Select: uninstalled now (the game is built again without it). To put it back: double-click "Reinstall Character Select.bat".'
         return $true
     }
+    # (owner5b 1: the last game put a pick of his NPC characters back to Link, as they were not downloaded: asked
+    # again with yes as the default; the note goes once asked)
+    $wanted = if ($choice -ne 'yes') { Get-KitCharacterSelectWanted $mods } else { 0 }
+    if ($wanted -gt 0) { Write-Host "Character Select: your last game picked character $wanted, which needs the NPC characters (not downloaded)." }
+    if ($choice -eq 'yes') { Clear-KitCharacterSelectWanted $mods }
     if ($choice -eq 'ask') {
         # (asked by hand, coop-options.ini 'character_select = ask', or by "Reinstall Character Select.bat": asked)
         $askedInIni = @(Get-Content -LiteralPath (Join-Path $Kit 'coop-options.ini') -ErrorAction SilentlyContinue |
@@ -3322,7 +3367,7 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
             Write-Host 'NPC characters (Characters page): found in your game from before, kept.'
             Write-Host $script:KitCharselTakeOut
         } else {
-            $choice = if (Read-KitCharacterSelectAnswer $Seconds) { 'yes' } else { 'no' }
+            $choice = if (Read-KitCharacterSelectAnswer $Seconds $null $wanted) { 'yes' } else { 'no' }
             if ($choice -eq 'yes') { Write-Host '  Downloading them now (once).'; Write-Host $script:KitCharselTakeOut }
             else { Write-Host '  Skipped: you play as Link.'; Write-Host $script:KitCharselGetLater }
         }
@@ -3330,12 +3375,13 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
         # (review-pool-b2: an 'ask' line in coop-options.ini takes the answer too, else it wins over the kept answer and
         # the question comes back at every start, with no N line)
         Set-KitOptionsCharacterSelect $Kit $choice
-    } elseif (Read-KitCharacterSelectToggle $choice 3) {
+    } elseif (Read-KitCharacterSelectToggle $choice $(if ($wanted -gt 0) { $Seconds } else { 3 }) $null $wanted) {
         # (row 206: on or off from the kit itself, no file to edit; coop-options.ini's line, if any, takes it too)
         $choice = if ($choice -eq 'yes') { 'no' } else { 'yes' }
         Set-KitCharacterSelectChoice $Kit $choice
         Set-KitOptionsCharacterSelect $Kit $choice
     }
+    if ($wanted -gt 0) { Clear-KitCharacterSelectWanted $mods }
     $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' }) $Tools
     foreach ($l in $r.Lines) { Write-Host $l -ForegroundColor $(if ($r.Ok -or $r.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
     # (Longshot 4: the kit's copy switched on first, unless the player switched it off; see -Enable above)
@@ -4882,4 +4928,11 @@ function Update-KitNucleusHandler([string]$Kit, [string]$Game = '', [string[]]$R
         Write-Host "Nucleus Co-op: its handler was not checked: $($_.Exception.Message)"
     }
     return $done
+}
+
+# Is this relative path a game's own log (the game's text log, the hookshot log, or the run log of a profile)? Used by
+# collect-logs.ps1 to cap the logs' copies (fix-discord-u16); one place names the files, the guard in
+# tests\kit_v4_paths_test.ps1 keeps the other scripts free of them.
+function Test-KitGameLogPath([string]$Path) {
+    return ($Path -match '(?i)(^|\\)(longshot_log[^\\]*\.txt|hookshot_log[^\\]*\.txt|squadala-run[^\\]*\.log)$')
 }
