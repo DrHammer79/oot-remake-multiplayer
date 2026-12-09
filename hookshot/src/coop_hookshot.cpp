@@ -2385,6 +2385,7 @@ static CoopDraw::Scene BuildScene() {
     if (g_native_chat.load()) {
         static std::mutex hold_mutex;
         static CoopDbnoDraw::BannerHold hold;
+        static CoopDbnoDraw::BannerPace pace;   // (owner5c symptom 7: its text steps ten times a second, never each frame)
         std::lock_guard hold_lock(hold_mutex);   // (BuildScene: the present's thread, draw_wanted, or SceneStep)
         const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                            std::chrono::steady_clock::now().time_since_epoch())
@@ -2396,12 +2397,17 @@ static CoopDraw::Scene BuildScene() {
                 +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; })) {
             CoopNativeUi::HoldBanner(*strip);
         } else if (s.dbno && hold.Want(*s.dbno, now_ms)) {
-            CoopNativeUi::HoldBanner(CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth));
+            CoopNativeUi::HoldBanner(
+                pace.Text(*s.dbno, CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth), now_ms));
+            if (pace.CaptionChanged()) {   // (which line the banner holds: the open / close lines do not say)
+                LOG_INFO(Core, "coop: dbno: banner line: {}", CoopDbnoDraw::Caption(*s.dbno));
+            }
         } else if (CoopNativeUi::HeldBanner()) {
             CoopNativeUi::EndBanner();
         }
         if (!s.dbno) {
             hold.Reset();
+            pace.Reset();
         }
         s.dbno.reset();   // (nothing drawn: the game's banner has it, or had it and let notices go on)
     } else {
