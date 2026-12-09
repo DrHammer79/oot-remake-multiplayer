@@ -49,6 +49,7 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_magic_record.h"
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
@@ -6791,16 +6792,15 @@ private:
         const auto emitter = table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentEmitter) : std::nullopt;
         CoopDbno::SetOurComponents(bsa.value_or(0), emitter.value_or(0), adult, link);
         static const bool body_caller = [] {
-            // A downed teammate's puppet (issue 150): its actor, from the puppet director's slots (the same
-            // calc-thread caller chain, so its slots are not changing meanwhile).
-            CoopDbno::Body::TheCrawl().SetPuppetActor([](std::uint8_t number) -> std::uint64_t {
-                for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
-                    if (slot.number == number && slot.phase == CoopPuppet::Phase::live) {
-                        return slot.actor;
-                    }
-                }
-                return 0;
-            });
+            // A downed teammate's body enemies see (issue 150): the puppet director's LiveSeenActor, the drawn copy
+            // or look donor (review-owner5c-u3-r2: never slot n by number, the parked real Player while a donor is
+            // shown), checked against its slots (the same calc-thread caller chain, so they are not changing meanwhile).
+            CoopDbno::Body::TheCrawl().SetPuppetActor(
+                [](std::uint8_t number) -> std::uint64_t {
+                    const auto& d = CoopPuppet::TheDirector();
+                    return CoopDbno::Body::SeenBodyOf(d.LiveSeenActor(number), d.Slots());
+                },
+                [](std::uint64_t actor) { return CoopDbno::Body::LiveBody(actor, CoopPuppet::TheDirector().Slots()); });
             // Rows 44 + 337 (patch 0056): our Link held lying moves along the stick on the ground, as the camera sees it
             // (the same camera-to-stick math as the crawl's turn, 0055, and the enemy forms).
             CoopDbno::Body::TheCrawl().SetGroundOf(
@@ -8642,6 +8642,25 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
             return std::nullopt;   // (our Link, with no Life component yet)
         }
         return LinkLifeWords{*value + 8, *max + 8};   // (the words the walk reads: LifeValue's +8)
+    }
+    return std::nullopt;
+}
+
+std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main) {
+    if (main == 0) {
+        return std::nullopt;
+    }
+    Reader r(system.ApplicationMemory());
+    std::vector<u64> actors;
+    if (!ListActors(r, main, actors)) {
+        return std::nullopt;
+    }
+    for (const u64 a : actors) {
+        const std::string name = r.Name(a);
+        if (name != "Player_Child" && name != "Player_Adult") {
+            continue;
+        }
+        return CoopMagicRecord::Find([&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); }, a);
     }
     return std::nullopt;
 }

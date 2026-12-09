@@ -751,3 +751,37 @@ TEST_CASE("time: a clock that jumps inside a pause or an event makes nothing up 
     CHECK_FALSE(host.TakeNudge());  // not 10 s x 120 on top of the morning
     CHECK(host.CatchUps() == 0);
 }
+
+TEST_CASE("time: AskedSet keeps the newest asked time once, and refuses a day or more (field-night)") {
+    CoopTime::AskedSet asked;
+    CHECK_FALSE(asked.Take().has_value());
+    CHECK_FALSE(asked.Ask(86400));
+    CHECK_FALSE(asked.Take().has_value());  // a refused time kept nothing
+    CHECK(asked.Ask(72000));
+    CHECK(asked.Ask(0));                    // midnight is a time too, not "none"
+    CHECK(asked.Take() == std::optional<std::uint32_t>(0));
+    CHECK_FALSE(asked.Take().has_value());  // taken once
+}
+
+TEST_CASE("time: an asked set waits for the game's clock gate, then goes (field-night-2)") {
+    using CoopTime::ClockGateOpen;
+    CHECK_FALSE(ClockGateOpen(false, false));  // owl not met: the clock is pinned to day
+    CHECK_FALSE(ClockGateOpen(true, true));    // first adult night lock
+    CHECK(ClockGateOpen(true, false));
+    CHECK(ClockGateOpen(std::nullopt, std::nullopt));  // unreadable: not held for nothing
+    CoopTime::AskedHold hold;
+    bool timed_out = true;
+    CHECK_FALSE(hold.Holding());
+    CHECK_FALSE(hold.Release(1'000'000, true, timed_out).has_value());
+    hold.Hold(0, 1'000'000);
+    CHECK(hold.Holding());
+    CHECK_FALSE(hold.Release(1'000'100, true, timed_out).has_value());   // open, but not for the minimum yet
+    CHECK_FALSE(hold.Release(2'000'000, false, timed_out).has_value());  // still shut: wait
+    CHECK_FALSE(timed_out);
+    CHECK(hold.Release(1'600'000, true, timed_out) == std::optional<std::uint32_t>(0));  // open: night goes
+    CHECK_FALSE(timed_out);
+    CHECK_FALSE(hold.Holding());
+    hold.Hold(72000, 10'000'000);
+    CHECK(hold.Release(13'000'000, false, timed_out) == std::optional<std::uint32_t>(72000));  // 3 s: goes anyway
+    CHECK(timed_out);
+}
