@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace Core {
 class System;
@@ -34,6 +35,13 @@ void OnEvent(const coop::net::Event& event);
 // since midnight; `mode` and `days` are the function's other arguments (1 and
 // -1 from the AI node's set), for the log.
 void OnGameSet(std::uint32_t seconds, std::uint32_t mode, std::int32_t days);
+
+// U15 (Biggoron's Claim Check wait): present thread, asks the game's calc thread for the stamp the game's own
+// OneShotGameDataSetDayTimeStruct node writes into a GameData UInt (the clock's in-game minutes, the low word of
+// [WorldMgr + 0x578]'s virtual slot 5), with the svc cave. Works with time sharing off too.
+void WantDayTimeStamp(std::uint64_t main_base);
+// Present thread: the stamp read since the last WantDayTimeStamp, taken once; nothing while none came.
+std::optional<std::uint32_t> TakeDayTimeStamp();
 
 // A save was just loaded in this game (issue 159: a guest's load is not sent
 // as a jump; it takes the host's clock again).

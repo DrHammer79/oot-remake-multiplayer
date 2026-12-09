@@ -588,6 +588,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 m.vtable = s.vtable;  // phase 2: for a blow or a delete
             }
             Hands(m, false);
+            // fix-owner5b-u4 (owner: "bombchus go through puppets"): our bombchu out of the hands that touches another
+            // player's drawn puppet goes off there by the game's own explosion (life 0, the vtable checked), once; the
+            // puppet has no body or (PvP off) sensor for the game's own touch. Its remove says exploded (below).
+            if (CoopBombShare::IsBombchu(m.name) && !m.held && !m.blown && !m.taken && m.vtable != 0) {
+                for (const auto& [player, feet] : puppet_places_) {
+                    if (CoopBombShare::ChuTouches(m.position, feet)) {
+                        blow_own_.push_back({s.address, m.vtable});
+                        m.blown = true;
+                        m.touched = true;
+                        bomb_notes_.push_back("our bombchu #" + Hex(m.id.value) + " touched P" +
+                                              std::to_string(player) + "'s puppet: blown (the game's own explosion)");
+                        break;
+                    }
+                }
+            }
             MakeUpFlight(m, now_us);
             // A made-up flight is sent in place of the place, which stays
             // in the sling.
@@ -784,13 +799,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.reason = CoopBombShare::GoneReason(true, m.blown, pouch_.RoseNear(now_us), otherwise);
             bomb_notes_.push_back("our taken bomb #" + Hex(m.id.value) + " gone, reason " +
                                   std::to_string(static_cast<int>(out.reason)));
-        } else if (CoopBombShare::Stashed(m.name, m.flower, pouch_.RoseNear(now_us))) {
+        } else if (m.touched) {
+            // fix-owner5b-u4: blown at a puppet's touch (above): exploded however young (GoneReason says gone under
+            // kExplodeMinUs, which deletes the copies with no blast).
+            out.reason = proto::RemoveReason::exploded;
+        } else if (CoopBombShare::Stashed(m.name, m.flower,
+                                          (CoopBombShare::IsBombchu(m.name) ? chu_pouch_ : pouch_).RoseNear(now_us))) {
             // Row 390: our own bomb put back in the bag (the game's put-away: the pouch's count rose by one as it
             // went). Picked up, so every copy is deleted, never blown; and no life for the fuse clock (rc4 A: the
             // put-aways' 1.88-3.40 s taught it a 1.99 s fuse while thrown bombs lived ~5.1 s: copies went early).
+            // fix-owner5b-u4 (owner5b P1 26506 "gone (reason 2) after 5049 ms", P2 41230 "copy 7 exploded"): a
+            // bombchu too, by its own pouch's count.
             out.reason = proto::RemoveReason::picked_up;
-            bomb_notes_.push_back("our bomb #" + Hex(m.id.value) + " put away after " +
-                                  std::to_string(lived / 1000) + " ms: picked up (no explosion)");
+            bomb_notes_.push_back(std::string(CoopBombShare::IsBombchu(m.name) ? "our bombchu #" : "our bomb #") +
+                                  Hex(m.id.value) + " put away after " + std::to_string(lived / 1000) +
+                                  " ms: picked up (no explosion)");
         } else if (out.reason == proto::RemoveReason::exploded && CoopProjectiles::Find(m.name)->fused &&
                    !m.flower) {
             fuse_.Lived(lived);  // the game's fuse, for our next bombs' copies
@@ -970,6 +993,18 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (explode && !r.blasted) {
             CoopProjectiles::TheBlasts().Add(c.position, now_us);
             r.blasted = true;
+        }
+        if (c.act == Act::show && CoopBombShare::HiddenWhileHeld(r.actor, r.held, held_chu_stand_in_)) {
+            // fix-owner5b-u4: another player's bombchu in their hands is not made here when the pack has no
+            // liftless stand-in (fix-owner5c-u6: CoopShot_Bombchu; the game's own one fell through the hands). A
+            // live one of an earlier key is deleted (not listed); the let-go's new key (Rekey) makes it there.
+            if (!r.hidden_said) {
+                r.hidden_said = true;
+                bomb_notes_.push_back("bombchu copy " + std::to_string(r.key) + " of P" + std::to_string(r.player) +
+                                      ": held by its owner, not made here (made when let go)");
+            }
+            ++it;
+            continue;
         }
         copies.push_back(std::move(c));
         ++it;
@@ -1246,13 +1281,18 @@ void Sync::Adopt(std::uint64_t now_us) {
 void Sync::Rekey(Remote& r, bool held) {
     r.held = held;
     r.key = next_key_++;
+    r.hidden_said = false;  // fix-owner5b-u4: said again for the new key
     r.address = 0;
     r.live = false;  // the old actor's going is no blast
 }
 
 void Sync::Hands(Own& m, bool first) {
     const auto* info = CoopProjectiles::Find(m.name);
-    if (info == nullptr || info->kind != CoopProjectiles::Kind::bomb || !link_ || !Finite(*link_)) {
+    // fix-owner5b-u4 (owner5b P1 26206: our bombchu in the hands was sent not held, so every other game made it a
+    // free shot that fell through the puppet's hands): a bombchu is held as a bomb is (the Lifter's id first).
+    const bool held_kind = info != nullptr && (info->kind == CoopProjectiles::Kind::bomb ||
+                                               info->kind == CoopProjectiles::Kind::bombchu);
+    if (!held_kind || !link_ || !Finite(*link_)) {
         m.held = false;
         m.out_of_hands = 0;
         return;
@@ -1271,7 +1311,15 @@ void Sync::Hands(Own& m, bool first) {
         m.out_of_hands = 0;
         return;
     }
-    switch (CoopBombShare::LifterSays(our_held_, m.actor_id)) {
+    auto lift = CoopBombShare::LifterSays(our_held_, m.actor_id);
+    // fix-owner5b-u4-3: only a liftable kind is ever in our Lifter (a bomb). A bombchu is not liftable
+    // (docs/native-puppets.md: no Liftable), so the Lifter, read, never holds it: its 'not it' is no word on
+    // a bombchu (it let the held chu go after kLeaveHandsWalks, and it fell through the puppet's hands on
+    // every other game). For a kind the Lifter cannot hold, only 'holds' counts; else the box and animation.
+    if (info->kind != CoopProjectiles::Kind::bomb && lift == CoopBombShare::Lift::not_it) {
+        lift = CoopBombShare::Lift::unknown;
+    }
+    switch (lift) {
     case CoopBombShare::Lift::holds:
         // Row 390: our Link's Lifter holds this bomb's own actor (the game's own word): held, however its
         // place jumps between two reads (rc4 A: 'bombs held' 1/0/1 within one carry, top speed 20 m/s on a
@@ -1513,6 +1561,12 @@ std::set<std::uint64_t> Director::LiftedByUs() const {
     return lifted_by_us_;
 }
 
+bool Director::HeldStandInReady(std::string_view actor) const {
+    const std::string_view name = HeldStandIn(actor);
+    std::lock_guard lock(mutex_);
+    return !name.empty() && stand_ins_.count(std::string(name)) != 0 && no_stand_in_.count(std::string(actor)) == 0;
+}
+
 std::set<std::uint64_t> Director::HeldStandInsLive() const {
     std::lock_guard lock(mutex_);
     return held_stand_ins_;
@@ -1712,7 +1766,11 @@ bool StandInOnly(std::string_view actor) {
 }
 
 std::string_view HeldStandIn(std::string_view actor) {
-    return actor == "Item_Bomb" ? std::string_view("CoopShot_Bomb") : std::string_view{};
+    // fix-owner5c-u6: the bombchu too (CoopShot_Bombchu: its model and animations, no body), so another player's
+    // bombchu is seen in their puppet's hands.
+    if (actor == "Item_Bomb") return "CoopShot_Bomb";
+    if (actor == "Item_Bombchu") return "CoopShot_Bombchu";
+    return {};
 }
 
 std::string_view CastFieldKey(std::string_view actor) {
@@ -1758,9 +1816,11 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
             out.insert(std::string(StandIn(shared)));
         }
     }
-    const std::string_view bomb = HeldStandIn("Item_Bomb");
-    if (manifest.find("\"" + std::string(bomb) + "\"") != std::string_view::npos) {
-        out.insert(std::string(bomb));
+    for (const std::string_view held : {"Item_Bomb", "Item_Bombchu"}) {
+        const std::string name(HeldStandIn(held));
+        if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
+            out.insert(name);
+        }
     }
     for (const std::string_view shared : {"Shootable_DekuSeed", "NormalArrow"}) {  // issue 166
         const std::string name(EffectStandIn(shared));
@@ -2072,9 +2132,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 ReadValue(guest, table + kComponentLife, life) && life != 0 &&
                 ReadValue(guest, life + kLifeValue, value) && value != 0) {
                 WriteValue(guest, value + 8, std::int32_t{0});
-                Say("our taken bomb " + Hex(b.address) + " blown on the fuse handed to us");
+                // (fix-owner5b-u4: also our bombchu that touched a puppet, Sync's bomb note says which)
+                Say("our bomb " + Hex(b.address) + " blown (a taken bomb's handed fuse, or a bombchu at a puppet)");
             } else {
-                Say("our taken bomb " + Hex(b.address) + " not blown: not the same actor any more");
+                Say("our bomb " + Hex(b.address) + " not blown: not the same actor any more");
             }
         }
     }
@@ -2542,8 +2603,10 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         // (issue 166: Copy::real is the game's own actor whatever the pack has)
         // Row 414 step 2: a held bomb is the game's own Item_Bomb when its holder's real Player's Lifter can hold it
         // (the held stand-in is not liftable: CoopLiftPlayer::object_hold::HeldBombIsGameBomb).
+        // fix-owner5c-u6: a bomb only; no Lifter holds a bombchu copy (the hold candidate is Item_Bomb), so a held
+        // bombchu is always its stand-in.
         const bool held_game_bomb =
-            copy.held && CoopLiftPlayer::object_hold::HeldBombIsGameBomb(
+            copy.held && CoopBombShare::IsBomb(copy.actor) && CoopLiftPlayer::object_hold::HeldBombIsGameBomb(
                              !HeldStandIn(copy.actor).empty(), CoopPuppet::ObjectHoldReady(copy.holder));
         std::string_view stand_in = copy.real || held_game_bomb || no_stand_in_.count(copy.actor) != 0
                                         ? std::string_view{}
@@ -2697,13 +2760,28 @@ public:
             return;
         }
         active_ = true;
-        if (sync_.BombShare()) {
-            // Phase 2: a bomb's vtable, so a blow or a delete is sure of it.
-            for (Seen& s : seen) {
-                if (CoopBombShare::IsBomb(s.name)) {
-                    s.vtable = Get<u64>(memory, s.address).value_or(0);
+        // Phase 2: a bomb's vtable, so a blow or a delete is sure of it; fix-owner5b-u4: a bombchu's always (its
+        // blow at a puppet's touch).
+        for (Seen& s : seen) {
+            if ((sync_.BombShare() && CoopBombShare::IsBomb(s.name)) || CoopBombShare::IsBombchu(s.name)) {
+                s.vtable = Get<u64>(memory, s.address).value_or(0);
+            }
+        }
+        {
+            // fix-owner5b-u4: the other players' drawn puppets, for our bombchus' touch (only with one on the list).
+            std::vector<std::pair<std::uint8_t, Vec3>> puppets;
+            if (std::any_of(seen.begin(), seen.end(),
+                            [](const Seen& s) { return CoopBombShare::IsBombchu(s.name); })) {
+                for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+                    if (p == self) {
+                        continue;
+                    }
+                    if (const auto at = CoopPuppet::ShownPlace(p)) {
+                        puppets.emplace_back(p, *at);
+                    }
                 }
             }
+            sync_.SetPuppetPlaces(std::move(puppets));
         }
         Shots(memory, now_us);
         std::vector<coop::protocol::Message> send;
@@ -2720,6 +2798,7 @@ public:
         sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
         sync_.SetOurHeld(TheDirector().OurHeld());  // row 390: our own bombs' hold, the game's word
         sync_.SetHeldStandIns(TheDirector().HeldStandInsLive());  // row 501 F3a
+        sync_.SetHeldChuStandIn(TheDirector().HeldStandInReady("Item_Bombchu"));  // fix-owner5c-u6
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
@@ -2853,9 +2932,11 @@ public:
                 const bool sent = c.send(m);
                 if (const auto* s = std::get_if<coop::protocol::ObjectSpawn>(&m)) {
                     const Vec3 at = s->state.position.value_or(Vec3{});
-                    LOG_INFO(Core, "coop: spawn: sent {} #{:#x} at {:.2f} {:.2f} {:.2f}{} fuse {:.2f}{}",
+                    // fix-owner5b-u4: held=1 when it goes out in our Link's hands (a bomb or a bombchu).
+                    LOG_INFO(Core, "coop: spawn: sent {} #{:#x} at {:.2f} {:.2f} {:.2f}{} fuse {:.2f} held={}{}",
                              s->actor, s->id.value, at[0], at[1], at[2],
                              s->state.rotation ? " turned" : "", s->state.fuse.value_or(-1.0f),
+                             s->state.state && (*s->state.state & coop::protocol::object_state::held) != 0 ? 1 : 0,
                              sent ? "" : " (not sent)");
                 } else if (const auto* r = std::get_if<coop::protocol::ObjectRemove>(&m)) {
                     LOG_INFO(Core, "coop: spawn: sent remove #{:#x} reason {}{}", r->id.value,
@@ -2895,6 +2976,8 @@ private:
                 // A stash: phase 2's taken bombs and (row 390) our own, so always read (the put-away is the
                 // game's own, share on or off). PouchData.Item_Bomb.StockNum (coop/host game_items.cpp).
                 sync_.SetPouch(flags.get_int(0xdb1bcd4f), now_us);
+                // fix-owner5b-u4: PouchData.Item_Bombchu.StockNum (game_items.cpp), a bombchu's put-away.
+                sync_.SetChuPouch(flags.get_int(0xdf7c517a), now_us);
             }
             if (ammo_.Dropped(kind, count)) {
                 const bool found = sync_.Shot(actor, now_us);

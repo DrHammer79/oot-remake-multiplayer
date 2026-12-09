@@ -180,6 +180,24 @@ class Manifest(unittest.TestCase):
             m = json.load(f)
         self.assertEqual(sorted(m["platforms"]), ["linux-x64", "windows-x64"])
 
+    def test_manifest_carries_the_window_stamp(self):
+        # (owner5b 5a: the kit refuses a builder list without the Squadala window's stamp)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        pin = os.path.join(d, "PIN-v4")
+        with open(pin, "w", encoding="utf-8") as f:
+            f.write("tag=v4.0.0\nbases=windows-x64/v4.0.0/%s\n" % SHA_A)
+        full = os.path.join(d, sb.full_name("0.14.0", "windows-x64"))
+        with open(full, "wb") as f:
+            f.write(b"full program")
+        out = os.path.join(d, "m.json")
+        args = ["manifest", "--pin", pin, "--version", "0.14.0", "--platform", "windows-x64", "--full", full,
+                "--deltas", d, "--release-url", "https://x", "--out", out]
+        self.assertEqual(sb.main(args + ["--squadala-ui", SHA_B]), 0)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["squadala_ui"], SHA_B)
+        self.assertEqual(sb.main(args + ["--squadala-ui", "not a sha"]), 1)
+
     def test_misnamed_full_refused(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

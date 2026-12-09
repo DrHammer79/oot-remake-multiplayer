@@ -120,6 +120,10 @@ std::uint64_t Buttons(Core::System& system) {
 
 } // namespace
 
+std::uint64_t OwnPadButtons(Core::System& system) {
+    return Buttons(system);
+}
+
 void Frame(Core::System& system, const std::optional<std::string>& command,
            coop::host::Session* session) {
     const bool playing = command && Playing(*command);
