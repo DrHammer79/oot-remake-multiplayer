@@ -127,6 +127,7 @@ std::optional<T> Get(Core::Memory::Memory& memory, std::uint64_t address) {
 // OnGameSet's newest set, for the present thread: bit 63 set while one waits, the seconds below; and how many came.
 std::atomic<std::uint64_t> g_game_set{0};
 std::atomic<std::uint64_t> g_game_sets{0};
+AskedSet g_asked_set;  // RequestSet's time (tests only: the play-test bridge's settime)
 
 struct Glue {
     bool on = false;
@@ -306,6 +307,12 @@ struct Glue {
         if (!on) {
             return;
         }
+        if (main != 0) {  // tests only (settime): in solo too, before the session's gate
+            if (const auto asked = g_asked_set.Take()) {
+                LOG_INFO(Core, "coop: time: test set to {} (asked)", *asked);
+                setter.Want(main, *asked);
+            }
+        }
         const auto step =
             gate.Next(main != 0 && now_us != 0 && session != nullptr, [&] { return every.Due(CoopEvery::NowUs()); });
         if (step == CoopSessionGate::Step::forget) {
@@ -404,6 +411,10 @@ Glue& TheGlue() {
 void Frame(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
            std::uint64_t server_now_us, bool in_event, bool paused) {
     TheGlue().Frame(system, main_base, session, server_now_us, in_event, paused);
+}
+
+bool RequestSet(std::uint32_t seconds) {
+    return g_asked_set.Ask(seconds);
 }
 
 void OnGameSet(std::uint32_t seconds, std::uint32_t mode, std::int32_t days) {

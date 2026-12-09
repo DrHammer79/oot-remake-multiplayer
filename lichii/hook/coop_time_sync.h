@@ -36,6 +36,7 @@
 //   hour apart. The read's jump stays as a net for a jump no set named.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -197,6 +198,32 @@ private:
     std::optional<std::uint32_t> seconds_;
     std::uint64_t delay_us_ = 5'000'000;
     std::optional<std::uint64_t> armed_at_;
+};
+
+// A set of the clock asked from outside the session's flow (the play-test bridge's `settime`, tests only): any thread
+// asks, the present thread takes it once, in solo as well (the Setter's own call does the set; the host's clock then
+// goes to the other games as any time set does).
+class AskedSet {
+public:
+    // False (and nothing kept) for a time not under one day.
+    bool Ask(std::uint32_t seconds) {
+        if (seconds >= coop::protocol::kSecondsPerDay) {
+            return false;
+        }
+        word_.store(kWaiting | seconds, std::memory_order_release);
+        return true;
+    }
+    std::optional<std::uint32_t> Take() {
+        const std::uint64_t w = word_.exchange(0, std::memory_order_acq_rel);
+        if (w == 0) {
+            return std::nullopt;
+        }
+        return static_cast<std::uint32_t>(w & 0xFFFFFFFFu);
+    }
+
+private:
+    static constexpr std::uint64_t kWaiting = 1ull << 63;
+    std::atomic<std::uint64_t> word_{0};
 };
 
 } // namespace CoopTime
