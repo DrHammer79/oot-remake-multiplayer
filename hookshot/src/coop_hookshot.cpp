@@ -85,6 +85,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
+#include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_horse_hit.h"
@@ -3657,6 +3658,23 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                          *sum, n);
             }
             *sum = 0;
+        }
+        // NEXT2-13 row 6: the enemy our form holds hidden sits on the form's place, so the form's own swing hit it
+        // and killed it (the server then ended the possession, reason 7). Nothing reaches it while it is held.
+        if (*sum > 0) {
+            if (const std::uint64_t held = CoopHvGame::HeldActor(); held != 0) {
+                std::uint64_t table = 0, held_life = 0;
+                if (CoopRuntime::Read(held + CoopBossNative::addr::kActorComponents, &table, sizeof table) &&
+                    table != 0 &&
+                    CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &held_life, sizeof held_life) &&
+                    held_life == a) {
+                    static std::atomic<std::uint32_t> held_said{0};
+                    if (held_said.fetch_add(1, std::memory_order_relaxed) < 8) {
+                        LOG_INFO(Core, "coop: hv: the enemy our form holds took a hit: sum {} -> 0", *sum);
+                    }
+                    *sum = 0;
+                }
+            }
         }
         if (CoopPvpNative::TheCopyLives().Holds(a)) {
             if (const auto life = life_now()) {
