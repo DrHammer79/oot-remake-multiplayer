@@ -3416,6 +3416,7 @@ public:
                 }
             }
             TheBossMain().store(main_);
+            bosses.SetPartsDying(sync_.BossesWithPartsDying());  // fix-discord-u16-b1 (before Publish's step)
             bosses.Publish(list);
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
                 bosses.Receive(address, state, sync_.BossVariantsIn(address));  // (row 222 part 2: its variations)
@@ -3428,8 +3429,9 @@ public:
                 CoopBrainState::Table& board = CoopBrainState::TheTable();
                 std::vector<CoopBrainState::Member> members;
                 members.reserve(list.size());
-                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile.
-                const std::vector<std::uint64_t> own = bosses.CopiesRunningOwn();
+                // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile;
+                // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
+                const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
                 for (const CoopBossNative::Boss& b : list) {
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
@@ -6791,16 +6793,15 @@ private:
         const auto emitter = table ? r.Ptr(*table + CoopDbno::Body::addr::kComponentEmitter) : std::nullopt;
         CoopDbno::SetOurComponents(bsa.value_or(0), emitter.value_or(0), adult, link);
         static const bool body_caller = [] {
-            // A downed teammate's puppet (issue 150): its actor, from the puppet director's slots (the same
-            // calc-thread caller chain, so its slots are not changing meanwhile).
-            CoopDbno::Body::TheCrawl().SetPuppetActor([](std::uint8_t number) -> std::uint64_t {
-                for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
-                    if (slot.number == number && slot.phase == CoopPuppet::Phase::live) {
-                        return slot.actor;
-                    }
-                }
-                return 0;
-            });
+            // A downed teammate's body enemies see (issue 150): the puppet director's LiveSeenActor, the drawn copy
+            // or look donor (review-owner5c-u3-r2: never slot n by number, the parked real Player while a donor is
+            // shown), checked against its slots (the same calc-thread caller chain, so they are not changing meanwhile).
+            CoopDbno::Body::TheCrawl().SetPuppetActor(
+                [](std::uint8_t number) -> std::uint64_t {
+                    const auto& d = CoopPuppet::TheDirector();
+                    return CoopDbno::Body::SeenBodyOf(d.LiveSeenActor(number), d.Slots());
+                },
+                [](std::uint64_t actor) { return CoopDbno::Body::LiveBody(actor, CoopPuppet::TheDirector().Slots()); });
             // Rows 44 + 337 (patch 0056): our Link held lying moves along the stick on the ground, as the camera sees it
             // (the same camera-to-stick math as the crawl's turn, 0055, and the enemy forms).
             CoopDbno::Body::TheCrawl().SetGroundOf(
