@@ -116,6 +116,10 @@ public:
     // The page the top page's row `row` opens, as it would show (G3a's preview on cursor move); an empty View (no rows,
     // selected -1) for a row that opens none or another page than the top.
     View Child(std::size_t row) const;
+    // design-menu-ux G3b: the top page as it is under whatever page is open (the - menu's Lobby buttons), with its row
+    // `row` under the cursor (that row's help); and the page that top row opens, from any page (Child on the top).
+    View Top(std::size_t row = 0) const;
+    View Preview(std::size_t row) const;
     Page page() const { return page_; }
     bool typing() const { return typing_; }
     std::uint8_t shown_player() const { return player_; }   // the player page's (or question's) player; 0 none
@@ -128,6 +132,7 @@ private:
     };
     struct Line;
     std::vector<Line> Lines() const;
+    Tab OnTop(std::size_t row) const;
     void ChatLines(std::vector<Line>& out) const;
     const Player* Shown() const;
     void Move(int step);
@@ -201,5 +206,22 @@ void MenuTurn(int dir);
 bool MenuKey(std::uint32_t vk);
 // Say something is typed into: the game gets no keys (coop_pause.cpp KeysTaken).
 bool KeysTaken();
+
+// design-menu-ux G3b: the - menu's Lobby tab (coop_pause_tab_module.cpp, on the game's pad and screen threads). Its
+// presses are queued here and run by NativeTick (CoopPause::Tick, the game's main thread: MenuInput takes the network
+// lock), which also takes the snapshot the tab draws. Hookshot's own Lobby tab (the handoff) is not touched.
+struct Native {
+    View top;                         // the top page (the buttons), as it is under whatever page is open
+    std::vector<View> preview;        // per top row: the page it opens (Tab::Preview), empty for none
+    std::vector<std::string> help;    // per top row: its help (in the player's language)
+    View page;                        // the page open now (the list, while it has the pad)
+    bool at_top = true;               // no page open: the buttons have the pad
+    bool fresh = true;                // every press queued so far is in this snapshot
+};
+// HOS_COOP_MENU_*; SHOW's `arg`: the chat's history rows on the native list (Tab::SetChatRows; HIDE sets 0 back).
+void NativeInput(int event, int arg = 0);
+void NativeTurn(int dir);   // ZL / ZR on the list (Tab::Turn)
+Native NativeNow();
+void NativeTick();
 
 }  // namespace CoopLobbyTab

@@ -14,6 +14,7 @@
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -75,6 +76,8 @@ std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
+std::array<std::atomic<float>, 3> g_our_throw_from{};      // interactions-smooth P5: SetOurThrowFrom
+std::atomic<bool> g_our_throw_from_set{false};
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
 std::atomic<std::uint8_t> g_our_thrown_state{0};           // row 460: OurLinkThrownState (CoopLiftPlayer::ThrownState)
 std::atomic<std::uint32_t> g_held_preabyss{0};             // row 461: NoteHeldPreAbyssSkipped (this hold)
@@ -1570,6 +1573,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
     KeepOurPlayerId(guest, now_ms);          // row 522: the game's "the player" id names our Link, not a copy
+    KeepCopiesMagic(guest, now_ms);          // owner5c U1: a copy's magic record never puts its MP into ours
     Status(guest, now_ms);
 }
 
@@ -2459,6 +2463,14 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.ocarina_hand = {};  // a new puppet may reuse the old address
     CoopPuppetSound::MadeAgain(slot.sound);     // (so may its sound user: row 319 review)
     CoopLinkSound::MadeAgain(slot.link_sound);
+    // owner5c U2 round 2: so is its Link effect Player. A remake (a scene load, a donor made again) at the old address
+    // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
+    // names (CarryNames: "started", never carried); only link_sound was told until now.
+    CoopLinkSound::MadeAgain(slot.link_effect);
+    // owner5c U2 round 3: and its held pieces' (the sword trail): the same per-actor/user cache. Abandon freed the old
+    // pieces, so nothing of them still plays; want/piece stay. link_navi is left: the fairy is not made with the body.
+    CoopLinkSound::MadeAgain(slot.link_piece);
+    slot.steps_watch = {};  // row 510 F3 line: watched again for a copy made again at the old address
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();
@@ -2757,10 +2769,19 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
                                              now_ms);
             }
         }
+        // owner5c U2: the receiver's lines (CoopLinkSound ReportEffect, ungated) name the player, the body that plays
+        // their Link's effects here and its effect user's name (read once per user).
+        if (user != slot.link_effect.user || (user != 0 && slot.link_effect.user_name.empty())) {
+            slot.link_effect.user_name = user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string();
+        }
+        const std::string body = "P" + std::to_string(player) + " on P" + std::to_string(slot.number) +
+                                 (slot.native ? " (their real Player)"
+                                  : slot.number >= kDonorBase ? " (their look donor '" + slot.actor_name + "')"
+                                                              : " (their puppet '" + slot.actor_name + "')");
         if (auto c = CoopLinkSound::Next(
                 slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
                 slot.block, now_ms,
-                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, body, say, anim_)) {
             pending_ = Pending::link_effect;
             return c;
         }
@@ -3322,6 +3343,11 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
 }
 
+namespace {
+std::atomic<int> g_player_id_ours{-1};   // fix-discord-u12: PlayerIdOurs
+}  // namespace
+int PlayerIdOurs() { return g_player_id_ours.load(std::memory_order_relaxed); }
+
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
     // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
@@ -3329,6 +3355,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
+        if (this == g_main_director.load(std::memory_order_relaxed)) g_player_id_ours.store(-1, std::memory_order_relaxed);
         return;
     }
     const std::vector<TheirActor> theirs = OtherPlayersActors(link);
@@ -3341,7 +3368,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     }
     id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
     const std::optional<HealTargetView> view =
-        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, PlayerIdTakesNone(id_session_));
     if (!view) {
         id_guard_.Forget();
         return;
@@ -3371,7 +3398,27 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
             (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
             (input_.local_event ? ", in our event" : "") + ")");
     }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        g_player_id_ours.store(view->kind == HealTargetKind::ours ? 1 : 0, std::memory_order_relaxed);
+    }
     const bool through_event = PlayerIdThroughEvent(*view);
+    // fix-discord-u12: one line per value the keeper leaves (not ours and not put back), with why: no co-op session
+    // (solo), our own event (an unlisted id), or no known scene. 'ours: no' at a stuck quick-switch press = this.
+    if (view->kind != HealTargetKind::ours && view->cur != id_kept_said_) {
+        const char* why = !view->take                                ? "no co-op session (solo): left"
+                          : input_.local_event && !through_event     ? "our event runs: after it"
+                          : input_.scene.empty()                     ? "no known scene (a load): after it"
+                                                                     : nullptr;
+        if (why != nullptr) {
+            id_kept_said_ = view->cur;
+            // (fix-discord-u12-r3: the state that chose it, once per value: why copy_seen / coop were off, if so)
+            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (copy_seen " +
+                (id_session_.copy_seen ? "yes" : "no") + ", coop " + (id_session_.coop ? "yes" : "no") + ", connected " +
+                (heal_coop_.load(std::memory_order_relaxed) ? "yes" : "no") + ", seats " +
+                (CoopLocalGame::HasSeats() ? "yes" : "no") + ", scene '" + input_.scene + "', event " +
+                (input_.local_event ? "yes" : "no") + ") (fix-discord-u12)");
+        }
+    }
     if (view->kind == HealTargetKind::other && (!view->take || (input_.local_event && !through_event)) &&
         view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
@@ -3385,6 +3432,103 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     id_seen_ = view->ours;
     say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
         " put back (row 522" + std::string(input_.local_event ? "; in our event, #346" : "") + ")");
+}
+
+void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
+    // owner5c U1 (coop_magic_record.h). Calc thread (NewFrame, as the slot keepers); each write is one 4-byte store of
+    // a record's value, re-read right before it (as the game's own record, an i32).
+    constexpr std::uint64_t kRetryMs = 1000;   // a record not found is looked for again at most once a second
+    constexpr std::uint64_t kSayEveryMs = 2000;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    const std::vector<TheirActor> theirs = link == 0 ? std::vector<TheirActor>{} : OtherPlayersActors(link);
+    for (auto it = magic_homes_.begin(); it != magic_homes_.end();) {   // forget the actors gone
+        bool kept = it->first == link;
+        for (const auto& t : theirs) kept = kept || t.actor == it->first;
+        it = kept ? std::next(it) : magic_homes_.erase(it);
+    }
+    if (link == 0) {
+        magic_agreed_.Forget();
+        return;
+    }
+    const auto read = [&guest](std::uint64_t address, void* out, std::size_t size) {
+        return guest.Read(address, out, size);
+    };
+    // `again`: a record not found is looked for again (kRetryMs). Real Players: theirs is made with them. Puppets and
+    // donors (fix-owner5c-u1-r2, related case): the pack's Player-model actors are looked at once; most have none.
+    const auto home = [&](std::uint64_t actor, bool again = true) -> std::optional<std::uint64_t> {
+        const auto it = magic_homes_.find(actor);
+        if (it != magic_homes_.end()) {
+            if (it->second.at != 0 && CoopMagicRecord::StillThere(read, it->second.at)) return it->second.at;
+            if (it->second.at == 0 && (!again || now_ms < it->second.tried_ms + kRetryMs)) return std::nullopt;
+        }
+        const auto at = CoopMagicRecord::Find(read, actor);
+        magic_homes_[actor] = MagicHome{at.value_or(0), now_ms};
+        return at;
+    };
+    const auto ours_at = home(link);
+    std::int32_t ours = 0;
+    const bool ours_read = ours_at && guest.Read(*ours_at, &ours, sizeof ours);
+    if (ours_read) {   // fix-owner5c-u1-r2: our own record's changes, with or without other players (RecordWatch)
+        if (magic_watched_ != link) {
+            magic_watched_ = link;
+            magic_watch_.Forget();
+        }
+        if (const auto line = magic_watch_.See(ours, now_ms)) Say("magic: " + *line + " (fix-owner5c-u1-r2)");
+    }
+    if (DressedByUs(link) || theirs.empty()) {
+        magic_agreed_.Forget();
+        return;
+    }
+    if (!ours_read) {
+        if (magic_missing_said_ != link) {
+            magic_missing_said_ = link;
+            Say("magic: our Link's magic record not found (" + Hex(link) + "): the other players' real Players' "
+                "records are left alone (owner5c U1)");
+        }
+        magic_agreed_.Forget();
+        return;
+    }
+    std::set<std::uint64_t> seats;
+    for (const auto& seat : CoopLocalGame::Seats()) seats.insert(seat.actor);
+    struct Rec {
+        std::uint64_t at;
+        std::int32_t value;
+        const TheirActor* who;
+    };
+    std::vector<Rec> recs;
+    std::vector<std::int32_t> seat_values;
+    for (const auto& t : theirs) {
+        const auto at = home(t.actor, t.player);
+        std::int32_t value = 0;
+        if (!at || !guest.Read(*at, &value, sizeof value)) continue;
+        if (magic_said_.insert(t.actor).second) {
+            Say("magic: " + t.who + " " + Hex(t.actor) + " keeps its own magic record (" + Hex(*at) + ": " +
+                std::to_string(value) + "; our Link's " + std::to_string(ours) + " at " + Hex(*ours_at) +
+                "), which the game puts into PlayerStatus.MP: " +
+                (seats.count(t.actor) != 0 ? "shared with ours (a seat plays our save)" : "kept equal to ours") +
+                " (owner5c U1)");
+        }
+        recs.push_back(Rec{*at, value, &t});
+        if (seats.count(t.actor) != 0) seat_values.push_back(value);
+    }
+    const std::int32_t want = magic_agreed_.Step(ours, seat_values);
+    const auto put = [&](std::uint64_t at, std::int32_t old, const std::string& who) {
+        std::int32_t now = 0;
+        if (!guest.Read(at, &now, sizeof now) || now != old || !guest.Write(at, &want, sizeof want)) return;
+        if (magic_said_ms_ != 0 && now_ms < magic_said_ms_ + kSayEveryMs) {
+            ++magic_unsaid_;
+            return;
+        }
+        Say("magic: record written by co-op (" + who + "'s own record would go into PlayerStatus.MP) " +
+            std::to_string(old) + " -> " + std::to_string(want) + " (owner5c U1)" +
+            (magic_unsaid_ != 0 ? " (" + std::to_string(magic_unsaid_) + " more since the last line)" : ""));
+        magic_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        magic_unsaid_ = 0;
+    };
+    if (want != ours) put(*ours_at, ours, "our Link, a local seat's change");
+    for (const auto& r : recs) {
+        if (r.value != want) put(r.at, r.value, r.who->who + " " + Hex(r.who->actor));
+    }
 }
 
 void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
@@ -5369,9 +5513,35 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         case Throw::note: {
             Vec3 game{};
             const bool game_read = ReadValue(guest, lifter + th::kLifterThrowVelocity, game);
-            const Vec3 thrown = game_read ? th::ThrowVector(game, measured) : game;
-            const bool turned = game_read && thrown != game;
-            if (turned) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
+            const Vec3 headed = game_read ? th::ThrowVector(game, measured) : game;
+            const bool turned = game_read && headed != game;
+            // interactions-smooth P5: our Link starts at our copy of the carrier's hands, drawn D behind its game;
+            // the carrier's game threw from its hands at the let-go (the mark's place). The landing is moved by that
+            // flat gap (third_hold::ThrowVectorFrom), so ours lands where the carrier's screen shows it.
+            Vec3 thrown = headed;
+            if (game_read) {
+                Vec3 ours{};
+                const bool from_set = g_our_throw_from_set.load(std::memory_order_acquire);
+                const Vec3 from{g_our_throw_from[0].load(std::memory_order_relaxed),
+                                g_our_throw_from[1].load(std::memory_order_relaxed),
+                                g_our_throw_from[2].load(std::memory_order_relaxed)};
+                const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
+                const auto gap = from_set && ours_read ? th::ThrowOriginGap(from, ours) : std::nullopt;
+                if (gap) thrown = th::ThrowVectorFrom(headed, *gap);
+                char gap_m[48];
+                std::snprintf(gap_m, sizeof gap_m, "%.2f",
+                              from_set && ours_read
+                                  ? std::sqrt(static_cast<double>((from[0] - ours[0]) * (from[0] - ours[0]) +
+                                                                  (from[2] - ours[2]) * (from[2] - ours[2])))
+                                  : 0.0);
+                Say("throw origin: " + who + "'s game let go at " + (from_set ? VecText(from) : std::string("(no mark place)")) +
+                    ", our Link starts at " + (ours_read ? VecText(ours) : std::string("(not read)")) + ": " +
+                    (!from_set || !ours_read ? std::string("gap unknown, the throw is not moved")
+                     : gap ? std::string(gap_m) + " m flat, landing moved by it (vector " + VecText(headed) + " -> " +
+                                 VecText(thrown) + ")"
+                           : std::string(gap_m) + " m flat, not moved (under 0.10 m or over 2.00 m)"));
+            }
+            if (thrown != game) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
             char angle[32];
             std::snprintf(angle, sizeof angle, "%.1f", static_cast<double>(th::FlatAngleDeg(game, measured)));
             Say(who + "'s Lifter: the set-up's throw vector " + (game_read ? VecText(game) : std::string("(not read)")) +
@@ -8212,6 +8382,10 @@ void OnEvent(const coop::net::Event& event) {
         }
     } else if (event.kind == EventKind::message) {
         const auto* sample = std::get_if<coop::protocol::PlayerSample>(&event.message);
+        // fix-twinrova-0140 (coop_boss_shield.h): each player's Mirror Shield state, for our battle manager's query.
+        if (sample != nullptr) {
+            CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+        }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||
             sample->player_number >= g_anims.size()) {
             return;
@@ -8354,6 +8528,13 @@ void SetOurCarry(OurCarry carry) {
 
 void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
     for (std::size_t i = 0; i < 3; ++i) g_our_throw_velocity[i].store(velocity[i], std::memory_order_relaxed);
+}
+
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from) {
+    if (from) {
+        for (std::size_t i = 0; i < 3; ++i) g_our_throw_from[i].store((*from)[i], std::memory_order_relaxed);
+    }
+    g_our_throw_from_set.store(from.has_value(), std::memory_order_release);
 }
 
 bool OurLinkGotOff() {

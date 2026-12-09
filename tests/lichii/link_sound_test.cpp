@@ -528,7 +528,13 @@ TEST_CASE("link effect: a puppet plays a key in the effect cells on its effect u
     CHECK(c->x[0] == kBlock + block::kEffectHandle);
     Finish(p, 0, g, kBlock, "P2", say, true);
     CHECK(p.started[0].name.empty());
-    CHECK(said == std::vector<std::string>{"P2 effect 'DinFire'", "P2 effect 'DinFire' ended"});
+    CHECK(said == std::vector<std::string>{"P2 effect 'DinFire'",
+                                           "link effect: 'DinFire' of P2 started (the game's emit returned 0x1), "
+                                           "effect user 0x50000 '' (owner5c U2; once per key)",
+                                           // owner5c U2 round 2: 2 s later its user did not list it (this fake plays nothing)
+                                           "link effect: 'DinFire' of P2 started but not playing 2 s later (the emit made "
+                                           "no effect), effect user 0x50000 '' (owner5c U2; once per key)",
+                                           "P2 effect 'DinFire' ended"});
 }
 
 TEST_CASE("link effect: an end for a key still waiting drops it, and one without an end stops at kEffectLongestMs") {
@@ -968,6 +974,24 @@ TEST_CASE("held effect: the module's tracker sends the repeat as a plain start o
     CHECK(TakeCaughtEffects().empty());
 }
 
+TEST_CASE("held effect: each key our Link's effects user plays is named once, and a held key's first repeat (owner5b U5)") {
+    Clean clean;
+    FakeGuest g;
+    constexpr std::uint64_t kOurEffects = 0x11000;
+    SetOurEffectUser(kOurEffects);
+    PutAsset(g, "U5_HeldKey");  // a name no other test plays (the once-only set lives for the whole run)
+    REQUIRE(OnEmit(kOurEffects, kCell, g.AsRead()));
+    REQUIRE(OnEmit(kOurEffects, kCell, g.AsRead()));  // the second start: no second line
+    TrackOurEffects("U5_HeldKey", ~std::uint64_t{0} / 2);
+    TrackOurEffects("U5_HeldKey", ~std::uint64_t{0} / 2 + kRefreshEveryMs);  // a second repeat: no second line
+    const auto lines = TakeProbeLines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "coop: link effect: our Link's effects user plays 'U5_HeldKey' (first time; owner5b U5)");
+    CHECK(lines[1] == "coop: link effect: held key 'U5_HeldKey' still played after 2 s: sent again every 2 s "
+                      "(design-nayru-puppet; first repeat)");
+    CHECK(TakeCaughtEffects().size() == 4);  // two starts, two repeats: sending is unchanged
+}
+
 TEST_CASE("held effect: a received repeat renews the started key's life (34 s with repeats is never stopped)") {
     FakeGuest g = Puppet();
     Player p = EffectPlayer();
@@ -1229,4 +1253,167 @@ TEST_CASE("form sound: an actor's sound user is read through its parts and xlink
     g.Put<std::uint64_t>(kXLink + sa::kXLinkSoundUser, 0x50000);
     CHECK(SoundUserOf(kActor, g.AsRead()) == 0x50000);
     CHECK(SoundUserOf(0, g.AsRead()) == 0);
+}
+
+TEST_CASE("link effect: owner5c U2: each receiver outcome is said once, ungated, and a refused key is looked for again") {
+    FakeGuest g = Puppet();
+    Player p = EffectPlayer();
+    p.user_name = "Player";
+    Budget b;
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    p.heard.Push("NayruLove", 1000);
+    REQUIRE(Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, none, "P2 on P66", say, false));
+    Finish(p, 0, g, kBlock, "P66", say, false);  // the search found nothing (debug off)
+    REQUIRE(said.size() == 1);
+    CHECK(said[0] == "link effect: 'NayruLove' of P2 on P66 not started (not in this body's effect user; looked for "
+                     "again in 5 s), effect user 0x50000 'Player' (owner5c U2; once per key)");
+    // Within kMissingRetryMs: neither started from the queue nor carried.
+    p.heard.Push("NayruLove", 2000);
+    CHECK_FALSE(Next(p, b, g, kMain, kActor, kUser, kBlock, 2000, none, "P2 on P66", say, false));
+    CHECK(CarryNames(p, {Cast{"NayruLove", 2000, 500}}, 2000).empty());
+    // After it: carried and looked for again (before owner5c a refused key stayed muted on that body for good).
+    CHECK(CarryNames(p, {Cast{"NayruLove", 6000, 500}}, 6000) == std::vector<std::string>{"NayruLove"});
+    p.heard.Push("NayruLove", 6000);
+    auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 6000, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);
+    Finish(p, 0, g, kBlock, "P66", say, false);  // refused again: not said twice
+    CHECK(said.size() == 1);
+    p.heard.Push("NayruLove", 11000);
+    c = Next(p, b, g, kMain, kActor, kUser, kBlock, 11000, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);
+    g.Put<std::uint64_t>(kBlock + block::kEffectAsset, 0xa11);
+    Finish(p, 1, g, kBlock, "P66", say, false);  // found this time
+    CHECK(p.missing_ms.empty());
+    c = Next(p, b, g, kMain, kActor, kUser, kBlock, 11001, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kEmit);
+    Finish(p, 1, g, kBlock, "P66", say, false);
+    REQUIRE(said.size() == 2);
+    CHECK(said[1] == "link effect: 'NayruLove' of P2 on P66 started (the game's emit returned 0x1), effect user 0x50000 "
+                     "'Player' (owner5c U2; once per key)");
+}
+
+TEST_CASE("link effect: owner5c U2: no effect user is said per key, and sounds and pieces say no outcome lines") {
+    FakeGuest g = Puppet();
+    Player p = EffectPlayer();
+    Budget b;
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    p.heard.Push("NayruLove", 1000);
+    CHECK_FALSE(Next(p, b, g, kMain, kActor, 0, kBlock, 1000, none, "P2 on P2", say, false));
+    REQUIRE(said.size() == 2);
+    CHECK(said[0] == "link effect: 'NayruLove' of P2 on P2 not started (no effect user on this body), effect user 0x0 '' "
+                     "(owner5c U2; once per key)");
+    Player s;      // a sound Player
+    Player piece = PieceEffectPlayer();
+    said.clear();
+    for (Player* q : {&s, &piece}) {
+        q->heard.Push("Missing", 1000);
+        REQUIRE(Next(*q, b, g, kMain, kActor, kUser, kBlock, 1000, none, "P2", say, false));
+        Finish(*q, 0, g, kBlock, "P2", say, false);
+    }
+    CHECK(said.empty());
+}
+
+TEST_CASE("link effect: owner5c U2 round 2: each refusal reason is its own line, and a body made again says them again") {
+    FakeGuest bad = Puppet();
+    bad.Put<std::uint64_t>(kUser + addr::kUserResource, 0);  // no asset accessor
+    FakeGuest g = Puppet();
+    Player p = EffectPlayer();
+    p.user_name = "Player";
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    Budget b1;
+    p.heard.Push("NayruLove", 1000);
+    CHECK_FALSE(Next(p, b1, bad, kMain, kActor, kUser, kBlock, 1000, none, "P2 on P66", say, false));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].find("not started (its effect user has no asset accessor)") != std::string::npos);
+    Budget b2;
+    p.heard.Push("NayruLove", 1100);
+    REQUIRE(Next(p, b2, g, kMain, kActor, kUser, kBlock, 1100, none, "P2 on P66", say, false));
+    Finish(p, 0, g, kBlock, "P66", say, false);  // a second, other reason: said too (round 1 kept only the first)
+    REQUIRE(said.size() == 2);
+    CHECK(said[1].find("not started (not in this body's effect user; looked for again in 5 s)") != std::string::npos);
+    // Made again at the same address (a scene load): the assets, started names and lines start over.
+    MadeAgain(p);
+    Budget b3;
+    p.heard.Push("NayruLove", 1200);
+    auto c = Next(p, b3, g, kMain, kActor, kUser, kBlock, 1200, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);  // looked for at once, no 5 s wait from the old body
+    Finish(p, 0, g, kBlock, "P66", say, false);
+    REQUIRE(said.size() == 3);
+    CHECK(said[2] == said[1]);
+}
+
+TEST_CASE("link effect: owner5c U2 round 3: a body made again forgets its held piece's assets and started keys too") {
+    FakeGuest g = Puppet();
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    Player p = PieceEffectPlayer();
+    p.piece = p.want = 1;  // the sword
+    Budget b;
+    p.heard.Push("SwordTrail", 1000);
+    REQUIRE(Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, none, "P2 on P66", say, false));
+    g.Put<std::uint64_t>(kBlock + p.cells.asset, 0xa11);
+    Finish(p, 1, g, kBlock, "P66", say, false);  // found: cached for this piece
+    auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1001, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kEmit);  // the cached asset is emitted
+    Finish(p, 1, g, kBlock, "P66", say, false);
+    const auto any_started = [&p] {
+        return std::any_of(p.started.begin(), p.started.end(), [](const auto& s) { return !s.name.empty(); });
+    };
+    CHECK(any_started());
+    // Made again at the same piece and user addresses: the old piece's asset is not emitted, it is looked for again.
+    MadeAgain(p);
+    CHECK(p.piece == 1);  // which piece it holds stays (Leave does not depend on it)
+    CHECK(p.want == 1);
+    Budget b2;
+    p.heard.Push("SwordTrail", 1200);
+    c = Next(p, b2, g, kMain, kActor, kUser, kBlock, 1200, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);
+    CHECK_FALSE(any_started());
+}
+
+TEST_CASE("link effect: owner5c U2 round 2: 2 s after a start the body says whether its effect user plays the key") {
+    FakeGuest g = Puppet();
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    std::string playing;
+    const auto list = [&playing] { return playing; };
+    for (const bool plays : {true, false}) {
+        Player p = EffectPlayer();
+        Budget b;
+        said.clear();
+        p.heard.Push("NayruLove", 1000);
+        REQUIRE(Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, list, "P2 on P66", say, false));
+        g.Put<std::uint64_t>(kBlock + block::kEffectAsset, 0xa11);
+        Finish(p, 1, g, kBlock, "P66", say, false);
+        auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1001, list, "P2 on P66", say, false);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kEmit);
+        Finish(p, 1, g, kBlock, "P66", say, false);
+        REQUIRE(said.size() == 1);
+        CHECK(Next(p, b, g, kMain, kActor, kUser, kBlock, 2000, list, "P2 on P66", say, false) == std::nullopt);
+        CHECK(said.size() == 1);  // not yet due
+        playing = plays ? "Other, NayruLove" : "Other";
+        CHECK_FALSE(Next(p, b, g, kMain, kActor, kUser, kBlock, 3001, list, "P2 on P66", say, false));
+        REQUIRE(said.size() == 2);
+        CHECK(said[1].find(plays ? "'NayruLove' of P2 on P66 started and playing 2 s later"
+                                 : "'NayruLove' of P2 on P66 started but not playing 2 s later (the emit made no effect)") !=
+              std::string::npos);
+        CHECK(p.verify_ms.empty());
+        CHECK_FALSE(Next(p, b, g, kMain, kActor, kUser, kBlock, 9000, list, "P2 on P66", say, false));
+        CHECK(said.size() == 2);  // once
+        playing.clear();
+    }
 }
