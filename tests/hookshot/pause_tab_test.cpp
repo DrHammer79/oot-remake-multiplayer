@@ -571,8 +571,6 @@ TEST_CASE("pause tab: co-op that came with the game's start, and a failed Host, 
     CHECK(RowTexts(fv)[kRowHost] == "Co-op failed: why");
 }
 
-}
-
 TEST_CASE("pause tab: in a view, B goes back to the five rows instead of leaving the page") {
     std::uint64_t now = 1000;
     Page p = UsablePage();
@@ -1873,8 +1871,6 @@ TEST_CASE("pause tab: the port and relay fields take what each can hold") {
     for (char c : std::string("Relay.Example.org:27530 x")) relay.Type(static_cast<unsigned char>(c));
     CHECK(relay.text() == "relay.example.org:27530x");   // (lower case, no spaces)
     CHECK(relay.Shown(false, 40) == "relay.example.org:27530x");   // (shown as it is, not as a password)
-}
-
 }
 
 TEST_CASE("census (the - menu research): screens first seen, state changes, gone, and the menu's categories") {
