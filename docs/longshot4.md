@@ -233,7 +233,7 @@ connects logs "Squadala window: no client after 30 s" once.
 | G1 host functions and host save | R1, 2.1 | 0008, 0025 | 0022 |
 | G2 voice | 2.2 | 0009, 0033 | 0023 |
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
-| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020 | 0024 |
+| G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
 | G6 two renderer rows | 2.8 | 0077, 0061 | not ported |
 | G7 Mods page, start merge, shared cache | 2.9 | 0011, 0073, 0035 | 0026 |
