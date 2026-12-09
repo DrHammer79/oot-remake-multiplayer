@@ -536,6 +536,7 @@ Error encode_body(const PlayerSample& m, Writer& w) {
       });
     }
   }
+  if (m.shield_state) component(SampleComponent::shield_state, [&] { w.u32(*m.shield_state); });
   return Error::none;
 }
 
@@ -1720,6 +1721,9 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       m.as_vars->move = move;
       return Error::none;
     }
+    case SampleComponent::shield_state:
+      COOP_READ(c.u32(m.shield_state.emplace()));
+      return Error::none;
   }
   known = false;
   return Error::none;

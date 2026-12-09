@@ -125,6 +125,9 @@ function Update-ProblemSendAddress([string]$Kit, [scriptblock]$Fetch = $null, [s
 # nothing about the PC or the player), and the crash records already in a report.
 function Read-ProblemSendState([string]$Path) {
     $s = @{ send = ''; install = ''; crashes = @(); asked = '' }
+    # (none yet: never asked. Not read and caught: a start's transcript logged the caught error as a TerminatingError in
+    # every start-log.txt, a false lead in a player's zip; Discord 2026-12-09, fix-discord-u16)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $s }
     try {
         $j = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json
         if ($j.send -in @('on', 'off')) { $s.send = $j.send }
