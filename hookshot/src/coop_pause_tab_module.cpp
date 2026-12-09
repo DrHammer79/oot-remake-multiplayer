@@ -3180,8 +3180,10 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         for (int r = 0; r < kRows; ++r) SetVisible(ctx, g_minus_buttons[static_cast<std::size_t>(r)], ((rows >> r) & 1u) != 0);
         g_minus_shown_rows = rows, g_minus_cursor_set = false;
     }
-    // (row 339b: the column's panel behind the rows while any shows, as the System page's behind its buttons)
-    FadeVisible(ctx, g_minus_column, g_minus_column_vis, rows != 0);
+    // (row 339b: the column's panel behind the rows while any shows, as the System page's behind its buttons; owner6:
+    // and behind the title and the help, which stand in the same column: the Mods tab has no rows)
+    FadeVisible(ctx, g_minus_column, g_minus_column_vis,
+                CoopPauseTab::ColumnPanelShown(rows, !g_minus_title_text.empty(), !g_minus_help_text.empty()));
     // The page's one cursor (player report 276), read from the Page at this update: the rows' (MinusRow) or, while
     // the list or a field's keys have the pad, the list's line (the Page's MinusLine, or co-op's menu's own pick and a
     // key as MinusWords read them). The frame and every alpha below come from it, so the outline is on the one row or
@@ -3189,7 +3191,9 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     const bool in_list = g_page.MinusInList();
     const bool list_now = in_list || g_page.Typing() >= 0;
     const int picked = !g_minus_raw && in_list ? g_page.MinusLine() : g_minus_words_picked;
-    const CoopPauseTab::PageCursor cursor = CoopPauseTab::CursorAt(g_page.MinusRow(), rows, list_now, picked);
+    // (owner6: in co-op's own menus' lists only a line that can be picked is framed, never a heading, note or empty pane)
+    const int framed = g_page.Typing() < 0 ? CoopPauseTab::FramedLine(picked, g_minus_pickable, g_minus_raw) : picked;
+    const CoopPauseTab::PageCursor cursor = CoopPauseTab::CursorAt(g_page.MinusRow(), rows, list_now, framed);
     const bool moved = !g_minus_cursor_set || !(cursor == g_minus_cursor);
     // (the frame itself is the button's own Select animation, as the game's buttons show it: lane R1 20261121-085053, the
     // pane alone made visible drew nothing, as PaCommonBtnThin_00's FunctionalAnimSelect / UnSelect key it and no
