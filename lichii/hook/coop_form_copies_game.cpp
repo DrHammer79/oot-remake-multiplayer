@@ -257,6 +257,7 @@ struct Shared {
         bool foe = false;   // A3m: the Foe (its sensors kept)
         bool held = false;  // A3m 1c: its delete is held (our Link rides it): asked Wait once, nothing else
         std::optional<fc::Rows> rows;  // design-form-move P1: the sampled rotation as rows (none: place only)
+        bool bsa = true;    // false: a spirit's fairy (no BSA: live with its actor, placed by the director)
     };
     std::uint64_t main_base = 0;
     std::vector<Target> targets;
@@ -532,7 +533,7 @@ private:
             std::uint64_t table = 0, bsa = 0;
             if (actor == 0 || !CoopFairy::ActorPresent(guest, actor) ||
                 !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
-                !guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0 ||
+                (t.bsa && (!guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0)) ||
                 !guest.Read(actor + kActorPosition, st.at.data(), sizeof st.at)) {
                 actor = 0;
                 bsa = 0;
@@ -1072,9 +1073,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 c.actor = w.actor;
                 c.position = it->second.first;
                 c.position[1] += fc::LiftFor(w.actor);  // (a spirit's fairy over their place)
-                c.place = false;  // (the caller moves it)
+                c.place = !fc::HasBsa(w.actor);  // (the caller moves it; a spirit's fairy has no BSA: the director does)
                 c.real = true;    // the pack's own actor by its name, never a stand-in
-                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second});
+                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second, fc::HasBsa(w.actor)});
                 copies.push_back(std::move(c));
                 if (f.asked.insert(key).second) {
                     Say("player " + std::to_string(w.player) + " is a " + w.actor + ": asked at their place");

@@ -260,6 +260,10 @@ TEST_CASE("hv spirit glue: a spirit's kind shows the fairy, 1 m up, never a Foe"
     CHECK_FALSE(fc::SpiritActorFor("Enemy_Stalchild"));
     CHECK(fc::LiftFor("CoopSpiritFairy") == doctest::Approx(1.0f));
     CHECK(fc::LiftFor("CoopFormCopy_Stalchild") == doctest::Approx(0.0f));
+    // The fairy has no BSA: the copy is live without one, and the director places it (the watching game did not
+    // take it as made and gave up, so their Link copy stayed shown).
+    CHECK_FALSE(fc::HasBsa("CoopSpiritFairy"));
+    CHECK(fc::HasBsa("CoopFormCopy_Stalchild"));
 }
 
 TEST_CASE("hv spirit: a Villain carried by a Hero waits for the carry's end") {
