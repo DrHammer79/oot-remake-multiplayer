@@ -1607,6 +1607,9 @@ public:
     // The owner of the copy at `address` said it died: its life 0 in the owner's samples, or its
     // ObjectRemove dead (one boss death for everyone: the copy's Life step lets it die then).
     bool OwnerSaysDead(std::uint64_t address) const;
+    // fix-discord-u16-b1: the bosses (their actor addresses) one of whose parts (IsBossPart) is dying in our game:
+    // read at life 0 here and on our walk this tick (its own death not over: the game has not deleted it yet). Each once.
+    std::vector<std::uint64_t> BossesWithPartsDying() const;
     // Report 200: the copy at `address` (a director's copy of another player's late encounter) is to die now, and
     // it is one that never dies by its own death here (CopyGoesWithoutDeath): it goes so from now on (deleted
     // with the dead ones, never given its killing life, left out of the boss sync; its kill stays remembered for an

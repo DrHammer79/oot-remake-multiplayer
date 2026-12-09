@@ -9881,6 +9881,30 @@ TEST_CASE("objects: a boss part another game killed that our copy refused dies b
     CHECK(copy.Removes() == std::vector<std::uint64_t>{0x200});
 }
 
+TEST_CASE("objects: a boss whose part is dying here is named until the part is gone (fix-discord-u16-b1)") {
+    // run cf386d5d: our last phase-2 jellyfish was read at life 0 here and Barinade's copy took her owner's Phase3
+    // 5 lines later; her Unstick then ran over the jellyfish the game deleted meanwhile (a null ModelBind).
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    Sync copy;
+    const auto walk = [&](std::int32_t boss_life, std::int32_t jelly_life, std::int32_t other_life) {
+        return std::vector<Seen>{Enemy(0x100, 0x11, boss_life, 0.0f, kBoss), Enemy(0x200, 0x12, jelly_life, 1.0f, kJelly),
+                                 Enemy(0x300, 0x13, other_life, 2.0f, kJelly)};
+    };
+    Tick(copy, 0, walk(20, 1, 1));
+    CHECK(copy.BossesWithPartsDying().empty());
+    Tick(copy, 100 * kMs, walk(20, 0, 1));
+    CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+    Tick(copy, 200 * kMs, walk(20, 0, 0));  // (two dying: the boss once)
+    CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+    // Its own death deleted them: off the walk, the boss is not named any more.
+    Tick(copy, 300 * kMs, {Enemy(0x100, 0x11, 20, 0.0f, kBoss)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    // A boss body at life 0 is no part: not named for itself.
+    Tick(copy, 400 * kMs, {Enemy(0x100, 0x11, 0, 0.0f, kBoss)});
+    CHECK(copy.BossesWithPartsDying().empty());
+}
+
 TEST_CASE("objects: a boss part's refused kill with no boss of it here still goes after the grace (rows 257/258)") {
     const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
     Sync copy;

@@ -5327,3 +5327,64 @@ TEST_CASE("native boss: row 524 an owner whose seq went back for good is taken a
     }
     CHECK(t.Totals().seq_restarts == 1);
 }
+
+TEST_CASE("native boss: fix-discord-u16-b1: a copy whose part is dying here takes its owner's next phase once it is gone") {
+    // run cf386d5d (Barinade, a guest crash): the owner's Phase3 came 5 lines after our last phase-2 jellyfish began
+    // dying here; her Unstick then ran over that jellyfish once the game had deleted it (a null ModelBind).
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    FakeGuest g;
+    const std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    t.SetPartsDying({kActor});
+    t.Receive(kActor, BossBsa{4, 5, std::nullopt, {BossChange{4, BossBrain{5, false}}}});
+    for (int i = 0; i < 100; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    CHECK(t.CopiesHeldForParts() == std::vector<std::uint64_t>{kActor});
+    CHECK(t.Totals().part_holds == 1);
+    // The part is gone (its own death deleted it): the owner's phase goes in.
+    t.SetPartsDying({});
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->x[1] == 5);
+    CHECK(t.CopiesHeldForParts().empty());
+    const auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(),
+                      [](const std::string& n) { return n.find("a part of it is dying here") != std::string::npos; }));
+}
+
+TEST_CASE("native boss: fix-discord-u16-b1: the part hold is bounded, and another boss's part holds nothing") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    FakeGuest g;
+    const std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    t.SetPartsDying({kActor + 0x1000});  // another boss's part
+    t.Receive(kActor, BossBsa{4, 5, std::nullopt, {BossChange{4, BossBrain{5, false}}}});
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->x[1] == 5);
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    g.Write(kBsa + addr::kBsaBrainVerb, &c->x[1], 4);
+    // A part that stays at life 0 (never deleted): held kPartHoldSteps at most, then the owner's changes go in.
+    t.SetPartsDying({kActor});
+    t.Receive(kActor, BossBsa{5, 6, std::nullopt, {BossChange{5, BossBrain{6, false}}}});
+    for (std::uint64_t i = 0; i + 1 < Table::kPartHoldSteps; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    std::optional<CoopPuppet::Call> late;
+    for (int i = 0; i < 3 && !late; ++i) {
+        late = t.Step(g, false, 0, kMain);
+    }
+    REQUIRE(late);
+    CHECK(late->x[1] == 6);
+    CHECK(t.CopiesHeldForParts().empty());
+    CHECK(t.Totals().part_holds == 1);
+}
