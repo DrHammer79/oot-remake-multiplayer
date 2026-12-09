@@ -66,7 +66,9 @@ process, the named pipe `squadala-ui-<hi>-<lo>` (the pid's high and low 16 bits;
 that name in `$XDG_RUNTIME_DIR`, `$TMPDIR` or `/tmp`, from its own thread (`coop_ui_ipc_os.cpp`, started with co-op
 and joined at `hos_coop_stop`), which calls the `hos_coop_menu_*` exports as Hookshot's menu tick did on v3 and never
 waits on the game's thread. Messages: `hello`/`hello_r` (tabs), `show`/`hide`, `input`/`input_r` (the menu events),
-`page` (sent only when it changed), `text` (the window's text field sets the typed row whole: `CoopPause::SetText`),
+`page` (sent only when it changed; menu-ux G6: a row's `tint` (coop_menu_tint.h) with the page's `tint_rgb`, a
+HEADING's `value` drawn right and dim, `end` 1 for the chat (the window opens at its newest rows and follows them), and
+`cut` when a page over 50000 bytes lost its oldest messages), `text` (the window's text field sets the typed row whole: `CoopPause::SetText`),
 `want` (open, close, `longshot`, `restart`), `picture`/`rect`, `restart`, `ping`/`pong`. G2: a tab's flat picture
 (`hos_coop_menu_picture`, sent when it changed, at most 10 a second, asked every tick while the tab shows) is a Canvas
 square over the help card; a live one draws nothing there: the window sends `rect`, the game's picture right of it
