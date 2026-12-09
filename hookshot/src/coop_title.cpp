@@ -1619,16 +1619,18 @@ void NotePlayerPad(std::uint64_t buttons) {
 // The directions held repeat as on every co-op list (CoopMenuNav::Repeat, the game's own timing): before, a held
 // direction moved one row and Letter's 77 letters one press each. A repeat never goes round an end (only a fresh
 // press does), so holding Down stops on the last row and holding Right on the last letter.
+// The stick is the d-pad here (CoopMenuNav::StickDirs: one direction, held until let go), and the title gets none of
+// it: its own focus walked the axes at its stick speed under the page's cursor, two highlights (fix-owner7-stick-nav,
+// the owner 2026-12-09). The page puts the title's focus on its row itself (g_native_refocus).
 CoopMenuNav::Repeat g_native_repeat;   // (g_mutex)
+CoopMenuNav::StickDirs g_native_stick;   // (the input thread only)
 std::uint64_t NativePad(std::uint64_t buttons, std::int32_t stick[4]) {
     constexpr std::uint64_t kPlus = 1ull << 10, kLeft = 1ull << 12, kUp = 1ull << 13, kRight = 1ull << 14,
                             kDown = 1ull << 15;
     std::uint64_t in = buttons;
     if (stick != nullptr) {
-        if (stick[1] > 20000) in |= kUp;
-        if (stick[1] < -20000) in |= kDown;
-        if (stick[0] > 20000) in |= kRight;
-        if (stick[0] < -20000) in |= kLeft;
+        in |= g_native_stick.Bits(stick[0], stick[1], {kUp, kDown, kLeft, kRight});
+        stick[0] = stick[1] = stick[2] = stick[3] = 0;
     }
     constexpr std::uint64_t kZL = 1ull << 8, kZR = 1ull << 9;
     const CoopPauseMenu::View v = CoopPause::NativeView();
@@ -1915,7 +1917,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
         return 0;
     }
     if (g_ask.load() && g_menu.load() && g_native_page.load() < 0) {   // (after a crash: the /bugreport ask)
-        if (TitleUp()) return AskPad(buttons);
+        if (TitleUp()) {
+            if (stick != nullptr) stick[0] = stick[1] = stick[2] = stick[3] = 0;   // (the title gets none of the pad)
+            return AskPad(buttons);
+        }
     }
     if (g_native_page.load() >= 0 && g_menu.load()) {
         if (TitleUp()) return NativePad(buttons, stick);
