@@ -2460,6 +2460,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.ocarina_hand = {};  // a new puppet may reuse the old address
     CoopPuppetSound::MadeAgain(slot.sound);     // (so may its sound user: row 319 review)
     CoopLinkSound::MadeAgain(slot.link_sound);
+    // owner5c U2 round 2: so is its Link effect Player. A remake (a scene load, a donor made again) at the old address
+    // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
+    // names (CarryNames: "started", never carried); only link_sound was told until now.
+    CoopLinkSound::MadeAgain(slot.link_effect);
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();

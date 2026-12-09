@@ -205,20 +205,22 @@ std::size_t SlotFor(const Player& player, std::string_view name, bool& kill) {
 bool LinkEffectCells(const Player& player) {
     return player.cells.handle == block::kEffectHandle;
 }
+// The key is the name and the whole outcome; only 'detail' (a value that differs each time, as the emit result) is
+// left out of it (owner5c U2 review 1: each refusal reason is its own outcome).
 void ReportEffect(Player& player, const std::string& who, const Say& say, std::string_view name,
-                  std::string_view outcome) {
+                  std::string_view outcome, std::string_view detail = {}) {
     if (!LinkEffectCells(player) || player.reported.size() >= kReportedMax) {
         return;
     }
     const std::string& label = player.who.empty() ? who : player.who;
     std::string key(name);
     key += '|';
-    key += outcome.substr(0, outcome.find(" ("));  // (an outcome's detail does not make it new)
+    key += outcome;
     if (!player.reported.insert(std::move(key)).second) {
         return;
     }
-    say("link effect: '" + std::string(name) + "' of " + label + " " + std::string(outcome) + ", effect user " +
-        Hex(player.user) + " '" + player.user_name + "' (owner5c U2; once per key)");
+    say("link effect: '" + std::string(name) + "' of " + label + " " + std::string(outcome) + std::string(detail) +
+        ", effect user " + Hex(player.user) + " '" + player.user_name + "' (owner5c U2; once per key)");
 }
 // Whether a name a search did not find on this user is looked for again now (kMissingRetryMs).
 bool MissingDue(const Player& player, std::string_view name, std::uint64_t now_ms) {
@@ -762,6 +764,8 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
         player.started = {};  // the old puppet's sounds went with it
         player.carried.clear();
         player.missing_ms.clear();
+        player.reported.clear();  // owner5c U2 review 2: a new body (a remake, a scene load) says its outcomes again
+        player.verify_ms.clear();
     }
     if (main_base == 0 || actor == 0 || block == 0) {
         return std::nullopt;
@@ -781,6 +785,19 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
     if (const auto old = Expired(player, now_ms)) {
         ReportEffect(player, who, say, player.started[*old].name, "stopped (no new start for 30 s)");
         return Kill(player, main_base, block, *old);  // not counted in the budget: it starts nothing
+    }
+    // owner5c U2 review 3: kRefreshEveryMs after a start, whether this body's effect user lists the key: separates
+    // "the emit made an effect that is not drawn" (playing) from "the emit made nothing" (not playing).
+    if (const auto due = std::find_if(player.verify_ms.begin(), player.verify_ms.end(),
+                                      [now_ms](const auto& v) { return now_ms < v.second ||
+                                                                       now_ms - v.second >= kRefreshEveryMs; });
+        due != player.verify_ms.end()) {
+        const std::string name = due->first;
+        player.verify_ms.erase(due);
+        ReportEffect(player, who, say, name,
+                     AlreadyPlaying(playing(), name)
+                         ? "started and playing 2 s later (the effect runs: if unseen, it is not drawn on this body)"
+                         : "started but not playing 2 s later (the emit made no effect)");
     }
     if (player.heard.Empty() && !player.found) {
         return std::nullopt;
@@ -824,6 +841,7 @@ std::optional<CoopPuppet::Call> Next(Player& player, Budget& budget, CoopPuppet:
     }
     const auto known = player.assets.find(sound->name);
     if (known != player.assets.end() && AlreadyPlaying(playing(), sound->name)) {
+        ReportEffect(player, who, say, sound->name, "not started (this body already plays it)");
         return std::nullopt;  // its own animation started it: not twice
     }
     if (!budget.Take(now_ms)) {
@@ -1090,7 +1108,12 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
         player.started[player.killing] = {};
     }
     if (done == Player::Step::emit) {
-        ReportEffect(player, who, say, player.name, "started (the game's emit returned " + Hex(result) + ")");
+        ReportEffect(player, who, say, player.name, "started", " (the game's emit returned " + Hex(result) + ")");
+        if (LinkEffectCells(player) && player.verify_ms.size() < kReportedMax) {
+            for (const auto& st : player.started) {
+                if (st.name == player.name) player.verify_ms[player.name] = st.at_ms;  // (Emit set it)
+            }
+        }
     }
     if (done != Player::Step::search) {
         return;
