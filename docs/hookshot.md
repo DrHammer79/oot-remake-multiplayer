@@ -81,6 +81,12 @@ Esc is the module's Back (the window stays when Back went somewhere, closes when
 listening at ...`, `connected`, `disconnected`. Tests: `tests/hookshot/ui_ipc_test.cpp`, the mod's
 `test/window.test.ts` (`Longshot.exe mod test` in `game/mods/squadala` of a v4 tree, over a fake module).
 
+**Two renderer rows (v4, P4 group G6).** `0035` (row 502, v3 0077): every `nvnCommandBuffer*` call of
+`host/nvn_native.c` goes through one null guard, so the game ending a null command buffer (two jobs on overflow slot 0)
+no longer crashes the host; the guard logs "row 502 guard" with the slot counts. `0036` (row 379, v3 0061): a drawn
+image takes back only the parts a GPU buffer wrote, on both write histories (the B-tree one is v4's default), instead
+of a whole upload over what was drawn; "vk: drawn parts (row 379)" counts it. See [longshot4.md](longshot4.md) 2.8.
+
 **Settings, Field of view, Skip title, minimap (v4, P3 group G4).** `0019` (v3 0032): the pause menu's Longshot Settings
 page gets the game's settings from the control bridge's own list (`rx_control_game_setting` and `_set`: every mod's rows
 with a value, the Insert menu's and the microphones' choice too; a set is the player's own, kept in the settings file);
