@@ -734,12 +734,12 @@ ProgressFn Counts(std::map<std::string, Count> counts) {
 
 }  // namespace
 
-TEST_CASE("unlock counts: Link, the unlocked kinds, then the kinds on the way, a never-killed kind is not listed") {
+TEST_CASE("unlock counts: Link, the unlocked kinds, the kinds on the way, then the never-killed kinds") {
     const std::set<std::string> pack{"CoopForm_Stalchild", "CoopForm_Moblin", "CoopForm_Stalfos"};
     const auto e = StripEntries(kKinds, pack, Killed({"Enemy_Stalfos"}),
                                 Counts({{"Enemy_Stalchild", {12, 50}}, {"Enemy_Moblin", {0, 4}},
                                         {"Enemy_Stalfos", {9, 8}}}));
-    REQUIRE(e.size() == 3);
+    REQUIRE(e.size() == 4);
     CHECK(e[0].IsLink());
     CHECK(e[1].enemy == "Enemy_Stalfos");  // (unlocked first, though the table has it last)
     CHECK_FALSE(e[1].locked);
@@ -748,9 +748,23 @@ TEST_CASE("unlock counts: Link, the unlocked kinds, then the kinds on the way, a
     CHECK(e[2].locked);
     CHECK(e[2].kills == 12);
     CHECK(e[2].needed == 50);
+    CHECK(e[3].enemy == "Enemy_Moblin");   // (fix-owner7-forms-hold: never killed, last, "0/4")
+    CHECK(e[3].locked);
+    CHECK(e[3].kills == 0);
+    CHECK(e[3].ShowsCount());
     CHECK(Takeable(e) == 2);
     // No count read yet: nothing on the way, as before this phase.
     CHECK(StripEntries(kKinds, pack, Killed({"Enemy_Stalfos"}), Counts({})).size() == 2);
+    // fix-owner7-forms-hold (owner 12-09): a save with nothing killed lists every kind at 0, all locked: the hold
+    // has a menu to open (Link takeable only).
+    {
+        const auto none = StripEntries(kKinds, pack, Killed({}),
+                                       Counts({{"Enemy_Stalchild", {0, 50}}, {"Enemy_Moblin", {0, 4}},
+                                               {"Enemy_Stalfos", {0, 8}}}));
+        REQUIRE(none.size() == 4);
+        CHECK(Takeable(none) == 1);
+        for (std::size_t i = 1; i < none.size(); ++i) CHECK(none[i].locked);
+    }
     // A kind the pack does not have is never listed on the way either.
     CHECK(StripEntries(kKinds, {"CoopForm_Stalfos"}, Killed({}), Counts({{"Enemy_Stalchild", {3, 50}}})).size() == 1);
 }
