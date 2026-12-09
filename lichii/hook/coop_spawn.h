@@ -221,6 +221,9 @@ public:
     void SetOurHeld(std::optional<CoopLiftPlayer::GameHeld> held) { our_held_ = held; }
     // Row 501 F3a, present thread, before Tick: the copies live as their held stand-in (Director::HeldStandInsLive).
     void SetHeldStandIns(std::set<std::uint64_t> keys) { held_stand_ins_ = std::move(keys); }
+    // fix-owner5c-u6, present thread, before Tick: the pack has a usable held bombchu stand-in
+    // (Director::HeldStandInReady): another player's held bombchu is made as it, else not made (HiddenWhileHeld).
+    void SetHeldChuStandIn(bool has) { held_chu_stand_in_ = has; }
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -561,6 +564,7 @@ private:
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
     std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)
+    bool held_chu_stand_in_ = false;          // SetHeldChuStandIn (fix-owner5c-u6)
     CoopBombShare::Announce announce_;
     std::vector<Doomed> blow_own_;
     std::vector<std::string> bomb_notes_;
@@ -713,6 +717,8 @@ public:
     std::set<std::uint64_t> LiftedByUs() const;
     // Row 501 F3a (design-fix-501 F3 a2): the copies (Copy::key) live as their held stand-in this frame.
     std::set<std::uint64_t> HeldStandInsLive() const;
+    // fix-owner5c-u6: the pack has `actor`'s held stand-in (HeldStandIn) and it was not dropped kStandInTries times.
+    bool HeldStandInReady(std::string_view actor) const;
     // Row 390: what our Link's Lifter held at the director's last step (its state and held actor id); nothing
     // when it could not be read (no Link yet).
     std::optional<CoopLiftPlayer::GameHeld> OurHeld() const;

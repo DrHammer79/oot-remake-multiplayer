@@ -63,6 +63,7 @@
 #include "coop_gold_mode.h"
 #include "coop_boss_beaten.h"
 #include "coop_frame_clock.h"
+#include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
 #include "coop_boss_scenes.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
@@ -560,7 +561,8 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle) {
 
 // G1 (coop/host/event_owner.hpp): whose the running event is, logged on each change (with what
 // decided it). Once a frame, from the session's frame or the frame without one (only one runs).
-coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::optional<std::string_view>& anim) {
+coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::optional<std::string_view>& anim,
+                                     bool* free_play = nullptr) {
     static std::uint64_t cursor = 0;
     static int said = -1;
     static int said_by = -1;
@@ -568,7 +570,7 @@ coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::o
         if (r.taken) CoopEventOwner::GameAsked(r.name);
     }
     coop::host::EventOwnerTracker::By by{};
-    const auto whose = CoopEventOwner::Classify(running, link_bound, anim, &by);
+    const auto whose = CoopEventOwner::Classify(running, link_bound, anim, &by, free_play);
     const int now = running ? static_cast<int>(whose) : -1;
     if (now != said || (now >= 0 && static_cast<int>(by) != said_by)) {
         if (now >= 0) {
@@ -590,7 +592,7 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
     if (reading.scene) CoopEventOwner::Scene(*reading.scene);
     reading.event_whose = ClassifyEvent(
         reading.event_running.value_or(false), reading.link_bound,
-        coop::host::name_of(reading.animation));
+        coop::host::name_of(reading.animation), &reading.free_play);
 }
 
 class Coop {
@@ -633,6 +635,11 @@ public:
         }
         coop::host::SessionSettings session;
         session.game_frame_age_us = [] { return CoopFrameClock::PresentAgeUs(); };  // jitter-b
+        // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
+        session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
+        CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
+                 session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").
         session.sampler.color = settings_.color;
         CoopPuppet::SetOwnColor(settings_.color);
@@ -1085,7 +1092,8 @@ public:
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
-                                    reading && reading->age == coop::protocol::Age::adult);
+                                    reading && reading->age == coop::protocol::Age::adult,
+                                    reading ? reading->scene : std::nullopt);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -1870,6 +1878,18 @@ public:
                      view.scene, at.has_value(), beaten, read_flag, near_boss, [&](std::uint8_t room) {
                          // an event runs (or is unread): it may be the death; else what the Director knows
                          return !reading || reading->event_running.value_or(true) || CoopBoss::DeathMayRun(room);
+                     },
+                     CoopEvery::NowUs(),
+                     [&](std::uint8_t room) {
+                         // U14: the hold's name; only an event playing in our game ends by itself
+                         if (!reading || !reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"our game's event state unread", false};
+                         }
+                         if (*reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"an event playing in our game", true};
+                         }
+                         const char* hold = CoopBoss::DeathHold(room);
+                         return CoopBossBeaten::WaitWhy{hold != nullptr ? hold : "nothing now", false};
                      })) {
                 const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
                 const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(w.room);
@@ -3021,10 +3041,17 @@ private:
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
-                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
+                    // fix-discord-u12 (player log #531): the R item choice acts on "the player" by M+0x480; whether
+                    // it names our Link as the menu opens (a 'no' here and a stuck left / right = that slot).
+                    const int id_ours = CoopPuppet::PlayerIdOurs();
+                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}{}",
                              !quick                     ? "closed"
                              : reading->menu_world_runs ? "is open: in a menu, the world runs"
-                                                        : "is open: in a menu, paused for the others");
+                                                        : "is open: in a menu, paused for the others",
+                             !quick          ? ""
+                             : id_ours == 1  ? " (player id M+0x480 ours: yes)"
+                             : id_ours == 0  ? " (player id M+0x480 ours: NO)"
+                                             : " (player id M+0x480 ours: ?)");
                     quick_switch_ = quick;
                 }
             }
@@ -3892,7 +3919,35 @@ private:
             for (auto& w : CoopQuests::LiveWants(value)) wants.push_back(std::move(w));
         }
         if (auto w = FollowTradeItem(memory)) wants.push_back(std::move(*w));
+        StampClaimWait(memory);
         challenges_.Want(std::move(wants));
+    }
+
+    // U15 (holy, 2026-12-08: "no matter how many times you play the Sun's Song or time passes he keeps telling you
+    // to wait 3 days"): Biggoron's sword wait starts at the stamp his Claim Check scene writes with our clock
+    // (GameData UInt GetSwordBigGoron_ElapsedTime), and his 72-hour check is false while it is 0. A game whose
+    // Step11 came with another player's Claim Check (FollowTradeItem; a seed's trade shuffle or an older save the
+    // same) never played that scene, so its wait never ended. Such a game gets the stamp the scene would have
+    // written, from the game's own clock (CoopTime::WantDayTimeStamp), once, outside events; then the wait runs
+    // on its own clock as in a game that played the scene. A stamp already there is never touched.
+    void StampClaimWait(EmulatorMemory& memory) {
+        namespace trade = coop::host::trade;
+        coop::host::GameFlags flags(memory);
+        const auto step = flags.get_enum(trade::kQuest);
+        if (!coop::host::trade_claim_stamp_due(step, flags.get_uint(trade::kClaimStamp))) {
+            (void)CoopTime::TakeDayTimeStamp();  // a stamp asked before the game's own scene wrote one: dropped
+            return;
+        }
+        if (const auto stamp = CoopTime::TakeDayTimeStamp(); stamp && *stamp != 0) {
+            if (coop::host::GameFlags::set_uint(memory, trade::kClaimStamp, *stamp)) {
+                LOG_INFO(Core,
+                         "coop: items: Biggoron's Claim Check wait had no start here (Step11 from another game's "
+                         "Claim Check): stamped {} (the clock's minutes); the sword is ready 72 in-game hours on (U15)",
+                         *stamp);
+            }
+            return;
+        }
+        CoopTime::WantDayTimeStamp(base_);
     }
 
     // Row 117 (docs/items.md, "Every item the game takes away"): the adult
@@ -4032,22 +4087,28 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+    std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
     // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
     // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
-    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult) {
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene) {
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
-        if (!asker.Waiting()) {
+        // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
+        if (scene && *scene != horse_probe_scene_) {
+            horse_probe_scene_ = *scene;
+            asker.Probe(*scene);
+        }
+        if (!asker.Waiting() && !asker.Probing()) {
             return;
         }
-        coop::host::GameFlags flags(memory);
-        const bool owned = CoopQuests::CheckEpona([&](std::uint32_t i) {
-                               return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
-                           }).state == CoopQuests::EponaHorse::owned;
+        if (!adult) {
+            asker.Frame(false, false);  // a child: nothing read (review C2: no list reads per frame)
+            return;
+        }
         std::uint8_t status = 0;
         if (session_) {
             session_->with_client([&](coop::net::Client& c) {
@@ -4058,7 +4119,18 @@ private:
         const bool busy = in_event || menu_world_runs_ ||
                           (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
                                      coop::protocol::status::loading)) != 0;
-        asker.Frame(owned, adult && !busy && CoopObjects::OurLinkActor().has_value());
+        if (busy || !CoopObjects::OurLinkActor().has_value()) {
+            asker.Frame(false, false);  // not ready: the live list is read only on ready frames
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        const CoopQuests::EponaHorse state = CoopQuests::CheckEpona([&](std::uint32_t i) {
+                                                 return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
+                                             }).state;
+        asker.Frame(state == CoopQuests::EponaHorse::owned, true,
+                    state == CoopQuests::EponaHorse::full     ? "is full (10 other horses, no Epona)"
+                    : state == CoopQuests::EponaHorse::unread ? "could not be read"
+                                                              : "has no Epona");
     }
 
     // Issue 58 (docs/items.md, "The letters"). Zelda's Letter: once the
@@ -4759,6 +4831,7 @@ void PickGuardFrame(Core::System& system) {
                        "characters not downloaded): back to {}{}",
                  pick.value_or(0), *step.set, CoopSave::TitleUp() ? " (on the title, before a load)" : "");
         g_pick_said = true;
+        CoopPuppetConfig::NoteWantedPick(pick.value_or(0));   // (owner5b 1: the kit's next start downloads them)
     }
     if (!step.set) CharAgesFrame(memory, pick, files);
 }
