@@ -231,6 +231,8 @@ struct Shared {
     std::atomic<std::int32_t> form_life_now{-1};
     std::atomic<std::int32_t> form_life_max{0};
     std::atomic<bool> form_died{false};
+    // Heroes vs Villains (docs/heroes-villains.md): a possession's form skips the kill gate (StartFor).
+    std::atomic<bool> skip_gate{false};
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
@@ -1570,6 +1572,35 @@ bool ChooseKind(std::string_view actor) noexcept {
     return false;
 }
 
+bool StartFor(std::string_view enemy) noexcept {
+    Shared& s = TheShared();
+    if (s.on.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const ef::Kind& k : ef::kKinds) {
+        if (k.enemy == enemy) {
+            if (!ChooseKind(k.actor)) {
+                return false;
+            }
+            s.skip_gate.store(true, std::memory_order_release);
+            s.toggle.store(true, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
+}
+
+void EndForm() noexcept {
+    Shared& s = TheShared();
+    if (s.on.load(std::memory_order_acquire)) {
+        s.toggle.store(true, std::memory_order_release);
+    }
+}
+
+bool OurFormDied() noexcept {
+    return TheShared().form_died.load(std::memory_order_acquire);
+}
+
 std::string_view ChosenKind() noexcept {
     return ef::kKinds[std::min(TheShared().chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
 }
@@ -1906,7 +1937,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     const ef::Kind& kind = ef::kKinds[kind_at];
     in.start.form_in_pack = ef::FormActorFor(kind.enemy, *f.pack).has_value();
     in.start.adult_ok = kind.age == ef::Age::any;
-    in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy);  // (forms-gate-342: killed on this save)
+    in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy) ||  // (forms-gate-342: killed on this save)
+                      s.skip_gate.load(std::memory_order_acquire);   // (a possession: no gate)
     in.start.event = event;
     in.start.menu = menu;
     in.start.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
