@@ -271,16 +271,35 @@ function Copy-SquadalaV3Saves([string]$V3Game, [string]$ToSaveDir) {
     return $n
 }
 
+# The player's own co-op files in a module home: their name and settings (coop.ini, coop-options.ini), the key the host
+# knows them by (player-key.txt) and what the module keeps for them. gold-race is a folder. Program files and a run's
+# own output are not the player's.
+$script:SquadalaPlayerFiles = @('coop.ini', 'coop-options.ini', 'player-key.txt', 'coop-player.ini',
+    'coop-name-checked.txt', 'coop-bans.txt', 'coop-saves.ini', 'coop-difficulty.ini', 'coop-ngplus.ini',
+    'coop-character-ages.txt', 'gold-race')
+
 # The co-op module's one home, <version>\squadala\ (patch-v4 0027: two folders above the game program, whichever
 # builds\<name>\ the builder plays): hookshot_coop.dll and the runtime DLLs the kit carries beside it, the window icon,
 # coop.ini (made from the template when there is none) and coop-options.ini (the kit's, when there is none),
-# coop-kit.txt (this kit's folder: the module's FindKit). Returns the folder.
-function Install-SquadalaModule([string]$Kit, [string]$VersionDir) {
+# coop-kit.txt (this kit's folder: the module's FindKit). A new Longshot version has a new, empty home, so first the
+# player's own files are copied from the version before ($PreviousVersionDir: install.json's version_dir). A file already
+# there is never written over. Returns the folder.
+function Install-SquadalaModule([string]$Kit, [string]$VersionDir, [string]$PreviousVersionDir = '') {
     $home_ = Join-Path $VersionDir 'squadala'
     New-Item -ItemType Directory -Force -Path $home_ | Out-Null
     $hs = Join-Path $Kit 'hookshot'
     $module = Join-Path $hs 'hookshot_coop.dll'
     if (-not (Test-Path -LiteralPath $module)) { throw "No hookshot\hookshot_coop.dll in this kit ($Kit): co-op cannot be put in." }
+    if ($PreviousVersionDir) {
+        foreach ($n in $script:SquadalaPlayerFiles) {
+            $was = Join-Path $PreviousVersionDir "squadala\$n"
+            $now = Join-Path $home_ $n
+            if ((Test-Path -LiteralPath $was) -and -not (Test-Path -LiteralPath $now)) {
+                try { Copy-Item -LiteralPath $was -Destination $now -Recurse -ErrorAction Stop }
+                catch { throw "Your co-op file $n could not be copied from ${PreviousVersionDir}: $($_.Exception.Message)" }
+            }
+        }
+    }
     Get-ChildItem -LiteralPath $hs -Filter '*.dll' -File | Copy-Item -Destination $home_ -Force
     $icon = Join-Path $Kit 'scripts\squadala-icon.png'
     if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination $home_ -Force }
@@ -885,7 +904,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     $words = Get-SquadalaUpdateWords $was $stamp ($changed -and [bool]$was -and "$($was.program_sha256)" -ne $sha)
     if ($words) { Write-Host $words }
     if ($Repair) { Write-Host 'Repair: Squadala''s game program was checked against this kit (and written again if it differed); the game folder is checked after the build.' }
-    [void](Install-SquadalaModule $Kit $versionDir)
+    [void](Install-SquadalaModule $Kit $versionDir "$($was.version_dir)")
     $profileDir = Join-Path $sq 'profile'
     $pj = Read-LongshotJson (Join-Path $profileDir 'profile.json')
     $stored = Get-SquadalaProfileGame $profileDir $pj
