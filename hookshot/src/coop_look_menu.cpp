@@ -110,7 +110,7 @@ const char* Note(Part part) {
     case Part::horse_coat: return "Your Epona's coat. The other players see it on your horse too.";
     case Part::horse_mane: return "Your Epona's mane and tail. The other players see it on your horse too.";
     case Part::horse_saddle: return "Your Epona's saddle. The other players see it on your horse too.";
-    case Part::horse_eyes: return "Your Epona's eyes. The other players see it on your horse too.";
+    case Part::horse_eyes: return "Your Epona's eyes. The other players see them on your horse too.";
     }
     return "";
 }
