@@ -54,6 +54,7 @@
 #include "coop_map_icons.h"
 #include "coop_dbno_draw.h"
 #include "coop/host/map_drop_log.hpp"
+#include "coop/host/mirror_shield.hpp"
 #include "coop/host/save_transfer.hpp"
 #include "coop_char_ages.h"
 #include "coop_flag_native.h"
@@ -72,6 +73,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_orders.h"
+#include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_shots.h"
 #include "coop_every.h"
@@ -180,6 +182,7 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -618,6 +621,9 @@ void SetBossOrders() {
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
                                               : "not wrapped in this hookshot.exe",
              WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
+    LOG_INFO(Core, "coop: bosses: Twinrova's Mirror Shield query {}",
+             WrapIn(HOS_COOP_WRAP_BOSS_SHIELD) ? "wrapped (patch 0083 / patches-v4 0037): a copy answers its player's shield"
+                                               : "not wrapped in this hookshot.exe: each game's own shields");
 }
 
 // Rows 222, 286 (coop_boss_shooter_table.h): the owner's game decides a boss's shots, when this hookshot.exe wraps
@@ -4284,6 +4290,52 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         x[0] = 1;
         return 1;
+    }
+    if (id == HOS_COOP_WRAP_BOSS_SHIELD) {
+        // fix-twinrova-0140 (patch 0083 / patches-v4 0037, hos_coop_boss_shield.h, coop_boss_shield.h): an actor's
+        // Mirror Shield state, asked only by Twinrova's battle manager's query for its target (x0 points at the
+        // target's link; at phase 1 x0 the state). Phase 0 finds the target; phase 1 answers, for another player's
+        // copy, that player's carried state (the shield that charged and fired is theirs, in their game). Our Link and
+        // every other actor keep the game's answer. The game's function always runs.
+        thread_local std::uint64_t t_shield_target = 0;
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        if (phase == 0) {
+            t_shield_target = coop::host::mirror_shield::target_of(read, x[0]).value_or(0);
+            return 0;
+        }
+        const std::uint64_t target = std::exchange(t_shield_target, 0);
+        if (target == 0) {
+            return 0;
+        }
+        std::uint64_t table = 0, local_table = 0;
+        const auto link = CoopObjects::OurLinkActor();
+        if (link) {
+            CoopRuntime::Read(*link + CoopNativeGuard::kActorTable, &local_table, sizeof local_table);
+        }
+        CoopRuntime::Read(target + CoopNativeGuard::kActorTable, &table, sizeof table);
+        const bool ours = link && *link == target;
+        const std::uint8_t copy = ours || table == 0 || table == local_table ? 0 : CoopNativeGuard::CopyOf(table);
+        const auto game = static_cast<std::uint32_t>(x[0]);
+        const std::uint32_t answer = CoopBossShield::Answer(CoopBossShield::TheTable(), copy, game);
+        x[0] = answer;
+        // One line per change of who is asked about or what the query gets. For our own Link the module's own read
+        // of the same chain (the one each player sends) is logged beside the game's answer: they must agree.
+        static std::atomic<std::uint64_t> said{0};
+        const std::uint64_t now = CoopBossShield::Pack({copy, ours, answer});
+        if (said.exchange(now, std::memory_order_relaxed) != now) {
+            if (ours) {
+                const auto chain = coop::host::mirror_shield::state_of(read, target);
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target our Link, state {} (our own read {})", game,
+                         chain ? std::to_string(*chain) : std::string("failed"));
+            } else if (copy != 0) {
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target P{}'s copy, answered {} (their state; the "
+                               "copy's own {})", copy, answer, game);
+            } else {
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target actor {:#x} (not a player's), state {}",
+                         target, game);
+            }
+        }
+        return 0;
     }
     if (id == HOS_COOP_WRAP_BOSS_TILE && phase == 0) {
         // Ganondorf's floor tiles (P3, coop_boss_orders.h): a tile's handler (x0 its node, x1 the message: +4 type).

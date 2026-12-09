@@ -1724,7 +1724,9 @@ private:
     // owner5c U1 (coop_magic_record.h): once per calc frame, after KeepOurPlayerId: every other player's real Player
     // (copy, PvP twin, parked PvP Player) keeps its magic record equal to our Link's, and a local co-op seat's change is
     // the shared value; the game mirrors each Player's record into PlayerStatus.MP, so a copy's own record made our
-    // magic bar bounce. Solo / no real Player of another player: nothing read or written.
+    // magic bar bounce. Puppets and donors are searched once and kept the same when one has a record (r2, related
+    // case). Our own record is read every frame and its changes said (r2: P2's solo no-drop), nothing written
+    // when no other player's actor is there.
     void KeepCopiesMagic(Guest& guest, std::uint64_t now_ms);
     // The actors of other players the one-player-slot keepers take back from (never our Link): `player` = a real
     // Player (its setup writes M+0x468 / M+0x480).
@@ -1939,6 +1941,8 @@ private:
     std::uint64_t magic_missing_said_ = 0;             // owner5c U1: the Link whose "not found" line was said
     std::uint64_t magic_said_ms_ = 0;                  // owner5c U1: the last write line (rate limit)
     std::uint32_t magic_unsaid_ = 0;                   // owner5c U1: writes not yet said
+    CoopMagicRecord::RecordWatch magic_watch_;         // fix-owner5c-u1-r2: our Link's own record's changes
+    std::uint64_t magic_watched_ = 0;                  // fix-owner5c-u1-r2: the Link magic_watch_ reads
     std::uint64_t equip_view_link_ = 0;   // row 522 C2: the Link and eu of the last readable equip view
     std::uint64_t equip_view_eu_ = 0;
     HealGuard id_guard_;                  // row 522: as heal_guard_, for M+0x480

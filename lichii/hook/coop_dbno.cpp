@@ -859,6 +859,15 @@ Pad DownedPad(const Pad& in, bool game_crawl) {
     return out;
 }
 
+Pad DownedOcarinaPad(const Pad& in, std::uint32_t read) {
+    Pad out = DownedPad(in);
+    out.buttons &= ~pad::b;
+    if (read % kOcarinaPutAwayPeriod < kOcarinaPutAwayHeld) {
+        out.buttons |= pad::b;
+    }
+    return out;
+}
+
 Pad SpectatorPad(const Pad& in) {
     Pad out;
     out.buttons = in.buttons & (pad::plus | pad::minus | pad::stick_r_dirs);
