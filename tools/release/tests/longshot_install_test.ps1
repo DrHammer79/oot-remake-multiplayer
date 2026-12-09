@@ -1189,6 +1189,31 @@ nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x010
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# owner5c symptom 2: the v4 start puts your own tunic files into the profile's co-op pack (Set-SquadalaSelfTunic), as
+# the 0.13 start's Use-KitPuppetPack: without the own tile the game's start merge leaves Character Select's Link models
+# on the game's shared tunic and your colour never shows on your own Link.
+$stRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sq-selftunic-' + [guid]::NewGuid().ToString('N'))
+try {
+    $stProfile = Join-Path $stRoot 'profile'
+    $stPack = Join-Path $stProfile 'mods\coop-puppet'
+    $stTile = Join-Path $stPack 'romfs\Tex\Angin_Tile_S_Alb.bntx.zs'
+    $savedColor = $env:LICHII_COOP_COLOR; $savedSelf = $env:LICHII_COOP_SELF_TUNIC; $savedTunics = $env:LICHII_COOP_TUNICS
+    Remove-Item env:LICHII_COOP_TUNICS -ErrorAction SilentlyContinue
+    $env:LICHII_COOP_SELF_TUNIC = 'stale'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq '' -and -not $env:LICHII_COOP_SELF_TUNIC) 'self tunic v4: no pack in the profile: nothing, the switch cleared'
+    Write-File (Join-Path $stPack 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
+    Write-File (Join-Path $stPack 'coop_self\red.Angin_Tile_S_Alb.bntx.zs') 'REDS'
+    Write-File (Join-Path $stPack 'coop_look\green.bin') 'LOOK'
+    Write-File (Join-Path $stPack 'coop_puppet.json') ('{"tunics":{"green":"x","red":"y"},"look_files":{"green":"coop_look/green.bin"},' +
+        '"self_files":{"green":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/green.Angin_Tile_S_Alb.bntx.zs"},' +
+        '"red":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/red.Angin_Tile_S_Alb.bntx.zs"}}}')
+    $env:LICHII_COOP_COLOR = 'red'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'green' -and (Read-Text $stTile) -eq 'GREENS' -and $env:LICHII_COOP_SELF_TUNIC -eq 'green') 'self tunic v4: the pack paints: green''s own tile put in whatever the colour, LICHII_COOP_SELF_TUNIC green'
+    Remove-Item -LiteralPath (Join-Path $stPack 'coop_look\green.bin')
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'red' -and (Read-Text $stTile) -eq 'REDS') 'self tunic v4: an older pack (no green.bin): your colour''s tile'
+    $env:LICHII_COOP_COLOR = $savedColor; $env:LICHII_COOP_SELF_TUNIC = $savedSelf; $env:LICHII_COOP_TUNICS = $savedTunics
+} finally { Remove-Item -LiteralPath $stRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
 

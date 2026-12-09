@@ -815,6 +815,26 @@ function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask, [switch]$Restart
 
 # $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
 # $Restart: a restart from the game's menu (play.ps1 -RestartOf): one game, Get-SquadalaV4LocalPlayers -Restart.
+# Your own Link's tunic files in the profile's co-op pack before the game reads its mods (kit-paths.ps1 Set-KitSelfTunic
+# -Painted; the 0.13 start's Use-KitPuppetPack): green's own files (Tex/Angin_Tile_S_Alb, ...), on which the module
+# paints your colour. The game's start merge needs that tile to give a mod's Link models (Character Select's) co-op's
+# own tunic names (merge_tables.py merge_self_models, row 265); without it they name the game's shared tunic and your
+# own colour never shows on your Link, while the others see it (owner5c symptom 2: the v4 start never ran this step).
+# LICHII_COOP_SELF_TUNIC goes to the game as on 0.13. Returns the tunic put in, or ''.
+function Set-SquadalaSelfTunic([string]$ProfileDir, [switch]$Quiet) {
+    $packDir = Join-Path $ProfileDir 'mods\coop-puppet'
+    $self = ''
+    if ((Get-Command Set-KitSelfTunic -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $packDir 'coop_puppet.json') -PathType Leaf)) {
+        $want = if ($env:LICHII_COOP_TUNICS -match '^(0|off)$') { '' } else { $env:LICHII_COOP_COLOR }
+        $self = Set-KitSelfTunic $packDir $want -Painted
+    }
+    if ($self) {
+        $env:LICHII_COOP_SELF_TUNIC = $self
+        if (-not $Quiet) { Write-Host "  Your Link: the $self tunic files in the co-op pack (your coop-options.ini color is painted on in the game)." }
+    } elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    return $self
+}
+
 function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
@@ -933,6 +953,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
+    # (your own tunic files in the pack in place now, before the build and the game read its files)
+    [void](Set-SquadalaSelfTunic $profileDir)
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
     # (fix-native-tabs-cs: the code patches of the kit's own mods accepted before the build reads the trust)
     [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)
@@ -952,6 +974,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
+        [void](Set-SquadalaSelfTunic $profileDir -Quiet)   # (a pack switched in by the make has none of them yet)
         $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit   # (the pack put in now: its code mod, issue 353)
     }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the

@@ -748,6 +748,18 @@ void AgreeStartTunic() {
         own.clear();
         tile = ReadFile(pack / "romfs" / "Tex" / "Angin_Tile_A_Alb.bntx.zs");
     }
+    // owner5c symptom 2: where your own Link's tunic texels come from. With no own tile in the pack's romfs the kit's
+    // start never put green's own files in (kit-paths.ps1 Set-KitSelfTunic; the Longshot 4 start did not run it): a
+    // mod's Link model (Character Select's) then names the game's shared tunic, the wardrobe never finds your texels
+    // ("no tunic texture of your Link"), and only the others see your colour.
+    if (tile) {
+        LOG_INFO(Core, "coop: look: tunic texels from coop_look/green.bin; your own tile in the pack: {}",
+                 own.empty() ? "Angin_Tile_A_Alb (an older pack's)" : "Angin_Tile_S_Alb");
+    } else {
+        LOG_WARNING(Core, "coop: look: no own tunic tile in the puppet pack's romfs/Tex (the kit's start puts it in: "
+                          "Set-KitSelfTunic): your Link's tunic keeps the game's or a mod model's colours, the others "
+                          "see yours");
+    }
     const std::string start = PackStartTunic(
         tile, [&](const std::string& c) { return ReadFile(DataDir() / "coop_self" / (c + "." + own + "bntx.zs")); },
         hint);
