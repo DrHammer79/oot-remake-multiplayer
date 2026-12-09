@@ -122,3 +122,32 @@ TEST_CASE("magic record: our own record's watch says each change and a rise back
     REQUIRE(jar.has_value());
     CHECK(jar->find("went back up") == std::string::npos);
 }
+
+TEST_CASE("magic record: the \"went back up\" lines are throttled to one a second, capped, and count the bounces") {
+    CoopMagicRecord::RecordWatch w;
+    w.See(480, 1000);
+    int lines = 0;
+    std::string last;
+    for (int i = 0; i < 200; ++i) {   // a bounce every 10 ms for 2 s: 200 rises
+        const std::uint64_t t = 1010 + i * 10;
+        w.See(360, t);
+        if (const auto b = w.See(480, t + 5)) {
+            if (b->find("went back up") != std::string::npos) { ++lines; last = *b; }
+        }
+    }
+    CHECK(lines >= 1);
+    CHECK(lines <= 3);   // 2 s of bounces: one line a second
+    // the count in the line is the running total, not the lines said
+    CHECK(last.find("so far") != std::string::npos);
+    // the total cap: bounces spread 1.1 s apart say at most kBackLines lines
+    CoopMagicRecord::RecordWatch c;
+    c.See(480, 1);
+    int said = 0;
+    for (int i = 0; i < 100; ++i) {
+        const std::uint64_t t = 10000 + i * 1100;
+        c.See(360, t);
+        const auto b = c.See(480, t + 5);
+        if (b && b->find("went back up") != std::string::npos) ++said;
+    }
+    CHECK(said == CoopMagicRecord::RecordWatch::kBackLines);
+}
