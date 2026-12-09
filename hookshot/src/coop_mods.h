@@ -226,6 +226,7 @@ private:
     const Profile p4_;
     const bool v4_;
     bool list_ok_ = true;                           // v4: profile.json is a list
+    CoopProfileMods::List list_;                    // v4: profile.json as last read (PlaceOwnPacks)
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
