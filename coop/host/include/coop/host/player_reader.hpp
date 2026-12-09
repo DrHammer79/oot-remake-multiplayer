@@ -52,6 +52,9 @@ struct PlayerReading {
   // Row 307: the AS variables the 'Move' blend reads (coop/host/as_vars.hpp). Read only by a reader given an
   // AsVarsMemo (the sampler's); nothing otherwise or when a read failed.
   std::optional<protocol::AsVars> as_vars;
+  // fix-twinrova-0140: the Link's Mirror Shield state (coop/host/mirror_shield.hpp), sent in PLAYER_SAMPLE component
+  // 11; nothing when no Link was found or a read failed.
+  std::optional<std::uint32_t> shield_state;
   std::optional<protocol::Equipment> equipment;  // what the player wears
   // PLAYER_STATUS's away bits (docs/protocol.md), which the reader cannot see in one frame of memory: the hook sets
   // them from the game's own state (docs/puppet.md, "Away"). Nothing: not known in this build (kept as 0, never sent).

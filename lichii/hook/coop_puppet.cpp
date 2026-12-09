@@ -14,6 +14,7 @@
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -8351,6 +8352,10 @@ void OnEvent(const coop::net::Event& event) {
         }
     } else if (event.kind == EventKind::message) {
         const auto* sample = std::get_if<coop::protocol::PlayerSample>(&event.message);
+        // fix-twinrova-0140 (coop_boss_shield.h): each player's Mirror Shield state, for our battle manager's query.
+        if (sample != nullptr) {
+            CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+        }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||
             sample->player_number >= g_anims.size()) {
             return;
