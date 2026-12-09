@@ -496,7 +496,6 @@ enum class RowAction {
     kAllow,       // the Lobby's /allow: the oldest player who asks to join is let in (its line says who, or nobody)
     kHost,        // host at once, with the kit's settings (its room name, relay, port, approval); refused or failed:
                   // co-op's main page, which says why
-    kConfirmLeave,   // Leave or Stop hosting: the row asks for a second A first (kConfirmMs), then co-op stops
     kPasteAnswer,    // the host: a friend's answer code from the clipboard (co-op's menu's Paste answer), its main page
     kCopyAnswer,     // a guest the host could not reach: its answer code to the clipboard (Copy answer), on the row
     kBack,           // back to the five rows (B does the same)
@@ -513,12 +512,11 @@ enum class RowAction {
     kOwnChat,        // our own mute of their chat
     kHostVoice,      // the host: their voice muted for everyone, on or off (the Lobby's server action)
     kHostChat,       // the host: their chat muted for everyone
-    kKick,           // the host: out of the game, after a second A (kConfirmMs)
     kBan,            // the host: out for this session, after a second A
     kTypeRoom,       // the Join view: type the room name on the row (A or B ends it)
     kTypePassword,   // the Join view: type the join password on the row
     kJoinRoom,       // the Join view: join that room on the kit's relay, with that password
-    kJoinLan,        // that game's own view (View::kLanGame): its join password typed on a row, then Join this game
+    kJoinLan,        // that game on this network: its join password typed on a row, then Join this game
     kJoinLanGame,    // the game's view: join it at its address and port, with the password typed
     kMoreLan,        // the next page of games on this network
     kAutoRejoin,     // auto-rejoin on or off (coop_auto_rejoin.h; saved at once)
@@ -529,7 +527,7 @@ enum class RowAction {
     kTypeRelay,      // the browser's online list with no relay: the relay's address typed with the typing keys, saved
                      // (players who join after need it; players in stay in)
     kTypeSearch,     // the browser's online list's heading: words typed with the typing keys, the rooms that hold them listed
-    // The game browser (View::kLan): the games in the cells on the right, the list chosen on the rows.
+    // The game browser: the games in the cells on the right, the list chosen on the rows (now the tree's Join a game page).
     kBrowseLan,      // the cells list the games on this network
     kBrowseOnline,   // the cells list the relay's public rooms (coop_room_list.h)
     kBrowsePage,     // the cells' next page
@@ -550,7 +548,6 @@ inline constexpr int kPlayersRowChat = 3;
 // (Customize Link is System's own button, kTabCustomize); Local co-op's row shows only when its page is open (its home
 // is the Multiplayer tab's row: one home).
 inline constexpr int kTabCustomize = 0, kTabSettings = 1, kTabLocal = 3;
-inline constexpr std::uint64_t kConfirmMs = 5000;   // (3 s ran out before a test's second click)
 // proto::lobby_mute's bits (CoopLobby's kVoice, kChat; the module checks they match).
 inline constexpr std::uint8_t kMuteVoice = 1u << 0, kMuteChat = 1u << 1;
 // What co-op is doing, as the rows need it.
@@ -594,18 +591,6 @@ int PlayerSlots(const Session& s);
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any
 // other.
 int RowOfButton(const std::string& name);
-// A second A (Leave, Kick, Ban) is still waited for: our page shows and the game's cursor is on that row still.
-inline bool KeepConfirm(bool shown, int focused_row, int confirm_row) {
-    return shown && focused_row >= 0 && focused_row == confirm_row;
-}
-// The same wait while our + page does not show: kept only while a tab of ours shows on the - menu (minus_tab >= 0, the
-// views' one home since 0.11.9) with its rows' cursor on that row (not in its list), or, a click's, until its time
-// (SecondA). Row 365: the wait was dropped at every update the + page did not show, so on the - menu no Leave, Stop
-// hosting, Kick or Ban ever took its second A.
-inline bool KeepConfirmMinus(int minus_tab, int minus_row, bool minus_in_list, int confirm_row, bool by_mouse) {
-    if (minus_tab < 0) return false;
-    return by_mouse ? confirm_row >= 0 : !minus_in_list && KeepConfirm(true, minus_row, confirm_row);
-}
 
 // --- The mouse over our rows ---
 // Longshot's mouse focuses the button under the cursor with the game's focus setter, then presses A. While our page
@@ -738,7 +723,7 @@ MinusSlideOffsets MinusSlideAt(int from, int to, float p);
 
 // What the rows say, in the game's own text panes (the module writes them through the pack's placeholder messages,
 // Coop_Live_NN, in LayoutMsg/PlusMenu_00): the session's state on the rows themselves.
-// A row of the game browser's list (View::kLan, ListLines): its left text and its right one; both "" for a row not shown.
+// A row of a list (ListLines): its left text and its right one; both "" for a row not shown.
 struct ListLine {
     std::string name, value;   // the row's left text and its right one; both "" for a row not shown
     RowAction act = RowAction::kNone;   // an A on this line of the details (their Auto-rejoin), else nothing
@@ -882,7 +867,6 @@ struct SessionView {
     std::string room;            // hosting: the room name (else a join code) friends type, "" none yet
     int players = 0;             // in the session, us included (0: not in one)
     std::vector<std::string> asking;   // hosting: who asks to join, oldest first
-    bool confirm_leave = false;  // the Leave row waits for its second A
     std::vector<std::string> names;   // the Players view: who is in the session, by number ("(you)", "(host)" added)
     // the Players / Chat view: the session's chat and notices, oldest first (a notice in the player's language, chat as
     // typed; row 282), each with its speaker, colour and time (design-menu-ux 3.3)
@@ -899,8 +883,6 @@ struct SessionView {
     // (a developer's build). The details list's last line (DetailLines), "Release".
     std::string version;
     std::uint8_t own_mutes = 0, host_mutes = 0;   // a player's view: kMuteVoice / kMuteChat bits
-    bool confirm_kick = false, confirm_ban = false;   // the host's Kick or Ban waits for its second A
-    bool confirm_click = false;   // the first was a click: "Click again", not "A again"
     // The Join view's fields: their rows' words (TextField::Shown) and whether a relay is set to join a room through.
     std::string room_field, password_field;
     bool room_ready = false, relay_set = false;
@@ -927,7 +909,7 @@ struct SessionView {
     // keys (TypingLines) and the key picked; empty and -1 otherwise.
     std::vector<ListLine> typing_lines;
     int typing_key = -1;
-    // Settings and look (View::kMenu): co-op's menu's page as it shows it (CoopPause::NativeView), the row of the view
+    // Settings and look (the tree's Settings pages): co-op's menu's page as it shows it (CoopPause::NativeView), the row of the view
     // that chose it (kMenuTabNames), the first of its rows on the list
     CoopPauseMenu::View menu;
     int menu_tab = 0, menu_top = 0;
@@ -968,15 +950,15 @@ inline bool MenuKeysOn(bool page_shown, int minus_tab, int page_typing, bool vie
     return (page_shown || on_minus) && page_typing < 0 && view_menu && menu_typing;
 }
 
-// --- The game browser (View::kLan): a list of the games on the right of the page, as a server browser ---
+// --- The game browser (now the tree's Join a game page): a list of the games on the right of the page, as a server browser ---
 // The page's right half held System's controller picture (hidden on ours): the pack puts kListRows of the game's own
 // Options rows there (PaOptionBtnLevel_00: a name on the left, a value on the right), Pa_List_00..06
 // (tools/puppet_pack/pause_menu.py), stored hidden. The first is the list's header (its columns' names), the others a
 // page of kCells games: the game and its host on the left, its players on the right. The rows on the left choose the
 // list (this network's games, or the relay's public rooms) and its page. Right (or the mouse, or A on the list shown)
-// goes into the list, up and down move in it, Left or B back to the rows; A on a game opens its view (a game on this
+// goes into the list, up and down move in it, Left or B back to the rows; A on a game opens its page (a game on this
 // network: its password, then Join; a room: the Join view with its name). ("Cells" below are the list's game rows.)
-inline constexpr int kCells = 6, kCellColumns = 1, kListRows = kCells + 1;
+inline constexpr int kCells = 6, kListRows = kCells + 1;
 inline constexpr std::size_t kListNameChars = 30, kListValueChars = 16;   // (the row's left box is 908 units, its right 682)
 // A line with no value (a header, a note, a hint's wrapped words): the module hides its value box (only a line with a
 // value shows one), so its words, left-aligned in the left box, may run on over the right box's room as well (row 139,
@@ -985,8 +967,6 @@ inline constexpr std::size_t kListLineChars = kListNameChars + kListValueChars;
 // The bytes a list line's live text holds (the module's placeholder, strings/en.txt: 64 with its 0, a text of 64 or more
 // is not shown at all): a name built longer than kListNameChars (a tag on top) stays under it.
 inline constexpr std::size_t kListTextBytes = 64;
-// A relay's room kept by the online list's search: the search's letters in its name or its host's, any case ("": all).
-bool RoomMatches(const std::string& room, const std::string& host, const std::string& search);
 // The + page's list: the session's details (a header, what it is, then name and value lines), co-op's problem or
 // hint as lines of text (no value: their value box not shown), and the release last. The rows keep what can be done.
 std::vector<ListLine> DetailLines(const SessionView& v);
@@ -997,19 +977,13 @@ struct DetailPaging {
     int page = 0, pages = 0;
 };
 DetailPaging DetailPages(const SessionView& v);
-// The Players / Chat view's list (row 282, design-menu-ux 3.3, coop_chat_history.h): no heading words; line 0 carries
-// only the ZL / ZR keys (`keys`: each while there is more that way); lines 1..s.chat_rows the window of the chat's rows
-// at s.chat_place, bottom-anchored (a name row in the speaker's colour with the time dim at its right, text rows, dim
-// notices, the gold "New"), as they were said (never looked up); "No messages yet. Say hi!" as the list's note with
-// none; nothing out of a session.
-std::vector<ListLine> ChatHistoryLines(const SessionView& v);
 // What a game's right column says: "2/4", "Full", "Other version" (it cannot be joined from here).
 std::string ListValue(int players, int max, bool same_version);
 // What a room's left column says: the name its host listed it under (the room name unless they picked one), with the
 // room name after it when that is another: "Saria's forest (forest-gang)".
 std::string ListName(const std::string& shown, const std::string& room);
 
-// --- Settings and look (View::kMenu): co-op's own menu on the page ---
+// --- Settings and look (the tree's Settings pages): co-op's own menu on the page ---
 // Hookshot's menu (the overlay) has co-op's look and settings: Customize Link's part colours, Co-op Settings' name,
 // Link's look, voice, controller... A tester asked for all of them in the game's own menu. The view's rows are four of
 // that menu's pages (and Back); the list on the right shows the page's rows, as the overlay does (the same model,
@@ -1112,14 +1086,6 @@ const char* MenuTabHelp(int tab);
 // The typing keys, as lines of the list (they have no action of their own).
 inline constexpr const char* kTypingHelp =
     "Up/Down a row, Left/Right a letter, A types it. Y deletes, X capitals, + OK, B cancels.";
-// Find a game (View::kLan) in a session: the list's one line (on its card, ListLines) and the first row's help
-// (MinusHelp). Co-op that came with the game's start cannot be left from the menu: the game is started again.
-inline constexpr const char* kFindInSessionLine = "In a co-op game: leave it to find another.";
-inline constexpr const char* kFindLauncherLine = "Co-op is on: restart the game to find one.";
-inline constexpr const char* kFindInSessionHelp =
-    "You are in a co-op game. To find another, leave it first on Your game (a host: Stop hosting there).";
-inline constexpr const char* kFindLauncherHelp =
-    "Co-op came with the game's start. To find another game, start the game again without it.";
 // Where the - page's cursor is, for its help.
 struct HelpAt {
     MinusPage tab = MinusPage::kMultiplayer;
@@ -1552,7 +1518,7 @@ bool OpenPlayers() noexcept;
 bool OpenMultiplayer() noexcept;
 // The play-test bridge's `menu open PAGE` in free play (C #145; coop_pause.cpp TestMenu): F1's own run, ending on that
 // page's view of the Multiplayer tab instead of its main view, as a player's row there opens it: main, Join, Host,
-// Find a game (the game browser, View::kLan), and Settings and look on Customize, Co-op settings, Commands or Local
+// Find a game (the tree's Join a game page), and Settings and look on Customize, Co-op settings, Commands or Local
 // co-op. Its home in free play is the - menu (coop_menu_tabs_rule.h); Longshot's menu carries no co-op tab then and
 // dropped the old path's want. False as OpenMultiplayer's (the caller then opens Longshot's menu on co-op's tab).
 bool OpenMultiplayerOn(CoopPauseMenu::Page page) noexcept;
