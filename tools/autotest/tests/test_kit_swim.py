@@ -44,6 +44,7 @@ class Sim:
         self.spurred = False
         self.turn_frames = 0
         self.held = 0
+        self.wall_x = None
 
     def swimming(self):
         return self.shore is not None and self.pos[0] < self.shore
@@ -75,6 +76,8 @@ class Sim:
                 speed = 0.3 if self.riding else 0.15
                 self.pos[0] += speed * math.sin(math.radians(way))
                 self.pos[2] += speed * math.cos(math.radians(way))
+                if self.riding and self.wall_x is not None:
+                    self.pos[0] = min(self.pos[0], self.wall_x)
                 if self.riding:
                     self.horse = list(self.pos)
             if self.sinking and self.swimming():
@@ -189,6 +192,16 @@ class KitSwimTest(unittest.TestCase):
         self.assertEqual(ks.mount(g)["result"], "mounted")
         out = ks.ride(g, 30.0, 0.0)
         self.assertEqual((out["result"], out["steer"]), ("arrived", "input"), out)
+
+    def test_ride_says_stuck_when_the_horse_stalls(self):
+        # NEXT104 in the game: a rocky corner held her for ~200 frames, and the ride ran to its timeout.
+        g = Sim(horse=(4.0, 0.0, 0.0))
+        g.frozen_ride_pos, g.turn_frames, g.off_button, g.wall_x = True, 20, "B", 10.0
+        self.assertEqual(ks.mount(g)["result"], "mounted")
+        out = ks.ride(g, 30.0, 0.0)
+        self.assertEqual(out["result"], "stuck", out)
+        self.assertIn("in the last", out["reason"])
+        self.assertLess(out["frames"], 200)
 
     def test_no_horse_and_no_read(self):
         self.assertEqual(ks.mount(Sim())["result"], "no horse")
