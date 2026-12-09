@@ -261,3 +261,14 @@ TEST_CASE("hv spirit glue: a spirit's kind shows the fairy, 1 m up, never a Foe"
     CHECK(fc::LiftFor("CoopSpiritFairy") == doctest::Approx(1.0f));
     CHECK(fc::LiftFor("CoopFormCopy_Stalchild") == doctest::Approx(0.0f));
 }
+
+TEST_CASE("hv spirit: a Villain carried by a Hero waits for the carry's end") {
+    CHECK_FALSE(sp::SpiritOn(true, false, true, false));
+    CHECK(sp::SpiritOn(true, false, false, false));  // let go: the spirit starts
+}
+
+TEST_CASE("hv spirit: a Villain holding a player waits until it lets go") {
+    CHECK_FALSE(sp::SpiritOn(true, false, false, true));
+    CHECK_FALSE(sp::SpiritOn(false, false, false, false));
+    CHECK_FALSE(sp::SpiritOn(true, true, false, false));
+}
