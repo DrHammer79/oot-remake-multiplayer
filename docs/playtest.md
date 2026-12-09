@@ -408,6 +408,8 @@ or tests while it runs.
 
 ## Proven (2026-11-22)
 
+On the v3 layout (`longshot.exe` in the game folder). On Longshot 4 none of this is proven yet: see "Not there yet".
+
 Both test copies booted into the Forest Temple and left open (`live.py start`); `state` read both games (map, place,
 life, rupees, age); `do A "goto ..."` walked A to within 0.4 m of the point; `checkpoint` wrote 1204 shared flags
 from each game; `setflag ForestTemple_Room18_Picture_Shot 1` in A alone was 1 in both by the next checkpoint, and
@@ -416,6 +418,8 @@ from each game; `setflag ForestTemple_Room18_Picture_Shot 1` in A alone was 1 in
 
 ## Not there yet
 
+- **Longshot 4.** `live.py start` starts a Longshot 4 home ("Longshot 4 games" under "Setting up a run"); this is
+  unit-tested only. No tool call (`look`, `walk_to`, `press`, `checkpoint`) has run against a Longshot 4 game yet.
 - **Frame step in a game.** The play-test bridge holds the game in the module ([Bridge protocol](#bridge-protocol));
   that is not proven in a game yet. `tools/autotest/bridge_proof.py` on a test lane checks it first.
 - **World list and the actor compare in a game.** `get_world`, `get_actor` and the actor compare of `desync_check` are
@@ -677,6 +681,16 @@ Not proven in a game yet: the map change event in free play, `MaxLife` (the game
    default). By hand: set `LICHII_COOP_PLAYTEST_PORT`, `HOS_CONTROL`, `LICHII_COOP_PLAYTEST_VERBS=1` and `LICHII_COOP_CHEATS=1` in each game's
    environment (or `live.py start --env A:LICHII_COOP_PLAYTEST_PORT=5011 --env B:...`). Each game's log says
    `coop: playtest: listening on 127.0.0.1:<port>`.
+   **Longshot 4 games.** `--game-a` / `--game-b` may each be a Longshot 4 home: a folder with the kit's
+   `install.json` (its `version_dir` holds `Longshot.exe` and the module in `squadala\`) and player 1's profile in
+   `profile\` (a test copy made with `SQUADALA_HOME`). The runner starts it as the kit's local co-op does:
+   `Longshot.exe play --profile <home>\profile --output user` from the version folder, with `SQUADALA_HOME` the home and
+   `LONGSHOT_CACHE` the install's builder cache, then waits (up to 15 min: a first build) for the `longshot-game.exe`
+   the builder starts. That game's process is the one the session quits, kills and adopts. The builder's output (every
+   game line) is `game-out-<x>.txt`. The profile's saves and files are used as they are (no baseline is put back), so
+   set the copy up before the run. For example:
+   `python -I tools/autotest/live.py start --session sessions/v4 --game-a <copies>\A --game-b <copies>\B --server <build>\coop_server.exe --playtest`,
+   then `kit_doctor.py --write-mcp .mcp.json --session sessions/v4 --log-dir playtest-logs/v4` (no `--lane`: ports 5001 and 5002).
 2. (`kit_doctor.py --write-mcp` writes the `.mcp.json` below for you; `kit_doctor.py --lane N` checks the run: "Kit doctor".)
    Register one MCP server per game, all with the **same** `--log-dir` (desync_check reads every game's log there),
    and, for games from `live.py start`, the same `--session`: each call then counts as a tester command for the
