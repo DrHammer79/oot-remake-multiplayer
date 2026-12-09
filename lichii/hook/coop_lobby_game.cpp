@@ -230,6 +230,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.Copy(client);
         return;
     case EventKind::player_joined:
+    case EventKind::player_renamed:
     case EventKind::player_status:
     case EventKind::player_equip:
         g.Copy(client);
