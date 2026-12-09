@@ -1062,6 +1062,7 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     t.Json(CoopFormsSwitch::kId, CoopFormsSwitch::ManifestText());
     Loader loader(t.root, {nullptr, 1, nullptr, nullptr});
     loader.Start();
+    loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);  // (as CoopFormsSwitch::Start does)
     CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
     CHECK(loader.SharedValues() == std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
     std::vector<std::string> heard;
@@ -1075,12 +1076,26 @@ TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-o
     CHECK(loader.Settings(CoopFormsSwitch::kId)[0].locked);
     CHECK_FALSE(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0", &problem));
     CHECK_FALSE(loader.RestartNeeded().needed);
-    // Alone again: the player's own switch works (the host's value stayed as its own, the rule of every shared
-    // setting), and turning it off is heard at once.
-    loader.SetHostValues(std::nullopt);
+    // Alone again: the player's own value (off) counts at once and is heard; the host's on was never saved as theirs
+    // (KeepOwn, called by CoopFormsSwitch::Start), so the next start is off too (forms-default-off-0140 r2).
     heard.clear();
-    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"));
+    loader.SetHostValues(std::nullopt);
     CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".on=0"});
+    CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    CHECK_FALSE(loader.Settings(CoopFormsSwitch::kId)[0].locked);
+    {
+        Loader next(t.root, {nullptr, 2, nullptr, nullptr});
+        next.Start();
+        CHECK_FALSE(CoopFormsSwitch::On(next.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    }
+    // The player's own on stays theirs: a host with it off turns it off only while in that game.
+    heard.clear();
+    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"));
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".on=1"});
+    loader.SetHostValues(std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
+    CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    loader.SetHostValues(std::nullopt);
+    CHECK(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
     CHECK_FALSE(loader.RestartNeeded().needed);
 }
 

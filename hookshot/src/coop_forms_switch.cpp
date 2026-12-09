@@ -38,6 +38,8 @@ void Start(CoopMods::Loader& loader, const std::function<void(const std::string&
         }
         loader.Refresh();
     }
+    // The host's value counts only while in his game: never saved as this player's own (off unless the player opts in).
+    loader.KeepOwn(kId, kKey);
     if (loader.PinOn(kId)) {
         say("its row in the Mods tab was off: switched on (its own Enemy forms setting is the switch)");
     }
