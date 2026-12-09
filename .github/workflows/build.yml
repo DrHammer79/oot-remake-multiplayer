@@ -285,6 +285,8 @@ jobs:
         run: python tools/hookshot/tests/test_player_pos.py -v
       - name: Only our Link writes PlayerStatus.CurrentDir and the saved place (Longshot patch 0080, row 521) tests
         run: python tools/hookshot/tests/test_player_slot.py -v
+      - name: Another player's Player never writes our PlayerStatus (Longshot patch 0085, patches-v4 0040, nayru root) tests
+        run: python tools/hookshot/tests/test_player_status.py -v
       - name: Lift-time hook texts call only what the lifted C has (all Longshot patches; the 0074 link failure)
         run: python tools/hookshot/tests/test_lift_hook_names.py -v
       - name: The kit's size table, actor rows and menu archives merge tests
