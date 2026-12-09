@@ -1570,6 +1570,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
     KeepOurPlayerId(guest, now_ms);          // row 522: the game's "the player" id names our Link, not a copy
+    KeepCopiesMagic(guest, now_ms);          // owner5c U1: a copy's magic record never puts its MP into ours
     Status(guest, now_ms);
 }
 
@@ -3394,6 +3395,92 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     id_seen_ = view->ours;
     say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
         " put back (row 522" + std::string(input_.local_event ? "; in our event, #346" : "") + ")");
+}
+
+void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
+    // owner5c U1 (coop_magic_record.h). Calc thread (NewFrame, as the slot keepers); each write is one 4-byte store of
+    // a record's value, re-read right before it (as the game's own record, an i32).
+    constexpr std::uint64_t kRetryMs = 1000;   // a record not found is looked for again at most once a second
+    constexpr std::uint64_t kSayEveryMs = 2000;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    const std::vector<TheirActor> theirs = link == 0 ? std::vector<TheirActor>{} : OtherPlayersActors(link);
+    for (auto it = magic_homes_.begin(); it != magic_homes_.end();) {   // forget the actors gone
+        bool kept = it->first == link;
+        for (const auto& t : theirs) kept = kept || (t.player && t.actor == it->first);
+        it = kept ? std::next(it) : magic_homes_.erase(it);
+    }
+    bool any_player = false;
+    for (const auto& t : theirs) any_player = any_player || t.player;
+    if (link == 0 || DressedByUs(link) || !any_player) {
+        magic_agreed_.Forget();
+        return;
+    }
+    const auto read = [&guest](std::uint64_t address, void* out, std::size_t size) {
+        return guest.Read(address, out, size);
+    };
+    const auto home = [&](std::uint64_t actor) -> std::optional<std::uint64_t> {
+        const auto it = magic_homes_.find(actor);
+        if (it != magic_homes_.end()) {
+            if (it->second.at != 0 && CoopMagicRecord::StillThere(read, it->second.at)) return it->second.at;
+            if (it->second.at == 0 && now_ms < it->second.tried_ms + kRetryMs) return std::nullopt;
+        }
+        const auto at = CoopMagicRecord::Find(read, actor);
+        magic_homes_[actor] = MagicHome{at.value_or(0), now_ms};
+        return at;
+    };
+    const auto ours_at = home(link);
+    std::int32_t ours = 0;
+    if (!ours_at || !guest.Read(*ours_at, &ours, sizeof ours)) {
+        if (magic_missing_said_ != link) {
+            magic_missing_said_ = link;
+            Say("magic: our Link's magic record not found (" + Hex(link) + "): the other players' real Players' "
+                "records are left alone (owner5c U1)");
+        }
+        magic_agreed_.Forget();
+        return;
+    }
+    std::set<std::uint64_t> seats;
+    for (const auto& seat : CoopLocalGame::Seats()) seats.insert(seat.actor);
+    struct Rec {
+        std::uint64_t at;
+        std::int32_t value;
+        const TheirActor* who;
+    };
+    std::vector<Rec> recs;
+    std::vector<std::int32_t> seat_values;
+    for (const auto& t : theirs) {
+        if (!t.player) continue;
+        const auto at = home(t.actor);
+        std::int32_t value = 0;
+        if (!at || !guest.Read(*at, &value, sizeof value)) continue;
+        if (magic_said_.insert(t.actor).second) {
+            Say("magic: " + t.who + " " + Hex(t.actor) + " keeps its own magic record (" + Hex(*at) + ": " +
+                std::to_string(value) + "; our Link's " + std::to_string(ours) + " at " + Hex(*ours_at) +
+                "), which the game puts into PlayerStatus.MP: " +
+                (seats.count(t.actor) != 0 ? "shared with ours (a seat plays our save)" : "kept equal to ours") +
+                " (owner5c U1)");
+        }
+        recs.push_back(Rec{*at, value, &t});
+        if (seats.count(t.actor) != 0) seat_values.push_back(value);
+    }
+    const std::int32_t want = magic_agreed_.Step(ours, seat_values);
+    const auto put = [&](std::uint64_t at, std::int32_t old, const std::string& who) {
+        std::int32_t now = 0;
+        if (!guest.Read(at, &now, sizeof now) || now != old || !guest.Write(at, &want, sizeof want)) return;
+        if (magic_said_ms_ != 0 && now_ms < magic_said_ms_ + kSayEveryMs) {
+            ++magic_unsaid_;
+            return;
+        }
+        Say("magic: record written by co-op (" + who + "'s own record would go into PlayerStatus.MP) " +
+            std::to_string(old) + " -> " + std::to_string(want) + " (owner5c U1)" +
+            (magic_unsaid_ != 0 ? " (" + std::to_string(magic_unsaid_) + " more since the last line)" : ""));
+        magic_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        magic_unsaid_ = 0;
+    };
+    if (want != ours) put(*ours_at, ours, "our Link, a local seat's change");
+    for (const auto& r : recs) {
+        if (r.value != want) put(r.at, r.value, r.who->who + " " + Hex(r.who->actor));
+    }
 }
 
 void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
