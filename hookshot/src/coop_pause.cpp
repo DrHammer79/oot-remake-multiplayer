@@ -466,6 +466,17 @@ const std::string& ExefsList() {
                 std::fclose(f);
             }
         }
+        // owner5b 5c: Longshot 4 writes no such file (its code mods are built in behind a switch): the same list from
+        // profile.json (the boot list) and trust.json (CoopProfileMods::BuiltCodeList).
+        if (const auto profile = CoopProfileMods::ProfileFromEnv(); t.empty() && !profile.empty()) {
+            const auto boot = CoopProfileMods::Boot();
+            t = CoopProfileMods::BuiltCodeList(profile, boot ? *boot : CoopProfileMods::Read(profile));
+            std::size_t code = 0;
+            for (std::size_t at = 0; (at = t.find("\tcode\t", at)) != std::string::npos; ++at) ++code;
+            LOG_INFO(Core, "coop: pause: Longshot 4: the game's code mods from profile.json and trust.json ({}): {} built in "
+                           "and on{}",
+                     boot ? "the boot list" : "read now", code, code != 0 ? "" : " (none)");
+        }
         return t;
     }();
     return text;
@@ -1064,7 +1075,8 @@ void Save() {
                 }
             }
             g_original_was_on = g_menu.options().original_game;
-        } else if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
+        } else if (!CoopOriginal::ApplyMods(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()),
+                                             g_menu.options().original_game, why)) {
             LOG_WARNING(Core, "coop: original game: {}", why);
             ok = false;
         }

@@ -2117,10 +2117,34 @@ void Rando::Switch(const Plan& plan) {
         std::error_code ec;
         fs::remove(host_on, ec);
     }
-    for (const std::string& name : plan.off) loader_.SetOn(name, false);
+    // AskOn, not the page's SetOn: on Longshot 4 a game the kit starts has no Squadala window to make the switch, so it
+    // is made at the next start (Loader::AskOn); the rows show it at once, so the next Check plans nothing more.
+    std::string failed;
+    for (const std::string& name : plan.off) {
+        std::string problem;
+        if (!loader_.AskOn(name, false, &problem)) failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+    }
     for (const std::string& name : plan.on) {
-        loader_.SetOn(name, true);
-        loader_.Move(name, -100000);  // first row: its size table wins
+        std::string problem;
+        if (!loader_.AskOn(name, true, &problem)) {
+            failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+            continue;
+        }
+        loader_.Move(name, -100000);  // first row: its size table wins (v4: the window's; the start's merge otherwise)
+    }
+    {
+        // Said once per plan: a plan the rows cannot take in (a switch refused, a move with no window) comes back at
+        // every Check, and its lines must not (rc1: one line 352k times).
+        std::string key = plan.why + "\n" + failed;
+        for (const std::string& n : plan.on) key += "\n+" + n;
+        for (const std::string& n : plan.off) key += "\n-" + n;
+        const std::lock_guard lock(mutex_);
+        if (key == switch_said_) return;
+        switch_said_ = std::move(key);
+    }
+    if (!failed.empty()) {
+        Say(plan.why + ": not switched (" + failed + ")");
+        return;
     }
     // Row 359: switched back to the seed this run plays (it was indexed at the start): nothing to restart for. The
     // "is ready" note and restart line of the seed taken back are not true any more.

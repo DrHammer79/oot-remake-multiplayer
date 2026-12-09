@@ -540,6 +540,7 @@ public:
 private:
     Want Wanted(bool* seed_locked) const;
     void Check();                         // settings -> Plan -> act (a setting's thread)
+    std::string switch_said_;             // Switch: the last plan it acted on and said (under mutex_), said once
     void Switch(const Plan& plan);        // the list's switches for a plan that builds nothing
     void Work(Plan plan, Want want);      // the worker: builds until the settings stop changing
     void Build(const Plan& plan, const Want& want);

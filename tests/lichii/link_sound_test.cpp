@@ -976,6 +976,24 @@ TEST_CASE("held effect: the module's tracker sends the repeat as a plain start o
     CHECK(TakeCaughtEffects().empty());
 }
 
+TEST_CASE("held effect: each key our Link's effects user plays is named once, and a held key's first repeat (owner5b U5)") {
+    Clean clean;
+    FakeGuest g;
+    constexpr std::uint64_t kOurEffects = 0x11000;
+    SetOurEffectUser(kOurEffects);
+    PutAsset(g, "U5_HeldKey");  // a name no other test plays (the once-only set lives for the whole run)
+    REQUIRE(OnEmit(kOurEffects, kCell, g.AsRead()));
+    REQUIRE(OnEmit(kOurEffects, kCell, g.AsRead()));  // the second start: no second line
+    TrackOurEffects("U5_HeldKey", ~std::uint64_t{0} / 2);
+    TrackOurEffects("U5_HeldKey", ~std::uint64_t{0} / 2 + kRefreshEveryMs);  // a second repeat: no second line
+    const auto lines = TakeProbeLines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "coop: link effect: our Link's effects user plays 'U5_HeldKey' (first time; owner5b U5)");
+    CHECK(lines[1] == "coop: link effect: held key 'U5_HeldKey' still played after 2 s: sent again every 2 s "
+                      "(design-nayru-puppet; first repeat)");
+    CHECK(TakeCaughtEffects().size() == 4);  // two starts, two repeats: sending is unchanged
+}
+
 TEST_CASE("held effect: a received repeat renews the started key's life (34 s with repeats is never stopped)") {
     FakeGuest g = Puppet();
     Player p = EffectPlayer();
