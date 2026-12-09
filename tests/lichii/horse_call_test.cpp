@@ -180,3 +180,57 @@ TEST_CASE("horse call: the hook asks for it where co-op registers her (EnsureEpo
     CHECK(hook.find("FollowHorseCall(") != std::string::npos);
     CHECK(hook.find("CoopCallerOrders::kHorseCall") != std::string::npos);
 }
+
+TEST_CASE("horse call: U14 probe reads the manager once per area and asks nothing") {
+    Asker a;
+    auto g = Game(1, 1 | kStateAsked);
+    Settle(a);
+    CHECK_FALSE(a.Step(g, false, 0, kMain));  // no probe: nothing
+    a.Probe("HyruleField_Adult");
+    CHECK(a.Probing());
+    Settle(a, true, true, kSettleFrames - 1);
+    CHECK_FALSE(a.Step(g, false, 0, kMain));  // not settled
+    Settle(a, false, true, 1);                // the live list does not read her: the count starts again
+    Settle(a);
+    auto c = a.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + 0xb3cc40);  // the getter only
+    g.Put<std::uint64_t>(kMgr + kMgrHorse, 0);
+    CHECK_FALSE(a.Step(g, true, kMgr, kMain));  // never the create
+    CHECK(NoteHas(a, "finds no horse here"));
+    CHECK_FALSE(a.Probing());
+    Settle(a);
+    CHECK_FALSE(a.Step(g, false, 0, kMain));  // once per area
+    a.Probe("LakeHylia_Adult");
+    g.Put<std::uint64_t>(kMgr + kMgrHorse, 0x1234);
+    Settle(a);
+    REQUIRE(a.Step(g, false, 0, kMain));
+    CHECK_FALSE(a.Step(g, true, kMgr, kMain));
+    CHECK(NoteHas(a, "finds her here"));
+    a.Probe("Kakariko");
+    auto blocked = Game(1, 1 | 0x500);
+    blocked.Put<std::uint64_t>(kMgr + kMgrHorse, 0x1234);
+    Settle(a);
+    REQUIRE(a.Step(blocked, false, 0, kMain));
+    CHECK_FALSE(a.Step(blocked, true, kMgr, kMain));
+    CHECK(NoteHas(a, "call block 1"));
+}
+
+TEST_CASE("horse call: U14 a want and a probe together: the want's ask wins, the probe comes after") {
+    Asker a;
+    auto g = Game();
+    a.Want();
+    a.Probe("HyruleField_Adult");
+    Settle(a);
+    REQUIRE(a.Step(g, false, 0, kMain));
+    auto c = a.Step(g, true, kMgr, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + 0x329c010);  // the ask
+    CHECK_FALSE(a.Step(g, true, 0, kMain));
+    CHECK_FALSE(a.Waiting());
+    CHECK(a.Probing());
+    Settle(a);
+    REQUIRE(a.Step(g, false, 0, kMain));
+    CHECK_FALSE(a.Step(g, true, kMgr, kMain));
+    CHECK(NoteHas(a, "Epona's Song in HyruleField_Adult"));
+}

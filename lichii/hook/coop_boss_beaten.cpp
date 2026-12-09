@@ -322,14 +322,20 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
         if (set == nullptr || Has(checked_, room)) {
             continue;
         }
+        const bool in_area = InDungeon(room, *scene) && near(room);
         if (InDungeon(room, *scene)) {
             if (near(room) && (!death_here || death_here(room))) {
+                // U14 (Discord 532: a player could not take the warp after a temple; no log of theirs): why the
+                // warp is not given yet in the boss's area. Once per boss.
+                Note(room, 10, std::string(set->boss) + ": beaten by the group; in its area the beaten set (its warp) "
+                                                        "waits while our own death of it may run here (U14)");
                 continue;  // in (or before) the boss room while our own death of it may run (D9): after it
             }
         } else if (KeptScene(room, *scene)) {
             continue;  // Ganondorf's and Ganon's end sequence: the next scene gives it
         }
         checked_.push_back(room);
+        const std::size_t before = out.size();
         for (const BeatenBool& b : set->bools) {
             const std::optional<std::uint32_t> now = read(b.hash);
             if (now && (*now != 0) != b.value) {
@@ -347,6 +353,12 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             } else if (std::find(set->below.begin(), set->below.end(), same->value) != set->below.end()) {
                 *same = Write{room, set->quest, true, set->step, set->quest_name};
             }
+        }
+        if (in_area) {
+            // U14: in the boss's area with no death of ours left to run: what the room's logic gets for its warp.
+            Note(room, 11, std::string(set->boss) + ": beaten by the group; in its area no death of ours can run: " +
+                               std::to_string(out.size() - before) +
+                               " flag writes given here, the room's logic makes the warp from them (U14)");
         }
     }
     return out;
