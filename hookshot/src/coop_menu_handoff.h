@@ -20,6 +20,7 @@
 #ifndef COOP_MENU_HANDOFF_H
 #define COOP_MENU_HANDOFF_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -47,6 +48,9 @@ struct Page {
     bool back_taken = false;                    // Back on it goes somewhere (a page, typing to end)
     bool empty_words_none = false;              // change/confirm/back "" go to Hookshot as NULL (no prompt)
     std::vector<CoopLookMenu::Shape> picture;   // the Customize page's picture (the Multiplayer tab only)
+    // design-menu-ux G6: CoopMenuTint 1..16's colours (0xRRGGBB, CoopPuppet::NameColor), set when a row has one; the v4
+    // window's `tint_rgb` (coop_ui_ipc_codec.h PageExtra). Filled on the main thread, read on the window's.
+    std::array<std::uint32_t, 16> player_rgb{};
 };
 
 // The events hos_coop_menu.h knows; any other is not queued and not taken.

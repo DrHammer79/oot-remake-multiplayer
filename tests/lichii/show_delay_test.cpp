@@ -25,3 +25,20 @@ TEST_CASE("show delay (hook): a player's delay is the floor until set, and reach
     CoopShowDelay::Set(5, 0);
     CHECK(Sync::BehindUs(5) == Sync::kBehindUs);
 }
+
+// interactions-smooth P6: the floor is 60 ms (each copy sooner on a LAN); the setting brings back the old 100 ms.
+// Enemy copies keep their own floor (Sync::kBehindUs 100 ms) and the LAN hit holds.
+TEST_CASE("show delay (hook): the floor is 60 ms, the setting brings the old 100 ms back") {
+    CHECK(CoopShowDelay::kFloorUs == 60'000);
+    CHECK(CoopShowDelay::FloorUs() == 60'000);
+    CoopShowDelay::Set(5, 70'000);  // a LAN's aim (age ~10 ms + the 60 ms margin): shown at it, not at 100
+    CHECK(CoopShowDelay::Us(5) == 70'000);
+    CHECK(Sync::BehindUs(5) == Sync::kBehindUs);
+    CHECK(Sync::AnswerHoldUs(Sync::kHitNoWakeUs, 5) == Sync::kHitNoWakeUs);
+    CoopShowDelay::SetFloor(coop::presence::floor_from_ms("100"));  // the stutter fallback
+    CHECK(CoopShowDelay::Us(5) == 100'000);
+    CHECK(CoopShowDelay::Us(0) == 100'000);
+    CoopShowDelay::SetFloor(CoopShowDelay::kFloorUs);
+    CoopShowDelay::Set(5, 0);
+    CHECK(CoopShowDelay::Us(5) == 60'000);
+}

@@ -66,6 +66,22 @@ $here = $PSScriptRoot
 . (Join-Path $here 'kit_pack.ps1')   # (the puppet pack tool's part: Copy-KitPack, Test-KitPackData)
 . (Join-Path $here 'kit_deps.ps1')   # (the licences of fmt and ENet: where the build's CMakeCache says their sources are)
 function Copy-Text([string]$From, [string]$To) { Copy-KitText $From $To $Port }
+# The Squadala window mod's stamp, as tools/squadala_ui_mod.py stamp() makes it: SHA-256 of the lines
+# "<file sha256>  <path>`n" of mods/squadala-ui's files (paths with '/', ordinal order, types/node_modules/__pycache__ left out).
+function Get-KitSquadalaUiStamp([string]$Root) {
+    $skip = @('types', 'node_modules', '__pycache__')
+    $base = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\', '/')
+    $rels = New-Object System.Collections.Generic.List[string]
+    $walk = { param($d) foreach ($i in Get-ChildItem -LiteralPath $d -Force) {
+        if ($i.PSIsContainer) { if ($skip -notcontains $i.Name) { & $walk $i.FullName } }
+        else { $rels.Add($i.FullName.Substring($base.Length + 1).Replace('\', '/')) } } }
+    & $walk $base
+    $arr = $rels.ToArray(); [Array]::Sort($arr, [StringComparer]::Ordinal)
+    $text = ($arr | ForEach-Object { "$((Get-FileHash -LiteralPath (Join-Path $base $_) -Algorithm SHA256).Hash.ToLowerInvariant())  $_`n" }) -join ''
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return (($sha.ComputeHash((New-Object System.Text.UTF8Encoding($false)).GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) -join '') }
+    finally { $sha.Dispose() }
+}
 function Invoke-Git([string]$Dir) {
     $out = & git.exe -C $Dir @args 2>$null
     if ($LASTEXITCODE -ne 0) { return '' }
@@ -170,6 +186,12 @@ if ($Builders) {
     if ($bl.v -ne 1 -or -not $bl.url -or "$($bl.platforms.'windows-x64'.full.sha256)" -notmatch '^[0-9a-f]{64}$' -or -not "$($bl.longshot.tag)") {
         throw "$Builders is not a squadala-builders.json with a windows-x64 program (the squadala-builder workflow's manifest)"
     }
+    # (owner5b 5a: a builder made without game/mods/squadala starts no Squadala window; its list says which mod it has)
+    $uiWant = Get-KitSquadalaUiStamp (Join-Path $repo 'mods\squadala-ui')
+    if ("$($bl.squadala_ui)" -ne $uiWant) {
+        $had = if ("$($bl.squadala_ui)") { "the Squadala window of another mods/squadala-ui ($($bl.squadala_ui))" } else { 'no Squadala window (no squadala_ui: system/squadala not in it)' }
+        throw "$Builders's builder has $had; this repo's is $uiWant. Run the squadala-builder workflow on this commit and use its list."
+    }
     Copy-Text $Builders (Join-Path $kit 'scripts\squadala-builders.json')
     Copy-Text (Join-Path $src 'scripts\longshot-delta.ps1') (Join-Path $kit 'scripts\longshot-delta.ps1')
     $zl = @(((Get-Content -LiteralPath (Join-Path $repo 'hookshot\PIN-v4') | Where-Object { $_ -like 'zstd-windows-x64=*' }) -replace '^zstd-windows-x64=', '') -split '\s+')
@@ -219,8 +241,8 @@ for ($d = Split-Path -Parent $HookshotDll; $d -and -not $formsCache; $d = Split-
 }
 if ($formsCache -and (Select-String -LiteralPath $formsCache -Pattern '^COOP_ENEMY_FORMS_BUILT:BOOL=(ON|1|TRUE|YES)$' -Quiet)) {
     [System.IO.File]::WriteAllLines((Join-Path $hsKit 'ENEMY-FORMS.txt'), [string[]]@(
-        'This kit''s hookshot_coop.dll was built with enemy forms in (COOP_ENEMY_FORMS_BUILT=ON): a row 342 test kit.',
-        'Its puppet pack is made with --enemy-forms. Normal kits have no such file.'))
+        'This kit''s hookshot_coop.dll has the enemy forms built in (COOP_ENEMY_FORMS_BUILT=ON), so its puppet pack is made with --enemy-forms.',
+        'The forms are off at the start: turn them on in the pause menu, Mods > Enemy forms (in co-op the host''s choice counts).'))
     Write-Host "Enemy forms: ON in this module ($formsCache): hookshot\ENEMY-FORMS.txt written."
 }
 

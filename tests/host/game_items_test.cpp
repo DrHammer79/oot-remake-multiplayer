@@ -1817,6 +1817,19 @@ TEST_CASE("items: the adult trade's tables are the game's names, in its order (r
   }
 }
 
+TEST_CASE("items: a Claim Check step with no wait start gets one, a game's own stamp is kept (U15)") {
+  namespace trade = coop::host::trade;
+  CHECK(coop::host::flag_hash("GetSwordBigGoron_ElapsedTime") == trade::kClaimStamp);
+  CHECK(coop::host::flag_hash("Step11") == trade::kStepClaimCheck);
+  using U = std::optional<std::uint32_t>;
+  CHECK(coop::host::trade_claim_stamp_due(trade::kStepClaimCheck, U{0}));            // Step11 from the mirror
+  CHECK_FALSE(coop::host::trade_claim_stamp_due(trade::kStepClaimCheck, U{4321}));   // Biggoron's own scene ran
+  CHECK_FALSE(coop::host::trade_claim_stamp_due(trade::kStepClaimCheck, std::nullopt));  // unread
+  CHECK_FALSE(coop::host::trade_claim_stamp_due(std::nullopt, U{0}));
+  CHECK_FALSE(coop::host::trade_claim_stamp_due(step_hash("Step10"), U{0}));          // Eye Drops: no wait yet
+  CHECK_FALSE(coop::host::trade_claim_stamp_due(step_hash("Complete"), U{0}));        // the sword is had
+}
+
 TEST_CASE("items: a trade item another player handed on brings our trade step to it (row 117)") {
   namespace trade = coop::host::trade;
   // The chain: a player who never traded (Ready) holds whatever the mirror

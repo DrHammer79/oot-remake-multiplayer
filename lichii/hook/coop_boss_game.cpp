@@ -794,6 +794,10 @@ bool DeathMayRun(std::uint8_t boss) {
     return TheGlue().scenes.DeathMayRun(boss);
 }
 
+const char* DeathHold(std::uint8_t boss) {
+    return TheGlue().scenes.DeathHold(boss);
+}
+
 std::vector<std::string> TakeLines() {
     return std::exchange(TheGlue().lines, {});
 }
