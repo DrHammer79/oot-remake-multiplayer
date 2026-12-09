@@ -45,6 +45,8 @@ class Sim:
         self.turn_frames = 0
         self.held = 0
         self.wall_x = None
+        self.appear_at = None      # the horse enters the world list at this frame
+        self.block = None          # (x0, x1, z_max): walking on foot into it is stopped when z < z_max
 
     def swimming(self):
         return self.shore is not None and self.pos[0] < self.shore
@@ -74,8 +76,11 @@ class Sim:
                 way = self.last_yaw
             if way is not None:
                 speed = 0.3 if self.riding else 0.15
-                self.pos[0] += speed * math.sin(math.radians(way))
-                self.pos[2] += speed * math.cos(math.radians(way))
+                nx = self.pos[0] + speed * math.sin(math.radians(way))
+                nz = self.pos[2] + speed * math.cos(math.radians(way))
+                if not (self.block and not self.riding and self.block[0] <= nx <= self.block[1]
+                        and abs(nz) < self.block[2]):
+                    self.pos[0], self.pos[2] = nx, nz
                 if self.riding and self.wall_x is not None:
                     self.pos[0] = min(self.pos[0], self.wall_x)
                 if self.riding:
@@ -115,7 +120,7 @@ class Sim:
 
     def world(self):
         actors = []
-        if self.horse:
+        if self.horse and (self.appear_at is None or self.frame >= self.appear_at):
             actors.append({"id": 7, "name": ks.EPONA, "pos": list(self.horse),
                            "dist": math.dist(self.pos, self.horse)})
         return {"frame": self.frame, "world": {"frame": self.frame, "why": None, "actors": actors}}
@@ -163,6 +168,31 @@ class KitSwimTest(unittest.TestCase):
             ks.WALK_FRAMES_PER_M, ks.WALK_SLACK = old
         self.assertEqual(out["result"], "not reached", out)
         self.assertIn("m away, could not reach", out["reason"])
+
+    def test_mount_waits_for_a_called_horse(self):
+        # NEXT111b: Epona entered the world list about 400 frames after the song; the first mount said no horse.
+        g = Sim(horse=(5.0, 0.0, 0.0))
+        g.appear_at = g.frame + 400
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "mounted", out)
+        g = Sim(horse=(5.0, 0.0, 0.0))
+        g.appear_at = g.frame + 5000
+        self.assertEqual(ks.mount(g)["result"], "no horse")
+
+    def test_mount_sidesteps_a_blocking_rock_and_says_where_it_is_stuck(self):
+        # NEXT111b: stuck at (184, 310) with rocks between Link and Epona.
+        g = Sim(horse=(20.0, 0.0, 0.0))
+        g.block = (8.0, 9.0, 2.0)
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "mounted", out)
+        self.assertGreaterEqual(out.get("sidesteps", 0), 1)
+        g = Sim(horse=(20.0, 0.0, 0.0))
+        g.block = (8.0, 9.0, 1000.0)   # a wall: no way round
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "not reached", out)
+        self.assertIn("stuck at", out["reason"])
+        self.assertIn("epona", out["reason"])
+        self.assertEqual(out["sidesteps"], 2)
 
     def test_ride_follows_the_horse_and_dismount_waits_for_her_to_stand(self):
         # #388 in the game: Link's sampled pos stayed at the mount point while ridden (ride said 'stuck'), and A while
