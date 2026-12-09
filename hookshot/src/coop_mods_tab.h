@@ -73,11 +73,12 @@ public:
     CoopPauseMenu::View view() const;
 
 private:
-    enum class Act { kNone, kNote, kMod, kOn, kUp, kDown, kSetting, kAbout, kReset };
+    enum class Act { kNone, kNote, kMod, kOn, kSetting, kAbout, kReset };
     struct Line {
         CoopPauseMenu::Row row;
         Act act = Act::kNone;
         std::string name;  // kMod: the mod; kSetting: the setting's key
+        std::string mod;   // kSetting on the list (Enemy forms' own row): its mod; empty: the page's mod (mod_)
         std::string help;
         std::size_t pages = 0;   // kAbout: how many pages its text has
         bool own_help = false;   // the help is a mod author's own text: never looked up in the translation table

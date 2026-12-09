@@ -68,7 +68,9 @@ WANT_TRY = ("welcomed", "refused", "none")
 JOINED = "coop: welcomed as player"
 # hookshot.py TEST_GAME_DEFAULTS (the same pairs; tests/test_hs_steps.py checks): each game its own save, and no
 # "The game crashed last time" page on the title to take the load's A presses.
-TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"))
+# (HOS_LOG_ALL: Longshot patch 0084 / v4 0039 write every log line, the digest's included, as before: a release game's
+# log holds back repeated statistics)
+TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"), ("HOS_LOG_ALL", "1"))
 LIVE = re.compile(r"coop: objects: ([+-]) (CoopPuppet_\w+|Dm_Npc_Navi) (0x[0-9a-f]+)")
 # Lines the module says once per game process, checked in every game's log after the steps (row 267: the list
 # head was said at every object scan, 43% of a tester's 190 MB log). A game process starts with "coop: build".
