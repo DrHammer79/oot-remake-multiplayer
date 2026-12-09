@@ -1733,7 +1733,7 @@ TEST_CASE("time of day has its number, channel and layout") {
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<TimeOfDay>(back).seconds == 0x01020304 % kSecondsPerDay);
-  // Issue 385: the test gate bit (protocol 22) goes through with the jump bit.
+  // Issue 385: the test gate bit (protocol 24) goes through with the jump bit.
   const std::uint8_t both = time_of_day::jump | time_of_day::test_gate;
   REQUIRE(decode(must_encode(TimeOfDay{0, 0, both}), back) == Error::none);
   CHECK(std::get<TimeOfDay>(back).flags == both);
