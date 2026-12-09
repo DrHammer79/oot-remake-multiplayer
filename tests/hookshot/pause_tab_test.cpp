@@ -2987,6 +2987,32 @@ TEST_CASE("pause tab: the list's lines move up one place and the heading's pane 
     CHECK_FALSE(FootHeadingPlaces(same, all).ok);
 }
 
+TEST_CASE("pause tab (owner6): the buttons' column panel stands behind its title and help too, rows or none") {
+    CHECK(ColumnPanelShown(0b1, false, false));     // (rows: as before)
+    CHECK(ColumnPanelShown(0, true, false));        // (the Mods tab: no rows, its title in the column)
+    CHECK(ColumnPanelShown(0, false, true));        // (its help under where the rows stand)
+    CHECK(ColumnPanelShown(0, true, true));
+    CHECK_FALSE(ColumnPanelShown(0, false, false)); // (nothing in the column: no empty panel)
+}
+
+TEST_CASE("pause tab (owner6): in co-op's own menus' lists the frame goes only on a line that can be picked") {
+    const std::uint32_t pickable = 0b0110;          // (lines 1 and 2; 0 the foot heading, 3 a note)
+    CHECK(FramedLine(1, pickable, true) == 1);
+    CHECK(FramedLine(2, pickable, true) == 2);
+    CHECK(FramedLine(0, pickable, true) == -1);     // (the heading)
+    CHECK(FramedLine(3, pickable, true) == -1);     // (a note)
+    CHECK(FramedLine(5, pickable, true) == -1);     // (an empty pane)
+    CHECK(FramedLine(-1, pickable, true) == -1);
+    CHECK(FramedLine(40, ~0u, true) == -1);
+    CHECK(FramedLine(3, pickable, false) == 3);     // (the page's own lists: as the Page picks)
+    CHECK(FramedLine(-1, pickable, false) == -1);
+    // (owner6 review: the bright line is the framed one: a heading the menu reports picked is neither framed nor lit)
+    CHECK(MinusLineAlpha(0, pickable, FramedLine(0, pickable, true), true) == 0.7f);
+    CHECK(MinusLineAlpha(3, pickable, FramedLine(3, pickable, true), true) == 0.55f);
+    CHECK(MinusLineAlpha(1, pickable, FramedLine(1, pickable, true), true) == 1.0f);
+    CHECK(MinusLineAlpha(2, pickable, FramedLine(1, pickable, true), true) == 0.45f);
+}
+
 TEST_CASE("pause tab: the list's card shows while any line shows (the chat's too), not behind the note box (row 339b)") {
     std::vector<ListLine> lines(kListRows);   // (a list with one line shown)
     lines[1].name = "Mido's game";

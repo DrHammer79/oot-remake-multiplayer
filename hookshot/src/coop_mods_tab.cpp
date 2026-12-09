@@ -399,6 +399,35 @@ std::vector<Tab::Line> Tab::Lines() const {
             Line l;
             // (the others' title, version and text are the mod author's own; the kit's own two have table lines)
             const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;
+            if (m.id == CoopFormsSwitch::kId) {
+                // owner6 (2026-12-09: "the enemy form toggle doesn't do anything ... a button that says on and then you
+                // have to scroll down to another enemy form button"): its one control is its row here, the switch
+                // itself (its setting "on"; in co-op the host's, locked on a guest's), not a Settings button to a
+                // page with the mod's pinned On row above the real toggle. No page: A, Left / Right or a click set it.
+                bool found = false;
+                for (const CoopMods::SettingRow& s : src_.loader->Settings(m.name)) {
+                    if (s.setting.key != CoopFormsSwitch::kKey) continue;
+                    found = true;
+                    l.row = Make(m.title, "", RowKind::kToggle);
+                    l.row.own_name = false;   // (the kit's: its name has table lines)
+                    l.row.on = CoopFormsSwitch::On(s.value);
+                    l.row.fixed = s.locked;
+                    l.act = Act::kSetting;
+                    l.name = s.setting.key;
+                    l.mod = m.name;
+                    if (s.locked) {
+                        l.help = "In this co-op game the host sets this.";
+                    } else {
+                        const std::vector<std::string>& about = AboutPages(AboutText(m, kit));
+                        l.help = about.empty() ? std::string() : about.front();
+                        l.own_help = true;   // (already in the player's language)
+                    }
+                }
+                if (found) {
+                    out.push_back(std::move(l));
+                    continue;
+                }
+            }
             if (m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId) {
                 // The randomizer's row is its name and a Settings button: its own switch ("Randomizer") is on its
                 // page, so an Off / On here (the mod's) would read as the randomizer's. The same for Enemy forms
@@ -456,9 +485,14 @@ std::vector<Tab::Line> Tab::Lines() const {
     if (m.id == CoopRando::kId && src_.rando) {
         if (std::string r = src_.rando(); !r.empty()) note("Randomizer: " + r);
     }
+    // owner6 (2026-12-09, "buttons that don't do anything"): an About of one page is no row (A on it did nothing);
+    // its text is the help of the page's rows with none of their own, and goes before the On row's.
+    std::string about_once;
+    const std::size_t about_at = out.size();   // (where the About row stands; its text as notes here when no row takes it)
     {   // About: the note, then the description, a page of the help box at a time (A or Left / Right turns the page)
         const std::vector<std::string>& pages = AboutPages(AboutText(m, kit));
-        if (!pages.empty()) {
+        if (pages.size() == 1) about_once = pages.front();
+        if (pages.size() > 1) {
             const std::size_t at = std::min(about_page_, pages.size() - 1);
             Line a;
             a.row = Make("About", pages.size() > 1 ? std::to_string(at + 1) + "/" + std::to_string(pages.size()) : "",
@@ -470,22 +504,17 @@ std::vector<Tab::Line> Tab::Lines() const {
             out.push_back(std::move(a));
         }
     }
-    Line on;
-    on.row = Make("On", "", RowKind::kToggle);
-    on.row.on = m.on;
-    on.row.fixed = !m.can_switch;
-    on.act = Act::kOn;
-    on.help = m.can_switch ? "Off: the game leaves this mod out from its next start." : std::string();
-    out.push_back(on);
-    for (const auto& [act, name, help] :
-         {std::tuple{Act::kUp, "Move up", "Up: it wins a file it shares with the mods under it."},
-          std::tuple{Act::kDown, "Move down", "Down: the mods above it win a file they share."}}) {
-        Line l;
-        l.row = Make(name, "", RowKind::kAction);
-        l.row.fixed = !m.can_move;
-        l.act = act;
-        l.help = help;
-        out.push_back(l);
+    // owner6 (2026-12-09): no row here that does nothing. The kit's own mods (the randomizer, Enemy forms) are pinned
+    // on: their switch is their own setting below, so a mod On row (fixed) was a second, dead control. No Move up /
+    // Move down either ("they don't do anything": the Squadala window's list is the order a v4 game plays).
+    // owner6: a mod that cannot be switched has no On row (A on it did nothing): its state shows on its list row
+    if (!kit && m.can_switch) {
+        Line on;
+        on.row = Make("On", "", RowKind::kToggle);
+        on.row.on = m.on;
+        on.act = Act::kOn;
+        on.help = "Off: the game leaves this mod out from its next start.";
+        out.push_back(on);
     }
     const std::vector<CoopMods::SettingRow> settings = src_.loader->Settings(mod_);
     if (!settings.empty()) {
@@ -548,6 +577,31 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.own_help = true;
         }
         out.push_back(std::move(l));
+    }
+    if (!about_once.empty()) {
+        bool taken = false;
+        for (Line& l : out) {
+            if (!Selectable(l)) continue;
+            if (l.help.empty()) {
+                l.help = about_once, l.own_help = true, taken = true;
+            } else if (l.act == Act::kOn) {   // (its own line is the table's: put in the player's language first)
+                l.help = about_once + " " + (l.own_help ? l.help : CoopI18n::Tr(l.help)), l.own_help = true, taken = true;
+            }
+        }
+        // (owner6 review: no row took it: a mod that cannot be switched and has no settings, or whose rows all have
+        // their own help, as the randomizer's. Its note (why it is fixed) and description then stand on the page as
+        // notes where the About row was, so the page never loses them and is never only its title.)
+        if (!taken) {
+            std::vector<Line> notes;
+            for (const std::string& line : NoteLines(about_once)) {
+                Line n;
+                n.row = Make(line, "", RowKind::kNote);
+                n.row.own_name = true;   // (a mod's own words, or already in the player's language)
+                n.act = Act::kNote;
+                notes.push_back(std::move(n));
+            }
+            out.insert(out.begin() + static_cast<std::ptrdiff_t>(about_at), notes.begin(), notes.end());
+        }
     }
     return out;
 }
@@ -628,7 +682,8 @@ void Tab::Change(const Line& l, int step) {
         if (l.pages > 1) about_page_ = (about_page_ + l.pages + static_cast<std::size_t>(step > 0 ? 1 : l.pages - 1)) % l.pages;
         break;
     case Act::kSetting: {
-        for (const CoopMods::SettingRow& s : loader.Settings(mod_)) {
+        const std::string mod = l.mod.empty() ? mod_ : l.mod;   // (Enemy forms' row on the list: its own mod)
+        for (const CoopMods::SettingRow& s : loader.Settings(mod)) {
             if (s.setting.key != l.name) continue;
             if (s.locked) {
                 ok = false;
@@ -660,10 +715,10 @@ void Tab::Change(const Line& l, int step) {
                 if (value == s.value) {
                     DropPending();   // back on the value set: nothing to confirm
                 } else {
-                    pending_mod_ = mod_, pending_key_ = l.name, pending_value_ = value, pending_base_ = s.value;
+                    pending_mod_ = mod, pending_key_ = l.name, pending_value_ = value, pending_base_ = s.value;
                 }
             } else if (value != s.value) {
-                ok = loader.Set(mod_, l.name, value, &problem);
+                ok = loader.Set(mod, l.name, value, &problem);
             }
         }
         break;
@@ -700,10 +755,6 @@ void Tab::Decide(const Line& l) {
             Say("Resetting the game...");
             if (restart_) restart_();
         }
-        return;
-    case Act::kUp:
-    case Act::kDown:
-        if (!src_.loader->Move(mod_, l.act == Act::kUp ? -1 : 1, &problem)) Say(problem);
         return;
     case Act::kSetting:
         if (l.row.fixed) {
