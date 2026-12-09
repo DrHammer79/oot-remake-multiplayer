@@ -304,7 +304,7 @@ std::optional<std::uint32_t> DressNext() {
 
 // assign: the values of PlayerStatus.AssignableItem.Child / .Adult (Enum,
 // GameDataList of build e0f3ccfaf50065ae).
-bool AssignableItem(std::string_view name) {
+static const std::string_view* AssignableValues(std::size_t& count) {
     static constexpr std::string_view kValues[] = {
         "Empty", "DekuStick", "DekuNut", "Bomb", "Boomerang", "SlingShot", "Hookshot",
         "Longshot", "Hammer", "GlassTruth", "Bombchu", "DinFire", "FaroreWind", "NayruLove",
@@ -315,8 +315,15 @@ bool AssignableItem(std::string_view name) {
         "PoacherSaw", "BrokenSword", "Prescription", "EyeballFrog", "EyeDrop", "ClaimCheck",
         "SheikahWarp", "FireArrow", "IceArrow", "LightArrow", "ScrubBusinessSeed", "BottleE",
         "Amiibo", "SinkLure", "NormalLure"};
-    for (const std::string_view v : kValues) {
-        if (v == name) return true;
+    count = std::size(kValues);
+    return kValues;
+}
+
+bool AssignableItem(std::string_view name) {
+    std::size_t count = 0;
+    const std::string_view* values = AssignableValues(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (values[i] == name) return true;
     }
     return false;
 }
@@ -1434,6 +1441,24 @@ std::optional<std::string> FlagText(Core::System& system, std::string_view name)
     PlayerXZ(system);
     CoopHook::EmulatorMemory memory(system.ApplicationMemory(), g_state.main);
     return coop::host::GameFlags(memory).get_string64(coop::host::flag_hash(std::string(name)));
+}
+
+// The item on the button for an age ("Child" or "Adult"): PlayerStatus.AssignableItem.<age>, an Enum whose value is the
+// flag_hash of the value's name (GameFlags::get_enum, the getter `assign` writes through), found again in the value list
+// above. "Empty" for the Empty value; nothing when the flag is unreadable or holds a name not in the list.
+std::optional<std::string> AssignedItem(Core::System& system, std::string_view age) {
+    std::lock_guard play_lock(g_play_mu);
+    PlayerXZ(system);
+    CoopHook::EmulatorMemory memory(system.ApplicationMemory(), g_state.main);
+    const auto value = coop::host::GameFlags(memory).get_enum(
+        coop::host::flag_hash("PlayerStatus.AssignableItem." + std::string(age)));
+    if (!value) return std::nullopt;
+    std::size_t count = 0;
+    const std::string_view* names = AssignableValues(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (coop::host::flag_hash(std::string(names[i])) == *value) return std::string(names[i]);
+    }
+    return std::nullopt;
 }
 
 namespace {
