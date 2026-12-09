@@ -171,6 +171,16 @@ TEST_CASE("navi state: design-form-attack B1: NaviTarget reads Navi's own manage
     CHECK(NaviTargetPlayer(read, 0, bodies) == 0);
 }
 
+TEST_CASE("navi state: fix-owner5b-u6: a player is our Navi's target only while ZL holds the lock (LockingOn 1)") {
+    const NaviLock on_p1{true, 0x318, 1};
+    CHECK(HeldPlayer(on_p1, std::nullopt) == 0);              // LockingOn unread (no Navi, a load)
+    CHECK(HeldPlayer(on_p1, std::optional<std::int32_t>{0}) == 0);  // her own pick, no ZL: she stays by our Link
+    CHECK(HeldPlayer(on_p1, std::optional<std::int32_t>{1}) == 1);  // ZL on P1's body
+    const NaviLock on_enemy{true, 0x999, 0};
+    CHECK(HeldPlayer(on_enemy, std::optional<std::int32_t>{1}) == 0);  // ZL on an enemy: no player
+    CHECK(HeldPlayer(NaviLock{}, std::optional<std::int32_t>{1}) == 0);
+}
+
 TEST_CASE("navi state: design-form-attack B1: the target line names both ids, once per change, never solo") {
     TargetLog log;
     NaviLock t{true, 0x1a2, 2};

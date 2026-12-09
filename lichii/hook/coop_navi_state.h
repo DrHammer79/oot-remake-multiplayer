@@ -205,6 +205,15 @@ NaviLock NaviTarget(Read&& read, std::uint64_t main_base, const std::vector<Body
     t.player = PlayerOfLock(id, bodies);
     return t;
 }
+// fix-owner5b-u6 (owner5b symptom 4, "P2 has no fairy"): the manager picks a near player's body as her target by
+// itself, with no ZL held (owner5b logs: "navi state: ours type 3 lock 0 target P1", P2 74 times against 11 with
+// lock 1). Counting that pick as a lock put the Enemy override on (coop_navi_override.h) and sent a NAVI_STATE target,
+// so each player's Navi sat over the OTHER player's head whenever they stood near, on every screen: no fairy by her
+// own Link. A player is our Navi's target only while ZL holds a lock: her own LockingOn reads 1 (the live-lock rule of
+// CoopFormAnchor::LiveLock). Unread LockingOn (no Navi, a load) or 0: no player.
+inline std::uint8_t HeldPlayer(const NaviLock& t, std::optional<std::int32_t> locking_on) {
+    return locking_on && *locking_on != 0 ? t.player : 0;
+}
 template <class Read>
 std::uint8_t NaviTargetPlayer(Read&& read, std::uint64_t main_base, const std::vector<Body>& bodies) {
     return NaviTarget(read, main_base, bodies).player;

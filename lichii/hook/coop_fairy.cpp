@@ -1156,7 +1156,25 @@ CoopNaviState::NaviLock NaviLockNow(CoopPuppet::Guest& guest, std::uint64_t main
 }  // namespace
 
 std::uint8_t NaviTargetNow(CoopPuppet::Guest& guest, std::uint64_t main_base) {
-    return NaviLockNow(guest, main_base).player;
+    const CoopNaviState::NaviLock t = NaviLockNow(guest, main_base);
+    const std::optional<std::int32_t> locking_on = OwnLockingOn();
+    const std::uint8_t player = CoopNaviState::HeldPlayer(t, locking_on);
+    // fix-owner5b-u6: one line each time her own pick of a player's body is or stops being held back (no ZL lock).
+    // One caller (coop_objects.cpp NaviOverrideFrame, calc thread).
+    static std::uint8_t held_back = 0;
+    const std::uint8_t now_held_back = player == 0 ? t.player : 0;
+    if (now_held_back != held_back) {
+        if (now_held_back != 0) {
+            LOG_INFO(Core, "coop: navi target: P{}'s body is Navi's own pick with no ZL lock (LockingOn {}): no Enemy "
+                     "override and no NAVI_STATE target, she stays by our Link (owner5b u6)", now_held_back,
+                     locking_on ? std::to_string(*locking_on) : std::string("unread"));
+        } else {
+            LOG_INFO(Core, "coop: navi target: P{}'s body no longer held back ({})", held_back,
+                     player != 0 ? "ZL locks on it" : "she picked something else");
+        }
+        held_back = now_held_back;
+    }
+    return player;
 }
 
 namespace {
@@ -1165,7 +1183,7 @@ namespace {
 // them: [[xlink+0x70]+0x98][index]) sent as NAVI_STATE. The indices are found by name, read only, once per Navi actor
 // (again at most every Wings::kSearchMs while one is missing). No Navi, or one not read: no target (None).
 // Phase 2: while our Navi's own target (design-form-attack B1: the Navi manager's target id, NaviTargetNow) is a body
-// of another player (any of their live _Pvp bodies), `target` is that player and `rel` her place minus their body as
+// held by a ZL lock (fix-owner5b-u6: CoopNaviState::HeldPlayer) of another player (any of their live _Pvp bodies), `target` is that player and `rel` her place minus their body as
 // SHOWN here (CoopPuppet::ShownBodyPlace), the body every other screen anchors her to.
 
 void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session* session, std::uint64_t main_base,
@@ -1221,7 +1239,8 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
             LOG_INFO(Core, "{}", *line);
         }
     }
-    if (const std::uint8_t target = lock.player; target != 0) {
+    // fix-owner5b-u6: a player only while ZL holds the lock (her LockingOn, read just above), never her own pick.
+    if (const std::uint8_t target = CoopNaviState::HeldPlayer(lock, values[CoopNaviState::kLockingOn]); target != 0) {
         now = CoopNaviState::WithTarget(now, target, seen.position, CoopPuppet::ShownBodyPlace(target));
         if (now.target == 0 && s.logged_no_body != target) {
             s.logged_no_body = target;
