@@ -165,13 +165,16 @@ struct PictureScreen {
     const char* name;            // the screen's name
     std::uint32_t hash;          // MurmurHash3 x86_32 seed 0 of `name` (docs/game-ui.md:113-121), as SeqOneShotCloseScreen
     MenuKind backdrop_of;        // the menu kind whose open sequence shows it (kNone: opened with no menu kind)
+    MenuKind with = MenuKind::kNone;   // a menu's own screen (design-pause-live-world phase 2): its rows count only by its
+                                       // own open state and only while that menu kind is in front; never a lone line
 };
-inline constexpr std::array<PictureScreen, 5> kPictureScreens{{
-    {"MenuBG_00", 0xf5b7168bu, MenuKind::kMenu},        // + and - menus (PlusMinusPauseCapture)
-    {"ShortCutBG_00", 0xc5a49707u, MenuKind::kQuick},   // R item choice and the ocarina's notes
-    {"SystemBG_00", 0x41d368beu, MenuKind::kNone},      // System page dialogs (back to title, reset options, amiibo, notes)
-    {"MessageLog_01", 0x8f87396du, MenuKind::kNone},    // the message log (Event.module)
-    {"EnemyInfo_00", 0x94d1edb3u, MenuKind::kNone},     // enemy info (OnLoadBancParam; not Resident)
+inline constexpr std::array<PictureScreen, 6> kPictureScreens{{
+    {"MenuBG_00", 0xf5b7168bu, MenuKind::kMenu, MenuKind::kNone},        // + and - menus (PlusMinusPauseCapture)
+    {"ShortCutBG_00", 0xc5a49707u, MenuKind::kQuick, MenuKind::kNone},   // R item choice and the ocarina's notes
+    {"SystemBG_00", 0x41d368beu, MenuKind::kNone, MenuKind::kNone},      // System page dialogs (title, reset, ...)
+    {"MessageLog_01", 0x8f87396du, MenuKind::kNone, MenuKind::kNone},    // the message log (Event.module)
+    {"EnemyInfo_00", 0x94d1edb3u, MenuKind::kNone, MenuKind::kNone},     // enemy info (OnLoadBancParam; not Resident)
+    {"PlusMenu_00", 0xc0a4dec4u, MenuKind::kNone, MenuKind::kMenu},   // the + menu's pages (Resident; docs/game-ui.md:118)
 }};
 struct PicturePane {
     std::uint8_t screen;         // index in kPictureScreens
@@ -180,8 +183,18 @@ struct PicturePane {
                                  // session falls back to 0.12.0's pause (live picture iff the world runs); any other row
                                  // not found is skipped and logged once, the others work (design section 6 fallback)
 };
-// Phase 1 = 10 rows (Q2 a: fully clear, the noise / gradient darkening goes too). Phase 2 adds up to 4 (Equipment fades).
-inline constexpr std::array<PicturePane, 10> kPicturePanes{{
+// Phase 1 = 10 rows (Q2 a: fully clear, the noise / gradient darkening goes too). Phase 2 = 2 rows, the Equipment fades.
+// Phase 2's read (design C1 step 1; dump/romfs Common blarc, MenuBG_00.buil + PlusMenu_00.buil, read 2026-12-08 with
+// tools/puppet_pack ui_pack + byte reads of the pane / material / animation records; no game bytes kept):
+// - P_Equipment3DFade_00 (MenuBG_00, and PlusMenu_00 under N_3DFade_01): 3840x2160, a material with NO texture (MenuBG_00
+//   material 1 of 3, between _CapturePane_0's and DecoNoise_00's; PlusMenu_00 material 2, between _CapturePane_1's and
+//   Gradation128_00's): a plain full-screen fill over the world, drawn above the frozen picture and under the panels.
+//   MenuBG_00's two-frame IsMask animation and PlusMenu_00's page steps (CollectToEquip, ItemToEquip, ...) move it with
+//   the same curve kind as In/Out, which move alpha (design rejected d): its visible bit is ours. Hidden on EVERY page
+//   (where the game keeps it clear, hiding it changes nothing), so no page test and no race at a page change.
+// - P_3DFade_01/02 (PlusMenu_00, 1680x2000 at x -1080/+1080): draw C_3DFade_00/01's captures (_CapturePane_0/1) of the
+//   3D model; ActorFade takes them 1 -> 0 in 15 frames at a page change: the old model's fade, not a cover. Kept.
+inline constexpr std::array<PicturePane, 12> kPicturePanes{{
     {0, "P_Capture_00", true},           // MenuBG_00: the frozen picture (MultiFilter)
     {1, "P_CaptureBG_00", true},         // ShortCutBG_00: the frozen picture
     {1, "P_CaptureClearBG_00", true},
@@ -192,6 +205,8 @@ inline constexpr std::array<PicturePane, 10> kPicturePanes{{
     {3, "P_Capture_00", false},          // MessageLog_01: picture + noise
     {3, "P_Noise_00", false},
     {4, "P_Capture_00", false},          // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
+    {0, "P_Equipment3DFade_00", false},  // MenuBG_00: the Equipment page's plain fill (phase 2)
+    {5, "P_Equipment3DFade_00", false},  // PlusMenu_00: the same fill on the pages' own layout (phase 2)
 }};
 // bit i = kPicturePanes[i]. A 17th row needs std::uint32_t (review B4).
 using PaneSet = std::uint16_t;
@@ -224,6 +239,17 @@ constexpr ScreenSet BackdropScreens(MenuKind k) {
     if (k != MenuKind::kMenu && k != MenuKind::kQuick) return 0;
     for (std::size_t i = 0; i < kPictureScreens.size(); ++i) {
         if (kPictureScreens[i].backdrop_of == k) s = static_cast<ScreenSet>(s | (1u << i));
+    }
+    return s;
+}
+// The screens that come with a menu kind (`with`): all of them (k = kNone), or those of the kind in front.
+constexpr ScreenSet WithScreens(MenuKind k = MenuKind::kNone) {
+    k = BackdropOf(k);
+    ScreenSet s = 0;
+    for (std::size_t i = 0; i < kPictureScreens.size(); ++i) {
+        if (kPictureScreens[i].with != MenuKind::kNone && (k == MenuKind::kNone || kPictureScreens[i].with == k)) {
+            s = static_cast<ScreenSet>(s | (1u << i));
+        }
     }
     return s;
 }
@@ -261,11 +287,13 @@ struct PictureOut {
 constexpr PictureOut PicturePlan(const PictureIn& in) {
     const bool menu_front = BackdropScreens(in.kind) != 0;
     const bool layer_on = in.world_runs && menu_front && !in.keep_capture;
+    // (a menu's own screen counts only while its kind is in front: PlusMenu_00 under the + menu, phase 2)
+    const PaneSet loose = static_cast<PaneSet>(in.open & ~RowsOf(WithScreens()));
     PaneSet want = 0;
     if (layer_on) {
-        want = static_cast<PaneSet>(in.open | RowsOf(BackdropScreens(in.kind)));
+        want = static_cast<PaneSet>(loose | (in.open & RowsOf(WithScreens(in.kind))) | RowsOf(BackdropScreens(in.kind)));
     } else if (!menu_front && !in.keep_capture && in.world_free && in.layer_reads == 1) {
-        want = in.open;
+        want = loose;
     }
     return PictureOut{layer_on, static_cast<PaneSet>(want & ~in.hidden_now), static_cast<PaneSet>(in.hidden_now & ~want)};
 }

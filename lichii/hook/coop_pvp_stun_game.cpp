@@ -159,6 +159,26 @@ void ShowLooks(State& s, CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         return false;
     };
     s.looks.Show(guest, s.stuns.Wants(now_ms, body_of, pose_ok), alive);
+    for (const auto& note : s.stuns.TakePoseNotes()) {
+        // F1: once per boomerang look, the pose the copy showed (owner5c symptom 5: the look waited for a pose
+        // the copy never played)
+        std::string anim = "no slot";
+        if (!slots) {
+            slots = director.Slots();
+        }
+        for (const auto& slot : *slots) {
+            if (slot.number == note.key) {
+                anim = "'" + slot.anim_name + "'";
+                break;
+            }
+        }
+        if (note.seen) {
+            LOG_INFO(Core, "coop: pvp stun: P{}'s copy shows the stun pose {}: boomerang stun look on", note.key, anim);
+        } else {
+            LOG_INFO(Core, "coop: pvp stun: P{}'s copy never showed the stun pose in {} ms (last {}): no boomerang "
+                           "stun look (their game refused the round)", note.key, CoopPvpStun::kStunMs, anim);
+        }
+    }
     if (const auto line = s.looks.Say(now_ms * 1000)) {
         LOG_INFO(Core, "coop: pvp stun: {}", *line);
     }

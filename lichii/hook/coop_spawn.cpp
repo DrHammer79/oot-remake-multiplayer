@@ -994,10 +994,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             CoopProjectiles::TheBlasts().Add(c.position, now_us);
             r.blasted = true;
         }
-        if (c.act == Act::show && CoopBombShare::HiddenWhileHeld(r.actor, r.held)) {
-            // fix-owner5b-u4: another player's bombchu in their hands is not made here (no liftless stand-in: the
-            // game's own one fell through the hands). A live one of an earlier key is deleted (not listed); the
-            // let-go's new key (Rekey) makes it where it was let go.
+        if (c.act == Act::show && CoopBombShare::HiddenWhileHeld(r.actor, r.held, held_chu_stand_in_)) {
+            // fix-owner5b-u4: another player's bombchu in their hands is not made here when the pack has no
+            // liftless stand-in (fix-owner5c-u6: CoopShot_Bombchu; the game's own one fell through the hands). A
+            // live one of an earlier key is deleted (not listed); the let-go's new key (Rekey) makes it there.
             if (!r.hidden_said) {
                 r.hidden_said = true;
                 bomb_notes_.push_back("bombchu copy " + std::to_string(r.key) + " of P" + std::to_string(r.player) +
@@ -1561,6 +1561,12 @@ std::set<std::uint64_t> Director::LiftedByUs() const {
     return lifted_by_us_;
 }
 
+bool Director::HeldStandInReady(std::string_view actor) const {
+    const std::string_view name = HeldStandIn(actor);
+    std::lock_guard lock(mutex_);
+    return !name.empty() && stand_ins_.count(std::string(name)) != 0 && no_stand_in_.count(std::string(actor)) == 0;
+}
+
 std::set<std::uint64_t> Director::HeldStandInsLive() const {
     std::lock_guard lock(mutex_);
     return held_stand_ins_;
@@ -1760,7 +1766,11 @@ bool StandInOnly(std::string_view actor) {
 }
 
 std::string_view HeldStandIn(std::string_view actor) {
-    return actor == "Item_Bomb" ? std::string_view("CoopShot_Bomb") : std::string_view{};
+    // fix-owner5c-u6: the bombchu too (CoopShot_Bombchu: its model and animations, no body), so another player's
+    // bombchu is seen in their puppet's hands.
+    if (actor == "Item_Bomb") return "CoopShot_Bomb";
+    if (actor == "Item_Bombchu") return "CoopShot_Bombchu";
+    return {};
 }
 
 std::string_view CastFieldKey(std::string_view actor) {
@@ -1806,9 +1816,11 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
             out.insert(std::string(StandIn(shared)));
         }
     }
-    const std::string_view bomb = HeldStandIn("Item_Bomb");
-    if (manifest.find("\"" + std::string(bomb) + "\"") != std::string_view::npos) {
-        out.insert(std::string(bomb));
+    for (const std::string_view held : {"Item_Bomb", "Item_Bombchu"}) {
+        const std::string name(HeldStandIn(held));
+        if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
+            out.insert(name);
+        }
     }
     for (const std::string_view shared : {"Shootable_DekuSeed", "NormalArrow"}) {  // issue 166
         const std::string name(EffectStandIn(shared));
@@ -2591,8 +2603,10 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         // (issue 166: Copy::real is the game's own actor whatever the pack has)
         // Row 414 step 2: a held bomb is the game's own Item_Bomb when its holder's real Player's Lifter can hold it
         // (the held stand-in is not liftable: CoopLiftPlayer::object_hold::HeldBombIsGameBomb).
+        // fix-owner5c-u6: a bomb only; no Lifter holds a bombchu copy (the hold candidate is Item_Bomb), so a held
+        // bombchu is always its stand-in.
         const bool held_game_bomb =
-            copy.held && CoopLiftPlayer::object_hold::HeldBombIsGameBomb(
+            copy.held && CoopBombShare::IsBomb(copy.actor) && CoopLiftPlayer::object_hold::HeldBombIsGameBomb(
                              !HeldStandIn(copy.actor).empty(), CoopPuppet::ObjectHoldReady(copy.holder));
         std::string_view stand_in = copy.real || held_game_bomb || no_stand_in_.count(copy.actor) != 0
                                         ? std::string_view{}
@@ -2784,6 +2798,7 @@ public:
         sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
         sync_.SetOurHeld(TheDirector().OurHeld());  // row 390: our own bombs' hold, the game's word
         sync_.SetHeldStandIns(TheDirector().HeldStandInsLive());  // row 501 F3a
+        sync_.SetHeldChuStandIn(TheDirector().HeldStandInReady("Item_Bombchu"));  // fix-owner5c-u6
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
