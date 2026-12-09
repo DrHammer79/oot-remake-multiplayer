@@ -1092,7 +1092,8 @@ public:
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
-                                    reading && reading->age == coop::protocol::Age::adult);
+                                    reading && reading->age == coop::protocol::Age::adult,
+                                    reading ? reading->scene : std::nullopt);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -1877,6 +1878,18 @@ public:
                      view.scene, at.has_value(), beaten, read_flag, near_boss, [&](std::uint8_t room) {
                          // an event runs (or is unread): it may be the death; else what the Director knows
                          return !reading || reading->event_running.value_or(true) || CoopBoss::DeathMayRun(room);
+                     },
+                     CoopEvery::NowUs(),
+                     [&](std::uint8_t room) {
+                         // U14: the hold's name; only an event playing in our game ends by itself
+                         if (!reading || !reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"our game's event state unread", false};
+                         }
+                         if (*reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"an event playing in our game", true};
+                         }
+                         const char* hold = CoopBoss::DeathHold(room);
+                         return CoopBossBeaten::WaitWhy{hold != nullptr ? hold : "nothing now", false};
                      })) {
                 const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
                 const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(w.room);
@@ -4067,22 +4080,28 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+    std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
     // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
     // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
-    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult) {
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene) {
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
-        if (!asker.Waiting()) {
+        // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
+        if (scene && *scene != horse_probe_scene_) {
+            horse_probe_scene_ = *scene;
+            asker.Probe(*scene);
+        }
+        if (!asker.Waiting() && !asker.Probing()) {
             return;
         }
-        coop::host::GameFlags flags(memory);
-        const bool owned = CoopQuests::CheckEpona([&](std::uint32_t i) {
-                               return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
-                           }).state == CoopQuests::EponaHorse::owned;
+        if (!adult) {
+            asker.Frame(false, false);  // a child: nothing read (review C2: no list reads per frame)
+            return;
+        }
         std::uint8_t status = 0;
         if (session_) {
             session_->with_client([&](coop::net::Client& c) {
@@ -4093,7 +4112,18 @@ private:
         const bool busy = in_event || menu_world_runs_ ||
                           (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
                                      coop::protocol::status::loading)) != 0;
-        asker.Frame(owned, adult && !busy && CoopObjects::OurLinkActor().has_value());
+        if (busy || !CoopObjects::OurLinkActor().has_value()) {
+            asker.Frame(false, false);  // not ready: the live list is read only on ready frames
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        const CoopQuests::EponaHorse state = CoopQuests::CheckEpona([&](std::uint32_t i) {
+                                                 return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
+                                             }).state;
+        asker.Frame(state == CoopQuests::EponaHorse::owned, true,
+                    state == CoopQuests::EponaHorse::full     ? "is full (10 other horses, no Epona)"
+                    : state == CoopQuests::EponaHorse::unread ? "could not be read"
+                                                              : "has no Epona");
     }
 
     // Issue 58 (docs/items.md, "The letters"). Zelda's Letter: once the
