@@ -397,13 +397,14 @@ std::vector<Tab::Line> Tab::Lines() const {
         }
         for (const CoopMods::Row& m : rows) {
             Line l;
-            const bool kit = m.id == CoopRando::kId;   // (the others' title, version and text are the mod author's own)
+            // (the others' title, version and text are the mod author's own; the kit's own two have table lines)
+            const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;
             if (m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId) {
                 // The randomizer's row is its name and a Settings button: its own switch ("Randomizer") is on its
                 // page, so an Off / On here (the mod's) would read as the randomizer's. The same for Enemy forms
                 // (forms-default-off-0140: its own "Enemy forms" toggle is the switch, the row is always on).
                 l.row = Make(m.title, "Settings", RowKind::kAction);
-                l.row.own_name = !kit;   // (Enemy forms: English as written, no table row)
+                l.row.own_name = false;  // (the kit's: its name has table lines)
             } else {
                 l.row = Make(m.title + (m.version.empty() || m.version == "0" ? "" : " " + m.version), "",
                              RowKind::kToggle);
@@ -437,7 +438,7 @@ std::vector<Tab::Line> Tab::Lines() const {
     const CoopMods::Row& m = *it;
     // (only the kit's own mod, the randomizer, has its words in the table; every other mod's title, description, author,
     // note and settings are its author's own text, shown as they are: a mod called "Swords" is not 剑)
-    const bool kit = m.id == CoopRando::kId;
+    const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;  // (Enemy forms: also the kit's own)
     Line head;
     head.row = Make(m.title, "", RowKind::kHeading);
     head.row.own_name = !kit;
