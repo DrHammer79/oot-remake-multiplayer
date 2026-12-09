@@ -2760,6 +2760,10 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
         const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
         // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
         const std::uint8_t player = PlayerOf(slot.number);
+        // fix-owner6-nayru: the Nayru's Love crystal is drawn from the body's 'Nayru time left' property, which only
+        // a Player's own code feeds: fed here from their held key, every call, on the body shown now (no call made).
+        CoopLinkSound::FeedNayru(slot.nayru, guest, slot.actor, user, CoopLinkSound::Casting(player, now_ms), now_ms,
+                                 "P" + std::to_string(player) + " on P" + std::to_string(slot.number), say);
         if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
             std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
                         [](const auto& s) { return !s.name.empty(); })) {

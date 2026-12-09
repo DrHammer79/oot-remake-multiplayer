@@ -355,6 +355,44 @@ struct Cast {
 };
 void NoteEffect(std::uint8_t player, std::string_view name, bool end, std::uint64_t now_ms);
 std::vector<Cast> Casting(std::uint8_t player, std::uint64_t now_ms);
+
+// fix-owner6-nayru: the Nayru's Love asset (ELink, emitter set Chm_Magic_Item_NayruLove_00 on Skl_Root) draws its
+// crystal through curves on the ELink user's property "Nayru's Love time left" (kNayruTimeProp). Only the game's own
+// Player code feeds it, every frame (main+0x5ea528: its timer at player+0x1634 / 60, or -1 when the timer is 0), so
+// on a body that shows another player (puppet, look donor, twin) the asset plays with nothing drawn. HeardCall feeds
+// that body's property from the held key, the same way: the value and its dirty bit.
+inline constexpr std::string_view kNayruKey = "NayruLove";
+inline constexpr std::string_view kNayruTimeProp =
+    "\xe3\x83\x8d\xe3\x83\xbc\xe3\x83\xab\xe3\x81\xae\xe6\x84\x9b\xe6\xae\x8b\xe3\x82\x8a\xe6\x99\x82\xe9\x96\x93";  // ネールの愛残り時間
+inline constexpr float kNayruLoveSeconds = 34.0f;  // NayruLoveTime (Player.game__player__PlayerGameParam)
+inline constexpr float kNayruLeastLeft = 0.05f;    // a held key past its time still shows until its end comes
+inline constexpr float kNayruOff = -1.0f;          // the game's value with no Nayru's Love
+inline constexpr std::uint64_t kNayruCheckMs = 2000;  // the value is read back once this long after the first feed
+namespace addr {
+inline constexpr std::uint64_t kUserFloats = 0x98;  // ELink user -> its 4-byte property values, by index
+inline constexpr std::uint64_t kUserDirty = 0x88;   // ELink user -> two u64 dirty words: bit (index & 63) of word (index >> 6) & 1
+}  // namespace addr
+// The value for kNayruTimeProp from a player's held keys: seconds left of kNayruLoveSeconds since its first start
+// (at least kNayruLeastLeft), or kNayruOff when it holds no kNayruKey.
+float NayruTimeLeft(const std::vector<Cast>& held, std::uint64_t now_ms);
+// Writes `value` as the user's property `index` and sets its dirty bit, as the game's Player code does; nothing when
+// it holds it already. Returns whether it wrote.
+bool WriteUserFloat(CoopPuppet::Guest& guest, std::uint64_t user, std::int32_t index, float value);
+// One shown body's feed of kNayruTimeProp (a Slot's, kept across frames).
+struct NayruFeed {
+    std::uint64_t xlink = 0;            // the body's xlink the index was looked up in (a new one: looked up again)
+    std::optional<std::int32_t> index;  // the property's index there; none: not in its table (said once)
+    bool fed = false;                   // we wrote a value other than kNayruOff that has not been put back yet
+    float value = kNayruOff;            // the last value written
+    std::uint64_t check_ms = 0;         // the read-back is due then (0: none waits)
+    bool checked = false;               // the read-back was said for this body
+};
+// Each HeardCall: on the body `actor` (ELink user `user`), the time left of `player`'s Nayru's Love; kNayruOff once
+// after it ends; nothing for a body never fed. Says once per body when the property is missing and whether a value
+// fed is still there kNayruCheckMs later (kept / overwritten by the body's own Player code).
+void FeedNayru(NayruFeed& feed, CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t user,
+               const std::vector<Cast>& held, std::uint64_t now_ms, const std::string& body,
+               const std::function<void(const std::string&)>& say);
 // design-nayru-puppet: a player number that left the session: its held keys go (the next player of that number
 // starts with none).
 void ForgetPlayer(std::uint8_t player);
