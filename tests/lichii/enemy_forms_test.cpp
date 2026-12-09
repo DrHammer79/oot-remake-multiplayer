@@ -1926,6 +1926,33 @@ TEST_CASE("forms-487 P1 + owner5c-u8 (2): an unread flag ends by the plain count
     }
 }
 
+TEST_CASE("row 4 2026-12-09: a move whose action still runs (result word 4, its own clip on) is not cut by the plain count") {
+    // NEXT2-19/21: the Moblin's RushAttack ran Wait, Find, Run_St with result word 4 and was cut at its count (92
+    // frames), before the charge. Flag true (unread before), result 4: the bound is kHoldBoundTimes x the count.
+    Driver d = Attacking();
+    const auto pad = [](const char* clip, std::optional<std::uint32_t> word) {
+        Pad p = DonePad(clip, true);
+        p.result_word = word;
+        return p;
+    };
+    for (std::uint64_t f = 11; f < 10 + Driver::kHoldBoundTimes * 60; ++f) {
+        CAPTURE(f);
+        REQUIRE(NoNewAsk(d, pad(f < 40 ? "Find" : "Run_St", 4u), f, Slot{verb::kBasicAttack, false}));
+    }
+    REQUIRE(d.Step(pad("Run_St", 4u), 10 + Driver::kHoldBoundTimes * 60, Slot{verb::kBasicAttack, false}));
+    const auto ended = d.TakeEnded();
+    REQUIRE(ended);
+    CHECK(ended->by == Driver::EndBy::count);
+    CHECK(ended->frames == Driver::kHoldBoundTimes * 60);
+    // Another result word (or none): the plain count, as before.
+    Driver e = Attacking();
+    for (std::uint64_t f = 11; f < 70; ++f) {
+        REQUIRE(NoNewAsk(e, pad("Find", 1u), f, Slot{verb::kBasicAttack, false}));
+    }
+    REQUIRE(e.Step(pad("Find", 1u), 70, Slot{verb::kBasicAttack, false}));
+    CHECK(e.TakeEnded()->frames == 60);
+}
+
 TEST_CASE("forms-487 P1: a flag true early (after a false) does not end the move before 12 frames") {
     Driver d = Attacking();
     CHECK(NoNewAsk(d, DonePad("Attack", false), 11, Slot{verb::kBasicAttack, false}));

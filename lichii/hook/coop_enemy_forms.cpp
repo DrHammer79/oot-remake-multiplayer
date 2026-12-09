@@ -317,6 +317,9 @@ std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uin
     }
     // review-0140-l B2: shown to be stepped by a clip change or a result word other than 4 (log only since
     // design-owner5c-u8 (2): a one-clip move never shows it, so it no longer sets the bound).
+    if (pad.result_word) {
+        now.result_last = pad.result_word;
+    }
     if (changed || (pad.result_word && *pad.result_word != 4)) {
         now.stepped = true;
     }

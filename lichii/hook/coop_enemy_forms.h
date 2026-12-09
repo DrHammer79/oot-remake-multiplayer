@@ -566,6 +566,7 @@ private:
         bool read = false;                   // the animation was read at least once (else "UNREAD")
         // design-forms-487 P1: the game's finished flag while it plays.
         std::optional<bool> done_last;               // its last read (log only)
+        std::optional<std::uint32_t> result_last;   // slot 0's result word, last read (4: its action still runs)
         std::optional<std::uint64_t> first_not_done;  // the frame it first read false (the clip end is armed)
         std::optional<std::uint64_t> done_from;       // armed and true since this frame, no command change since
         std::optional<std::string> clip_now;          // P1 step 8: slot 0's command last read
@@ -581,7 +582,12 @@ private:
     // The end of the ability that plays, this frame (none: it plays on). Pure in `now` and the pad's animation read.
     static std::optional<EndBy> AnimEnd(Play& now, const Pad& pad, std::uint64_t frames);
     // design-owner5c-u8 (2): the game's flag read false last (its clip still plays): bound kHoldBoundTimes x.
-    static bool HeldBound(const Play& p) { return p.done_last && !*p.done_last; }
+    // Row 4 2026-12-09 (NEXT2-19/21): also while the move's own clip is on and the result word reads 4 (the action
+    // still runs): the Moblin's RushAttack (Wait, Find, Run_St) was cut by the plain count at its Run_St, result 4,
+    // before its charge reached anyone.
+    static bool HeldBound(const Play& p) {
+        return (p.done_last && !*p.done_last) || (p.left_rest && p.result_last && *p.result_last == 4);
+    }
     // design-owner5c-u8 (3): the slot holds `verb` from a taken ask of another variation (a new root node).
     bool VariantSwitch(std::int32_t verb, std::string_view variant) const;
     std::optional<Play> playing_;
