@@ -2376,6 +2376,9 @@ void SetOurCarry(OurCarry carry);
 // carry-fable S3: the velocity of the throw of our Link (the carrier game's measure, LIFT_PLACE), set by the lift
 // glue while thrown; given once to our Link's controller when it is off the seat (Director::SeatRideCall). Any thread.
 void SetOurThrowVelocity(const std::array<float, 3>& velocity);
+// interactions-smooth P5: the carrier game's let-go place of the throw (the mark's place) while thrown; nothing
+// otherwise. Read with the throw vector (Throw::note, third_hold::ThrowVectorFrom). Any thread.
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from);
 // carry-fable S2: thrown, our Link is off the seat now (the game's get-off done). Any thread.
 bool OurLinkGotOff();
 // Row 460 (design-fix-460-461): thrown, our Link's Liftable state as the director reads it in the thrown-fly block:
