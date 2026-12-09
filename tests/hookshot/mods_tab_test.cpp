@@ -17,6 +17,7 @@
 #include "coop_pause_tab.h"
 #include "coop_text_fit.h"
 #include "coop_rando.h"
+#include "coop_forms_switch.h"
 
 namespace fs = std::filesystem;
 using CoopModsTab::Input;
@@ -111,16 +112,11 @@ TEST_CASE("mods tab: a mod's page moves it and changes each kind of setting") {
     tab.Press(Input::kDown);  // On
     CHECK(tab.view().rows[tab.view().selected].name == "On");
 
-    tab.Press(Input::kDown);  // Move up: first already
-    tab.Press(Input::kDown);  // Move down
-    tab.Press(Input::kDecide);
-    CHECK(m.loader->Rows()[0].name == "a-tunic");
-    tab.Press(Input::kUp);
-    tab.Press(Input::kDecide);
-    CHECK(m.loader->Rows()[0].name == "b-hud");
+    // owner6 (2026-12-09): no Move up / Move down rows (they did nothing a v4 game plays by)
+    CHECK(RowNamed(tab.view(), "Move up") < 0);
+    CHECK(RowNamed(tab.view(), "Move down") < 0);
 
     // Size (number 1 to 3): Right, Right stops at 3.
-    tab.Press(Input::kDown);
     tab.Press(Input::kDown);  // over the heading
     v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Size");
@@ -590,7 +586,7 @@ TEST_CASE("mods tab: a mod's title, settings and text are its author's own words
         if (r.kind == RowKind::kHeading && r.name == "Big HUD") heading = r.own_name;
         if (r.name == "Size") caption = r.own_name && r.own_value;
         if (r.name == "Label") text = r.own_name && r.own_value;
-        if (r.name == "Move up" || r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
+        if (r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
     }
     CHECK(heading);
     CHECK(caption);
@@ -730,4 +726,64 @@ TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press
     tab.Select(0);
     tab.Press(Input::kLeft);
     CHECK(tab.view().gold == "Reset the game to use the changes.");
+}
+
+TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list; no page, no dead On row") {
+    Mods m;
+    Put(m.root / CoopFormsSwitch::kId / "mod.json", CoopFormsSwitch::ManifestText());
+    m.loader->Refresh();
+    const auto forms_on = [&] { return CoopFormsSwitch::On(m.loader->Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)); };
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "Enemy forms");
+    REQUIRE(row >= 0);
+    CHECK(v.rows[row].kind == RowKind::kToggle);   // the switch itself, not a Settings button
+    CHECK_FALSE(v.rows[row].on);                   // off by default
+    CHECK_FALSE(v.rows[row].fixed);
+    CHECK_FALSE(forms_on());
+    // A on it: on, and the tab stays on the list (no page with a second control)
+    tab.Select(static_cast<std::size_t>(row));
+    tab.Press(Input::kDecide);
+    CHECK_FALSE(tab.on_mod_page());
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
+    CHECK(forms_on());
+    CHECK(v.rows[v.selected].name == "Enemy forms");   // (still picked)
+    // Left: off; Right: on; a click on its name flips it
+    tab.Press(Input::kLeft);
+    CHECK_FALSE(forms_on());
+    tab.Press(Input::kRight);
+    CHECK(forms_on());
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")), 0);
+    CHECK_FALSE(forms_on());
+    // in a co-op game the host's value: locked, A says so and changes nothing
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"}});
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].fixed);
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
+    tab.Select(static_cast<std::size_t>(RowNamed(v, "Enemy forms")));
+    tab.Press(Input::kDecide);
+    CHECK(tab.view().gold == "In this co-op game the host sets this.");
+    m.loader->SetHostValues(std::nullopt);
+    CHECK_FALSE(forms_on());   // (the player's own again)
+}
+
+TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page; other mods keep theirs") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    CHECK(RowNamed(tab.view(), "On") < 0);
+    CHECK(RowNamed(tab.view(), "Move up") < 0);
+    tab.Press(Input::kBack);
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    CHECK(RowNamed(tab.view(), "On") > 0);
+    CHECK(RowNamed(tab.view(), "Move down") < 0);
 }

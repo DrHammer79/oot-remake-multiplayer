@@ -146,6 +146,14 @@ std::uint64_t g_menu_pad_last = 0;
 // and the moves given to it (OnPad: after each, the reading is stale until the next refresh). g_mutex for the reading.
 CoopMenuNav::ListReading g_mods_reading;
 std::atomic<std::uint64_t> g_mods_sent{0};
+// owner6 (2026-12-09: "the other enemy form button does not toggle at all when pressing on it", "buttons that don't do
+// anything and highlights empty space"): the Mods tab's list is co-op's menu's own (raw): A goes to the tab's own pick.
+// Longshot's mouse puts the game's cursor on the list pane under it and presses A there, so a click acted on the row
+// the tab had picked, not the one clicked, and a click on an empty pane on that row too. MinusWords keeps the tab's
+// row each pane shows (-1: nothing to pick there: empty, a heading, a note); a click picks the clicked pane's row
+// before its A (ModsClick), and a click on a pane with nothing to pick is no press.
+std::array<std::atomic<int>, kMenuMost + 1> g_mods_pane_rows{};
+std::uint64_t g_mods_left_ms = 0;   // (pad thread) the mouse's left button last seen down
 CoopMenuNav::Repeat g_menu_keys_repeat;   // co-op's menu's typing keys on the + page: held directions (coop_menu_nav.h)
 std::atomic<bool> g_menu_host_rules{false};   // (Host settings: the page opens at its host rows, FollowMenu)
 std::atomic<bool> g_menu_focus_reset{false};   // (the view came: the game's cursor's row then is no choice)
@@ -3286,8 +3294,11 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     bool raw = false, raw_back = false;
     int picked = -1;
     const int per_page = g_minus_lists[kLinePanes - 1].pane != 0 ? kMenuMost : kCells;
+    std::array<int, kMenuMost + 1> menu_rows{};   // (owner6: the menu's row of each line, g_mods_pane_rows)
+    menu_rows.fill(-1);
     const auto menu_list = [&](const CoopPauseMenu::View& mv, int menu_tab, int* top, const std::string& head) {
         MenuList ml = MenuLines(mv, menu_tab, *top, in_list, per_page);
+        menu_rows = ml.rows;
         for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
             if (g_minus_lists[k].arrows == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
         }
@@ -3492,7 +3503,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
     g_page.SetMinusRawBackKeeps(tree || lobby);   // (G3b: the Lobby's pages too, LobbyFollow)   // (G3a: B one page back; the module gives the buttons the pad, TreeFollow)
-    if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
+    if (mods_read) {
+        g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
+        for (std::size_t i = 0; i < g_mods_pane_rows.size(); ++i) {   // (owner6: only a pane shown with a row to pick)
+            g_mods_pane_rows[i].store(((pickable >> i) & 1u) != 0 ? menu_rows[i] : -1);
+        }
+    }
     g_page.SetMinusPageable(lobby && in_list);   // (G3b: ZL / ZR, the Lobby's Players' pages and the chat's views)
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
@@ -4004,6 +4020,29 @@ bool ReadCursor(float* x, float* y, bool* left) {
     (void)x, (void)y, (void)left;
     return false;   // (Longshot's mouse in the game's menus is Windows' only)
 #endif
+}
+
+// owner6: a click on the Mods tab's list (Longshot's mouse: the game's cursor on the pane under it, its A 50 ms after the
+// left button went down, mostly before it is let go). Only around a click (the left button down now or in the last
+// 300 ms): the pad's own moves never meet the game's cursor, wherever Longshot left it. The pane's row is picked first
+// (the tab's Select, before this read's A is sent); a pane with nothing to pick (empty, a heading, a note) takes no A.
+void ModsClick(std::uint32_t* minus_moves) {
+    float x = 0, y = 0;
+    bool left = false;
+    const std::uint64_t now = NowMs();
+    if (ReadCursor(&x, &y, &left) && left) g_mods_left_ms = now;
+    if (g_mods_left_ms == 0 || now - g_mods_left_ms > 300) return;
+    const CoopPauseTab::GameFrame g = CoopPauseTab::GameFrameOf(FocusedShownName());
+    if (g.line < 0 || g.line >= static_cast<int>(g_mods_pane_rows.size())) return;   // (not on the list: as before)
+    const int row = g_mods_pane_rows[static_cast<std::size_t>(g.line)].load();
+    if (row < 0) {
+        *minus_moves &= ~Page::kMinusMoveA;   // (empty space: nothing happens)
+        return;
+    }
+    if ((*minus_moves & Page::kMinusMoveA) != 0) {
+        CoopModsTab::MenuInput(HOS_COOP_MENU_SELECT, row, 0);
+        g_mods_sent.fetch_add(1);
+    }
 }
 
 // The cursor over the game window's client area, 0 to 1 across it, and the left button (the title's mouse reads it,
@@ -4922,6 +4961,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 minus_list_back = g_page.TakeMinusListBack();
                 minus_line = g_page.TakeMinusLineDecide(), minus_moves = g_page.TakeMinusMoves();
                 minus_page_step = g_page.TakeMinusPageStep();
+                if (minus_tab == static_cast<int>(MinusPage::kMods) && g_page.MinusInList()) ModsClick(&minus_moves);
                 // (G3a: Your game's Players row: the Lobby tab, as R would; its Let in view for "NAME asks to join")
                 if (const int want = g_lobby_want.exchange(0); want != 0 && minus_tab == static_cast<int>(MinusPage::kMultiplayer)) {
                     g_lobby_open = want;   // (LobbyFollow opens its page once the tab shows)
