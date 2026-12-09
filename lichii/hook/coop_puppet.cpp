@@ -777,6 +777,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
+        } else if (pending_ == Pending::nayru) {
+            CoopLinkSound::NayruTimerDropped(slot.nayru_timer);
         }
         pending_ = Pending::none;
     }
@@ -1953,6 +1955,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::nayru:
+        CoopLinkSound::NayruTimerFinish(slot.nayru_timer);
+        break;
     case Pending::navi_red:
         CoopLinkSound::NaviRedFinish(slot.navi_red);
         Say(who + "'s Navi " + (slot.navi_red.shown ? "turns red" : "is no longer red") +
@@ -2762,8 +2767,22 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
         const std::uint8_t player = PlayerOf(slot.number);
         // fix-owner6-nayru: the Nayru's Love crystal is drawn from the body's 'Nayru time left' property, which only
         // a Player's own code feeds: fed here from their held key, every call, on the body shown now (no call made).
-        CoopLinkSound::FeedNayru(slot.nayru, guest, slot.actor, user, CoopLinkSound::Casting(player, now_ms), now_ms,
-                                 "P" + std::to_string(player) + " on P" + std::to_string(slot.number), say);
+        // fix-owner6-nayru-3: a shown real Player (RemoteNative) runs that Player code itself and writes -1 over a fed
+        // value each frame: it gets the spell's timer the game's own way (start / stop calls) and feeds itself.
+        if (RemoteNative(slot)) {
+            if (auto c = CoopLinkSound::NayruTimerNext(slot.nayru_timer, guest, input_.main_base, slot.actor,
+                                                       CoopLinkSound::Casting(player, now_ms), now_ms,
+                                                       "P" + std::to_string(player) + " on P" +
+                                                           std::to_string(slot.number),
+                                                       say)) {
+                pending_ = Pending::nayru;
+                return c;
+            }
+        } else {
+            CoopLinkSound::FeedNayru(slot.nayru, guest, slot.actor, user, CoopLinkSound::Casting(player, now_ms),
+                                     now_ms, "P" + std::to_string(player) + " on P" + std::to_string(slot.number),
+                                     say);
+        }
         if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
             std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
                         [](const auto& s) { return !s.name.empty(); })) {
