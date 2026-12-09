@@ -136,6 +136,7 @@ std::atomic<int> g_menu_open{-1};
 // menu's Players row (1 the tab's Players page, 2 its Let in page; the pad's next read; F6 too).
 std::array<int, kRows> g_tree_rows{-1, -1, -1, -1, -1};
 bool g_tree_entered = false;
+std::atomic<int> g_tree_go{-1};   // (F1's page for the tree, ShowRunPage; TreeFollow opens it)
 std::atomic<std::uint64_t> g_tree_ms{0};
 std::atomic<int> g_lobby_want{0};
 // design-menu-ux G3b: the - menu's Lobby tab draws CoopLobbyTab's pages (NativeNow), as the tree above: the top page's
@@ -4467,6 +4468,24 @@ void TreeFollow() {
         std::lock_guard lock(g_mutex);
         g_page.MinusLeaveList();
     };
+    if (const int go = g_tree_go.exchange(-1); go >= 0) {   // (F1's page, ShowRunPage: opened as its button opens it)
+        const P page = static_cast<P>(go);
+        if (page == P::kCustomize && CoopPause::SnailHome()) {   // (Customize Link: Character Select's)
+            CoopPause::NativeGo(P::kMain);
+            HopToCharacters();
+            return;
+        }
+        CoopPause::NativeGo(page);
+        g_tree_entered = CoopPause::NativePage() != P::kMain;
+        if (g_tree_entered) {
+            std::lock_guard lock(g_mutex);
+            g_page.MinusEnterList();
+        } else if (in_list) {
+            leave();
+        }
+        g_menu_top = 0, g_live_poke = true;
+        return;
+    }
     if (!in_list) {
         g_tree_entered = false;
         if (!first) CoopPause::NativeGo(P::kMain), g_live_poke = true;
@@ -4583,55 +4602,13 @@ void LobbyFollow(bool now, bool left) {
 // kViewMenu and kViewLocal), Settings and look on the page's row of kMenuTabNames (MenuTabPage); a Co-op settings group
 // (G2b, design-menu-ux 3.1) on the Co-op settings row and then that group's page (FollowMenu's NativeGo).
 void ShowRunPage(int page) {
+    // (design-menu-ux G3b: the page opens in the Multiplayer tab's tree, as its button would open it; TreeFollow takes
+    // it once co-op's menu is on the tab. The old views are gone.)
     using P = CoopPauseMenu::Page;
-    const char* said = "main";
-    g_menu_go = -1;
-    switch (page < 0 ? P::kMain : static_cast<P>(page)) {
-    case P::kSetYou:
-    case P::kSetVoice:
-    case P::kSetControls:
-    case P::kSetMap:
-    case P::kSetHosting:
-    case P::kSetGame:
-        for (int tab = 0; tab < kMenuTabs; ++tab) {
-            if (MenuTabPage(tab) != P::kSettings) continue;
-            g_menu_tab = tab, g_menu_list = false, g_menu_top = 0, g_menu_focus_reset = true;
-        }
-        g_menu_go = page;
-        said = CoopPauseMenu::PageWord(static_cast<P>(page));
-        SetView(View::kMenu);
-        break;
-    case P::kJoin: SetView(View::kJoin), said = "Join"; break;
-    case P::kHost: SetView(View::kHost), said = "Host"; break;
-    case P::kFind:
-        g_lan_page = 0, g_cell_page = 0, g_cell = -1;
-        SetView(View::kLan);
-        CoopLanNet::Look(true, NowMs());
-        said = "game browser";
-        break;
-    case P::kCustomize:
-    case P::kSettings:
-    case P::kCommands:
-    case P::kLocal:
-        for (int tab = 0; tab < kMenuTabs; ++tab) {
-            if (MenuTabPage(tab) != static_cast<P>(page)) continue;
-            g_menu_tab = tab, g_menu_list = false, g_menu_top = 0, g_menu_focus_reset = true;
-            said = kMenuTabNames[static_cast<std::size_t>(tab)];
-        }
-        SetView(View::kMenu);
-        break;
-    default:
-        // (G2b's Your game / Invite / Game rules pages and those below them: the - menu's Multiplayer tab has no view
-        // of them yet, its main view instead; said so the step's log names the page it could not show)
-        if (page >= 0 && static_cast<P>(page) != P::kMain) {
-            LOG_INFO(Core, "coop: pause tab: F1: no - menu view of the {} page: its main view",
-                     CoopPauseMenu::PageWord(static_cast<P>(page)));
-        }
-        SetView(View::kMain);
-        break;
-    }
-    LOG_INFO(Core, "coop: pause tab: F1: the Multiplayer tab's {} view, after {} Minus press(es) and {} tap(s)", said,
-             g_players_run.presses(), g_players_run.taps());
+    const P go = page < 0 ? P::kMain : static_cast<P>(page);
+    g_tree_go = static_cast<int>(go);
+    LOG_INFO(Core, "coop: pause tab: F1: the Multiplayer tab's {} page, after {} Minus press(es) and {} tap(s)",
+             CoopPauseMenu::PageWord(go), g_players_run.presses(), g_players_run.taps());
 }
 
 // A row's action, or (line >= 0) a line of the details list's (DetailLines' act: their Auto-rejoin) (after the lock:
@@ -5613,9 +5590,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             }
             if (g_page.TakeCustomizeOpen()) {   // (the Customize Link button: Settings and look's Customize page)
                 g_customize_direct = true;
-                g_menu_tab = 0, g_menu_list = false, g_menu_top = 0, g_menu_focus_reset = true;
-                SetView(View::kMenu);
-                LOG_INFO(Core, "coop: pause tab: Customize Link from System: Settings and look's Customize page");
+                g_tree_go = static_cast<int>(CoopPauseMenu::Page::kCustomize);   // (G3b: the tree's Customize Link page)
+                LOG_INFO(Core, "coop: pause tab: Customize Link from System: the Multiplayer tab's Customize Link page");
             }
             if (g_page.TakeOpenLongshotMenu()) {
                 const bool opened = OpenLongshotMenu();
