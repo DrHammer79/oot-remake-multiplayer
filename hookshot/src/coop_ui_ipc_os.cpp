@@ -40,6 +40,31 @@ void Log(const std::string& line) {
     if (const LogFn f = g_log.load()) f(line.c_str());
 }
 
+// No window after 30 s (owner5b 5a): a Longshot program built without game/mods/squadala starts no window, so the
+// endpoint listens for a client that never comes. Said once per server when nothing connected by then; until then
+// the server's wait uses WaitMs as its timeout. The server thread alone uses it (made before the thread starts).
+class FirstClientWatch {
+public:
+    void Connected() { connected_ = true; }
+    // How long the wait may sleep before Check is due; -1: no limit (a window connected, or it was said).
+    int WaitMs() const {
+        if (connected_ || said_) return -1;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              since_ + std::chrono::seconds(30) - std::chrono::steady_clock::now()).count();
+        return left > 0 ? static_cast<int>(left) : 0;
+    }
+    void Check() {
+        if (connected_ || said_ || std::chrono::steady_clock::now() - since_ < std::chrono::seconds(30)) return;
+        said_ = true;
+        Log("coop: Squadala window: no client after 30 s (system/squadala not in this Longshot?)");
+    }
+
+private:
+    std::chrono::steady_clock::time_point since_ = std::chrono::steady_clock::now();
+    bool connected_ = false;
+    bool said_ = false;
+};
+
 #ifdef _WIN32
 
 // A pipe this user alone may open (the DACL), made the first instance of its name (no other program got there first),
@@ -136,7 +161,13 @@ private:
                 ok = true;
             } else if (e == ERROR_IO_PENDING) {
                 HANDLE w[2] = {stop_, ov.hEvent};
-                const DWORD r = WaitForMultipleObjects(2, w, FALSE, INFINITE);
+                DWORD r = WAIT_TIMEOUT;
+                for (;;) {
+                    const int ms = first_.WaitMs();
+                    r = WaitForMultipleObjects(2, w, FALSE, ms < 0 ? INFINITE : static_cast<DWORD>(ms));
+                    if (r != WAIT_TIMEOUT) break;
+                    first_.Check();
+                }
                 if (r == WAIT_OBJECT_0 + 1) {
                     DWORD n = 0;
                     ok = GetOverlappedResult(pipe_.h, &ov, &n, FALSE) != 0;
@@ -152,6 +183,7 @@ private:
     }
 
     void Serve() {
+        first_.Connected();
         Log("coop: Squadala window: connected (" + path_ + ")");
         FrameReader reader;
         OVERLAPPED rov{}, wov{};
@@ -242,6 +274,7 @@ private:
     std::string name_, path_;
     Pipe pipe_;
     HANDLE stop_ = nullptr;
+    FirstClientWatch first_;
     std::thread thread_;
 };
 
@@ -315,6 +348,7 @@ private:
     }
 
     void Serve(int fd) {
+        first_.Connected();
         Log("coop: Squadala window: connected (" + path_ + ")");
         fcntl(fd, F_SETFL, O_NONBLOCK);
         FrameReader reader;
@@ -372,8 +406,12 @@ private:
     void Run() {
         for (;;) {
             pollfd p[2] = {{wake_[0], POLLIN, 0}, {listen_, POLLIN, 0}};
-            const int r = poll(p, 2, -1);
+            const int r = poll(p, 2, first_.WaitMs());
             if (r < 0 && errno == EINTR) continue;
+            if (r == 0) {   // (the first client's wait only)
+                first_.Check();
+                continue;
+            }
             if (r < 0 || (p[0].revents & POLLIN) != 0) break;
             if ((p[1].revents & POLLIN) != 0) {
                 const int fd = accept4(listen_, nullptr, nullptr, SOCK_CLOEXEC);
@@ -388,6 +426,7 @@ private:
     int listen_ = -1;
     int wake_[2] = {-1, -1};
     std::atomic<bool> stopping_{false};
+    FirstClientWatch first_;
     std::thread thread_;
 };
 

@@ -212,7 +212,10 @@ module owns the selection and the page wins over the window's focus.
 
 `mods/squadala-ui/` is the source. `tools/squadala_ui_mod.py` copies it into the patched tree as `game/mods/squadala`,
 so the game and the builder both embed it (the builder checks ipc endpoints against its own copy). It adds files only,
-needs no prompt, and a change to it needs a new program and game build to ship.
+needs no prompt, and a change to it needs a new program and game build to ship. The squadala-builder workflow copies
+it into the tree it builds and writes its stamp (`squadala_ui_mod.py --stamp`) into squadala-builders.json as
+`squadala_ui`; `make_kit_hookshot.ps1 -Builders` refuses a list without this repo's stamp. A game whose window never
+connects logs "Squadala window: no client after 30 s" once.
 
 ## 4. Phase P4 (design-longshot4-p4)
 

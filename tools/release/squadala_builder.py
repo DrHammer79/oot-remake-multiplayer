@@ -52,6 +52,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -420,6 +421,11 @@ def cmd_manifest(a):
     m.update({"v": 1, "version": a.version, "url": a.release_url.rstrip("/") + "/",
               "longshot": {"tag": pin.get("tag", ""), "commit": pin.get("commit", "")},
               "decode": DELTA_DECODE[:2]})
+    if a.squadala_ui:
+        # (tools/squadala_ui_mod.py --stamp of the mod copied into this build's tree: the kit checks it, owner5b 5a)
+        if not re.fullmatch(r"[0-9a-f]{64}", a.squadala_ui):
+            raise Fail("--squadala-ui is no SHA-256 (tools/squadala_ui_mod.py --stamp): %r" % a.squadala_ui)
+        m["squadala_ui"] = a.squadala_ui
     m.setdefault("platforms", {})[a.platform] = {
         "program": "Longshot.exe" if a.platform == "windows-x64" else "Longshot",
         "full": full, "deltas": deltas}
@@ -538,6 +544,7 @@ def main(argv=None):
     c.add_argument("--deltas", required=True)
     c.add_argument("--release-url", required=True)
     c.add_argument("--out", required=True)
+    c.add_argument("--squadala-ui", default="", help="tools/squadala_ui_mod.py --stamp of the tree's game/mods/squadala")
     c.set_defaults(fn=cmd_manifest)
     c = s.add_parser("release-action")
     c.add_argument("--assets", required=True)
