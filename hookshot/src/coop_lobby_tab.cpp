@@ -819,6 +819,7 @@ View Tab::view() const {
         v.help_title = CoopI18n::Tr("Lobby");
     }
     v.gold = note_;
+    v.end = page_ == Page::kChat;   // (design-menu-ux 3.3: the window opens the chat at its newest rows)
     v.confirm = CoopI18n::Tr(v.typing ? "Send" : "Choose");
     v.back = BackTaken() ? CoopI18n::Tr("Back") : CoopI18n::Tr("Close");
     return v;

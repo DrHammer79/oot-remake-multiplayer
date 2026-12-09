@@ -374,10 +374,9 @@ public:
     // flag (Pad::anim_done) ends it first: after a false read, true on kClipSettleFrames frames with no change of
     // command (P1 step 8: a move's next clip comes within a frame or two).
     static constexpr std::uint64_t kClipSettleFrames = 2;
-    // design-forms-487 R1 (4) + review-0140-l B2 (binding): a move SHOWN to be stepped (a clip change, a result word
-    // other than 4, or the flag true on this verb earlier in this form) whose flag still reads false (a clip still
-    // playing: the owner's 0717 log cut NoWeaponAttack / WeaponAttackBack with 'clip done no') is bound by this many
-    // times the count; any other move by the plain count, where the restart guard (R1 (5)) judges a re-asked one.
+    // design-owner5c-u8 (2): a move whose flag reads false now (a clip still playing: the owner's logs cut
+    // NoWeaponAttack / WeaponAttackBack / Dinolfos Appear with 'clip done no') is bound by this many times the count;
+    // flag unread or true: the plain count. (The R1 restart guard is gone: every press is carried on.)
     static constexpr std::uint64_t kHoldBoundTimes = 4;
     // P1 step 8: the commands a move's end line lists (at most).
     static constexpr std::size_t kClipsKept = 6;
@@ -422,8 +421,11 @@ public:
     // design-forms-487 R1 (1): the last Step's move is the playing move asked again (carry-on: start_over off, changed
     // 0); the caller sends nothing to the others for it and its answer is no new move.
     bool AskedCarryOn() const { return carry_asked_; }
-    // R1 (5): verb (+ variation) is asked once only for the rest of this form (a carry-on did not step it).
-    bool CarryOff(std::int32_t verb, std::string_view variant) const;
+    // design-owner5c-u8 (4): the variation of the slot's last TAKEN ask (empty: a plain ask, or none yet). The rest-clip
+    // learner counts only frames under a plain ask (a Walk:Paralysis scream holds the walk verb, not a rest clip).
+    std::string_view SlotVariant() const { return slot_variant_; }
+    // design-owner5c-u8 (5): a lasting refusal of Wait stopped it being asked every frame (log only).
+    bool WaitRefused() const { return wait_refused_; }
     // The move the last Step gave was a locomotion ask (Walk / Run / Wait).
     bool AskedLocomotion() const { return asked_ && asked_frames_ == 0; }
     // The form was just made (design-forms-control-452 P4): the next Step asks the kind's Appear first (Kind::appear),
@@ -453,9 +455,11 @@ public:
         std::optional<std::uint64_t> first_not_done;
         std::vector<std::string> clips;  // P1 step 8: slot 0's commands while it played, in turn (at most kClipsKept)
         std::uint64_t asks = 0;      // R1 (7): its asks taken (the first and each carry-on)
-        bool carry_stuck = false;    // R1 (5): re-asked, yet ended by its bound with the flag never true and no clip
-                                     // change: asked once only for the rest of this form ("carry-on did not step")
         bool carry_refused = false;  // R1 (1): a carry-on ask was answered other than taken (once a move)
+        // design-owner5c-u8 (8): at its end the bound was kHoldBoundTimes x (flag false now), else 1 x; and "stepped"
+        // (a clip change or a result word other than 4; log only).
+        bool held_bound = false;
+        bool stepped = false;
     };
     std::optional<Ended> TakeEnded() { return std::exchange(ended_, std::nullopt); }
 
@@ -521,7 +525,7 @@ private:
         std::vector<std::string> clips;               // ... each command in turn (at most kClipsKept)
         std::optional<ClipChange> change;             // ... this frame's change (moved to clip_change_ by Step)
         bool done_seen = false;                       // the armed flag read true at least once (R1 (5))
-        bool stepped = false;  // B2: shown to be stepped (a clip change, a result word not 4, flag true on this verb before)
+        bool stepped = false;  // B2: a clip change or a result word not 4 (log only, design-owner5c-u8 (2))
         // design-forms-487 R1 (1): the move as first asked (re-asked each frame with start_over off, changed 0).
         std::optional<Move> carry;
         std::uint64_t asks = 0;
@@ -529,11 +533,15 @@ private:
     };
     // The end of the ability that plays, this frame (none: it plays on). Pure in `now` and the pad's animation read.
     static std::optional<EndBy> AnimEnd(Play& now, const Pad& pad, std::uint64_t frames);
+    // design-owner5c-u8 (2): the game's flag read false last (its clip still plays): bound kHoldBoundTimes x.
+    static bool HeldBound(const Play& p) { return p.done_last && !*p.done_last; }
+    // design-owner5c-u8 (3): the slot holds `verb` from a taken ask of another variation (a new root node).
+    bool VariantSwitch(std::int32_t verb, std::string_view variant) const;
     std::optional<Play> playing_;
     std::optional<Ended> ended_;
     bool carry_asked_ = false;  // R1 (1): AskedCarryOn
-    std::vector<std::pair<std::int32_t, std::string_view>> carry_off_;  // R1 (5): asked once only (this form)
-    std::vector<std::pair<std::int32_t, std::string_view>> flag_true_;  // B2: verbs whose flag read true (this form)
+    std::int32_t slot_verb_ = 0;        // design-owner5c-u8 (3): the slot's last TAKEN ask (0: none this form) ...
+    std::string_view slot_variant_{};   // ... and its variation
     std::optional<ClipChange> clip_change_;
     struct Kept {
         Button button = Button::attack;
@@ -545,7 +553,7 @@ private:
     bool sunk_ = false;
     bool appear_due_ = false;   // Start: Appear asked next
     bool hit_refused_ = false;  // design-forms-pvp-hit P2: HitRefused
-    bool wait_refused_ = false;  // the game refused our Wait: M3 does not ask it every frame (until a taken locomotion)
+    bool wait_refused_ = false;  // the game refused our Wait for good: not asked every frame (until a taken locomotion)
     std::uint64_t step_frame_ = 0;  // the last Step's frame (a refusal comes in that frame)
 };
 

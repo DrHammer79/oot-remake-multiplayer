@@ -3683,6 +3683,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     std::to_string(hit.took) + " quarters): not a scream, not shared");
             } else {
                 o.strike_out = proto::ObjectStrike{++o.strike_seq, hit.kind};
+                scream_kind_ = hit.kind;  // fix-owner5c-u9 (ScreamKindSeen)
                 o.strike_show_until = now_us + kHitShowUs;
                 o.sent_once = false;  // at once, not at the next sample
                 notes_.emplace_back("scream: our " + o.name + " froze our Link ('" + anim + "', " +
@@ -4863,6 +4864,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.
                 o->strike_seq_in = sample->state.strike->seq;
+                if (IsScreamer(o->name)) {
+                    scream_kind_ = sample->state.strike->kind;  // fix-owner5c-u9 (ScreamKindSeen)
+                }
                 const proto::Vec3 at =
                     sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
                 const std::optional<proto::Quat> facing = sample->state.rotation;

@@ -36,6 +36,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -109,6 +110,8 @@ inline constexpr std::size_t kEndedMax = 8;               // ends waiting per pl
 inline constexpr std::uint64_t kRefreshAfterMs = 2000;    // a key is repeated once it was started this long ago
 inline constexpr std::uint64_t kRefreshEveryMs = 2000;    // and then this often while its user plays it
 inline constexpr std::uint64_t kCarryAfterMs = 1000;      // a held key this old is carried to the body shown
+inline constexpr std::uint64_t kMissingRetryMs = 5000;  // owner5c U2: a name a search did not find is looked for again
+inline constexpr std::size_t kReportedMax = 64;         // owner5c U2: outcome lines kept per Player (then no more)
 inline constexpr std::uint64_t kHeldCheckMs = 1000;       // a body's started held keys are checked against its list
 
 // --- Sending ------------------------------------------------------------------
@@ -332,6 +335,17 @@ struct Player {
     // design-nayru-puppet: held keys pushed by a carry, when (not pushed again while they wait, see CarryNames).
     std::map<std::string, std::uint64_t, std::less<>> carried;
     std::uint64_t held_check_ms = 0;  // the last ForgetStopped
+    // owner5c U2: when a search found a name missing from this user (assets 0): it is looked for again after
+    // kMissingRetryMs, so one refused search (a body made a moment ago) does not mute a held key on that body for good.
+    std::map<std::string, std::uint64_t, std::less<>> missing_ms;
+    std::uint64_t search_ms = 0;  // when the search call waiting (Step::search) was asked
+    // owner5c U2: the Link effect Player's receiver outcomes, said ungated once per key and outcome (ReportEffect),
+    // and the name of its effect user (set by the caller: HeardCall), for those lines.
+    std::set<std::string, std::less<>> reported;
+    std::string user_name;
+    std::string who;  // the label Next was last given (Finish's lines use it too)
+    // owner5c U2 review 3: keys started (emit made) and when: Next says kRefreshEveryMs later whether the user plays them.
+    std::map<std::string, std::uint64_t, std::less<>> verify_ms;
 };
 
 using Say = std::function<void(const std::string&)>;
