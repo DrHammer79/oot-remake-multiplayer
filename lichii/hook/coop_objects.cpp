@@ -2984,9 +2984,12 @@ public:
             // stop the play-test's world, BSA and ride reads.)
             if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
                 SoloWorld(system);  // the play-test bridge's world list in solo play (off: the one atomic load)
-            } else if (!solo_names_.empty()) {
+            } else {
+                if (CoopWorldSnapshot::TheStore().Enabled()) SoloSay("the game is not ready (process or build id)");
+                if (!solo_names_.empty()) {
                 solo_names_.clear();
                 solo_stamps_.clear();
+                }
             }
             return;
         }
@@ -4955,11 +4958,14 @@ private:
         Reader r(system.ApplicationMemory());
         std::vector<u64> actors;
         if (!List(r, actors)) {
+            SoloSay("the actor list could not be read whole (changed under the read, or no manager)");
             return;
         }
         std::unordered_map<u64, std::pair<std::string, u64>> names;
         std::unordered_map<u64, ActorStamp> stamps;
         std::optional<coop::protocol::Vec3> player;
+        bool link_seen = false;
+        std::string player_like;
         for (const u64 a : actors) {
             const u64 name_at = r.Ptr(a + kActorName).value_or(0);
             const ActorStamp stamp{name_at, name_at ? r.Get<u64>(name_at).value_or(0) : 0,
@@ -4979,7 +4985,9 @@ private:
                                         link ? r.Get<std::array<float, 3>>(link + kActorPosition) : std::nullopt);
                 }
             }
+            if (known.first.starts_with("Player") && player_like.size() < 120) player_like += known.first + " ";
             if (known.first == "Player_Child" || known.first == "Player_Adult") {
+                link_seen = true;
                 if (const auto at = r.Get<std::array<float, 3>>(a + kActorPosition)) {
                     player = coop::protocol::Vec3{(*at)[0], (*at)[1], (*at)[2]};
                 }
@@ -4999,8 +5007,17 @@ private:
         }
         solo_names_ = std::move(names);
         solo_stamps_ = std::move(stamps);
+        SoloSay(link_seen ? "our Link found" : fmt::format("no Player_Child/Player_Adult among {} actors (Player-like "
+                                                           "names: [{}])", actors.size(), player_like));
         PublishWorld(r, player, frame, solo_names_, true);
     }
+    // mcp-swim: one line each time the solo walk's state changes, so an empty motion read explains itself.
+    void SoloSay(const std::string& why) {
+        if (why == solo_said_) return;
+        solo_said_ = why;
+        LOG_INFO(Core, "coop: playtest: solo world walk: {}", why);
+    }
+    std::string solo_said_;
     std::unordered_map<u64, std::pair<std::string, u64>> solo_names_;  // SoloWorld's cache (solo play only)
     std::unordered_map<u64, ActorStamp> solo_stamps_;
 
