@@ -16,6 +16,17 @@
 // QueryTargetGetTargetInfoForNavi f_7102aefd40 does), so only nodes of Navi's own brain, run in order on her AI
 // thread, can read her slots; none runs inside the wrapped call. Plain logic, tested in tests/lichii/navi_pos_test.cpp;
 // the glue is coop_hookshot.cpp Wrap (HOS_COOP_WRAP_NAVI_POS) and coop_objects.cpp NaviOverrideFrame (the snapshot).
+//
+// fix-owner5c-u4 round 3 (review-owner5c-u4-r2 item 1). Her slots keep another player's PARKED body (the real Player
+// twin 500 m above their place, a donor or a plain puppet hidden under the floor, a lift's spare): the game's own slot
+// fill does not read the attention valid switch that keeps those bodies out of the lock-on (row 382/433 CopyAim; owner5c
+// P1 log: id 871 = 0x367 switched "no target" at 76239, still in her slots to 107134), so she went 500 m away on her
+// own pick, with or without ZL. The function's Player branch (slot byte 3, c_025.cpp:15100-15142; design-fix-494 P3)
+// is "her wait place beside the shoulder (main+0x468560 on the Navi manager) + the SLOT actor's root (slot+0x20..0x28)".
+// So for a slot holding a parked body, during the call only, the slot's root reads OUR Link's root (actor+0x31c, the
+// calc thread's snapshot) and its byte reads Player: the game itself puts her beside our Link's shoulder, as when she
+// targets our Link. Phase 1 puts both back (only values still ours). Round 2's AnswerParked is gone: the branch it
+// copied (manager mode 3, L_7100467604) reads the Navi MANAGER's target place (manager+0xaf0), not our Link.
 #pragma once
 
 #include <algorithm>
@@ -34,6 +45,19 @@ namespace addr {
 inline constexpr std::uint64_t kSlotKind = 0x12a;         // u8: 2 = an actor slot
 inline constexpr std::uint64_t kSlotAffiliation = 0xdf;   // u8: the target's affiliation (3 Player, 1 Enemy)
 inline constexpr std::uint64_t kSlotActorId = 0x18;       // u32: the slot's ActorLink (slot+8) id (link+0x10)
+// The Player branch (byte 3, c_025.cpp f_7100467340 :15100-15127) adds her wait place to ONE of three slot points:
+// - default (L_710046748c :15128) and the [sp+56] path when the manager+0xa98 actor is gone (L_71004677bc :15332):
+//   slot+0x20 = the target's root (refresh c_020.cpp:8912 -> f_710037fb60 :10056-10060 copies actor+0x31c);
+// - wait-place mode 8 (manager+0x1080, or +0xa48 when that reads 15; L_71004677e8 :15343-15346): slot+0x2c = the
+//   target's root again (refresh c_020.cpp:8979-8985, actor+0x31c);
+// - f_7100468560 flag [sp+60] == 1 (L_7100467740 :15301-15304): slot+0x68 = the target's Navi attention point
+//   (attention object +116, refresh c_020.cpp:9172-9179; design-fix-494 P5).
+// Other slot reads on that branch: +0x12a kind and +0xdf byte (the branch pick) and +0xac/+0xb8/+0xc4 (L_7100467510
+// :15161-15163, a unit axis that turns her output direction; a direction, never a place: left alone).
+inline constexpr std::uint64_t kSlotRoot = 0x20;          // 3 x f32
+inline constexpr std::uint64_t kSlotRootB = 0x2c;         // 3 x f32 (mode 8)
+inline constexpr std::uint64_t kSlotAttention = 0x68;     // 3 x f32 ([sp+60] path)
+inline constexpr std::uint64_t kActorPosition = 0x31c;    // actor: 3 x f32, its root (CoopPuppet::addr::kActorPosition)
 }  // namespace addr
 
 inline constexpr std::uint8_t kActorSlot = 2;
@@ -76,10 +100,70 @@ private:
     std::atomic<std::size_t> count_{0};
 };
 
+// Round 3: our Link's root as the calc thread last read it (OurLinkActor + kActorPosition), read by the wrap on any
+// thread. Each float is its own atomic and `valid` is stored last (release): at worst a mix of two frames' places.
+class LinkPlace {
+public:
+    void Publish(const std::array<float, 3>& at) {
+        for (std::size_t i = 0; i < 3; ++i) at_[i].store(at[i], std::memory_order_relaxed);
+        valid_.store(true, std::memory_order_release);
+    }
+    void Clear() { valid_.store(false, std::memory_order_release); }
+    std::optional<std::array<float, 3>> Get() const {
+        if (!valid_.load(std::memory_order_acquire)) return std::nullopt;
+        std::array<float, 3> at{};
+        for (std::size_t i = 0; i < 3; ++i) at[i] = at_[i].load(std::memory_order_relaxed);
+        return at;
+    }
+
+private:
+    std::array<std::atomic<float>, 3> at_{};
+    std::atomic<bool> valid_{false};
+};
+
+inline LinkPlace& TheLinkPlace() {
+    static LinkPlace place;
+    return place;
+}
+
+inline bool Finite(const std::array<float, 3>& v) {
+    for (const float f : v) {
+        if (!(f == f) || f > 1e9f || f < -1e9f) return false;
+    }
+    return true;
+}
+
+// Round 4: the three slot points the Player branch can read, in Held's order.
+inline constexpr std::array<std::uint64_t, 3> kSlotPoints{addr::kSlotRoot, addr::kSlotRootB, addr::kSlotAttention};
+// The parked body's attention point sits this close to its root at most (a Link body: the point over its head); a
+// larger or broken lift (a stale point) is not carried over: our Link's root is used for it as for the roots.
+inline constexpr float kMaxAttentionLift = 5.0f;
+
+// Our Link's matching value for each slot point: the roots -> our Link's root; the attention point -> our Link's root
+// + the parked body's own lift (attention point - root), the same body shape, so it is our Link's attention point.
+inline std::array<std::array<float, 3>, 3> PointsFor(const std::array<float, 3>& link_root,
+                                                     const std::array<std::array<float, 3>, 3>& was) {
+    std::array<std::array<float, 3>, 3> put{link_root, link_root, link_root};
+    std::array<float, 3> lift{};
+    bool ok = Finite(was[0]) && Finite(was[2]);
+    for (std::size_t i = 0; ok && i < 3; ++i) {
+        lift[i] = was[2][i] - was[0][i];
+        ok = lift[i] <= kMaxAttentionLift && lift[i] >= -kMaxAttentionLift;
+    }
+    if (ok) {
+        for (std::size_t i = 0; i < 3; ++i) put[2][i] = link_root[i] + lift[i];
+    }
+    return put;
+}
+
 // What a call changed (the caller keeps one per thread).
 struct Held {
-    std::uint64_t slot = 0;     // the slot whose byte we set to Enemy; 0: none
+    std::uint64_t slot = 0;     // the slot we changed; 0: none
     std::uint32_t id = kNoId;   // its target's id (for the log)
+    bool parked = false;        // round 3: a parked body's slot (points and byte), else the Enemy byte only
+    std::uint8_t byte_was = 0;  // parked: the byte before the call
+    std::array<std::array<float, 3>, 3> points_was{};  // parked: kSlotPoints before the call
+    std::array<std::array<float, 3>, 3> points_put{};  // parked: what we stored there (our Link's)
 };
 
 // Phase 0 (before the game's function, x0 = the slot). Stores Enemy into the affiliation byte when: nothing is held
@@ -103,25 +187,88 @@ bool Enter(Read&& read, Write&& write, std::uint64_t slot, const Bodies& bodies,
     return true;
 }
 
-// Phase 1 (after the game's function). Puts Player back only when a slot is held and its byte still reads Enemy (a
-// value anyone else wrote meanwhile is theirs); always forgets the held slot. Returns true when it stored.
+// Round 3/4, phase 0: when the slot is an actor slot holding another player's PARKED body (`parked`) and our Link's
+// root is known (`link_root`, finite), stores our Link's matching points into all three slot points (kSlotPoints,
+// PointsFor) and Player into the byte (when it was not already), so whichever point the game's Player branch reads
+// answers "beside our Link's shoulder". Nothing held on this thread first. A refused write puts back everything
+// stored. Returns true when it stored (then `held` names the slot, parked).
+template <class Read, class Write>
+bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& parked,
+                 const std::optional<std::array<float, 3>>& link_root, Held& held) {
+    if (held.slot != 0 || slot == 0 || parked.Empty() || !link_root || !Finite(*link_root)) return false;
+    std::uint8_t kind = 0, affiliation = 0;
+    std::uint32_t id = kNoId;
+    std::array<std::array<float, 3>, 3> was{};
+    if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
+        !read(slot + addr::kSlotActorId, &id, sizeof id) || !parked.Has(id) ||
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!read(slot + kSlotPoints[i], was[i].data(), sizeof was[i])) return false;
+    }
+    const auto put = PointsFor(*link_root, was);
+    const auto undo = [&](std::size_t stored) {
+        for (std::size_t i = 0; i < stored; ++i) write(slot + kSlotPoints[i], was[i].data(), sizeof was[i]);
+    };
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!write(slot + kSlotPoints[i], put[i].data(), sizeof put[i])) {
+            undo(i);
+            return false;
+        }
+    }
+    if (affiliation != kPlayer) {
+        const std::uint8_t player = kPlayer;
+        if (!write(slot + addr::kSlotAffiliation, &player, sizeof player)) {
+            undo(kSlotPoints.size());
+            return false;
+        }
+    }
+    held = Held{};
+    held.slot = slot;
+    held.id = id;
+    held.parked = true;
+    held.byte_was = affiliation;
+    held.points_was = was;
+    held.points_put = put;
+    return true;
+}
+
+// Phase 1 (after the game's function). Enemy switch: puts Player back only when its byte still reads Enemy. Parked
+// (round 3/4): puts each slot point back only when it still reads what we stored, and the byte only when it still reads
+// the Player we stored. A value anyone else wrote meanwhile is theirs. Always forgets the held slot. True when it stored.
 template <class Read, class Write>
 bool Leave(Read&& read, Write&& write, Held& held) {
-    const std::uint64_t slot = held.slot;
+    const Held was = held;
     held = Held{};
-    if (slot == 0) return false;
+    if (was.slot == 0) return false;
     std::uint8_t affiliation = 0;
-    if (!read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kEnemy) return false;
+    if (was.parked) {
+        bool stored = false;
+        for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+            std::array<float, 3> now{};
+            if (read(was.slot + kSlotPoints[i], now.data(), sizeof now) && now == was.points_put[i]) {
+                stored = write(was.slot + kSlotPoints[i], was.points_was[i].data(), sizeof now) || stored;
+            }
+        }
+        if (was.byte_was != kPlayer && read(was.slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) &&
+            affiliation == kPlayer) {
+            stored = write(was.slot + addr::kSlotAffiliation, &was.byte_was, sizeof was.byte_was) || stored;
+        }
+        return stored;
+    }
+    if (!read(was.slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) || affiliation != kEnemy) return false;
     const std::uint8_t player = kPlayer;
-    return write(slot + addr::kSlotAffiliation, &player, sizeof player);
+    return write(was.slot + addr::kSlotAffiliation, &player, sizeof player);
 }
 
 // fix-owner5c-u4 (owner5c symptom 6, "P1's Navi disappeared and never came back"): the snapshot held EVERY other
 // player's body (live, parked 500 m under the map, native twins) whenever PvP was on, so her own pick of a near player
 // with no ZL (held back by owner5b u6 for the override and NAVI_STATE only) still went Enemy here and she flew over
 // that body, and over a PARKED one 500 m down (owner5c P1 log: "navi own: on P2 (id 1292): off body (... 500.29 ...)").
-// Only the bodies of the player her ZL lock holds (CoopNaviState::HeldPlayer, the one NaviTargetNow returns) go in, and
-// none of their parked ones; no held lock: empty, so the wrap does nothing.
+// Only the body of the player her ZL lock holds (CoopNaviState::HeldPlayer, the one NaviTargetNow returns) DRAWN at
+// their place (Director::LivePvpAimActor) goes in: never a parked one, never a plain puppet hidden for a hide (round 2,
+// review item 2: LivePvpActor can be that one). No held lock: empty, so the Enemy switch does nothing.
 struct Candidate {
     std::uint8_t player = 0;
     std::uint32_t id = kNoId;
@@ -136,30 +283,49 @@ inline std::vector<std::uint32_t> HeldBodyIds(std::uint8_t held, const std::vect
     }
     return ids;
 }
+// Round 2: every other player's body that is NOT drawn at their place (`parked` candidates: the parked twin or donor,
+// a lift's spare, a plain puppet hidden for a hide), once each; an id also given as shown (parked false) is left out.
+inline std::vector<std::uint32_t> ParkedBodyIds(const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids;
+    for (const Candidate& c : bodies) {
+        if (!c.parked || c.id == kNoId || c.player == 0) continue;
+        const bool shown = std::any_of(bodies.begin(), bodies.end(),
+                                       [&c](const Candidate& o) { return !o.parked && o.id == c.id; });
+        if (!shown && std::find(ids.begin(), ids.end(), c.id) == ids.end()) ids.push_back(c.id);
+    }
+    return ids;
+}
 
 // One line each time what is published changes: "for P<n> (held)" or "none (no held lock)". Nothing before the first
 // held lock (solo, PvP off).
 class PublishLog {
 public:
-    std::optional<std::string> Line(std::uint8_t held, std::size_t count) {
-        if (held == held_ && count == count_) return std::nullopt;
+    std::optional<std::string> Line(std::uint8_t held, std::size_t count, std::size_t parked = 0) {
+        if (held == held_ && count == count_ && parked == parked_) return std::nullopt;
         held_ = held;
         count_ = count;
-        if (held == 0 || count == 0) {
-            return std::string("coop: navi pos: bodies published: none (") +
-                   (held == 0 ? "no held lock" : "the held player has no shown body") + ")";
-        }
-        return "coop: navi pos: bodies published for P" + std::to_string(held) + " (held): " + std::to_string(count) +
-               " body(ies), none parked";
+        parked_ = parked;
+        std::string line = held == 0 || count == 0
+                               ? std::string("coop: navi pos: bodies published: none (") +
+                                     (held == 0 ? "no held lock" : "the held player has no shown body") + ")"
+                               : "coop: navi pos: bodies published for P" + std::to_string(held) +
+                                     " (held): " + std::to_string(count) + " shown body(ies)";
+        return line + "; " + std::to_string(parked) + " parked body(ies): she waits by our Link on them";
     }
 
 private:
     std::uint8_t held_ = 0;
     std::size_t count_ = 0;
+    std::size_t parked_ = 0;
 };
 
 // The one snapshot the glue publishes and the wrap reads.
 inline Bodies& TheBodies() {
+    static Bodies bodies;
+    return bodies;
+}
+// Round 2: the other players' parked bodies (ParkedBodyIds), published beside it.
+inline Bodies& TheParked() {
     static Bodies bodies;
     return bodies;
 }

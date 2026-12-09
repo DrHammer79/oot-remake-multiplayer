@@ -1750,9 +1750,17 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::size_t to = NextWrapBranch(module, from);
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
-    // The game's function always runs (0 at both phases); the byte goes Enemy at phase 0 and back at phase 1, the
-    // held slot per thread (AI queries may run off the main thread), the bodies from the once-a-frame snapshot.
-    CHECK(branch.find("return 1;") == std::string::npos);
+    // The game's function always runs (0 at both phases, never skipped): a slot on another player's PARKED body reads
+    // our Link's root and Player during the call (fix-owner5c-u4 round 3, EnterParked, tried first), else the byte goes
+    // Enemy for the held player's shown body; phase 1 puts back either. The held slot per thread (AI queries may run
+    // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
+    const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
+    REQUIRE(parked != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
+    CHECK(parked < branch.find("CoopNaviPos::Enter("));
+    CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
+    CHECK(branch.find("AnswerParked") == std::string::npos);  // round 2's manager-place branch is gone
     CHECK(branch.find("thread_local CoopNaviPos::Held held;") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Leave(read, write, held)") != std::string::npos);
@@ -1760,7 +1768,10 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, player);") != std::string::npos);  // once a frame: the held player only (fix-owner5c-u4)
+    CHECK(objects.find("NaviPosBodies(guest, on, player);") != std::string::npos);  // once a frame (fix-owner5c-u4)
+    CHECK(objects.find("CoopNaviPos::TheParked().Publish(parked, own)") != std::string::npos);  // round 2
+    CHECK(objects.find("CoopNaviPos::TheLinkPlace().Publish(root);") != std::string::npos);  // round 3
+    CHECK(objects.find("if (n == held) add(shown, n, aim, false);") != std::string::npos);  // the aim body only (item 2)
     CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
