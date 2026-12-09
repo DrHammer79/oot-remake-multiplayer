@@ -21,7 +21,7 @@ class FakeBridge:
             import time
             time.sleep(0.5)    # a game that is held: no answer until it runs a frame
         if cmd == "subscribe" and self.on_event:
-            self.on_event({"event": "oot", "game": {"map": "M", "flags": {"A.B": 3}, "changed": {"0x1": 5}, "more": 1}})
+            self.on_event({"event": "game", "game": {"map": "M", "flags": {"A.B": 3}, "changed": {"0x1": 5}, "more": 1}})
         return dict({"ok": True, "frame": 7}, **self.replies.get(cmd, {}))
 
     def close(self):
@@ -60,6 +60,37 @@ class Ctl(unittest.TestCase):
         self.assertEqual(b.sent[6][1], {"addr": "0x80000000", "size": 8})
         self.assertEqual(c.steps, [])   # answered at once: no frame ran
 
+    def test_new_commands(self):
+        ctl, b, _ = make()
+        ctl.call("ctl_key", {"scancode": 41})
+        ctl.call("ctl_key", {"scancodes": [4, 40]})
+        ctl.call("ctl_menu_key", {"key": "down"})
+        ctl.call("ctl_pointer", {"x": 5, "y": 6})
+        ctl.call("ctl_pointer", {"action": "leave"})
+        ctl.call("ctl_record", {"route": False})
+        ctl.call("ctl_record", {"action": "stop"})
+        ctl.call("ctl_play", {"path": "a.rec", "sync": 1})
+        ctl.call("ctl_mods", {})
+        ctl.call("ctl_mods", {"action": "logs", "mod": "system/menu", "lines": 5})
+        ctl.call("ctl_mods", {"action": "reload", "mod": "m"})
+        ctl.call("ctl_trace", {})
+        ctl.call("ctl_trace", {"action": "stop", "name": "t1"})
+        ctl.call("ctl_watch_mem", {"addr": "0x80000000", "size": 16})
+        ctl.call("ctl_watch_mem", {"action": "stop", "name": "w"})
+        self.assertEqual(b.sent, [
+            ("key", {"scancodes": [41]}), ("key", {"scancodes": [4, 40]}), ("menu_key", {"key": "down"}),
+            ("pointer", {"action": "move", "x": 5, "y": 6}), ("pointer", {"action": "leave"}),
+            ("record", {"action": "start", "route": False}), ("record", {"action": "stop"}),
+            ("play", {"action": "start", "path": "a.rec", "sync": 1}), ("mods", {}),
+            ("mod_logs", {"mod": "system/menu", "lines": 5}), ("mod_reload", {"mod": "m"}),
+            ("trace", {"action": "start"}), ("trace", {"action": "stop", "name": "t1"}),
+            ("watch", {"action": "start", "addr": "0x80000000", "size": 16}), ("watch", {"action": "stop", "name": "w"})])
+        for name, args in (("ctl_key", {}), ("ctl_key", {"scancodes": [1] * 17}), ("ctl_pointer", {"x": 1}),
+                           ("ctl_trace", {"action": "stop"}), ("ctl_watch_mem", {"size": 4}), ("ctl_mods", {"action": "logs"})):
+            with self.assertRaises(ValueError, msg=name):
+                ctl.call(name, args)
+        self.assertEqual(len(b.sent), 15)
+
     def test_bad_arguments_send_nothing(self):
         ctl, b, _ = make()
         for name, args in (("ctl_option", {"value": 1}), ("ctl_mem_read", {"addr": "x", "size": 4}),
@@ -91,7 +122,7 @@ class Ctl(unittest.TestCase):
         ctl, b, c = make()
         r = ctl.call("ctl_watch_flags", {"frames": 100, "flags": ["A.B"]})
         self.assertEqual([s[0] for s in b.sent], ["subscribe", "unsubscribe"])
-        self.assertEqual(b.sent[0][1], {"events": ["oot"], "every": 1, "changes": True, "flags": ["A.B"]})
+        self.assertEqual(b.sent[0][1], {"events": ["game"], "every": 1, "changes": True, "flags": ["A.B"]})
         self.assertEqual(c.steps, [60, 40])
         self.assertEqual((r["changed"], r["more"], r["flags"]), ({"0x1": 5}, 1, {"A.B": 3}))
         self.assertIsNone(b.on_event)

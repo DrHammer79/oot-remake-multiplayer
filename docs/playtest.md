@@ -541,7 +541,16 @@ tools say so. The game is held between calls: a request the game does not answer
 | `ctl_mem_write` | `mem_write` | guest memory (needs `rw`; throwaway save; 256 bytes at most) |
 | `ctl_age` | `age` | Switch age (child or adult), the map reloads; frames run until the game answers (sent, sent false or refused), then 10 more |
 | `ctl_teleports` | `teleport` with no `to` | the teleport destinations and their map names (`warp` does the move) |
-| `ctl_watch_flags` | `subscribe` `oot` | runs N frames and returns the flags that changed and the values of named flags |
+| `ctl_watch_flags` | `subscribe` `game` | runs N frames and returns the flags that changed and the values of named flags |
+| `ctl_key` | `key` | keys pressed in the game's window as the keyboard (SDL scancodes; Linux with a window) |
+| `ctl_menu_key` | `menu_key` | one Insert menu key press (the game never sees it) |
+| `ctl_pointer` | `pointer` | the free mouse moved, pressed, released or given back (Linux with a window) |
+| `ctl_record`, `ctl_play` | `record`, `play` | an input recording started or stopped, and its replay (`ctl_status` shows `recorder`) |
+| `ctl_mods` | `mods`, `mod_logs`, `mod_reload` | the mods' list, a mod's log lines, a folder mod's reload |
+| `ctl_trace`, `ctl_watch_mem` | `trace`, `watch` | the reverse-engineering function trace and write watch, start and stop with a name |
+
+`ctl_status` now also carries `draws`, `overlays` (the Insert menu's focus) and `recorder`; the bridge sends them. Also left out:
+`mod_eval`, `mod_test`, `mod_restart` and their jobs (dev-mode gated; use the builder's `mod` command).
 
 Not wrapped, because the play-test tools already do it: `press`, `stick`, `sequence` and `release` (`press`, `walk_to`,
 `step`; Longshot's inputs would run while our hold is on), `shot` (`screenshot`), `quit` and `relaunch` (`quit_game`,
