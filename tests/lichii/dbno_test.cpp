@@ -935,6 +935,20 @@ TEST_CASE("dbno pad: a downed player keeps pause, the camera and a slow stick, a
     const Pad crawl = CoopDbno::DownedPad(in, true);
     CHECK(crawl.buttons == down.buttons);
     CHECK(crawl.stick == in.stick);
+
+    // U13 (report 530): downed with the free Ocarina out, B (its put-away) pulses to the game whatever the player
+    // holds: pressed for kOcarinaPutAwayHeld reads, let go for the rest of each kOcarinaPutAwayPeriod; else DownedPad.
+    for (std::uint32_t read = 0; read < 3 * CoopDbno::kOcarinaPutAwayPeriod; ++read) {
+        const bool b_on = read % CoopDbno::kOcarinaPutAwayPeriod < CoopDbno::kOcarinaPutAwayHeld;
+        for (const Pad& from : {in, Pad{}}) {
+            const Pad oc = CoopDbno::DownedOcarinaPad(from, read);
+            CHECK(((oc.buttons & pad::b) != 0) == b_on);
+            CHECK((oc.buttons & ~pad::b) == CoopDbno::DownedPad(from).buttons);
+            CHECK(oc.stick == CoopDbno::DownedPad(from).stick);
+            CHECK((oc.buttons & pad::a) == 0);
+        }
+    }
+    static_assert(CoopDbno::kOcarinaPutAwayHeld > 0 && CoopDbno::kOcarinaPutAwayHeld < CoopDbno::kOcarinaPutAwayPeriod);
 }
 
 TEST_CASE("dbno rules: the server's message, and the host's ask kept within the limits") {

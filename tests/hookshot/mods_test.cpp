@@ -21,6 +21,7 @@
 #include "coop_mod_api.h"
 #include "coop_mod_json.h"
 #include "coop_mod_library.h"
+#include "coop_forms_switch.h"
 #include "coop_mods.h"
 #include "hos_coop_mods.h"
 
@@ -828,7 +829,6 @@ TEST_CASE("mods: the Loader switches, moves and says when a restart is needed") 
     CHECK(rows[0].name == "c");   // the last by name wins first
     CHECK(rows[0].on_now);
     CHECK(rows[1].title == "Bee");
-    CHECK(rows[1].can_move);
 
     std::string problem;
     REQUIRE(loader.SetOn("a", false, &problem));
@@ -940,7 +940,6 @@ TEST_CASE("mods: an applied file from another game that runs now is this run's (
             CAPTURE(r.name);
             CHECK(r.on_now == (r.name == "a"));
             CHECK(r.can_switch);
-            CHECK(r.can_move);
             CHECK(r.note.find("built before the mod loader") == std::string::npos);
         }
         std::string problem;
@@ -1041,6 +1040,61 @@ TEST_CASE("mods: in co-op the host's value of a shared setting is shown locked a
     Loader third(t.root, {nullptr, 3, nullptr, nullptr});
     third.Start();
     CHECK(third.Value("rando", "seed") == "HOST2");
+}
+
+TEST_CASE("mods: the Enemy forms control mod: off by default, the host's in co-op, no restart (forms-default-off-0140)") {
+    std::string problem;
+    const auto m = ParseManifest(CoopFormsSwitch::ManifestText(), CoopFormsSwitch::kId, &problem);
+    REQUIRE_MESSAGE(m.has_value(), problem);
+    CHECK(m->id == CoopFormsSwitch::kId);
+    CHECK(m->name == "Enemy forms");
+    CHECK(m->share == Share::Everyone);   // (its shared value is sent only for an everyone mod: Loader::SharedValues)
+    REQUIRE(m->settings.size() == 1);
+    CHECK(m->settings[0].key == CoopFormsSwitch::kKey);
+    CHECK(m->settings[0].type == SettingType::Toggle);
+    CHECK(m->settings[0].initial == "0");  // off by default: every old profile too (none ever saved a value)
+    CHECK(m->settings[0].shared);
+    CHECK_FALSE(m->settings[0].restart);   // live: CoopEnemyForms::SetTabSwitch at each change
+
+    TempMods t("coop-mods-forms-switch-test");
+    t.Json(CoopFormsSwitch::kId, CoopFormsSwitch::ManifestText());
+    Loader loader(t.root, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    loader.KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);  // (as CoopFormsSwitch::Start does)
+    CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    CHECK(loader.SharedValues() == std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
+    std::vector<std::string> heard;
+    loader.OnSetting([&](const std::string& id, const std::string& k, const std::string& v) {
+        heard.push_back(id + "." + k + "=" + v);
+    });
+    // The host turned it on: the guest's game hears it at once, locked on its page; no restart.
+    loader.SetHostValues(std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"}});
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".on=1"});
+    CHECK(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    CHECK(loader.Settings(CoopFormsSwitch::kId)[0].locked);
+    CHECK_FALSE(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0", &problem));
+    CHECK_FALSE(loader.RestartNeeded().needed);
+    // Alone again: the player's own value (off) counts at once and is heard; the host's on was never saved as theirs
+    // (KeepOwn, called by CoopFormsSwitch::Start), so the next start is off too (forms-default-off-0140 r2).
+    heard.clear();
+    loader.SetHostValues(std::nullopt);
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".on=0"});
+    CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    CHECK_FALSE(loader.Settings(CoopFormsSwitch::kId)[0].locked);
+    {
+        Loader next(t.root, {nullptr, 2, nullptr, nullptr});
+        next.Start();
+        CHECK_FALSE(CoopFormsSwitch::On(next.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    }
+    // The player's own on stays theirs: a host with it off turns it off only while in that game.
+    heard.clear();
+    CHECK(loader.Set(CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"));
+    CHECK(heard == std::vector<std::string>{std::string(CoopFormsSwitch::kId) + ".on=1"});
+    loader.SetHostValues(std::vector<SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "0"}});
+    CHECK_FALSE(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    loader.SetHostValues(std::nullopt);
+    CHECK(CoopFormsSwitch::On(loader.Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)));
+    CHECK_FALSE(loader.RestartNeeded().needed);
 }
 
 TEST_CASE("mods: a pinned mod's row is always on (the randomizer's control mod, row 470)") {

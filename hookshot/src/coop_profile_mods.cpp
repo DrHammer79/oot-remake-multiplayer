@@ -2,6 +2,7 @@
 // profile.json's "mods" (coop_profile_mods.h).
 #include "coop_profile_mods.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -347,6 +348,136 @@ void SetBoot(List list) {
 std::optional<List> Boot() {
     const std::lock_guard lock(g_boot_mutex);
     return g_boot;
+}
+
+namespace {
+// trust.json ({"mods": [{"id": ..., "accepted": ..., "granted": ["exefs", ...]}]}): whether `id` was granted exefs.
+bool ExefsGranted(const CoopModJson::Value& trust, std::string_view id) {
+    const CoopModJson::Value* mods = trust.Get("mods");
+    if (mods == nullptr || mods->kind != CoopModJson::Value::Kind::Array) return false;
+    for (const auto& m : mods->array) {
+        const auto mid = m.Text("id");
+        if (!mid || *mid != id) continue;
+        const CoopModJson::Value* granted = m.Get("granted");
+        if (granted == nullptr || granted->kind != CoopModJson::Value::Kind::Array) return false;
+        for (const auto& g : granted->array) {
+            if (g.kind == CoopModJson::Value::Kind::String && g.string == "exefs") return true;
+        }
+        return false;
+    }
+    return false;
+}
+}  // namespace
+
+std::string BuiltCodeList(const std::filesystem::path& profile, const List& list) {
+    if (profile.empty() || !list.ok) return {};
+    std::optional<CoopModJson::Value> trust;
+    if (std::ifstream in(profile / "trust.json", std::ios::binary); in) {
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.size() < kMaxText) trust = CoopModJson::Parse(NoBom(text));
+    }
+    std::string out = "# Longshot 4: profile.json's mods that are on with code files; code = ExeFS accepted (trust.json)\n";
+    for (const Entry& e : list.entries) {
+        const std::string folder = Folder(e);
+        if (!e.on || folder.empty()) continue;
+        if (!HasCode(profile / "mods" / std::filesystem::path(std::u8string(folder.begin(), folder.end())))) continue;
+        const bool granted = trust && ExefsGranted(*trust, e.id);
+        out += folder + "\t-\t-\t" + (granted ? "code" : "other") + "\tLongshot 4: " +
+               (granted ? "built in behind its switch, on" : "ExeFS not accepted in trust.json: off") + "\n";
+    }
+    return out;
+}
+
+std::filesystem::path SwitchFile(const std::filesystem::path& profile) {
+    return profile / "squadala" / kSwitchFile;
+}
+
+std::vector<Switch> ParseSwitches(std::string_view text) {
+    std::vector<Switch> out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t end = text.find('\n', i);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(i, end - i);
+        i = end + 1;
+        while (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const std::size_t a = line.find('\t');
+        const std::size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
+        if (b == std::string_view::npos) continue;   // (a comment or a line that is not one)
+        const std::string_view word = line.substr(0, a);
+        if (word != "on" && word != "off") continue;
+        Switch s{std::string(line.substr(a + 1, b - a - 1)), std::string(line.substr(b + 1)), word == "on"};
+        if (s.id.empty()) continue;
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const Switch& x) { return x.id == s.id; }), out.end());
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+std::string SwitchesText(const std::vector<Switch>& switches) {
+    std::string s = "# Squadala: mods the game switched while no window could; the next start makes them\n";
+    for (const Switch& x : switches) s += (x.on ? "on\t" : "off\t") + x.id + "\t" + x.path + "\n";
+    return s;
+}
+
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile) {
+    std::ifstream in(SwitchFile(profile), std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return ParseSwitches(text);
+}
+
+namespace {
+
+bool WriteSwitches(const std::filesystem::path& profile, const std::vector<Switch>& all, std::string* error) {
+    const std::filesystem::path file = SwitchFile(profile);
+    std::error_code ec;
+    if (all.empty()) {
+        std::filesystem::remove(file, ec);
+        if (ec) {
+            if (error != nullptr) *error = "could not remove " + file.generic_string() + " (" + ec.message() + ")";
+            return false;
+        }
+        return true;
+    }
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::filesystem::path tmp = file;
+    tmp += ".new";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << SwitchesText(all);
+        out.flush();
+        if (!out) {
+            if (error != nullptr) *error = "could not write " + tmp.generic_string();
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) {
+        if (error != nullptr) *error = "could not write " + file.generic_string() + " (" + ec.message() + ")";
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error) {
+    std::vector<Switch> all = ReadSwitches(profile);
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const Switch& x) { return x.id == s.id; }), all.end());
+    all.push_back(s);
+    return WriteSwitches(profile, all, error);
+}
+
+bool ForgetAtStart(const std::filesystem::path& profile, const std::vector<std::string>& ids, std::string* error) {
+    std::vector<Switch> all = ReadSwitches(profile);
+    const std::size_t before = all.size();
+    all.erase(std::remove_if(all.begin(), all.end(),
+                             [&](const Switch& x) { return std::find(ids.begin(), ids.end(), x.id) != ids.end(); }),
+              all.end());
+    if (all.size() == before) return true;
+    return WriteSwitches(profile, all, error);
 }
 
 }  // namespace CoopProfileMods

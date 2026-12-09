@@ -402,6 +402,14 @@ std::optional<std::string> CharselValuesText() {
     return std::nullopt;
 }
 
+void NoteWantedPick(std::int32_t pick) {
+    if (pick <= 0) return;
+    const auto mod = CharacterModFolder();
+    if (mod.empty()) return;
+    std::ofstream out(mod.parent_path() / "coop-charsel-wanted.txt", std::ios::binary | std::ios::trunc);
+    if (out) out << "coop-charsel-wanted 1\npick " << pick << "\n";
+}
+
 // The Character Select mod's characters.json text (the first one found where OwnCharacterFiles looks), or empty.
 std::string CharacterListText() {
     const auto mod = CharacterModFolder();
