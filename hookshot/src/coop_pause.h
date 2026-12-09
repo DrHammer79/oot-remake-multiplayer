@@ -30,7 +30,7 @@ namespace CoopPause {
 // leaves Host and Join alone.
 void Init(bool coop_on);
 
-// The game folder's exefs_patches.txt: the mods' code patches the game was built with (read once: another build needs
+// The game build's exefs_patches.txt (CoopPauseTab::ExefsListPath: v4's builds/<name>/, v3's game folder): the mods' code patches the game was built with (read once: another build needs
 // the game started again). The - strip's slot 3 and the home of Link's look follow it (charsel-tab-0119).
 const std::string& ExefsList();
 

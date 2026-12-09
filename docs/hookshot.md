@@ -261,7 +261,10 @@ patch 0030); the check list is in coord's reports/ui-tabs-0119.md.
   the module on the strip); while one shows, its page has the pad but B, + and -. The module fills ours as - tabs
   (`kTabFill`), lights them (`kTabLight`) and keeps them one step after the - menu's last shown tab through the strip's
   animation (`FollowMinus`: slot 3 with Character Select's header, else slot 2). On by default (they are co-op's one
-  home); `COOP_TEST_MINUS_TABS=0` turns them off.
+  home); `COOP_TEST_MINUS_TABS=0` turns them off. Slot 3 counts only when the game's build list `exefs_patches.txt`
+  names a Characters tab's code (`GameTabsShown`). The list is read from the running program's folder first (Longshot
+  v4: `builds/<name>/`, `ExefsListPath`), then the bridge's game folder (v3). Reading only the game folder found no list
+  on v4, so Map stayed where the game put it and Lobby was drawn over it.
 - **Their page** (`Pa_CoopMinus_00`, a part of the System page's own layout in the strip's layout, shown while one of
   ours is lit, the Map page under it hidden): the game's own System buttons on the left and its Options rows
   (`Pa_List_00..07`) on the right, their words through placeholders in `LayoutMsg/MenuOverlay_00` (`Coop_Minus_00..04`

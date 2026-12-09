@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -2818,6 +2821,28 @@ TEST_CASE("exefs_patches.txt: a code patch the game was built with") {
   CHECK_FALSE(CharselCodeBuiltIn("contents/0400486024DEC000/coop-puppet-old\tE0.ips\t1\tcode\t\n"));
   CHECK_FALSE(CharselCodeBuiltIn("Other mod\tE0.ips\t1\tcode\t\n"));
   CHECK(GameTabsShown(true, CharselCodeBuiltIn(ours)) == 4);
+}
+
+TEST_CASE("the build list is read from the running program's folder first (Longshot v4's builds/<name>/)") {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "coop_exefs_list_path_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  const fs::path build = root / "builds" / "9286554bda110eeb", game = root / "squadala";
+  fs::create_directories(build);
+  fs::create_directories(game);
+  // (v3: no list beside the program, the bridge's game folder's)
+  CHECK(ExefsListPath(build, game) == game / "exefs_patches.txt");
+  CHECK(ExefsListPath({}, game) == game / "exefs_patches.txt");
+  // (v4: the build's own list, Character Select built in behind a switch; the human's kit read none and left Map under Lobby)
+  std::ofstream(build / "exefs_patches.txt") << "# list\nlocal/OoT Character Select\tE0F3.ips\t27e24366\tcode\tswitch 0\n";
+  const fs::path got = ExefsListPath(build, game);
+  CHECK(got == build / "exefs_patches.txt");
+  std::ifstream in(got);
+  const std::string list((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  CHECK(GameTabsShown(true, CharselCodeBuiltIn(list)) == 4);
+  in.close();
+  fs::remove_all(root, ec);
 }
 
 TEST_CASE("the - strip's tabs: one compact row by their words, centred where the game's were") {
