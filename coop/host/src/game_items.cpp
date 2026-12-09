@@ -650,6 +650,10 @@ std::optional<float> dive_depth_raise(std::int32_t silver, std::int32_t gold, fl
   return want;
 }
 
+bool trade_claim_stamp_due(std::optional<std::uint32_t> step, std::optional<std::uint32_t> stamp) {
+  return step && *step == trade::kStepClaimCheck && stamp && *stamp == 0;
+}
+
 std::optional<std::size_t> trade_step_rank(std::uint32_t step) {
   const auto it = std::find(trade::kSteps.begin(), trade::kSteps.end(), step);
   if (it == trade::kSteps.end()) return std::nullopt;

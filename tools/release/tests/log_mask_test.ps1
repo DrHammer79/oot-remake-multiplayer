@@ -166,5 +166,26 @@ try {
     }
 } finally { Remove-Item -LiteralPath $zt -Recurse -Force -ErrorAction SilentlyContinue }
 
+# Player report (Discord 2026-12-09, fix-discord-u16): Compress-KitGameLog thins Longshot's repeated statistics and cuts
+# a copy to its cap (its start and its end).
+$st = @(1..100 | ForEach-Object { "[hos host] vk: $($_ * 120) presents, $_.5 fps; a frame: $_ draws at 0x$('{0:x}' -f ($_ * 4096))" })
+$other = @('[hos host] [warn] vk: device lost 1', '[hos host] coop: boss: player 2 says 3', '[hos sead::MainThread] vi: 5 frames presented')
+$tail = @(1..20 | ForEach-Object { "[hos host] vk: $_ presents, $_ fps; a frame: $_ draws at 0x$('{0:x}' -f $_)" })
+$in = (@($st) + $other + $tail) -join "`n"
+$outT = Compress-KitGameLog $in 0 3 30 20
+$outL = @($outT -split "`n")
+Check ($outL[0] -match '^collect-logs: 94 lines of the emulator''s repeated statistics') "thin: the first line says 94 statistics lines left out [$($outL[0])]"
+Check (@($outL | Where-Object { $_ -match '^\[hos host\] vk: \d+ presents' }).Count -eq 26) 'thin: 3 + one in 30 of the 100 kept, and the 20 of the tail'
+Check (($other | Where-Object { $outL -notcontains $_ }).Count -eq 0) 'thin: a [warn] line, a coop: line and a first vi: line kept'
+Check ($outL[-1] -eq $tail[-1]) 'thin: the last line kept'
+$plain = (1..50 | ForEach-Object { "[hos host] coop: line $_" }) -join "`r`n"
+Check ((Compress-KitGameLog $plain 0) -ceq $plain) 'thin: a log with no statistics is unchanged'
+$big = (1..5000 | ForEach-Object { "[hos host] coop: line $_ " + ('x' * 90) }) -join "`r`n"
+$cutT = Compress-KitGameLog $big 102400
+$cutL = @($cutT -split "`r?`n")
+Check ($cutT.Length -le 102400 + 300 -and $cutL[0] -eq ($big -split "`r`n")[0] -and $cutL[-1] -eq ($big -split "`r`n")[-1]) "cap: start and end kept within the cap ($($cutT.Length) chars)"
+Check (@($cutL | Where-Object { $_ -match '^collect-logs: \.\.\. [\d.]+ MB of the middle of this log left out' }).Count -eq 1) 'cap: one line says the middle was left out'
+Check (@($cutL | Where-Object { $_ -notmatch '^(\[hos host\] coop: line \d+ x{90}|collect-logs: .*)$' }).Count -eq 0) 'cap: cut at line ends only'
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'

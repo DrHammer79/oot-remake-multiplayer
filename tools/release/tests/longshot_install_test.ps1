@@ -1180,6 +1180,43 @@ nup.write_nup(sys.argv[2], [(0x0100F2C0115B6000, 0, nup.KIND_BASE, base), (0x010
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $csRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+# owner5c symptom 2: the v4 start puts your own tunic files into the profile's co-op pack (Set-SquadalaSelfTunic), as
+# the 0.13 start's Use-KitPuppetPack: without the own tile the game's start merge leaves Character Select's Link models
+# on the game's shared tunic and your colour never shows on your own Link.
+$stRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sq-selftunic-' + [guid]::NewGuid().ToString('N'))
+try {
+    $stProfile = Join-Path $stRoot 'profile'
+    $stPack = Join-Path $stProfile 'mods\coop-puppet'
+    $stTile = Join-Path $stPack 'romfs\Tex\Angin_Tile_S_Alb.bntx.zs'
+    $savedColor = $env:LICHII_COOP_COLOR; $savedSelf = $env:LICHII_COOP_SELF_TUNIC; $savedTunics = $env:LICHII_COOP_TUNICS
+    Remove-Item env:LICHII_COOP_TUNICS -ErrorAction SilentlyContinue
+    $env:LICHII_COOP_SELF_TUNIC = 'stale'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq '' -and -not $env:LICHII_COOP_SELF_TUNIC) 'self tunic v4: no pack in the profile: nothing, the switch cleared'
+    Write-File (Join-Path $stPack 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
+    Write-File (Join-Path $stPack 'coop_self\red.Angin_Tile_S_Alb.bntx.zs') 'REDS'
+    Write-File (Join-Path $stPack 'coop_look\green.bin') 'LOOK'
+    Write-File (Join-Path $stPack 'coop_puppet.json') ('{"tunics":{"green":"x","red":"y"},"look_files":{"green":"coop_look/green.bin"},' +
+        '"self_files":{"green":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/green.Angin_Tile_S_Alb.bntx.zs"},' +
+        '"red":{"Tex/Angin_Tile_S_Alb.bntx.zs":"coop_self/red.Angin_Tile_S_Alb.bntx.zs"}}}')
+    $env:LICHII_COOP_COLOR = 'red'
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'green' -and (Read-Text $stTile) -eq 'GREENS' -and $env:LICHII_COOP_SELF_TUNIC -eq 'green') 'self tunic v4: the pack paints: green''s own tile put in whatever the colour, LICHII_COOP_SELF_TUNIC green'
+    Remove-Item -LiteralPath (Join-Path $stPack 'coop_look\green.bin')
+    Check ((Set-SquadalaSelfTunic $stProfile -Quiet) -eq 'red' -and (Read-Text $stTile) -eq 'REDS') 'self tunic v4: an older pack (no green.bin): your colour''s tile'
+    $env:LICHII_COOP_COLOR = $savedColor; $env:LICHII_COOP_SELF_TUNIC = $savedSelf; $env:LICHII_COOP_TUNICS = $savedTunics
+} finally { Remove-Item -LiteralPath $stRoot -Recurse -Force -ErrorAction SilentlyContinue }
+# review-owner5c-u5 (1): a make that ends DURING the build is switched in by Invoke-SquadalaBuilder's
+# Update-SquadalaPackMake (Done set there); the own tunic files go in after the build whenever a make ran, not only
+# when it still ran after the build. Checked on the start's code: after the build, a Set-SquadalaSelfTunic call guarded
+# by $pack alone, not inside the "$pack -and -not $pack.Done" wait block.
+$stAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'longshot-install.ps1'), [ref]$null, [ref]$null)
+$stFn = $stAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SquadalaV4Start' }, $true)
+$stBuild = $stFn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-SquadalaBuilder' }, $true)
+$stAfter = @($stFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Set-SquadalaSelfTunic' -and $n.Extent.StartOffset -gt $stBuild.Extent.StartOffset }, $true))
+$stGuards = @($stAfter | ForEach-Object {
+    $p = $_.Parent; while ($p -and -not ($p -is [System.Management.Automation.Language.IfStatementAst])) { $p = $p.Parent }
+    if ($p) { $p.Clauses[0].Item1.Extent.Text.Trim() } else { '' } })
+Check ($stAfter.Count -ge 1 -and ($stGuards -contains '$pack') -and -not ($stGuards | Where-Object { $_ -match 'Done' })) 'self tunic v4: after the build whenever a make ran (also a make that ended during the build, Done already)'
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
 
