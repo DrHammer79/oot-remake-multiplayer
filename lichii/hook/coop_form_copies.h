@@ -55,6 +55,24 @@ std::optional<std::string> CopyActorFor(std::string_view kind);
 // (CoopFormFoe_<X>) when PvP is on and `pack` has it; else the plain copy when `pack` has it; else none (their Link
 // copy stays). A kind with no Foe in the pack (Enemy_LikeLike: enemy_forms FOE_REFUSED) shows its plain copy.
 std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack);
+// Heroes vs Villains (docs/heroes-villains.md "The spirit"): a spirit's PLAYER_FORM kind and the fairy shown for it
+// (tools/puppet_pack/spirit_fairy.py). CopyActorFor gives the fairy for that kind when the pack lists it (no Foe, no
+// FORM_MOVES); a pack without it shows the player's Link. Placed LiftFor metres over the player's place.
+inline constexpr std::string_view kSpiritKind = "Obj_Fairy";
+inline constexpr std::string_view kSpiritActor = "CoopSpiritFairy";
+inline std::optional<std::string> SpiritActorFor(std::string_view kind) {
+    if (kind != kSpiritKind) return std::nullopt;
+    return std::string(kSpiritActor);
+}
+inline float LiftFor(std::string_view actor) { return actor == kSpiritActor ? 1.0f : 0.0f; }
+// An enemy's copy has a BSA (its brain): live once that is read, and the caller moves it. The spirit's fairy is
+// stripped of it (docs/heroes-villains.md "The spirit": BSARef out): live once its actor is there, and the copy
+// director puts it at the Villain's place each frame (Copy::place), as it does our own fairy.
+inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
+// Whether the others' form copies are shown: the host's Enemy forms switch, or Heroes vs Villains (its spirits are sent as
+// forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
+// drawn under the fairy).
+inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows
@@ -265,6 +283,7 @@ class Copies {
 public:
     static constexpr std::uint64_t kStaleMs = 12000;  // no PLAYER_FORM this long: off (two repeats lost, and some)
     static constexpr std::uint64_t kMakeMs = 4000;    // a wanted copy not live this long: given up for its epoch
+    static constexpr std::uint64_t kBridgeOffMs = 750;  // a shown form's off: Link kept hidden this long for a next form
     void Form(const proto::PlayerForm& m, std::uint64_t now_ms);
     void Moves(const proto::FormMoves& m);
     void Forget(std::uint8_t player);  // PLAYER_LEFT
@@ -344,6 +363,8 @@ private:
         std::uint64_t wanted_ms = 0;  // since when (this epoch, this scene, this actor)
         std::uint32_t given_up = 0;   // the epoch given up (0 none)
         bool live = false;
+        bool bridge = false;          // a shown form went straight to another: Link kept hidden until it is made
+        std::uint64_t bridge_until = 0;  // (an off's bridge ends here unless a new form comes first)
         bool held = false;            // HoldBack on: no ask, no place
         std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
         std::uint32_t held_epoch = 0;

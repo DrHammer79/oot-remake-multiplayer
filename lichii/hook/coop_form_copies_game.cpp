@@ -33,6 +33,7 @@
 #include "coop_form_copies.h"
 #include "coop_move_probe.h"
 #include "coop_form_grab.h"
+#include "coop_hv_mode.h"
 #include "coop_link_sound.h"
 #include "coop_lift_player.h"
 #include "coop_objects.h"
@@ -201,7 +202,7 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
+// The same switch as our own form, or Heroes vs Villains on (fc::CopiesOn) (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
 // host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false). Off: a peer's
 // PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent, and Frame's Stop deletes every copy and shows
 // their Link again (forms-default-off-0140: read live, the switch may change mid-game).
@@ -221,7 +222,8 @@ bool SwitchOnNow() {
         return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch());
+    return fc::CopiesOn(CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch()),
+                        CoopHvMode::InForce().on);
 }
 
 std::set<std::string> InstalledCopies() {
@@ -267,6 +269,7 @@ struct Shared {
         bool foe = false;   // A3m: the Foe (its sensors kept)
         bool held = false;  // A3m 1c: its delete is held (our Link rides it): asked Wait once, nothing else
         std::optional<fc::Rows> rows;  // design-form-move P1: the sampled rotation as rows (none: place only)
+        bool bsa = true;    // false: a spirit's fairy (no BSA: live with its actor, placed by the director)
     };
     std::uint64_t main_base = 0;
     std::vector<Target> targets;
@@ -549,7 +552,7 @@ private:
             std::uint64_t table = 0, bsa = 0;
             if (actor == 0 || !CoopFairy::ActorPresent(guest, actor) ||
                 !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
-                !guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0 ||
+                (t.bsa && (!guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0)) ||
                 !guest.Read(actor + kActorPosition, st.at.data(), sizeof st.at)) {
                 actor = 0;
                 bsa = 0;
@@ -1065,6 +1068,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                             : std::string("on: the others' forms show as the enemy") +
                                   (foes ? " (PvP on: their foe copy, whose swing hits our Link as the enemy's)"
                                         : " (the pack has no foe copy: a form never hits our Link)"));
+        if (!f.pack->contains(std::string(fc::kSpiritActor))) {
+            LOG_INFO(Core, "coop: hv: the puppet pack has no {}: a Villain's spirit shows as their Link (install the "
+                           "pack built with the Heroes vs Villains actors)",
+                     fc::kSpiritActor);
+        }
     }
     const std::uint64_t now_ms = SteadyMs();
 
@@ -1150,10 +1158,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 c.key = key;
                 c.actor = w.actor;
                 c.position = it->second.first;
-                c.place = false;  // (the caller moves it)
+                c.position[1] += fc::LiftFor(w.actor);  // (a spirit's fairy over their place)
+                c.place = !fc::HasBsa(w.actor);  // (the caller moves it; a spirit's fairy has no BSA: the director does)
                 c.real = true;    // the pack's own actor by its name, never a stand-in
+                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second, fc::HasBsa(w.actor)});
                 copies.push_back(std::move(c));
-                targets.push_back({key, w.player, w.epoch, it->second.first, w.foe, false, it->second.second});
                 if (f.asked.insert(key).second) {
                     Say("player " + std::to_string(w.player) + " is a " + w.actor + ": asked at their place");
                 }

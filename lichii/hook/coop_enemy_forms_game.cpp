@@ -156,6 +156,7 @@ struct Shared {
     std::atomic<bool> armed{false};     // the frame's StickArmed: the stick press is watched (else the game's as it comes)
     std::mutex pad_mutex;
     ef::StickButton stick;              // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
+    ef::PossessLeave possess_leave;     // (pad_mutex) Heroes vs Villains: one press leaves a possession
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
     // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
@@ -237,6 +238,19 @@ struct Shared {
     std::atomic<std::int32_t> form_life_now{-1};
     std::atomic<std::int32_t> form_life_max{0};
     std::atomic<bool> form_died{false};
+    // Heroes vs Villains (docs/heroes-villains.md): a possession's form skips the kill gate (StartFor).
+    std::atomic<bool> skip_gate{false};
+    // Heroes vs Villains: EndForm asked the end (not the player's press); a hit on the form (HoldPress), which the
+    // frame turns into: the player's press waits until this frame time; the last end's ef::Leave (LastLeave).
+    std::atomic<bool> end_asked{false};
+    std::atomic<bool> press_hit{false};
+    std::atomic<std::uint64_t> press_held_until{0};
+    std::atomic<std::uint8_t> last_leave{0};
+    // Heroes vs Villains step 3: the possession's form is the Villain variant (CoopFormVillain_<X>, one team with the
+    // real enemies) made at the taken enemy's place, not at our Link's (StartFor's `at`).
+    std::atomic<bool> villain{false};
+    std::atomic<bool> start_at_set{false};
+    std::array<std::atomic<float>, 3> start_at{};
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
@@ -252,6 +266,13 @@ struct Shared {
 Shared& TheShared() {
     static Shared s;
     return s;
+}
+
+void EndPossession(Shared& s) noexcept {
+    s.skip_gate.store(false, std::memory_order_release);
+    s.villain.store(false, std::memory_order_release);
+    s.start_at_set.store(false, std::memory_order_release);
+    s.press_held_until.store(0, std::memory_order_release);
 }
 
 // What the pad, the strip, the camera and the kill gate go by: the switch (Wanted), or our form not back to Link yet
@@ -1177,7 +1198,19 @@ private:
                 VerbText(kind_->special.verb, kind_->special.variant) + " slot " + std::to_string(kAimSlot) + " " +
                 (lock_at_ ? SlotText(aim) : std::string("no lock-on target")) + "): the press does nothing");
         }
+        const bool pressed = p.attack || p.attack2 || p.special;
         const auto move = driver_.Step(p, frame_no_, slot_);
+        // Heroes vs Villains row 4 (hv-night): a possession's B/Y/X/ZR press left the form in Wait; what the press met.
+        if (pressed && hv_press_noted_ < 8 && s.villain.load(std::memory_order_acquire)) {
+            ++hv_press_noted_;
+            LOG_INFO(Core, "coop: hv: {}", std::string("possession press (") + (p.attack ? "B/Y" : p.attack2 ? "X" : "ZR") +
+                          ") kind " + std::string(kind_->actor) + ": " +
+                          (move ? "verb " + std::to_string(move->verb) + " asked" : std::string("nothing asked")) +
+                          (driver_.Playing() ? ", a move plays" : "") + (p.no_input ? ", no input" : "") +
+                          (strip_open ? " (strip open)" : "") +
+                          (slot_ ? ", slot verb " + std::to_string(slot_->verb) + (slot_->world ? " (world)" : "")
+                                 : std::string(", slot unread")));
+        }
         // design-forms-487 P1 step 8: each change of slot 0's command during a move (at most kClipNotesMove a move,
         // kClipNotesForm a form).
         if (const auto change = driver_.TakeClipChange()) {
@@ -1568,6 +1601,7 @@ private:
                " m";
     }
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
+    int hv_press_noted_ = 0;     // Heroes vs Villains row 4: a possession's attack presses
     int hit_refused_noted_ = 0;
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
     std::uint64_t lock_actor_ = 0;
@@ -1631,6 +1665,50 @@ bool ChooseKind(std::string_view actor) noexcept {
         }
     }
     return false;
+}
+
+bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at) noexcept {
+    Shared& s = TheShared();
+    if (s.on.load(std::memory_order_acquire)) {
+        return false;
+    }
+    s.villain.store(villain, std::memory_order_release);
+    s.last_leave.store(static_cast<std::uint8_t>(ef::Leave::none), std::memory_order_release);
+    if (at != nullptr) {
+        for (std::size_t i = 0; i < 3; ++i) s.start_at[i].store((*at)[i], std::memory_order_release);
+    }
+    s.start_at_set.store(at != nullptr, std::memory_order_release);
+    for (const ef::Kind& k : ef::kKinds) {
+        if (k.enemy == enemy) {
+            if (!ChooseKind(k.actor)) {
+                return false;
+            }
+            s.skip_gate.store(true, std::memory_order_release);
+            s.toggle.store(true, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
+}
+
+void EndForm() noexcept {
+    Shared& s = TheShared();
+    if (s.on.load(std::memory_order_acquire)) {
+        s.end_asked.store(true, std::memory_order_release);
+        s.toggle.store(true, std::memory_order_release);
+    }
+}
+
+void HoldPress() noexcept {
+    TheShared().press_hit.store(true, std::memory_order_release);
+}
+
+CoopEnemyForms::Leave LastLeave() noexcept {
+    return static_cast<ef::Leave>(TheShared().last_leave.load(std::memory_order_acquire));
+}
+
+bool OurFormDied() noexcept {
+    return TheShared().form_died.load(std::memory_order_acquire);
 }
 
 std::string_view ChosenKind() noexcept {
@@ -1766,7 +1844,21 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     p.select = (buttons & ui::pad::a) != 0;   // (P-MENU: A picks while the swap screen is open)
     p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     p.stick_rx = static_cast<float>(stick[2]) / pad::kStickMax;  // (row 467; nn_hid.c host_stick[2] = right x)
-    if (s.can_show.load(std::memory_order_acquire)) {
+    const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire));
+    if (leave.leave) {
+        s.toggle.store(true, std::memory_order_release);
+        LOG_INFO(Core, "coop: hv: left stick press: leave the possession");
+    }
+    if (leave.eat) {
+        // (the press is the possession's: no strip, no hold toggle, not the game's; both idle as when unarmed)
+        to_game = false;
+        p.opener = false;
+        const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
+        SayStrip(o);
+        buttons &= ~o.eat_mask;
+        s.strip_open = false;
+        s.stick.Step(held, now_ms, false);
+    } else if (s.can_show.load(std::memory_order_acquire)) {
         const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
                                     s.in_form, s.current, s.open_on, s.locked);
         if (o.pick && *o.pick < s.entries.size()) {
@@ -1918,6 +2010,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
+    // (read only with a toggle: an EndForm between the two reads keeps its flag for the toggle it sets)
+    const bool asked_end = in.toggle && s.end_asked.exchange(false, std::memory_order_acq_rel);
+    if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
+        s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
+    }
     {
         // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
         // ended when one is on (the next frame, f.restart).
@@ -1954,6 +2051,15 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             in.toggle = true;
         }
     }
+    if (in.toggle && f.session.On() &&
+        ef::PressHeld(s.skip_gate.load(std::memory_order_acquire), asked_end, now_ms,
+                      s.press_held_until.load(std::memory_order_acquire))) {
+        // Heroes vs Villains (docs/heroes-villains.md): no leaving a possession to dodge a loss (the server keeps it 3 s).
+        in.toggle = false;
+        f.restart = false;
+        f.switching = false;
+        Say("the possession stays: hit under 3 s ago");
+    }
     if (in.toggle && !f.caller) {
         // The calc caller (and the copy director) only once a player holds the forms button: nobody else runs any of it.
         f.caller = true;
@@ -1977,7 +2083,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     const ef::Kind& kind = ef::kKinds[kind_at];
     in.start.form_in_pack = ef::FormActorFor(kind.enemy, *f.pack).has_value();
     in.start.adult_ok = kind.age == ef::Age::any;
-    in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy);  // (forms-gate-342: killed on this save)
+    in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy) ||  // (forms-gate-342: killed on this save)
+                      s.skip_gate.load(std::memory_order_acquire);   // (a possession: no gate)
     in.start.event = event;
     in.start.menu = menu;
     in.start.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
@@ -2113,6 +2220,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         if (f.drawing) {
             // Row 479 (design-forms-0433 F3): the real base with an empty list, so the director deletes the body
             CoopSpawn::TheDirector().SetForms(main_base, {});
+            EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
             f.drawing = false;
         }
         s.key.store(0, std::memory_order_release);
@@ -2127,7 +2235,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (out.left != ef::Leave::none) {
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
     }
-    if (out.left == ef::Leave::form_dead) {
+    if (out.left != ef::Leave::none) {
+        s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
+    }
+    if (ef::OwesLethalLoss(out.left, s.skip_gate.load(std::memory_order_acquire))) {
         s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
     }
     if (ef::DeathEndsRestart(out.left)) {
@@ -2152,6 +2263,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     if (!out.want) {
         CoopSpawn::TheDirector().SetForms(main_base, {});  // row 479 F3: the body is deleted, not forgotten
+        EndPossession(s);  // (the next form is a plain one unless StartFor asks again)
         f.drawing = false;
         s.key.store(0, std::memory_order_release);
         s.on.store(false, std::memory_order_release);
@@ -2162,6 +2274,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     c.key = CoopSpawn::Director::kFormKeyBit | out.epoch;
     c.actor = std::string(kind.actor);
     c.position = {out.at[0], out.at[1], out.at[2]};
+    if (s.skip_gate.load(std::memory_order_acquire)) {  // (a possession, StartFor)
+        if (s.villain.load(std::memory_order_acquire)) {
+            c.actor = CoopEnemyForms::VillainActor(kind.actor);
+        }
+        if (s.start_at_set.load(std::memory_order_acquire)) {
+            for (std::size_t i = 0; i < 3; ++i) c.position[i] = s.start_at[i].load(std::memory_order_acquire);
+        }
+    }
     c.place = false;  // (the driver moves it: the director only makes and deletes it)
     c.real = true;    // the pack's own actor by its name, never a stand-in
     if (!f.drawing || c.key != s.key.load(std::memory_order_relaxed)) {

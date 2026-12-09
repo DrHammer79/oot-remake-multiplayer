@@ -4158,6 +4158,105 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   CHECK(decode(short_moves, back) != Error::none);
 }
 
+TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, every refused field") {
+  CHECK(static_cast<std::uint16_t>(MessageType::side_pick) == 580);
+  CHECK(static_cast<std::uint16_t>(MessageType::round_state) == 584);
+  CHECK(kProtocolVersion == 23);
+  for (MessageType type : {MessageType::side_pick, MessageType::side_state, MessageType::possess_ask,
+                           MessageType::possess_state, MessageType::round_state}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(allowed_on_channel(type, kChannelSession));
+    CHECK_FALSE(allowed_on_channel(type, kChannelOwnership));
+  }
+  CHECK(may_send(Sender::client, MessageType::side_pick));
+  CHECK_FALSE(may_send(Sender::server, MessageType::side_pick));
+  CHECK(may_send(Sender::server, MessageType::side_state));
+  CHECK_FALSE(may_send(Sender::client, MessageType::side_state));
+  CHECK(may_send(Sender::client, MessageType::possess_ask));
+  CHECK_FALSE(may_send(Sender::server, MessageType::possess_ask));
+  CHECK(may_send(Sender::client, MessageType::possess_state));
+  CHECK(may_send(Sender::server, MessageType::possess_state));
+  CHECK(may_send(Sender::client, MessageType::round_state));
+  CHECK(may_send(Sender::server, MessageType::round_state));
+
+  Bytes out;
+  CHECK(encode(Message{SidePick{3}}, out) == Error::bad_value);
+  Message back;
+  Bytes pick = must_encode(Message{SidePick{kHvSideOther}});
+  pick.back() = 3;  // a side past 2
+  CHECK(decode(pick, back) == Error::bad_value);
+
+  SideState sides{{SideEntry{1, HvSide::villain, SideReason::taken}, SideEntry{1, HvSide::hero, SideReason::taken}}};
+  CHECK(encode(Message{sides}, out) == Error::bad_value);  // a player twice
+  sides.players = {SideEntry{0, HvSide::hero, SideReason::taken}};
+  CHECK(encode(Message{sides}, out) == Error::bad_value);
+  sides.players = {SideEntry{1, static_cast<HvSide>(2), SideReason::taken}};
+  CHECK(encode(Message{sides}, out) == Error::bad_value);
+  sides.players = {SideEntry{1, HvSide::hero, static_cast<SideReason>(8)}};
+  CHECK(encode(Message{sides}, out) == Error::bad_value);
+
+  CHECK(check_received(Message{SideSet{16, kHvSideOther}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
+  CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
+  CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
+  const HvScore score{{{1, 2, 0}, {16, 0, 255}}};
+  CHECK(check_received(Message{score}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{score}, Sender::client, kChannelSession) != Error::none);
+  CHECK(encode(Message{HvScore{{{1, 1, 0}, {1, 0, 1}}}}, out) == Error::bad_value);  // a player twice
+
+  const PossessAsk ask{0, ObjectId{ObjectKind::placed, 0, 7}, "Enemy_Stalfos", {1.0f, 0.0f, -2.0f}, 96};
+  const Bytes b = must_encode(Message{ask});
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{ask});
+  CHECK(check_received(Message{ask}, Sender::client, kChannelSession) == Error::none);
+  PossessAsk bad_ask = ask;
+  bad_ask.kind.clear();
+  CHECK(encode(Message{bad_ask}, out) == Error::bad_value);
+  bad_ask = ask;
+  bad_ask.at[1] = std::numeric_limits<float>::infinity();
+  CHECK(encode(Message{bad_ask}, out) == Error::bad_value);
+
+  PossessState st{2, ObjectId{ObjectKind::placed, 0, 7}, 4, PossessStatus::possessed, PossessReason::none, 0, 0};
+  CHECK(must_encode(Message{st}).size() > 0);
+  st.reason = PossessReason::taken;  // possessed with a reason
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st.status = PossessStatus::refused;
+  CHECK(must_encode(Message{st}).size() > 0);
+  st.reason = PossessReason::none;  // refused with none
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st.reason = static_cast<PossessReason>(kMaxPossessReason + 1);
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st = PossessState{2, ObjectId{ObjectKind::placed, 0, 7}, 4, PossessStatus::released, PossessReason::none, 1, 0};
+  CHECK(encode(Message{st}, out) == Error::bad_value);  // a killer outside a death
+  st.status = PossessStatus::died;
+  CHECK(must_encode(Message{st}).size() > 0);
+  st.killer = 2;  // itself
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st.killer = 0;
+  st.revealed = true;  // revealed outside a possession
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+  st.revealed = false;
+  st.status = static_cast<PossessStatus>(4);
+  CHECK(encode(Message{st}, out) == Error::bad_value);
+
+  RoundState round{RoundPhase::running, RoundWinner::heroes, RoundGoal::survive, 10, {}};
+  CHECK(encode(Message{round}, out) == Error::bad_value);  // a winner while running
+  round.winner = RoundWinner::none;
+  round.seconds_left = kMaxRoundSeconds + 1;
+  CHECK(encode(Message{round}, out) == Error::bad_value);
+  round.seconds_left = 0;
+  round.goal = static_cast<RoundGoal>(2);
+  CHECK(encode(Message{round}, out) == Error::bad_value);
+  round.goal = RoundGoal::banish;
+  round.players = {RoundEntry{3, 1}, RoundEntry{3, 2}};
+  CHECK(encode(Message{round}, out) == Error::bad_value);
+  round.players = {RoundEntry{3, 1}};
+  round.phase = RoundPhase::ended;
+  round.winner = RoundWinner::villains;
+  REQUIRE(decode(must_encode(Message{round}), back) == Error::none);
+  CHECK(back == Message{round});
+}
+
 TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {
   CHECK(static_cast<std::uint16_t>(MessageType::kill_credit) == 572);
   CHECK(channel_of(MessageType::kill_credit) == kChannelSession);

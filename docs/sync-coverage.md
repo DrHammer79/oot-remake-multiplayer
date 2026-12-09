@@ -116,6 +116,13 @@ Dungeon state is in named flags that the room logic reads ([dungeon.md](dungeon.
 | Emotes and pings (`/wave`, `/here`, `/emote <name>`) | `EMOTE` (615), one-shot, relayed to the others, never kept; the puppet holds the game's own gesture animation and sound ([puppet.md](puppet.md#emotes)) | live | unit tests (codec, server relay, hold rules) | A gesture not seen, or a call not heard; a late joiner gets nothing on purpose | P3 |
 | Shops (stock sold out) | none; a bought Deku Shield reaches everyone (max, issue 130), a lost one is bought again by that player | - | - | - | P2 |
 
+## Heroes vs Villains (a host setting, [heroes-villains.md](heroes-villains.md))
+
+| What | Path | Proven |
+|---|---|---|
+| Sides and rounds | the server decides; `SIDE_PICK`, `SIDE_STATE`, `ROUND_STATE` | unit tests only |
+| Possessing an enemy | server rules and `POSSESS_ASK` / `POSSESS_STATE`; the Villain's game hides the enemy and makes `CoopFormVillain_<X>` at its place; the other games hide their copy by object id (`coop_heroes_villains_game.cpp`) | unit tests only |
+
 ## Per-player state (not shared on purpose)
 
 Position, life (except the max), magic, rupee count, what is in the hands and on the buttons, bottles' contents, equipped gear, the camera, Navi's hints, "in battle", the Lens of Truth, which room a player is in, one-way rides. Minigames played alone: the Scrub Brothers' order (issue 149) and the fishing pond (issue 151: the owner, the rod, the catch record `MiniGame_Fishing_RecordFishSize_Child`/`_Adult` and the tutorial flags); only their prizes are shared (the pond's fish and the cast lures are shared since fishing-2, items.md). These rows must stay per player; a fix must not share them. Character Select voices: each PC builds them from its own game ([puppet.md](puppet.md)); only the pick is shared, through the look.

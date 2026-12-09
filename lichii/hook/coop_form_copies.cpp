@@ -19,6 +19,14 @@ std::optional<std::string> CopyActorFor(std::string_view kind) {
 }
 
 std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack) {
+    if (auto spirit = SpiritActorFor(kind)) {
+        // (a Heroes vs Villains spirit: the fairy, never a Foe; only when the pack has it: hv-night rows 1/16/R1, a
+        // pack without it timed the create out and the Villain's Link stayed shown)
+        if (pack.contains(*spirit)) {
+            return spirit;
+        }
+        return std::nullopt;
+    }
     const auto plain = CopyActorFor(kind);
     if (!plain) {
         return std::nullopt;
@@ -71,6 +79,9 @@ std::set<std::string> PackCopiesIn(std::string_view manifest) {
         return out;
     }
     const std::string_view rest = manifest.substr(key);
+    if (rest.find("\"" + std::string(kSpiritActor) + "\"") != std::string_view::npos) {
+        out.insert(std::string(kSpiritActor));  // (Heroes vs Villains: the spirit's fairy, listed with the forms)
+    }
     for (const CoopEnemyForms::Form& f : CoopEnemyForms::kForms) {
         const auto copy = CopyActorFor(f.enemy);
         if (copy && rest.find("\"" + *copy + "\"") != std::string_view::npos) {
@@ -271,6 +282,23 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
     Player& p = players_[m.player_number];
     // (Channel 0 is reliable and in order: the newest message is the player's state now.)
     if (!p.form || p.form->epoch != m.epoch || p.form->scene != m.scene || p.form->on != m.on) {
+        // hv-night R4: a shown form followed at once by another in the same scene (a Villain's form dies into its
+        // spirit) keeps the Link copy hidden until the new copy is live or given up, never shown in between.
+        // The Villain's game says "back to Link" a frame before its spirit's form (NEXT2-13 R4): a shown form's off
+        // keeps the Link hidden for kBridgeOffMs, and a form within it carries the bridge on (an off names no scene;
+        // a form in another scene is not planned here, which ends the bridge in Plan).
+        const bool shown = p.wanted && p.live && p.form && p.form->on;
+        const bool same = p.form && p.form->scene == m.scene;
+        const bool waiting = p.bridge && p.form && !p.form->on && now_ms < p.bridge_until;
+        if (((shown && same) || waiting) && m.on) {
+            p.bridge = true;
+            p.bridge_until = UINT64_MAX;  // (until the new copy is live or given up)
+        } else if (shown && !m.on) {
+            p.bridge = true;
+            p.bridge_until = now_ms + kBridgeOffMs;
+        } else {
+            p.bridge = false;
+        }
         p.wanted = false;  // (a new epoch or scene: its own make time and its own give-up)
         p.live = false;
         if (!p.form || p.form->epoch != m.epoch || p.form->scene != m.scene) {
@@ -332,6 +360,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
         if (!actor) {
             p.wanted = false;
             p.live = false;
+            if (now_ms >= p.bridge_until || (p.form && p.form->on)) {
+                p.bridge = false;  // (an off's bridge waits out kBridgeOffMs for the next form)
+            }
             continue;
         }
         if (!p.wanted || p.wanted_actor != *actor) {
@@ -345,6 +376,7 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
         if (!p.live && now_ms - p.wanted_ms >= kMakeMs) {
             p.given_up = p.form->epoch;
             p.wanted = false;
+            p.bridge = false;
             if (gave_up != nullptr) {
                 gave_up->push_back(w);
             }
@@ -361,6 +393,9 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live) {
         return;
     }
     it->second.live = live;
+    if (live) {
+        it->second.bridge = false;  // (the new copy is there: the plain rule again)
+    }
 }
 
 void Copies::Delay(std::uint8_t player, std::uint64_t now_ms) {
@@ -373,7 +408,7 @@ void Copies::Delay(std::uint8_t player, std::uint64_t now_ms) {
 std::set<std::uint8_t> Copies::HideLinkOf() const {
     std::set<std::uint8_t> out;
     for (const auto& [number, p] : players_) {
-        if (p.wanted && p.live) {
+        if ((p.wanted && p.live) || p.bridge) {
             out.insert(number);
         }
     }

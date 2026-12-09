@@ -186,12 +186,14 @@ TEST_CASE("form copies: back to Link, a new epoch, a player leaving, silence: th
     c.Live(2, 1, true);
     c.Form(Off(2, 1), 100);
     CHECK(c.Plan(kField, kPack, 100).empty());
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});  // (NEXT2-13 R4: kept hidden a moment for a next form)
+    CHECK(c.Plan(kField, kPack, 100 + Copies::kBridgeOffMs).empty());
     CHECK(c.HideLinkOf().empty());
     c.Live(2, 1, true);  // (a late report of the old copy: ignored)
     CHECK(c.HideLinkOf().empty());
 
-    c.Form(On(2, 2), 200);
-    auto wants = c.Plan(kField, kPack, 200);
+    c.Form(On(2, 2), 200 + Copies::kBridgeOffMs);
+    auto wants = c.Plan(kField, kPack, 200 + Copies::kBridgeOffMs);
     REQUIRE(wants.size() == 1);
     CHECK(wants[0].epoch == 2);
     c.Live(2, 1, true);  // the old epoch's copy: not this one
@@ -200,8 +202,8 @@ TEST_CASE("form copies: back to Link, a new epoch, a player leaving, silence: th
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
 
     // Silence (their game stopped sending: crashed, cable out): off after kStaleMs.
-    CHECK(c.Plan(kField, kPack, 200 + Copies::kStaleMs - 1).size() == 1);
-    CHECK(c.Plan(kField, kPack, 200 + Copies::kStaleMs).empty());
+    CHECK(c.Plan(kField, kPack, 200 + Copies::kBridgeOffMs + Copies::kStaleMs - 1).size() == 1);
+    CHECK(c.Plan(kField, kPack, 200 + Copies::kBridgeOffMs + Copies::kStaleMs).empty());
     CHECK(c.HideLinkOf().empty());
 
     // PLAYER_LEFT.
@@ -991,4 +993,49 @@ TEST_CASE("owner5c-u10: a Foe miss is downed, guard or no damage, only a guard i
     h.player = 0;
     h.miss = fc::FoeMiss::guard;
     CHECK_FALSE(fc::HurtOf(h));
+}
+
+TEST_CASE("form copies: a shown form that turns straight into a spirit keeps the Link copy hidden until the fairy is made") {
+    // hv-night R4: the Villain's form died into its spirit (a new epoch, same scene): the Link copy was shown again.
+    const std::set<std::string> pack{"CoopFormCopy_Stalchild", "CoopSpiritFairy"};
+    Copies c;
+    c.Form(On(2, 1), 0);
+    REQUIRE(c.Plan(kField, pack, 0).size() == 1);
+    c.Live(2, 1, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(On(2, 2, "HyruleField", std::string(kSpiritKind)), 100);
+    const auto wants = c.Plan(kField, pack, 100);
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0].actor == "CoopSpiritFairy");
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});  // not live yet, still hidden
+    c.Live(2, 2, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    // Given up (never made): the Link copy shows.
+    c.Form(On(2, 3), 200);
+    c.Plan(kField, pack, 200);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Plan(kField, pack, 200 + Copies::kMakeMs);
+    CHECK(c.HideLinkOf().empty());
+    // NEXT2-13 R4: the Villain's game says "back to Link" a frame before the spirit's form: still hidden.
+    const std::uint64_t t = 300 + Copies::kMakeMs;
+    c.Form(On(2, 4), t);
+    c.Plan(kField, pack, t);
+    c.Live(2, 4, true);
+    c.Form(Off(2, 4), t + 100);
+    CHECK(c.Plan(kField, pack, t + 100).empty());
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(On(2, 5, "HyruleField", std::string(kSpiritKind)), t + 150);
+    REQUIRE(c.Plan(kField, pack, t + 150).size() == 1);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Plan(kField, pack, t + 150 + Copies::kBridgeOffMs);  // (past the off's window: the spirit's own wait now)
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Live(2, 5, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    // A form ended (off) with no form after it: shown once kBridgeOffMs is over.
+    const std::uint64_t u = t + 1000;
+    c.Form(Off(2, 5), u);
+    c.Plan(kField, pack, u);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Plan(kField, pack, u + Copies::kBridgeOffMs);
+    CHECK(c.HideLinkOf().empty());
 }

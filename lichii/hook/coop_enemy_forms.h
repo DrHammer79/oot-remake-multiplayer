@@ -132,6 +132,14 @@ inline constexpr std::array<Form, kKinds.size()> kForms = [] {
 // The form actor to make for `enemy`, only when the installed pack has it (coop_puppet.json "forms"); none: the
 // player stays plain Link (an old pack, a pack made with forms off, a kind with no form).
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms);
+// Heroes vs Villains (docs/heroes-villains.md "One team"): the Villain variant of a form actor, the form with the
+// enemy's own affiliation (tools/puppet_pack/enemy_forms.py villain_name): "CoopForm_Stalchild" ->
+// "CoopFormVillain_Stalchild". A name that is not a form's comes back as it is.
+inline std::string VillainActor(std::string_view form_actor) {
+    constexpr std::string_view kForm = "CoopForm_";
+    if (!form_actor.starts_with(kForm)) return std::string(form_actor);
+    return "CoopFormVillain_" + std::string(form_actor.substr(kForm.size()));
+}
 // The pack's "forms" list from the manifest text (coop_puppet.json); none or not a list of names: empty.
 std::set<std::string> PackFormsIn(std::string_view manifest);
 
@@ -147,6 +155,34 @@ public:
 private:
     std::optional<std::uint64_t> since_ms_;
     bool fired_ = false;
+};
+
+// Heroes vs Villains (docs/heroes-villains.md "Leave"): in a possession one press of the forms button leaves at once,
+// no hold (hv-night row 6: a 6- or 15-frame tap did nothing under the strip's and the toggle's half-second hold). A
+// press begun before the possession is not one. The whole press is ours (never the strip's, the toggle's or the
+// game's) until let go. One Step per pad read.
+class PossessLeave {
+public:
+    struct Out {
+        bool leave = false;  // this read: the press that leaves
+        bool eat = false;    // this read's stick press is ours
+    };
+    Out Step(bool held, bool possessing) {
+        if (!held) {
+            down_ = ours_ = false;
+            return {};
+        }
+        if (!down_) {
+            down_ = true;
+            ours_ = possessing;
+            return {possessing, possessing};
+        }
+        return {false, ours_};
+    }
+
+private:
+    bool down_ = false;  // held at the last read
+    bool ours_ = false;  // this press began in a possession
 };
 
 // The forms button (the left stick pressed in, design-ootrr-buttons 2.5: the D-pad is the game's and OOTRR's) while
@@ -647,6 +683,18 @@ enum class Leave : std::uint8_t {
     form_dead,    // design-form-damage D1: the form's own life ran out and its death ended (Link down, as any killing hit)
 };
 std::string_view LeaveName(Leave l);
+// design-form-damage D1: a form that died owes Link's lethal loss, but not a Heroes vs Villains possession's (the
+// Villain is not hurt: docs/heroes-villains.md step 5; the taken enemy dies in its place).
+constexpr bool OwesLethalLoss(Leave l, bool possession) {
+    return l == Leave::form_dead && !possession;
+}
+// Heroes vs Villains: the player's own end of a possession (the forms button, a strip pick) waits while a hit on the
+// form is under 3 s old (`until`: the hit's time + 3 s). An end the game asks (EndForm: a gone enemy, the server) is
+// never held.
+inline constexpr std::uint64_t kPossessNoLeaveMs = 3000;  // (the server's HeroesVillains::kLeaveHitUs)
+constexpr bool PressHeld(bool possession, bool asked_end, std::uint64_t now_ms, std::uint64_t until_ms) {
+    return possession && !asked_end && now_ms < until_ms;
+}
 struct World {
     bool toggle = false;
     std::optional<std::int32_t> link_life;
