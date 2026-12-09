@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1329,6 +1330,11 @@ bool SnailCodeBuiltIn(std::string_view exefs_list);
 // listed under the pack's folder (".../coop-puppet"). Either fills slot 3 and makes his Customize screen (the same
 // layout CharacterCustomize_00 in both) the one home of Link's look. The kit puts in one or the other, never both.
 bool CharselCodeBuiltIn(std::string_view exefs_list);
+// Where the game's build list exefs_patches.txt is: the running program's own folder when it has one (Longshot v4: the
+// game runs from builds/<name>/longshot-game.exe and the build writes the list there, while the bridge's game_dir is the
+// module's squadala/ folder), else the bridge's game folder (v3: the list beside longshot.exe). Reading only the bridge's
+// folder found no list on v4, so the - strip never counted Character Select's Characters tab and Lobby sat on the Map.
+std::filesystem::path ExefsListPath(const std::filesystem::path& program_folder, const std::filesystem::path& game_dir);
 // The - strip's tabs as one compact row (charsel-tab-0119; the owner, 0.11.9 kit: "It's extremely spread out"): before,
 // every tab sat one game step apart, a step the game sized for three or four tabs, so seven ran across the whole bar.
 // Now each two neighbours are as far apart as their words' half widths and the tightest gap the game itself leaves

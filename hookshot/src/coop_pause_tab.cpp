@@ -884,6 +884,14 @@ bool CharselCodeBuiltIn(std::string_view list) {
     });
 }
 
+std::filesystem::path ExefsListPath(const std::filesystem::path& program_folder, const std::filesystem::path& game_dir) {
+    std::error_code ec;
+    if (!program_folder.empty() && std::filesystem::is_regular_file(program_folder / "exefs_patches.txt", ec)) {
+        return program_folder / "exefs_patches.txt";
+    }
+    return game_dir / "exefs_patches.txt";
+}
+
 std::vector<float> TabRowX(float first, float step, int game, const std::vector<float>& widths) {
     const int n = static_cast<int>(widths.size());
     std::vector<float> x(static_cast<std::size_t>(n), first);
