@@ -358,6 +358,36 @@ TEST_CASE("hookshot: the null page is armed before the first puppet create reach
     CHECK(src.find("CoopPuppetConfig::Configure(PerceivedSafe())") != std::string::npos);
 }
 
+// owner5b-u1 (symptom 8): v4 has no hos_coop_draw bridge, so DrawScene never ran and its per-frame steps (the form
+// strip's StripCanShow, the party HUD's blocks, free play) never happened. BuildScene holds them; the frame site steps
+// it (SceneStep) before NativeStep whenever Hookshot's present thread does not ask for the scene.
+TEST_CASE("hookshot: the scene's per-frame steps run on the game's thread when Hookshot never draws (owner5b-u1)") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto build = src.find("static CoopDraw::Scene BuildScene() {");
+    const auto draw = src.find("CoopDraw::Scene DrawScene() {");
+    const auto step = src.find("static void SceneStep() {");
+    REQUIRE(build != std::string::npos);
+    REQUIRE(draw != std::string::npos);
+    REQUIRE(step != std::string::npos);
+    CHECK(build < draw);
+    CHECK(draw < step);
+    for (const char* in_build : {"CoopEnemyFormsGame::StripCanShow(true);", "CoopPauseTab::SetFreePlay(free_play);",
+                                 "g_party.blocks = std::move(party);"}) {
+        const auto at = src.find(in_build, build);
+        CHECK_MESSAGE((at != std::string::npos && at < draw), in_build);
+    }
+    CHECK(src.find("return BuildScene();", draw) < step);
+    CHECK(src.find("(void)BuildScene();", step) != std::string::npos);
+    const auto scene_step = src.find("        SceneStep();");
+    const auto native_step = src.find("        NativeStep(ctx);");
+    REQUIRE(scene_step != std::string::npos);
+    REQUIRE(native_step != std::string::npos);
+    CHECK(scene_step < native_step);
+    CHECK(native_step - scene_step < 200);
+    // v4's bridge has no draw export (the reason): if one comes, SceneStep steps aside by itself (g_present_scene_ms)
+    CHECK(src.find("g_present_scene_ms.store(SteadyMs()") != std::string::npos);
+}
+
 // rc3 smoke (0.13.0): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
 // so every game logged "no input wraps" and the native player never ran. It is set from the hello, after the mask.
 TEST_CASE("hookshot: the native player's wraps are set from the world hello, after its mask") {

@@ -1100,6 +1100,15 @@ void NativeTags(void* ctx) {
             }
         }
     }
+    {   // owner5b-u1 (symptom 6): what the tags had to go by, every 10 s (v4 hands no camera: hos_coop_camera unused)
+        static std::uint64_t said_ms = 0;
+        if (const std::uint64_t t = SteadyMs(); t - said_ms >= 10000) {
+            said_ms = t;
+            LOG_INFO(Core, "coop: native tags: {} markers, {} spots, camera {}",
+                     markers ? std::to_string(markers->items.size()) : std::string("no"), spots.size(),
+                     CoopCamera::Latest() ? "yes" : "no (no hos_coop_camera from this Longshot: no markers)");
+        }
+    }
     static std::uint64_t last_tags_ms = 0;
     // (row 379: stepped while a pane of ours fades out, so it is hidden at the next step)
     if (spots.empty() && g_balloons.shown() == 0 && g_balloons.Settled()) {   // solo, or nobody near: not touched
@@ -2328,7 +2337,20 @@ void SetMapOptions(bool players, bool names) {
     g_map_names.store(names);
 }
 
-CoopDraw::Scene DrawScene() {
+namespace {
+// owner5b-u1: one scene at a time (Hookshot's present thread through DrawScene, or the game's thread through
+// SceneStep): MapScene's and the banner hold's state is the caller's while it builds.
+std::mutex g_scene_mutex;
+// When Hookshot's present thread last asked for the scene (DrawScene: hos_coop_draw_wanted / hos_coop_draw*), SteadyMs.
+std::atomic<std::uint64_t> g_present_scene_ms{0};
+// A present thread that asked within this long builds the scene itself; SceneStep leaves it to it.
+constexpr std::uint64_t kPresentSceneMs = 500;
+}  // namespace
+
+// The scene and every per-frame step that rides on it: the held banner line (the form strip, StripCanShow; down but
+// not out), the party HUD's blocks (PartyStep), free play (CoopPauseTab::SetFreePlay), F6 / F7, the map icons
+// (CoopMapIcons::Publish). Under g_scene_mutex.
+static CoopDraw::Scene BuildScene() {
     CoopDraw::Scene s;
     s.title = CoopTitle::View();
     {
@@ -2363,7 +2385,7 @@ CoopDraw::Scene DrawScene() {
     if (g_native_chat.load()) {
         static std::mutex hold_mutex;
         static CoopDbnoDraw::BannerHold hold;
-        std::lock_guard hold_lock(hold_mutex);   // (DrawScene runs on the present's thread and from draw_wanted)
+        std::lock_guard hold_lock(hold_mutex);   // (BuildScene: the present's thread, draw_wanted, or SceneStep)
         const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                            std::chrono::steady_clock::now().time_since_epoch())
                                                            .count());
@@ -2546,6 +2568,38 @@ CoopDraw::Scene DrawScene() {
         if (g_map_native.load()) s.map = nullptr;   // (the game's own icons show them: nothing drawn)
     }
     return s;
+}
+
+CoopDraw::Scene DrawScene() {
+    g_present_scene_ms.store(SteadyMs(), std::memory_order_relaxed);
+    std::lock_guard lock(g_scene_mutex);
+    return BuildScene();
+}
+
+// owner5b-u1 (the owner's owner5b run, symptom 8): a Longshot that never asks for the scene (v4: patches-v4 has no
+// hos_coop_draw* bridge, so DrawScene never ran) still needs its per-frame steps (BuildScene): without them the form
+// strip could never show (StripCanShow stayed false, so holding the left stick in took P1's toggle: the default form
+// at once), the party HUD had no blocks and free play was never stamped. The game's thread, each frame before
+// NativeStep, only while Hookshot's present thread has not asked for kPresentSceneMs; nothing is drawn.
+static void SceneStep() {
+    const std::uint64_t now = SteadyMs();
+    const bool presents = now - g_present_scene_ms.load(std::memory_order_relaxed) < kPresentSceneMs;
+    static bool stepping = false;
+    if (std::exchange(stepping, !presents) == presents) {
+        LOG_INFO(Core, "coop: scene: {}", presents
+            ? "Hookshot's present thread builds it again (hos_coop_draw): the game's thread leaves it"
+            : "no draw from Hookshot (no hos_coop_draw on this Longshot): the banner, form strip, party HUD and free "
+              "play are stepped on the game's thread (NativeStep)");
+    }
+    if (presents) return;
+    std::unique_lock lock(g_scene_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return;   // (the present thread builds it just now)
+    (void)BuildScene();
+    static std::optional<bool> said_strip;
+    if (const bool can = g_native_chat.load(); said_strip != can) {
+        said_strip = can;
+        LOG_INFO(Core, "coop: forms: strip can show = {} (from NativeStep)", can ? "yes" : "no (no native banner)");
+    }
 }
 
 void HistoryKeyPress(std::uint32_t vk, bool repeat) {
@@ -3082,6 +3136,7 @@ void Frame(void* ctx, int site) {
         }
         RunCalls(ctx);
         RequestHostAutoSave(ctx);   // (only when a guest's ask opened a round: CoopSave::TakeSaveRequest)
+        SceneStep();                // owner5b-u1: the scene's per-frame steps when Hookshot never draws (v4)
         NativeStep(ctx);            // chat in the game's own message window and banner (coop_native_ui.h)
         NativeTags(ctx);            // the name tags on the game's balloons (coop_native_tags.h)
         LogBossNative();
