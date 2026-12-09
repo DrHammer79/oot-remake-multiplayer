@@ -59,6 +59,10 @@ std::uint32_t GameColour(Part part) {
     case Part::navi_body: return 0xD8ECFF;
     case Part::navi_glow: return 0x6AB4FF;
     case Part::navi_wings: return 0xB4D8F0;
+    case Part::horse_coat: return 0x8A4A28;   // (Epona's chestnut)
+    case Part::horse_mane: return 0xF0E4D0;   // (the cream mane)
+    case Part::horse_saddle: return 0x7A4A2A;
+    case Part::horse_eyes: return 0x3A2A1C;
     }
     return 0x808080;
 }
@@ -103,6 +107,10 @@ const char* Note(Part part) {
     case Part::navi_body: return "Your Navi's body, inside her light. The other players see it on your fairy too.";
     case Part::navi_glow: return "The colour of your Navi's light. The other players see it on your fairy too.";
     case Part::navi_wings: return "Your Navi's wings. The other players see them on your fairy too.";
+    case Part::horse_coat: return "Your Epona's coat. The other players see it on your horse too.";
+    case Part::horse_mane: return "Your Epona's mane and tail. The other players see it on your horse too.";
+    case Part::horse_saddle: return "Your Epona's saddle. The other players see it on your horse too.";
+    case Part::horse_eyes: return "Your Epona's eyes. The other players see it on your horse too.";
     }
     return "";
 }
@@ -326,6 +334,8 @@ const std::vector<Group>& Groups() {
         {"Hair and clothes", {Part::hair, Part::link_vest, Part::link_leather, Part::link_gear}},
         // (row 316: your Navi, on every character; its page also has the Preset row: the game's own or 'Dark')
         {"Navi", {Part::navi_body, Part::navi_glow, Part::navi_wings}},
+        // (your Epona, on every character)
+        {"Epona", {Part::horse_coat, Part::horse_mane, Part::horse_saddle, Part::horse_eyes}},
     };
     return kGroups;
 }
@@ -354,6 +364,10 @@ std::string PagedName(Part part) {
     case Part::navi_body: return "Navi's Body";
     case Part::navi_glow: return "Navi's Glow";
     case Part::navi_wings: return "Navi's Wings";
+    case Part::horse_coat: return "Epona's Coat";
+    case Part::horse_mane: return "Mane and Tail";
+    case Part::horse_saddle: return "Saddle";
+    case Part::horse_eyes: return "Epona's Eyes";
     default: break;
     }
     const PartInfo& info = CoopLook::InfoOf(part);
@@ -496,12 +510,13 @@ void Page::SetRows(std::uint8_t rows) {
 }
 
 std::vector<std::size_t> Page::Offered() const {
-    // (row 316: Navi's page last, on every character: she is always yours)
-    if (character_ == 0) return {0, kLinkModGroup, 1, 2, 3, kNaviGroup};   // Link: every part but a character's (look-link-cs)
+    // (row 316: Navi's page, then Epona's, last, on every character: both are always yours)
+    // Link: every part but a character's (look-link-cs)
+    if (character_ == 0) return {0, kLinkModGroup, 1, 2, 3, kNaviGroup, kHorseGroup};
     // A character: its own parts (npc-customize; the Equipment row is on every model), then its held gear once shown
     // to work.
-    if (gear_shows_) return {kCharacterGroup, 1, 2, kNaviGroup};
-    return {kCharacterGroup, kNaviGroup};
+    if (gear_shows_) return {kCharacterGroup, 1, 2, kNaviGroup, kHorseGroup};
+    return {kCharacterGroup, kNaviGroup, kHorseGroup};
 }
 
 std::size_t Page::GroupShown() const {
