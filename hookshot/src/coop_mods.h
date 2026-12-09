@@ -123,6 +123,12 @@ public:
 
     std::vector<Row> Rows() const;
     bool SetOn(std::string_view name, bool on, std::string* problem = nullptr);
+    // The module's own switch (a randomizer seed, the seed gate), not the player's: SetOn is the page's. v4: through
+    // the Squadala window when it can edit, else (a game the kit starts has no window) asked at the next start
+    // (CoopProfileMods::AskAtStart: the boot call makes it before the game reads the list) and sent to a window that
+    // comes in this run. Either way the row shows it at once (Rows' `on`; on_now stays this run's, so "Restart
+    // needed"), so a caller that plans from the rows asks once. v3: SetOn.
+    bool AskOn(std::string_view name, bool on, std::string* problem = nullptr);
     // A mod whose row is always on (the randomizer's control mod: its own On setting is the switch, row 470). Switched
     // on now when its row was off (saved), then SetOn(off) is refused and its row cannot be switched. True when its row
     // was off. No manifest field: a mod cannot pin itself.
@@ -210,6 +216,10 @@ private:
     bool ModuleOnlyLocked(const Mod& m) const;
     bool ModuleOnlyIdLocked(std::string_view id) const;   // locked: the row with that IdOf is module-only
     void DropModuleOnlyLocked(State& state) const;        // locked: module-only rows taken out of state.off
+    void ApplyAskedLocked();                              // locked, v4: asked_ over state_ (dropped once the list has it)
+    // locked, v4: m's earlier ask is done with: out of asked_ and when_window_, and (`file`) out of the profile's
+    // coop-switch.txt, so the next boot never makes an older choice. True when there was one in asked_ or when_window_.
+    bool ForgetAskLocked(const Mod& m, bool file);
 
     const std::filesystem::path root_;
     const Hooks hooks_;
@@ -219,6 +229,8 @@ private:
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name
+    std::vector<std::pair<std::string, bool>> asked_;         // v4: AskOn's (and the boot's leftovers), by row name, until
+                                                              // profile.json has them
     struct WhenIds {
         std::vector<std::pair<std::string, bool>> ids_on;
         std::function<void(bool ok)> done;
