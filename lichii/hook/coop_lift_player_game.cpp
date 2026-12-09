@@ -33,6 +33,7 @@
 #include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_hv_spirit_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_lift_player.h"
 #include "coop_native_player_game.h"
@@ -620,7 +621,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.young = reading && reading->age == proto::Age::child;
     // carry-form: a formed player is not lifted (Victim::Ask busy), from the form's start (s.on), not only once its
     // copy is live (form_live, up to 4 s later).
-    local.formed = CoopEnemyFormsGame::OurFormStarted();
+    // Heroes vs Villains: a spirit is not lifted either (FormedForLift).
+    local.formed = CoopLiftPlayer::FormedForLift(CoopEnemyFormsGame::OurFormStarted(), CoopHvSpiritGame::Active());
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
     // Row 438: a carrier is held here only by its real Player copy or by the seat ride (Local::can_hold).
     // Row 511 G1: and per ask (below): THIS carrier's real Player with its Lifter, and our Link's Liftable.
