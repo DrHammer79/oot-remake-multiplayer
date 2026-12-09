@@ -17,7 +17,7 @@ pick() {  # pick FROM TO
     if [[ -f $1 ]]; then
         mkdir -p "$stage/$(dirname "$2")"
         echo "  $2 ($(du -h -- "$1" 2>/dev/null | cut -f1))"
-        cp -- "$1" "$stage/$2" && found=$((found + 1))
+        cp -p -- "$1" "$stage/$2" && found=$((found + 1))   # (-p: its time, for thin_game_logs' newest first)
     else
         echo "Missing: ${1#"$KIT"/}"
     fi
@@ -153,6 +153,49 @@ FNR == 1 { if (outfile != "") close(outfile); outfile = FILENAME ".masked" }
     t = words(t, pc, "<pc>")
     print t > outfile
 }'
+# Player report (Discord 2026-12-09, fix-discord-u16): the game logs' copies are thinned and share one budget, as the
+# Windows kit's are (log-mask.ps1 Compress-KitGameLog, collect-logs.ps1), so the zip fits a /bugreport upload. Longshot's
+# renderer statistics (vk:, vi:, nvn:, vcores: lines every few seconds, most of a long log) keep their first 3 lines each
+# (numbers aside) and one in 30 after; all of the last 3000 lines stay. Then the newest log first gets up to 20 MB (a run
+# before it, .1 to .4, 6 MB), each at least 1 MB, all of them 48 MB: its start and its end. The files on the PC keep it all.
+thin_game_logs() {  # thin_game_logs DIR
+    local f lines left cap size head budget=$((48 * 1048576))
+    while IFS= read -r f; do
+        lines=$(wc -l < "$f")
+        left=$(LC_ALL=C awk -v tail_from=$((lines - 3000)) -v keep=3 -v every=30 -v out="$f.thin" '
+            NR <= tail_from && /^\[hos [^]]+\] (vk|vi|nvn|vcores): / {
+                s = $0; gsub(/0x[0-9a-fA-F]+|[0-9]+(\.[0-9]+)?/, "#", s)
+                if (++seen[s] > keep && seen[s] % every) { left++; next }
+            }
+            { print > out }
+            END { close(out); print left + 0 }' "$f") || { rm -f "$f.thin"; continue; }
+        {
+            if ((left > 0)); then
+                echo "collect-logs: $left lines of the emulator's repeated statistics (vk:, vi:, nvn:, vcores:) left out of this copy: the first 3 of each and one in 30 after, and all of the last 3000 lines. The file on the PC has them all."
+            fi
+            cat -- "$f.thin" 2>/dev/null
+        } > "$f.new" && mv -f -- "$f.new" "$f"
+        rm -f -- "$f.thin"
+        case ${f##*/} in *.[0-9].txt | *.[0-9].log) cap=$((6 * 1048576)) ;; *) cap=$((20 * 1048576)) ;; esac
+        ((cap > budget)) && cap=$budget
+        ((cap < 1048576)) && cap=1048576
+        budget=$((budget - cap))
+        size=$(wc -c < "$f")
+        if ((size > cap)); then
+            head=$((cap / 8))
+            ((head > 2097152)) && head=2097152
+            LC_ALL=C awk -v total="$size" -v first="$head" -v last="$((cap - head))" '
+                { n = length($0) + 1; b += n }
+                b <= first { print; next }
+                total - b + n <= last {
+                    if (!m) { printf "collect-logs: ... %.1f MB of the middle of this log left out of this copy (the zip has its start and its end; the file on the PC has it all) ...\n", cut / 1048576; m = 1 }
+                    print; next
+                }
+                { cut += n }' "$f" > "$f.cut" && mv -f -- "$f.cut" "$f"
+        fi
+    done < <(find "$1" -type f \( -name 'longshot_log*.txt' -o -name 'game-output*.log' \) -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+}
+thin_game_logs "$stage"
 echo 'Masking addresses and names in the copies, then packing them...'
 find "$stage" -type f ! -path '*/crash_dumps/*' | while IFS= read -r f; do
     { awk -v user="$(id -un 2>/dev/null)" -v pc="$host" "$mask_awk" "$f" && mv -f "$f.masked" "$f"; } || rm -f "$f" "$f.masked"   # never an unmasked file in the zip
