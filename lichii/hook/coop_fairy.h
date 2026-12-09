@@ -364,6 +364,8 @@ std::optional<std::uint8_t> OwnNaviAttention();
 // 0 or 1) as ShareNavi last read it, in EVERY game (solo, NAVI_SHARE / NAVI_STATE off too); nothing when no Navi or
 // unread. For the forms' live lock (CoopFormAnchor::LiveLock).
 std::optional<std::int32_t> OwnLockingOn();
+// fix-owner5b-u6-4: our own ZL held as ShareNavi last read it (false while no game is up or no pad is read).
+bool OwnZlHeld();
 
 // design-form-attack B1: every live body of the other players as our game has them (the shown and aim `_Pvp` bodies,
 // parked twins / donors, lift spares; ids at actor + 0x18). Empty solo and with PvP off.
