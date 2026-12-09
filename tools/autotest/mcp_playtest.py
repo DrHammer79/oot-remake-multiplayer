@@ -479,7 +479,7 @@ PLAYER_TOOLS = [
          "frames": FRAMES}}},
     {"name": "boot", "description": "From the title to play, by the state's `screen` (title, load_list, load_question, "
      "system_window: A on the focused button once it is ready; other screens and loads: a few frames run). `slot`: the "
-     "save list's place to load (0 the first; default the one focused, the newest). Ends `ok` in play, or says why "
+     "save list's place to load, counted from the newest (0 the newest, 1 the one before; default the one focused, the newest). Ends `ok` in play, or says why "
      "(stuck, timeout). Replies with the steps taken and the state.",
      "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 99},
                                                       "timeout_s": {"type": "number", "minimum": 5, "maximum": 600}}}},
