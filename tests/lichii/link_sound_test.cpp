@@ -1417,3 +1417,227 @@ TEST_CASE("link effect: owner5c U2 round 2: 2 s after a start the body says whet
         playing.clear();
     }
 }
+
+namespace {
+// fix-owner6-nayru: a body with an xlink whose first property table holds kNayruTimeProp at `index`.
+constexpr std::uint64_t kNActor = 0x40000, kNHolder = 0x41000, kNXLink = 0x42000, kNTable = 0x43000,
+                        kNEntries = 0x44000, kNUser = 0x46000, kNValues = 0x47000;
+void PutNayruBody(FakeGuest& g, std::int32_t index) {
+    g.Put<std::uint64_t>(kNActor + 0x270, kNHolder);
+    g.Put<std::uint64_t>(kNHolder + 0x68, kNXLink);
+    g.Put<std::uint64_t>(kNXLink + 0x60, kNTable);
+    g.Put<std::uint64_t>(kNXLink + 0x68, 0);
+    g.Put<std::int32_t>(kNTable + 0x18, index + 1);
+    g.Put<std::uint64_t>(kNTable + 0x20, kNEntries);
+    for (std::int32_t i = 0; i <= index; ++i) {
+        const std::uint64_t entry = 0x45000 + 0x100u * static_cast<std::uint64_t>(i);
+        const std::string name = i == index ? std::string(kNayruTimeProp) : "other" + std::to_string(i);
+        g.Put<std::uint64_t>(kNEntries + 8u * static_cast<std::uint64_t>(i), entry);
+        g.Put<std::uint64_t>(entry + 0x8, entry + 0x20);
+        g.Put<std::int32_t>(entry + 0x10, static_cast<std::int32_t>(name.size() + 1));
+        g.PutText(entry + 0x20, name);
+    }
+    g.Put<std::uint64_t>(kNUser + addr::kUserFloats, kNValues);
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty, 0);
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty + 8, 0);
+    g.Map(kNValues, 0x400);
+}
+}  // namespace
+
+TEST_CASE("link effect: fix-owner6-nayru: the time left is from the held key's first start, -1 without one") {
+    CHECK(NayruTimeLeft({}, 5000) == kNayruOff);
+    CHECK(NayruTimeLeft({Cast{"DinFire", 1000, 1000}}, 5000) == kNayruOff);
+    CHECK(NayruTimeLeft({Cast{"NayruLove", 9000, 1000}}, 5000) == doctest::Approx(30.0f));  // since_ms, not at_ms
+    CHECK(NayruTimeLeft({Cast{"NayruLove", 99000, 1000}}, 99000) == doctest::Approx(kNayruLeastLeft));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru: the write sets the value and its dirty bit in word 0 or 1, nothing when equal") {
+    FakeGuest g;
+    PutNayruBody(g, 0);
+    CHECK(WriteUserFloat(g, kNUser, 5, 12.5f));
+    CHECK(g.Get<float>(kNValues + 20) == 12.5f);
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == (1ull << 5));
+    g.Put<std::uint64_t>(kNUser + addr::kUserDirty, 0);
+    CHECK_FALSE(WriteUserFloat(g, kNUser, 5, 12.5f));  // it holds it: no write, no dirty bit
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == 0);
+    CHECK(WriteUserFloat(g, kNUser, 100, -1.0f));  // 100: word 1, bit 36 (the upper half)
+    CHECK(g.Get<float>(kNValues + 400) == -1.0f);
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty + 8) == (1ull << 36));
+    CHECK_FALSE(WriteUserFloat(g, 0, 5, 1.0f));
+    CHECK_FALSE(WriteUserFloat(g, kNUser, -1, 1.0f));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru: the body is fed while the key is held, -1 once after, and says the read-back") {
+    FakeGuest g;
+    PutNayruBody(g, 3);
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    NayruFeed f;
+    FeedNayru(f, g, kNActor, kNUser, {}, 1000, "P2 on P66", say);  // never cast: nothing written
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == 0);
+    CHECK(f.index == 3);
+    const std::vector<Cast> held{Cast{"NayruLove", 1000, 1000}};
+    FeedNayru(f, g, kNActor, kNUser, held, 2000, "P2 on P66", say);
+    CHECK(g.Get<float>(kNValues + 12) == doctest::Approx(33.0f));
+    CHECK(g.Get<std::uint64_t>(kNUser + addr::kUserDirty) == (1ull << 3));
+    REQUIRE(said.size() == 1);
+    g.Put<float>(kNValues + 12, -1.0f);  // the body's own Player code wrote over it
+    FeedNayru(f, g, kNActor, kNUser, held, 4500, "P2 on P66", say);
+    REQUIRE(said.size() == 2);
+    CHECK(said[1].find("overwritten") != std::string::npos);
+    CHECK(g.Get<float>(kNValues + 12) == doctest::Approx(30.5f));  // fed again
+    FeedNayru(f, g, kNActor, kNUser, held, 9000, "P2 on P66", say);
+    CHECK(said.size() == 2);  // the read-back is said once per body
+    FeedNayru(f, g, kNActor, kNUser, {}, 10000, "P2 on P66", say);  // ended: -1 once
+    CHECK(g.Get<float>(kNValues + 12) == kNayruOff);
+    g.Put<float>(kNValues + 12, 7.0f);
+    FeedNayru(f, g, kNActor, kNUser, {}, 11000, "P2 on P66", say);  // not ours any more: left alone
+    CHECK(g.Get<float>(kNValues + 12) == 7.0f);
+}
+
+namespace {
+constexpr std::uint64_t kTBase = 0x7100000000;
+constexpr std::uint64_t kTActor = 0x640000000;
+constexpr std::uint64_t kTParts = 0x641000000;
+constexpr std::uint64_t kTPart = 0x642000000;
+void PutPlayerBody(FakeGuest& g, float frames) {
+    g.Put<std::uint64_t>(kTActor + addr::kBodyParts, kTParts);
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, kTPart);
+    g.Put<float>(kTPart + addr::kNayruTimer, frames);
+}
+}  // namespace
+
+TEST_CASE("link effect: fix-owner6-nayru-3: a real Player body gets the game's start, its own countdown, the game's stop") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    NayruTimer t;
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, {}, 1000, "P2 on P1", say));  // never cast: nothing
+    const std::vector<Cast> held{Cast{"NayruLove", 1000, 1000}};
+    auto c = NayruTimerNext(t, g, kTBase, kTActor, held, 1100, "P2 on P1", say);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStart);
+    CHECK(c->x[0] == kTPart);  // the Player part, as the game's caller gives it
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, held, 1110, "P2 on P1", say));  // waits for its Finish
+    NayruTimerFinish(t);
+    CHECK(t.on);
+    g.Put<float>(kTPart + addr::kNayruTimer, 34.0f * 60.0f - 6.0f);  // the game's start, then its own countdown
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, held, 1200, "P2 on P1", say));
+    CHECK(g.Get<float>(kTPart + addr::kNayruTimer) == doctest::Approx(34.0f * 60.0f - 6.0f));  // left to the game
+    // Far off (a key heard late, a countdown that did not run): set to the time left, in frames.
+    g.Put<float>(kTPart + addr::kNayruTimer, 34.0f * 60.0f);
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, held, 11000, "P2 on P1", say));
+    CHECK(g.Get<float>(kTPart + addr::kNayruTimer) == doctest::Approx(24.0f * 60.0f));
+    // The end: the game's stop once.
+    c = NayruTimerNext(t, g, kTBase, kTActor, {}, 12000, "P2 on P1", say);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStop);
+    CHECK(c->x[0] == kTPart);
+    NayruTimerFinish(t);
+    CHECK_FALSE(t.on);
+    g.Put<float>(kTPart + addr::kNayruTimer, 0.0f);  // what the stop does
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, {}, 12100, "P2 on P1", say));
+    CHECK(said.size() == 2);
+}
+
+TEST_CASE("link effect: fix-owner6-nayru-3: a call not made is asked again, a new body starts over") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);
+    NayruTimer t;
+    const std::vector<Cast> held{Cast{"NayruLove", 1000, 1000}};
+    REQUIRE(NayruTimerNext(t, g, kTBase, kTActor, held, 1100, "P2 on P1", nullptr));
+    NayruTimerDropped(t);
+    CHECK_FALSE(t.on);
+    auto c = NayruTimerNext(t, g, kTBase, kTActor, held, 1133, "P2 on P1", nullptr);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStart);
+    NayruTimerFinish(t);
+    // Made again (scene change, remade body): another Player part, nothing of ours on it: started there again.
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, kTPart + 0x10000);
+    g.Put<float>(kTPart + 0x10000 + addr::kNayruTimer, 0.0f);
+    c = NayruTimerNext(t, g, kTBase, kTActor, held, 2000, "P2 on P1", nullptr);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStart);
+    CHECK(c->x[0] == kTPart + 0x10000);
+    // Not a Player (no part) or no game: nothing.
+    NayruTimer none;
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, 0);
+    CHECK_FALSE(NayruTimerNext(none, g, kTBase, kTActor, held, 2000, "P2 on P1", nullptr));
+    CHECK_FALSE(NayruTimerNext(none, g, 0, kTActor, held, 2000, "P2 on P1", nullptr));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru-3: a timer they did not cast (our own spell's PlayerStatus value) is stopped") {
+    FakeGuest g;
+    PutPlayerBody(g, 900.0f);  // a Player made while our Link's spell ran starts from it (main+0x2e72038)
+    NayruTimer t;
+    auto c = NayruTimerNext(t, g, kTBase, kTActor, {}, 5000, "P2 on P1", nullptr);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStop);
+    NayruTimerFinish(t);
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, {}, 5100, "P2 on P1", nullptr));  // not more often than 1 s
+    c = NayruTimerNext(t, g, kTBase, kTActor, {}, 5000 + kNayruStopRetryMs, "P2 on P1", nullptr);
+    REQUIRE(c);  // still running a second later: stopped again
+    NayruTimerFinish(t);
+    g.Put<float>(kTPart + addr::kNayruTimer, 0.0f);
+    CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, {}, 9000, "P2 on P1", nullptr));
+}
+
+TEST_CASE("link effect: fix-owner6-nayru-4: our Link made again with another player's Nayru time gets the game's stop once") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);  // our Link (kTActor here), not casting
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    OurNayru our;
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, false, say));  // first Link seen: nothing
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));   // a remote body's timer runs (start on it)
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, 0, true, say));         // a door / load: no Link for a while
+    // Made again: another part, which took the remote's 900 frames from PlayerStatus (main+0x2e72038).
+    const std::uint64_t part2 = kTPart + 0x10000;
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    auto c = OurNayruNext(our, g, kTBase, kTActor, true, say);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStop);
+    CHECK(c->x[0] == part2);
+    // Not made (the cave's limit): asked again on the next pass, without a second line.
+    c = OurNayruNext(our, g, kTBase, kTActor, true, say);
+    REQUIRE(c);
+    CHECK(c->x[0] == part2);
+    OurNayruFinish(our);
+    g.Put<float>(part2 + addr::kNayruTimer, 0.0f);  // what the stop does
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));
+    // Even if the remote's countdown runs on, our same Link is never stopped again (it reads PlayerStatus only when made).
+    g.Put<float>(part2 + addr::kNayruTimer, 500.0f);
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));
+    CHECK(said.size() == 1);
+}
+
+TEST_CASE("link effect: fix-owner6-nayru-4: our own spell carried over a remake is never stopped") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);
+    OurNayru our;
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    g.Put<float>(kTPart + addr::kNayruTimer, 1200.0f);  // we cast (while a remote's spell runs too)
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, 0, true, nullptr));  // a door
+    const std::uint64_t part2 = kTPart + 0x10000;
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 1100.0f);  // the game's restore of OUR time
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    // No remote timer ran since then: a later remake with time left (ours again) is left alone too.
+    OurNayru quiet;
+    PutPlayerBody(g, 0.0f);
+    CHECK_FALSE(OurNayruNext(quiet, g, kTBase, kTActor, false, nullptr));
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    CHECK_FALSE(OurNayruNext(quiet, g, kTBase, kTActor, false, nullptr));
+    // A remote's timer that ran and was reset with its body (its slot no longer on) still counts until our next remake.
+    OurNayru gone;
+    PutPlayerBody(g, 0.0f);
+    CHECK_FALSE(OurNayruNext(gone, g, kTBase, kTActor, true, nullptr));
+    CHECK_FALSE(OurNayruNext(gone, g, kTBase, kTActor, false, nullptr));
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    CHECK(OurNayruNext(gone, g, kTBase, kTActor, false, nullptr));
+}
