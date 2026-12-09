@@ -105,6 +105,12 @@ bool TagShown(const proto::HvSettings& s, proto::HvSide viewer, proto::HvSide ot
     return !s.on || s.see_heroes || viewer != proto::HvSide::villain || other != proto::HvSide::hero;
 }
 
+bool PvpWith(const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other) {
+    if (!s.on) return false;
+    if (mine != other) return true;
+    return mine == proto::HvSide::hero && s.friendly_fire;
+}
+
 void Book::OnPossess(const proto::PossessState& p) {
     if (!Valid(p.player_number) || p.status == proto::PossessStatus::refused) return;
     possessing_[p.player_number] = p.status == proto::PossessStatus::possessed;

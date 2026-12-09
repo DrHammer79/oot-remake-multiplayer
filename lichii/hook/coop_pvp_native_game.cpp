@@ -24,6 +24,9 @@
 #include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_mode.h"
+#include "coop_hv_side.h"
+#include "coop_hv_side_game.h"
 #include "coop_enemy_forms_game.h"  // design-forms-pvp-hit P1: a strike on us while our own enemy form is on
 #include "coop_form_copies_game.h"  // design-form-attack A3m: a Foe copy's hit on our Link (FoeCopyOf)
 #include "coop_hit_replay.h"
@@ -471,16 +474,22 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // Which copies are the _Pvp actor: PvP on (the session's value), our glue and pack, their PVP_NATIVE, and
     // the player up (a downed, out or spectating player is no target: docs/native-puppets.md 5.1).
+    // Heroes vs Villains: PvP between the sides without PVP_MODE (CoopHvSide::PvpWith; Row 4 2026-12-09: a
+    // Villain's form copy was the plain one on the Hero's game, so its attack never hurt the Hero).
     const bool pvp_on = CoopPvp::On();
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    const proto::HvSide my_side = CoopHvSideGame::MySide();
     std::uint32_t wants = 0;
     for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
         const bool up = CoopDbno::StateOfPlayer(n) == CoopDbno::State::up;
-        const CoopPvpNative::CopyMode mode{pvp_on, true, pack_pvp, (peers & Bit(n)) != 0, up};
+        const bool pvp_with = pvp_on || CoopHvSide::PvpWith(hv, my_side, CoopHvSideGame::SideOf(n));
+        const CoopPvpNative::CopyMode mode{pvp_with, true, pack_pvp, (peers & Bit(n)) != 0, up};
         if (CoopPvpNative::WantedCopy(mode) == CoopPvpNative::CopyActor::pvp) wants |= Bit(n);
     }
     CoopPuppet::SetPvpCopies(wants);  // the director makes those copies the _Pvp actor
     if (wants != g.wants_logged) {
-        LOG_INFO(Core, "coop: pvp native: _Pvp copies for players {:#x} (PvP {})", wants >> 1, pvp_on ? "on" : "off");
+        LOG_INFO(Core, "coop: pvp native: _Pvp copies for players {:#x} (PvP {}, H&V {})", wants >> 1, pvp_on ? "on" : "off",
+                 hv.on ? "on" : "off");
         g.wants_logged = wants;
     }
 
