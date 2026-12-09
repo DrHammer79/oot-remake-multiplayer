@@ -111,6 +111,8 @@ struct Glue {
     std::atomic<PadMode> pad_mode{PadMode::game};
     std::atomic<bool> button{false};  // A as the player holds it (before we take it): spectating's next player
     std::atomic<bool> revive_button{false};  // pad::revive (B, row 317) as the player holds it: the Reviver
+    std::atomic<bool> ocarina_down{false};   // U13: downed or spectating with our free Ocarina out (Frame)
+    std::atomic<std::uint32_t> ocarina_reads{0};  // U13: pad reads since then (DownedOcarinaPad's B pulse)
     std::atomic<bool> enemies_near{false};  // the objects walk
     std::atomic<bool> bottled_fairy{false};  // the hook's frame (row 162)
 
@@ -441,13 +443,42 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // Our downed Link's body (coop_dbno_body.h): crawl, shield and unseen while
     // down; an event of ours drives our Link meanwhile. G1 (coop/host/event_owner.hpp):
-    // only an event our Link is in, not another player's replayed here nor our free Ocarina.
+    // an event our Link is in, not another player's replayed here. U13 (report 530): our free Ocarina too
+    // (event_holds_downed_link): a Crawl asked under its event left it open for the whole down.
     Body::Crawl::Wanted body;
     // Lying while downed and while spectating (down-spectate): the body stays down until the respawn.
     body.lying = out.state == State::downed || out.state == State::spectating;
     body.spectating = out.state == State::spectating;  // crawl-cam-child: no low Crawl view then (it watches another)
-    body.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
-                                                           reading->event_whose);
+    body.event = reading && coop::host::event_holds_downed_link(reading->event_running.value_or(false),
+                                                                 reading->event_whose);
+    {
+        // U13: downed with the free Ocarina out, the game gets B (OnPad, DownedOcarinaPad) until its event ends.
+        // Should the game keep it out past kHoldFrames, the down crawls as before (the old way: at least it moves).
+        constexpr std::uint32_t kHoldFrames = 300;
+        static std::uint32_t frames = 0;
+        const bool out_now = body.lying && reading &&
+                             coop::host::free_ocarina_out(reading->event_running.value_or(false), reading->event_whose);
+        frames = out_now ? frames + (frames <= kHoldFrames ? 1 : 0) : 0;
+        if (frames == kHoldFrames + 1) {
+            LOG_INFO(Core, "coop: dbno: U13: the free Ocarina stayed out {} frames of B: the down crawls under it",
+                        kHoldFrames);
+        }
+        const bool ocarina = out_now && frames <= kHoldFrames;
+        if (out_now && !ocarina) {
+            body.event = false;
+        }
+        if (g.ocarina_down.exchange(ocarina, std::memory_order_acq_rel) != ocarina) {
+            if (ocarina) {
+                g.ocarina_reads.store(0, std::memory_order_relaxed);
+                LOG_INFO(Core, "coop: dbno: U13: our Link is down with the free Ocarina out: the game gets B (its own "
+                               "put-away) until the Ocarina's event ends; the down's crawl waits for it");
+            } else {
+                LOG_INFO(Core, "coop: dbno: U13: the free Ocarina's down is over after {} pad reads ({})",
+                         g.ocarina_reads.load(std::memory_order_relaxed),
+                         body.lying ? "its event ended: the down goes on" : "our Link is up");
+            }
+        }
+    }
     // Row 317: carried by another player, the carry drives our Link as an event does: no crawl, no CrawlAnchor, no
     // lying pose; landed (not carried), the crawl and its anchor come back.
     body.event = body.event || carried;
@@ -722,7 +753,12 @@ Pad OnPad(const Pad& in) {
     Glue& g = TheGlue();
     g.button.store((in.buttons & pad::a) != 0, std::memory_order_relaxed);
     g.revive_button.store((in.buttons & pad::revive) != 0, std::memory_order_relaxed);
-    switch (g.pad_mode.load(std::memory_order_relaxed)) {
+    const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
+    if ((mode == PadMode::downed || mode == PadMode::spectating) && g.ocarina_down.load(std::memory_order_acquire)) {
+        // U13: the game's B puts the free Ocarina away (its event ends); then the down's own pad.
+        return DownedOcarinaPad(in, g.ocarina_reads.fetch_add(1, std::memory_order_relaxed));
+    }
+    switch (mode) {
     case PadMode::downed: {
         // Rows 44 + 337 (patch 0055): the whole left stick (before DownedPad) steers the game's crawl (TurnAxis).
         constexpr float kFullStick = 32767.0f;  // (HID_JOYSTICK_MAX, coop_testinput.h kStickMax)

@@ -110,13 +110,21 @@ TEST_CASE("event owner: the revive and PvP rules (G1 review)") {
   CHECK_FALSE(our_link_in_event(true, EventWhose::ocarina));  // PvP: hittable while playing
 }
 
-TEST_CASE("event owner: a downed Link's body follows only our Link's own event (down-crawl + G1)") {
-  // body.event (coop_dbno_game.cpp) = our_link_in_event: our own event drives the downed body;
-  // another player's replay and our free Ocarina leave it crawling.
-  CHECK(our_link_in_event(true, EventWhose::ours));
-  CHECK_FALSE(our_link_in_event(true, EventWhose::others));
+TEST_CASE("event owner: a downed Link's body follows our own event and our free Ocarina (down-crawl + G1 + U13)") {
+  // body.event (coop_dbno_game.cpp) = event_holds_downed_link: our own event and (U13, report 530) our free
+  // Ocarina drive the downed body; another player's replay leaves it crawling.
+  CHECK(event_holds_downed_link(true, EventWhose::ours));
+  CHECK(event_holds_downed_link(true, EventWhose::ocarina));  // U13: no Crawl under the Ocarina's event
+  CHECK_FALSE(event_holds_downed_link(true, EventWhose::others));
+  CHECK_FALSE(event_holds_downed_link(false, EventWhose::ours));
+  CHECK_FALSE(event_holds_downed_link(false, EventWhose::ocarina));
+  // U13: B for the game only while our free Ocarina's event runs.
+  CHECK(free_ocarina_out(true, EventWhose::ocarina));
+  CHECK_FALSE(free_ocarina_out(true, EventWhose::ours));
+  CHECK_FALSE(free_ocarina_out(true, EventWhose::others));
+  CHECK_FALSE(free_ocarina_out(false, EventWhose::ocarina));
+  // PvP keeps hitting an Ocarina player (unchanged).
   CHECK_FALSE(our_link_in_event(true, EventWhose::ocarina));
-  CHECK_FALSE(our_link_in_event(false, EventWhose::ours));
 }
 
 TEST_CASE("event owner: issue 86, the free Ocarina's take-out holds and hides nobody") {
