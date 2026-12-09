@@ -407,6 +407,8 @@ std::vector<std::pair<std::string, std::int32_t>> SharedFlags(Core::System& syst
 // One game flag by name: an Int, or a Bool as 0 or 1; a String64. Nothing when the game has no such flag.
 std::optional<std::int32_t> FlagInt(Core::System& system, std::string_view name);
 std::optional<std::string> FlagText(Core::System& system, std::string_view name);
+// The item on the button (ZR) for "Child" or "Adult": the value name of PlayerStatus.AssignableItem.<age>; nothing when unreadable.
+std::optional<std::string> AssignedItem(Core::System& system, std::string_view age);
 // One flag read for the play-test bridge's `flag_read`: read only, writes nothing. `name` is a GameData flag name, a
 // 0x hash, or key64:0xKEY. The kinds are tried in this order: Int, Bool, Enum, UInt, String64 (key64 only for the
 // key64: form). `kind` is "int", "bool", "enum", "uint", "key64", "text", or "unknown" when the game has no such flag
