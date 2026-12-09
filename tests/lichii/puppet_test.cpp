@@ -7335,6 +7335,29 @@ TEST_CASE("fix-discord-u12: ~0 in M+0x480 is taken back in a connected session w
     }
 }
 
+// fix-discord-u12-r3 (log #531 254028-254685, the real order): a copy is seen (P1's Player spawned), a load deletes it
+// (connected, no copy now), the copy's teardown (main+0xb2ed28; patches-v4 0038 skips it on v4) leaves ~0 in M+0x480
+// with our Link kept. The keeper waits for a known scene, then takes it back.
+TEST_CASE("fix-discord-u12-r3: copy seen, load, ~0 from the copy's teardown, taken back after the load") {
+    CoopPuppet::HealSession session;
+    session.Frame(true, true, {0x1234u});
+    REQUIRE(session.copy_seen);
+    session.Frame(true, false, {});   // the load: the copy is gone, the session goes on
+    CHECK(session.copy_seen);
+    CHECK(session.gone_ids.count(0x1234u) == 1);
+    const bool take = CoopPuppet::PlayerIdTakesNone(session);
+    CHECK(take);
+    HealGame h;
+    CoopPuppet::HealGuard guard;
+    PlayerId(h, 0xffffffffu);
+    h.e.g.writes.clear();
+    for (int i = 0; i < 6; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "", false, {}, take));
+    CHECK(h.e.g.writes.empty());   // no known scene (the load): after it
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+    CHECK(IdFrame(h, guard, {}, EquipGame::kLink, "Field", false, {}, take));
+    CHECK(PlayerIdNow(h) == HealGame::kOurActorId);
+}
+
 // #346 (the game stuck at the Kokiri Emerald after the blue warp): the reward scene is our own event and its nodes ask
 // "is this actor THE player" by M+0x480. A copy's (or a gone copy's) id there is taken back inside our event too; the
 // heal slot M+0x468 keeps waiting for the event's end (our setup writes it only when ~0).
