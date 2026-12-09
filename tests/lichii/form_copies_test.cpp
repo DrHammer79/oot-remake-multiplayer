@@ -558,6 +558,30 @@ Rows Facing(float deg) {
 }
 }  // namespace
 
+TEST_CASE("fix-owner5c-u9: a ReDead / Gibdo scream ask on a copy, and whether our Link is in its reach") {
+    const proto::FormMove scream{3, Act(1, 9.0f), "Paralysis"};
+    const proto::FormMove walk{4, Act(1, 9.0f), ""};
+    CHECK(IsScreamAsk("Enemy_ReDead", scream));
+    CHECK(IsScreamAsk("Enemy_Gibdo", scream));
+    CHECK_FALSE(IsScreamAsk("Enemy_ReDead", walk));         // (the plain walk after it)
+    CHECK_FALSE(IsScreamAsk("Enemy_Wolfos", scream));       // (no RedeadParam)
+    CHECK_FALSE(IsScreamAsk("Enemy_ReDead_Dictionary", scream));
+    CHECK_FALSE(IsScreamAsk("", scream));                   // (kind not known yet)
+    const Place copy{10, 2, 20};
+    // Facing(90): its front is +x.
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 2, 20}) == ScreamReach::in);
+    CHECK(ScreamReaches(copy, Facing(90), Place{15.4f, 2, 20}) == ScreamReach::in);
+    CHECK(ScreamReaches(copy, Facing(90), Place{15.6f, 2, 20}) == ScreamReach::far);
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 5, 20}) == ScreamReach::other_floor);
+    CHECK(ScreamReaches(copy, Facing(90), Place{13, 2, 22}) == ScreamReach::in);       // (33.7 degrees off its front)
+    CHECK(ScreamReaches(copy, Facing(90), Place{12, 2, 23}) == ScreamReach::behind);   // (56 degrees off)
+    CHECK(ScreamReaches(copy, Facing(90), Place{7, 2, 20}) == ScreamReach::behind);    // (behind it)
+    CHECK(ScreamReaches(copy, std::nullopt, Place{7, 2, 20}) == ScreamReach::in);      // (no rotation: distance only)
+    CHECK(ScreamReaches(copy, Facing(90), Place{10, 2, 20}) == ScreamReach::in);       // (on its place)
+    CHECK(ScreamReaches(copy, Facing(90), Place{std::nanf(""), 2, 20}) == ScreamReach::unknown);
+    CHECK(ScreamReachName(ScreamReach::behind) == "outside its front (over 45 degrees)");
+}
+
 TEST_CASE("form move r5 P2: a received Walk: one changed ask, then a changed-0 ask EVERY frame 4 m along the facing") {
     Copy c;
     proto::BossAction walk = Act(1, 9.0f);
@@ -933,4 +957,38 @@ TEST_CASE("form actions P2: a copy repeats Walk:Paralysis as an ability (no lead
     CHECK(asks[0].move.action.verb == 1);
     CHECK(asks[0].move.variant.empty());
     CHECK_FALSE(asks[0].changed);
+}
+
+// design-owner5c-u10: a Foe's touch that took nothing says why; a guard goes out as a guarded PVP_HURT (amount 0), so
+// the former's game shows no flinch and says its swing was guarded; i-frames and a downed Link send nothing.
+TEST_CASE("owner5c-u10: a Foe miss is downed, guard or no damage, only a guard is sent") {
+    namespace fc = CoopFormCopies;
+    CHECK(fc::FoeMissWhy(0, true) == fc::FoeMiss::downed);
+    CHECK(fc::FoeMissWhy(0, false) == fc::FoeMiss::downed);
+    CHECK(fc::FoeMissWhy(12, true) == fc::FoeMiss::guard);
+    CHECK(fc::FoeMissWhy(12, false) == fc::FoeMiss::no_damage);
+    CHECK(fc::FoeMissWhy(std::nullopt, true) == fc::FoeMiss::guard);
+    CHECK(fc::FoeMissWhy(std::nullopt, false) == fc::FoeMiss::no_damage);
+    fc::FoeHit h;
+    h.player = 2;
+    h.amount = 0;
+    h.life_after = 12;
+    h.miss = fc::FoeMiss::guard;
+    auto hurt = fc::HurtOf(h);
+    REQUIRE(hurt);
+    CHECK(hurt->attacker == 2);
+    CHECK(hurt->amount == 0);
+    CHECK(hurt->life == 12);
+    CHECK(hurt->flags == coop::protocol::pvp_hurt::guarded);
+    CHECK(fc::FoeMissLine(h, "Enemy_Lizalfos") == "form foe: P2's Enemy_Lizalfos touched our Link: sum 0 (guard)");
+    h.miss = fc::FoeMiss::no_damage;
+    CHECK_FALSE(fc::HurtOf(h));
+    h.miss = fc::FoeMiss::downed;
+    h.life_after = 0;
+    h.on_form = true;
+    CHECK_FALSE(fc::HurtOf(h));
+    CHECK(fc::FoeMissLine(h, "") == "form foe: P2's form touched our form: sum 0 (downed)");
+    h.player = 0;
+    h.miss = fc::FoeMiss::guard;
+    CHECK_FALSE(fc::HurtOf(h));
 }
