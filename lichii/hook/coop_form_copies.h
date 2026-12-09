@@ -65,6 +65,10 @@ inline std::optional<std::string> SpiritActorFor(std::string_view kind) {
     return std::string(kSpiritActor);
 }
 inline float LiftFor(std::string_view actor) { return actor == kSpiritActor ? 1.0f : 0.0f; }
+// An enemy's copy has a BSA (its brain): live once that is read, and the caller moves it. The spirit's fairy is
+// stripped of it (docs/heroes-villains.md "The spirit": BSARef out): live once its actor is there, and the copy
+// director puts it at the Villain's place each frame (Copy::place), as it does our own fairy.
+inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows
