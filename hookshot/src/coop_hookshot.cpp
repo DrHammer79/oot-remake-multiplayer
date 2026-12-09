@@ -14,6 +14,7 @@
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_game_clock.h"
+#include "coop_log_quiet.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1355,7 +1356,11 @@ bool Cas32(std::uint64_t address, std::uint32_t expected, std::uint32_t desired,
 }
 void Log(const std::string& line) {
     if (g_api != nullptr && g_api->log != nullptr) {
-        g_api->log(line.c_str());
+        // log-quiet phase 2 (coop_log_quiet.h): dev lines and repeated summaries go out as "debug: ", which a
+        // release game holds back (patch coop-log-quiet) and HOS_LOG_ALL=1 writes.
+        static CoopLogQuiet::SummaryGate gate;
+        const std::string marked = CoopLogQuiet::Mark(gate, line, static_cast<std::int64_t>(SteadyMs()));
+        g_api->log(marked.c_str());
     }
 }
 bool PadButtons(std::uint64_t& out) {
