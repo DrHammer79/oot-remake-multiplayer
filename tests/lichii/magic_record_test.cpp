@@ -88,12 +88,66 @@ TEST_CASE("magic record: the agreed value is ours, another player's Player never
     CHECK(a.Step(60, {}) == 60);
 }
 
-TEST_CASE("magic record: a local seat's own change is the shared value, ours wins a tie") {
+TEST_CASE("magic record: a local seat's own change is the shared value, both changes in one frame kept") {
     CoopMagicRecord::Agreed a;
     CHECK(a.Step(480, {480}) == 480);
     CHECK(a.Step(480, {420}) == 420);  // the seat cast: all take 420
     CHECK(a.Step(420, {420}) == 420);
-    CHECK(a.Step(300, {360}) == 300);  // both moved: ours
+    CHECK(a.Step(300, {360}) == 240);  // both cast in one frame (-120, -60): both spends kept (review nit 2)
     a.Forget();
     CHECK(a.Step(240, {480}) == 240);  // nothing agreed yet: ours
+}
+
+TEST_CASE("magic record: two seats' changes add up, within 0 and the top value read") {
+    CoopMagicRecord::Agreed a;
+    CHECK(a.Step(200, {200, 200}) == 200);
+    CHECK(a.Step(200, {140, 80}) == 20);    // two seats cast (-60, -120)
+    CHECK(a.Step(0, {0, 20}) == 0);         // ours and one seat -20 each from 20: the sum stays at 0
+    CHECK(a.Step(480, {480, 0}) == 480);    // two jars filling to the top: never past the top read
+}
+
+TEST_CASE("magic record: our own record's watch says each change and a rise back after a drop") {
+    CoopMagicRecord::RecordWatch w;
+    REQUIRE(w.See(480, 1000).has_value());   // first reading
+    CHECK_FALSE(w.See(480, 1016).has_value());
+    const auto drop = w.See(360, 1100);
+    REQUIRE(drop.has_value());
+    CHECK(drop->find("480 -> 360") != std::string::npos);
+    CHECK(drop->find("went back up") == std::string::npos);
+    const auto back = w.See(480, 1200);      // put back to the value before the drop, 100 ms later
+    REQUIRE(back.has_value());
+    CHECK(back->find("went back up 100 ms") != std::string::npos);
+    w.See(360, 5000);
+    const auto jar = w.See(480, 9000);       // a jar long after: a plain change
+    REQUIRE(jar.has_value());
+    CHECK(jar->find("went back up") == std::string::npos);
+}
+
+TEST_CASE("magic record: the \"went back up\" lines are throttled to one a second, capped, and count the bounces") {
+    CoopMagicRecord::RecordWatch w;
+    w.See(480, 1000);
+    int lines = 0;
+    std::string last;
+    for (int i = 0; i < 200; ++i) {   // a bounce every 10 ms for 2 s: 200 rises
+        const std::uint64_t t = 1010 + i * 10;
+        w.See(360, t);
+        if (const auto b = w.See(480, t + 5)) {
+            if (b->find("went back up") != std::string::npos) { ++lines; last = *b; }
+        }
+    }
+    CHECK(lines >= 1);
+    CHECK(lines <= 3);   // 2 s of bounces: one line a second
+    // the count in the line is the running total, not the lines said
+    CHECK(last.find("so far") != std::string::npos);
+    // the total cap: bounces spread 1.1 s apart say at most kBackLines lines
+    CoopMagicRecord::RecordWatch c;
+    c.See(480, 1);
+    int said = 0;
+    for (int i = 0; i < 100; ++i) {
+        const std::uint64_t t = 10000 + i * 1100;
+        c.See(360, t);
+        const auto b = c.See(480, t + 5);
+        if (b && b->find("went back up") != std::string::npos) ++said;
+    }
+    CHECK(said == CoopMagicRecord::RecordWatch::kBackLines);
 }

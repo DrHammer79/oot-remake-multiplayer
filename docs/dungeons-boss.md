@@ -750,6 +750,32 @@ Not proven in a game yet: the probe run (two games, hs-twinrova-native) must sho
 `N owner's put in, M own skipped` in the copy's, and both games' sisters in the same attack through a forced
 hand-over.
 
+## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
+
+Phase 1 of Twinrova moves on when her battle manager (Enemy_KotakeKoumeBattleManager) sees the Mirror Shield of the
+actor it targets charge and fire: its AI query QueryKotakeKoumeGetBattleTargetMirrorShieldState (calc main+0x2a455e0)
+asks main+0x3062350, which reads the target's EquipmentUser slot 4 (the shield) and returns the shield's state
+(`[[[shield+0x270]+0x3c8]+0x31c]`, 0 with no shield). With one manager for every game (above), that manager is the boss
+owner's, and it reads the shield of the actor it targets in the owner's game: the owner's own Link, or another player's
+copy, whose shield never charged (the beam hit that player's real shield, in their game). The first blast's hit is
+replayed (row 178), but the state after it never came: the sisters circled in their runprovoke
+(`Move_Attack_Charge`, "25 s with no hit: stuck") until the room was left (player log 20261209-060645, report #532).
+
+- Each player sends their Link's shield state in PLAYER_SAMPLE component 11 (`shield_state`, u32; no protocol bump,
+  older builds skip it), read by the same chain (coop/host/mirror_shield.hpp, PlayerReader); a change sends a sample.
+- main+0x3062350 has one caller, the query. It runs in wrap 13 (HOS_COOP_WRAP_BOSS_SHIELD; v3 patch 0083, patches-v4
+  0037 site coop.wrap.bossShield). Phase 0 finds the target (the link x0 points at); phase 1, when the target is
+  another player's copy (CoopNativeGuard::CopyOf), answers that player's carried state (lichii/hook/coop_boss_shield.h);
+  a player who sent none (an older build) keeps the game's answer. Our own Link and every other actor keep the game's.
+- Log: `coop: bosses: Twinrova's Mirror Shield query wrapped` at the start; one line per change of target or answer,
+  `Mirror Shield query: target P<n>'s copy, answered <s>` or, for our own Link, the game's state beside the module's
+  own read of the same chain (they must agree: the proof that what each player sends is what the game reads).
+- Related: the stage-2 shield blast reads the same query. Tests: mirror_shield_test (the chain over fake memory),
+  codec_test (component 11), module_test (patches, wrap 13, the answer).
+
+Not proven in a game yet: two games, Spirit Temple boss room with a Mirror Shield; the copy player reflects a beam into
+a sister and the fight goes on to the next phase.
+
 ## Variations: the owner's attack variation reaches every copy (row 222 part 2, Twinrova's fire/ice)
 
 A boss move asked "by plug" carries a short name the game adds to the action's command (main+0xbe070 builds

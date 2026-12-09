@@ -1360,6 +1360,38 @@ TEST_CASE("link effect: owner5c U2 round 2: each refusal reason is its own line,
     CHECK(said[2] == said[1]);
 }
 
+TEST_CASE("link effect: owner5c U2 round 3: a body made again forgets its held piece's assets and started keys too") {
+    FakeGuest g = Puppet();
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    Player p = PieceEffectPlayer();
+    p.piece = p.want = 1;  // the sword
+    Budget b;
+    p.heard.Push("SwordTrail", 1000);
+    REQUIRE(Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, none, "P2 on P66", say, false));
+    g.Put<std::uint64_t>(kBlock + p.cells.asset, 0xa11);
+    Finish(p, 1, g, kBlock, "P66", say, false);  // found: cached for this piece
+    auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1001, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kEmit);  // the cached asset is emitted
+    Finish(p, 1, g, kBlock, "P66", say, false);
+    const auto any_started = [&p] {
+        return std::any_of(p.started.begin(), p.started.end(), [](const auto& s) { return !s.name.empty(); });
+    };
+    CHECK(any_started());
+    // Made again at the same piece and user addresses: the old piece's asset is not emitted, it is looked for again.
+    MadeAgain(p);
+    CHECK(p.piece == 1);  // which piece it holds stays (Leave does not depend on it)
+    CHECK(p.want == 1);
+    Budget b2;
+    p.heard.Push("SwordTrail", 1200);
+    c = Next(p, b2, g, kMain, kActor, kUser, kBlock, 1200, none, "P2 on P66", say, false);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);
+    CHECK_FALSE(any_started());
+}
+
 TEST_CASE("link effect: owner5c U2 round 2: 2 s after a start the body says whether its effect user plays the key") {
     FakeGuest g = Puppet();
     std::vector<std::string> said;
