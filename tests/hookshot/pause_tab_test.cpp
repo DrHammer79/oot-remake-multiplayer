@@ -3006,6 +3006,11 @@ TEST_CASE("pause tab (owner6): in co-op's own menus' lists the frame goes only o
     CHECK(FramedLine(40, ~0u, true) == -1);
     CHECK(FramedLine(3, pickable, false) == 3);     // (the page's own lists: as the Page picks)
     CHECK(FramedLine(-1, pickable, false) == -1);
+    // (owner6 review: the bright line is the framed one: a heading the menu reports picked is neither framed nor lit)
+    CHECK(MinusLineAlpha(0, pickable, FramedLine(0, pickable, true), true) == 0.7f);
+    CHECK(MinusLineAlpha(3, pickable, FramedLine(3, pickable, true), true) == 0.55f);
+    CHECK(MinusLineAlpha(1, pickable, FramedLine(1, pickable, true), true) == 1.0f);
+    CHECK(MinusLineAlpha(2, pickable, FramedLine(1, pickable, true), true) == 0.45f);
 }
 
 TEST_CASE("pause tab: the list's card shows while any line shows (the chat's too), not behind the note box (row 339b)") {

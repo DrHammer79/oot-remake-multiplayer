@@ -804,10 +804,11 @@ std::string Seen(const Tab& tab, const Mods& m) {
 TEST_CASE("mods tab (owner6): every row the cursor can stop on acts on A, Left or Right (list and a mod's page)") {
     // owner6 (2026-12-09): "there's still buttons that don't do anything". Each row the tab lets the cursor pick, on the
     // list and on each mod's page, checked on a fresh tab: A, else Right, else Left changes what the player sees.
-    const auto check_page = [](const std::string& page_mod) {
+    const auto check_page = [](const std::string& page_mod, bool pin_tunic = false) {
         std::size_t rows = 0;
         {
             Mods m;
+            if (pin_tunic) m.loader->PinOn("a-tunic");   // (a fixed mod with no settings: its page has no row to pick)
             Tab tab({m.loader.get(), nullptr, nullptr});
             tab.Show();
             if (!page_mod.empty()) {
@@ -820,6 +821,7 @@ TEST_CASE("mods tab (owner6): every row the cursor can stop on acts on A, Left o
         int picked = 0;
         for (std::size_t i = 0; i < rows; ++i) {
             Mods m;
+            if (pin_tunic) m.loader->PinOn("a-tunic");
             Tab tab({m.loader.get(), nullptr, nullptr});
             tab.Show();
             if (!page_mod.empty()) {
@@ -846,4 +848,68 @@ TEST_CASE("mods tab (owner6): every row the cursor can stop on acts on A, Left o
     };
     check_page("");          // (the list: each mod's row)
     check_page("Big HUD 2"); // (a mod's page: On and each setting)
+    check_page("", true);    // (the list with a fixed mod: its row opens its page, which says why it is fixed)
+}
+
+namespace {
+// The page's rows' text, one line each (what the player reads on it).
+std::string PageText(const CoopPauseMenu::View& v) {
+    std::string out;
+    for (const auto& r : v.rows) out += r.name + "\n";
+    return out;
+}
+}  // namespace
+
+TEST_CASE("mods tab (owner6 review): a fixed mod with nothing to pick still shows why it is fixed and what it is") {
+    // A mod that cannot be switched (pinned here; v4 while the window cannot edit, "Saving", a problem note: the same
+    // rows) has no On row, and with no settings no row at all to carry its About as help: its note and description
+    // stand on its page as notes, never a page of its title alone.
+    Mods m;
+    Put(m.root / "c-fixed" / "romfs" / "UI" / "a.zs", "z");
+    Put(m.root / "c-fixed" / "mod.json", R"({"id": "fixed", "name": "Fixed Thing", "description": "Makes grass blue."})");
+    m.loader->Refresh();
+    m.loader->PinOn("c-fixed");
+    m.loader->PinOn("a-tunic");
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    for (const char* page : {"Fixed Thing", "a-tunic"}) {
+        tab.Show();
+        const int at = RowNamed(tab.view(), page);
+        REQUIRE(at >= 0);
+        tab.Select(static_cast<std::size_t>(at));
+        REQUIRE(tab.view().selected == at);
+        tab.Press(Input::kDecide);   // (the list row leads to a page that shows something)
+        REQUIRE(tab.on_mod_page());
+        const auto v = tab.view();
+        INFO(page << ": " << PageText(v));
+        CHECK(v.selected == -1);
+        CHECK(RowNamed(v, "On") < 0);
+        CHECK(RowNamed(v, "About") < 0);
+        CHECK(PageText(v).find("Always on") != std::string::npos);   // (its note: why it cannot be switched)
+        if (std::string(page) == "Fixed Thing") CHECK(RowNamed(v, "Makes grass blue.") > 0);   // (its description)
+        for (const auto& r : v.rows) CHECK((r.kind == RowKind::kHeading || r.kind == RowKind::kNote));
+        tab.Press(Input::kBack);
+        CHECK_FALSE(tab.on_mod_page());
+    }
+}
+
+TEST_CASE("mods tab (owner6 review): a fixed mod whose settings all have their own help keeps its About on the page") {
+    Mods m;
+    Put(m.root / "c-fixed" / "romfs" / "UI" / "a.zs", "z");
+    Put(m.root / "c-fixed" / "mod.json", R"({"id": "fixed", "name": "Fixed Thing", "description": "Makes grass blue.",
+        "settings": [{"key": "tint", "name": "Tint", "type": "toggle", "help": "Bluer still."}]})");
+    m.loader->Refresh();
+    m.loader->PinOn("c-fixed");
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Fixed Thing")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    const auto v = tab.view();
+    INFO(PageText(v));
+    CHECK(RowNamed(v, "Makes grass blue.") > 0);                   // (the description, a note where About stood)
+    CHECK(RowNamed(v, "Makes grass blue.") < RowNamed(v, "Tint"));
+    CHECK(PageText(v).find("Always on") != std::string::npos);
+    REQUIRE(v.selected == RowNamed(v, "Tint"));
+    CHECK(v.help == "Bluer still.");                               // (the setting keeps its own help)
 }

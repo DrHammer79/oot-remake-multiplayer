@@ -488,6 +488,7 @@ std::vector<Tab::Line> Tab::Lines() const {
     // owner6 (2026-12-09, "buttons that don't do anything"): an About of one page is no row (A on it did nothing);
     // its text is the help of the page's rows with none of their own, and goes before the On row's.
     std::string about_once;
+    const std::size_t about_at = out.size();   // (where the About row stands; its text as notes here when no row takes it)
     {   // About: the note, then the description, a page of the help box at a time (A or Left / Right turns the page)
         const std::vector<std::string>& pages = AboutPages(AboutText(m, kit));
         if (pages.size() == 1) about_once = pages.front();
@@ -578,13 +579,28 @@ std::vector<Tab::Line> Tab::Lines() const {
         out.push_back(std::move(l));
     }
     if (!about_once.empty()) {
+        bool taken = false;
         for (Line& l : out) {
             if (!Selectable(l)) continue;
             if (l.help.empty()) {
-                l.help = about_once, l.own_help = true;
+                l.help = about_once, l.own_help = true, taken = true;
             } else if (l.act == Act::kOn) {   // (its own line is the table's: put in the player's language first)
-                l.help = about_once + " " + (l.own_help ? l.help : CoopI18n::Tr(l.help)), l.own_help = true;
+                l.help = about_once + " " + (l.own_help ? l.help : CoopI18n::Tr(l.help)), l.own_help = true, taken = true;
             }
+        }
+        // (owner6 review: no row took it: a mod that cannot be switched and has no settings, or whose rows all have
+        // their own help, as the randomizer's. Its note (why it is fixed) and description then stand on the page as
+        // notes where the About row was, so the page never loses them and is never only its title.)
+        if (!taken) {
+            std::vector<Line> notes;
+            for (const std::string& line : NoteLines(about_once)) {
+                Line n;
+                n.row = Make(line, "", RowKind::kNote);
+                n.row.own_name = true;   // (a mod's own words, or already in the player's language)
+                n.act = Act::kNote;
+                notes.push_back(std::move(n));
+            }
+            out.insert(out.begin() + static_cast<std::ptrdiff_t>(about_at), notes.begin(), notes.end());
         }
     }
     return out;
