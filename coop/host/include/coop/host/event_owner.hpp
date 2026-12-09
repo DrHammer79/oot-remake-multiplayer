@@ -75,6 +75,19 @@ inline bool event_blocks_revive(bool event_running, EventWhose whose) {
   return event_running && whose != EventWhose::others;
 }
 
+// U13 (report 530): a downed Link's body (coop_dbno_game.cpp body.event) is the game's while an event holds our Link:
+// our own event, or our free Ocarina. The Ocarina's event runs as long as it is out (Dm_SY_Ocarina); a Crawl asked
+// under it left it open for the whole down (no - menu, no HUD) until a revive's Wait ended it. Another player's event
+// replayed here leaves our Link free (it crawls). PvP still hits an Ocarina player (our_link_in_event is unchanged).
+inline bool event_holds_downed_link(bool event_running, EventWhose whose) {
+  return event_running && whose != EventWhose::others;
+}
+
+// U13: our free Ocarina is out now (its event runs): a downed Link gets B (the game's own put-away) for it.
+inline bool free_ocarina_out(bool event_running, EventWhose whose) {
+  return event_running && whose == EventWhose::ocarina;
+}
+
 // local_event_hides with the owner: only our own event hides the others (not another player's
 // replayed here, not the Ocarina by its event or by our Link's animation).
 inline bool local_event_hides(bool event_running, EventWhose whose, const std::optional<std::string_view>& own_anim) {
