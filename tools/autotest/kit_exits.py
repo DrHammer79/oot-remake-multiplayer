@@ -155,9 +155,9 @@ def settle(client, scene_from, max_frames=SETTLE_FRAMES):
         if st.get("scene") and st.get("scene") != scene_from and not st.get("loading") and not st.get("event") \
                 and st.get("pos"):
             return True, st, used
-        r = client.step(SETTLE_CHUNK)
+        client.step(SETTLE_CHUNK)
         used += SETTLE_CHUNK
-        st = pc.game_of(r) if isinstance(r, dict) and isinstance(pc.game_of(r), dict) else pc.game_of(client.state())
+        st = pc.game_of(client.state())   # a step reply carries no scene: read the state
     return False, st, used
 
 
@@ -179,7 +179,7 @@ def go_through(client, exit, max_frames=THROUGH_FRAMES):
                 return {"crossed": False, "reason": "move refused: %s: %s" % (r.get("error"), r.get("message")),
                         "scene": scene, "frames": used}
             used += 8
-        st = pc.game_of(r) if isinstance(pc.game_of(r), dict) else pc.game_of(client.state())
+        st = pc.game_of(client.state())   # a step or move reply may carry no scene
     else:
         return {"crossed": False, "reason": "still in %s after %d frames along yaw %s: the exit was not crossed"
                 % (scene, used, exit.get("yaw")), "scene": scene, "frames": used}
