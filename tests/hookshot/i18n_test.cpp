@@ -769,9 +769,7 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         return false;
     };
     for (const SessionView& v : states) {
-        for (const MinusPage page : {MinusPage::kMultiplayer, MinusPage::kLobby}) {
-            for (const std::string& row : RowTexts(page, v)) CHECK_MESSAGE(!english(row), row);
-        }
+        for (const std::string& row : RowTexts(v)) CHECK_MESSAGE(!english(row), row);   // (the + page's rows)
     }
     // Co-op settings, as the hub's list shows it: not in a session, hosting with the rules in force, and as a guest.
     std::vector<CoopPauseMenu::Session> sessions(3);
@@ -905,17 +903,16 @@ TEST_CASE("coop i18n (help-lines): every row's help on the - page has a line in 
     REQUIRE(hans != nullptr);
     REQUIRE(hant != nullptr);
     std::vector<std::string> helps;
-    // Every action but kNone up to kViewHostSettings has a help with Chinese lines (kChatPage after it, row 282:
+    // Every action but kNone up to kMenuTab has a help with Chinese lines (kChatPage after it, row 282:
     // its help in English only, as we add no Chinese lines).
     for (int a = static_cast<int>(CoopPauseTab::RowAction::kNone) + 1;
-         a <= static_cast<int>(CoopPauseTab::RowAction::kViewHostSettings); ++a) {
+         a <= static_cast<int>(CoopPauseTab::RowAction::kMenuTab); ++a) {
         const std::string h = CoopPauseTab::RowHelp(static_cast<CoopPauseTab::RowAction>(a));
         CHECK_MESSAGE(!h.empty(), "no help for RowAction " << a);
         helps.push_back(h);
     }
     CHECK(std::string(CoopPauseTab::RowHelp(CoopPauseTab::RowAction::kNone)).empty());
     for (int tab = 0; tab < 5; ++tab) helps.push_back(CoopPauseTab::MenuTabHelp(tab));
-    helps.push_back(CoopPauseTab::kGameHelp);
     // (kTypingHelp: the letter rows' keys, design-menu-ux G4: English for now, we add no zh strings)
     for (const std::string& en : helps) {
         if (en.empty()) continue;

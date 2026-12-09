@@ -444,40 +444,6 @@ TEST_CASE("pause tab: the probe logs a screen's first update, its first second's
     CHECK(p.Seen(Blocker(2), 0).empty());
 }
 
-TEST_CASE("pause tab (0.11.9): five fixed entries, each opening its own view, whatever co-op is doing") {
-    Session idle;
-    Session joined;
-    joined.in_one = true;
-    Session hosting_no_code;
-    hosting_no_code.hosting = hosting_no_code.in_one = true;
-    Session hosting = hosting_no_code;
-    hosting.code = true;
-
-    for (const Session& s : {idle, joined, hosting_no_code, hosting}) {
-        CHECK(ActionFor(kRowFind, s) == RowAction::kViewLan);
-        CHECK(ActionFor(kRowHost, s) == RowAction::kViewHost);
-        CHECK(ActionFor(kRowJoin, s) == RowAction::kViewJoin);
-        CHECK(ActionFor(kRowPlayers, s) == RowAction::kViewPlayers);   // (every entry opens: "just you" too)
-        CHECK(ActionFor(kRowSettings, s) == RowAction::kViewMenu);
-        CHECK(ActionFor(-1, s) == RowAction::kNone);              // (no row under the cursor)
-        CHECK(ActionFor(kRows, s) == RowAction::kNone);
-        for (int row = 0; row < kRows; ++row) CHECK(ActionFor(row, s) != RowAction::kNone);
-    }
-    // Co-op failed: the Host entry shows why (the Session view, which starts hosting again).
-    Session failed;
-    failed.failed = true;
-    CHECK(ActionFor(kRowHost, failed) == RowAction::kViewSession);
-    // A guest the host could not reach: the Join entry copies this game's answer code (co-op's menu's Copy answer).
-    Session waiting;
-    waiting.in_one = waiting.wait_host = true;
-    CHECK(ActionFor(kRowJoin, waiting) == RowAction::kCopyAnswer);
-    // Each has words for the log.
-    for (RowAction a : {RowAction::kNone, RowAction::kOpenMain, RowAction::kCopyCode, RowAction::kAllow,
-                        RowAction::kHost, RowAction::kConfirmLeave, RowAction::kViewHost}) {
-        CHECK(std::string(ActionWords(a)).size() > 3);
-    }
-}
-
 TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width") {
     SessionView idle;
     CHECK(RowTexts(idle) ==
@@ -598,10 +564,9 @@ TEST_CASE("pause tab: co-op that came with the game's start, and a failed Host, 
     lv.s = launcher;
     CHECK(RowTexts(lv)[kRowJoin] == "Your game");
     lv.confirm_leave = true;
-    // A Host (or Join) that failed: the row says so (why: the details list), and A shows the Session view.
+    // A Host (or Join) that failed: the row says so (why: the details list).
     Session failed;
     failed.failed = true;
-    CHECK(ActionFor(kRowHost, failed) == RowAction::kViewSession);
     SessionView fv;
     fv.s = failed;
     CHECK(RowTexts(fv)[kRowHost] == "Co-op failed: why");
@@ -817,8 +782,6 @@ TEST_CASE("pause tab: the details list: who can reach a host, the router in word
         CHECK(l.name.size() <= kListNameChars);
         CHECK(l.value.size() <= kListValueChars);
     }
-    hv.s.listed = 2;
-    CHECK(DetailLines(hv)[2].act == RowAction::kViewPlayers);
     // No invite code and no room: this network only.
     SessionView lan;
     lan.s.hosting = lan.s.in_one = true;
@@ -1197,7 +1160,6 @@ TEST_CASE("pause tab: the kit's release shows on the page's details, solo and in
     SessionView solo;
     solo.version = "Squadala! v0.11.6";
     CHECK(RowTexts(solo)[kRowSettings] == "Co-op settings");
-    CHECK(ActionFor(kRowSettings, solo.s) == RowAction::kViewMenu);
     const auto last = [](const std::vector<ListLine>& d) {
         for (auto it = d.rbegin(); it != d.rend(); ++it) {
             if (!it->name.empty()) return *it;
@@ -1214,15 +1176,7 @@ TEST_CASE("pause tab: the kit's release shows on the page's details, solo and in
     for (const ListLine& l : DetailLines(dev)) CHECK(l.name != "Release");
 }
 
-TEST_CASE("pause tab: the browser's list: up and down among its games, Left to the rows, the row under the mouse") {
-    CHECK(CellMove(0, 0, 1, 6) == 1);
-    CHECK(CellMove(5, 0, 1, 6) == 5);              // (the bottom)
-    CHECK(CellMove(2, 0, -1, 6) == 1);
-    CHECK(CellMove(0, 0, -1, 6) == 0);             // (the top)
-    CHECK(CellMove(1, 0, 1, 2) == 1);              // (only two games: none below)
-    CHECK(CellMove(3, -1, 0, 6) == kRowsCell);     // (Left: back to the rows)
-    CHECK(CellMove(3, 1, 0, 6) == 3);              // (Right: one column, nothing to the right)
-    CHECK(CellMove(-1, 0, 1, 6) == kRowsCell);
+TEST_CASE("pause tab: the list's line under the mouse (CellAt)") {
     std::array<RowBox, kCells> boxes{};
     boxes[0] = RowBox{true, -400, 180, 1480, 320};
     boxes[1] = RowBox{true, -400, 8, 1480, 148};
@@ -2518,8 +2472,7 @@ Page MinusPageOn(std::uint64_t now) {
 TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down among the lines picked, A, Left or B back") {
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
-    p.SetMinusRows(0b111);
-    p.SetMinusInView(true);
+    p.SetMinusRows(0b111);   // (G3b: the tab's own rows, the only rows there are: no views)
     // No line to pick: Right does nothing.
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     CHECK_FALSE(p.MinusInList());
@@ -2547,10 +2500,9 @@ TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down amo
     // The line picked gone (a game left the list): the nearest before it.
     p.SetMinusLines(0b00110, false);
     CHECK(p.MinusLine() == 2);
-    // B: back to the rows, not a view back and not the game's.
+    // B: back to the rows, not the game's.
     CHECK(p.OnPad(kPadB, now + 34) == 0);
     CHECK_FALSE(p.MinusInList());
-    CHECK_FALSE(p.TakeMinusBack());
     p.OnPad(0, now + 36);
     // Left too.
     p.OnPad(kPadRight, now + 38), p.OnPad(0, now + 40);
@@ -2562,13 +2514,17 @@ TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down amo
     REQUIRE(p.MinusInList());
     p.SetMinusLines(0, false);
     CHECK_FALSE(p.MinusInList());
+    // B on the rows: the game's (the menu closes; G3b: no view to step back out of).
+    p.OnPad(0, now + 50);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 52);
+    CHECK((p.OnPad(kPadB, now + 54) & kPadB) != 0);
+    CHECK_FALSE(p.MinusInList());
 }
 
 TEST_CASE("pause tab (0.11.9): co-op's menu's page on the - page's list: the pad's moves are its own events") {
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b1111);
-    p.SetMinusInView(true);
     p.SetMinusLines(0b110, true);   // (Co-op settings: its rows on the list, its own selection)
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     REQUIRE(p.MinusInList());
@@ -2589,7 +2545,11 @@ TEST_CASE("pause tab (0.11.9): co-op's menu's page on the - page's list: the pad
     CHECK(p.OnPad(kPadB, now + 30) == 0);
     CHECK(p.TakeMinusListBack());
     CHECK_FALSE(p.MinusInList());
-    CHECK_FALSE(p.TakeMinusBack());
+    // B again, on the rows now: the game's (the menu closes), not the menu's Back a second time.
+    p.OnPad(0, now + 32);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 34);
+    CHECK((p.OnPad(kPadB, now + 36) & kPadB) != 0);
+    CHECK_FALSE(p.TakeMinusListBack());
 }
 
 TEST_CASE("pause tab (0.11.9): the Mods tab's page is its list: B is its Back on a mod's page, else the game's") {
@@ -2624,7 +2584,6 @@ TEST_CASE("pause tab (0.11.9): a field typed into on the - page: every button is
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b11);
-    p.SetMinusInView(true);
     p.Field(0).Clear();
     p.StartTyping(0);
     REQUIRE(p.Typing() == 0);
@@ -2632,71 +2591,14 @@ TEST_CASE("pause tab (0.11.9): a field typed into on the - page: every button is
     p.OnPad(0, now + 500);   // (past the start's moment)
     CHECK(p.OnPad(kPadB, now + 510) == 0);
     p.OnPad(0, now + 512);
-    CHECK(p.Typing() == -1);
-    CHECK_FALSE(p.TakeMinusBack());   // (that B was the field's Cancel, not a view back)
+    CHECK(p.Typing() == -1);   // (that B was the field's Cancel only: not the game's, the menu stays)
+    // The next B, no field typed into: the game's (the menu closes).
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 514);
+    CHECK((p.OnPad(kPadB, now + 516) & kPadB) != 0);
     // Without the - page or our page: no typing starts.
     Page q = UsablePage();
     q.StartTyping(0);
     CHECK(q.Typing() == -1);
-}
-
-TEST_CASE("pause tab (0.11.9): the - menu's Lobby and Multiplayer pages: every row opens something, none empty-handed") {
-    SessionView idle;
-    CHECK(RowTexts(MinusPage::kLobby, idle) == std::vector<std::string>{"Find a game", "Host a game", "Join a game", "", ""});
-    CHECK(RowTexts(MinusPage::kMultiplayer, idle) ==
-          std::vector<std::string>{"Players", "Co-op settings", "Local co-op", "Host a game", "Join a game"});
-    // (row 338: not in a game, Host and Join on the Multiplayer tab too, where F1 lands in free play)
-    Session s;
-    CHECK(ActionFor(MinusPage::kLobby, 0, s) == RowAction::kViewLan);
-    CHECK(ActionFor(MinusPage::kLobby, 1, s) == RowAction::kViewHost);
-    CHECK(ActionFor(MinusPage::kLobby, 2, s) == RowAction::kViewJoin);
-    CHECK(ActionFor(MinusPage::kLobby, 3, s) == RowAction::kNone);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 0, s) == RowAction::kViewPlayers);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 1, s) == RowAction::kViewMenu);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 2, s) == RowAction::kViewLocal);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, s) == RowAction::kViewHost);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, s) == RowAction::kViewJoin);
-    // Hosting: the Multiplayer page has your game (Let in, Stop there); a guest: your session (Leave there).
-    SessionView host;
-    host.s.hosting = host.s.in_one = true;
-    host.asking = {"Saria"};
-    CHECK(RowTexts(MinusPage::kMultiplayer, host)[3] == "Your game: Saria asks");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, host.s) == RowAction::kViewHost);
-    SessionView guest;
-    guest.s.in_one = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, guest)[3] == "Your game");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, guest.s) == RowAction::kViewJoin);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, host.s) == RowAction::kNone);    // (row 338: in one, no second row)
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, guest.s) == RowAction::kNone);
-    // Row 338: a join waiting on the host, a failed co-op, co-op from the game's start: row 3 and 4 say what they open.
-    SessionView waiting;
-    waiting.s.wait_host = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, waiting)[4] == "Copy answer code");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, waiting.s) == RowAction::kCopyAnswer);
-    SessionView failed;
-    failed.s.failed = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, failed)[3] == "Co-op failed: why");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, failed.s) == RowAction::kViewSession);
-    SessionView launcher;
-    launcher.s.by_launcher = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, launcher)[4].empty());
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, launcher.s) == RowAction::kViewJoin);
-    SessionView starting;   // (hosting, the server still coming: Starting to host... on row 3 only)
-    starting.s.hosting = true;
-    starting.connecting = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, starting)[4].empty());
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, starting.s) == RowAction::kNone);
-    // Every row with words opens something; every row without opens nothing.
-    for (const SessionView& v : {idle, host, guest, waiting, failed, launcher, starting}) {
-        for (MinusPage p : {MinusPage::kLobby, MinusPage::kMultiplayer}) {
-            const auto rows = RowTexts(p, v);
-            for (int r = 0; r < kRows; ++r) {
-                CHECK(rows[static_cast<std::size_t>(r)].empty() == (ActionFor(p, r, v.s) == RowAction::kNone));
-            }
-        }
-    }
-    CHECK(std::string(ActionWords(RowAction::kViewLocal)).size() > 3);
-    CHECK(RowTexts(MinusPage::kMods, idle) == std::vector<std::string>(kRows));
 }
 
 TEST_CASE("pause tab (tabs-overhaul-01110 step 2): native mode leaves the Map's R / ZR and L from Multiplayer to the game's sequence") {
@@ -3118,8 +3020,7 @@ TEST_CASE("pause tab: the - page's list: line 0 at the foot is last for the pad 
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b111);
-    p.SetMinusInView(true);
-    // (Find a game: the Refresh line 0 at the foot, games on lines 1 and 2): Right goes onto the top game, not Refresh
+    // (a list with a pickable foot, line 0, as a Refresh, and lines 1 and 2): Right goes onto the top game, not Refresh
     p.SetMinusLines(0b111, false);
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     REQUIRE(p.MinusInList());
@@ -3544,7 +3445,6 @@ TEST_CASE("pause tab (design-menu-ux G3a): the tree's pad: Right / A in, B one p
     CHECK((p.OnPad(kPadB, now + 2) & kPadB) != 0);
     p.OnPad(0, now + 4);
     now += 10;
-    CHECK_FALSE(p.TakeMinusBack());
     // A notes-only page (Local co-op without LocalGames offered): Right does nothing, A is the button's but the list
     // does not take the pad (MinusDecide's MinusEnterList: nothing to pick), the buttons keep it
     p.SetMinusRawBackKeeps(true);

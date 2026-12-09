@@ -258,7 +258,7 @@ void Page::MinusTabMoved() {
     minus_rows_ = 0;
     minus_list_ = false, minus_line_ = -1, minus_lines_ = 0, minus_raw_ = false, minus_raw_back_ = false;
     minus_raw_back_keeps_ = false;
-    minus_in_view_ = false, minus_back_ = false, minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
+    minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
     minus_decide_ = -1;
     minus_tab_changed_ = true;
 }
@@ -354,10 +354,6 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
     } else if ((down & kPadA) != 0 && (minus_rows_ & (1u << minus_row_)) != 0) {
         minus_decide_ = minus_row_;
         strip_sound_ = CoopMenuNav::kSoundDecide;
-    } else if ((down & kPadB) != 0 && minus_in_view_) {   // (a view: back a view, not out of the menu)
-        minus_back_ = true;
-        strip_sound_ = CoopMenuNav::kSoundBack;
-        swallow_ |= kPadB;
     }
     // (ours shows: its page has the pad; B (on the tab's own rows), + and - stay the game's, which close or change
     // the menu)
@@ -995,39 +991,12 @@ float Ahead(float prev, float now, float limit) {
     return next;
 }
 
-int BrowseListed(const Session& s) {
-    return s.online ? s.online_listed : s.lan_listed;
-}
-
-int CellPages(int listed) {
-    return CoopListPages::Pages(listed, kCells);
-}
-
-int CellIndex(const Session& s, int cell) {
-    const int listed = BrowseListed(s), pages = CellPages(listed);
-    if (cell < 0 || cell >= kCells) return -1;
-    // (in a session no game is listed, ListLines: games heard before it are no cells, so nothing on the list is picked,
-    // counted, clicked or joined from inside the session; review-c123-33 on lobby-find-0130)
-    if (s.in_one || s.by_launcher) return -1;
-    const int i = ((s.cell_page % pages + pages) % pages) * kCells + cell;
-    return i < listed ? i : -1;
-}
-
 int CellAt(const std::array<RowBox, kCells>& boxes, float x, float y) {
     for (int i = 0; i < kCells; ++i) {
         const RowBox& b = boxes[static_cast<std::size_t>(i)];
         if (b.shown && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return i;
     }
     return -1;
-}
-
-int CellMove(int cell, int dx, int dy, int shown) {
-    if (shown <= 0 || cell < 0) return kRowsCell;
-    const int col = cell % kCellColumns, row = cell / kCellColumns;
-    if (dx < 0 && col == 0) return kRowsCell;   // (Left from the left column: back to the rows)
-    const int to_col = std::clamp(col + dx, 0, kCellColumns - 1), to_row = std::max(row + dy, 0);
-    const int to = to_row * kCellColumns + to_col;
-    return to < shown && to < kCells ? to : cell;
 }
 
 std::pair<float, float> LayoutPoint(int px, int py, int w, int h) {
@@ -1154,25 +1123,6 @@ void RowSkip::Reset() {
     *this = RowSkip{};
 }
 
-RowAction ActionFor(int row, const Session& s) {
-    // (0.11.9: five fixed entries, each opening its own view; what co-op does now is on the list, DetailLines)
-    switch (row) {
-    case kRowFind:
-        return RowAction::kViewLan;   // (in a session the view says so)
-    case kRowHost:
-        return s.failed && !s.in_one ? RowAction::kViewSession : RowAction::kViewHost;
-    case kRowJoin:
-        if (s.wait_host) return RowAction::kCopyAnswer;   // (the host must take this game's answer code first)
-        return RowAction::kViewJoin;   // (in a friend's game: its details and Leave there)
-    case kRowPlayers:
-        return RowAction::kViewPlayers;   // (just us, or nobody yet: the view says so; every entry opens)
-    case kRowSettings:
-        return RowAction::kViewMenu;
-    default:
-        return RowAction::kNone;
-    }
-}
-
 int PlayerPages(int listed, int slots) {
     slots = std::clamp(slots, 2, kRows - 1);
     return listed <= slots ? 1 : (listed + slots - 2) / (slots - 1);
@@ -1238,59 +1188,6 @@ std::string NameRowTr(const std::string& row) {
 
 }  // namespace
 
-std::vector<std::string> RowTexts(MinusPage page, const SessionView& v) {
-    std::vector<std::string> rows(kRows);
-    const auto main = RowTexts(v);   // (the Multiplayer page's entries, their words for what co-op does now)
-    switch (page) {
-    case MinusPage::kLobby:
-        rows[0] = main[kRowFind];
-        rows[1] = main[kRowHost];
-        rows[2] = main[kRowJoin];
-        break;
-    case MinusPage::kMultiplayer:
-        rows[0] = main[kRowPlayers];
-        rows[1] = main[kRowSettings];
-        rows[2] = CoopI18n::Tr("Local co-op");
-        if (v.s.hosting) {
-            rows[3] = main[kRowHost];   // ("Your game", "Your game: Saria asks")
-        } else if (v.s.in_one || v.s.by_launcher) {
-            rows[3] = main[kRowJoin];   // ("Your game", "Turned away", "Copy answer code")
-        } else {
-            // Row 338 (0.12.0 regression): not in a session, Host and Join right here too, as the Lobby tab has them.
-            // F1 in free play lands on this tab (coop_menu_tabs_rule.h) and Longshot's menu has no co-op tab there
-            // since menu-polish-01113, so with these rows only on Lobby a player could not find them mid-game (only
-            // the title's): no hosting while playing, no friend let in mid-match. The same views as the Lobby's.
-            rows[3] = main[kRowHost];   // ("Host a game", "Co-op failed: why")
-            rows[4] = main[kRowJoin];   // ("Join a game", "Connecting...", "Copy answer code")
-        }
-        break;
-    case MinusPage::kMods: break;
-    }
-    return rows;
-}
-
-RowAction ActionFor(MinusPage page, int row, const Session& s) {
-    switch (page) {
-    case MinusPage::kLobby:
-        if (row == 0) return ActionFor(kRowFind, s);
-        if (row == 1) return ActionFor(kRowHost, s);
-        if (row == 2) return ActionFor(kRowJoin, s);
-        return RowAction::kNone;
-    case MinusPage::kMultiplayer:
-        if (row == 0) return ActionFor(kRowPlayers, s);
-        if (row == 1) return ActionFor(kRowSettings, s);
-        if (row == 2) return RowAction::kViewLocal;
-        if (row == 3 && s.hosting) return ActionFor(kRowHost, s);
-        if (row == 3 && (s.in_one || s.by_launcher)) return ActionFor(kRowJoin, s);
-        if (s.hosting || s.in_one || s.by_launcher) return RowAction::kNone;
-        if (row == 3) return ActionFor(kRowHost, s);   // (row 338: not in a session, Host and Join as on the Lobby tab)
-        if (row == 4) return ActionFor(kRowJoin, s);
-        return RowAction::kNone;
-    case MinusPage::kMods: return RowAction::kNone;
-    }
-    return RowAction::kNone;
-}
-
 std::vector<std::string> RowTexts(const SessionView& v) {
     std::vector<std::string> rows(kRows);
     std::vector<char> done(kRows, 0);   // (a row already in the player's language: built around a name)
@@ -1342,18 +1239,13 @@ const char* RowHelp(RowAction a) {
     case RowAction::kConfirmLeave: return "Leaves the game, or stops hosting yours. Press A again to confirm.";
     case RowAction::kPasteAnswer: return "Pastes the answer code a friend sent you back, so they can come in.";
     case RowAction::kCopyAnswer: return "Copies this game's answer code. Send it to the host so they can let you in.";
-    case RowAction::kViewPlayers: return "Everyone in the game. Pick a player to see what you can do.";
-    case RowAction::kViewLetIn: return "Players who ask to join your game: let them in or refuse them.";
-    case RowAction::kViewJoin: return "Join a friend's game: with a code they sent you, or the last game again.";
     case RowAction::kBack: return "Back to the rows before. B does the same.";
     case RowAction::kDeny: return "Refuses the first player who asks to join your game.";
     case RowAction::kJoinPaste: return "Joins with the code you copied. You play on the host's save; yours are not touched.";
     case RowAction::kRejoin: return "Joins the last game you played in again.";
-    case RowAction::kViewSession: return "Your game now: what co-op is doing, the lines to give your friends, and why it stopped.";
     case RowAction::kCopyLan: return "Copies your address on this network. Friends paste it in Join a game's Room row.";
     case RowAction::kCopyVpn: return "Copies your address on your VPN. Friends paste it in Join a game's Room row.";
     case RowAction::kResync: return "Loads the host's save again, so your game matches theirs.";
-    case RowAction::kViewPlayer: return "This player: go to them, or mute their voice or chat for you.";
     case RowAction::kMorePlayers: return "The next page of players.";
     case RowAction::kHostControls: return "The host's controls for this player: mute them for everyone, kick or ban.";
     case RowAction::kTeleport: return "Takes you to this player.";
@@ -1366,13 +1258,11 @@ const char* RowHelp(RowAction a) {
     case RowAction::kTypeRoom: return "Type the room name your friend gave you, or their address (192.168.1.5:27510).";
     case RowAction::kTypePassword: return "Type the game's join password, if it has one.";
     case RowAction::kJoinRoom: return "Joins that room with the password typed.";
-    case RowAction::kViewLan: return "Games on your network that you can join.";
     case RowAction::kJoinLan: return "This game: type its join password if it has one, then join.";
     case RowAction::kJoinLanGame: return "Joins this game with the password typed.";
     case RowAction::kMoreLan: return "The next page of games.";
     case RowAction::kAutoRejoin: return "When on, co-op joins the game again by itself if the connection drops.";
     case RowAction::kShowPassword: return "Shows your game's join password, or hides it again.";
-    case RowAction::kViewPassword: return "Your game's join password: show it, or change it.";
     case RowAction::kChangePassword: return "Type a new join password. Players who join from now on need it.";
     case RowAction::kChangePort: return "Type the port your game uses when you host. Hosting starts again on it.";
     case RowAction::kTypeRelay: return "Type the relay's address to see its public rooms. It is saved.";
@@ -1381,19 +1271,13 @@ const char* RowHelp(RowAction a) {
     case RowAction::kBrowseOnline: return "Lists the public rooms online.";
     case RowAction::kBrowsePage: return "The next page of games.";
     case RowAction::kChatPage: return "Older chat lines (ZL and ZR turn the pages).";
-    case RowAction::kViewChat: return "The chat: say a quick message, and read what everyone said.";
-    case RowAction::kQuickChat: return "Says this in the chat. Press T to type your own.";
     case RowAction::kBrowseRefresh: return "Looks for games again.";
     case RowAction::kListRoom: return "When on, your game's room is listed online while you host, so anyone can find it.";
     case RowAction::kBrowseList: return "Switches between the public rooms online and the games on your network.";
     case RowAction::kBrowseFilter: return "Which games the list shows: all, open ones, or this version only.";
     case RowAction::kBrowseSort: return "The list's order: most players, fewest players, or by name.";
     case RowAction::kTypeRoomName: return "Type the room name your game has when you host. It is saved.";
-    case RowAction::kViewMenu: return "Customize Link, co-op settings, the chat's commands and local co-op.";
     case RowAction::kMenuTab: return "This page's rows are on the list. Right or A to pick one.";
-    case RowAction::kViewHost: return "Host a game: start it, then give your friends its code and let them in.";
-    case RowAction::kViewLocal: return CoopPauseMenu::kLocalHelp;
-    case RowAction::kViewHostSettings: return "Co-op settings at the host rows: game, approving joins, PvP and Down but not out.";
     case RowAction::kNone: break;
     }
     return "";
@@ -1409,18 +1293,12 @@ const char* MenuTabHelp(int tab) {
     }
 }
 
-std::string MinusHelp(const HelpAt& at, const Session& s) {
+std::string MinusHelp(const HelpAt& at) {
     if (at.tab == MinusPage::kMods) return at.list ? at.menu : std::string();   // (its list only: it has no rows)
     if (at.typing) return kTypingHelp;
-    if (at.tab == MinusPage::kMultiplayer) return at.menu;   // (G3a/G3b: the tree's rows and pages give their own help)
-    if (at.list) {
-        return at.game ? kGameHelp : RowHelp(at.line);
-    }
-    if (at.row < 0) return {};
-    const RowAction a = ActionFor(at.tab, at.row, s);
-    if (at.copied && (a == RowAction::kCopyCode || a == RowAction::kCopyLan || a == RowAction::kCopyVpn))
-        return kCopiedHelp;
-    return a == RowAction::kMenuTab ? MenuTabHelp(at.row) : RowHelp(a);
+    // (G3a/G3b: the Multiplayer tab's tree and the Lobby tab's pages give their own help, for a row or a page's row;
+    // the Lobby's fell through to the old Find/Host/Join rows' help before, Players showing "Games on your network")
+    return at.menu;
 }
 
 namespace {
@@ -1539,21 +1417,13 @@ const char* ActionWords(RowAction a) {
     case RowAction::kConfirmLeave: return "leave (or stop hosting) after a second A";
     case RowAction::kPasteAnswer: return "a friend's answer code from the clipboard (Paste answer), then co-op's main page";
     case RowAction::kCopyAnswer: return "this game's answer code to the clipboard (Copy answer)";
-    case RowAction::kViewPlayers: return "the Players view";
-    case RowAction::kViewLetIn: return "the Let in view";
-    case RowAction::kViewJoin: return "the Join view";
     case RowAction::kBack: return "back";
     case RowAction::kDeny: return "the oldest player who asks to join refused (/deny)";
     case RowAction::kJoinPaste: return "join with the code on the clipboard";
     case RowAction::kRejoin: return "join the last game again";
-    case RowAction::kViewSession: return "the Session view";
-    case RowAction::kViewHost: return "the Host a game view";
-    case RowAction::kViewLocal: return "Settings and look on Local co-op";
-    case RowAction::kViewHostSettings: return "Settings and look on Co-op settings, at its host rows";
     case RowAction::kCopyLan: return "the same-network join line to the clipboard";
     case RowAction::kCopyVpn: return "the VPN join line to the clipboard";
     case RowAction::kResync: return "the host's save again (Resync from host)";
-    case RowAction::kViewPlayer: return "a player's view";
     case RowAction::kMorePlayers: return "the Players view's next page";
     case RowAction::kHostControls: return "the host's controls for that player";
     case RowAction::kTeleport: return "teleport to that player (/teleport)";
@@ -1563,13 +1433,11 @@ const char* ActionWords(RowAction a) {
     case RowAction::kHostChat: return "their chat muted or unmuted for everyone";
     case RowAction::kKick: return "kick that player after a second A";
     case RowAction::kTypeRoom: return "the room name typed on its row";
-    case RowAction::kViewLan: return "the games on this network";
     case RowAction::kJoinLan: return "that game's view: its password, then Join this game";
     case RowAction::kJoinLanGame: return "join that game on this network, with the password typed";
     case RowAction::kMoreLan: return "the next page of games on this network";
     case RowAction::kAutoRejoin: return "auto-rejoin on or off";
     case RowAction::kShowPassword: return "the join password shown or hidden";
-    case RowAction::kViewPassword: return "the Join password view";
     case RowAction::kChangePassword: return "a new join password typed with the typing keys";
     case RowAction::kChangePort: return "the port when hosting typed with the typing keys";
     case RowAction::kTypeRelay: return "the relay's address typed with the typing keys";
@@ -1582,14 +1450,11 @@ const char* ActionWords(RowAction a) {
     case RowAction::kBrowseOnline: return "the browser lists the relay's public rooms";
     case RowAction::kBrowsePage: return "the browser's next page of games";
     case RowAction::kChatPage: return "the chat list's page of older lines";
-    case RowAction::kViewChat: return "the Chat view";
-    case RowAction::kQuickChat: return "a quick message said in the chat";
     case RowAction::kBrowseRefresh: return "the browser's list asked again";
     case RowAction::kListRoom: return "this game's room listed online when it hosts, on or off (saved)";
     case RowAction::kTypePassword: return "the join password typed on its row";
     case RowAction::kJoinRoom: return "join that room through the kit's relay";
     case RowAction::kBan: return "ban that player for this session after a second A";
-    case RowAction::kViewMenu: return "Settings and look (co-op's menu's Customize, Settings, Commands, Local co-op)";
     case RowAction::kMenuTab: return "that page's rows on the list, the list has the pad";
     case RowAction::kNone: break;
     }
@@ -1993,7 +1858,6 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
         }
         if (v.s.code) lines[at - 1].act = RowAction::kCopyCode;
         add("Players in", std::to_string(std::max(v.players, 1)));
-        if (v.s.listed > 1) lines[at - 1].act = RowAction::kViewPlayers;
         if (!v.s.has_password) {
             add("Join password", "None");
         } else if (!v.s.password_shown || v.host_password.empty()) {
