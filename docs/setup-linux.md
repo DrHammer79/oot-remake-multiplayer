@@ -90,7 +90,7 @@ the bot takes a `.zip` only.
 
 ## Discord status
 
-As on Windows ([setup.md, "Discord status"](setup.md#discord-status)): with Discord running (also the Flatpak or Snap one), it shows **Playing Squadala!**; the game's Insert menu row **Discord status** turns it off. The kit writes its lines into `data/game/longshot_options.ini`.
+As on Windows ([setup.md, "Discord status"](setup.md#discord-status)): with Discord running (also the Flatpak or Snap one), it shows **Playing Squadala!**; to turn it off with a Longshot 4 kit, add the line `discord_status = 0` to `~/.local/share/squadala/longshot-<version>/squadala/coop.ini` (under `$SQUADALA_HOME` if you set it). With the older game, the game's Insert menu row **Discord status** turns it off, and the kit writes its lines into `data/game/longshot_options.ini`.
 
 ## NVIDIA DLSS
 

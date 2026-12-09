@@ -20,6 +20,13 @@ namespace CoopPauseMenu {
 
 namespace {
 
+// "2,3" (row R2: Place's confirming press names the games the launcher asked to restart)
+std::string Commas(const std::vector<int>& players) {
+    std::string out;
+    for (const int p : players) out += (out.empty() ? "" : ",") + std::to_string(p);
+    return out;
+}
+
 using CoopTitleMenu::CodePoints;
 using CoopTitleMenu::Trim;
 using State = Session::State;
@@ -188,7 +195,7 @@ struct LocalWord {
 };
 constexpr LocalWord kLocalLayouts[] = {
     {"auto", "Auto", "Auto: own monitor each if there are enough, else shared", false},
-    {"monitors", "One monitor each", "Full screen, one monitor each", false},
+    {"monitors", "One monitor each", "One monitor each (full screen or window per player)", false},
     {"side", "Side by side (one monitor)", "Side by side (one monitor)", true},
     {"stacked", "Top and bottom", "Top and bottom (one monitor)", true},
     {"quarters", "Quarters (one monitor)", "Quarters (one monitor)", true},
@@ -1036,14 +1043,14 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     }
     // (the games this PC sees, or the players in: Longshot 4's games are not told apart by their program, so only the
     // session counts them there)
-    const int running = std::max(local_.running <= 1 ? std::max(local_.running, local_.joined) : local_.running,
-                                 local ? 1 : 0);
-    const bool missing = !local || running < local_count_;
-    const bool place = !missing;   // (every game runs: the same Start puts their windows where the Layout row says)
+    const int running = LocalRunning();
+    const bool missing = !LocalAllRun();
     if (local_.starting) {
-        out.push_back({Action(place ? "Place the windows" : "Start the games", place ? "Placing..." : "Starting...", true),
+        // (the words of what was pressed: games joining while it starts make every game run, and change nothing)
+        const bool placing = local_placing_;
+        out.push_back({Action(placing ? "Place the windows" : "Start the games", placing ? "Placing..." : "Starting...", true),
                        Act::kLocalStart,
-                       place ? "The windows of this PC's games are being placed."
+                       placing ? "The windows of this PC's games are being placed."
                              : "The other games are starting. Each opens in its own window and joins this one."});
     } else if (missing) {
         // (row 446: a game started alone keeps the picture shape it started with, bars in its half; Start restarts it
@@ -1064,9 +1071,12 @@ void Menu::LocalLines(std::vector<Line>& out) const {
                               "each its own window, controller, colour and name. Each player then loads a save or "
                               "presses Continue. About 10 GB of RAM a game.")});
     } else {
-        out.push_back({Action("Place the windows", std::string()), Act::kLocalStart,
+        // (row R2: a game whose picture no longer fits its part restarts, after a second press naming it)
+        out.push_back({Action("Place the windows", local_reshape_ ? std::string("Press again") : std::string()),
+                       Act::kLocalStart,
                        (local_.problem.empty() ? std::string() : local_.problem + " ") +
-                       "Every game of this PC runs: puts each window where the Layout row says."});
+                       "Every game of this PC runs: puts each window where the Layout row says. When games must "
+                       "restart to fit their part, the first press says which: everyone saves, then press again."});
     }
     // (design-menu-ux 3.1 / appendix G3c: the Start row first, so the page opens with the cursor on it, A starts;
     // the count is one Down away. While starting, the Start row is fixed (dim, "Starting...", A asks nothing).)
@@ -1091,11 +1101,25 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     if (!local_.note.empty()) out.push_back({Note(local_.note), Act::kNone, {}});
 }
 
+int Menu::LocalRunning() const {
+    return std::max(local_.running <= 1 ? std::max(local_.running, local_.joined) : local_.running, local_.asked > 0 ? 1 : 0);
+}
+
+bool Menu::LocalAllRun() const {
+    return local_.asked > 0 && LocalRunning() >= local_count_;
+}
+
 void Menu::SetLocal(LocalGames local) {
     if (local == local_) return;
     const auto before = Lines();
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     if (local.asked > local_.asked) local_count_ = std::clamp(local.asked, kLocalFewest, kLocalMost);   // (the launcher's count)
+    // (row R2: a new ask arms Place's next press; an answer without one disarms it)
+    if (local.confirm.empty()) {
+        local_reshape_ = false;
+    } else if (local.confirm != local_.confirm) {
+        local_reshape_ = true;
+    }
     local_ = std::move(local);
     if (page_ != Page::kLocal) return;
     const auto after = Lines();
@@ -1302,6 +1326,7 @@ void Menu::Move(int step) {
 
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
+    shown_ = options;
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -1920,6 +1945,7 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenJoin);
             break;
         case Page::kLocal:
+            local_reshape_ = false;   // (row R2: the page left, the ask forgotten)
             Go(Page::kMain, Act::kOpenLocal);
             break;
         case Page::kSettings: Go(Page::kMain, Act::kOpenSettings); break;
@@ -2029,7 +2055,10 @@ void Menu::Decide(Act act) {
             break;
         }
         confirm_restart_ = false;
-        request_ = Request{Request::Kind::kLocalStart, std::to_string(local_count_)};
+        local_placing_ = LocalAllRun();   // (the row's words while it works: what this press does)
+        request_ = Request{Request::Kind::kLocalStart,
+                           std::to_string(local_count_) + (std::exchange(local_reshape_, false) ? " " + Commas(local_.confirm)
+                                                                                                    : std::string())};
         break;
     case Act::kOpenSettings:
         Go(Page::kSettings);
@@ -2331,6 +2360,7 @@ void Menu::Change(Act act, int step) {
         break;
     }
     case Act::kLocalLayout: {
+        local_reshape_ = false;   // (row R2: another plan, the kit asks again)
         std::vector<std::string> offered;
         for (const LocalWord& w : kLocalLayouts) {
             if (!options_.local_split || !w.shares) offered.push_back(w.word);
@@ -2344,10 +2374,12 @@ void Menu::Change(Act act, int step) {
         break;
     }
     case Act::kLocalFit:
+        local_reshape_ = false;   // (row R2: another plan, the kit asks again)
         options_.local_fit = options_.local_fit == "16:9" ? "fill" : "16:9";
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kLocalGames: {   // (2, 3, 4, 2...: this page only, not saved; Start uses it)
+        local_reshape_ = false;   // (row R2: another plan, the kit asks again)
         const int span = kLocalMost - kLocalFewest + 1;
         const int at = std::clamp(local_count_, kLocalFewest, kLocalMost) - kLocalFewest;
         local_count_ = kLocalFewest + (at + (step < 0 ? span - 1 : 1)) % span;

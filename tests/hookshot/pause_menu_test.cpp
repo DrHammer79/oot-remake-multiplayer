@@ -812,6 +812,81 @@ TEST_CASE("pause tab: Local co-op: row 446: a game started alone asks a second p
     CHECK(m.TakeRequest());
 }
 
+TEST_CASE("pause tab: Local co-op: row R2: a restart ask arms Place's next press, which confirms it") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    LocalGames l;
+    l.offered = true;
+    l.asked = 3;
+    l.running = 3;
+    l.joined = 3;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    SelectRow(m, "Place the windows");
+    CHECK(SelectedValue(m).empty());
+    CHECK(m.view().help.find("the first press says which: everyone saves, then press again") != std::string::npos);
+    m.Press(Input::kDecide);   // (the first press: a plain Place)
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");
+    // the kit answers: games 2 and 3 no longer fit
+    l.note = "Everyone save, press again: restarts 2, 3.";
+    l.confirm = {2, 3};
+    m.SetLocal(l);
+    SelectRow(m, "Place the windows");
+    CHECK(SelectedValue(m) == "Press again");
+    CHECK(m.local_reshape());
+    // kept while the menu closes and opens again (the players save in the game)
+    m.Hide();
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kLocal);
+    CHECK(m.local_reshape());
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);   // (the second press: confirms the list)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kLocalStart);
+    CHECK(r->text == "3 2,3");
+    CHECK_FALSE(m.local_reshape());
+    m.Press(Input::kDecide);   // (once: another press is a plain Place again)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");
+    // cleared by: an answer without an ask; Back off the page; a Layout, Picture or count change
+    const auto armed = [&](LocalGames g) {
+        g.confirm.clear();
+        m.SetLocal(g);   // (the module's next answer)
+        g.confirm = {1, 2, 3};
+        m.SetLocal(g);
+        return m.local_reshape();
+    };
+    REQUIRE(armed(l));
+    l.confirm.clear();
+    m.SetLocal(l);
+    CHECK_FALSE(m.local_reshape());
+    REQUIRE(armed(l));
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kMain);
+    CHECK_FALSE(m.local_reshape());
+    m.Open(Page::kLocal);
+    for (const char* row : {"Layout", "Picture", "Games on this PC"}) {
+        CAPTURE(row);
+        REQUIRE(armed(l));
+        SelectRow(m, row);
+        m.Press(Input::kRight);
+        CHECK_FALSE(m.local_reshape());
+        SelectRow(m, row);
+        m.Press(Input::kLeft);   // (back as it was)
+        (void)m.TakeRequest();
+    }
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "3");   // (the ask dropped: a plain Place, the kit asks again)
+    for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
+}
+
 TEST_CASE("pause tab: Local co-op: the launcher's count, another game's session, and an extra game's page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -3279,4 +3354,92 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     m.Open(Page::kWhoCanJoin);
     m.SetSession(Session{});
     CHECK(m.page() == Page::kMain);
+}
+
+TEST_CASE("pause tab: Local co-op: audit-v4-21: local_split = on counts for nothing on Longshot 4 (the launcher's rule)") {
+    const std::string ini = "local_split = on\nlocal_layout = side\n";
+    CHECK(CoopTitleMenu::Options::Read("", ini).local_split);
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", ini, true).local_split);
+    Menu m;
+    m.Show(CoopTitleMenu::Options::Read("", ini, true));
+    LocalGames l;
+    l.offered = true;
+    l.running = 1;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    CHECK(Names(m) == std::vector<std::string>{"Start the games", "Games on this PC", "Layout", "Picture"});
+    SelectRow(m, "Layout");
+    CHECK(SelectedValue(m) == "Side by side (one monitor)");   // (the saved one-monitor layout, as Place uses it)
+}
+
+TEST_CASE("pause tab: audit-v4-21: Save writes only what this game changed, a newer line of another game stays") {
+    const std::string read = "local_layout = side\r\nlocal_fit = 16:9\r\npvp = on\r\n";
+    Menu m;
+    m.Show(CoopTitleMenu::Options::Read("", read));
+    LocalGames l;
+    l.offered = true;
+    l.running = 1;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    SelectRow(m, "Layout");
+    m.Press(Input::kRight);   // (side -> Top and bottom)
+    REQUIRE(m.TakeRequest());
+    // meanwhile game 2 (the same coop-options.ini) set Picture and Approve joins, and the HUD line went
+    const std::string now = "local_layout = quarters\r\nlocal_fit = fill\r\npvp = on\r\napprove_joins = on\r\n";
+    std::string coop, options = now;
+    m.options().WriteChanges(m.shown(), coop, options);
+    CHECK(CoopTitleMenu::IniGet(options, "local_layout") == "stacked");   // (this game's change)
+    CHECK(CoopTitleMenu::IniGet(options, "local_fit") == "fill");         // (game 2's, not this menu's stale 16:9)
+    CHECK(CoopTitleMenu::IniGet(options, "approve_joins") == "on");       // (game 2's, not this menu's stale off)
+    CHECK(options.find("local_layout = stacked\r\n") != std::string::npos);   // (its spacing and line ends)
+    CHECK(coop.find("name") != std::string::npos);                       // (coop.ini, this game's own: as Write)
+    // saved: the next Save writes nothing over a newer file
+    m.Saved();
+    const std::string later = "local_layout = free\r\nLICHII_COOP_HUD=0\r\n";
+    options = later;
+    m.options().WriteChanges(m.shown(), coop, options);
+    CHECK(options == later);
+    // a change from outside the rows (the overlay's Room name): only its line
+    CoopTitleMenu::Options o = m.options();
+    o.relay_room = "forest-4821";
+    o.hud = false;
+    m.Edit(o);
+    options = "local_layout = free\n";
+    m.options().WriteChanges(m.shown(), coop, options);
+    CHECK(options == "local_layout = free\nLICHII_COOP_HUD=0\nrelay_room = forest-4821\n");
+    // the Write of the whole copy would have put the stale words back (the finding)
+    options = now;
+    m.options().Write(coop, options);
+    CHECK(CoopTitleMenu::IniGet(options, "approve_joins") != "on");
+}
+
+TEST_CASE("pause tab: Local co-op: audit-v4-21: while it works, the Start row says what was pressed") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    LocalGames l;
+    l.offered = true;
+    l.asked = 3;
+    l.running = 2;
+    l.joined = 2;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    SelectRow(m, "Start missing games");
+    m.Press(Input::kDecide);
+    REQUIRE(m.TakeRequest());
+    l.starting = true;   // (and the missing game joins while it starts: every game runs now)
+    l.running = 3;
+    l.joined = 3;
+    m.SetLocal(l);
+    CHECK(Names(m)[0] == "Start the games");
+    CHECK(m.view().rows[0].value == "Starting...");
+    l.starting = false;
+    m.SetLocal(l);
+    CHECK(Names(m)[0] == "Place the windows");
+    SelectRow(m, "Place the windows");
+    m.Press(Input::kDecide);
+    REQUIRE(m.TakeRequest());
+    l.starting = true;
+    m.SetLocal(l);
+    CHECK(Names(m)[0] == "Place the windows");
+    CHECK(m.view().rows[0].value == "Placing...");
 }
