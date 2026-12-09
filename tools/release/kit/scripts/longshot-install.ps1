@@ -294,7 +294,10 @@ function Install-SquadalaModule([string]$Kit, [string]$VersionDir, [string]$Prev
         foreach ($n in $script:SquadalaPlayerFiles) {
             $was = Join-Path $PreviousVersionDir "squadala\$n"
             $now = Join-Path $home_ $n
-            if ((Test-Path -LiteralPath $was) -and -not (Test-Path -LiteralPath $now)) { Copy-Item -LiteralPath $was -Destination $now -Recurse }
+            if ((Test-Path -LiteralPath $was) -and -not (Test-Path -LiteralPath $now)) {
+                try { Copy-Item -LiteralPath $was -Destination $now -Recurse -ErrorAction Stop }
+                catch { throw "Your co-op file $n could not be copied from ${PreviousVersionDir}: $($_.Exception.Message)" }
+            }
         }
     }
     Get-ChildItem -LiteralPath $hs -Filter '*.dll' -File | Copy-Item -Destination $home_ -Force
