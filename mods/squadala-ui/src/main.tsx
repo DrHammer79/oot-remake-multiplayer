@@ -20,11 +20,12 @@ import settingsHost from "longshot/settings-host";
 import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
 import { action } from "longshot/input";
-import { ButtonPrompt, Canvas, Pressable, Text, Window, mount, screen, styles } from "longshot/ui";
+import { ButtonPrompt, Canvas, Pressable, Scroll, Text, Window, mount, screen, styles } from "longshot/ui";
 import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
-  CAPS, CHOICE, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba, shapePoints,
+  CAPS, CHOICE, DIM_OPACITY, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba,
+  shapePoints, tintLook,
 } from "./proto.ts";
 import { handle } from "./mods.ts";
 import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
@@ -43,6 +44,11 @@ const s = styles({
   fixed: { opacity: 0.5 },
   heading: { color: "$accent", fontWeight: "bold" },
   note: { color: "$muted" },
+  // G6: a HEADING with a value (the chat's name row: the name in its colour, the time right, dim)
+  headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "spaceBetween", gap: 16 },
+  time: { opacity: DIM_OPACITY },
+  // G6: an `end` page's rows (the chat): they scroll in this room, kept at the newest while the player is there
+  log: { maxSize: { height: 560 }, flexDirection: "column", gap: 4 },
   help: { flexDirection: "column", gap: 6, padding: 12, border: 2, borderColor: "$border", borderRadius: "$radius" },
   helpTitle: { fontWeight: "bold" },
   gold: { color: "#e8c050" },
@@ -337,7 +343,12 @@ function PageView({ page, picture }: { page: Page | undefined; picture: Picture 
   if (!page) return <Text style={s.note}>...</Text>;
   return (
     <Column style={{ gap: 4 }}>
-      {page.rows.map((r, i) => <RowView key={`${page.tab}:${i}`} row={r} index={i} page={page} />)}
+      {page.end ? (   // (G6: the chat opens at its newest rows and follows them; the window owns the scroll, 3.3)
+        <Scroll style={s.log} follow="end" selected={page.selected >= 0 ? page.selected : undefined}
+          page={`end:${page.tab}`}>
+          {page.rows.map((r, i) => <RowView key={`${page.tab}:${i}`} row={r} index={i} page={page} />)}
+        </Scroll>
+      ) : page.rows.map((r, i) => <RowView key={`${page.tab}:${i}`} row={r} index={i} page={page} />)}
       <PictureView picture={picture} />
       {(page.help_title || page.help || page.hint || page.gold) ? (
         <Column style={s.help}>
@@ -357,8 +368,18 @@ function PageView({ page, picture }: { page: Page | undefined; picture: Picture 
 }
 
 function RowView({ row, index, page }: { row: Row; index: number; page: Page }): UiNode {
-  if (row.kind === HEADING) return <Text style={s.heading}>{row.name}</Text>;
-  if (row.kind === NOTE) return <Text style={s.note}>{row.name}</Text>;
+  const tint = tintLook(row, page);   // (G6: a player's colour, gold, or dim; null: the window's own)
+  if (row.kind === HEADING) {
+    // (design-menu-ux 3.4.2: a HEADING may carry a value, drawn right and dim: the chat's time)
+    const name = <Text style={tint ? [s.heading, tint] : s.heading}>{row.name}</Text>;
+    return row.value ? <KitRow style={s.headingRow}>{name}<Text style={s.time}>{row.value}</Text></KitRow> : name;
+  }
+  if (row.kind === NOTE) {
+    // (on an `end` page a NOTE is a message's text: the window's own text colour, as the native list draws it white;
+    // elsewhere a page's note, muted)
+    const base = page.end ? null : s.note;
+    return <Text style={tint ? [base, tint] : base}>{row.name}</Text>;
+  }
   const key = `row:${page.tab}:${index}`;
   const selected = page.selected === index;
   const focus = () => {
@@ -397,7 +418,7 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
         if (page.selected !== index) press("select", index);
         press("confirm");
       }}>
-      <Text style={s.name}>{row.name}</Text>
+      <Text style={tint ? [s.name, tint] : s.name}>{row.name}</Text>
       {row.value ? <Text style={s.value}>{row.right ? `${row.value} ›` : row.value}</Text>
         : row.right ? <Text style={s.value}>{"›"}</Text> : null}
     </Pressable>

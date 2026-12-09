@@ -266,11 +266,15 @@ inline bool Stashed(std::string_view actor, bool flower, bool pouch_rose) {
 }
 
 // fix-owner5b-u4: another player's bombchu while they hold it is not made
-// here. The pack has no liftless bombchu stand-in (CoopSpawn::HeldStandIn:
-// Item_Bomb only) and no Lifter holds a copy bombchu, so the game's own
-// Item_Bombchu put in the hands each frame falls between two places and runs
-// its own AI (owner5b: "falls through the hands"). The let-go makes it.
-inline bool HiddenWhileHeld(std::string_view actor, bool held) { return held && IsBombchu(actor); }
+// here when there is no liftless bombchu stand-in: no Lifter holds a copy
+// bombchu, so the game's own Item_Bombchu put in the hands each frame falls
+// between two places and runs its own AI (owner5b: "falls through the hands").
+// The let-go makes it. fix-owner5c-u6 (owner5c: "bombchu is invisible in
+// puppets hands"): the pack's CoopShot_Bombchu (CoopSpawn::HeldStandIn) is
+// that stand-in; `stand_in`: the pack has it (Director::HeldStandInReady).
+inline bool HiddenWhileHeld(std::string_view actor, bool held, bool stand_in) {
+    return held && IsBombchu(actor) && !stand_in;
+}
 
 // fix-owner5b-u4 (owner: "bombchus go through puppets"): a bombchu goes off
 // when the game's collision touches a wall or a target; another player's
