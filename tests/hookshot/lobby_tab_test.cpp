@@ -583,6 +583,46 @@ TEST_CASE("lobby tab G2: Child(row) equals the page entered from that top row") 
     CHECK(t.Child(0).rows.empty());   // (only the top page has children)
 }
 
+TEST_CASE("lobby tab G3b: Top(row) and Preview(row) show the top page and its child from any page, changing nothing") {
+    Tab t;
+    t.Show();
+    Lobby l = Game(true);
+    l.asking = {"Malon"};
+    l.chat = {Said("Link", "hi", 1000, 1)};
+    t.Set(l);
+    const View top = t.view();
+    REQUIRE(top.rows.size() == 3);   // Players (3), Chat, Let in (1)
+    std::vector<View> children;
+    for (std::size_t row = 0; row < top.rows.size(); ++row) children.push_back(t.Child(row));
+    for (std::size_t row = 0; row < top.rows.size(); ++row) {
+        CAPTURE(row);
+        Tab picked = t;
+        picked.Select(row);
+        const View want = picked.view();
+        CHECK(Names(t.Top(row)) == Names(want));
+        CHECK(t.Top(row).selected == want.selected);
+        CHECK(t.Top(row).help == want.help);
+        CHECK(Names(t.Preview(row)) == Names(children[row]));
+    }
+    // From a player's page (Players > Saria): the top page and its children are the same, nothing is entered or asked.
+    Open(t, "Players (3)");
+    t.Select(1);
+    t.Press(Input::kDecide);
+    REQUIRE(t.page() == Page::kPlayer);
+    const View deep = t.view();
+    for (std::size_t row = 0; row < top.rows.size(); ++row) {
+        CAPTURE(row);
+        CHECK(Names(t.Top(row)) == Names(top));
+        CHECK(t.Top(row).back == "Close");   // (the top page's own Back)
+        CHECK(Names(t.Preview(row)) == Names(children[row]));
+        CHECK_FALSE(t.Preview(row).rows.empty());
+    }
+    CHECK(t.page() == Page::kPlayer);
+    CHECK(Names(t.view()) == Names(deep));
+    CHECK_FALSE(t.TakeRequest());
+    CHECK(t.Preview(99).rows.empty());
+}
+
 TEST_CASE("lobby tab G2: every English row fits 24 letters, no page over 7 rows except the lists") {
     Tab t;
     t.Show();
