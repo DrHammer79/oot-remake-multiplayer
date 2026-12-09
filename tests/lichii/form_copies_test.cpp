@@ -188,13 +188,15 @@ TEST_CASE("form copies NEXT2-15 R4: a copy killed here keeps Link hidden through
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
     c.Plan(kField, kPack, 5010);  // (the lost copy is given up for its epoch)
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
-    c.Form(Off(2, 1), 5200);
-    c.Plan(kField, kPack, 5200);
+    c.Plan(kField, kPack, 6000);  // (the owner's form still plays its death: about 1.5 s before the off)
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
-    c.Form(On(2, 2), 5220);  // the spirit
-    REQUIRE(c.Plan(kField, kPack, 5220).size() == 1);
+    c.Form(Off(2, 1), 6600);
+    c.Plan(kField, kPack, 6600);
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
-    c.Live(2, 2, true, 5240);
+    c.Form(On(2, 2), 6620);  // the spirit
+    REQUIRE(c.Plan(kField, kPack, 6620).size() == 1);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Live(2, 2, true, 6640);
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
 
     // A lost copy with nothing after it: Link shows once the window is out.
@@ -205,7 +207,9 @@ TEST_CASE("form copies NEXT2-15 R4: a copy killed here keeps Link hidden through
     d.Live(3, 1, false, 100);
     d.Plan(kField, kPack, 110);
     CHECK(d.HideLinkOf() == std::set<std::uint8_t>{3});
-    d.Plan(kField, kPack, 100 + Copies::kBridgeOffMs);
+    d.Plan(kField, kPack, 100 + Copies::kLostHoldMs - 1);
+    CHECK(d.HideLinkOf() == std::set<std::uint8_t>{3});
+    d.Plan(kField, kPack, 100 + Copies::kLostHoldMs);
     CHECK(d.HideLinkOf().empty());
 }
 

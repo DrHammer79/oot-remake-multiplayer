@@ -387,8 +387,9 @@ private:
         for (const Seen& e : enemies) {
             if (e.actor == t.actor) seen = e;
         }
-        if (started && seen && hv::NeedsCarry(seen->at, t.form_at)) {
-            if (auto c = Place(guest, t.actor, seen->at, t.form_at, main)) {
+        // (held above the form, out of its attacks' reach: hv::HeldPlace)
+        if (started && seen && hv::NeedsCarry(seen->at, hv::HeldPlace(t.form_at))) {
+            if (auto c = Place(guest, t.actor, seen->at, hv::HeldPlace(t.form_at), main)) {
                 state_ = State::carrying;
                 return c;
             }
