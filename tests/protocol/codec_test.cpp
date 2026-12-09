@@ -120,6 +120,29 @@ TEST_CASE("fix-twinrova-0140: a sample carries the Mirror Shield state, componen
   CHECK(decode(b, back) == Error::bad_length);
 }
 
+TEST_CASE("fix-twinrova-0140: an older peer skips component 11 and keeps the rest of the sample") {
+  PlayerSample s = test::full_sample();
+  s.shield_state = 3;
+  const Bytes old_bytes = encoded_sample(test::full_sample());
+  Bytes b = encoded_sample(s);
+  // The new component is one trailing record (id, length 4, u32) after everything an older build sends.
+  REQUIRE(b.size() == old_bytes.size() + 8);
+  CHECK(std::equal(old_bytes.begin() + kHeaderSize, old_bytes.end(), b.begin() + kHeaderSize));
+  Bytes tail;
+  put_u16(tail, 11);
+  put_u16(tail, 4);
+  CHECK(std::equal(tail.begin(), tail.end(), b.begin() + old_bytes.size()));
+  // An older build does not know id 11: the same record under an id it does not know is skipped by its length.
+  const std::size_t id_at = old_bytes.size();
+  Bytes probe;
+  put_u16(probe, 999);
+  b[id_at] = probe[0];
+  b[id_at + 1] = probe[1];
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{test::full_sample()});
+}
+
 TEST_CASE("an unknown message type is reported, not decoded") {
   Bytes b;
   put_u16(b, 60000);  // no type there (500 is LINK_SOUND)
