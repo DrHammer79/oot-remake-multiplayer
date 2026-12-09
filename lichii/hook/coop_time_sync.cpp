@@ -49,7 +49,20 @@ void Sync::GameSet(std::uint32_t seconds) {
     if (seconds < proto::kSecondsPerDay) game_set_ = seconds;
 }
 
+void Sync::AskedSet(std::uint32_t seconds, std::uint64_t now_us) {
+    if (seconds >= proto::kSecondsPerDay) return;
+    asked_ = seconds;
+    asked_at_ = now_us;
+    asked_send_ = true;
+    set_at_ = now_us;  // our set: quiet, and no resync to the host's old clock for a while
+    set_once_ = true;
+    rejoin_ = false;   // our set is the group's time now, not a reload's to take back
+}
+
 void Sync::Reset() {
+    asked_.reset();
+    asked_at_ = 0;
+    asked_send_ = false;
     test_gate_heard_ = false;  // issue 385: only our own test set's gate outlives the session
     game_set_.reset();
     game_set_at_.reset();
@@ -87,15 +100,15 @@ void Sync::SetPaused(bool paused, [[maybe_unused]] std::uint64_t now_us) {
 std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool host,
                                         std::uint64_t now_us,
                                         std::vector<proto::Message>& send) {
+    if (!now) {
+        last_.reset();  // a load: the next read is no jump
+        running_since_.reset();
+        return std::nullopt;  // issue 385: the inbox waits for the next read (a jump is sent once)
+    }
     std::vector<proto::TimeOfDay> inbox;
     {
         std::lock_guard lock(inbox_mutex_);
         inbox.swap(inbox_);
-    }
-    if (!now) {
-        last_.reset();  // a load: the next read is no jump
-        running_since_.reset();
-        return std::nullopt;
     }
     const bool quiet = set_once_ && now_us - set_at_ < kQuietAfterSetUs;
     // A guest just loaded a save: its clock is the save's now. Not the
@@ -129,6 +142,23 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         if (catch_up_us_ != 0 || pause_from_moving_) ++catch_up_dropped_;
         catch_up_us_ = 0;
         pause_from_moving_ = false;
+    }
+    // Issue 385: our asked set's own jump (the read or the game's set event) is not sent again or taken back.
+    const bool asked_recent = asked_ && now_us >= asked_at_ && now_us - asked_at_ < kSetCoversUs;
+    if (jumped && asked_recent &&
+        static_cast<std::uint32_t>(std::abs(Ahead(jumped_to, *asked_))) <= kDriftSeconds) {
+        jumped = false;
+    }
+    if (asked_send_) {
+        asked_send_ = false;
+        if (asked_recent) {
+            proto::TimeOfDay t;
+            t.seconds = *asked_;
+            t.flags = proto::time_of_day::jump;
+            send.emplace_back(t);
+            sent_at_ = now_us;
+            sent_once_ = true;
+        }
     }
     if (jumped && !quiet && after_load) {
         rejoin_ = true;  // a guest's reload: not the group's time; take the host's again
@@ -205,7 +235,8 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     }
 
     // Issue 192: a smaller drift is nudged, not set (no time change).
-    if (!host && !target && host_word && joined_) {
+    const bool asked_window = asked_ && now_us >= asked_at_ && now_us - asked_at_ < kSetCoversUs;
+    if (!host && !target && host_word && joined_ && !asked_window) {  // issue 385: the host may not have taken it yet
         const std::int32_t ahead = Ahead(*now, *host_word);
         const auto off = static_cast<std::uint32_t>(std::abs(ahead));
         if (off <= kNudgeSeconds) {

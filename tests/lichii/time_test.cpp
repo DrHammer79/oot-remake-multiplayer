@@ -867,3 +867,42 @@ TEST_CASE("time: a heard test gate is forgotten on Reset, our own is kept (issue
     guest.Reset();
     CHECK(guest.GateWanted());
 }
+
+TEST_CASE("time: a guest's settime just after its load reaches the host (issue 385)") {
+    // In-game run of 92496dff2: guest B ran settime 0 a few seconds after its save load; its own set was read as a
+    // guest's reload jump and never sent, so host A stayed day.
+    Sync b;
+    Sync host;
+    std::vector<proto::Message> send;
+    host.Tick(21'600, true, 0, send);
+    b.Tick(21'600, false, 0, send);
+    b.SaveLoaded(1'000 * kMs);
+    b.GameSet(21'600);  // the save load's own set covers the next jumps
+    b.Tick(21'600, false, 1'250 * kMs, send);
+    b.TestGateOpened();
+    b.AskedSet(0, 2'000 * kMs);  // settime 0, handed to the setter
+    send.clear();
+    b.Tick(21'610, false, 2'250 * kMs, send);  // the set is not read yet
+    auto jumps = Jumps(send);
+    REQUIRE(jumps.size() == 1);
+    CHECK(jumps[0].seconds == 0);
+    CHECK((jumps[0].flags & proto::time_of_day::test_gate) != 0);
+    // B's clock jumps to midnight: not sent again, and not taken back to the host's day.
+    send.clear();
+    CHECK_FALSE(b.Tick(0, false, 2'500 * kMs, send));
+    CHECK(Jumps(send).empty());
+    // The host takes it and opens its gate.
+    auto relayed = jumps[0];
+    relayed.player_number = 2;
+    host.Receive(relayed);
+    send.clear();
+    CHECK(host.Tick(21'620, true, 2'500 * kMs, send) == std::optional<std::uint32_t>(0));
+    CHECK(host.GateWanted());
+    // B no longer takes the host's old word back (the reload rule).
+    proto::TimeOfDay word{};
+    word.player_number = 1;
+    word.seconds = 21'640;
+    b.Receive(word);
+    send.clear();
+    CHECK_FALSE(b.Tick(10, false, 3'500 * kMs, send));
+}
