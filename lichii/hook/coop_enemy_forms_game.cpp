@@ -16,7 +16,9 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -120,22 +122,26 @@ ui::FormNames InstalledFormNames() {
     return names;
 }
 
-bool SwitchOnNow() {
-    static const bool on = [] {
+// forms-default-off-0140: the player's (in co-op the host's) switch, the Mods tab's "Enemy forms" (default off), or
+// LICHII_COOP_ENEMY_FORMS ("0" / "1"; read once) over it (coop_enemy_forms.h SwitchOn). Read live: the tab's value may
+// change at any time (a Set, the host's value coming or going); the frame ends a live form by it (Leave::switch_off).
+bool Wanted() {
+    static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
         std::size_t size = 0;
         if (_dupenv_s(&value, &size, "LICHII_COOP_ENEMY_FORMS") != 0 || value == nullptr) {
-            return ef::SwitchOn(nullptr);
+            return std::nullopt;
         }
-        const bool v = ef::SwitchOn(value);
+        std::string v(value);
         std::free(value);
         return v;
 #else
-        return ef::SwitchOn(std::getenv("LICHII_COOP_ENEMY_FORMS"));
+        const char* value = std::getenv("LICHII_COOP_ENEMY_FORMS");
+        return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return on;
+    return ef::SwitchOn(env ? env->c_str() : nullptr, ef::TabSwitch());
 }
 
 void Say(const std::string& text) {
@@ -246,6 +252,13 @@ struct Shared {
 Shared& TheShared() {
     static Shared s;
     return s;
+}
+
+// What the pad, the strip, the camera and the kill gate go by: the switch (Wanted), or our form not back to Link yet
+// (turned off while in a form: the frame's Session leaves with Leave::switch_off, then this is false).
+bool SwitchOnNow() {
+    const Shared& s = TheShared();
+    return Wanted() || s.on.load(std::memory_order_acquire) || s.switching.load(std::memory_order_acquire);
 }
 
 // fix-493 R4.1: the Anchor's ground window, told to the pad thread (before the open's call is made). An open starts
@@ -1854,17 +1867,25 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
            std::optional<bool> adult, std::uint64_t now_ms) {
-    if (!SwitchOnNow()) {
-        static const bool said = [] {
-            Say(ef::kBuilt ? "off (LICHII_COOP_ENEMY_FORMS=0): the left stick press stays the game's"
-                           : "not in this build (CoopEnemyForms::kBuilt): the left stick press stays the game's");
-            return true;
-        }();
-        (void)said;
-        return;
-    }
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
+    const bool wanted = Wanted();
+    {
+        // forms-default-off-0140: each change of the switch, once (the Mods tab's Enemy forms; in co-op the host's).
+        static int said = -1;
+        if (said != static_cast<int>(wanted)) {
+            said = static_cast<int>(wanted);
+            Say(!ef::kBuilt ? "not in this build (CoopEnemyForms::kBuilt): the left stick press stays the game's"
+                : wanted    ? "on (Mods > Enemy forms, in co-op the host's; or LICHII_COOP_ENEMY_FORMS=1)"
+                            : "off (Mods > Enemy forms, the default; in co-op the host's): the left stick press stays "
+                              "the game's");
+        }
+    }
+    // Off: nothing runs, unless our form is still on or being cleared (turned off mid-form: the Session below leaves
+    // with Leave::switch_off, the next frames delete it and give the pad back).
+    if (!wanted && !f.session.On() && !f.switching && !f.drawing && !s.on.load(std::memory_order_acquire)) {
+        return;
+    }
     s.main_base.store(main_base, std::memory_order_release);
     g_event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
     g_menu.store(menu, std::memory_order_release);    // (design-form-move P1 (3) M3: a menu over play: Wait once)
@@ -1949,7 +1970,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.toggle_until_ms = 0;
         in.toggle = true;  // (still unknown: the Session refuses it, with its line)
     }
-    in.start.switch_on = main_base != 0;
+    in.start.switch_on = main_base != 0 && wanted;  // (off with a form on: Leave::switch_off, back to Link)
     // The chosen kind (row 0, the Stalchild, until ChooseKind picks another); kept for the form while it is on.
     const std::size_t chosen = std::min(s.chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1);
     const std::size_t kind_at = f.session.On() ? s.form_kind.load(std::memory_order_acquire) : chosen;
