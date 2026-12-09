@@ -1582,3 +1582,62 @@ TEST_CASE("link effect: fix-owner6-nayru-3: a timer they did not cast (our own s
     g.Put<float>(kTPart + addr::kNayruTimer, 0.0f);
     CHECK_FALSE(NayruTimerNext(t, g, kTBase, kTActor, {}, 9000, "P2 on P1", nullptr));
 }
+
+TEST_CASE("link effect: fix-owner6-nayru-4: our Link made again with another player's Nayru time gets the game's stop once") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);  // our Link (kTActor here), not casting
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    OurNayru our;
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, false, say));  // first Link seen: nothing
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));   // a remote body's timer runs (start on it)
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, 0, true, say));         // a door / load: no Link for a while
+    // Made again: another part, which took the remote's 900 frames from PlayerStatus (main+0x2e72038).
+    const std::uint64_t part2 = kTPart + 0x10000;
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    auto c = OurNayruNext(our, g, kTBase, kTActor, true, say);
+    REQUIRE(c);
+    CHECK(c->function == kTBase + addr::kNayruStop);
+    CHECK(c->x[0] == part2);
+    // Not made (the cave's limit): asked again on the next pass, without a second line.
+    c = OurNayruNext(our, g, kTBase, kTActor, true, say);
+    REQUIRE(c);
+    CHECK(c->x[0] == part2);
+    OurNayruFinish(our);
+    g.Put<float>(part2 + addr::kNayruTimer, 0.0f);  // what the stop does
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));
+    // Even if the remote's countdown runs on, our same Link is never stopped again (it reads PlayerStatus only when made).
+    g.Put<float>(part2 + addr::kNayruTimer, 500.0f);
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, say));
+    CHECK(said.size() == 1);
+}
+
+TEST_CASE("link effect: fix-owner6-nayru-4: our own spell carried over a remake is never stopped") {
+    FakeGuest g;
+    PutPlayerBody(g, 0.0f);
+    OurNayru our;
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    g.Put<float>(kTPart + addr::kNayruTimer, 1200.0f);  // we cast (while a remote's spell runs too)
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, 0, true, nullptr));  // a door
+    const std::uint64_t part2 = kTPart + 0x10000;
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 1100.0f);  // the game's restore of OUR time
+    CHECK_FALSE(OurNayruNext(our, g, kTBase, kTActor, true, nullptr));
+    // No remote timer ran since then: a later remake with time left (ours again) is left alone too.
+    OurNayru quiet;
+    PutPlayerBody(g, 0.0f);
+    CHECK_FALSE(OurNayruNext(quiet, g, kTBase, kTActor, false, nullptr));
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    CHECK_FALSE(OurNayruNext(quiet, g, kTBase, kTActor, false, nullptr));
+    // A remote's timer that ran and was reset with its body (its slot no longer on) still counts until our next remake.
+    OurNayru gone;
+    PutPlayerBody(g, 0.0f);
+    CHECK_FALSE(OurNayruNext(gone, g, kTBase, kTActor, true, nullptr));
+    CHECK_FALSE(OurNayruNext(gone, g, kTBase, kTActor, false, nullptr));
+    g.Put<std::uint64_t>(kTParts + addr::kBodyPlayerPart, part2);
+    g.Put<float>(part2 + addr::kNayruTimer, 900.0f);
+    CHECK(OurNayruNext(gone, g, kTBase, kTActor, false, nullptr));
+}

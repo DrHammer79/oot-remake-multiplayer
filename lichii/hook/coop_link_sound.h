@@ -432,6 +432,26 @@ std::optional<CoopPuppet::Call> NayruTimerNext(NayruTimer& timer, CoopPuppet::Gu
 // The call NayruTimerNext asked ran / was not made.
 void NayruTimerFinish(NayruTimer& timer);
 void NayruTimerDropped(NayruTimer& timer);
+// fix-owner6-nayru-4 (review-fix-owner6-nayru-3 CHANGES 1): a remote body's timer (above) runs the game's own
+// countdown, which writes the one PlayerStatus "Nayru time left" each frame (main+0x2e767fc); our Link made again
+// while it ran (a door, a load) starts from it (main+0x2e72038) and would get a crystal and no damage it never cast.
+// Keeping that write off the shared PlayerStatus would be a game patch (as patch 0078 does for CurrentPos): not done
+// here. Instead: our Link's Player part and its timer are watched each frame; when the part changes (made again),
+// the old part's last timer was 0 (we were not casting; the very first Link seen is skipped), the new part's timer is
+// > 0, and a remote body's timer ran since our last Link was made -> the game's stop on our new part, once.
+struct OurNayru {
+    std::uint64_t part = 0;       // our Link's Player part last seen (0: none seen yet)
+    float last = 0.0f;            // its timer then
+    bool remote = false;          // a remote body's timer ran since that part was first seen
+    std::uint64_t stop_part = 0;  // a stop asked on this part, not yet made (asked again while it is ours)
+};
+// Each director pass: `link` our Link's actor (0: none now, nothing changes), `remote_on` any slot's NayruTimer on
+// now. Returns the game's stop on our new part when due (x0 = the part), or none.
+std::optional<CoopPuppet::Call> OurNayruNext(OurNayru& our, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                             std::uint64_t link, bool remote_on,
+                                             const std::function<void(const std::string&)>& say);
+// The stop OurNayruNext asked ran / was not made (asked again on the next pass).
+void OurNayruFinish(OurNayru& our);
 // design-nayru-puppet: a player number that left the session: its held keys go (the next player of that number
 // starts with none).
 void ForgetPlayer(std::uint8_t player);
