@@ -3898,7 +3898,35 @@ private:
             for (auto& w : CoopQuests::LiveWants(value)) wants.push_back(std::move(w));
         }
         if (auto w = FollowTradeItem(memory)) wants.push_back(std::move(*w));
+        StampClaimWait(memory);
         challenges_.Want(std::move(wants));
+    }
+
+    // U15 (holy, 2026-12-08: "no matter how many times you play the Sun's Song or time passes he keeps telling you
+    // to wait 3 days"): Biggoron's sword wait starts at the stamp his Claim Check scene writes with our clock
+    // (GameData UInt GetSwordBigGoron_ElapsedTime), and his 72-hour check is false while it is 0. A game whose
+    // Step11 came with another player's Claim Check (FollowTradeItem; a seed's trade shuffle or an older save the
+    // same) never played that scene, so its wait never ended. Such a game gets the stamp the scene would have
+    // written, from the game's own clock (CoopTime::WantDayTimeStamp), once, outside events; then the wait runs
+    // on its own clock as in a game that played the scene. A stamp already there is never touched.
+    void StampClaimWait(EmulatorMemory& memory) {
+        namespace trade = coop::host::trade;
+        coop::host::GameFlags flags(memory);
+        const auto step = flags.get_enum(trade::kQuest);
+        if (!coop::host::trade_claim_stamp_due(step, flags.get_uint(trade::kClaimStamp))) {
+            (void)CoopTime::TakeDayTimeStamp();  // a stamp asked before the game's own scene wrote one: dropped
+            return;
+        }
+        if (const auto stamp = CoopTime::TakeDayTimeStamp(); stamp && *stamp != 0) {
+            if (coop::host::GameFlags::set_uint(memory, trade::kClaimStamp, *stamp)) {
+                LOG_INFO(Core,
+                         "coop: items: Biggoron's Claim Check wait had no start here (Step11 from another game's "
+                         "Claim Check): stamped {} (the clock's minutes); the sword is ready 72 in-game hours on (U15)",
+                         *stamp);
+            }
+            return;
+        }
+        CoopTime::WantDayTimeStamp(base_);
     }
 
     // Row 117 (docs/items.md, "Every item the game takes away"): the adult
