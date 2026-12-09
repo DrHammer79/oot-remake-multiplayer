@@ -488,12 +488,12 @@ try {
     Set-KitLocalEnvironment 3 27561 'pw' 0
     Check ("$env:LONGSHOT_SET" -notmatch 'output_res') "v4 0029: the next game does not keep the one before's output_res ($env:LONGSHOT_SET)"
     Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'the next game: the shape of the one before is not kept'
-    # (row 325: every game of the session starts its Field of view at 150%, Hookshot patch 0048's HOS_FOV_DEFAULT)
+    # (fix-local-controller-fov, row 325 undone: no game of the session gets a Field of view; each keeps its player's own)
     $fovs = @()
-    foreach ($pl in 1, 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; $fovs += "$env:HOS_FOV_DEFAULT" }
-    Check (($fovs -join ',') -eq '150,150,150') "row 325: games 1, 2 and 4 start with HOS_FOV_DEFAULT=150 ($($fovs -join ','))"
+    foreach ($pl in 1, 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; $fovs += "$env:HOS_FOV_DEFAULT" + ($(if ("$env:LONGSHOT_SET" -match 'system/fov') { 'set' } else { '' })) }
+    Check (($fovs -join ',') -eq ',,') "fix-local-controller-fov: games 1, 2 and 4 start with no HOS_FOV_DEFAULT and no LONGSHOT_SET Field of view ($($fovs -join ','))"
     foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
-    Check (-not $env:HOS_FOV_DEFAULT) 'row 325: HOS_FOV_DEFAULT is put back with the other run variables (a game started alone after it: none)'
+    Check (-not $env:HOS_FOV_DEFAULT) 'HOS_FOV_DEFAULT stays put back with the other run variables (a game never inherits one)'
     $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
     Check (-not ($lcText -match "KitLocalKeys \+ @\('OOT_COOP_LOCAL_HOST'.*\{ \`$saved")) 'the starts put back every variable of KitLocalRunKeys (one list)'
     foreach ($k in 'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'HOS_FULLSCREEN', 'OOT_COOP_LOCAL_HOST') { Check ($script:KitLocalRunKeys -contains $k) "the starts put back $k" }
@@ -504,31 +504,19 @@ try {
     Check ((Add-KitEnvEntry '' 'skip-title') -eq 'skip-title') 'v4: a list with one entry'
     Check ((Add-KitEnvEntry 'discord, skip-title' 'skip-title') -eq 'discord,skip-title') 'v4: an entry already there is not doubled, the player''s kept'
     Check ((Add-KitEnvEntry 'system/fov:field_of_view=90,system/cheats:debug_tools=1' 'system/fov:field_of_view=150') -eq 'system/cheats:debug_tools=1,system/fov:field_of_view=150') 'v4: a LONGSHOT_SET entry for the same mod:key is replaced, the others kept'
-    $prof = Join-Path $root 'v4-profile'
-    Check ((Get-KitLocalFovRunSet '') -eq 'system/fov:field_of_view=150') 'v4 0048: no profile (system mods at their defaults): Field of view 150'
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: no settings.toml yet: Field of view 150'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`nfield_of_view = 120`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: a field_of_view under another mod''s table is not the Field of view'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/graphics`"]`nvsync = `"on`"`n`r`n[`"system/fov`"]`r`nfield_of_view = 120`r`n[lines]`npad_a = `"1,2`"`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq '') 'v4 0048: the player chose 120%: no LONGSHOT_SET entry (their choice wins)'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 100 # kept`n"
-    Check ((Get-KitLocalFovRunSet $prof) -eq 'system/fov:field_of_view=150') 'v4 0048: the row''s own 100%: Field of view 150'
     $was = $script:KitLocalListsAtLoad
     $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=1' }
     Set-KitLocalEnvironment 2 27561 'pw' 0
-    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0,system/fov:field_of_view=150') "v4 0048 + 0028: a game of the session starts with Skip title screen off and the Field of view entry, the player's other entries kept ($env:LONGSHOT_SET)"
+    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0') "v4 0028: a game of the session starts with Skip title screen off, no Field of view entry, the player's other entries kept ($env:LONGSHOT_SET)"
     Check (-not $env:HOS_SYSTEM_MODS_OFF) 'v4 0028: no system mod turned off'
-    Write-File (Join-Path $prof 'settings\settings.toml') "[`"system/fov`"]`nfield_of_view = 130`n"
-    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
-    Check ($env:LONGSHOT_SET -eq 'system/cheats:debug_tools=1,system/skip-title:skip_title_screen=0') "v4 0048: game 1 whose player chose 130%: no Field of view entry, Skip title screen still off ($env:LONGSHOT_SET)"
     $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $null }
-    Set-KitLocalEnvironment 1 27561 'pw' 0 @{} $prof
+    Set-KitLocalEnvironment 1 27561 'pw' 0 @{}
     Check ($env:LONGSHOT_SET -eq 'system/skip-title:skip_title_screen=0') "v4 0028: no entries of the player's: Skip title screen off alone ($env:LONGSHOT_SET)"
     $script:KitLocalListsAtLoad = $was
     foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
     $playText = Read-File (Join-Path $scripts 'play.ps1')
     Check ($playText -match "if \(\`$Mode -in 'host', 'join', 'change'\) \{[^}]*Set-KitSessionLists") 'v4 0028: play.ps1''s Host and Join starts turn Skip title screen off for the run'
-    Check ($lcText -match '(?s)LICHII_COOP_LOCAL_SPLIT = "\$Players".{0,400}Set-KitSessionLists -Fov') 'v4: split screen''s game starts with the same two lists'
+    Check ($lcText -match '(?s)LICHII_COOP_LOCAL_SPLIT = "\$Players".{0,400}Set-KitSessionLists\b') 'v4: split screen''s game starts with the same list (Skip title screen off)'
 
     # --- The session's port and password ---
     $p = Get-KitLocalPort
@@ -760,7 +748,7 @@ try {
     Check ($r.State -eq 'restarted' -and $sleeper.HasExited -and $r.Game) 'row 446: game 1 closed and started again'
     Check ($global:r446.Aspect -eq "$($c1[0]):$($c1[1])" -and $global:r446.Out -match '^\d+x\d+$') "row 446: game 1 starts again with its half's shape ($($global:r446.Aspect), $($global:r446.Out))"
     Check ($global:r446.Local -eq '27561:pw446') 'row 446: game 1 hosts the same session again (same port and password: the others join it)'
-    Check ($global:r446.Pad -eq '1' -and $global:r446.Kb -eq 'focus' -and $global:r446.Full -eq '0' -and $global:r446.Fov -eq "$script:KitLocalFov") 'row 446: game 1 as Start Squadala starts it (controller 1, keyboard, a window, local FOV)'
+    Check ($global:r446.Pad -eq '1' -and $global:r446.Kb -eq 'focus' -and $global:r446.Full -eq '0' -and $global:r446.Fov -eq '') 'row 446: game 1 as Start Squadala starts it (controller 1, keyboard, a window, its own Field of view)'
     Check ($global:r446.Again -eq '' -and $global:r446.Color -eq 'blue') 'row 446: no HOS_RESTART_OF of the old game; its kit colour kept'
     Check ("$env:HOS_RESTART_OF" -eq '4242' -and -not $env:OOT_COOP_LOCAL_HOST -and -not $env:HOS_ASPECT) 'row 446: the launcher''s own variables are put back'
     $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -Close $kill -Launch { [pscustomobject]@{ HasExited = $true; Id = 0 } }
@@ -836,7 +824,7 @@ try {
     Check ($null -ne $g -and $g.Closed -eq 0) 'split screen: "on 3" from the game: that one game plays, not closed'
     Check (-not $global:splitStale) 'split screen: an earlier start''s answer is taken away before the game starts'
     Check ($global:splitSeen['LICHII_COOP_LOCAL_SPLIT'] -eq '3') 'split screen: the game starts with LICHII_COOP_LOCAL_SPLIT=3'
-    Check ($global:splitSeen['HOS_FOV_DEFAULT'] -eq '150') 'split screen: Field of view 150% (row 325)'
+    Check (-not $global:splitSeen['HOS_FOV_DEFAULT']) 'split screen: no Field of view set (row 325 undone: the player''s own)'
     Check (-not $global:splitSeen['LICHII_COOP_PAD'] -and -not $global:splitSeen['OOT_COOP_LOCAL_HOST'] -and -not $global:splitSeen['HOS_FULLSCREEN']) 'split screen: every controller, no session hosted, the player''s own full screen'
     Check ($env:LICHII_COOP_PAD -eq 'kept' -and -not $env:LICHII_COOP_LOCAL_SPLIT) 'split screen: the variables are put back after the start'
     $env:LICHII_COOP_PAD = $null
@@ -1226,6 +1214,239 @@ try {
     Check ($thrown -match 'could not be read' -and (Read-File (Join-Path $instL 'coop.ini')) -eq "name = Mine`r`ncolor = blue`r`n") "presets: a game's coop.ini held: Write-KitLocalPlayer stops, never writes it without its name and look [$thrown]"
     $lsP = Read-File (Join-Path $scripts 'local-setup.ps1')
     Check ($lsP -match 'Save-KitLocalPreset \$Kit \$presetBox\.Text \$state\.Choice' -and $lsP -match 'Remove-KitLocalPreset' -and $lsP -match 'Get-KitLocalPresets \$Kit' -and $lsP -match "'Save as'" -and $lsP -match 'if \(\$r\.Error\) \{ \$why\.Text = \$r\.Error') 'presets: the setup window lists, saves (Save as) and deletes named setups'
+    # --- One monitor each: full screen or window per player (design-local-full-per-player, local_full) ---
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors' }
+    Check ($pl.Slots[0].Full -and $pl.Slots[1].Full -and -not $pl.Notes) 'local_full (a): none: own monitor each is full screen for both, as before'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors'; Full = @('window') }
+    Check (-not $pl.Slots[0].Full -and ($pl.Slots[0].Rect -join ',') -eq '0,0,1920,1040' -and $pl.Slots[1].Full -and -not $pl.Notes) "local_full (b): window: player 1 a window filling its work area, player 2 full screen ($($pl.Slots[0].Rect -join ','))"
+    $pl = Get-KitLocalPlan $m1080 2 @{ Layout = 'side'; Full = @('full', 'full') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and @($pl.Notes).Count -eq 1 -and $pl.Notes[0] -match '^Players 1 and 2 full screen: they share monitor 1' -and -not $pl.Problems) "local_full (c): full on a shared monitor: windows, ONE Note for the monitor ($($pl.Notes -join ' | '))"
+    $pl = Get-KitLocalPlan $three 4 @{ Layout = 'monitors'; Full = @('', 'window', '', 'full') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and $pl.Slots[2].Full -and -not $pl.Slots[3].Full -and @($pl.Notes | Where-Object { $_ -match 'Player 4 full screen: shares monitor 1' }).Count -eq 1) "local_full: 4 players on 3 monitors: player 4 shares, said once; player 2 a window; player 3 auto full ($($pl.Notes -join ' | '))"
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'tile'; Monitors = @('1', '2'); Full = @('full', 'full') }
+    Check ($pl.Slots[0].Full -and $pl.Slots[1].Full -and $pl.Slots[1].Monitor -eq 2) 'local_full (d): tile with each player alone on a monitor: full asked = full screen'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'tile'; Monitors = @('1', '2') }
+    Check (-not $pl.Slots[0].Full -and -not $pl.Slots[1].Full -and ($pl.Slots[1].Rect -join ',') -eq '1920,0,3840,2160') 'local_full: tile alone on a monitor without local_full: a window filling it, as before'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'free'; Full = @('full') }
+    Check (-not $pl.Slots[0].Full -and $null -eq $pl.Slots[0].Rect -and @($pl.Notes).Count -eq 1 -and $pl.Notes[0] -match 'F11') 'local_full (e): free: no full screen, the free Note (F11) only'
+    $pl = Get-KitLocalPlan $mixed 2 @{ Layout = 'monitors'; Full = @('big') }
+    Check ($pl.Slots[0].Full -and ($pl.Notes -join ' ') -match 'local_full = big for player 1 is not known') 'local_full: a word not known is auto, said'
+    $kitF = Join-Path $root 'kitF'; New-Item -ItemType Directory -Force -Path $kitF | Out-Null
+    Write-File (Join-Path $kitF 'coop-options.ini') "local_layout = monitors`r`nlocal_full = Window, , FULL, ,  # mine`r`n"
+    $chF = Get-KitLocalChoice $kitF
+    Check ((@($chF.Full) -join '|') -eq 'window||full') "local_full (f): read positional, lower case, trailing empties dropped ($(@($chF.Full) -join '|'))"
+    Check ((@((Get-KitLocalSetupStart $kitF 2).Full) -join '|') -eq 'window||full') 'local_full: the setup window starts with the saved choice'
+    $errF = Save-KitLocalSetup $kitF @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @(); Full = @('full', '', '') }
+    Check (-not $errF -and (Read-File (Join-Path $kitF 'coop-options.ini')) -match '(?m)^local_full = full\s*$' -and (@((Get-KitLocalChoice $kitF).Full) -join '|') -eq 'full') "local_full (f): Start saves it, trailing empties trimmed ($errF)"
+    $errF = Save-KitLocalSetup $kitF @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @() }
+    Check (-not $errF -and (Read-File (Join-Path $kitF 'coop-options.ini')) -match '(?m)^local_full = full\s*$') 'local_full: a caller without Full keeps the saved key'
+    Write-File (Join-Path $kitF 'coop-options.ini') "local_layout = monitors`r`nlocal_full = window`r`n"
+    $layF = Get-KitLocalLayout 2 -Kit $kitF -Monitors $mixed
+    $cF = Get-KitLocalClient $layF.Rects[0] $layF.Frames[0]
+    Check (-not $layF.Full[0] -and $layF.Full[1] -and ($layF.Clients[0] -join ',') -eq ($cF -join ',') -and ($layF.Clients[0] -join ',') -ne '1920,1080' -and ($layF.Clients[1] -join ',') -eq '3840,2160') "local_full (g): a window on its own monitor: its client is the work area minus the frame, not the monitor ($($layF.Clients[0] -join 'x'))"
+    Check ((Read-File (Join-Path $kitF 'logs\local-coop.log')) -match 'player 1: monitor 1 \(1920x1080, Windows: 1\), at 0,0 1920x1040' -and (Read-File (Join-Path $kitF 'logs\local-coop.log')) -match 'player 2: monitor 2 \(3840x2160, Windows: 2\), full screen') 'local_full: the plan log says window (at ...) and full screen per player'
+    $pvF = Get-KitLocalPreviewBoxes $mixed (Get-KitLocalPlan $mixed 3 @{ Layout = 'monitors'; Full = @('window') }) 400 120
+    Check (-not $pvF.Players[0].Full -and -not $pvF.Players[0].Alone -and $pvF.Players[1].Full -and $pvF.Players[1].Alone -and -not $pvF.Players[2].Full) 'local_full (h): the picture carries Full and Alone per player (full screen / window labels)'
+    $lineF = ConvertTo-KitLocalPresetLine 'Desk' @{ Players = 2; Split = $false; Layout = 'monitors'; Monitors = @(); Share = 'side'; Fit = 'fill'; Full = @('Window', '', 'full') }
+    Check ($lineF -match '\| full=window$' -and (@((ConvertFrom-KitLocalPresetLine $lineF).Choice.Full) -join '|') -eq 'window' -and @((ConvertFrom-KitLocalPresetLine 'Old | players=2 | layout=monitors').Choice.Full).Count -eq 0) "local_full: a named setup keeps each player's Screen (cut at the count); an older setup is auto ($lineF)"
+    $lsF = Read-File (Join-Path $scripts 'local-setup.ps1')
+    Check ($lsF.Contains("label 'Screen' 534") -and $lsF.Contains("combo 534 `$y 104 @('Auto', 'Full screen', 'Window')") -and $lsF.Contains('Full = @(for ($p = 1; $p -le $n; $p++) { $rw = $rows[$p - 1]; "$(@($rw.ScreenValues)')) 'local_full (i): the setup window has a Screen column and its choice carries Full'
+    $repoF = Join-Path $release '..\..'
+    $twin = 'full screen or window per player'
+    Check ($script:KitLocalLayoutWords.monitors -match $twin -and (Read-File (Join-Path $repoF 'hookshot\src\coop_pause_menu.cpp')).Contains('{"monitors", "One monitor each", "One monitor each (' + $twin + ')"') -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s+local_layout = monitors .*unless local_full says window' -and (Read-File (Join-Path $repoF 'docs\local-coop.md')).Contains('`monitors`: each game on its own monitor, full screen unless `local_full` says `window`')) 'local_full (j): the monitors words are the same in the setup list, the in-game Layout help, coop-options.ini and the doc'
+    # (the layout's old names, in every doc, kit text, script and the module's menu words)
+    $old = 'Own monitor each|(?i:own monitor each in full screen|full screen, one monitor each)'
+    $texts = @(Get-ChildItem -LiteralPath (Join-Path $repoF 'docs'), (Join-Path $release 'kit'), (Join-Path $repoF 'hookshot\src') -Recurse -File | Where-Object { $_.Extension -in '.md', '.txt', '.ini', '.ps1', '.bat', '.cpp', '.h' })
+    $texts += Get-Item -LiteralPath (Join-Path $repoF 'README.md')
+    $stale = @($texts | Where-Object { (Read-File $_.FullName) -cmatch $old } | ForEach-Object { $_.Name })
+    Check ($texts.Count -gt 20 -and $stale.Count -eq 0 -and (Read-File (Join-Path $release 'kit\nucleus\README.txt')).Contains('"One monitor each"') -and (Read-File (Join-Path $repoF 'docs\play-lan.md')).Contains('one monitor each, full screen or a window per player')) "local_full (l): no file keeps the monitors layout's old name; the Nucleus README and play-lan.md say One monitor each ($($stale -join ', '))"
+    $sz = [regex]::Match($lsF, 'ClientSize = New-Object System\.Drawing\.Size\((\d+), 640\)')
+    $pc = [regex]::Match($lsF, '\$pa = & \$combo (\d+) \$y (\d+) @\(\)')
+    Check ($lsF.Contains("'Label', 'Name', 'Color', 'Monitor', 'Screen', 'Pad'") -and $lsF.Contains('if ($c.Split -or $c.Layout -eq ''free'') { foreach ($rw in $rows) { $rw.Screen.Enabled = $false } }') -and $sz.Success -and $pc.Success -and ([int]$pc.Groups[1].Value + [int]$pc.Groups[2].Value) -eq ([int]$sz.Groups[1].Value - 12) -and (Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^# local_full') 'local_full (k): Screen rows on/off with the player, off for split/free; the Controller column ends 12 px from the edge; coop-options.ini explains local_full'
+    # ---- R2 (design-local-seat-reshape): a running seat refit to a new layout ----
+    # (classifier: one seat's recorded start against its new shape)
+    $kn = @{ State = 'known'; Shape = @{ aspect = '960:1080'; output_res = '960x1080'; window_size = '960x1040'; full = '0'; rect = '0,0,960,1080' }; Placed = '0,0,960,1080' }
+    $nw = { param($ch) $n = @{ aspect = '960:1080'; output_res = '960x1080'; window_size = '960x1040'; full = '0'; rect = '0,0,960,1080' }; foreach ($k in $ch.Keys) { $n[$k] = $ch[$k] }; $n }
+    $table = @(
+        @{ Old = $kn; New = (& $nw @{}); Want = 'same'; What = 'same shape, same place' }
+        @{ Old = $kn; New = (& $nw @{ rect = '960,0,960,1080' }); Want = 'move'; What = 'only its rect' }
+        @{ Old = @{ State = 'known'; Shape = $kn.Shape; Placed = '5,5,960,1080' }; New = (& $nw @{}); Want = 'move'; What = 'placed elsewhere since' }
+        @{ Old = $kn; New = (& $nw @{ aspect = '1920:1080' }); Want = 'restart'; What = 'aspect' }
+        @{ Old = $kn; New = (& $nw @{ output_res = '1920x1080' }); Want = 'restart'; What = 'output_res' }
+        @{ Old = $kn; New = (& $nw @{ window_size = '1920x1040' }); Want = 'restart'; What = 'window size' }
+        @{ Old = $kn; New = (& $nw @{ full = '1' }); Want = 'restart'; What = 'full screen' }
+        @{ Old = @{ State = 'unknown'; Shape = @{}; Placed = '' }; New = (& $nw @{ aspect = '1:1' }); Want = 'keep'; What = 'unknown' }
+        @{ Old = @{ State = 'own'; Shape = $kn.Shape; Placed = '' }; New = (& $nw @{ aspect = '1:1' }); Want = 'keep'; What = 'own' }
+        @{ Old = @{ State = 'known'; Shape = @{ aspect = ''; output_res = ''; window_size = ''; full = '0'; rect = '' }; Placed = '' }; New = (ConvertTo-KitLocalSeatShape @{} $false); Want = 'same'; What = 'free layout, no rect' }
+    )
+    foreach ($t in $table) { $got = Test-KitLocalReshape $t.Old $t.New; Check ($got -eq $t.Want) "R2 reshape: $($t.What) -> $($t.Want) [$got]" }
+    # (the plan of a press: seat 1 restart = the whole session [R3]; -KeepHost; seat 1 own with seat 3 restart)
+    $pl = Get-KitLocalReshapePlan @{ 1 = 'same'; 2 = 'restart'; 3 = 'same' } @(2, 3)
+    Check (($pl.Want -join ',') -eq '2' -and -not $pl.Whole -and -not @($pl.NotRefit).Count) 'R2 plan: seat 2 alone'
+    $pl = Get-KitLocalReshapePlan @{ 1 = 'restart'; 2 = 'same'; 3 = 'keep' } @(3, 2)
+    Check (($pl.Want -join ',') -eq '1,2,3' -and $pl.Whole -and -not @($pl.NotRefit).Count) "R2 plan [R3]: seat 1 restart with seat 3 own: 1,2,3, none not refit [$($pl.Want -join ',')|$($pl.NotRefit -join ',')]"
+    $pl = Get-KitLocalReshapePlan @{ 1 = 'restart'; 2 = 'restart' } @(2) -KeepHost
+    Check (($pl.Want -join ',') -eq '2' -and ($pl.NotRefit -join ',') -eq '1' -and -not $pl.Whole) 'R2 plan: -KeepHost: seat 1 not refit, seat 2 refit'
+    $pl = Get-KitLocalReshapePlan @{ 1 = 'keep'; 2 = 'same'; 3 = 'restart' } @(2, 3)
+    Check (($pl.Want -join ',') -eq '3' -and ($pl.NotRefit -join ',') -eq '1') 'R2 plan [R3]: seat 1 own + seat 3 restart: 3, notrefit 1'
+    Check (((ConvertFrom-KitLocalSeatList ' 3,1;2 9 x') -join ',') -eq '1,2,3') 'R2: -Reshape list read'
+
+    # (run-shape.txt: written at a start, known only for its builder (pid + StartTime), own only for a picture key)
+    $profS = Join-Path $root 'v4seat\profileB'
+    $tomlS = Join-Path $profS 'settings\settings.toml'
+    $toml = { param($fs, $mode, $mon, $cap, $mouse) "[""system/graphics""]`nfullscreen = $fs`nfullscreen_mode = $mode`nfullscreen_monitor_id = ""$mon""`nframe_rate_cap = $cap`n`n[""system/controls""]`nmouse_camera = $mouse`n" }
+    Write-File $tomlS (& $toml 'false' 0 'DISPLAY1' 1 1)
+    $setS = @(Get-KitV4LocalSet 2 30 -Full)
+    $keepS = @($setS | ForEach-Object { if ($_ -like 'keep:*') { $_.Substring(5) } else { $_ } })
+    $baseS = Get-KitV4KeepBase $keepS $tomlS
+    $bS = [pscustomobject]@{ Id = 4321; StartTime = [datetime]'2026-12-08T10:00:00' }
+    $envS = @{ HOS_ASPECT = '960:1080'; HOS_OUTPUT_RES = '960x1080'; OutputSet = 'system/graphics:output_res=960x1080'; HOS_WINDOW_SIZE = '960x1040'; HOS_COOP_WINDOW_RECT = '960,0,960,1080' }
+    Check (Save-KitLocalSeatShape $profS $bS $envS $true $baseS) 'R2 run-shape: written'
+    Check (-not (Save-KitLocalSeatShape $profS $null $envS $true $baseS)) 'R2 run-shape: no builder, nothing written'
+    $fileS = Read-File (Join-Path $profS 'squadala\run-shape.txt')
+    Check ($fileS -match '(?m)^builder=4321\r?$' -and $fileS -match '(?m)^full=1\r?$' -and $fileS -match '(?m)^rect=960,0,960,1080\r?$' -and $fileS -match '(?m)^placed=960,0,960,1080\r?$' -and $fileS -match ('(?m)^keep_base=' + [regex]::Escape($baseS) + '\r?$')) "R2 run-shape: builder, full, rect, placed, keep_base [$($fileS -replace '\r?\n', ' | ')]"
+    $saveB = (Get-Item function:Get-KitLocalBuilderOf).ScriptBlock
+    try {
+        $script:bOf = @{ Id = 4321; Start = $bS.StartTime.ToUniversalTime().Ticks }
+        Set-Item function:Get-KitLocalBuilderOf { param($GamePid) $script:bOf }
+        $sh = Get-KitLocalSeatShape $profS 777
+        Check ($sh.State -eq 'known' -and $sh.Shape.aspect -eq '960:1080' -and $sh.Shape.full -eq '1' -and $sh.Placed -eq '960,0,960,1080') "R2 seat: its own builder: known [$($sh.State)]"
+        Check ((Test-KitLocalReshape $sh (ConvertTo-KitLocalSeatShape $envS $true)) -eq 'same') 'R2 seat: round trip: the same shape is same'
+        Set-KitLocalSeatPlaced $profS @(0, 0, 960, 1080)
+        $sh = Get-KitLocalSeatShape $profS 777
+        Check ($sh.Placed -eq '0,0,960,1080' -and $sh.Rect -eq '960,0,960,1080' -and (Test-KitLocalReshape $sh (ConvertTo-KitLocalSeatShape $envS $true)) -eq 'move') 'R2 seat: placed= rewritten alone; rect != placed is a move'
+        $script:bOf = @{ Id = 4322; Start = $bS.StartTime.ToUniversalTime().Ticks }
+        Check ((Get-KitLocalSeatShape $profS 777).State -eq 'unknown') 'R2 seat: another builder pid: unknown'
+        $script:bOf = @{ Id = 4321; Start = 5 }
+        Check ((Get-KitLocalSeatShape $profS 777).State -eq 'unknown') 'R2 seat: the pid reused (another StartTime): unknown'
+        $script:bOf = $null
+        Check ((Get-KitLocalSeatShape $profS 777).State -eq 'unknown') 'R2 seat: no builder found: unknown'
+        $script:bOf = @{ Id = 4321; Start = $bS.StartTime.ToUniversalTime().Ticks }
+        Check ((Get-KitLocalSeatShape (Join-Path $root 'v4seat\profileC') 777).State -eq 'unknown') 'R2 seat: no run-shape.txt: unknown'
+        # ([R2] own: a saved picture key only; frame cap and mouse camera keep it known)
+        $own = @(
+            @{ T = (& $toml 'false' 0 'DISPLAY1' 0 1); Want = 'known'; What = 'frame_rate_cap changed' }
+            @{ T = (& $toml 'false' 0 'DISPLAY1' 1 2); Want = 'known'; What = 'mouse_camera changed' }
+            @{ T = (& $toml 'true' 0 'DISPLAY1' 1 1); Want = 'own'; What = 'fullscreen changed' }
+            @{ T = (& $toml 'false' 1 'DISPLAY1' 1 1); Want = 'own'; What = 'fullscreen_mode changed' }
+            @{ T = (& $toml 'false' 0 'DISPLAY2' 1 1); Want = 'own'; What = 'fullscreen_monitor_id changed' }
+        )
+        foreach ($o in $own) { Write-File $tomlS $o.T; $st = (Get-KitLocalSeatShape $profS 777).State; Check ($st -eq $o.Want) "R2 own [R2]: $($o.What) -> $($o.Want) [$st]" }
+    } finally { Set-Item function:Get-KitLocalBuilderOf $saveB }
+    # (Start-KitV4Play hands its LONGSHOT_KEEP_BASE to the seat's record)
+    $saveSy = (Get-Item function:Sync-KitV4OriginalGame).ScriptBlock
+    try {
+        Set-Item function:Sync-KitV4OriginalGame { '' }
+        $script:KitV4PlayRun = { param($exe, $a, $run) [pscustomobject]@{ Id = 1; Base = $env:LONGSHOT_KEEP_BASE } }
+        Write-File $tomlS (& $toml 'false' 0 'DISPLAY1' 1 1)
+        $pb = Start-KitV4Play @{ Profile = $profS; Settings = $tomlS; RunLog = (Join-Path $profS 'squadala-run.log'); Program = 'Longshot.exe' } $setS
+        Check ($script:KitV4LastKeepBase -and $script:KitV4LastKeepBase -eq $pb.Base -and $script:KitV4LastKeepBase -match 'system/graphics:fullscreen_monitor="DISPLAY1"') "R2: Start-KitV4Play exposes the KEEP_BASE it set [$script:KitV4LastKeepBase]"
+    } finally { Set-Item function:Sync-KitV4OriginalGame $saveSy; $script:KitV4PlayRun = $null }
+
+    # (Add-KitLocalCoopV4 on made-up seats: each seat's verdict by its game pid (1000 + player), restarts recorded)
+    $fakes = 'Get-KitV4LocalRunning', 'Get-KitV4LocalRunningIds', 'Get-KitLocalLayout', 'Get-KitLocalFps', 'Get-KitV4Layout', 'Write-KitLocalInstances',
+        'Get-KitLocalSeatShape', 'Test-KitLocalReshape', 'Restart-KitLocalHostV4', 'Restart-KitLocalSeatV4', 'Wait-KitV4LocalHost', 'Initialize-KitV4LocalProfile',
+        'Write-KitLocalPlayer', 'Set-KitLocalEnvironment', 'Start-KitV4Play', 'Get-KitV4GameProcess', 'Initialize-KitLocalWin32', 'Set-KitLocalRunningWindow',
+        'Set-KitLocalWindows', 'Get-KitLocalPlayerShape', 'Save-KitLocalSeatShape', 'Set-KitLocalSeatPlaced', 'Get-KitLocalClosedLine', 'Write-KitLocalLog'
+    $saveF = @{}
+    foreach ($n in $fakes) { $saveF[$n] = (Get-Item "function:$n").ScriptBlock }
+    $instS = @{ Home = (Join-Path $root 'v4inst') }
+    $resS = Join-Path $root 'v4inst\result.txt'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $resS) | Out-Null
+    $script:KitLocalNotify = { param($t) }
+    try {
+        Set-Item function:Get-KitV4LocalRunning { param($Install, $Players) @($script:fRun) }
+        Set-Item function:Get-KitV4LocalRunningIds { param($Install, $Running) $o = @{}; foreach ($p in @($Running)) { $o[$p] = 1000 + $p }; $o }
+        Set-Item function:Get-KitLocalLayout { param($Count) $sl = @(1..4 | ForEach-Object { @{ Full = $false; Player = $_ } }); @{ Rects = @(@(0, 0, 1, 1), @(1, 0, 1, 1), @(2, 0, 1, 1), @(3, 0, 1, 1)); Full = @($false, $false, $false, $false); Plan = @{ Slots = $sl } } }
+        Set-Item function:Get-KitLocalFps { 0 }
+        Set-Item function:Get-KitV4Layout { param($Install, $Profile) [pscustomobject]@{ Profile = $Profile; ProfileCoopDir = $Profile; ModuleHome = $Profile; GameDir = 'g'; GameExe = 'g\longshot-game.exe'; RunLog = 'r.log' } }
+        Set-Item function:Write-KitLocalInstances { }
+        Set-Item function:Get-KitLocalSeatShape { param($Profile, $GamePid) @{ State = $script:fV[[int]$GamePid - 1000] } }
+        Set-Item function:Test-KitLocalReshape { param($Old, $New) if ($Old.State) { $Old.State } else { 'same' } }
+        Set-Item function:Restart-KitLocalHostV4 { $script:fDid += 1; @{ State = $script:fHost; Game = [pscustomobject]@{ Id = 2001; HasExited = $false }; Why = $(if ($script:fHost -ne 'restarted') { 'host why' } else { '' }); Since = (Get-Date) } }
+        Set-Item function:Restart-KitLocalSeatV4 { param($Layout, $Player) $script:fDid += $Player; $s = if ($script:fSeat[$Player]) { $script:fSeat[$Player] } else { 'restarted' }; @{ State = $s; Game = $(if ($s -eq 'restarted') { [pscustomobject]@{ Id = 2000 + $Player; HasExited = $false } } else { $null }); Why = $(if ($s -ne 'restarted') { "seat $Player $s" } else { '' }) } }
+        Set-Item function:Wait-KitV4LocalHost { $true }
+        Set-Item function:Initialize-KitV4LocalProfile { param($Install, $P) Join-Path $Install.Home "p$P" }
+        Set-Item function:Write-KitLocalPlayer { }
+        Set-Item function:Set-KitLocalEnvironment { }
+        Set-Item function:Start-KitV4Play { param($Layout) $script:fStart += $Layout.Profile; [pscustomobject]@{ Id = 9 } }
+        Set-Item function:Get-KitV4GameProcess { [pscustomobject]@{ Id = 3000; HasExited = $false } }
+        Set-Item function:Initialize-KitLocalWin32 { }
+        Set-Item function:Set-KitLocalRunningWindow { param($ProcessId, $Player) $script:fMoved += $Player }
+        Set-Item function:Set-KitLocalWindows { param($Games, $Seconds, $Layout, $Who) $script:fPlaced += @($Who); @{ Placed = @($Who).Count; Closed = @() } }
+        Set-Item function:Get-KitLocalPlayerShape { @{ HOS_ASPECT = '1:1' } }
+        Set-Item function:Save-KitLocalSeatShape { $true }
+        Set-Item function:Set-KitLocalSeatPlaced { }
+        Set-Item function:Get-KitLocalClosedLine { 'closed' }
+        Set-Item function:Write-KitLocalLog { }
+        $add = {
+            param([int]$Players, [int[]]$Run, [hashtable]$V, [string]$Reshape = '', [switch]$KeepHost, [switch]$PlaceOnly, [switch]$Restart, [string]$HostState = 'restarted', [hashtable]$Seat = @{})
+            $script:fRun = $Run; $script:fV = $V; $script:fHost = $HostState; $script:fSeat = $Seat
+            $script:fDid = @(); $script:fStart = @(); $script:fMoved = @(); $script:fPlaced = @()
+            Remove-Item -LiteralPath $resS -ErrorAction SilentlyContinue
+            $null = @(Add-KitLocalCoopV4 $kit $instS $Players 50123 'pw' 1001 $resS -Reshape $Reshape -KeepHost:$KeepHost -PlaceOnly:$PlaceOnly -Restart:$Restart -PlaceSeconds 1 -Settle 0 6>$null)
+            $o = @{ File = (Test-Path -LiteralPath $resS) }
+            if ($o.File) { foreach ($l in ([System.IO.File]::ReadAllText($resS) -split "\r?\n")) { if ($l -match '^(\w+)=(.*)$') { $o[$Matches[1]] = $Matches[2] } } }
+            $o.Did = ($script:fDid -join ','); $o.Start = @($script:fStart).Count; $o.Moved = (@($script:fMoved | Sort-Object) -join ','); $o.Placed = (@($script:fPlaced) -join ',')
+            $o
+        }
+        $show = { param($o) "restart=$($o.restart) restarted=$($o.restarted) lost=$($o.lost) notrefit=$($o.notrefit) did=$($o.Did) moved=$($o.Moved) placed=$($o.Placed) started=$($o.started) failed=$($o.failed)" }
+        $o = & $add 3 @(2, 3) @{ 1 = 'same'; 2 = 'restart'; 3 = 'same' }
+        Check ($o.restart -eq '2' -and -not $o.Did -and $o.Moved -eq '1,2,3' -and $o.restarted -eq '' -and $o.notrefit -eq '') "R2 add: a first press asks restart=2, restarts none, moves all [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'same'; 2 = 'restart'; 3 = 'same' } '2'
+        Check ($o.Did -eq '2' -and $o.restarted -eq '2' -and $o.restart -eq '' -and $o.Moved -eq '1,3' -and $o.Placed -eq '2') "R2 add: seat 2 confirmed: only 2 restarted, host untouched, placed fresh [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'same'; 2 = 'restart'; 3 = 'restart' } '2'
+        Check ($o.Did -eq '2' -and $o.restart -eq '3') "R2 add: a seat that newly needs it is asked again, not restarted [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'restart'; 2 = 'same'; 3 = 'keep' }
+        Check ($o.restart -eq '1,2,3' -and -not $o.Did -and $o.notrefit -eq '') "R2 add [R3]: seat 1 known+restart with seat 3 own: restart=1,2,3, notrefit empty [$(& $show $o)]"
+        $o = & $add 3 @(3, 2) @{ 1 = 'restart'; 2 = 'same'; 3 = 'keep' } '1,2,3'
+        Check ($o.Did -eq '1,2,3' -and $o.restarted -eq '1,2,3' -and $o.notrefit -eq '' -and $o.restart -eq '' -and $o.Moved -eq '' -and $o.Placed -eq '2,3') "R2 add [R3]: seat 1 confirmed: 1 then 2, 3 in start order, own seat 3 included [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'restart'; 2 = 'restart'; 3 = 'same' } '2'
+        Check (-not $o.Did -and $o.restart -eq '1,2,3') "R2 add: seat 1 needed but not confirmed: nothing restarted, asked again [$(& $show $o)]"
+        $o = & $add 2 @(2, 3) @{ 1 = 'same'; 2 = 'same'; 3 = 'restart' }
+        Check ($o.restart -eq '3' -and $o.running -eq '2' -and $o.Moved -eq '1,2,3') "R2 add: a seat past Players is judged and asked; running= stays <= Players [$(& $show $o)]"
+        $o = & $add 2 @(2, 3) @{ 1 = 'same'; 2 = 'same'; 3 = 'restart' } '3'
+        Check ($o.Did -eq '3' -and $o.restarted -eq '3' -and $o.Start -eq 0) "R2 add: a seat past Players restarted when confirmed, nothing started [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'same'; 2 = 'restart'; 3 = 'same' } '2' -Seat @{ 2 = 'kept' }
+        Check ($o.Did -eq '2' -and $o.restarted -eq '' -and $o.problem -match 'seat 2 kept' -and $o.Moved -eq '1,2,3') "R2 add: kept: moved, problem line [$(& $show $o)] [$($o.problem)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'same'; 2 = 'restart'; 3 = 'restart' } '2,3' -Seat @{ 2 = 'lost' }
+        Check ($o.Did -eq '2,3' -and $o.lost -eq '2' -and $o.restarted -eq '3' -and $o.Moved -eq '1') "R2 add: seat 2 lost: lost=2, seat 3 still restarted [$(& $show $o)]"
+        $o = & $add 3 @(2) @{ 1 = 'restart'; 2 = 'same' } '1,2' -HostState 'lost'
+        Check ($o.Did -eq '1' -and $o.lost -eq '1' -and $o.failed -eq '3' -and $o.Start -eq 0 -and $o.restarted -eq '') "R2 add: seat 1 lost: nothing else restarted or started [$(& $show $o)]"
+        $o = & $add 3 @(2) @{ 1 = 'restart'; 2 = 'restart' } -KeepHost -Restart
+        Check ($o.restart -eq '2' -and $o.notrefit -eq '1' -and -not $o.Did) "R2 add: -KeepHost first press: restart=2, notrefit=1 [$(& $show $o)]"
+        $o = & $add 3 @(2) @{ 1 = 'restart'; 2 = 'restart' } '1,2' -KeepHost -Restart
+        Check ($o.Did -eq '2' -and $o.restarted -eq '2' -and $o.notrefit -eq '1') "R2 add: -KeepHost: game 1 never restarted (-Restart ignored), seat 2 refit [$(& $show $o)]"
+        $o = & $add 3 @(2, 3) @{ 1 = 'keep'; 2 = 'same'; 3 = 'restart' }
+        Check ($o.restart -eq '3' -and $o.notrefit -eq '1') "R2 add [R3]: seat 1 own + seat 3 restart: restart=3, notrefit=1 [$(& $show $o)]"
+        $o = & $add 3 @(2) @{ 1 = 'restart'; 2 = 'restart' } '1,2' -PlaceOnly
+        Check (-not $o.File -and -not $o.Did -and $o.Start -eq 0 -and $o.Moved -eq '1,2' -and -not $o.Placed) "R2 add [R1]: -PlaceOnly, Players 3 with 2 running: starts nothing, restarts nothing, no result file, both moved [$(& $show $o)]"
+        $o = & $add 3 @(2) @{ 1 = 'same'; 2 = 'same' }
+        Check ($o.started -eq '3' -and $o.Start -eq 1 -and $o.restart -eq '' -and $o.Placed -eq '3') "R2 add: Start missing games still starts the missing seat [$(& $show $o)]"
+    } finally {
+        foreach ($n in $saveF.Keys) { Set-Item "function:$n" $saveF[$n] }
+        $script:KitLocalNotify = $null
+    }
+    # (Restart-KitLocalSeatV4 for seat 2: coop.ini written again before the close, a game 2's variables, no host's)
+    $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
+    $saveW = (Get-Item function:Write-KitLocalPlayer).ScriptBlock
+    try {
+        $script:wrote = @()
+        Set-Item function:Write-KitLocalPlayer { param($Inst, $Kit, $Player) $script:wrote += $Player }
+        $oldS = Start-Process -FilePath $ping -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+        $script:seen = $null
+        $env:OOT_COOP_LOCAL_HOST = $null
+        $r = Restart-KitLocalSeatV4 @{ GameExe = $ping; GameDir = (Split-Path -Parent $ping); Profile = (Join-Path $root 'v4seat\profileD'); ProfileCoopDir = 'x' } 2 $oldS.Id 50123 'pw' 30 @{} -CloseSeconds 5 -Close { param($g) $g.Kill(); $true } -Launch { param($p) $script:seen = @{ P = $p; Host = $env:OOT_COOP_LOCAL_HOST; Na = $env:HOS_WINDOW_NOACTIVATE }; 'game 2' } -Kit $kit
+        Check ($r.State -eq 'restarted' -and ($script:wrote -join ',') -eq '2' -and $script:seen.P -eq 2 -and -not $script:seen.Host -and $script:seen.Na -eq '1' -and -not $env:HOS_WINDOW_NOACTIVATE) "R2 restart seat 2: coop.ini rewritten, game 2's variables, put back [$($r.State) $($r.Why)]"
+        $r = Restart-KitLocalSeatV4 @{ GameExe = $ping } 3 0 1 'pw' 0 @{} -Kit $kit
+        Check ($r.State -eq 'kept' -and $r.Why -match '^Game 3 ') "R2 restart seat 3: not found: kept, said as game 3 [$($r.Why)]"
+    } finally { Set-Item function:Write-KitLocalPlayer $saveW }
+    # (the v3 path: -PlaceOnly does nothing and writes no result; local-coop-start.ps1 passes the switches)
+    $resV3 = Join-Path $root 'v3-result.txt'
+    $outV3 = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 50123 'pw' 0 $resV3 -PlaceOnly)
+    Check ($outV3.Count -eq 0 -and -not (Test-Path -LiteralPath $resV3)) 'R2: v3 -PlaceOnly: nothing, no result file'
+    $lcs = Read-File (Join-Path $scripts 'local-coop-start.ps1')
+    Check ($lcs -match '\[string\]\$Reshape' -and $lcs -match '\[switch\]\$KeepHost' -and $lcs -match '\[switch\]\$PlaceOnly' -and $lcs -match '-Reshape \$Reshape -KeepHost:\$KeepHost -PlaceOnly:\$PlaceOnly' -and $lcs -match 'if \(\$Result -and -not \$PlaceOnly\)') 'R2: local-coop-start.ps1 takes -Reshape, -KeepHost, -PlaceOnly and passes them on'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)
