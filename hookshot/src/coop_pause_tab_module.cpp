@@ -153,6 +153,9 @@ std::atomic<std::uint64_t> g_mods_sent{0};
 // row each pane shows (-1: nothing to pick there: empty, a heading, a note); a click picks the clicked pane's row
 // before its A (ModsClick), and a click on a pane with nothing to pick is no press.
 std::array<std::atomic<int>, kMenuMost + 1> g_mods_pane_rows{};
+// The screen the - menu's page (Pa_CoopMinus_00) was found on: co-op's own CoopMenu_00, or the strip's when not native.
+// Its list panes (Pa_List_NN) are that screen's buttons, not the + pages' (g_pages_screen): ModsClick reads them. 0: none.
+std::atomic<std::uint64_t> g_minus_screen{0};
 std::uint64_t g_mods_left_ms = 0;   // (pad thread) the mouse's left button last seen down
 CoopMenuNav::Repeat g_menu_keys_repeat;   // co-op's menu's typing keys on the + page: held directions (coop_menu_nav.h)
 std::atomic<bool> g_menu_host_rules{false};   // (Host settings: the page opens at its host rows, FollowMenu)
@@ -1918,8 +1921,7 @@ void KeepPageShown(void* ctx, int which) {
 // The pages screen's one shown button the game's cursor is on (CursorOnState: the focus on it or coming to it; never
 // the one it is leaving), by its name ("" none, or more than one): System's Longshot Settings button (Pa_Button_05) is
 // not a row RowOfButton knows. (Player report 261: the one the focus left a moment ago counted too.)
-std::string FocusedShownName() {
-    const std::uint64_t pages = g_pages_screen;
+std::string FocusedShownNameOn(std::uint64_t pages) {
     if (pages == 0) return {};
     const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
     std::string name;
@@ -1932,6 +1934,7 @@ std::string FocusedShownName() {
     }
     return found == 1 ? name : std::string();
 }
+std::string FocusedShownName() { return FocusedShownNameOn(g_pages_screen); }
 
 // Which of System's buttons of ours the game's cursor is on (0 Multiplayer, 1 Longshot Settings, 2 Customize Link, -1
 // one of the game's own or none): SystemButtonOf over every shown button of the page, the game's own too, so an A on
@@ -2404,6 +2407,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         LOG_INFO(Core, "coop: pause tab: the - menu's page: co-op's own screen CoopMenu_00 (native: the Map's R opens it)");
     } else if (g_minus_ok) {
         LookMinusPage(ctx, f.layout, gen);
+        g_minus_screen = f.screen;
     }
 }
 
@@ -3727,7 +3731,7 @@ void MinusNativeWatch(std::uint64_t now) {
 // Forget CoopMenu_00's page (g_mutex): the screen closed or unloaded, its panes are the game's to free.
 void ForgetCoopMenu(const char* why) {
     if (g_coop_screen == 0) return;
-    g_coop_screen = 0, g_coop_layout = 0;
+    g_coop_screen = 0, g_coop_layout = 0, g_minus_screen = 0;
     g_minus_page = 0, g_minus_part = 0, g_minus_buttons = {}, g_minus_row_frames = {}, g_minus_line_frames = {};
     g_minus_hide.clear();
     for (MinusList& l : g_minus_lists) l = MinusList{};
@@ -3778,6 +3782,7 @@ void CoopMenuScreen(void* ctx, std::uint64_t screen) {
                                seen, now, seen_present, presents)) {
             ForgetCoopMenu("opened again");
             LookMinusPage(ctx, layout, gen);
+            g_minus_screen = screen;
             // (not every pane there: said once by LookMinusPage; ApplyMinusPage shows nothing then, until it opens again)
             g_coop_screen = screen, g_coop_layout = layout, g_coop_open_ms = now;
             LOG_INFO(Core, "coop: pause tab: CoopMenu_00 opened (screen {:#x}, layout {:#x}): our page in it", screen, layout);
@@ -4032,7 +4037,7 @@ void ModsClick(std::uint32_t* minus_moves) {
     const std::uint64_t now = NowMs();
     if (ReadCursor(&x, &y, &left) && left) g_mods_left_ms = now;
     if (g_mods_left_ms == 0 || now - g_mods_left_ms > 300) return;
-    const CoopPauseTab::GameFrame g = CoopPauseTab::GameFrameOf(FocusedShownName());
+    const CoopPauseTab::GameFrame g = CoopPauseTab::GameFrameOf(FocusedShownNameOn(g_minus_screen.load()));
     if (g.line < 0 || g.line >= static_cast<int>(g_mods_pane_rows.size())) return;   // (not on the list: as before)
     const int row = g_mods_pane_rows[static_cast<std::size_t>(g.line)].load();
     if (row < 0) {
