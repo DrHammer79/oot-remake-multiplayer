@@ -1515,7 +1515,9 @@ def host_in_game_env(port, password):
     return {"LICHII_COOP_TEST_HOST": "%d:%s" % (port, password), "LICHII_COOP_NAME": "A"}
 
 
-TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"))
+# (HOS_LOG_ALL: Longshot patch 0084 / v4 0039 write every log line, the digest's included, as before: a release game's
+# log holds back repeated statistics)
+TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"), ("HOS_LOG_ALL", "1"))
 
 
 def test_game_defaults(env):
