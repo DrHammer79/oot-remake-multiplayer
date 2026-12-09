@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -249,8 +250,7 @@ struct Opening {
     std::string controller, keyboard;
     std::optional<std::vector<std::string>> microphones;   // (only while voice is on: none opened)
     bool skip_title = false;   // Longshot's Skip title screen is on (design-longshot4-ui 0028; off g_mutex: the game's list)
-    std::string characters;   // Character Select's list and the files this PC has (FeedCharacterAges)
-    decltype(CoopPuppetConfig::OwnCharacterFiles()) known;
+    std::shared_ptr<const CoopPuppetConfig::CharacterScan> characters;   // (the worker's last: FeedCharacterAges)
 };
 Opening GatherOpening() {
     Opening o;
@@ -262,8 +262,9 @@ Opening GatherOpening() {
     if (o.options.voice) o.microphones = CoopVoice::Microphones();
     const auto skip = CoopLongshotSettings::Find(CoopLongshotSettings::kSkipTitleKey);
     o.skip_title = skip.has_value() && skip->value != 0;
-    o.characters = CoopPuppetConfig::CharacterListText();
-    o.known = CoopPuppetConfig::OwnCharacterFiles();
+    o.characters = CoopPuppetConfig::CharactersWait();
+    // (a mod pack added since that scan: on the page as soon as the worker has it, MenuStep)
+    CoopPuppetConfig::RescanCharacters();
     return o;
 }
 const Opening* g_opening = nullptr;   // (under g_mutex, set by MenuStep for a SHOW: ShowTab reads it; null: live)
@@ -1210,10 +1211,16 @@ void Copy(const std::string& text, const char* what) {
     });
 }
 
+// The scan the Character by age rows were last filled from (g_mutex).
+std::shared_ptr<const CoopPuppetConfig::CharacterScan> g_fed_characters;
+
 // The Settings page's Character by age rows (coop_char_ages.h): the picks and the characters this PC can show.
-void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetConfig::OwnCharacterFiles())& known) {
-    const auto all = CoopCharAges::ParseCharacters(characters);
-    const auto list = CoopCharAges::Pickable(all, known);
+void FeedCharacterAges(std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan) {
+    g_fed_characters = std::move(scan);
+    static const CoopPuppetConfig::CharacterScan none;   // (the scan failed)
+    const CoopPuppetConfig::CharacterScan& found = g_fed_characters ? *g_fed_characters : none;
+    const auto all = CoopCharAges::ParseCharacters(found.list);
+    const auto list = CoopCharAges::Pickable(all, found.own);
     const auto stored = CoopCharAges::Current();
     // (his model ids, "Hylia_MN_005", by the names his picker shows after the kit's merge: numbered by the ids among his
     // whole list, not among the characters this PC can show, nor by any list's order; coop_charsel_names.h)
@@ -1231,13 +1238,13 @@ void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetC
                             std::move(rows));
 }
 
-void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharacterListText(), CoopPuppetConfig::OwnCharacterFiles()); }
+void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharactersWait()); }   // (no file is read here)
 
 // A page opens: the menu takes what was read (Opening) for its rows.
 void OpenRows(const Opening& o) {
     g_menu.Show(o.options);
     g_menu.SetLook(CoopLook::Shown());   // the Customize page opens on the look waiting, else the one worn
-    FeedCharacterAges(o.characters, o.known);
+    FeedCharacterAges(o.characters);
     g_menu.SetNgPlus(CoopNgPlus::Level(), CoopNgPlus::Unlocked(), CoopNgPlus::Hearts());   // (Navi) New Game+
     g_menu.SetSaveSet(o.saves);   // (Navi) the Saves row
     g_menu.SetInputRows(o.input ? o.controller : std::string(), o.input ? o.keyboard : std::string());
@@ -2269,6 +2276,8 @@ static void MenuStep() {
             MultiplayerPress(e);   // (a Host, Join or Leave reads live from there on: Fresh)
         }
         g_opening = nullptr;
+        // (a newer character scan while a page shows: the rows take it)
+        if (outside && (g_shown || g_native) && CoopPuppetConfig::Characters() != g_fed_characters) FeedCharacterAges();
         if ((outside || seed_changed) && (g_shown || g_native || !events.empty() || seed_changed)) {
             RefreshSession(true);   // (also what NativeView reads: the title's rows and the - menu's page)
         }
