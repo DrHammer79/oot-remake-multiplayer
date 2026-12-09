@@ -28,9 +28,11 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <string_view>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +51,8 @@ inline constexpr std::uint64_t kMgrPlace = 0x60;     // mgr+: a float the build 
 inline constexpr std::uint64_t kMgrState = 0x2a0;    // mgr+: u32; 0x100 = this area's build asked for the horse
 inline constexpr std::uint32_t kStateAsked = 0x100;
 inline constexpr std::uint64_t kMgrBuilt = 0x3d6;    // mgr+: u8; bit 0 = built for this area (main+0x32d5cb0)
+inline constexpr std::uint64_t kMgrHorse = 0x70;     // mgr+: the horse link QueryOwnedHorseHasOwnedHorse reads
+inline constexpr std::uint32_t kStateBlocked = 0x400;  // +0x2a0: the query says no while it is set
 
 // Frames the live list must read her (and our Link be ready) before the ask: a queued String64Array element reads so
 // before the game's applier wrote the saved copy (as coop::host::OcarinaEquip::kSettleFrames).
@@ -64,13 +68,38 @@ public:
     }
     // Each frame: `owned_live` = the live OwnedHorseList reads her; `ready` = our Link an adult in play, no event,
     // menu, pause or load.
-    void Frame(bool owned_live, bool ready) {
+    // `list`: what the live list reads when it does not read her (for the probe's note).
+    void Frame(bool owned_live, bool ready, std::string_view list = "has no Epona") {
         std::lock_guard lock(mutex_);
         seen_ = (wanted_ && owned_live && ready) ? seen_ + 1 : 0;
+        // U14 (review C2): the probe settles on `ready` alone; at the settle frame a list without her ends it with
+        // one note and no manager call (the likeliest "the song does nothing"), so it ends once per area either way.
+        probe_seen_ = (probe_ && ready) ? probe_seen_ + 1 : 0;
+        if (probe_ && probe_seen_ >= kSettleFrames && !owned_live) {
+            probe_ = false;
+            probe_seen_ = 0;
+            notes_.push_back("Epona's Song in " + probe_scene_ + ": OwnedHorseList " + std::string(list) +
+                             ": the song finds no horse here (U14)");
+        }
     }
     bool Waiting() const {
         std::lock_guard lock(mutex_);
         return wanted_;
+    }
+    // U14 (Discord 532: a player could not call Epona after leaving Kakariko; no log of theirs). Once per area
+    // load, after the settle frames with the live list reading her and our Link an adult in play, the manager is
+    // only read (no ask) and one note says whether Epona's Song can find her there: the manager built, its area
+    // build's ask (0x100), the query's block (0x400) and the horse link (+0x70), as QueryOwnedHorseHasOwnedHorse
+    // reads them. A diagnosis line: it changes nothing.
+    void Probe(std::string scene) {
+        std::lock_guard lock(mutex_);
+        probe_ = true;
+        probe_seen_ = 0;
+        probe_scene_ = std::move(scene);
+    }
+    bool Probing() const {
+        std::lock_guard lock(mutex_);
+        return probe_;
     }
     // The calc thread (CoopSvc caller): `after_call` false starts a frame; `result` is the last call's x0.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -78,7 +107,9 @@ public:
         std::lock_guard lock(mutex_);
         if (!after_call) {
             next_ = Next::none;
-            if (!wanted_ || seen_ < kSettleFrames || main == 0) {
+            const bool ask = wanted_ && seen_ >= kSettleFrames;
+            const bool look = !ask && probe_ && probe_seen_ >= kSettleFrames;
+            if ((!ask && !look) || main == 0) {
                 return std::nullopt;
             }
             std::uint64_t got = 0, system = 0;
@@ -89,13 +120,17 @@ public:
             CoopPuppet::Call c;
             c.function = main + kOwnedHorseMgr;
             c.x[0] = system;
-            next_ = Next::manager;
+            next_ = ask ? Next::manager : Next::probe;
             return c;
         }
         const Next done = next_;
         next_ = Next::none;
         if (done == Next::create) {
             Spend("asked the game's horse manager for her, as an area load does (she comes to Epona's Song here now)");
+            return std::nullopt;
+        }
+        if (done == Next::probe) {
+            Look(guest, result);
             return std::nullopt;
         }
         if (done != Next::manager) {
@@ -141,7 +176,28 @@ public:
     }
 
 private:
-    enum class Next { none, manager, create };
+    enum class Next { none, manager, create, probe };
+    void Look(CoopPuppet::Guest& guest, std::uint64_t mgr) {
+        probe_ = false;
+        probe_seen_ = 0;
+        std::uint8_t built = 0;
+        std::uint32_t state = 0;
+        std::uint64_t horse = 0;
+        if (mgr == 0 || !guest.Read(mgr + kMgrBuilt, &built, sizeof built) ||
+            !guest.Read(mgr + kMgrState, &state, sizeof state) || !guest.Read(mgr + kMgrHorse, &horse, sizeof horse)) {
+            notes_.push_back("Epona's Song in " + probe_scene_ + ": no horse manager read (U14)");
+            return;
+        }
+        const bool finds = (built & 1) != 0 && horse != 0 && (state & kStateBlocked) == 0;
+        char line[256];
+        std::snprintf(line, sizeof line,
+                      "Epona's Song in %s: horse manager built %d, state 0x%x (area ask %d, call block %d), horse "
+                      "link 0x%llx: the song %s (U14)",
+                      probe_scene_.c_str(), built & 1, state, (state & kStateAsked) != 0 ? 1 : 0,
+                      (state & kStateBlocked) != 0 ? 1 : 0, static_cast<unsigned long long>(horse),
+                      finds ? "finds her here" : "finds no horse here");
+        notes_.push_back(line);
+    }
     void Spend(const char* why) {
         wanted_ = false;
         seen_ = 0;
@@ -151,6 +207,9 @@ private:
     mutable std::mutex mutex_;
     bool wanted_ = false;
     int seen_ = 0;
+    bool probe_ = false;
+    int probe_seen_ = 0;
+    std::string probe_scene_;
     Next next_ = Next::none;
     std::vector<std::string> notes_;
 };
