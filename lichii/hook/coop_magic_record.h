@@ -132,6 +132,8 @@ class RecordWatch {
 public:
     static constexpr int kChangeLines = 12;
     static constexpr std::uint64_t kBackUpMs = 1500;  // a rise this soon after a drop to the value before it
+    static constexpr std::uint64_t kBackLineMs = 1000;  // "went back up" lines: at most one a second ...
+    static constexpr int kBackLines = 20;               // ... and this many in all (a bounce was 306 lines in 10 s)
     std::optional<std::string> See(std::int32_t value, std::uint64_t now_ms) {
         if (!seen_) {
             seen_ = true;
@@ -147,21 +149,30 @@ public:
             drop_ms_ = now_ms == 0 ? 1 : now_ms;
             before_drop_ = was;
         }
-        if (change_lines_ >= kChangeLines && !back) return std::nullopt;
-        ++change_lines_;
+        if (back) {
+            ++backs_;   // counted whether or not a line is said
+            if (back_lines_ >= kBackLines || (back_ms_ != 0 && now_ms < back_ms_ + kBackLineMs)) return std::nullopt;
+            ++back_lines_;
+            back_ms_ = now_ms == 0 ? 1 : now_ms;
+        } else {
+            if (change_lines_ >= kChangeLines) return std::nullopt;
+            ++change_lines_;
+        }
         return "our Link's magic record " + std::to_string(was) + " -> " + std::to_string(value) + " (change " +
                std::to_string(changes_) + ")" +
                (back ? ": went back up " + std::to_string(now_ms - drop_ms_) +
-                           " ms after the drop to the value before it (something put our record back)"
+                           " ms after the drop to the value before it (something put our record back; " +
+                           std::to_string(backs_) + " so far)"
                      : "");
     }
-    void Forget() { seen_ = false; drop_ms_ = 0; }
+    void Forget() { seen_ = false; drop_ms_ = 0; back_ms_ = 0; }
 
 private:
     bool seen_ = false;
     std::int32_t value_ = 0, before_drop_ = 0;
     std::uint64_t drop_ms_ = 0;
-    int changes_ = 0, change_lines_ = 0;
+    std::uint64_t back_ms_ = 0;
+    int changes_ = 0, change_lines_ = 0, backs_ = 0, back_lines_ = 0;
 };
 
 }  // namespace CoopMagicRecord
