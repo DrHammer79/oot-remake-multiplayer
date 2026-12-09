@@ -812,6 +812,14 @@ std::vector<SharedValue> Loader::SharedValues() const {
     return out;
 }
 
+void Loader::KeepOwn(std::string_view id, std::string_view key) {
+    const std::lock_guard lock(mutex_);
+    std::string k = std::string(id) + "\n" + std::string(key);
+    if (std::find(keep_own_.begin(), keep_own_.end(), k) == keep_own_.end()) {
+        keep_own_.push_back(std::move(k));
+    }
+}
+
 void Loader::SetHostValues(std::optional<std::vector<SharedValue>> values) {
     std::vector<SettingFn> tell;
     std::vector<SharedValue> changed;
@@ -835,11 +843,13 @@ void Loader::SetHostValues(std::optional<std::vector<SharedValue>> values) {
             host_values_.reset();
         }
         // The host's values become this player's own too: a restart before joining again (or a game alone after it)
-        // plays the same seed instead of making one of its own.
+        // plays the same seed instead of making one of its own. Not a KeepOwn setting: its own value stays saved and
+        // counts again once the host's is gone.
         bool keep = false;
         for (const Mod& m : mods_) {
             for (const Setting& s : m.manifest.settings) {
-                if (HostSets(m, s) && ValueOf(m, s, state_) != Effective(m, s)) {
+                if (HostSets(m, s) && ValueOf(m, s, state_) != Effective(m, s) &&
+                    std::find(keep_own_.begin(), keep_own_.end(), RestartKey(m, s)) == keep_own_.end()) {
                     state_.settings[m.manifest.id][s.key] = Effective(m, s);
                     keep = true;
                 }
