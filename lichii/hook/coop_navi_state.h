@@ -210,9 +210,19 @@ NaviLock NaviTarget(Read&& read, std::uint64_t main_base, const std::vector<Body
 // lock 1). Counting that pick as a lock put the Enemy override on (coop_navi_override.h) and sent a NAVI_STATE target,
 // so each player's Navi sat over the OTHER player's head whenever they stood near, on every screen: no fairy by her
 // own Link. A player is our Navi's target only while ZL holds a lock: her own LockingOn reads 1 (the live-lock rule of
-// CoopFormAnchor::LiveLock). Unread LockingOn (no Navi, a load) or 0: no player.
-inline std::uint8_t HeldPlayer(const NaviLock& t, std::optional<std::int32_t> locking_on) {
-    return locking_on && *locking_on != 0 ? t.player : 0;
+// CoopFormAnchor::LiveLock) OR our own ZL is held this frame. fix-owner5b-u6-4 (review-owner5b-u6 CHANGES 1): LockingOn 1
+// on a player body was only ever seen with the Enemy override already on (a _Pvp copy is type None, and LockOn_St/Ed
+// have no None child), so the ZL press itself must turn the override on; the game then sets LockingOn as before
+// (rows 481/494 hover + ring, the forms' live lock of fix-493). Without ZL her own pick stays held back.
+// Unread LockingOn (no Navi, a load) or 0, and no ZL: no player.
+inline constexpr std::uint64_t kPadZl = 1ull << 8;  // the game's lock-on button (CoopEnemyFormsGame::pad::zl)
+enum class HeldBy : std::uint8_t { none, locking_on, zl };
+inline HeldBy HeldSource(std::optional<std::int32_t> locking_on, bool zl_held) {
+    if (locking_on && *locking_on != 0) return HeldBy::locking_on;
+    return zl_held ? HeldBy::zl : HeldBy::none;
+}
+inline std::uint8_t HeldPlayer(const NaviLock& t, std::optional<std::int32_t> locking_on, bool zl_held) {
+    return HeldSource(locking_on, zl_held) != HeldBy::none ? t.player : 0;
 }
 template <class Read>
 std::uint8_t NaviTargetPlayer(Read&& read, std::uint64_t main_base, const std::vector<Body>& bodies) {
