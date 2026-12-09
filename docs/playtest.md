@@ -11,7 +11,7 @@ Maintainer only, like the rest of `tools/autotest`: it needs two Hookshot test c
 
 | Piece | What it does |
 | --- | --- |
-| `tools/autotest/live.py start` | Starts the server and both games (the runner with `--keep-open`), plays each game's boot script (e.g. warp to a dungeon, past the title), and leaves them running. Each game's save is restored to its baseline first (`--no-restore` keeps the copies' saves). `--lane N` uses a test lane's pair, port and pipes (`tools/autotest/lanes.py`). One game alone: only `--game-a` or only `--game-b`, or `--lane N --only A` (or `B`); it keeps its own bridge pipe and play-test port, and with `--lane` takes its own lock (`laneN-A.lock`), so two sessions can drive A and B of one lane at once, while a two-game session on that lane waits for both. `--server` is optional (without it the games use their `coop.ini`). Starts the session's watchdog. Writes `session.json` in the session folder. |
+| `tools/autotest/live.py start` | Starts the server and both games (the runner with `--keep-open`), plays each game's boot script (e.g. warp to a dungeon, past the title; with no `--boot-a`, `--boot-b` or `--load`: `scenarios/live-kakariko-child.A/B.txt`, a child at Kakariko's well), and leaves them running. Each game's save is restored to its baseline first (`--no-restore` keeps the copies' saves). `--lane N` uses a test lane's pair, port and pipes (`tools/autotest/lanes.py`). One game alone: only `--game-a` or only `--game-b`, or `--lane N --only A` (or `B`); it keeps its own bridge pipe and play-test port, and with `--lane` takes its own lock (`laneN-A.lock`), so two sessions can drive A and B of one lane at once, while a two-game session on that lane waits for both. `--server` is optional (without it the games use their `coop.ini`). Starts the session's watchdog. Writes `session.json` in the session folder. |
 | `live.py do --session DIR A "lines"` | Plays test script lines in one game (`goto`, `toward`, `press`, `hold`, `warp`, `place`, `setflag`, `kill`, `hit`, ...; `;` between lines), then returns that game's state. |
 | `live.py state --session DIR [A\|B] [--since ID]` | Each game's control-bridge snapshot (map, Link's place, facing, camera, life, rupees, age, event, loading, A prompt) and its new `coop:` log lines since the last look. Each look has a `state_id`; with `--since` only what changed comes back ("Kit helpers"). A session started with the play-test bridge adds `menu` (what co-op's menus show, see below; `menu_error` when the bridge did not answer). |
 | `live.py shot --session DIR [A\|B]` | A screenshot of each game (a PNG path). |
@@ -688,7 +688,8 @@ Not proven in a game yet: the map change event in free play, `MaxLife` (the game
    `LONGSHOT_CACHE` the install's builder cache, then waits (up to 15 min: a first build) for the `longshot-game.exe`
    the builder starts. That game's process is the one the session quits, kills and adopts. The builder's output (every
    game line) is `game-out-<x>.txt`. The profile's saves and files are used as they are (no baseline is put back), so
-   set the copy up before the run. For example:
+   set the copy up before the run. With no boot given, each game plays the Kakariko boot (past the title, no load
+   script). For example:
    `python -I tools/autotest/live.py start --session sessions/v4 --game-a <copies>\A --game-b <copies>\B --server <build>\coop_server.exe --playtest`,
    then `kit_doctor.py --write-mcp .mcp.json --session sessions/v4 --log-dir playtest-logs/v4` (no `--lane`: ports 5001 and 5002).
 2. (`kit_doctor.py --write-mcp` writes the `.mcp.json` below for you; `kit_doctor.py --lane N` checks the run: "Kit doctor".)
