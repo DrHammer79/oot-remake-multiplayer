@@ -2264,6 +2264,7 @@ static void MenuStep() {
             g_handoff[kMultiplayerTab].Publish(std::move(page));
         }
     }
+    CoopLobbyTab::NativeTick();   // (design-menu-ux G3b: the - menu's Lobby tab, its presses and its snapshot)
     {
         const std::vector<CoopMenuHandoff::Event> events = g_handoff[kLobbyTab].Take();
         g_tab_shown[kLobbyTab] = ShownAfter(g_tab_shown[kLobbyTab], events);
