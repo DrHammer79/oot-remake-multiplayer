@@ -472,8 +472,8 @@ Server state per session: side per player, the possession per Villain (object id
 Villain, the round (state, goal, end time, each player's count left); dropped on leave (a Villain leaving: the object goes back to the normal owner rules, its hidden copies shown
 again on `POSSESS_STATE` released sent by the server for the leaver).
 
-**Version**: protocol 22. A protocol 21 game would skip 580-584 and so keep showing, and fighting, the hidden
-enemy while the Villain's form attacks it; and a protocol 21 server would not filter PvP by side. Both must refuse each
+**Version**: protocol 23 (22 is PR #363's). An older game would skip 580-584 and so keep showing, and fighting, the hidden
+enemy while the Villain's form attacks it; and an older server would not filter PvP by side. Both must refuse each
 other at `HELLO`. (No release has this; the bump goes in with the MVP.)
 
 ## UI (the game's own only)
@@ -500,7 +500,7 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    `coop_heroes_villains.h`. The take runs into a live Stalchild, Moblin, Stalfos, Wolfos or Dinolfos for 0.2 s;
    the form starts at Link's place (a touch away). `LICHII_COOP_HV_PROBE=kill` kills the enemy on every release,
    so U4 and U7 are seen without a second player.
-1. **Protocol and server** (`server/heroes_villains.{hpp,cpp}`, glue in `server/session.cpp`): types 580-584, protocol 22, the settings from `MOD_SETTINGS`, side pick and the host's
+1. **Protocol and server** (`server/heroes_villains.{hpp,cpp}`, glue in `server/session.cpp`): types 580-584, protocol 23, the settings from `MOD_SETTINGS`, side pick and the host's
    number, the possess rules and owner lock, the side filter on 540 and 242, leave handling.
    Tests: `tests/protocol/codec_test.cpp` (each message round trip and every refused field),
    `tests/server/heroes_villains_test.cpp` and the last case of `tests/server/session_test.cpp` (the number, mode off resets sides, every refusal reason, the
@@ -583,7 +583,7 @@ In plain co-op (the mode off), a Villain place opens now and then.
   invader and the Heroes can hurt each other. Shared progress is untouched.
 - It ends when the time runs out, the life is used or the invader leaves; they are a Hero again where they were.
 - Needs no probe of its own: it is the mode switched on for one player. It does need two `SideReason` values (open,
-  closed), which fits protocol 22 only while no release has it.
+  closed), which fits protocol 23 only while no release has it.
 
 ### Dungeon-entrance spawn
 
