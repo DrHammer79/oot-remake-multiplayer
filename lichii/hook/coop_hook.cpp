@@ -4759,6 +4759,7 @@ void PickGuardFrame(Core::System& system) {
                        "characters not downloaded): back to {}{}",
                  pick.value_or(0), *step.set, CoopSave::TitleUp() ? " (on the title, before a load)" : "");
         g_pick_said = true;
+        CoopPuppetConfig::NoteWantedPick(pick.value_or(0));   // (owner5b 1: the kit's next start downloads them)
     }
     if (!step.set) CharAgesFrame(memory, pick, files);
 }
