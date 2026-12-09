@@ -272,3 +272,23 @@ TEST_CASE("pivot: row 362: the grab note reads our Link's attention list and do 
     CHECK(note.find("our Link beside the bars: A does") != std::string::npos);
     CHECK(text.find("std::optional<std::array<int, 6>> pivot_grab_said_;") != std::string::npos);
 }
+
+TEST_CASE("objects wiring: fix-discord-u16-b1-3: the dying parts go to the boss table before its step, held copies keep their keys") {
+    // Review note 3: coop_objects.cpp's side of fix-discord-u16-b1 (Table and Sync are tested in boss_native_test and
+    // objects_test). SetPartsDying must come before Publish (Publish runs the step that holds), and the blackboard's
+    // own list must be CopiesKeepingOwnKeys (CopiesRunningOwn alone lets the owner's keys in during a hold).
+    const std::string text = ObjectsSource();
+    REQUIRE_FALSE(text.empty());
+    const auto parts = text.find("bosses.SetPartsDying(sync_.BossesWithPartsDying());");
+    const auto publish = text.find("bosses.Publish(list);");
+    REQUIRE(parts != std::string::npos);
+    REQUIRE(publish != std::string::npos);
+    CHECK(parts < publish);
+    CHECK(text.find("bosses.SetPartsDying(", parts + 1) == std::string::npos);  // one place sets it
+    const std::string board = Body(text, "CoopBrainState::Table& board = CoopBrainState::TheTable();", "board.Publish(members);");
+    REQUIRE_FALSE(board.empty());
+    CHECK(board.find("bosses.CopiesKeepingOwnKeys()") != std::string::npos);
+    CHECK(board.find("CopiesRunningOwn()") == std::string::npos);
+    CHECK(board.find("std::find(own.begin(), own.end(), b.actor) != own.end()") != std::string::npos);
+    CHECK(text.find("CoopBrainState::TheTable();") > publish);
+}

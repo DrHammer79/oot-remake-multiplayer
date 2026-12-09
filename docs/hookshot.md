@@ -89,6 +89,13 @@ no longer crashes the host; the guard logs "row 502 guard" with the slot counts.
 image takes back only the parts a GPU buffer wrote, on both write histories (the B-tree one is v4's default), instead
 of a whole upload over what was drawn; "vk: drawn parts (row 379)" counts it. See [longshot4.md](longshot4.md) 2.8.
 
+**Player status (v4 0040, v3 0085, the root of the Nayru's Love crystal on the wrong player).** The game keeps one
+PlayerStatus, and every real Player runs the game's own Player code, so another player's Player wrote our NayruTime
+(and four more members). 11 `replace` sites `coop.status.*` sit on the movk that makes each member hash just before its
+accessor call (the Player update, Nayru's Love start/stop, Player make, the frame step, a Player part step). For a
+Player whose actor is another player's (0006's test) the hash is 0, so the game writes nothing (a read gives 0). Our
+Link runs as shipped. Log: `coop: player status: actor ... is another player's: PlayerStatus.<member> stays our Link's`.
+
 **Settings, Field of view, Skip title, minimap (v4, P3 group G4).** `0019` (v3 0032): the pause menu's Longshot Settings
 page gets the game's settings from the control bridge's own list (`rx_control_game_setting` and `_set`: every mod's rows
 with a value, the Insert menu's and the microphones' choice too; a set is the player's own, kept in the settings file);
