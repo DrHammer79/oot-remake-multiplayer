@@ -34,6 +34,7 @@
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_time_sync.h"
+#include "coop_time_stamper.h"
 
 namespace CoopTime {
 namespace {
@@ -110,62 +111,8 @@ private:
     std::optional<std::uint32_t> pending_;
 };
 
-// U15 (Biggoron's Claim Check wait, docs/items.md "The adult trade follows the item"): the calc thread side of
-// WantDayTimeStamp. Calls the clock the game's own stamp node reads, with the node's own object, and keeps the low
-// word of its x0 for the present thread.
-class Stamper {
-public:
-    void Want(std::uint64_t main) {
-        std::lock_guard lock(mutex_);
-        main_ = main;
-        wanted_ = main != 0;
-    }
-    std::optional<std::uint32_t> Take() {
-        std::lock_guard lock(mutex_);
-        const auto v = value_;
-        value_.reset();
-        return v;
-    }
-    std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest) {
-        std::lock_guard lock(mutex_);
-        in_flight_ = false;  // a new turn: a call of ours whose result never came is over
-        if (!wanted_) {
-            return std::nullopt;
-        }
-        wanted_ = false;  // asked once; the present thread asks again while the stamp is still due
-        std::uint64_t world = 0;
-        std::uint64_t clock = 0;
-        std::uint64_t vtable = 0;
-        std::uint64_t fn = 0;
-        if (!guest.Read(main_ + kWorldMgrPtr, &world, 8) || world == 0 ||
-            !guest.Read(world + kDayClock, &clock, 8) || clock == 0 || !guest.Read(clock, &vtable, 8) ||
-            vtable == 0 || !guest.Read(vtable + kDayClockNowSlot, &fn, 8) || fn < main_ ||
-            fn >= main_ + kMainTextSize) {
-            return std::nullopt;  // no world (a load, the title): asked again later
-        }
-        CoopPuppet::Call c;
-        c.function = fn;
-        c.x[0] = clock;
-        in_flight_ = true;
-        return c;
-    }
-    // The call's x0, or nothing when this caller's call was the setter's.
-    void Done(std::uint64_t result) {
-        std::lock_guard lock(mutex_);
-        if (!in_flight_) {
-            return;
-        }
-        in_flight_ = false;
-        value_ = static_cast<std::uint32_t>(result);
-    }
-
-private:
-    std::mutex mutex_;
-    std::uint64_t main_ = 0;
-    bool wanted_ = false;
-    bool in_flight_ = false;
-    std::optional<std::uint32_t> value_;
-};
+using CoopTimeStamper::Stamper;
+constexpr CoopTimeStamper::Layout kStampAt{kWorldMgrPtr, kDayClock, kDayClockNowSlot, kMainTextSize};
 
 template <typename T>
 std::optional<T> Get(Core::Memory::Memory& memory, std::uint64_t address) {
@@ -248,14 +195,8 @@ struct Glue {
         // trade state, not the shared clock) share one caller; a result goes to the stamper only if it made the call.
         CoopSvc::AddCaller(kCallerOrder, [this](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                                 std::uint64_t) -> std::optional<CoopPuppet::Call> {
-            if (after_call) {
-                stamper.Done(result);
-                return std::nullopt;
-            }
-            if (on) {
-                if (auto c = setter.Step(guest, false)) return c;
-            }
-            return stamper.Step(guest);
+            return CoopTimeStamper::Turn(stamper, kStampAt, guest, after_call, result, on,
+                                         [&] { return setter.Step(guest, false); });
         });
         LOG_INFO(Core, "coop: time {}", on ? "shared" : "off (LICHII_COOP_TIME=0)");
     }
