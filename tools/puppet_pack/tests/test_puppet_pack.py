@@ -2752,15 +2752,62 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(d.decompress(build.read(os.path.join(out, f"Model/{project}_Blade{n}.{project}.bfres.zs"))),
                              model)   # (0.12.0's: the game's bytes)
 
+    def test_pack_data_dir(self):
+        # Issue 353 step 2: --data-root puts coop_self/ and coop_look/ in a new folder per make, named in the manifest
+        # (data_dir) and coop_data.txt; self_tunic reads the tunic files there.
+        from puppet_pack import self_tunic
+        self.assertIsNone(build.pack_data_dir(None))
+        a, b = build.pack_data_dir("root"), build.pack_data_dir("root")
+        self.assertEqual(os.path.dirname(a), "root")
+        self.assertNotEqual(a, b)
+        with tempfile.TemporaryDirectory() as tmp:
+            pack, data = os.path.join(tmp, "pack"), os.path.join(tmp, "data", "x")
+            os.makedirs(os.path.join(data, "coop_self"))
+            os.makedirs(os.path.join(pack, "romfs"))
+            with open(os.path.join(data, "coop_self", "green.tile"), "wb") as f:
+                f.write(b"T")
+            self.assertEqual(self_tunic.data_of(pack, {}), pack)
+            m = {"data_dir": data, "tunics": {"green": ["x"]},
+                 "self_files": {"green": {"Tex/Angin_Tile_S_Alb.bntx.zs": "coop_self/green.tile"}}}
+            with open(os.path.join(pack, "coop_puppet.json"), "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            self.assertEqual(self_tunic.put(pack, "", painted=False), "green")
+            with open(os.path.join(pack, "romfs", "Tex", "Angin_Tile_S_Alb.bntx.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"T")
+
+    def test_pack_mod_toml_and_size(self):
+        # Issue 353 Q3/Q4: the pack is one manifest mod, local/coop-puppet, and its size is counted as Longshot counts
+        # a mod (dot names left out).
+        from puppet_pack import merge_tables
+        d = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(d, build.MOD_TOML), "wb") as f:   # (as build writes it)
+                f.write(build.mod_toml().encode())
+            self.assertEqual(merge_tables.toml_id(d), "local/coop-puppet")
+            text = build.mod_toml()
+            self.assertIn('version = "1.0.0"', text)
+            self.assertNotIn("permissions", text)   # (no exefs/, no code: nothing to grant)
+            os.makedirs(os.path.join(d, "romfs", "Model"))
+            os.makedirs(os.path.join(d, ".kept"))
+            with open(os.path.join(d, "romfs", "Model", "a.bfres.zs"), "wb") as f:
+                f.write(b"x" * 1000)
+            with open(os.path.join(d, ".kept", "b"), "wb") as f:
+                f.write(b"x" * 500)
+            self.assertEqual(build.shipped_bytes(d), 1000 + len(text.encode()))
+            self.assertEqual(build.MOD_MAX, 536870912)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_copy_fmdb_names(self):
         # Row 320: a copy's FmdbName in the item's project, and what is refused rather than guessed.
         from puppet_pack import look_items
         self.assertEqual(look_items.copy_fmdb("Item_DekuStick", look_items.blade_tag(1)), "Ba_m_DekuStick")
         self.assertEqual(look_items.copy_fmdb("Armor_Adult_Goron", look_items.look_tag(9)), "L9_or_Adult_Goron")
         self.assertEqual(look_items.blade_tag(16), "Bp")
-        # G5 (0.13.0): the pool's 15 copies and the neutral 16th, one character each (CoopLookParts::kCopyChars).
-        self.assertEqual(look_items.COPIES, 15)
-        self.assertEqual(len(look_items.COPY_CHARS), look_items.COPIES + 1)
+        # The pool's copies and the neutral one, one character each (CoopLookParts::kCopyChars): up to 15 and the
+        # neutral 16th; the pack makes 12 (Longshot 4's 512 MiB mod limit, issue 353 Q3).
+        self.assertEqual(look_items.COPIES, 12)
+        self.assertEqual(len(look_items.COPY_CHARS), look_items.MAX_COPIES + 1)
         self.assertEqual(look_items.look_tag(10), "La")
         self.assertEqual(look_items.look_tag(16), "Lg")
         self.assertEqual(look_items.tex_name("Mt_Weapon_Shield_Hylian_Alb", 15), "Cf_Weapon_Shield_Hylian_Alb")

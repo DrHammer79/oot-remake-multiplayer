@@ -274,3 +274,17 @@ TEST_CASE("profile mods: Longshot 4's code list from profile.json and trust.json
     CHECK(BuiltCodeList(dir, list).find("\tcode\t") == std::string::npos);
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("profile mods: the pack's data folder is the one coop_data.txt names, else the pack (issue 353)") {
+    const auto dir = std::filesystem::temp_directory_path() / "coop_pack_data_test";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    CHECK(PackDataDir(dir) == dir);
+    const std::string where = (dir / "data" / "0123abcd").string();
+    std::ofstream(dir / "coop_data.txt", std::ios::binary) << where << "\r\n";
+    CHECK(PackDataDir(dir) == std::filesystem::path(where));
+    std::ofstream(dir / "coop_data.txt", std::ios::binary) << "";
+    CHECK(PackDataDir(dir) == dir);
+    std::filesystem::remove_all(dir, ec);
+}
