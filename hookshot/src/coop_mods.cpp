@@ -114,6 +114,39 @@ void FolderRows(const CoopProfileMods::List& list, const std::vector<Mod>& mods,
     }
 }
 
+// Longshot v4 loads co-op's own packs (the puppet pack) where profile.json lists them, like any other mod: the last
+// entry wins a file two mods have. The state never names them (Normalize: internal), so IndexOrder ranks them under
+// every listed mod, or (profile.json with mods_recorded: default off) leaves them out; with "OoT Character Select"
+// listed BEFORE coop-puppet the module then took Character Select's size and actor tables as the ones the game reads,
+// while the game read coop-puppet's (the kit merged into it, merge_tables.py profile_order) and every puppet was refused
+// (lane-v4, mod order). Each own pack the game sees and the list names goes to its entry's place: after every mod
+// listed before it; one it lists off is not indexed. One it does not name keeps IndexOrder's place.
+std::vector<std::string> PlaceOwnPacks(std::vector<std::string> order, const CoopProfileMods::List& list,
+                                       const std::vector<Mod>& mods) {
+    const auto entry_of = [&](const std::string& name) -> std::ptrdiff_t {
+        for (const Mod& m : mods) {
+            if (!NameSame(m.name, name)) continue;
+            const std::string id = m.toml_id.empty() ? "local/" + m.name : m.toml_id;
+            for (std::size_t i = 0; i < list.entries.size(); ++i) {
+                if (list.entries[i].id == id) return static_cast<std::ptrdiff_t>(i);   // (the first entry counts)
+            }
+            return -1;
+        }
+        return -1;
+    };
+    for (const Mod& m : mods) {
+        if (!m.internal || m.folder_off || !(m.has_romfs || m.has_exefs)) continue;   // (IndexOrder: the game sees it)
+        const std::ptrdiff_t at = entry_of(m.name);
+        if (at < 0) continue;
+        order.erase(std::remove_if(order.begin(), order.end(), [&](const std::string& n) { return NameSame(n, m.name); }),
+                    order.end());
+        if (!list.entries[static_cast<std::size_t>(at)].on) continue;
+        auto pos = std::find_if(order.begin(), order.end(), [&](const std::string& n) { return entry_of(n) > at; });
+        order.insert(pos, m.name);
+    }
+    return order;
+}
+
 std::string RestartKey(const Mod& m, const Setting& s) {
     return m.manifest.id + "\n" + s.key;
 }
@@ -127,6 +160,7 @@ Loader::Loader(std::filesystem::path mods_root, Hooks hooks, Profile v4)
 
 void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
     const CoopProfileMods::List list = CoopProfileMods::Read(p4_.profile);
+    list_ = list;
     const bool was_ok = list_ok_;
     list_ok_ = list.ok;
     if (!list.ok) {
@@ -305,14 +339,17 @@ void Loader::Start() {
             // What this run uses: the list the game started with (the boot call kept it before v4's loader read the
             // file), as v3 read coop-mods.applied. No boot call (an older game): the list read now.
             State boot = state_;
-            if (std::optional<CoopProfileMods::List> b = p4_.boot_list ? p4_.boot_list() : std::nullopt;
-                b && b->ok) {
+            std::optional<CoopProfileMods::List> b = p4_.boot_list ? p4_.boot_list() : std::nullopt;
+            if (b && b->ok) {
                 FromList(*b, boot, nullptr);
                 FolderRows(*b, mods_, boot, nullptr);
                 Normalize(boot, mods_);
                 DropModuleOnlyLocked(boot);
+            } else {
+                b = list_;
             }
             files_now_ = IndexOrder(mods_, boot);
+            if (b->ok) files_now_ = PlaceOwnPacks(std::move(files_now_), *b, mods_);
         } else if (exe_reads_list_) {
             for (const auto& [name, files] : applied.on) {
                 files_now_.push_back(name);
@@ -898,6 +935,7 @@ Restart Loader::RestartNeeded() const {
     std::vector<std::string> next;
     if (exe_reads_list_) {
         next = IndexOrder(mods_, state_);
+        if (v4_ && list_.ok) next = PlaceOwnPacks(std::move(next), list_, mods_);
     } else {
         for (const Mod& m : mods_) {
             if (GameSees(m)) {
