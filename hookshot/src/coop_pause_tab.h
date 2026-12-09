@@ -315,21 +315,18 @@ public:
     bool StripUp() const { return strip_.state == 1 || strip_.state == 2; }
     bool MinusStripOpen() const { return StripUp() && strip_.mode != kPlusMode; }   // (the - menu is the open screen)
     // Our tab's own page (the pack's Pa_CoopMinus_00, the System page's buttons): which of its rows show (bit r: row r,
-    // RowTexts(MinusPage) not ""), set by the module for the tab lit. Up and down move the cursor among the rows shown
+    // has words: the tree's or the Lobby's buttons), set by the module for the tab lit. Up and down move the cursor among the rows shown
     // (the game's button_on), A picks the row under it (button_decide): TakeMinusDecide says which, once.
     void SetMinusRows(std::uint32_t shown);
     int MinusRow() const { return minus_row_; }
     int TakeMinusDecide() { return std::exchange(minus_decide_, -1); }
-    // The page's views (0.11.9, the owner: one home, everything on the - menu): a row whose action opens a view shows
-    // that view on the same page (the module's View; SetMinusInView says one shows). The page has two places for the
-    // pad: its rows on the left, and the list on the right (SetMinusLines: which of its lines can be picked, bit k:
+    // The page (0.11.9, the owner: one home, everything on the - menu; G3b: the tab's rows are its own pages, no
+    // views). The page has two places for the pad: its rows on the left, and the list on the right (SetMinusLines: which of its lines can be picked, bit k:
     // line k). Right on the rows goes into the list when it has a line to pick; up and down move there, A picks the
     // line (TakeMinusLineDecide), Left or B back to the rows. A list of co-op's menu's own page (Co-op settings, Mods:
     // SetMinusLines' raw) takes the pad's moves as that menu's own events instead (TakeMinusMoves: up, down, left, right,
-    // A as kMinusMove*), B back to the rows with that menu's Back (TakeMinusListBack). B on a view's rows steps back a
-    // view (TakeMinusBack); B on the tab's own rows is the game's (the menu closes). L and R change the tab from
-    // anywhere (the module puts the view back to the tab's own rows then: MinusTabChanged).
-    void SetMinusInView(bool in_view) { minus_in_view_ = in_view; }
+    // A as kMinusMove*), B back to the rows with that menu's Back (TakeMinusListBack). B on the tab's own rows is the
+    // game's (the menu closes). L and R change the tab from anywhere (MinusTabChanged).
     void SetMinusLines(std::uint32_t pickable, bool raw);
     // A tab with no rows of its own (Mods: its list is the page) has the list always; B there is the list's Back while
     // it has somewhere to go back to (SetMinusRawBack: a mod's page), else the game's (the menu closes).
@@ -355,7 +352,6 @@ public:
     void MinusEnterList();
     int MinusLine() const { return minus_line_; }
     int TakeMinusLineDecide() { return std::exchange(minus_line_decide_, -1); }
-    bool TakeMinusBack() { return std::exchange(minus_back_, false); }
     bool TakeMinusListBack() { return std::exchange(minus_list_back_, false); }
     static constexpr std::uint32_t kMinusMoveUp = 1, kMinusMoveDown = 2, kMinusMoveLeft = 4, kMinusMoveRight = 8,
                                    kMinusMoveA = 16;
@@ -445,7 +441,6 @@ private:
     int minus_row_tab_ = -1;                         // the tab minus_row_ is for
     int minus_decide_ = -1;         // TakeMinusDecide
     std::uint32_t minus_rows_ = 0;  // SetMinusRows
-    bool minus_in_view_ = false;        // SetMinusInView
     bool minus_list_ = false;           // MinusInList
     bool minus_raw_ = false;            // SetMinusLines' raw
     bool minus_raw_back_ = false;       // SetMinusRawBack
@@ -455,7 +450,7 @@ private:
     int minus_line_ = -1;               // MinusLine
     std::uint32_t minus_lines_ = 0;     // SetMinusLines' pickable
     int minus_line_decide_ = -1;        // TakeMinusLineDecide
-    bool minus_back_ = false, minus_list_back_ = false;
+    bool minus_list_back_ = false;
     std::uint32_t minus_moves_ = 0;     // TakeMinusMoves
     bool minus_tab_changed_ = false;    // MinusTabChanged
     int minus_page_step_ = 0;           // TakeMinusPageStep
@@ -504,19 +499,13 @@ enum class RowAction {
     kConfirmLeave,   // Leave or Stop hosting: the row asks for a second A first (kConfirmMs), then co-op stops
     kPasteAnswer,    // the host: a friend's answer code from the clipboard (co-op's menu's Paste answer), its main page
     kCopyAnswer,     // a guest the host could not reach: its answer code to the clipboard (Copy answer), on the row
-    // The views (View) and what their rows do:
-    kViewPlayers,    // the Players view: who is in the session, one a row
-    kViewLetIn,      // the host's Let in view: the oldest who asks, Let in or Refuse
-    kViewJoin,       // the Join view: a code from the clipboard, the last game again, or typing one in co-op's menu
     kBack,           // back to the five rows (B does the same)
     kDeny,           // the Lobby's /deny: the oldest player who asks is refused
     kJoinPaste,      // join with the code (or address line) on the clipboard, as co-op's menu's Join page
     kRejoin,         // join the last game again (its code kept in coop.ini), as the Join page's "Join <host> again"
-    kViewSession,    // the Session view: what co-op does, the host's lines to copy, why co-op failed
     kCopyLan,        // the host's same-network join line to the clipboard (the menu's Same network row)
     kCopyVpn,        // the host's VPN join line to the clipboard (the menu's VPN row)
     kResync,         // a guest: the host's save again (CoopSave::RequestResync, the Lobby tab's Resync from host)
-    kViewPlayer,     // a player's view (the Players view's row): teleport, own mutes; the host's controls
     kMorePlayers,    // the Players view's next page of players
     kHostControls,   // the host's controls for that player: mutes for everyone, Kick, Ban
     kTeleport,       // /teleport to that player, as the Lobby tab's
@@ -529,14 +518,12 @@ enum class RowAction {
     kTypeRoom,       // the Join view: type the room name on the row (A or B ends it)
     kTypePassword,   // the Join view: type the join password on the row
     kJoinRoom,       // the Join view: join that room on the kit's relay, with that password
-    kViewLan,        // the games on this network (coop_lan.h): one a row, A joins
     kJoinLan,        // that game's own view (View::kLanGame): its join password typed on a row, then Join this game
     kJoinLanGame,    // the game's view: join it at its address and port, with the password typed
     kMoreLan,        // the next page of games on this network
     kAutoRejoin,     // auto-rejoin on or off (coop_auto_rejoin.h; saved at once)
     kShowPassword,   // the host's Join password view: its join password shown on the details list, or hidden again
                      // (only on A: friends who found the game on this network type it)
-    kViewPassword,   // the host's Session view: the Join password view (show it, change it)
     kChangePassword, // the Join password view: a new one typed with the typing keys, then the session's from then on
     kChangePort,     // the details' Router line: the port when hosting typed with the typing keys, hosting again on it
     kTypeRelay,      // the browser's online list with no relay: the relay's address typed with the typing keys, saved
@@ -553,16 +540,9 @@ enum class RowAction {
     kBrowseFilter,   // the browser's filter, the next one (CoopBrowse: all, open, this version)
     kBrowseSort,     // the browser's order, the next one (CoopBrowse: most players, fewest, name)
     kTypeRoomName,   // this game's room name when it hosts (coop-options.ini relay_room), typed with the typing keys, saved
-    kViewMenu,       // Settings and look (View::kMenu): co-op's own menu's Customize, Settings, Commands, Local co-op
     kMenuTab,        // that view's row: its page on the list, and the list has the pad
-    kViewHost,       // the Host a game view (View::kHost): start hosting, or the game hosted: its code, Let in, Stop
-    kViewLocal,      // Local co-op (0.11.9, the Multiplayer tab's row): Settings and look on its Local co-op page
-    kViewHostSettings,   // the Host view's Host settings: Settings and look on Co-op settings, at its host rows (Game,
-                         // Approve joins, PvP, Down but not out), the list holding the pad
     kChatPage,       // the Players view's chat list (row 282): its heading's A or click, the page of older lines (round;
                      // ZL and ZR turn it either way, coop_chat_history.h)
-    kViewChat,       // the Chat view (View::kChat, row 340): the Players view's Chat row, in a session
-    kQuickChat,      // the Chat view's row: its quick message said in the chat (CoopHook::SendChat, as typed with T)
 };
 // The Players page's Chat row (row 340, a session): three players a page then (PlayerSlots).
 inline constexpr int kPlayersRowChat = 3;
@@ -588,13 +568,6 @@ struct Session {
     bool room_ready = false;    // the Join view's room name is long enough to join (TextField::Ready)
     bool auto_rejoin = false;   // auto-rejoin is on
     bool rejoining = false;     // a dropped connection is tried again now (auto-rejoin, or reconnect alone)
-    int lan_listed = 0;         // the games on this network the view lists
-    int lan_page = 0;           // its page (PlayerIndex)
-    std::uint32_t lan_joinable = 0;   // bit i: the list's game i can be joined (same version, room for one)
-    bool online = false;        // the game browser lists the relay's public rooms (else the games on this network)
-    int browse_filter = 0, browse_sort = 0;   // its filter and its order (CoopBrowse::Filter, Sort)
-    int online_listed = 0;      // the rooms it lists
-    int cell_page = 0;          // the browser's page of cells (kCells a page)
     bool list_room = false;     // hosting lists this game's room on the relay's public list
     bool lan_password = false;  // a game's view: a join password is typed (none: the same network's way in)
     bool has_password = false;  // hosting, and the session's join password is known (the status)
@@ -617,7 +590,6 @@ struct Session {
 int PlayerIndex(int listed, int page, int row, int slots = kRows - 1);
 int PlayerPages(int listed, int slots = kRows - 1);
 int PlayerSlots(const Session& s);
-RowAction ActionFor(int row, const Session& s);
 // The row of ours a focused button of the pages screen lies under: System's Pa_Button_00..04 (by the name the focus
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any
 // other.
@@ -995,8 +967,6 @@ inline bool MenuKeysOn(bool page_shown, int minus_tab, int page_typing, bool vie
     const bool on_minus = minus_tab >= 0 && minus_tab != static_cast<int>(MinusPage::kMods);
     return (page_shown || on_minus) && page_typing < 0 && view_menu && menu_typing;
 }
-std::vector<std::string> RowTexts(MinusPage page, const SessionView& v);
-RowAction ActionFor(MinusPage page, int row, const Session& s);
 
 // --- The game browser (View::kLan): a list of the games on the right of the page, as a server browser ---
 // The page's right half held System's controller picture (hidden on ours): the pack puts kListRows of the game's own
@@ -1139,8 +1109,7 @@ const char* RowHelp(RowAction a);
 // Co-op's menu's pages, as Settings and look's rows name them (kMenuTabNames): the help of the row that opens one,
 // the same words as co-op's menu's own row for it (coop_pause_menu.h's page helps).
 const char* MenuTabHelp(int tab);
-// A game of the browser's list, and the typing keys, as lines of the list (they have no action of their own).
-inline constexpr const char* kGameHelp = "A game you can join: A opens it, with a row for its join password if it has one.";
+// The typing keys, as lines of the list (they have no action of their own).
 inline constexpr const char* kTypingHelp =
     "Up/Down a row, Left/Right a letter, A types it. Y deletes, X capitals, + OK, B cancels.";
 // Find a game (View::kLan) in a session: the list's one line (on its card, ListLines) and the first row's help
@@ -1154,21 +1123,13 @@ inline constexpr const char* kFindLauncherHelp =
 // Where the - page's cursor is, for its help.
 struct HelpAt {
     MinusPage tab = MinusPage::kMultiplayer;
-    int row = -1;                          // the rows' cursor (the list does not have the pad), -1 none
     bool list = false;                     // the list on the right has the pad
-    RowAction line = RowAction::kNone;     // ... its line picked: what A on it does
-    bool game = false;                     // ... the line picked is a game of the browser's
     bool typing = false;                   // the typing keys are on the list
-    std::string menu;                      // co-op's menu's or the Mods tab's help for their row picked (the list's)
-    bool copied = false;                   // the page's last copy put its text on the clipboard (NoteSaysCopied)
+    std::string menu;                      // the help of the tab's own row or page row picked (G3b: every tab's rows are
+                                           // its own pages: the tree's, the Lobby's (CoopLobbyTab), the Mods tab's)
 };
 // The English help the - page shows there, "" none (the help hidden).
-std::string MinusHelp(const HelpAt& at, const Session& s);
-// Row 339b (2b): a copy row's help says it worked while the row shows what the copy did (CoopPause::PageNote, 4 s):
-// the Host and Session views' room / code / network line rows, the confirm in the caption the title's Host page gives
-// (coop_title_menu.cpp, the same line both Chinese tables have). A failed copy ("No clipboard here") keeps the help.
-inline constexpr const char* kCopiedHelp = "It is copied: paste it into your chat with them (Ctrl+V).";
-inline bool NoteSaysCopied(const std::string& note) { return note.rfind("Copied the ", 0) == 0; }
+std::string MinusHelp(const HelpAt& at);
 // The Lobby's player hearts (pause_menu.py's Pa_CoopHeart_00..03), beside the rows a player can be on.
 inline constexpr int kHeartRows = 4;   // (kRows - 1: the rows a player can be on)
 // The help as the game's own captions are (a few short lines): broken at spaces (Chinese anywhere) into lines of at most
@@ -1481,14 +1442,6 @@ std::uint64_t CharactersHoldPad(CharactersHold& h, bool minus_open, bool ours, i
 // them one update ahead to move with the fourth, not a frame after it.
 float Ahead(float prev, float now, float limit);
 
-int BrowseListed(const Session& s);
-int CellPages(int listed);
-// The list's index of a cell on the browser's page, -1 none (always in a session: nothing to join from inside one).
-int CellIndex(const Session& s, int cell);
-// A cell moved by (dx, dy) (columns, rows) among `shown` cells: the cell it reaches, kRowsCell when Left leaves the left
-// column (back to the rows), or the same cell at an edge.
-inline constexpr int kRowsCell = -1;
-int CellMove(int cell, int dx, int dy, int shown);
 // The cell whose box holds (x, y) (the layout's units, LayoutPoint), -1 none.
 int CellAt(const std::array<RowBox, kCells>& boxes, float x, float y);
 const char* ActionWords(RowAction a);   // for the log
