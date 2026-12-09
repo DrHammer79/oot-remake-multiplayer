@@ -17,7 +17,8 @@ class Sim:
     of it mounts (after `mount_after` frames), A while riding and still dismounts. `ride_read` False: the state has no
     `riding` / `swimming` (null), as an older module. While ridden the horse carries Link (0.3 m a frame) and coasts
     `coast` frames after the stick ends; A while she still moves is a spur, not a dismount. `frozen_ride_pos`: the
-    state's `pos` stays where Link got on while he rides (as #388 saw in the game); the world list has her place."""
+    state's `pos` stays where Link got on while he rides (as #388 saw in the game); the world list has her place.
+    `off_button`: the button that gets off a standing horse. `needs_spur`: a ridden horse ignores the stick until A."""
 
     def __init__(self, pos=(0.0, 0.0, 0.0), shore=None, horse=None, ride_read=True):
         self.pos = list(pos)
@@ -36,6 +37,9 @@ class Sim:
         self.last_yaw = 0.0
         self.frozen_ride_pos = False
         self.mount_pos = None
+        self.off_button = "A"
+        self.needs_spur = False
+        self.spurred = False
 
     def swimming(self):
         return self.shore is not None and self.pos[0] < self.shore
@@ -54,7 +58,7 @@ class Sim:
     def _run(self, n, yaw=None):
         for _ in range(n):
             self.frame += 1
-            way = yaw
+            way = yaw if not (self.riding and self.needs_spur and not self.spurred) else None
             if way is None and self.coasting > 0:
                 self.coasting -= 1
                 way = self.last_yaw
@@ -79,9 +83,11 @@ class Sim:
         return {"ok": True, "reads": frames, "no_camera": 0, "stick": [0.0, 1.0], "view": 0.0, "state": self.state()}
 
     def input(self, stick, buttons, frames):
-        if "A" in buttons and self.riding:
+        if self.riding and self.off_button in buttons:
             if self.coasting == 0:
                 self.riding = False
+        elif "A" in buttons and self.riding:
+            self.spurred = True
         elif "A" in buttons and self.horse and math.dist(self.pos, self.horse) <= 1.6:
             self.pending = self.mount_after
         if self.dive_button in buttons and self.swimming() and not self.riding:
@@ -140,7 +146,30 @@ class KitSwimTest(unittest.TestCase):
         self.assertEqual(out["pos_from"], "horse")
         out = ks.dismount(g)
         self.assertEqual(out["result"], "dismounted", out)
-        self.assertEqual(out["settled"], [True])
+        self.assertEqual(out["settled"][-1], True)
+
+    def test_ride_spurs_a_horse_that_does_not_start_and_dismount_tries_b_first(self):
+        # #388 in the game: full stick moved her about 0.3 m in 32 frames ('stuck'), and A on her standing gave no
+        # dismount (the verb stayed Ride).
+        g = Sim(horse=(4.0, 0.0, 0.0))
+        g.frozen_ride_pos, g.needs_spur, g.off_button = True, True, "B"
+        self.assertEqual(ks.mount(g)["result"], "mounted")
+        out = ks.ride(g, 30.0, 0.0)
+        self.assertEqual(out["result"], "arrived", out)
+        self.assertGreaterEqual(out["spurs"], 1)
+        out = ks.dismount(g)
+        self.assertEqual(out["result"], "dismounted", out)
+        self.assertEqual(out["buttons"], ["B"])
+        g = Sim(horse=(4.0, 0.0, 0.0))        # a game where A gets off: B does nothing, A on the second try
+        ks.mount(g)
+        out = ks.dismount(g)
+        self.assertEqual((out["result"], out["buttons"]), ("dismounted", ["B", "A"]), out)
+        g = Sim(horse=(4.0, 0.0, 0.0))        # neither: says so and names both
+        g.off_button = "X"
+        ks.mount(g)
+        out = ks.dismount(g)
+        self.assertEqual(out["result"], "still riding")
+        self.assertIn("B/A", out["reason"])
 
     def test_no_horse_and_no_read(self):
         self.assertEqual(ks.mount(Sim())["result"], "no horse")
