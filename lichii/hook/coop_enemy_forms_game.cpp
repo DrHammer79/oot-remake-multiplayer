@@ -156,6 +156,7 @@ struct Shared {
     std::atomic<bool> armed{false};     // the frame's StickArmed: the stick press is watched (else the game's as it comes)
     std::mutex pad_mutex;
     ef::StickButton stick;              // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
+    ef::PossessLeave possess_leave;     // (pad_mutex) Heroes vs Villains: one press leaves a possession
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
     // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
@@ -1197,7 +1198,19 @@ private:
                 VerbText(kind_->special.verb, kind_->special.variant) + " slot " + std::to_string(kAimSlot) + " " +
                 (lock_at_ ? SlotText(aim) : std::string("no lock-on target")) + "): the press does nothing");
         }
+        const bool pressed = p.attack || p.attack2 || p.special;
         const auto move = driver_.Step(p, frame_no_, slot_);
+        // Heroes vs Villains row 4 (hv-night): a possession's B/Y/X/ZR press left the form in Wait; what the press met.
+        if (pressed && hv_press_noted_ < 8 && s.villain.load(std::memory_order_acquire)) {
+            ++hv_press_noted_;
+            LOG_INFO(Core, "coop: hv: {}", std::string("possession press (") + (p.attack ? "B/Y" : p.attack2 ? "X" : "ZR") +
+                          ") kind " + std::string(kind_->actor) + ": " +
+                          (move ? "verb " + std::to_string(move->verb) + " asked" : std::string("nothing asked")) +
+                          (driver_.Playing() ? ", a move plays" : "") + (p.no_input ? ", no input" : "") +
+                          (strip_open ? " (strip open)" : "") +
+                          (slot_ ? ", slot verb " + std::to_string(slot_->verb) + (slot_->world ? " (world)" : "")
+                                 : std::string(", slot unread")));
+        }
         // design-forms-487 P1 step 8: each change of slot 0's command during a move (at most kClipNotesMove a move,
         // kClipNotesForm a form).
         if (const auto change = driver_.TakeClipChange()) {
@@ -1588,6 +1601,7 @@ private:
                " m";
     }
     int hit_noted_ = 0;          // design-forms-pvp-hit P2: the reaction lines
+    int hv_press_noted_ = 0;     // Heroes vs Villains row 4: a possession's attack presses
     int hit_refused_noted_ = 0;
     std::optional<std::array<float, 3>> lock_at_;  // Link's lock-on target's place this frame (P3)
     std::uint64_t lock_actor_ = 0;
@@ -1830,7 +1844,21 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     p.select = (buttons & ui::pad::a) != 0;   // (P-MENU: A picks while the swap screen is open)
     p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     p.stick_rx = static_cast<float>(stick[2]) / pad::kStickMax;  // (row 467; nn_hid.c host_stick[2] = right x)
-    if (s.can_show.load(std::memory_order_acquire)) {
+    const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire));
+    if (leave.leave) {
+        s.toggle.store(true, std::memory_order_release);
+        LOG_INFO(Core, "coop: hv: left stick press: leave the possession");
+    }
+    if (leave.eat) {
+        // (the press is the possession's: no strip, no hold toggle, not the game's; both idle as when unarmed)
+        to_game = false;
+        p.opener = false;
+        const auto o = s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
+        SayStrip(o);
+        buttons &= ~o.eat_mask;
+        s.strip_open = false;
+        s.stick.Step(held, now_ms, false);
+    } else if (s.can_show.load(std::memory_order_acquire)) {
         const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
                                     s.in_form, s.current, s.open_on, s.locked);
         if (o.pick && *o.pick < s.entries.size()) {

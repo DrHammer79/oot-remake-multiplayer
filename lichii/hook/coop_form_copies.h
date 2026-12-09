@@ -56,8 +56,8 @@ std::optional<std::string> CopyActorFor(std::string_view kind);
 // copy stays). A kind with no Foe in the pack (Enemy_LikeLike: enemy_forms FOE_REFUSED) shows its plain copy.
 std::optional<std::string> CopyActorFor(std::string_view kind, bool pvp_on, const std::set<std::string>& pack);
 // Heroes vs Villains (docs/heroes-villains.md "The spirit"): a spirit's PLAYER_FORM kind and the fairy shown for it
-// on every game (tools/puppet_pack/spirit_fairy.py). CopyActorFor gives the fairy for that kind with no pack check
-// (no Foe, no FORM_MOVES); placed LiftFor metres over the player's place.
+// (tools/puppet_pack/spirit_fairy.py). CopyActorFor gives the fairy for that kind when the pack lists it (no Foe, no
+// FORM_MOVES); a pack without it shows the player's Link. Placed LiftFor metres over the player's place.
 inline constexpr std::string_view kSpiritKind = "Obj_Fairy";
 inline constexpr std::string_view kSpiritActor = "CoopSpiritFairy";
 inline std::optional<std::string> SpiritActorFor(std::string_view kind) {
@@ -362,6 +362,7 @@ private:
         std::uint64_t wanted_ms = 0;  // since when (this epoch, this scene, this actor)
         std::uint32_t given_up = 0;   // the epoch given up (0 none)
         bool live = false;
+        bool bridge = false;          // a shown form went straight to another: Link kept hidden until it is made
         bool held = false;            // HoldBack on: no ask, no place
         std::uint32_t held_newest = 0;  // the newest move's seq when the hold ended (After restarts below it)
         std::uint32_t held_epoch = 0;

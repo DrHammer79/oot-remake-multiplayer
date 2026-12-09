@@ -992,3 +992,33 @@ TEST_CASE("owner5c-u10: a Foe miss is downed, guard or no damage, only a guard i
     h.miss = fc::FoeMiss::guard;
     CHECK_FALSE(fc::HurtOf(h));
 }
+
+TEST_CASE("form copies: a shown form that turns straight into a spirit keeps the Link copy hidden until the fairy is made") {
+    // hv-night R4: the Villain's form died into its spirit (a new epoch, same scene): the Link copy was shown again.
+    const std::set<std::string> pack{"CoopFormCopy_Stalchild", "CoopSpiritFairy"};
+    Copies c;
+    c.Form(On(2, 1), 0);
+    REQUIRE(c.Plan(kField, pack, 0).size() == 1);
+    c.Live(2, 1, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(On(2, 2, "HyruleField", std::string(kSpiritKind)), 100);
+    const auto wants = c.Plan(kField, pack, 100);
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0].actor == "CoopSpiritFairy");
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});  // not live yet, still hidden
+    c.Live(2, 2, true);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    // Given up (never made): the Link copy shows.
+    c.Form(On(2, 3), 200);
+    c.Plan(kField, pack, 200);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Plan(kField, pack, 200 + Copies::kMakeMs);
+    CHECK(c.HideLinkOf().empty());
+    // A form ended (off): shown at once, as before.
+    c.Form(On(2, 4), 300 + Copies::kMakeMs);
+    c.Plan(kField, pack, 300 + Copies::kMakeMs);
+    c.Live(2, 4, true);
+    c.Form(Off(2, 4), 400 + Copies::kMakeMs);
+    c.Plan(kField, pack, 400 + Copies::kMakeMs);
+    CHECK(c.HideLinkOf().empty());
+}
