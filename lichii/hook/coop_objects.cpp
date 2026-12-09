@@ -2980,7 +2980,9 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
-            if (CoopWorldSnapshot::TheStore().Enabled() && scene && !scene->empty() && Ready(system)) {
+            // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
+            // stop the play-test's world, BSA and ride reads.)
+            if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
                 SoloWorld(system);  // the play-test bridge's world list in solo play (off: the one atomic load)
             } else if (!solo_names_.empty()) {
                 solo_names_.clear();
