@@ -1169,23 +1169,6 @@ std::vector<std::string> Wrap(const std::string& text, std::size_t rows, std::si
     return out;
 }
 
-std::string Players(int n) {
-    return n == 1 ? "just you" : std::to_string(n) + " players";
-}
-
-// A player's row of the Players view, "Saria", "Saria (you)" or "Saria (host)": the table's shape for what is
-// added after the name, the name itself put back as it is (a bare "Link" is a name, not a line of the table).
-std::string NameRowTr(const std::string& row) {
-    for (const std::string_view suffix : {std::string_view(" (you)"), std::string_view(" (host)")}) {
-        if (row.size() < suffix.size() || row.compare(row.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
-        std::string shape = CoopI18n::Tr("\x01" + std::string(suffix));   // (a middle no table has)
-        const std::size_t at = shape.find('\x01');
-        if (at == std::string::npos) return row;
-        return shape.replace(at, 1, row.substr(0, row.size() - suffix.size()));
-    }
-    return row;
-}
-
 }  // namespace
 
 std::vector<std::string> RowTexts(const SessionView& v) {
