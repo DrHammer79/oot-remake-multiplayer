@@ -2693,30 +2693,21 @@ TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's 
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
     CHECK(tab.find("if (g_players_to_main.load()) OpenLongshotMenu();") != std::string::npos);   // (old pack: as before)
     CHECK(tab.find("ShowRunPage(g_run_page.exchange(-1));") != std::string::npos);   // (F1: main, or a test's page)
-    // F1's run with no page, or a page the - menu has no view of (G2b's Your game / Invite / Game rules, dae2621f6), ends on
-    // the Multiplayer tab's main view: ShowRunPage's default branch logs the page it could not show and sets kMain, and
-    // nothing else; a Co-op settings group (set-you .. set-game) goes to Settings and look with FollowMenu's NativeGo.
+    // F1's run with no page, or any page (design-menu-ux G3b: the old views are gone): the page opens in the Multiplayer
+    // tab's tree, as its button opens it. ShowRunPage hands it to TreeFollow (g_tree_go), which opens it once co-op's
+    // menu is on the tab: NativeGo and the list has the pad (Customize Link with Character Select: its screen).
     const std::size_t run = tab.find("void ShowRunPage(int page) {");
     REQUIRE(run != std::string::npos);
-    const std::size_t run_end = tab.find("\n}\n", run);
-    REQUIRE(run_end != std::string::npos);
-    const std::string run_body = tab.substr(run, run_end - run);
-    const std::size_t dflt = run_body.find("    default:");
-    REQUIRE(dflt != std::string::npos);
-    const std::size_t dflt_end = run_body.find("break;", dflt);
-    REQUIRE(dflt_end != std::string::npos);
-    const std::string dflt_body = run_body.substr(dflt, dflt_end - dflt);
-    CHECK(dflt_body.find("SetView(View::kMain);") != std::string::npos);
-    CHECK(dflt_body.find("SetView(View::k", dflt_body.find("SetView(View::kMain);") + 1) == std::string::npos);
-    CHECK(dflt_body.find("F1: no - menu view of the {} page: its main view") != std::string::npos);
-    CHECK(dflt_body.find("g_menu_go") == std::string::npos);   // (main: no group page after it)
-    const std::size_t groups = run_body.find("    case P::kSetYou:");
-    REQUIRE(groups != std::string::npos);
-    const std::string groups_body = run_body.substr(groups, run_body.find("break;", groups) - groups);
-    CHECK(groups_body.find("g_menu_go = page;") != std::string::npos);
-    CHECK(groups_body.find("SetView(View::kMenu);") != std::string::npos);
-    CHECK(run_body.find("g_menu_go = -1;") < groups);   // (every other page clears an older group)
-    CHECK(tab.find("SetView(View::kPlayers);") != std::string::npos);                     // (F6)
+    const std::string run_body = tab.substr(run, tab.find("\n}\n", run) - run);
+    CHECK(run_body.find("g_tree_go = static_cast<int>(go);") != std::string::npos);
+    CHECK(run_body.find("SetView") == std::string::npos);
+    const std::size_t follow = tab.find("void TreeFollow() {");
+    REQUIRE(follow != std::string::npos);
+    const std::string follow_body = tab.substr(follow, tab.find("\n}\n", follow) - follow);
+    CHECK(follow_body.find("if (const int go = g_tree_go.exchange(-1); go >= 0) {") != std::string::npos);
+    CHECK(follow_body.find("CoopPause::NativeGo(page);") != std::string::npos);
+    CHECK(follow_body.find("g_page.MinusEnterList();") != std::string::npos);
+    CHECK(tab.find("g_lobby_want = 1;") != std::string::npos);   // (F6: the Lobby tab's Players page)
 }
 
 TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's rule (C #145, f9f3b9c26 gate)") {
@@ -2736,10 +2727,7 @@ TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's 
     CHECK(body.find("OpenAsPlayer(at);") != std::string::npos);
     CHECK(body.find(" Open(") == std::string::npos);   // (no page word goes to Longshot's tab past the rule)
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
-    for (const char* view : {"case P::kJoin: SetView(View::kJoin)", "case P::kHost: SetView(View::kHost)",
-                             "SetView(View::kLan);", "if (MenuTabPage(tab) != static_cast<P>(page)) continue;"}) {
-        CHECK(tab.find(view) != std::string::npos);
-    }
+    CHECK(tab.find("g_tree_go = static_cast<int>(go);") != std::string::npos);   // (every page word: the tree's page, G3b)
 }
 
 TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call into no screen that is not live") {
