@@ -1173,36 +1173,6 @@ RowAction ActionFor(int row, const Session& s) {
     }
 }
 
-const char* ViewWord(View view) {
-    switch (view) {
-    case View::kMain: return "main";
-    case View::kPlayers: return "players";
-    case View::kLetIn: return "let_in";
-    case View::kJoin: return "join";
-    case View::kSession: return "session";
-    case View::kPlayer: return "player";
-    case View::kPlayerHost: return "player_host";
-    case View::kLan: return "lan";
-    case View::kLanGame: return "lan_game";
-    case View::kPassword: return "password";
-    case View::kMenu: return "menu";
-    case View::kHost: return "host";
-    case View::kChat: return "chat";
-    }
-    return "unknown";
-}
-
-View BackOf(View view) {
-    switch (view) {
-    case View::kPlayerHost: return View::kPlayer;
-    case View::kPlayer: return View::kPlayers;
-    case View::kLanGame: return View::kLan;
-    case View::kPassword: return View::kSession;
-    case View::kChat: return View::kPlayers;
-    default: return View::kMain;
-    }
-}
-
 int PlayerPages(int listed, int slots) {
     slots = std::clamp(slots, 2, kRows - 1);
     return listed <= slots ? 1 : (listed + slots - 2) / (slots - 1);
@@ -1220,115 +1190,6 @@ int PlayerIndex(int listed, int page, int row, int slots) {
 
 int PlayerSlots(const Session& s) {
     return s.in_one ? kPlayersRowChat : kRows - 1;   // (in a session row 3 is Chat: three players, or two and the turn)
-}
-
-const char* QuickChat(int row) {
-    // (row 340: short, friendly, what players say most while playing together; T types anything else)
-    static constexpr const char* kSaid[kQuickChats] = {"Hi!", "Follow me!", "Wait for me!", "Thanks!"};
-    return row >= 0 && row < kQuickChats ? kSaid[row] : nullptr;
-}
-
-RowAction ActionFor(View view, int row, const Session& s) {
-    if (row < 0 || row >= kRows) return RowAction::kNone;
-    if (view == View::kMain) return ActionFor(row, s);
-    if (row == kRows - 1) return RowAction::kBack;
-    switch (view) {
-    case View::kMain: break;
-    case View::kPlayers: {
-        const int slots = PlayerSlots(s);
-        if (s.in_one && row == kPlayersRowChat) return RowAction::kViewChat;   // (row 340)
-        if (s.listed > slots && row == slots - 1) return RowAction::kMorePlayers;
-        if (const int i = PlayerIndex(s.listed, s.page, row, slots); i >= 0 && i != s.self) return RowAction::kViewPlayer;
-        return RowAction::kNone;   // (our own row: nothing to do to ourselves)
-    }
-    case View::kChat:
-        return s.in_one && QuickChat(row) ? RowAction::kQuickChat : RowAction::kNone;
-    case View::kPlayer:
-        if (s.player != 2) return RowAction::kNone;   // (us, or they left: nothing to do to them)
-        if (row == 0) return RowAction::kTeleport;
-        if (row == 1) return RowAction::kOwnVoice;
-        if (row == 2) return RowAction::kOwnChat;
-        return s.hosting ? RowAction::kHostControls : RowAction::kNone;
-    case View::kPlayerHost:
-        if (s.player != 2 || !s.hosting) return RowAction::kNone;
-        if (row == 0) return RowAction::kHostVoice;
-        if (row == 1) return RowAction::kHostChat;
-        return row == 2 ? RowAction::kKick : RowAction::kBan;
-    case View::kLan:
-        // (0 the list, online or this network's, 1 the search, 2 the filter, 3 the order; the games themselves are in
-        // the cells: Right goes into them. The list's heading pages it and asks it again)
-        if (s.in_one || s.by_launcher) return RowAction::kNone;
-        if (row == 0) return RowAction::kBrowseList;
-        if (row == 1) return RowAction::kTypeSearch;
-        if (row == 2) return RowAction::kBrowseFilter;
-        if (row == 3) return RowAction::kBrowseSort;
-        return RowAction::kNone;
-    case View::kLanGame:
-        // (0 the game, 1 its password typed on the row if its host asks one, 2 Join this game; the last row is Back.
-        // A host on this network lets its players in without the password unless it said otherwise: docs/protocol.md
-        // "Same network")
-        if (s.in_one || s.by_launcher) return RowAction::kNone;
-        if (row == 1) return RowAction::kTypePassword;
-        if (row == 2) return RowAction::kJoinLanGame;
-        return RowAction::kNone;
-    case View::kMenu:
-        return row < kMenuTabs ? RowAction::kMenuTab : RowAction::kNone;
-    case View::kHost:
-        // (hosting: 0 the room or code, 1 Let in, 2 the session's details, 3 Stop hosting; in a friend's game: 0 its
-        // details, 1 the Join view, which leaves it; else 0 Start hosting, 1 the host settings)
-        if (s.hosting) {
-            if (row == 0) return s.code ? RowAction::kCopyCode : RowAction::kViewSession;   // (the code still coming)
-            if (row == 1) return RowAction::kViewLetIn;   // (nobody asks: the view says so)
-            if (row == 2) return RowAction::kViewSession;
-            return row == kHostRowStop ? RowAction::kConfirmLeave : RowAction::kNone;
-        }
-        if (s.in_one || s.by_launcher) {
-            if (row == 0) return RowAction::kViewSession;
-            return row == 1 ? RowAction::kViewJoin : RowAction::kNone;
-        }
-        if (row == 0) return RowAction::kHost;
-        return row == 1 ? RowAction::kViewHostSettings : RowAction::kNone;
-    case View::kLetIn:
-        if (row == 0 && s.hosting && s.asking) return RowAction::kAllow;
-        if (row == 1 && s.hosting && s.asking) return RowAction::kDeny;
-        // (nobody asks: Paste answer code first, nothing between it and Back; a tester saw a row there that took no A
-        // and a gap under it)
-        if (row == 0 && s.hosting && !s.asking && s.invite) return RowAction::kPasteAnswer;
-        if (row == 3 && s.hosting && s.asking && s.invite) return RowAction::kPasteAnswer;
-        return RowAction::kNone;
-    case View::kJoin: {
-        const bool free = !s.in_one && !s.by_launcher;   // (as co-op's menu: nobody joins from inside a session)
-        // (0 the clipboard's code, 1 and 2 the room name and its password typed on their rows, 3 that room once it
-        // has a name, else the last game again; the last row is Back)
-        if (s.hosting) return row == 0 ? RowAction::kViewHost : RowAction::kNone;   // (Stop hosting is there)
-        if (!free) {
-            // (in a friend's game, or co-op that came with the game: 0 its details, 1 Leave after a second A)
-            if (row == 0) return s.wait_host ? RowAction::kCopyAnswer : RowAction::kViewSession;
-            return row == kJoinRowLeave ? RowAction::kConfirmLeave : RowAction::kNone;
-        }
-        if (row == 0) return RowAction::kJoinPaste;
-        if (row == 1) return RowAction::kTypeRoom;
-        if (row == 2) return RowAction::kTypePassword;
-        if (row == 3) return s.room_ready ? RowAction::kJoinRoom : s.rejoin ? RowAction::kRejoin : RowAction::kNone;
-        return RowAction::kNone;
-    }
-    case View::kPassword:
-        // (the host's join password: shown on the details list, or a new one typed with the typing keys)
-        if (!s.hosting || !s.has_password) return RowAction::kNone;
-        if (row == 0) return RowAction::kShowPassword;
-        return row == 1 ? RowAction::kChangePassword : RowAction::kNone;
-    case View::kSession:
-        if (s.hosting) {
-            if (row == 0) return s.has_password ? RowAction::kShowPassword : RowAction::kNone;   // (shown on the list)
-            if (row == 1) return s.code ? RowAction::kCopyCode : RowAction::kNone;
-            return row == 2 ? RowAction::kCopyLan : row == 3 ? RowAction::kCopyVpn : RowAction::kNone;
-        }
-        if (s.failed && !s.in_one) return row == 3 && !s.by_launcher ? RowAction::kHost : RowAction::kNone;
-        if (row == 1 && s.wait_host) return RowAction::kCopyAnswer;
-        if (row == 3 && s.in_one && s.can_resync) return RowAction::kResync;
-        return RowAction::kNone;
-    }
-    return RowAction::kNone;
 }
 
 namespace {
@@ -1472,244 +1333,6 @@ std::vector<std::string> RowTexts(const SessionView& v) {
     return rows;
 }
 
-std::vector<std::string> RowTexts(View view, const SessionView& v) {
-    if (view == View::kMain) return RowTexts(v);
-    std::vector<std::string> rows(kRows);
-    // How a row is put in the player's language at the end: 0 the whole row looked up (the table's words), 1 a player's name
-    // (only the " (you)" or " (host)" after it), 2 as it is (built around a name by CoopI18n::TrAround, or a typed text).
-    std::vector<char> how(kRows, 0);
-    const auto around = [&](int r, std::string_view before, const std::string& text, std::string_view after = {}) {
-        rows[static_cast<std::size_t>(r)] = CoopI18n::TrAround(before, text, after);
-        how[static_cast<std::size_t>(r)] = 2;
-    };
-    rows[kRows - 1] = "Back";
-    switch (view) {
-    case View::kMain: break;
-    case View::kPlayers: {
-        const int listed = static_cast<int>(v.names.size());
-        const int slots = PlayerSlots(v.s);
-        if (listed == 0) rows[0] = v.s.in_one ? "Players: coming..." : "Not in a session";
-        for (int r = 0; r < slots; ++r) {
-            const int i = PlayerIndex(listed, v.s.page, r, slots);
-            if (i >= 0) {
-                rows[static_cast<std::size_t>(r)] = v.names[static_cast<std::size_t>(i)];
-                how[static_cast<std::size_t>(r)] = 1;
-            }
-        }
-        if (listed > slots) {
-            const int pages = PlayerPages(listed, slots);
-            rows[static_cast<std::size_t>(slots - 1)] = "More players (" +
-                                                        std::to_string((v.s.page % pages + pages) % pages + 1) + "/" +
-                                                        std::to_string(pages) + ")";
-        }
-        if (v.s.in_one) rows[kPlayersRowChat] = "Chat";   // (row 340: the Chat view, quick messages)
-        break;
-    }
-    case View::kChat:
-        // (row 340: a quick message a row, A says it in the chat; the chat itself on the list on the right)
-        if (!v.s.in_one) {
-            rows[0] = "Not in a session";
-            break;
-        }
-        for (int r = 0; r < kQuickChats; ++r) rows[static_cast<std::size_t>(r)] = QuickChat(r);
-        break;
-    case View::kLan: {
-        if (v.s.in_one || v.s.by_launcher) {
-            rows[0] = v.s.by_launcher ? "Co-op is on" : "In a session already";
-            break;
-        }
-        // (the list shown and how many it keeps; A flips to the other one)
-        rows[0] = std::string(v.s.online ? "Public games" : "This network") + " (" + std::to_string(BrowseListed(v.s)) + ")";
-        if (v.search.empty() && v.typing != 5) rows[1] = "Search: A to type";
-        else around(1, "Search: ", v.search);
-        rows[2] = std::string("Show: ") + CoopBrowse::FilterWords(v.s.browse_filter);
-        rows[3] = std::string("Sort: ") + CoopBrowse::SortWords(v.s.browse_sort);
-        break;
-    }
-    case View::kLanGame:
-        rows[0] = v.lan_game;
-        if (v.s.in_one || v.s.by_launcher) {
-            rows[1] = v.s.by_launcher            ? "Co-op is on"
-                      : !v.turned_away.empty() ? "Turned away: Leave first"
-                                               : "In a session already";
-            break;
-        }
-        rows[1] = v.password_field.empty() && v.typing != 1 ? std::string("Password: if it asks")
-                                                              : "Password: " + v.password_field;
-        rows[2] = "Join this game";
-        break;
-    case View::kPlayer:
-        if (v.s.player == 0) {
-            rows[0] = "They left the session";
-        } else if (v.s.player == 1) {
-            around(0, "", v.player_name, " (you)");
-            rows[1] = "This is you";
-        } else {
-            around(0, "Teleport to ", v.player_name);
-            rows[1] = (v.own_mutes & kMuteVoice) != 0 ? "Hear their voice again" : "Mute their voice (you)";
-            rows[2] = (v.own_mutes & kMuteChat) != 0 ? "Show their chat again" : "Mute their chat (you)";
-            if (v.s.hosting) rows[3] = "Host controls";
-        }
-        break;
-    case View::kPlayerHost:
-        if (v.s.player != 2 || !v.s.hosting) {
-            rows[0] = "They left the session";
-        } else {
-            rows[0] = (v.host_mutes & kMuteVoice) != 0 ? "Unmute voice for all" : "Mute voice for all";
-            rows[1] = (v.host_mutes & kMuteChat) != 0 ? "Unmute chat for all" : "Mute chat for all";
-            const std::string again = v.confirm_click ? "Again: " : "A again: ";   // (a name after it: short)
-            if (v.confirm_kick) around(2, again + "kick ", v.player_name);
-            else around(2, "Kick ", v.player_name);
-            if (v.confirm_ban) around(3, again + "ban ", v.player_name);
-            else rows[3] = "Ban for this session";
-        }
-        break;
-    case View::kLetIn:
-        if (v.asking.empty()) {
-            rows[0] = v.s.hosting && v.s.invite ? "Paste answer code" : "Nobody asks to join";
-            break;
-        } else {
-            around(0, "Let in ", v.asking.front());
-            around(1, "Refuse ", v.asking.front());
-            if (v.asking.size() > 1) rows[2] = "+" + std::to_string(v.asking.size() - 1) + " more ask";
-        }
-        // (a friend whose way in was blocked sends an answer code: rarely needed, so here, not on the five rows)
-        if (v.s.hosting && v.s.invite) rows[3] = "Paste answer code";
-        break;
-    case View::kJoin:
-        if (v.s.hosting) {
-            rows[0] = "Hosting: open Your game";   // (to join a friend, stop hosting there first)
-            break;
-        }
-        if (v.s.in_one || v.s.by_launcher) {
-            rows[0] = v.s.wait_host               ? "Copy answer code"
-                      : !v.turned_away.empty()   ? "Turned away: why"
-                      : v.s.by_launcher          ? "Co-op is on"
-                                                 : "Session details";
-            rows[kJoinRowLeave] = v.confirm_leave ? (v.confirm_click ? "Click again to leave" : "A again: leave")
-                                                  : "Leave the game";
-            break;
-        }
-        rows[0] = v.s.by_launcher            ? "Co-op is on"
-                  : !v.turned_away.empty() ? "Turned away: Leave first"
-                  : v.s.in_one             ? "In a session already"
-                                           : "Paste code and join";
-        if (!v.s.in_one && !v.s.by_launcher) {
-            // (the fields: the row's label, then what was typed, the letter at the cursor in brackets while typing)
-            // (short labels: a tester saw "Room: A to type its name" squeezed to fit its button. The first field takes
-            // a room name, or an address with its port after a colon, as the title's Join: "Room or address")
-            // (typed: a short label, so an address and its port fit whole)
-            if (v.room_field.empty() && v.typing != 0) rows[1] = "Room or IP: A to type";
-            else around(1, v.typing == 0 ? "Room or IP: " : "To: ", v.room_field);
-            if (v.password_field.empty() && v.typing != 1) rows[2] = "Password: A to type";
-            else around(2, "Password: ", v.password_field);
-            if (v.room_ready) {
-                // (an address: the port it joins on, so a tester sees where it goes; another is typed after a colon)
-                rows[3] = v.join_address ? "Join (port " + std::to_string(v.join_port > 0 ? v.join_port : 27510) + ")"
-                          : v.relay_set  ? "Join this room"
-                                         : "Join room: no relay set";
-            } else if (v.s.rejoin) {
-                if (v.rejoin_host.empty()) rows[3] = "Join the last game again";
-                else around(3, "Join ", v.rejoin_host, " again");
-            }
-        }
-        break;
-    case View::kHost:
-        if (v.s.hosting) {
-            if (v.connecting) {
-                rows[0] = "Starting to host...";
-            } else if (!v.note.empty()) {
-                rows[0] = v.note;   // (what the copy on this row did)
-            } else {
-                if (!v.room.empty()) around(0, "Room: ", v.room);
-                else rows[0] = v.s.code ? "Copy invite code" : "Room: coming...";
-            }
-            if (v.asking.empty()) {
-                rows[1] = v.s.invite ? "Let in: answer code" : "Nobody asks to join";
-            } else if (v.asking.size() == 1) {
-                around(1, "Let in ", v.asking.front());
-            } else {
-                around(1, "Let in ", v.asking.front(), " (+" + std::to_string(v.asking.size() - 1) + ")");
-            }
-            rows[2] = "Session details";
-            rows[kHostRowStop] = v.confirm_leave ? (v.confirm_click ? "Click again to stop" : "A again: stop hosting")
-                                                 : "Stop hosting";
-        } else if (v.s.in_one || v.s.by_launcher) {
-            rows[0] = v.s.by_launcher ? "Co-op is on" : "In a friend's game";
-            rows[1] = "Leave your game first";
-        } else {
-            rows[0] = "Start hosting";
-            rows[1] = "Host settings";
-        }
-        break;
-    case View::kMenu:
-        for (int i = 0; i < kMenuTabs; ++i) {
-            if (i == kTabLocal && v.menu_tab != kTabLocal) continue;   // (its home: the Multiplayer tab's row)
-            rows[static_cast<std::size_t>(i)] = kMenuTabNames[static_cast<std::size_t>(i)];
-        }
-        break;
-    case View::kPassword:
-        // (the host's join password: on the details list while shown; a new one with the typing keys)
-        if (v.s.hosting && v.s.has_password) {
-            rows[0] = v.s.password_shown && !v.host_password.empty() ? "Hide join password" : "Show join password";
-            rows[1] = "Change join password";
-        } else {
-            rows[0] = "Not hosting";
-        }
-        break;
-    case View::kSession: {
-        // (what can be done; the session's details, co-op's problem or hint and the release are on the list on the
-        // right, DetailLines)
-        if (!v.says.empty()) {   // (a Host or Join of the page's that did not start: why, on the list)
-            rows[0] = v.says == kHostEndedSays ? kHostEndedHeader : "Could not start";
-            break;
-        }
-        if (v.s.hosting) {
-            if (!v.note.empty()) {
-                rows[0] = v.note;
-            } else if (v.s.has_password) {
-                // (shown or hidden on the list here; a new one is typed from the list's Join password line: a
-                // tester found it in two places)
-                rows[0] = v.s.password_shown ? "Hide join password" : "Show join password";
-            } else {
-                rows[0] = "Hosting: " + Players(std::max(v.players, 1));
-            }
-            if (!v.room.empty()) around(1, "Copy room: ", v.room);
-            else rows[1] = v.s.code ? "Copy invite code" : "Room: coming...";
-            rows[2] = "Copy network address";
-            rows[3] = "Copy VPN address";
-            break;
-        }
-        if (v.s.failed && !v.s.in_one) {
-            rows[0] = "Co-op failed";
-            if (!v.s.by_launcher) rows[3] = "Host again";
-        } else if (!v.turned_away.empty()) {
-            rows[0] = "Turned away";   // (the host's game: kicked, banned, full...; as co-op's menu says it)
-        } else if (!v.note.empty()) {
-            rows[0] = v.note;
-        } else if (v.s.wait_host) {
-            rows[0] = "Waiting for the host";
-        } else if (v.connecting) {
-            rows[0] = "Connecting...";
-        } else if (v.s.in_one) {
-            if (v.host_name.empty()) rows[0] = "In a session";
-            else around(0, "Joined ", v.host_name);
-        } else {
-            rows[0] = v.s.by_launcher ? "Co-op is on" : "Not in a session";
-        }
-        if (v.s.wait_host) rows[1] = "Copy answer code";
-        if (v.s.in_one && v.s.can_resync) rows[3] = "Resync from host";
-        break;
-    }
-    }
-    // (the rows in the player's language before the cut: the composed ones are the table's shapes. A row that is
-    // a player's name, "Link", is not a line of the table: only its " (you)" or " (host)" is looked up)
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        rows[i] = Fit(how[i] == 2 ? std::move(rows[i]) : how[i] == 1 ? NameRowTr(rows[i]) : CoopI18n::Tr(std::move(rows[i])));   // ("": the row not shown)
-    }
-    return rows;
-}
-
 const char* RowHelp(RowAction a) {
     switch (a) {
     case RowAction::kOpenMain: return "Co-op's own menu: what co-op is doing now, with Host, Join, Stop and Leave.";
@@ -1789,36 +1412,15 @@ const char* MenuTabHelp(int tab) {
 std::string MinusHelp(const HelpAt& at, const Session& s) {
     if (at.tab == MinusPage::kMods) return at.list ? at.menu : std::string();   // (its list only: it has no rows)
     if (at.typing) return kTypingHelp;
+    if (at.tab == MinusPage::kMultiplayer) return at.menu;   // (G3a/G3b: the tree's rows and pages give their own help)
     if (at.list) {
-        if (at.view == View::kMenu) return at.menu;
         return at.game ? kGameHelp : RowHelp(at.line);
     }
     if (at.row < 0) return {};
-    // (Find a game in a session: its first row says so and does nothing; its help says how to find another game, as
-    // every other row of the page has one. rc17 tour, shot 365-lobby-find: the left panel had no help)
-    if (at.view == View::kLan && at.row == 0 && (s.in_one || s.by_launcher))
-        return s.by_launcher ? kFindLauncherHelp : kFindInSessionHelp;
-    const RowAction a = at.view == View::kMain ? ActionFor(at.tab, at.row, s) : ActionFor(at.view, at.row, s);
+    const RowAction a = ActionFor(at.tab, at.row, s);
     if (at.copied && (a == RowAction::kCopyCode || a == RowAction::kCopyLan || a == RowAction::kCopyVpn))
         return kCopiedHelp;
     return a == RowAction::kMenuTab ? MenuTabHelp(at.row) : RowHelp(a);
-}
-
-std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v) {
-    static_assert(kHeartRows == kRows - 1, "a heart beside each row but Back");
-    std::array<bool, kHeartRows> on{};
-    if (view != View::kPlayers) return on;
-    const int listed = static_cast<int>(v.names.size());
-    const int slots = PlayerSlots(v.s);   // (RowTexts' own: in a session row 3 is Chat, row 340)
-    for (int r = 0; r < kHeartRows; ++r) {
-        on[static_cast<std::size_t>(r)] = PlayerIndex(listed, v.s.page, r, slots) >= 0;
-    }
-    return on;
-}
-
-std::string LetInTitle(View view, const SessionView& v) {
-    if (view != View::kLetIn || v.asking.empty() || v.asking.front().empty()) return {};
-    return "Let in " + CoopTextFit::Fit(v.asking.front(), kTitleNameChars);
 }
 
 namespace {
@@ -2189,59 +1791,6 @@ static void MarkShown(std::vector<ListLine>* lines) {
     for (ListLine& l : *lines) l.own_name = l.own_value = true;
 }
 
-std::vector<ListLine> ListLines(const SessionView& v) {
-    std::vector<ListLine> lines(kListRows);
-    if (v.s.in_one || v.s.by_launcher) {
-        // (rc17 tour, shot 365-lobby-find: in a session the list had no line at all, so its card (ListCardShown) and
-        // everything on it were gone: an empty, broken-looking page. One line of text on the card says why no games
-        // are listed and how to find one; not the message box (`note`), which shows without the card)
-        lines[1].name = FitTo(CoopI18n::Tr(v.s.by_launcher ? kFindLauncherLine : kFindInSessionLine), kListLineChars);
-        MarkShown(&lines);
-        return lines;
-    }
-    // (a heading of text: "Game | Players" with its value box read as a button that did nothing, a tester)
-    // (the heading: the list and its page, "< 1 of 3 >" when there are more (a click on its left half goes back a
-    // page, on its right half on); its box asks the list again (a click, or Y))
-    // (row 264: "Public games  Page 2/3" with the game's own ZL and ZR icons beside the heading (`paged`: the module
-    // shows the page's controller keys there), so the list says it pages and with which buttons; the page line is
-    // never cut, a long list name gives way: coop_list_pages.h)
-    const int pages = CellPages(BrowseListed(v.s));
-    const std::string head = CoopI18n::Tr(v.s.online ? "Public games" : "This network");
-    // (the heading and the words in the player's language, before the cut; the list's own lines the server list
-    // brought are already ours)
-    lines[0] = ListLine{CoopListPages::Heading(head, CoopListPages::Line(v.s.cell_page, pages), kListNameChars),
-                        FitTo(CoopI18n::Tr("Refresh"), kListValueChars), RowAction::kBrowseRefresh};
-    lines[0].paged = pages > 1;
-    lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(v.s.cell_page, pages));   // (kept whole by the width fit)
-    const std::vector<ListLine>& list = v.s.online ? v.online_list : v.lan_list;
-    if (list.empty()) {
-        lines[1].name = FitTo(v.browse_all_out ? CoopI18n::Tr("None match the search or Show")
-                              : v.s.online     ? (v.online_state.empty() ? CoopI18n::Tr("Asking the relay...") : v.online_state)
-                                               : CoopI18n::Tr("Looking for games..."),
-                              kListLineChars);
-        lines[1].note = true;   // (row 339b: in the game's message box over the list)
-        if (v.s.online && !v.relay_set) {   // (no relay: typed here, saved as Co-op Settings' Relay row)
-            lines[1].name = CoopI18n::Tr("No relay set: A to type one");
-            lines[1].act = RowAction::kTypeRelay;
-            lines[1].note = false;   // (a line A acts on: stays a line the cursor can pick)
-        }
-        MarkShown(&lines);
-        return lines;
-    }
-    for (int c = 0; c < kCells; ++c) {
-        if (const int i = CellIndex(v.s, c); i >= 0 && static_cast<std::size_t>(i) < list.size()) {
-            const ListLine& l = list[static_cast<std::size_t>(i)];
-            // (a game's own name, a room's, is shown as the server brought it: it is not looked up; this
-            // network's lines are built from our own words and a count, so they are)
-            lines[static_cast<std::size_t>(c) + 1] =
-                ListLine{FitTo(l.own_name ? l.name : CoopI18n::Tr(l.name), kListNameChars),
-                         FitTo(l.own_value ? l.value : CoopI18n::Tr(l.value), kListValueChars)};
-        }
-    }
-    MarkShown(&lines);
-    return lines;
-}
-
 ListLine BottomHeading(const ListLine& head, bool field) {
     if (head.name.empty()) return ListLine{};
     if (head.act == RowAction::kBrowseRefresh) return head;   // (its name and its Refresh box: a row, picked)
@@ -2332,30 +1881,25 @@ std::vector<ListLine> ChatHistoryLines(const SessionView& v) {
     return lines;
 }
 
-DetailPaging DetailPages(View view, const SessionView& v) {
-    if (view != View::kMain && view != View::kSession) return {};
+DetailPaging DetailPages(const SessionView& v) {
     DetailPaging p;
     p.pages = v.tally_ok ? 2 : 1;
     p.page = CoopListPages::Wrap(v.detail_page, p.pages);
     return p;
 }
 
-std::vector<ListLine> DetailLines(View view, const SessionView& v) {
+std::vector<ListLine> DetailLines(const SessionView& v) {
     std::vector<ListLine> lines(kListRows);
     // (menu-parity-0119, a lane shot: co-op that came with the game's start left the Lobby's Host and Join views with
     // one row and an empty right half: they say there why nothing starts or stops here)
     // (row 339b, plan 2b: the Host and Join views always show the status card, as the five rows' view does: what
     // co-op does now, its room and players when hosting, why the last Host or Join failed; their right half was
     // empty unless co-op came with the game's start)
-    if (view == View::kPlayers || view == View::kChat) return ChatHistoryLines(v);
-    if (view != View::kMain && view != View::kSession && view != View::kPassword && view != View::kHost &&
-        view != View::kJoin)
-        return lines;
     std::size_t at = 1;
     // Row 223: the details list's pages (ZL / ZR), on the Main and Session views only: page 1 is the session's lines
     // below, page 2 the key items the game holds, "Songs  8 of 13" (a list of ours, English keys through Tr; only
     // with a game loaded, else the list has the one page).
-    const DetailPaging paging = DetailPages(view, v);
+    const DetailPaging paging = DetailPages(v);
     const int detail_pages = paging.pages > 0 ? paging.pages : 1;
     const int detail_page = paging.page;
     // (co-op's state: the details' heading on both pages, row 370)
@@ -2487,7 +2031,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
         // (the room this game hosts under, and whether the relay lists it: set here as on the title's Co-op Settings,
         // a tester asked why it could not be set in the game; row 339b: the Join view's card has the join settings
         // instead, the Host view's the host's)
-        if (view != View::kJoin) {
+        {   // (the host's settings: the room's name and whether it is listed)
             if (v.room_name.empty()) {
                 add("Room name", "None");
             } else {
@@ -2496,11 +2040,8 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
             lines[at - 1].act = RowAction::kTypeRoomName;
             add("List my room", v.s.list_room ? "On" : "Off");
             lines[at - 1].act = RowAction::kListRoom;
-        } else {
-            // (a room name joins through the kit's relay: none set, the Type room row cannot join one)
-            add("Relay", v.relay_set ? "On" : "None");
         }
-        if (view != View::kHost) {
+        {
             add("Auto-rejoin", v.s.rejoining ? "Trying..." : !v.s.auto_rejoin ? "Off" : "On");
             // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
             // name: a tester pressed it there and nothing happened)

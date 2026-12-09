@@ -2708,6 +2708,7 @@ TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's 
     CHECK(follow_body.find("CoopPause::NativeGo(page);") != std::string::npos);
     CHECK(follow_body.find("g_page.MinusEnterList();") != std::string::npos);
     CHECK(tab.find("g_lobby_want = 1;") != std::string::npos);   // (F6: the Lobby tab's Players page)
+    CHECK(tab.find("View::k") == std::string::npos);   // (G3b: the old views are gone, one home per thing)
 }
 
 TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's rule (C #145, f9f3b9c26 gate)") {
@@ -2778,7 +2779,7 @@ TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call i
     CHECK(early < body.find("ApplyPages(ctx, pages, page_only);"));
     const std::size_t live = body.find("LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {");
     REQUIRE(live != std::string::npos);
-    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow(ViewShown()));"));
+    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow());"));
 }
 
 TEST_CASE("hookshot: chartab-0121: Character Select's Customize keys get their texts from the module before they count as shown") {

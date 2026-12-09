@@ -488,25 +488,12 @@ private:
     bool texts_set_ = false;
 };
 
-// The rows (Pa_Button_00..04): Session, Join code, Players, Let in, Leave. Each A acts on the page itself (hosting,
-// a copy, the second A of Leave), or shows one of the rows' own views on the same five rows (View: Session, Players,
-// a player, Let in, Join). Only a Paste answer, a refused Host or Join, and co-op that came with the game's start open
-// co-op's menu (Hookshot's menu, over the game's pause menu) on its main page, whose note or help says why.
+// The + page's rows (Pa_Button_00..04): its main entries; G3b: the - menu's Multiplayer tab (co-op's menu's tree)
+// and Lobby tab are co-op's home, the old views (Session, Players, Let in, Join, Find a game, ...) are gone.
 // The game has no text entry or keyboard of its own (docs/game-ui.md, "Frames for a text field"), so a code is pasted.
-enum class View { kMain, kPlayers, kLetIn, kJoin, kSession, kPlayer, kPlayerHost, kLan, kLanGame, kPassword, kMenu,
-                  kHost,     // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
-                  kChat };   // (row 340: the Chat view, from the Players view's Chat row: quick messages, the chat list)
-// Where B (or Back) goes from a view: a player's host controls to that player, a player to the Players view, a game on
-// this network to the list of them, else the five rows.
-View BackOf(View view);
-// A view's word for the play-test bridge's `menu` state (coop_menu_state.h Minus::view): "main", "session", ...
-const char* ViewWord(View view);
 // The main view's five entries (0.11.9, the owner: "clean, user friendly"): each always says what it opens and always
 // opens it (no row that does nothing); what co-op does now is on the list on the right (DetailLines).
 enum Row { kRowFind = 0, kRowHost = 1, kRowJoin = 2, kRowPlayers = 3, kRowSettings = 4 };
-// The Host view's rows (hosting): the room or code, Let in, the session's details, Stop hosting; the Join view's Leave row
-// (in a friend's game). Both Stop and Leave wait for a second A.
-inline constexpr int kHostRowStop = 3, kJoinRowLeave = 1;
 enum class RowAction {
     kNone,
     kOpenMain,    // co-op's menu, its main page: what co-op does now, Host and Join, Stop and Leave
@@ -577,10 +564,8 @@ enum class RowAction {
     kViewChat,       // the Chat view (View::kChat, row 340): the Players view's Chat row, in a session
     kQuickChat,      // the Chat view's row: its quick message said in the chat (CoopHook::SendChat, as typed with T)
 };
-// The Chat view's quick messages (row 340), one a row above Back: the English words (said in the player's language,
-// CoopI18n::Tr); nullptr for a row without one. The Players view's Chat row (kPlayersRowChat) opens it in a session.
-inline constexpr int kQuickChats = 4, kPlayersRowChat = 3;
-const char* QuickChat(int row);
+// The Players page's Chat row (row 340, a session): three players a page then (PlayerSlots).
+inline constexpr int kPlayersRowChat = 3;
 // Settings and look's pages by their row (kMenuTabNames): the Co-op settings row and Host settings open kTabSettings
 // (Customize Link is System's own button, kTabCustomize); Local co-op's row shows only when its page is open (its home
 // is the Multiplayer tab's row: one home).
@@ -637,8 +622,6 @@ RowAction ActionFor(int row, const Session& s);
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any
 // other.
 int RowOfButton(const std::string& name);
-// A row of a view (kMain: ActionFor).
-RowAction ActionFor(View view, int row, const Session& s);
 // A second A (Leave, Kick, Ban) is still waited for: our page shows and the game's cursor is on that row still.
 inline bool KeepConfirm(bool shown, int focused_row, int confirm_row) {
     return shown && focused_row >= 0 && focused_row == confirm_row;
@@ -997,28 +980,10 @@ enum class MinusPage { kMultiplayer = 0, kLobby = 1, kMods = 2 };
 // "Session" (English in every language). `tab` out of range: nothing (tab nullptr).
 struct PageTitleWords {
     const char* tab = nullptr;
-    const char* view = nullptr;   // (nullptr: the tab's name alone)
 };
-inline PageTitleWords PageTitle(int tab, View view) {
+inline PageTitleWords PageTitle(int tab) {
     PageTitleWords t;
-    if (tab < 0 || tab >= kMinusTabs) return t;
-    t.tab = kMinusTabNames[tab];
-    if (tab == static_cast<int>(MinusPage::kMods)) return t;
-    switch (view) {
-    case View::kMain: break;
-    case View::kPlayers:
-    case View::kPlayer:
-    case View::kPlayerHost:
-    case View::kLetIn: t.view = "Players"; break;
-    case View::kJoin: t.view = "Join"; break;
-    case View::kSession: t.view = "Session"; break;
-    case View::kLan:
-    case View::kLanGame: t.view = "Find a game"; break;
-    case View::kPassword: t.view = "Password"; break;
-    case View::kMenu: t.view = "Co-op settings"; break;
-    case View::kHost: t.view = "Host a game"; break;
-    case View::kChat: t.view = "Chat"; break;
-    }
+    if (tab >= 0 && tab < kMinusTabs) t.tab = kMinusTabNames[tab];
     return t;
 }
 // Row 297 (0.12.0): co-op's menu (its Host, Join and Settings pages: Room name, Your name, Port, Relay...) is typed
@@ -1032,9 +997,6 @@ inline bool MenuKeysOn(bool page_shown, int minus_tab, int page_typing, bool vie
 }
 std::vector<std::string> RowTexts(MinusPage page, const SessionView& v);
 RowAction ActionFor(MinusPage page, int row, const Session& s);
-// A view's rows (kMain: RowTexts). A row with nothing on it is "": the module does not show it (but while the game's
-// cursor is on it).
-std::vector<std::string> RowTexts(View view, const SessionView& v);
 
 // --- The game browser (View::kLan): a list of the games on the right of the page, as a server browser ---
 // The page's right half held System's controller picture (hidden on ours): the pack puts kListRows of the game's own
@@ -1053,23 +1015,18 @@ inline constexpr std::size_t kListLineChars = kListNameChars + kListValueChars;
 // The bytes a list line's live text holds (the module's placeholder, strings/en.txt: 64 with its 0, a text of 64 or more
 // is not shown at all): a name built longer than kListNameChars (a tag on top) stays under it.
 inline constexpr std::size_t kListTextBytes = 64;
-// The list's rows for this page: the header, then a page of games ("" rows not shown). With nothing listed, the
-// first game row says why.
-std::vector<ListLine> ListLines(const SessionView& v);
 // A relay's room kept by the online list's search: the search's letters in its name or its host's, any case ("": all).
 bool RoomMatches(const std::string& room, const std::string& host, const std::string& search);
-// The same list on the main view and the Session view: the session's details (a header, what it is, then name and
-// value lines), co-op's problem or hint as lines of text (no value: their value box not shown), and the release last.
-// The Players view: the session's chat to look back at (ChatHistoryLines). None on the other views. The rows keep what
-// can be done.
-std::vector<ListLine> DetailLines(View view, const SessionView& v);
-// Row 223: the details list's pages on that view (DetailLines' own rule, also the play-test state's): the Main and
-// Session views have 2 while the game's key items can be read (v.tally_ok), else 1; the page shown (0 the session's
-// lines, 1 the key items). Other views: {0, 0} (no paged list).
+// The + page's list: the session's details (a header, what it is, then name and value lines), co-op's problem or
+// hint as lines of text (no value: their value box not shown), and the release last. The rows keep what can be done.
+std::vector<ListLine> DetailLines(const SessionView& v);
+std::vector<ListLine> DetailLines(const SessionView& v);
+// Row 223: the details list's pages (DetailLines' own rule, also the play-test state's): 2 while the game's key
+// items can be read (v.tally_ok), else 1; the page shown (0 the session's lines, 1 the key items).
 struct DetailPaging {
     int page = 0, pages = 0;
 };
-DetailPaging DetailPages(View view, const SessionView& v);
+DetailPaging DetailPages(const SessionView& v);
 // The Players / Chat view's list (row 282, design-menu-ux 3.3, coop_chat_history.h): no heading words; line 0 carries
 // only the ZL / ZR keys (`keys`: each while there is more that way); lines 1..s.chat_rows the window of the chat's rows
 // at s.chat_place, bottom-anchored (a name row in the speaker's colour with the time dim at its right, text rows, dim
@@ -1196,7 +1153,6 @@ inline constexpr const char* kFindLauncherHelp =
     "Co-op came with the game's start. To find another game, start the game again without it.";
 // Where the - page's cursor is, for its help.
 struct HelpAt {
-    View view = View::kMain;
     MinusPage tab = MinusPage::kMultiplayer;
     int row = -1;                          // the rows' cursor (the list does not have the pad), -1 none
     bool list = false;                     // the list on the right has the pad
@@ -1213,16 +1169,8 @@ std::string MinusHelp(const HelpAt& at, const Session& s);
 // (coop_title_menu.cpp, the same line both Chinese tables have). A failed copy ("No clipboard here") keeps the help.
 inline constexpr const char* kCopiedHelp = "It is copied: paste it into your chat with them (Ctrl+V).";
 inline bool NoteSaysCopied(const std::string& note) { return note.rfind("Copied the ", 0) == 0; }
-// Row 339b (2b): the Let in view's title names who asks, in the heading's big letters: "Let in Saria" (the "Let in {}"
-// line both Chinese tables have; the name as typed, cut to kTitleNameChars), in place of the tab's and view's words.
-// "" when nobody asks or on another view (PageTitle's words then).
-inline constexpr std::size_t kTitleNameChars = 16;
-std::string LetInTitle(View view, const SessionView& v);
-// Row 339b (2b): the Players view's hearts (pause_menu.py's Pa_CoopHeart_00..03, the game's file-select heart left of
-// the page's buttons): one beside each row that names a player (RowTexts' names: PlayerIndex on the page shown), none
-// beside "More players" or Back, none on another view or with nobody listed.
+// The Lobby's player hearts (pause_menu.py's Pa_CoopHeart_00..03), beside the rows a player can be on.
 inline constexpr int kHeartRows = 4;   // (kRows - 1: the rows a player can be on)
-std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v);
 // The help as the game's own captions are (a few short lines): broken at spaces (Chinese anywhere) into lines of at most
 // `width_max` (CoopNativeUi::Width, hundredths of an em in the game's font), at most `lines` of them, the last cut with
 // "..." when the help is longer. The caption's pane (PaActorCaption_00's T_Caption_00) is 1120 wide and its words are 60

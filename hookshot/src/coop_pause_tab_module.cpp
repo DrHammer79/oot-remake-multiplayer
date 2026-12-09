@@ -84,14 +84,9 @@ std::mutex g_mutex;   // everything below: screen updates on several of the game
 Probe g_probe;
 Page g_page;
 std::atomic<int> g_mouse{-2};       // Page::MousePage, for the mouse (it asks often, from any thread)
-std::atomic<int> g_view{static_cast<int>(View::kMain)};   // the rows' view (View); kMain whenever the page goes
-
-View ViewShown() {
-    return static_cast<View>(g_view.load());
-}
 // A second A (Leave, Kick, Ban): until when it is waited for (0: not), and on which row of which view. Any thread.
 std::atomic<std::uint64_t> g_confirm_until{0};
-std::atomic<int> g_confirm_row{-1}, g_confirm_view{0};
+std::atomic<int> g_confirm_row{-1};
 std::atomic<bool> g_confirm_by_mouse{false};   // (the waiting A came from a click: SecondA)
 bool g_act_clicked = false;                    // (Act's row came from a click; Act's thread only)
 // The Players view's page, and the player whose view shows (their number; the views kPlayer, kPlayerHost).
@@ -104,13 +99,13 @@ std::atomic<int> g_chat_rows{7};
 std::mutex g_chat_new_mutex;
 CoopChatHistory::NewMark g_chat_new;   // g_chat_new_mutex
 std::atomic<int> g_lan_page{0};   // the games on this network: the view's page
-// The game picked on that list, for its own view (View::kLanGame): where it is, and its row's words. g_mutex.
+// The game picked on that list, for its own view (the old game's view; G3b: gone): where it is, and its row's words. g_mutex.
 struct LanPick {
     std::string address, row;
     std::uint16_t port = 0;
 };
 LanPick g_lan_pick;
-// The game browser (View::kLan): its list (the relay's rooms, else this network's games), its page of cells, and the
+// The game browser (the old Find a game view; G3b: gone): its list (the relay's rooms, else this network's games), its page of cells, and the
 // cell picked with the pad or the mouse (-1: the rows have the pad). Any thread.
 std::atomic<bool> g_online{false};
 std::atomic<int> g_browse_filter{0}, g_browse_sort{0};   // the browser's filter and order (CoopBrowse)
@@ -120,7 +115,7 @@ std::atomic<int> g_cell_page{0};
 std::atomic<int> g_detail_page{0};   // row 223: the details list's page (0 session, 1 key items)
 std::atomic<int> g_cell{-1};
 std::atomic<int> g_cell_games{0};   // the cells on this page that hold a game (LiveCells)
-// Settings and look (View::kMenu): co-op's menu's page shown on the list (kMenuTabNames' row), whether the list has the
+// Settings and look (the old Settings and look view; G3b: gone): co-op's menu's page shown on the list (kMenuTabNames' row), whether the list has the
 // pad, the list's first row (MenuLines keeps the selected one in view), and each list line's menu row and whether it
 // can be picked (LiveCells, from what it showed). Any thread.
 std::atomic<int> g_menu_tab{0};
@@ -928,12 +923,6 @@ bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     return true;
 }
 
-// A second A on this row of this view is waited for.
-bool Confirming(View view, int row) {
-    return NowMs() < g_confirm_until.load() && g_confirm_view.load() == static_cast<int>(view) &&
-           g_confirm_row.load() == row;
-}
-
 // The player whose view shows, in the session as it is now (null: they left, or no session).
 const CoopLobby::PlayerSeen* ShownPlayer(const CoopLobby::Seen& seen) {
     if (!seen.connected) return nullptr;
@@ -1010,15 +999,11 @@ std::vector<CoopChatHistory::Msg> ChatMsgs(const CoopLobby::Seen& seen) {
     return out;
 }
 
-SessionView ViewNow(View view) {
+SessionView ViewNow() {
     HosCoopStatus st{};
     st.size = sizeof st;
     CoopHookshot::HostMenu().Status(&st);
     SessionView v;
-    if (view == View::kMenu) {
-        v.menu = CoopPause::NativeView();
-        v.menu_tab = g_menu_tab.load(), v.menu_top = g_menu_top.load();
-    }
     v.s.menu_list = g_menu_list.load();
     v.s.by_launcher = CoopPause::ByLauncher();
     v.s.failed = st.state == HOS_COOP_FAILED;
@@ -1041,16 +1026,13 @@ SessionView ViewNow(View view) {
     v.port_open = v.s.hosting && st.upnp_open != 0;
     v.port = v.s.hosting ? st.port : 0;
     v.note = CoopPause::PageNote();
-    if (view == View::kMain || view == View::kSession) {   // (row 223: the key items, page 2 of the details list)
+    {   // (row 223: the key items, page 2 of the details list)
         v.tally_ok = CoopHookshot::KeyItemTallyNow(v.tally);
         v.detail_page = g_detail_page.load();
     }
     if (const std::string& title = CoopWindowBrand::TitleOf(CoopRuntime::GameDir()); title != CoopWindowBrand::kTitle) {
         v.version = title;   // the kit's release (0.11.6), as the title bar
     }
-    v.confirm_leave = Confirming(View::kHost, kHostRowStop) || Confirming(View::kJoin, kJoinRowLeave);
-    v.confirm_kick = Confirming(View::kPlayerHost, 2);
-    v.confirm_ban = Confirming(View::kPlayerHost, 3);
     v.confirm_click = g_confirm_by_mouse.load();
     const CoopLobby::Seen seen = CoopLobby::Now();
     if (!v.s.hosting && !seen.refused.empty()) {   // (turned away: co-op's menu says "Press Leave, then join again")
@@ -1064,21 +1046,9 @@ SessionView ViewNow(View view) {
     v.players = seen.connected ? static_cast<int>(seen.players.size()) : 0;
     v.s.listed = v.players;
     v.s.page = g_players_page.load();
-    if ((view == View::kPlayers || view == View::kChat) && v.s.in_one) {   // (the session's chat to look back at, row 282;
-                                                                          // the Chat view's too, row 340)
-        v.s.chat_place = {g_chat_back.load(), g_chat_total.load()};
-        v.s.chat_rows = g_chat_rows.load();
-        v.chat = ChatMsgs(seen);
-        {
-            const std::uint64_t now = NowMs();
-            std::lock_guard lock(g_chat_new_mutex);
-            v.s.chat_seen_ms = g_chat_new.Drawn(now, v.chat.empty() ? 0 : v.chat.back().came_ms);
-        }
-    }
     if (seen.connected) {
         for (const CoopLobby::PlayerSeen& p : seen.players) {
             if (p.self && v.s.self < 0) v.s.self = static_cast<int>(&p - seen.players.data());
-            if (view == View::kPlayers) v.names.push_back(p.name + (p.self ? " (you)" : p.host ? " (host)" : ""));
             if (p.host && !p.self) v.host_name = p.name;
         }
     }
@@ -1089,76 +1059,16 @@ SessionView ViewNow(View view) {
         v.host_mutes = p->host_mutes;
     }
     // (row 339b: the Host and Join views show the status card too, with these settings on it: DetailLines)
-    if ((view == View::kMain || view == View::kHost || view == View::kJoin) && !v.s.in_one && !v.s.by_launcher) {
+    if (!v.s.in_one && !v.s.by_launcher) {
         v.room_name = CoopPause::RoomName();
         v.s.list_room = CoopPause::ListRoom();
         v.s.auto_rejoin = CoopPause::AutoRejoin();
         v.s.rejoining = CoopPause::AutoRejoining();   // (a drop is tried again with the setting off too: reconnect)
     }
-    if (view == View::kLan) {
-        v.search = BrowseSearch();
-        v.s.browse_filter = g_browse_filter.load(), v.s.browse_sort = g_browse_sort.load();
-        const auto games = SearchedGames(v.search);
-        v.s.lan_listed = static_cast<int>(games.size());
-        v.s.lan_page = g_lan_page.load();
-        for (std::size_t i = 0; i < games.size(); ++i) {
-            const CoopLan::Heard& h = games[i];
-            v.lan_rows.push_back(CoopLan::RowText(h, coop::protocol::kProtocolVersion));
-            v.lan_list.push_back(ListLine{h.game.name + "'s game" + (h.game.room.empty() ? "" : ": " + h.game.room),
-                                          ListValue(h.game.players, h.game.max,
-                                                    h.game.protocol == coop::protocol::kProtocolVersion)});
-            if (i < 32 && CoopLan::Joinable(h, coop::protocol::kProtocolVersion)) v.s.lan_joinable |= 1u << i;
-        }
-        const std::vector<CoopRoomList::Room> rooms = SearchedRooms(v.search);
-        for (const CoopRoomList::Room& r : rooms) {
-            v.online_rows.push_back(CoopRoomList::CellText(r, coop::protocol::kProtocolVersion));
-            // (the same words as the Lobby tab's Public games: CoopRoomList::DetailText)
-            v.online_list.push_back(ListLine{ListName(r.host, r.room),
-                                             CoopI18n::Tr(CoopRoomList::DetailText(r, coop::protocol::kProtocolVersion)),
-                                             RowAction::kNone, false, true, true});   // (the room's name is its own; the detail is already ours)
-        }
-        const CoopRoomList::Snapshot all = CoopRoomList::Now();
-        v.online_state = all.state.empty() ? std::string() : CoopI18n::Tr(all.state);
-        v.s.online_listed = static_cast<int>(rooms.size());
-        v.s.online = g_online.load();
-        g_browse_listed = BrowseListed(v.s);
-        v.browse_all_out = v.s.online ? rooms.empty() && !all.rooms.empty()
-                                      : games.empty() && !CoopLanNet::Games(NowMs()).empty();
-        v.s.cell_page = g_cell_page.load();
-        v.s.list_room = CoopPause::ListRoom();   // (the files' setting; read only while this view shows)
-        v.relay_set = CoopPause::RelaySet();   // (no relay: the online list's line types one)
-        v.cell = g_cell.load();
-        // (the relay asked again while the Online list shows: at most every CoopRoomList::kEveryMs, from its own thread)
-        CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, v.s.online && !v.s.in_one && !v.s.by_launcher, NowMs(),
-                           CoopPause::Relay());
-    }
-    if (view == View::kJoin) {
-        v.s.rejoin = CoopPause::Rejoin(&v.rejoin_host);
-        v.relay_set = CoopPause::RelaySet();   // (co-op's own lock: before ours, never inside it)
-    }
-    if (view == View::kSession || view == View::kMain || view == View::kPassword ||
-        view == View::kHost) {   // (the details list; row 339b: the Host view's card)
+    {   // (the details list: the host's password on the status card)
         v.s.has_password = v.s.hosting && st.password[0] != 0;
         v.s.password_shown = v.s.has_password && g_show_password.load();
         if (v.s.password_shown) v.host_password.assign(st.password, strnlen(st.password, sizeof st.password));
-    }
-    if (view == View::kSession) {
-        std::lock_guard lock(g_says_mutex);
-        v.says = g_says;
-    }
-    if (view == View::kJoin || view == View::kLanGame) {
-        std::lock_guard lock(g_mutex);   // (the fields are the page's; no other lock of ours is held here)
-        v.typing = g_page.Typing();
-        v.room_field = g_page.Field(0).Shown(v.typing == 0, kRowChars - (v.typing == 0 ? 12 : 4));   // ("Room or IP: " typing, else "To: ")
-        v.join_address = g_page.Field(0).text().find_first_of(".:") != std::string::npos;
-        if (const std::string& f = g_page.Field(0).text(); v.join_address) {
-            const auto colon = f.rfind(':');
-            v.join_port = colon != std::string::npos ? std::atoi(f.c_str() + colon + 1) : coop::protocol::kDefaultPort;
-        }
-        v.password_field = g_page.Field(1).Shown(v.typing == 1, kRowChars - 10);  // ("Password: ")
-        v.room_ready = v.s.room_ready = g_page.Field(0).Ready();
-        v.s.lan_password = !g_page.Field(1).text().empty();
-        v.lan_game = g_lan_pick.row;
     }
     {
         std::lock_guard lock(g_mutex);   // (the page's typing: the list's rows are its keys while a field is typed into)
@@ -1193,7 +1103,7 @@ bool LiveDue(std::uint64_t gen) {
     return true;
 }
 
-// The game browser's list (View::kLan): the header and a page of games in the pack's Options rows (Pa_List_00..06 in our
+// The game browser's list (the old Find a game view; G3b: gone): the header and a page of games in the pack's Options rows (Pa_List_00..06 in our
 // page's own layout), each its name on the left and its players on the right; the arrows between which an Options row
 // shows its value hidden. The row picked bright and the others dimmed while the pad or the mouse is in the list; all
 // hidden on every other view. Looked up once an opening; an older pack has none, and the browser lists nothing then.
@@ -1391,37 +1301,15 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
                  found == kListRows ? "" : " (build the puppet pack again for the browser)",
                  g_list_panes[kLinePanes - 1] != 0 ? "; the eighth for Settings and look" : "");
     }
-    // (the browser's games; on the main view and the Session view the session's details, DetailLines)
-    const View view = ViewShown();
-    // (a field typed into: the list is its keys, TypingLines, whatever the view; the page's own fields and Settings
-    // and look's alike)
+    // (the session's details, DetailLines; a field typed into: the list is its keys, TypingLines)
     const bool keys = !v.typing_lines.empty();
-    const bool browse = !keys && view == View::kLan;
-    const bool menu = view == View::kMenu;
-    MenuList ml;
-    if (menu) {   // (co-op's menu's page: its rows; the lines' menu rows kept for the pad and the mouse)
-        ml = MenuLines(v.menu, v.menu_tab, v.menu_top, v.s.menu_list, g_menu_per_page.load());
-        for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
-            if (g_list_arrows[k] == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
-        }
-        // (kept within the rows, or with the selected row in view; not over a header click made since the view was
-        // read: a review's lost update)
-        int was = v.menu_top;
-        g_menu_top.compare_exchange_strong(was, ml.top);
-        for (std::size_t k = 0; k < static_cast<std::size_t>(kLinePanes); ++k) {
-            g_menu_line_row[k] = keys ? -1 : ml.rows[k], g_menu_line_pick[k] = !keys && ml.selectable[k];
-        }
-    }
-    std::vector<ListLine> lines = keys ? v.typing_lines : browse ? ListLines(v) : menu ? ml.lines : DetailLines(view, v);
-    lines.resize(kLinePanes);   // (the eighth: Settings and look's only)
-    // (the list beside the rows on Settings and look, where it was on the others)
+    std::vector<ListLine> lines = keys ? v.typing_lines : DetailLines(v);
+    lines.resize(kLinePanes);
     for (std::size_t k = 0; k < static_cast<std::size_t>(kLinePanes); ++k) {
-        if (g_list_panes[k] != 0) PlacePane(ctx, g_list_panes[k], g_list_home[k] + (menu ? kMenuListShift : 0.0f));
+        if (g_list_panes[k] != 0) PlacePane(ctx, g_list_panes[k], g_list_home[k]);
     }
-    int games = 0;
-    for (int c = 0; c < kCells; ++c) games += CellIndex(v.s, c) >= 0 ? 1 : 0;
-    g_cell_games = browse ? games : 0;
-    const int picked = keys ? v.typing_key : browse ? g_cell.load() : menu ? ml.picked : -1;
+    g_cell_games = 0;   // (G3b: no game browser view: the tree's Join a game page lists the games)
+    const int picked = keys ? v.typing_key : -1;
     // (the page's one cursor, player report 276: the line picked has the frame while the list has the pad, PlusFrames)
     g_plus_cursor = CoopPauseTab::CursorAt(-1, 0, picked >= 0, picked >= 0 ? picked + 1 : -1);
     for (int i = 0; i < kLinePanes; ++i) {
@@ -1459,12 +1347,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
         // (the header a little dim, as a table's; a game bright when picked, or all of them when the rows have the pad;
         // the details, which nothing picks, as Longshot Settings' lines not picked: an Options row's value box is the
         // game's bright orange, dimmed to its brown)
-        const float alpha = keys                            ? (i == 0 || picked == i - 1 ? 1.0f : 0.45f)
-                            : i == 0                        ? 0.7f
-                            : menu && !ml.selectable[k]     ? 0.55f   // (a heading, a note)
-                            : !browse && !menu              ? 0.55f
-                            : picked < 0 || picked == i - 1 ? 1.0f
-                                                            : 0.45f;
+        const float alpha = keys ? (i == 0 || picked == i - 1 ? 1.0f : 0.45f) : i == 0 ? 0.7f : 0.55f;
         if (on && g_list_alpha[k] != alpha) CallAlpha(ctx, pane, alpha), g_list_alpha[k] = alpha;
     }
     if (!g_rows_moment.load() && g_rows_alpha_stale.exchange(false)) g_rows_alpha.fill(-1);
@@ -1776,7 +1659,7 @@ std::array<RowBox, kSettingListRows> ReadSettingBoxes() {
 void LiveRows(void* ctx, std::uint64_t layout, std::uint64_t gen, const SessionView& v) {
     std::lock_guard lock(g_live_mutex);
     if (layout == 0 || gen != g_live_gen) return;   // (another opening came meanwhile: its own turn sets them)
-    const std::vector<std::string> rows = RowTexts(ViewShown(), v);
+    const std::vector<std::string> rows = RowTexts(v);   // (the main rows: G3b, no other view)
     std::uint32_t blank = 0;
     for (int i = 0; i < kRows && i < kLiveSlots; ++i) {
         char path[64];
@@ -3428,34 +3311,25 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
 // (RowTexts(View)), and the list on the right: the view's details (DetailLines), the game browser's games
 // (ListLines), the typing keys (TypingLines), co-op's menu's page (Co-op settings, MenuLines) or the Mods tab's page.
 // Which lines can be picked go to the Page (SetMinusLines), as whether a view shows (SetMinusInView).
-int g_minus_view_seen = -1;   // the view MinusWords last showed (g_mutex)
 // What MinusWords last drew, for the play-test bridge's `menu` state (MinusNow; its own lock: read from any thread).
 std::mutex g_minus_drawn_mutex;
 CoopMenuState::Minus g_minus_drawn;
 void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (tab < 0 || tab >= kMinusTabs) return;
-    const View view = ViewShown();
     // (design-menu-ux G3a: the Multiplayer tab's own rows are co-op's menu's tree, its page on the list)
-    const bool tree = tab == static_cast<int>(MinusPage::kMultiplayer) && view == View::kMain;
+    const bool tree = tab == static_cast<int>(MinusPage::kMultiplayer);
     // (design-menu-ux G3b: the Lobby tab's rows are CoopLobbyTab's top page, its pages on the list)
-    const bool lobby = tab == static_cast<int>(MinusPage::kLobby) && view == View::kMain;
+    const bool lobby = tab == static_cast<int>(MinusPage::kLobby);
     bool in_list = false;
     int row_now = -1, line_now = -1;   // (the rows' cursor and the list's line, for the help)
     {
         std::lock_guard lock(g_mutex);
-        if (static_cast<int>(view) != g_minus_view_seen) {   // (another view: its first row, Co-op settings' its page's)
-            g_minus_view_seen = static_cast<int>(view);
-            g_page.MinusViewChanged(view == View::kMenu ? g_menu_tab.load() : 0);
-        }
         in_list = g_page.MinusInList();
         row_now = g_page.MinusRow(), line_now = g_page.MinusLine();
     }
-    if (view == View::kMenu) g_menu_list = in_list;   // (co-op's menu's selected row in view while the list has the pad)
-    const SessionView v = ViewNow(view);
+    const SessionView v = ViewNow();
     const bool mods = tab == static_cast<int>(MinusPage::kMods);
-    std::vector<std::string> rows = mods || tree || lobby ? std::vector<std::string>(kRows)
-                                    : view == View::kMain ? RowTexts(static_cast<MinusPage>(tab), v)
-                                                          : RowTexts(view, v);
+    std::vector<std::string> rows(kRows);   // (G3b: every tab's rows are its own: the tree's, the Lobby's, the Mods')
     rows.resize(kRows);
     // (the list: its lines, which can be picked, whether its moves are co-op's menu's own, the line picked)
     std::vector<ListLine> lines;
@@ -3537,32 +3411,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         }
         std::lock_guard lock(g_mutex);
         g_lobby_rows = b.menu_row;
-    } else if (!v.typing_lines.empty()) {
-        lines = v.typing_lines;   // (the keys: the Page's typing has the pad, the key picked bright)
-        picked = v.typing_key + 1;
-    } else if (view == View::kLan) {
-        lines = ListLines(v);
-        for (std::size_t k = 0; k < lines.size() && k < 32; ++k) {
-            const bool game = k >= 1 && CellIndex(v.s, static_cast<int>(k) - 1) >= 0;
-            if (game || (!lines[k].name.empty() && lines[k].act != RowAction::kNone)) pickable |= 1u << k;
-        }
-    } else if (view == View::kMenu) {
-        int top = v.menu_top;
-        menu_list(v.menu, v.menu_tab, &top, "");
-        menu_help = v.menu.help;
-        int was = v.menu_top;
-        g_menu_top.compare_exchange_strong(was, top);
-    } else {
-        lines = DetailLines(view, v);
-        for (std::size_t k = 0; k < lines.size() && k < 32; ++k) {
-            if (!lines[k].name.empty() && lines[k].act != RowAction::kNone) pickable |= 1u << k;
-        }
     }
     {   // (the bridge's `menu` state: what this page draws now; DetailLines' own page rule, coop_pause_tab.cpp)
         CoopMenuState::Minus drawn;
         drawn.open = true;
         drawn.tab = tab == static_cast<int>(MinusPage::kMultiplayer) ? "multiplayer" : mods ? "mods" : "lobby";
-        drawn.view = ViewWord(view);
+        drawn.view = "main";   // (G3b: the old views are gone; the bridge's readers still get the field)
         drawn.keys = !mods && !v.typing_lines.empty();   // (row 297: the typing keys drawn on the list)
         if (drawn.keys) {   // (its first line's value: what is typed, as drawn; counted, never given)
             const std::string& typed = v.typing_lines[0].value;
@@ -3571,15 +3425,6 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             }));
         }
         drawn.row = row_now, drawn.list = in_list;
-        if (!mods && !tree && v.typing_lines.empty()) {   // (the details list drawn: DetailLines' own page rule)
-            const DetailPaging paging = DetailPages(view, v);
-            drawn.details_pages = paging.pages, drawn.details_page = paging.page;
-            if (paging.pages > 1 && paging.page == 1) {
-                for (std::size_t k = 1; k < lines.size(); ++k) {   // (line 0: the "Key items  Page 2/2" heading)
-                    if (!lines[k].name.empty()) drawn.key_items.push_back({lines[k].name, lines[k].value});
-                }
-            }
-        }
         std::lock_guard lock(g_minus_drawn_mutex);
         g_minus_drawn = std::move(drawn);
     }
@@ -3594,14 +3439,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
     HelpAt at;
-    at.view = tree ? View::kMenu : view;   // (the tree's help: co-op's menu's, as Settings and look's)
     at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
     at.row = rows[static_cast<std::size_t>(std::clamp(row_now, 0, kRows - 1))].empty() ? -1 : row_now;
     at.menu = menu_help;
     at.copied = NoteSaysCopied(v.note);   // (row 339b, 2b: the copy's confirm in the caption)
     if (const int pick = raw ? picked : line_now; in_list && pick >= 0 && pick < kLinePanes) {
         at.line = lines[static_cast<std::size_t>(pick)].act;
-        at.game = view == View::kLan && pick >= 1 && CellIndex(v.s, pick - 1) >= 0;
     }
     const std::string help_en = MinusHelp(at, v.s);
     // (a help past the caption's 4 lines: a page at a time, never cut with "...", HelpPager)
@@ -3622,12 +3465,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         note_box = g_minus_note != 0, title_pane = g_minus_title != 0;
     }
     std::string title;   // (row 339b: the page's title, its words translated one by one; "" none)
-    if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab, view); title_pane && t.tab != nullptr) {
+    if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab); title_pane && t.tab != nullptr) {
         title = CoopI18n::Tr(t.tab);
-        if (t.view != nullptr) title += " - " + CoopI18n::Tr(t.view);
     }
-    if (const std::string who = CoopPauseTab::LetInTitle(view, v); title_pane && !who.empty())
-        title = CoopI18n::Tr(who);   // (row 339b, 2b: who asks, in the heading's big letters)
     {
         std::lock_guard lock(g_live_mutex);
         static std::uint32_t epoch_seen = 0;
@@ -3702,26 +3542,17 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_title_text = title;
     g_minus_keys_want = keys_paged;
     g_minus_keys_which = keys_shown;
-    g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
+    g_minus_hearts_want = std::array<bool, CoopPauseTab::kHeartRows>{};
     g_minus_card_want = CoopPauseTab::ListCardShown(lines, !note.empty());   // (the chat's too: design-menu-ux 3.3)
     g_minus_keys_bare = keys_paged && lines[0].name.empty();
-    g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
     g_page.SetMinusRawBackKeeps(tree || lobby);   // (G3b: the Lobby's pages too, LobbyFollow)   // (G3a: B one page back; the module gives the buttons the pad, TreeFollow)
     if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
-    g_page.SetMinusPageable(!mods && ((view == View::kLan && CellPages(BrowseListed(v.s)) > 1) ||
-                                      ((view == View::kPlayers || view == View::kChat) && keys_paged) ||   // (row 282)
-                                       (lobby && in_list) ||   // (G3b: ZL / ZR, Players' pages and the chat's views)
-                                       (!tree && !lobby && (view == View::kMain || view == View::kSession) && v.tally_ok)));
+    g_page.SetMinusPageable(lobby && in_list);   // (G3b: ZL / ZR, the Lobby's Players' pages and the chat's views)
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
     g_minus_pickable = pickable, g_minus_words_picked = picked, g_minus_raw = raw;
-    // (co-op's menu's view: its rows are the menu's pages, the cursor's row the page on the list, as on the + page)
-    if (view == View::kMenu && !g_page.MinusInList()) {
-        const int row = g_page.MinusRow();
-        if (row >= 0 && row < kMenuTabs && row != g_menu_tab.load()) g_menu_tab = row, g_menu_top = 0, g_live_poke = true;
-    }
 }
 
 // A row picked on our page (after the lock): its action, the tab's own row's (ActionFor(MinusPage)) or its view's
@@ -4292,7 +4123,7 @@ static void FollowMenuGo() {
 }
 
 // tree: the - menu's Multiplayer tab shows its tree (G3a): co-op's menu on its first page (kTabTree).
-void FollowMenu(bool shown, bool tree = false) {
+void FollowMenu(bool tree = false) {
     const int want = tree ? kTabTree : -1;
     const int open = g_menu_open.load();
     if (want == open) {
@@ -4689,8 +4520,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             if (f.kind == Kind::kPages && calls && now_shown && g_slide.dir == 0) KeepPageShown(ctx, g_page.Which());
             if (f.kind == Kind::kPages && calls) SystemButtons(ctx);
             if (f.kind == Kind::kPages && calls) {
-                MenuModel(ctx, f, now_shown && g_page.Which() == 0 && false &&
-                                      g_menu_tab.load() == 0 && g_slide.dir == 0 && f.state == 2 && f.page == kSystemPage);
+                MenuModel(ctx, f, false);   // (G3b: no Settings and look view: the model shows on the tree's own page)
             }
             // (the menu sounds of the presses the module took: the game starts none for them)
             if (ctx != nullptr && CanCall() && f.kind == Kind::kPages) {
@@ -4704,14 +4534,13 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             if (minus_words >= 0) MinusWords(ctx, f.layout, gen, minus_words);
             if (minus_decide >= 0) MinusDecide(minus_tab, minus_decide);
             // (the games on this network and the relay's rooms heard while the - page's Find a game shows)
-            const bool finding = minus_tab >= 0 && minus_tab != static_cast<int>(MinusPage::kMods) && false;
-            CoopLanNet::Look(finding, NowMs());
-            if (!(finding && g_online.load())) CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, false, NowMs(), {});
+            CoopLanNet::Look(false, NowMs());   // (G3b: the tree's Join a game page looks itself)
+            CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, false, NowMs(), {});
         }
         if (f.kind == Kind::kPages && now_shown && f.state <= 2 && calls) {
             if (!g_confirm_by_mouse.load() && !KeepConfirm(true, focused, g_confirm_row.load())) g_confirm_until = 0;   // (the cursor left that row)
             // (after our lock: the status and the Lobby take their own; read only when the rows are due)
-            if (LiveDue(gen)) LiveRows(ctx, f.layout, gen, ViewNow(ViewShown()));
+            if (LiveDue(gen)) LiveRows(ctx, f.layout, gen, ViewNow());
         }
         if (f.kind == Kind::kPages && calls) {   // (the page's frames from its one cursor, every update: row 276)
             PlusFrames(ctx, gen, now_shown && f.state <= 2);
@@ -4720,12 +4549,10 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (f.kind == Kind::kPages) {
             CoopLanNet::Look(false, NowMs());   // (G3b: no game browser view; the tree's Join a game page looks itself)
             // (the relay's list left, the page gone or the Local tab: its asks stop; ViewNow asks while it shows)
-            if (!(now_shown && false && g_online.load())) {
-                CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, false, NowMs(), {});
-            }
+            CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, false, NowMs(), {});
         }
         if (early_live && calls && LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {
-            LiveRows(ctx, early_layout, early_gen, ViewNow(ViewShown()));   // (another screen's layout: live only)
+            LiveRows(ctx, early_layout, early_gen, ViewNow());   // (another screen's layout: live only)
         }
         // (the + page not shown: the wait stays only on the - menu's tab of ours, its cursor on that row; row 365)
         if (!now_shown && !KeepConfirmMinus(minus_shown_tab, minus_row, minus_in_list, g_confirm_row.load(),
@@ -4838,13 +4665,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         std::uint64_t out = 0;
         bool was = false, shown = false;
         bool decide = false;
-        int row = -1, pick_cell = -1, set_change = -1, set_dir = 0, list_line = -1, line_clicked = -1;
+        int row = -1, set_change = -1, set_dir = 0, list_line = -1, line_clicked = -1;
         bool settings_shown = false;
         std::string why, new_password, new_relay;
         bool row_clicked = false;
         int new_port = 0;
         bool relay_typed = false, room_name_typed = false;
-        bool browse_refresh = false;   // (Y, or a click on the browser heading's Refresh box: after the lock, as Act)
+        
         std::string new_room_name;
         // Settings and look: co-op's menu as it shows now (its page open for the view), and what the pad and the mouse
         // do to it (sent after our lock: co-op's menu takes its own)
@@ -4870,7 +4697,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 steps = ToTitleStep(phase);
             }
             if (steps != kNoStep) {
-                FollowMenu(false);   // (Settings and look shut on the way: co-op's menu's page with it)
+                FollowMenu();   // (Settings and look shut on the way: co-op's menu's page with it)
                 return steps;
             }
         }
@@ -5278,11 +5105,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 g_row_skip.Reset();
                 g_mouse_hold.Reset();
             }
-            // The game browser's cells (View::kLan): Right goes into them, the arrows move among them (none reaches the
-            // game's cursor), Left from the left column or B gives the pad back to the rows; the mouse picks one by
-            // moving onto it, and a click on one is its A (Longshot presses nothing there: the cells are no buttons).
             const bool settings = shown && !typing && g_page.Which() == 1;
-            const bool browse = shown && !typing && !settings && false;
             // (while typing, the mouse's presses are the keyboard's: one begun on the list before it opened (Longshot's
             // A opens it at the press) is forgotten, or its release after typing was a click again, a test run's search)
             if (typing) g_cells_held = false, g_cells_press = -1, g_lines_held = false, g_lines_press = -1;
@@ -5291,65 +5114,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             std::uint64_t brep = 0;
             const std::uint64_t bdown = g_lists_repeat.Presses(in, NowMs(), kPadUp | kPadDown | kPadStickUp | kPadStickDown, &brep);
             g_browse_last = in;
-            int cell = browse ? g_cell.load() : -1;
-            const int games = g_cell_games.load();
-            if (cell >= games) cell = games - 1;
-            if (browse) {
-                const bool right = (bdown & (kPadRight | kPadStickRight)) != 0, left = (bdown & (kPadLeft | kPadStickLeft)) != 0;
-                const bool up = (bdown & (kPadUp | kPadStickUp)) != 0, down = (bdown & (kPadDown | kPadStickDown)) != 0;
-                const int pages = CellPages(g_browse_listed.load());
-                if ((bdown & kPadY) != 0) {
-                    browse_refresh = true;   // (Y: the list asked again, as the heading's Refresh box)
-                } else if (cell >= 0 && down && cell == games - 1 && pages > 1 && (brep & (kPadDown | kPadStickDown)) == 0) {
-                    g_cell_page = (g_cell_page.load() + 1) % pages, cell = 0;   // (past the page's last: the next page)
-                    g_page.Sound(CoopMenuNav::kSoundMove), g_live_poke = true;
-                } else if (cell == 0 && up && g_cell_page.load() > 0 && (brep & (kPadUp | kPadStickUp)) == 0) {
-                    g_cell_page = g_cell_page.load() - 1, cell = kCells - 1;   // (above its first: the page before)
-                    g_page.Sound(CoopMenuNav::kSoundMove), g_live_poke = true;
-                } else if (cell < 0 && right && games > 0) {
-                    cell = 0;   // (the list's first game)
-                    g_page.Sound(CoopMenuNav::kSoundMove);
-                } else if (cell >= 0 && (right || left || up || down)) {
-                    const int to = CellMove(cell, right ? 1 : left ? -1 : 0, down ? 1 : up ? -1 : 0, games);
-                    if (to != cell) g_page.Sound(CoopMenuNav::kSoundMove);
-                    cell = to;
-                }
-                float x = 0, y = 0;
-                bool held = false;
-                if (ReadCursor(&x, &y, &held)) {
-                    const int hover = CellAt(ReadCellBoxes(), x, y);
-                    const bool moved = std::abs(x - g_cells_mouse_x) > 2 || std::abs(y - g_cells_mouse_y) > 2;
-                    g_cells_mouse_x = x, g_cells_mouse_y = y;
-                    if (moved && hover >= 0 && hover < games && hover != cell) cell = hover, g_page.Sound(CoopMenuNav::kSoundMove);
-                    const bool on_head = hover < 0 && LineAt(x, y) == 0;   // (the heading: its page and Refresh)
-                    if (held && !g_cells_held) g_cells_press = on_head ? -2 : hover;
-                    if (held && on_head) g_head_click_ms = NowMs();   // (Longshot's A for it is not the line's)
-                    if (!held && g_cells_held && hover >= 0 && hover == g_cells_press && hover < games) {
-                        pick_cell = hover;   // (a click on a cell: its A)
-                        g_page.Sound(CoopMenuNav::kSoundDecide);
-                    }
-                    if (!held && g_cells_held && on_head && g_cells_press == -2) {
-                        // (its box at the right: Refresh; its words: back a page on their left half, on on their right)
-                        const RowBox head = HeadBox();
-                        const float w = head.x1 - head.x0, box_x = head.x1 - w * 0.36f;
-                        const int pages = CellPages(g_browse_listed.load());
-                        if (x >= box_x) {
-                            browse_refresh = true;
-                        } else if (pages > 1) {
-                            const int dir = x < (head.x0 + box_x) / 2 ? -1 : 1;
-                            g_cell_page = CoopListPages::Step(g_cell_page.load(), pages, dir), cell = -1;
-                            g_page.Sound(CoopMenuNav::kSoundDecide), g_live_poke = true;
-                        }
-                    }
-                    g_cells_held = held;
-                }
-                if (cell >= 0) out &= ~(kPadUp | kPadDown | kPadStickUp | kPadStickDown);   // (the rows' cursor stays)
-            }
-            if (cell != g_cell.load()) g_cell = cell, g_live_poke = true;
+            if (g_cell.load() != -1) g_cell = -1, g_live_poke = true;   // (G3b: no game browser cells)
             // The details list on the right (the main and Session views: DetailLines): Longshot's mouse does not reach
             // its lines there (a click on Port did nothing, a test run 2026-11-20), so a click on a line with an action
             // (the port, the join password, a code to copy) is its A here: pressed and let go on the same line.
-            if (shown && !typing && !settings && !browse) {
+            if (shown && !typing && !settings) {
                 float x = 0, y = 0;
                 bool held = false;
                 if (ReadCursor(&x, &y, &held)) {
@@ -5532,145 +5301,6 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 g_page.SetSubView(set_row >= 0);   // (B: back to the rows)
             }
             if (set_row != g_set_row.load()) g_set_row = set_row, g_live_poke = true;
-            // Settings and look (View::kMenu): the rows choose co-op's menu's page (the game's cursor on one shows it
-            // on the list); Right or A goes into the list; there up and down move co-op's menu's selection, Left and
-            // Right change a choice, A does the row; B gives the pad back to the rows (or closes a colour's mixer
-            // first). The mouse picks a line by moving onto it; a click is its A (on a choice's arrow: that way); a
-            // click on the header's left or right half shows the rows before or after.
-            const bool menu = shown && !typing && !settings && false && !mv.typing;
-            if (menu) {
-                const bool right = (bdown & (kPadRight | kPadStickRight)) != 0, left = (bdown & (kPadLeft | kPadStickLeft)) != 0;
-                const bool up = (bdown & (kPadUp | kPadStickUp)) != 0, down = (bdown & (kPadDown | kPadStickDown)) != 0;
-                const std::uint64_t now = NowMs();
-                bool list = g_menu_list.load();
-                // (the page follows the game's cursor only once it moves to another row: where it was as the view
-                // came (the view's own row: in a session row 4, Local co-op's) or as the list gave the pad back (the row
-                // it was on all along) is no choice: a test run opened Co-op settings after a click on the header)
-                // (menu-parity-0119, a lane shot: Multiplayer > Local co-op showed Customize Link: the game puts its
-                // cursor back on row 0 a frame or two after the view comes, and that step was taken as a choice. Until
-                // the pad steps or kFocusSettleMs pass, a move of the game's own is only noted, not followed.)
-                static std::uint64_t focus_reset_ms = 0;
-                constexpr std::uint64_t kFocusSettleMs = 500;
-                const int focused = FocusedRow();
-                if (g_menu_focus_reset.exchange(false)) g_menu_focus_seen = focused, focus_reset_ms = now;
-                const bool settled = up || down || now - focus_reset_ms >= kFocusSettleMs;
-                if (!list && focused != g_menu_focus_seen && !settled) g_menu_focus_seen = focused;
-                if (!list && focused != g_menu_focus_seen) {
-                    g_menu_focus_seen = focused;
-                    if (focused >= 0 && focused < kMenuTabs && focused != g_menu_tab.load()) {
-                        g_menu_tab = focused, g_menu_top = 0, g_live_poke = true;   // (FollowMenu opens its page)
-                    }
-                }
-                if (!list) {
-                    if (right) list = true, g_page.Sound(CoopMenuNav::kSoundMove);
-                } else {
-                    // (one cursor model, coop_menu_nav.h: a held Up or Down repeats but never goes round; the move
-                    // sound only when something moves: a row, or a choice that can go that way)
-                    const int n = static_cast<int>(mv.rows.size());
-                    const bool at = mv.selected >= 0 && mv.selected < n;
-                    const auto pick = [&](int i) {
-                        const auto kind = mv.rows[static_cast<std::size_t>(i)].kind;
-                        return kind != CoopPauseMenu::RowKind::kHeading && kind != CoopPauseMenu::RowKind::kNote;
-                    };
-                    const bool rep_up = (brep & (kPadUp | kPadStickUp)) != 0, rep_down = (brep & (kPadDown | kPadStickDown)) != 0;
-                    const bool go_up = up && at && (!rep_up || CoopMenuNav::CanStep(mv.selected, -1, n, pick));
-                    const bool go_down = down && at && (!rep_down || CoopMenuNav::CanStep(mv.selected, 1, n, pick));
-                    const CoopPauseMenu::Row* sel = at ? &mv.rows[static_cast<std::size_t>(mv.selected)] : nullptr;
-                    const bool sideways = sel != nullptr && !sel->fixed &&
-                                          ((sel->kind == CoopPauseMenu::RowKind::kChoice && ((left && sel->left) || (right && sel->right))) ||
-                                           (sel->kind == CoopPauseMenu::RowKind::kToggle && (left || right)));
-                    if (go_up) menu_events.push_back({HOS_COOP_MENU_UP, 0, 0});
-                    if (go_down) menu_events.push_back({HOS_COOP_MENU_DOWN, 0, 0});
-                    if (left) menu_events.push_back({HOS_COOP_MENU_LEFT, 0, 0});
-                    if (right) menu_events.push_back({HOS_COOP_MENU_RIGHT, 0, 0});
-                    const bool row_moves = (go_up && CoopMenuNav::Step(mv.selected, -1, n, true, pick) != mv.selected) ||
-                                           (go_down && CoopMenuNav::Step(mv.selected, 1, n, true, pick) != mv.selected);
-                    if (row_moves || sideways) g_page.Sound(CoopMenuNav::kSoundMove);
-                }
-                // The mouse. Longshot's mouse does not press A on the list's lines (it presses A only as a click takes
-                // its focus onto a button), so a click on a line is the module's: pressed and let go on the same line.
-                // The A Longshot does send for a click (the focus coming onto a line, or onto Link's side) is not the
-                // pad's: kept from co-op's menu while the button is down and a moment after (a review: the same click
-                // stepped a choice twice; a part's mixer opened under the click, a test run 2026-11-20).
-                float x = 0, y = 0;
-                bool held = false;
-                if (ReadCursor(&x, &y, &held)) {
-                    const int line = LineAt(x, y);   // (0 the header, 1.. the rows)
-                    const int mrow = line >= 1 ? g_menu_line_row[static_cast<std::size_t>(line)].load() : -1;
-                    const bool pick = line >= 1 && g_menu_line_pick[static_cast<std::size_t>(line)].load() && mrow >= 0;
-                    const bool moved = std::abs(x - g_cells_mouse_x) > 2 || std::abs(y - g_cells_mouse_y) > 2;
-                    g_cells_mouse_x = x, g_cells_mouse_y = y;
-                    if (moved && pick && (!list || mrow != mv.selected)) {
-                        menu_events.push_back({HOS_COOP_MENU_SELECT, mrow, 0});
-                        list = true;
-                        g_page.Sound(CoopMenuNav::kSoundMove);
-                    }
-                    if (moved && line < 0 && list && RowAt(ReadRowBoxes(now), x, y) >= 0) list = false;   // (onto the rows)
-                    if (held && !g_cells_held) {
-                        g_cells_press = line;
-                        // (Customize Link: a drag that starts right of the list, on Link, turns him)
-                        const RowBox head = HeadBox();
-                        g_model_dragging = g_menu_tab.load() == 0 && head.shown && line < 0 && x > head.x1 + 40.0f;
-                        g_model_drag_x = x;
-                    }
-                    if (held && (line >= 0 || g_model_dragging)) g_menu_click_ms = now;
-                    if (held && g_model_dragging) {
-                        g_model_drag = g_model_drag.load() + (x - g_model_drag_x) * kModelDragTurn;
-                        g_model_drag_x = x;
-                    }
-                    if (!held) g_model_dragging = false;
-                    if (!held && g_cells_held && line >= 0 && line == g_cells_press) {
-                        g_menu_click_ms = now;
-                        if (line == 0) {   // (the header: the rows before or after, a page's worth)
-                            const RowBox head = HeadBox();
-                            const int dir = x < (head.x0 + head.x1) / 2 ? -1 : 1;
-                            g_menu_top = std::max(0, g_menu_top.load() + dir * g_menu_per_page.load());
-                            list = false;
-                            g_page.Sound(CoopMenuNav::kSoundDecide), g_live_poke = true;
-                        } else if (pick) {
-                            const std::array<RowBox, kCells> boxes = ReadCellBoxes();
-                            const RowBox b = line - 1 < kCells ? boxes[static_cast<std::size_t>(line - 1)] : LastLineBox();
-                            const float cx = (b.x0 + b.x1) / 2, scale = (b.x1 - b.x0) / 1880.0f;
-                            const float to_left = std::abs(x - (cx + kArrowLeftX * scale)), to_right = std::abs(x - (cx + kArrowRightX * scale));
-                            const int side = to_left < kArrowReach * scale ? -1 : to_right < kArrowReach * scale ? 1 : 0;
-                            if (side != 0) {
-                                menu_events.push_back({HOS_COOP_MENU_CLICK, mrow, side});   // (an arrow: that way)
-                            } else {   // (elsewhere on the row: as A on it: a part's mixer, a switch turned)
-                                menu_events.push_back({HOS_COOP_MENU_SELECT, mrow, 0});
-                                menu_events.push_back({HOS_COOP_MENU_CONFIRM, 0, 0});
-                            }
-                            list = true;
-                            g_page.Sound(CoopMenuNav::kSoundDecide);
-                        }
-                    }
-                    g_cells_held = held;
-                }
-                // (Longshot's A for a click on the list or on Link: not one. A click on the page's rows is Longshot's
-                // own A, as ever)
-                if ((held && (g_cells_press >= 0 || g_model_dragging)) || now - g_menu_click_ms < 400) decide = false;
-                if (decide && list) {   // (the pad's A: the selected row's)
-                    menu_events.push_back({HOS_COOP_MENU_CONFIRM, 0, 0});
-                    g_page.Sound(CoopMenuNav::kSoundDecide);
-                    decide = false;
-                }
-                if (list) {   // (the rows' cursor stays: left and right too, or they took it onto the list or back)
-                    out &= ~(kPadUp | kPadDown | kPadStickUp | kPadStickDown | kPadLeft | kPadRight | kPadStickLeft | kPadStickRight);
-                }
-                // (the game's cursor on a line of the list, where Longshot's mouse put it: left there while the list
-                // has the pad, its line the one picked. A Left each time sent it onto the page's row beside that line,
-                // another page, so the mouse over the list bounced to the rows, a tester. Only the rows' own up and
-                // down with the cursor still there take it back first)
-                if (const std::string on = FocusedShownName(); !list && (up || down) && on.rfind("Pa_List_", 0) == 0 &&
-                                                               now - g_list_focus_fix_ms > 300) {
-                    g_list_focus_fix_ms = now;
-                    out = (out & ~(kPadUp | kPadDown | kPadStickUp | kPadStickDown)) | kPadLeft;
-                }
-                if (list != g_menu_list.load()) {
-                    if (!list) g_menu_focus_seen = FocusedRow();   // (the rows have the pad: their cursor where it is)
-                    g_menu_list = list, g_live_poke = true;
-                }
-                if (!menu_events.empty()) g_live_poke = true;
-            }
             // The Multiplayer page's details list (DetailLines, on the main and Session views) is the game's Options
             // rows, its buttons: Longshot's mouse puts the game's cursor on the one under it. Nothing there to pick: an
             // A there is no row's (the rows' last focused one would have been taken). The cursor is left there (a Left
@@ -5680,10 +5310,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             if (shown && !typing && !settings) on_list = FocusedShownName().rfind("Pa_List_", 0) == 0;
             if (decide) {
                 const int clicked = g_mouse_rows.TakeClicked(NowMs());
-                if (clicked < 0 && cell >= 0) {
-                    pick_cell = cell;   // (A on a cell)
-                    decide = false;
-                } else if (clicked < 0 && on_list) {
+                if (clicked < 0 && on_list) {
                     // (A on a line of the details: that line's own action, else nothing; Act reads which. The
                     // browser's heading clicked: ours (its page or Refresh), not Longshot's A for it)
                     const std::string name = FocusedShownName();
@@ -5693,15 +5320,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     row = clicked >= 0 ? clicked : FocusedRow();   // (under the lock: the pages screen is the updates')
                     row_clicked = clicked >= 0;
                     if (clicked == MouseRows::kOffRows) decide = false;   // (a click off our rows: no row's A)
-                    if (clicked >= 0 && cell >= 0) g_cell = -1, g_live_poke = true;   // (a row clicked: the rows' pad)
                 }
             }
             if (settings && g_page.TakeBack()) {
                 g_set_row = -1, g_live_poke = true;   // (B in the settings list: the rows have the pad again)
-            } else if (g_page.TakeBack()) {
-                if (cell >= 0) {
-                    g_cell = -1, g_live_poke = true;   // (B in the cells: the rows have the pad again)
-                }
+            } else {
+                static_cast<void>(g_page.TakeBack());   // (G3b: no cells of a view to go back from)
             }
             if (!g_page.Shown()) g_customize_direct = false;
             if (!shown) g_set_row = -1;
@@ -5713,15 +5337,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         if (stick != nullptr) g_model_spin = shown ? static_cast<float>(stick[2]) / 32767.0f : 0.0f;   // (Link's turn)
         if (!shown && stick != nullptr &&
             CoopPauseTab::MenuKeysOn(false, minus_tab, g_page.Typing(),
-                                     false ||
-                                         minus_tab == static_cast<int>(MinusPage::kMultiplayer),
+                                     minus_tab == static_cast<int>(MinusPage::kMultiplayer),
                                      mv.typing)) {
             stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;   // (row 297: the - menu's keys have the pad, not the game)
         }
         if (shown && stick != nullptr) {
             stick[0] = 0, stick[2] = 0, stick[3] = 0;   // (only the left stick's up and down: the game's cursor over our rows)
-            if (typing || g_cell.load() >= 0 || (g_page.Which() == 1 && g_set_row.load() >= 0) ||
-                (false && (g_menu_list.load() || mv.typing))) {
+            if (typing || g_cell.load() >= 0 || (g_page.Which() == 1 && g_set_row.load() >= 0)) {
                 stick[1] = 0;
             }
         }
@@ -5809,7 +5431,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         if (!minus_mods) FollowMods(false);
         const bool tree_now = !shown && minus_tab == static_cast<int>(MinusPage::kMultiplayer);
         if (tree_now) g_tree_ms = NowMs();
-        FollowMenu(shown || minus_tab >= 0, tree_now);
+        FollowMenu(tree_now);
         for (const MenuEvent& e : menu_events) CoopPause::NativeInput(e.event, e.arg, e.arg2);
         for (const std::uint32_t k : menu_keys) CoopPause::Key(k, false);
         for (const std::uint32_t c : menu_chars) CoopPause::Char(c);
@@ -6107,7 +5729,7 @@ std::string TestState() {
     return fmt::format("menu={} pages_state={} pages_page={} shown={} which={} view={} typing={} cell={} set_row={} "
                        "set_category={} focused={} to_title={} kb={} online={} pouch={}",
                        menu ? 1 : 0, menu ? g_pages_seen_state.load() : -1, menu ? g_pages_seen_page.load() : -1,
-                       g_page.Shown() ? 1 : 0, g_page.Which(), g_view.load(), g_page.Typing(), g_cell.load(),
+                       g_page.Shown() ? 1 : 0, g_page.Which(), 0 /* view: G3b, the main one only */, g_page.Typing(), g_cell.load(),
                        g_set_row.load(), g_set_category.load(), menu ? FocusedShownName() : std::string("-"),
                        g_to_title.load(), !g_menu_typing_lines.empty() || g_page.Typing() >= 0 ? 1 : 0, g_online.load() ? 1 : 0,
                        g_test_pouch.load()) + pads + mpart;

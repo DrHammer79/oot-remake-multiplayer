@@ -768,12 +768,7 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         }
         return false;
     };
-    const View views[] = {View::kMain, View::kPlayers, View::kLetIn, View::kJoin, View::kSession, View::kPlayer,
-                          View::kPlayerHost, View::kLan, View::kLanGame, View::kPassword, View::kMenu, View::kHost, View::kChat};
     for (const SessionView& v : states) {
-        for (const View view : views) {
-            for (const std::string& row : RowTexts(view, v)) CHECK_MESSAGE(!english(row), row);
-        }
         for (const MinusPage page : {MinusPage::kMultiplayer, MinusPage::kLobby}) {
             for (const std::string& row : RowTexts(page, v)) CHECK_MESSAGE(!english(row), row);
         }
@@ -1026,50 +1021,29 @@ TEST_CASE("coop i18n (own text): the title's buttons and the typing look keep a 
     CHECK(look.texts[static_cast<std::size_t>(CoopTitleNative::Key::kLetter)].rfind("字母", 0) == 0);
 }
 
-TEST_CASE("coop i18n (own text): the Players view's player rows are names, not lines of the table") {
-    const Hans hans;
-    CoopPauseTab::SessionView v;
-    v.names = {"Link", "Saria (host)", "Link (you)"};
-    const std::vector<std::string> rows = CoopPauseTab::RowTexts(CoopPauseTab::View::kPlayers, v);
-    CHECK(rows[0] == "Link");              // (not 林克)
-    CHECK(rows[1] == "Saria（房主）");     // (what is added after the name is the table's)
-    CHECK(rows[2] == "Link（你）");
-    CHECK(rows[CoopPauseTab::kRows - 1] == CoopI18n::Tr("Back"));
-}
-
 TEST_CASE("coop i18n (own text): the details list and the browser's list keep a room's, a host's and a game's own name") {
     const Hans hans;
     CoopPauseTab::SessionView idle;
     idle.s.auto_rejoin = true;
     idle.room_name = "Link";
-    std::vector<CoopPauseTab::ListLine> d = CoopPauseTab::DetailLines(CoopPauseTab::View::kMain, idle);
+    std::vector<CoopPauseTab::ListLine> d = CoopPauseTab::DetailLines(idle);
     CHECK(d[1].name == "房间名");
     CHECK(d[1].value == "Link");
     CHECK(d[1].own_value);   // (the module draws the lines as they are)
     idle.room_name = "On";
-    CHECK(CoopPauseTab::DetailLines(CoopPauseTab::View::kMain, idle)[1].value == "On");
+    CHECK(CoopPauseTab::DetailLines(idle)[1].value == "On");
     idle.room_name.clear();
-    CHECK(CoopPauseTab::DetailLines(CoopPauseTab::View::kMain, idle)[1].value == "无");   // (the placeholder is ours)
+    CHECK(CoopPauseTab::DetailLines(idle)[1].value == "无");   // (the placeholder is ours)
 
     CoopPauseTab::SessionView hosting;
     hosting.s.hosting = true;
     hosting.s.in_one = true;
     hosting.room = "Kokiri Forest";
     hosting.players = 1;
-    d = CoopPauseTab::DetailLines(CoopPauseTab::View::kMain, hosting);
+    d = CoopPauseTab::DetailLines(hosting);
     CHECK(d[1].name == CoopI18n::Tr("Room"));
     CHECK(d[1].value == "Kokiri Forest");   // (a place of the game's, but this one is the player's room name)
 
-    CoopPauseTab::SessionView browse;
-    browse.s.online = true;
-    browse.relay_set = true;
-    browse.s.online_listed = 2;
-    browse.online_list = {CoopPauseTab::ListLine{"Link", "Public game", CoopPauseTab::RowAction::kNone, false, true, true},
-                          CoopPauseTab::ListLine{"On", "Full", CoopPauseTab::RowAction::kNone, false, true, true}};
-    const std::vector<CoopPauseTab::ListLine> lines = CoopPauseTab::ListLines(browse);
-    CHECK(lines[1].name == "Link");   // (a room called Link)
-    CHECK(lines[2].name == "On");
-    CHECK(lines[1].own_name);
 }
 
 TEST_CASE("coop i18n (own text): the Lobby tab's players and hosts are shown as they are") {
@@ -1103,58 +1077,6 @@ TEST_CASE("coop i18n (own text): the Lobby tab's players and hosts are shown as 
         named = named || line.name == "On";
     }
     CHECK(named);
-}
-
-TEST_CASE("coop i18n (own text): a line built around a name takes the template only, the name goes in as it is") {
-    const Hans hans;
-    // The names that are also words of the table, or places of the game, or read like the end of a line.
-    for (const char* name : {"Link", "On", "Saria", "Hyrule Field", "Kokiri Forest", "x left", "2 items", "Someone"}) {
-        CAPTURE(name);
-        CHECK(CoopI18n::TrAround("Let in ", name) == std::string("放行 ") + name);
-        CHECK(CoopI18n::TrAround("", name, " (you)") == std::string(name) + "（你）");
-        // (the same lines as Tr() of the finished line, for the names no word or place of the game reads like)
-    }
-    CHECK(CoopI18n::TrAround("Let in ", "Saria") == CoopI18n::Tr("Let in Saria"));
-    // Tr() itself keeps a name that is a word or a place as it is, in the chat's notices and the shapes
-    CHECK(CoopI18n::Tr("Link joined") == "Link 加入了");
-    CHECK(CoopI18n::Tr("On left") == "On 离开了");
-    CHECK(CoopI18n::Tr("Hyrule Field joined") == "Hyrule Field 加入了");
-    CHECK(CoopI18n::Tr("Let in Hyrule Field") == "放行 Hyrule Field");
-    CHECK(CoopI18n::Tr("Let in Link") == "放行 Link");
-    CHECK(CoopI18n::Tr("teleport: Link is coming to you") == CoopI18n::TrAround("teleport: ", "Link", " is coming to you"));
-    CHECK(CoopI18n::Tr("teleport: Link is coming to you").find("林克") == std::string::npos);
-    // The game's own stand-ins for no name are still the table's words, and a scene the game names is still translated.
-    CHECK(CoopI18n::Tr("Someone joined") == "某人 加入了");
-    CHECK(CoopI18n::Tr("teleport: stopped: you left Hyrule Field") == "传送：已停下：你离开了 海拉鲁平原");
-    CHECK(CoopI18n::Tr("teleport: Hyrule Field is coming to you").find("海拉鲁平原") == std::string::npos);   // (a player's name)
-
-    // The page's rows built around a name (Let in, Refuse, Teleport to, Kick, Joined, Room, Your game ...)
-    CoopPauseTab::SessionView v;
-    v.s.hosting = true;
-    v.asking = {"Link"};
-    std::vector<std::string> rows = CoopPauseTab::RowTexts(CoopPauseTab::View::kLetIn, v);
-    CHECK(rows[0] == "放行 Link");
-    CHECK(rows[1] == CoopI18n::TrAround("Refuse ", "Link"));
-    CHECK(rows[1].find("林克") == std::string::npos);
-    v.asking = {"Hyrule Field"};
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kLetIn, v)[0] == "放行 Hyrule Field");
-    CoopPauseTab::SessionView who;
-    who.s.player = 2;
-    who.player_name = "Link";
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kPlayer, who)[0] == CoopI18n::TrAround("Teleport to ", "Link"));
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kPlayer, who)[0].find("林克") == std::string::npos);
-    who.s.player = 1;
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kPlayer, who)[0] == "Link（你）");
-    CoopPauseTab::SessionView in;
-    in.s.in_one = true;
-    in.host_name = "Link";
-    in.room = "On";
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kSession, in)[0] == CoopI18n::TrAround("Joined ", "Link"));
-    CoopPauseTab::SessionView room;
-    room.s.hosting = true;
-    room.s.in_one = true;
-    room.room = "On";
-    CHECK(CoopPauseTab::RowTexts(CoopPauseTab::View::kSession, room)[1] == CoopI18n::TrAround("Copy room: ", "On"));
 }
 
 TEST_CASE("coop i18n: native rows show a table only when the game's own font set has its letters (row 139)") {
@@ -1355,14 +1277,4 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint != first.hint);
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
-}
-
-TEST_CASE("coop i18n (row 339b, 2b): the copy's confirm and the Let in title have their Chinese") {
-    for (const char* code : {"zh-Hans", "zh-Hant"}) {
-        const CoopI18n::Lang* zh = ByCode(code);
-        CHECK(CoopI18n::Tr(zh, CoopPauseTab::kCopiedHelp) != std::string(CoopPauseTab::kCopiedHelp));
-        CoopPauseTab::SessionView v;
-        v.asking = {"Saria"};
-        CHECK(CoopI18n::Tr(zh, CoopPauseTab::LetInTitle(CoopPauseTab::View::kLetIn, v)) == "放行 Saria");
-    }
 }
