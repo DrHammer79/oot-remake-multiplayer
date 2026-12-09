@@ -479,10 +479,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const bool pvp_on = CoopPvp::On();
     const proto::HvSettings hv = CoopHvMode::InForce();
     const proto::HvSide my_side = CoopHvSideGame::MySide();
+    const auto pvp_for = [&](std::uint8_t n) {
+        return CoopHvSide::PvpFor(pvp_on, hv, my_side, CoopHvSideGame::SideOf(n));
+    };
     std::uint32_t wants = 0;
     for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
         const bool up = CoopDbno::StateOfPlayer(n) == CoopDbno::State::up;
-        const bool pvp_with = pvp_on || CoopHvSide::PvpWith(hv, my_side, CoopHvSideGame::SideOf(n));
+        const bool pvp_with = pvp_for(n);
         const CoopPvpNative::CopyMode mode{pvp_with, true, pack_pvp, (peers & Bit(n)) != 0, up};
         if (CoopPvpNative::WantedCopy(mode) == CoopPvpNative::CopyActor::pvp) wants |= Bit(n);
     }
@@ -693,7 +696,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 continue;
             }
             CoopPvpNative::GateInput in;
-            in.pvp_on = pvp_on;
+            in.pvp_on = pvp_for(n);
             in.wanted = (wants & Bit(n)) != 0;
             in.kept_off = CoopPvpNative::KeptOff(view_of(n), server_now_us);
             in.mercy = g.mercy.Refuses(server_now_us);
@@ -715,7 +718,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // 1. Ours hitting them: our game's own hit on a _Pvp copy (the walk read its record) is a strike.
     for (const auto& hit : copy_hits) {
         const Shown& v = shown[hit.victim <= proto::kMaxPlayers ? hit.victim : 0];
-        if (!pvp_on || (wants & Bit(hit.victim)) == 0) {
+        if (!pvp_for(hit.victim) || (wants & Bit(hit.victim)) == 0) {
             continue;  // the mode changed under it: the server would drop it too
         }
         const auto strike = CoopPvpNative::MakeStrike(hit, self, g.seq + 1, v.at_us, v.position);
@@ -825,7 +828,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             g.mercy.Since(CoopPvp::LastHurt());  // closes the native gate only (row 388: no mercy refusal)
             const auto d =
-                CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us,
+                CoopPvpNative::DecidePathB(s, a != 0 && pvp_for(a), view, in, g.tables, g.seq_gate, g.mercy, now_us,
                                            &g.native_ledger, legacy_paid, &g.known_counts,
                                            CoopPvpNative::StunGate{CoopPvpStunGame::Refuses(),
                                                                    CoopLiftPlayerGame::Carried(),
