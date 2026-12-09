@@ -42,6 +42,8 @@
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_tiles.h"
+#include "hos_coop_boss_shield.h"
+#include "coop_boss_shield.h"
 #include "hos_coop_pose_world.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -1750,9 +1752,17 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::size_t to = NextWrapBranch(module, from);
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
-    // The game's function always runs (0 at both phases); the byte goes Enemy at phase 0 and back at phase 1, the
-    // held slot per thread (AI queries may run off the main thread), the bodies from the once-a-frame snapshot.
-    CHECK(branch.find("return 1;") == std::string::npos);
+    // The game's function always runs (0 at both phases, never skipped): a slot on another player's PARKED body reads
+    // our Link's root and Player during the call (fix-owner5c-u4 round 3, EnterParked, tried first), else the byte goes
+    // Enemy for the held player's shown body; phase 1 puts back either. The held slot per thread (AI queries may run
+    // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
+    const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
+    REQUIRE(parked != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
+    CHECK(parked < branch.find("CoopNaviPos::Enter("));
+    CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
+    CHECK(branch.find("AnswerParked") == std::string::npos);  // round 2's manager-place branch is gone
     CHECK(branch.find("thread_local CoopNaviPos::Held held;") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Leave(read, write, held)") != std::string::npos);
@@ -1760,7 +1770,11 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
+    CHECK(objects.find("NaviPosBodies(guest, on, player);") != std::string::npos);  // once a frame (fix-owner5c-u4)
+    CHECK(objects.find("CoopNaviPos::TheParked().Publish(parked, own)") != std::string::npos);  // round 2
+    CHECK(objects.find("CoopNaviPos::TheLinkPlace().Publish(root);") != std::string::npos);  // round 3
+    CHECK(objects.find("if (n == held) add(shown, n, aim, false);") != std::string::npos);  // the aim body only (item 2)
+    CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -2692,30 +2706,22 @@ TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's 
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
     CHECK(tab.find("if (g_players_to_main.load()) OpenLongshotMenu();") != std::string::npos);   // (old pack: as before)
     CHECK(tab.find("ShowRunPage(g_run_page.exchange(-1));") != std::string::npos);   // (F1: main, or a test's page)
-    // F1's run with no page, or a page the - menu has no view of (G2b's Your game / Invite / Game rules, dae2621f6), ends on
-    // the Multiplayer tab's main view: ShowRunPage's default branch logs the page it could not show and sets kMain, and
-    // nothing else; a Co-op settings group (set-you .. set-game) goes to Settings and look with FollowMenu's NativeGo.
+    // F1's run with no page, or any page (design-menu-ux G3b: the old views are gone): the page opens in the Multiplayer
+    // tab's tree, as its button opens it. ShowRunPage hands it to TreeFollow (g_tree_go), which opens it once co-op's
+    // menu is on the tab: NativeGo and the list has the pad (Customize Link with Character Select: its screen).
     const std::size_t run = tab.find("void ShowRunPage(int page) {");
     REQUIRE(run != std::string::npos);
-    const std::size_t run_end = tab.find("\n}\n", run);
-    REQUIRE(run_end != std::string::npos);
-    const std::string run_body = tab.substr(run, run_end - run);
-    const std::size_t dflt = run_body.find("    default:");
-    REQUIRE(dflt != std::string::npos);
-    const std::size_t dflt_end = run_body.find("break;", dflt);
-    REQUIRE(dflt_end != std::string::npos);
-    const std::string dflt_body = run_body.substr(dflt, dflt_end - dflt);
-    CHECK(dflt_body.find("SetView(View::kMain);") != std::string::npos);
-    CHECK(dflt_body.find("SetView(View::k", dflt_body.find("SetView(View::kMain);") + 1) == std::string::npos);
-    CHECK(dflt_body.find("F1: no - menu view of the {} page: its main view") != std::string::npos);
-    CHECK(dflt_body.find("g_menu_go") == std::string::npos);   // (main: no group page after it)
-    const std::size_t groups = run_body.find("    case P::kSetYou:");
-    REQUIRE(groups != std::string::npos);
-    const std::string groups_body = run_body.substr(groups, run_body.find("break;", groups) - groups);
-    CHECK(groups_body.find("g_menu_go = page;") != std::string::npos);
-    CHECK(groups_body.find("SetView(View::kMenu);") != std::string::npos);
-    CHECK(run_body.find("g_menu_go = -1;") < groups);   // (every other page clears an older group)
-    CHECK(tab.find("SetView(View::kPlayers);") != std::string::npos);                     // (F6)
+    const std::string run_body = tab.substr(run, tab.find("\n}\n", run) - run);
+    CHECK(run_body.find("g_tree_go = static_cast<int>(go);") != std::string::npos);
+    CHECK(run_body.find("SetView") == std::string::npos);
+    const std::size_t follow = tab.find("void TreeFollow() {");
+    REQUIRE(follow != std::string::npos);
+    const std::string follow_body = tab.substr(follow, tab.find("\n}\n", follow) - follow);
+    CHECK(follow_body.find("if (const int go = g_tree_go.exchange(-1); go >= 0) {") != std::string::npos);
+    CHECK(follow_body.find("CoopPause::NativeGo(page);") != std::string::npos);
+    CHECK(follow_body.find("g_page.MinusEnterList();") != std::string::npos);
+    CHECK(tab.find("g_lobby_want = 1;") != std::string::npos);   // (F6: the Lobby tab's Players page)
+    CHECK(tab.find("View::k") == std::string::npos);   // (G3b: the old views are gone, one home per thing)
 }
 
 TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's rule (C #145, f9f3b9c26 gate)") {
@@ -2735,10 +2741,7 @@ TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's 
     CHECK(body.find("OpenAsPlayer(at);") != std::string::npos);
     CHECK(body.find(" Open(") == std::string::npos);   // (no page word goes to Longshot's tab past the rule)
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
-    for (const char* view : {"case P::kJoin: SetView(View::kJoin)", "case P::kHost: SetView(View::kHost)",
-                             "SetView(View::kLan);", "if (MenuTabPage(tab) != static_cast<P>(page)) continue;"}) {
-        CHECK(tab.find(view) != std::string::npos);
-    }
+    CHECK(tab.find("g_tree_go = static_cast<int>(go);") != std::string::npos);   // (every page word: the tree's page, G3b)
 }
 
 TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call into no screen that is not live") {
@@ -2789,7 +2792,7 @@ TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call i
     CHECK(early < body.find("ApplyPages(ctx, pages, page_only);"));
     const std::size_t live = body.find("LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {");
     REQUIRE(live != std::string::npos);
-    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow(ViewShown()));"));
+    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow());"));
 }
 
 TEST_CASE("hookshot: chartab-0121: Character Select's Customize keys get their texts from the module before they count as shown") {
@@ -3001,6 +3004,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // G5: a line per open, capped; no once-a-session gate.
     CHECK(src.find("g_said_kinds") == std::string::npos);
     CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
+    // Phase 2: a held row the game shows again is hidden again and said (the check of the read: the fills' visible bit
+    // is ours), and the + menu's page changes are said with what we hold hidden; a menu's own screen has no lone line.
+    CHECK(src.find(": the game showed it again: hidden again (said once a session)") != std::string::npos);
+    CHECK(src.find("SayLine(std::string(\"coop: pause world: menu page change\") + PlusLook(ctx)") != std::string::npos);
+    CHECK(src.find("kPictureScreens[s].with != MenuKind::kNone) continue;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
@@ -3196,4 +3204,40 @@ TEST_CASE("hookshot: patch-v4 0028 (design-longshot4-install A3 4+5): coop.ini p
     const std::string i18n = ReadFile(kRepo / "hookshot" / "src" / "coop_i18n.cpp");
     CHECK(i18n.find("CoopGameSetting::Line(\"game_language\")") != std::string::npos);
     CHECK(i18n.find("CoopGameSetting::LineWith(line, \"menu_language\")") != std::string::npos);
+}
+
+TEST_CASE("hookshot: Twinrova's Mirror Shield query (patch 0083, patches-v4 0037) is wrap 13, a copy answers its player's state") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0083-coop-boss-shield-wrap.patch");
+    CHECK(NewFile(patch, "host/hos_coop_boss_shield.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_boss_shield.h"));
+    // Free in the one wrap space: 12 is 0082's, 13-15 were unused (16-23 the pads').
+    CHECK(HOS_COOP_WRAP_BOSS_SHIELD == HOS_COOP_WRAP_POSE_WORLD + 1);
+    CHECK(patch.find("+    (13, 0x3062350, (0xd503237f, 0xd10103ff, 0xa9027bfd, 0xf9001bf3)),") != std::string::npos);
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0037-coop-v4-boss-shield-wrap.patch");
+    CHECK(v4.find("+wrapper = \"hos_coop_wrap_13\"") != std::string::npos);
+    CHECK(v4.find("+builds.e0f3ccfa = { fn = \"f_83082350\" }") != std::string::npos);
+    CHECK(v4.find("+COOP_WRAPPER(13)") != std::string::npos);
+    CHECK(v4.find("+                                    (1ull << 13);") != std::string::npos);
+    CHECK(v4.find("+coop.wrap.bossShield\tcore") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id == HOS_COOP_WRAP_BOSS_SHIELD) {") != std::string::npos);
+    CHECK(module.find("CoopBossShield::Answer(CoopBossShield::TheTable(), copy, game)") != std::string::npos);
+    const std::string puppets = ReadFile(kRepo / "lichii" / "hook" / "coop_puppet.cpp");
+    CHECK(puppets.find("CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);") != std::string::npos);
+
+    CoopBossShield::Table t;
+    CHECK(CoopBossShield::Answer(t, 0, 7) == 7u);  // our Link or an enemy: the game's own
+    CHECK(CoopBossShield::Answer(t, 2, 7) == 7u);  // P2 sent nothing (an older build): the game's own
+    t.Set(2, 3u);
+    CHECK(CoopBossShield::Answer(t, 2, 0) == 3u);  // P2's copy: P2's shield
+    CHECK(CoopBossShield::Answer(t, 3, 0) == 0u);
+    CHECK(CoopBossShield::Answer(t, 0, 1) == 1u);
+    t.Set(2, std::nullopt);  // a sample without it forgets
+    CHECK(CoopBossShield::Answer(t, 2, 5) == 5u);
+    t.Set(0, 9u);   // no such player
+    t.Set(17, 9u);
+    CHECK_FALSE(t.Get(0).has_value());
+    CHECK_FALSE(t.Get(17).has_value());
+    t.Set(16, 1u);
+    t.Clear();
+    CHECK_FALSE(t.Get(16).has_value());
 }

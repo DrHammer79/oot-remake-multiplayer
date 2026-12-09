@@ -109,6 +109,16 @@ class CompareDigest(unittest.TestCase):
         code, out = self.run_tool(["x"], ["y"])
         self.assertEqual(code, 2)
         self.assertIn("NOTHING COMPARED", out)
+        self.assertIn("no digest lines: the game ran without HOS_LOG_ALL=1", out)
+
+    def test_debug_marked_digest_lines_are_read(self):
+        # log-quiet phase 2: digest lines go out as debug lines ("[debug] coop: digest:" on a patched game,
+        # "debug: coop: digest:" on an older one); both are read as before.
+        a = [room(t, "S", 1).replace("coop: digest:", "[debug] coop: digest:") for t in range(0, 10000, 2000)]
+        b = [room(t, "S", 2).replace("coop: digest:", "debug: coop: digest:") for t in range(0, 10000, 2000)]
+        code, out = self.run_tool(a, b)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("no digest lines", out)
 
     def test_key_items_mask_difference_is_a_desync(self):
         # Row 223: the key-item entry. B lacks a song A holds (masks differ) for longer than --hold: a DESYNC that
