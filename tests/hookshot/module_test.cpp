@@ -42,6 +42,8 @@
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
 #include "hos_coop_boss_tiles.h"
+#include "hos_coop_boss_shield.h"
+#include "coop_boss_shield.h"
 #include "hos_coop_pose_world.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -3197,4 +3199,40 @@ TEST_CASE("hookshot: patch-v4 0028 (design-longshot4-install A3 4+5): coop.ini p
     const std::string i18n = ReadFile(kRepo / "hookshot" / "src" / "coop_i18n.cpp");
     CHECK(i18n.find("CoopGameSetting::Line(\"game_language\")") != std::string::npos);
     CHECK(i18n.find("CoopGameSetting::LineWith(line, \"menu_language\")") != std::string::npos);
+}
+
+TEST_CASE("hookshot: Twinrova's Mirror Shield query (patch 0083, patches-v4 0037) is wrap 13, a copy answers its player's state") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0083-coop-boss-shield-wrap.patch");
+    CHECK(NewFile(patch, "host/hos_coop_boss_shield.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_boss_shield.h"));
+    // Free in the one wrap space: 12 is 0082's, 13-15 were unused (16-23 the pads').
+    CHECK(HOS_COOP_WRAP_BOSS_SHIELD == HOS_COOP_WRAP_POSE_WORLD + 1);
+    CHECK(patch.find("+    (13, 0x3062350, (0xd503237f, 0xd10103ff, 0xa9027bfd, 0xf9001bf3)),") != std::string::npos);
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0037-coop-v4-boss-shield-wrap.patch");
+    CHECK(v4.find("+wrapper = \"hos_coop_wrap_13\"") != std::string::npos);
+    CHECK(v4.find("+builds.e0f3ccfa = { fn = \"f_83082350\" }") != std::string::npos);
+    CHECK(v4.find("+COOP_WRAPPER(13)") != std::string::npos);
+    CHECK(v4.find("+                                    (1ull << 13);") != std::string::npos);
+    CHECK(v4.find("+coop.wrap.bossShield\tcore") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id == HOS_COOP_WRAP_BOSS_SHIELD) {") != std::string::npos);
+    CHECK(module.find("CoopBossShield::Answer(CoopBossShield::TheTable(), copy, game)") != std::string::npos);
+    const std::string puppets = ReadFile(kRepo / "lichii" / "hook" / "coop_puppet.cpp");
+    CHECK(puppets.find("CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);") != std::string::npos);
+
+    CoopBossShield::Table t;
+    CHECK(CoopBossShield::Answer(t, 0, 7) == 7u);  // our Link or an enemy: the game's own
+    CHECK(CoopBossShield::Answer(t, 2, 7) == 7u);  // P2 sent nothing (an older build): the game's own
+    t.Set(2, 3u);
+    CHECK(CoopBossShield::Answer(t, 2, 0) == 3u);  // P2's copy: P2's shield
+    CHECK(CoopBossShield::Answer(t, 3, 0) == 0u);
+    CHECK(CoopBossShield::Answer(t, 0, 1) == 1u);
+    t.Set(2, std::nullopt);  // a sample without it forgets
+    CHECK(CoopBossShield::Answer(t, 2, 5) == 5u);
+    t.Set(0, 9u);   // no such player
+    t.Set(17, 9u);
+    CHECK_FALSE(t.Get(0).has_value());
+    CHECK_FALSE(t.Get(17).has_value());
+    t.Set(16, 1u);
+    t.Clear();
+    CHECK_FALSE(t.Get(16).has_value());
 }
