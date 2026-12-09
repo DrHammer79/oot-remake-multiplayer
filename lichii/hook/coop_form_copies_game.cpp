@@ -1214,13 +1214,10 @@ std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept {
 }
 
 bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std::int32_t> life_after,
-                    std::uint32_t strength, bool on_form) {
+                    std::uint32_t strength, bool on_form, bool guard_on) {
     const auto foe = FoeCopyOf(attacker);
     if (!foe) {
         return false;
-    }
-    if (sum <= 0) {
-        return true;  // (guarded, or its invincible frames: the game took nothing, no PVP_HURT)
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.foe_hit_mutex);
@@ -1231,6 +1228,11 @@ bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std:
         h.life_after = life_after;
         h.strength = strength;
         h.on_form = on_form;
+        if (sum <= 0) {
+            // design-owner5c-u10: the game took nothing (sum <= 0: life after = life before). The victim's game is the
+            // one judge of a form's hit: the miss is said, and a guard is told to the former's game (no flinch there).
+            h.miss = fc::FoeMissWhy(life_after, guard_on);
+        }
         s.foe_hit_queue.push_back(h);
     }
     return true;
@@ -1250,8 +1252,14 @@ std::vector<proto::PvpHurt> TakeFoeHurts() {
             std::lock_guard lock(s.mutex);
             kind = s.copies.FormKindOf(h.player).value_or(std::string());
         }
-        const std::uint32_t n = s.foe_hits.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (n <= 64 || (n & (n - 1)) == 0) {
+        if (h.miss) {
+            static std::uint32_t misses = 0;  // (present thread only)
+            if (const std::uint32_t m = ++misses; m <= 64 || (m & (m - 1)) == 0) {
+                Say(fc::FoeMissLine(h, kind) + (*h.miss == fc::FoeMiss::guard ? " (PVP_HURT guarded; " : " (not sent; ") +
+                    std::to_string(m) + " so far)");
+            }
+        } else if (const std::uint32_t n = s.foe_hits.fetch_add(1, std::memory_order_relaxed) + 1;
+                   n <= 64 || (n & (n - 1)) == 0) {
             Say(fc::FoeHitLine(h, kind) + " (the game's own hit; PVP_HURT; " + std::to_string(n) + " so far)");
         }
         if (const auto hurt = fc::HurtOf(h)) {
