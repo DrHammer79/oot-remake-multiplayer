@@ -452,7 +452,7 @@ struct Counts {
     std::uint64_t owner_move_left = 0;   // row 222: the owner's repeats of a move the copy's own asks run, left out
     std::uint64_t part_holds = 0;  // fix-discord-u16-b1: a copy's owner changes held while a part of it died here
     std::uint64_t part_hold_own = 0;      // fix-discord-u16-b1-3: ... ended because its own game went on
-    std::uint64_t part_held_already = 0;  // fix-discord-u16-b1-3: a held brain verb its own game took meanwhile, left out
+    std::uint64_t part_held_already = 0;  // fix-discord-u16-b1-3: a held brain verb its own game took (or passed) meanwhile, left out
     std::uint64_t brain_applied = 0;  // owner's brain verbs put into a copy
     std::uint64_t brain_came = 0;     // owner's brain verbs a copy took from its queue (a change, or a resync's state);
                                       // one queued and then replaced by a resync is not counted
