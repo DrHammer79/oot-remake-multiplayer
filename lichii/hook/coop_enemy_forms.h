@@ -79,6 +79,7 @@ inline constexpr std::int32_t kWait = 40;
 inline constexpr std::int32_t kAppear = 95;
 inline constexpr std::int32_t kDisappear = 96;
 inline constexpr std::int32_t kBasicAttack = 112;
+inline constexpr std::int32_t kRushAttack = 116;
 inline constexpr std::int32_t kInterruptSmallHit = 134;
 inline constexpr std::int32_t kInterruptDie = 141;
 }  // namespace verb
@@ -408,6 +409,9 @@ public:
     static_assert(kStickDeadZone < kWalkStick && kWalkStick < kRunStick);
     static constexpr std::uint64_t kHoldFrames = 4;
     static constexpr float kAbilityAheadM = 2.0f;
+    // NEXT2-15 row 4: RushAttack runs to its place and stops there; 2 m ahead (or a foe 2 m off) is reached at its
+    // Run_St, so the charge ended in Wait with no hit. Its place is at least this far, through the foe.
+    static constexpr float kRushAheadM = 8.0f;
     // design-forms-0433 F1: an ability's end from the form's own animation: back to a rest clip (Pad::anim_rest) after
     // a non-rest one, or the result word 2 / 3 (Pad::result_done); never before kAnimMinFrames; the kind's count is
     // the upper bound. (The old "frame held 3 calls" / "frame went back" / "command changed" ends are gone: the slot-0

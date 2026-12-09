@@ -1436,6 +1436,28 @@ TEST_CASE("form move P1: the copies hear a locomotion verb once per change, ever
     CHECK(sent.Take(verb::kRun, true));
 }
 
+TEST_CASE("NEXT2-15 row 4: the Moblin's RushAttack runs to a place kRushAheadM off, through a near lock-on foe") {
+    Driver d(Row("CoopForm_Moblin"));
+    Run(d, LinkPad(0.0f), 1, 9);
+    Pad p = LinkPad(0.0f);
+    p.attack = true;
+    auto m = d.Step(p, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRushAttack);
+    REQUIRE(m->place);
+    CHECK((*m->place)[2] == doctest::Approx(Driver::kRushAheadM));
+    Driver e(Row("CoopForm_Moblin"));
+    Run(e, LinkPad(0.0f), 1, 9);
+    Pad q = LinkPad(0.0f);
+    q.attack = true;
+    q.lock_at = std::array<float, 3>{2.0f, 0.0f, 0.0f};  // a foe 2 m to the side
+    m = e.Step(q, 10, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] == doctest::Approx(Driver::kRushAheadM));
+    CHECK((*m->place)[2] == doctest::Approx(0.0f));
+}
+
 TEST_CASE("form move P1: an ability plays with no locomotion asked, then the want on its end frame") {
     const Kind& k = Row("CoopForm_Wolfos");
     REQUIRE(k.attack_frames == 60);

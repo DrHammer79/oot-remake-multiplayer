@@ -161,7 +161,7 @@ TEST_CASE("form copies: a copy is wanted in our scene with our pack, Link hidden
     c.Live(2, 1, true);
     CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
     c.Live(2, 1, false);  // the copy went (the game deleted it)
-    CHECK(c.HideLinkOf().empty());
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});  // (NEXT2-15 R4: a moment for the off and a next form)
     c.Live(2, 1, true);
 
     // Another scene, no scene, an old pack (no copy actor): no copy, Link shown.
@@ -177,6 +177,36 @@ TEST_CASE("form copies: a copy is wanted in our scene with our pack, Link hidden
     Copies k;
     k.Form(On(3, 1, "HyruleField", "Npc_Talon"), 0);
     CHECK(k.Plan(kField, kPack, 0).empty());
+}
+
+TEST_CASE("form copies NEXT2-15 R4: a copy killed here keeps Link hidden through the off to the spirit's form") {
+    Copies c;
+    c.Form(On(2, 1), 0);
+    REQUIRE(c.Plan(kField, kPack, 0).size() == 1);
+    c.Live(2, 1, true, 0);
+    c.Live(2, 1, false, 5000);  // killed on our screen, before its player says anything
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Plan(kField, kPack, 5010);  // (the lost copy is given up for its epoch)
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(Off(2, 1), 5200);
+    c.Plan(kField, kPack, 5200);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Form(On(2, 2), 5220);  // the spirit
+    REQUIRE(c.Plan(kField, kPack, 5220).size() == 1);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+    c.Live(2, 2, true, 5240);
+    CHECK(c.HideLinkOf() == std::set<std::uint8_t>{2});
+
+    // A lost copy with nothing after it: Link shows once the window is out.
+    Copies d;
+    d.Form(On(3, 1), 0);
+    REQUIRE(d.Plan(kField, kPack, 0).size() == 1);
+    d.Live(3, 1, true, 0);
+    d.Live(3, 1, false, 100);
+    d.Plan(kField, kPack, 110);
+    CHECK(d.HideLinkOf() == std::set<std::uint8_t>{3});
+    d.Plan(kField, kPack, 100 + Copies::kBridgeOffMs);
+    CHECK(d.HideLinkOf().empty());
 }
 
 TEST_CASE("form copies: back to Link, a new epoch, a player leaving, silence: the copy goes and Link shows") {
