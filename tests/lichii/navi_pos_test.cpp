@@ -263,11 +263,15 @@ constexpr std::uint64_t kManager = 0x30000;
 constexpr std::uint64_t kLink = 0x50000;
 const std::array<float, 3> kTwinRoot{-2.39f, 607.95f, 3.28f};
 const std::array<float, 3> kLinkRoot{-1.5f, 109.95f, 2.0f};
-std::array<float, 3> Root(const PosMemory& m, std::uint64_t slot) {
+// Round 4: the twin's mode-8 root (slot+0x2c) and attention point (slot+0x68, 0.6 over the root, so ours is too).
+const std::array<float, 3> kTwinRootB{-2.4f, 607.9f, 3.3f};
+const std::array<float, 3> kTwinAttention{-2.39f, 608.55f, 3.28f};
+std::array<float, 3> Point(const PosMemory& m, std::uint64_t at) {
     std::array<float, 3> v{};
-    REQUIRE(m.Read(slot + addr::kSlotRoot, v.data(), sizeof v));
+    REQUIRE(m.Read(at, v.data(), sizeof v));
     return v;
 }
+std::array<float, 3> Root(const PosMemory& m, std::uint64_t slot) { return Point(m, slot + addr::kSlotRoot); }
 struct ParkedFixture {
     PosMemory m;
     Bodies parked;
@@ -276,6 +280,8 @@ struct ParkedFixture {
         parked.Publish({871, 1480}, kOwn);
         Slot(m, kSlot, kActorSlot, kPlayer, 871);
         m.Put(kSlot + addr::kSlotRoot, kTwinRoot);
+        m.Put(kSlot + addr::kSlotRootB, kTwinRootB);
+        m.Put(kSlot + addr::kSlotAttention, kTwinAttention);
         m.Put<float>(kManager + 0xaf0, kTwinRoot[0]);  // her target place: the twin, 500 m up
         m.Put(kLink + addr::kActorPosition, kLinkRoot);
         m.writes = 0;
@@ -314,9 +320,16 @@ TEST_CASE("navi pos round 3: a slot on a parked body is measured from our Link's
         CHECK(f.held.parked);
         CHECK(Root(f.m, kSlot) == kLinkRoot);  // the game's Player branch: her wait place + this root
         CHECK(f.m.Byte(kSlot + addr::kSlotAffiliation) == kPlayer);
-        CHECK(f.m.writes == 1);  // the byte was already Player
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kLinkRoot);  // wait-place mode 8 reads this one
+        const auto attention = Point(f.m, kSlot + addr::kSlotAttention);  // the [sp+60] path reads this one
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(attention[i] == doctest::Approx(kLinkRoot[i] + (kTwinAttention[i] - kTwinRoot[i])));
+        }
+        CHECK(f.m.writes == 3);  // three points; the byte was already Player
         CHECK(f.Leave());
         CHECK(Root(f.m, kSlot) == kTwinRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kTwinRootB);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention) == kTwinAttention);
         CHECK(f.m.Byte(kSlot + addr::kSlotAffiliation) == kPlayer);
         CHECK(f.held.slot == 0);
         float manager_place = 0;  // the manager is never read or written
@@ -336,9 +349,13 @@ TEST_CASE("navi pos round 3: a slot on a parked body is measured from our Link's
         REQUIRE(f.Enter());
         const std::array<float, 3> fresh{9.0f, 9.0f, 9.0f};
         f.m.Put(kSlot + addr::kSlotRoot, fresh);
+        f.m.Put(kSlot + addr::kSlotRootB, fresh);
+        f.m.Put(kSlot + addr::kSlotAttention, fresh);
         f.m.Put<std::uint8_t>(kSlot + addr::kSlotAffiliation, 2);
         CHECK_FALSE(f.Leave());
         CHECK(Root(f.m, kSlot) == fresh);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == fresh);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention) == fresh);
         CHECK(f.m.Byte(kSlot + addr::kSlotAffiliation) == 2);
     }
     SUBCASE("a shown body, our own Link, another kind, an empty list, a null slot: untouched") {
@@ -371,7 +388,29 @@ TEST_CASE("navi pos round 3: a slot on a parked body is measured from our Link's
         f.m.locked.insert(kSlot + addr::kSlotAffiliation);
         CHECK_FALSE(f.Enter());
         CHECK(Root(f.m, kSlot) == kTwinRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kTwinRootB);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention) == kTwinAttention);
         CHECK(f.held.slot == 0);
+    }
+    SUBCASE("round 4: a refused attention write puts both roots back, one point refreshed meanwhile keeps its value") {
+        f.m.locked.insert(kSlot + addr::kSlotAttention);
+        CHECK_FALSE(f.Enter());
+        CHECK(Root(f.m, kSlot) == kTwinRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kTwinRootB);
+        CHECK(f.held.slot == 0);
+        f.m.locked.clear();
+        REQUIRE(f.Enter());
+        const std::array<float, 3> fresh{7.0f, 7.0f, 7.0f};
+        f.m.Put(kSlot + addr::kSlotRootB, fresh);  // a slot refresh wrote mode 8's point during the call
+        CHECK(f.Leave());
+        CHECK(Root(f.m, kSlot) == kTwinRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == fresh);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention) == kTwinAttention);
+    }
+    SUBCASE("round 4: an unreadable point: untouched") {
+        for (std::uint64_t i = 0; i < 12; ++i) f.m.bytes.erase(kSlot + addr::kSlotAttention + i);
+        CHECK_FALSE(f.Enter());
+        CHECK(f.m.writes == 0);
     }
     SUBCASE("one slot held per thread: a second call before phase 1 changes nothing") {
         REQUIRE(f.Enter());
@@ -379,6 +418,20 @@ TEST_CASE("navi pos round 3: a slot on a parked body is measured from our Link's
         CHECK_FALSE(f.Enter(kLinkRoot, kSlot + 0x130));
         CHECK(f.m.writes == writes);
     }
+}
+
+TEST_CASE("navi pos round 4: our Link's matching points (review r3 item 1)") {
+    const std::array<std::array<float, 3>, 3> was{kTwinRoot, kTwinRootB, kTwinAttention};
+    const auto put = PointsFor(kLinkRoot, was);
+    CHECK(put[0] == kLinkRoot);
+    CHECK(put[1] == kLinkRoot);
+    CHECK(put[2][1] == doctest::Approx(kLinkRoot[1] + 0.6f));
+    // A stale attention point (left 500 m away) or a broken one: our Link's root, never carried over.
+    auto stale = was;
+    stale[2] = {kLinkRoot[0], kLinkRoot[1], kLinkRoot[2]};
+    CHECK(PointsFor(kLinkRoot, stale)[2] == kLinkRoot);
+    stale[2] = {0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f};
+    CHECK(PointsFor(kLinkRoot, stale)[2] == kLinkRoot);
 }
 
 TEST_CASE("navi pos round 3: our Link's root snapshot") {

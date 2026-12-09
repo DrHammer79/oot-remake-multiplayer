@@ -45,8 +45,18 @@ namespace addr {
 inline constexpr std::uint64_t kSlotKind = 0x12a;         // u8: 2 = an actor slot
 inline constexpr std::uint64_t kSlotAffiliation = 0xdf;   // u8: the target's affiliation (3 Player, 1 Enemy)
 inline constexpr std::uint64_t kSlotActorId = 0x18;       // u32: the slot's ActorLink (slot+8) id (link+0x10)
-// Round 3: the slot actor's root the Player branch adds her wait place to (c_025.cpp:15128-15133; design-fix-494 P3).
+// The Player branch (byte 3, c_025.cpp f_7100467340 :15100-15127) adds her wait place to ONE of three slot points:
+// - default (L_710046748c :15128) and the [sp+56] path when the manager+0xa98 actor is gone (L_71004677bc :15332):
+//   slot+0x20 = the target's root (refresh c_020.cpp:8912 -> f_710037fb60 :10056-10060 copies actor+0x31c);
+// - wait-place mode 8 (manager+0x1080, or +0xa48 when that reads 15; L_71004677e8 :15343-15346): slot+0x2c = the
+//   target's root again (refresh c_020.cpp:8979-8985, actor+0x31c);
+// - f_7100468560 flag [sp+60] == 1 (L_7100467740 :15301-15304): slot+0x68 = the target's Navi attention point
+//   (attention object +116, refresh c_020.cpp:9172-9179; design-fix-494 P5).
+// Other slot reads on that branch: +0x12a kind and +0xdf byte (the branch pick) and +0xac/+0xb8/+0xc4 (L_7100467510
+// :15161-15163, a unit axis that turns her output direction; a direction, never a place: left alone).
 inline constexpr std::uint64_t kSlotRoot = 0x20;          // 3 x f32
+inline constexpr std::uint64_t kSlotRootB = 0x2c;         // 3 x f32 (mode 8)
+inline constexpr std::uint64_t kSlotAttention = 0x68;     // 3 x f32 ([sp+60] path)
 inline constexpr std::uint64_t kActorPosition = 0x31c;    // actor: 3 x f32, its root (CoopPuppet::addr::kActorPosition)
 }  // namespace addr
 
@@ -123,14 +133,37 @@ inline bool Finite(const std::array<float, 3>& v) {
     return true;
 }
 
+// Round 4: the three slot points the Player branch can read, in Held's order.
+inline constexpr std::array<std::uint64_t, 3> kSlotPoints{addr::kSlotRoot, addr::kSlotRootB, addr::kSlotAttention};
+// The parked body's attention point sits this close to its root at most (a Link body: the point over its head); a
+// larger or broken lift (a stale point) is not carried over: our Link's root is used for it as for the roots.
+inline constexpr float kMaxAttentionLift = 5.0f;
+
+// Our Link's matching value for each slot point: the roots -> our Link's root; the attention point -> our Link's root
+// + the parked body's own lift (attention point - root), the same body shape, so it is our Link's attention point.
+inline std::array<std::array<float, 3>, 3> PointsFor(const std::array<float, 3>& link_root,
+                                                     const std::array<std::array<float, 3>, 3>& was) {
+    std::array<std::array<float, 3>, 3> put{link_root, link_root, link_root};
+    std::array<float, 3> lift{};
+    bool ok = Finite(was[0]) && Finite(was[2]);
+    for (std::size_t i = 0; ok && i < 3; ++i) {
+        lift[i] = was[2][i] - was[0][i];
+        ok = lift[i] <= kMaxAttentionLift && lift[i] >= -kMaxAttentionLift;
+    }
+    if (ok) {
+        for (std::size_t i = 0; i < 3; ++i) put[2][i] = link_root[i] + lift[i];
+    }
+    return put;
+}
+
 // What a call changed (the caller keeps one per thread).
 struct Held {
     std::uint64_t slot = 0;     // the slot we changed; 0: none
     std::uint32_t id = kNoId;   // its target's id (for the log)
-    bool parked = false;        // round 3: a parked body's slot (root and byte), else the Enemy byte only
+    bool parked = false;        // round 3: a parked body's slot (points and byte), else the Enemy byte only
     std::uint8_t byte_was = 0;  // parked: the byte before the call
-    std::array<float, 3> root_was{};  // parked: slot+0x20.. before the call
-    std::array<float, 3> root_put{};  // parked: what we stored there (our Link's root)
+    std::array<std::array<float, 3>, 3> points_was{};  // parked: kSlotPoints before the call
+    std::array<std::array<float, 3>, 3> points_put{};  // parked: what we stored there (our Link's)
 };
 
 // Phase 0 (before the game's function, x0 = the slot). Stores Enemy into the affiliation byte when: nothing is held
@@ -154,28 +187,40 @@ bool Enter(Read&& read, Write&& write, std::uint64_t slot, const Bodies& bodies,
     return true;
 }
 
-// Round 3, phase 0: when the slot is an actor slot holding another player's PARKED body (`parked`) and our Link's
-// root is known (`link_root`, finite), stores our Link's root into slot+0x20.. and Player into the byte (when it was
-// not already), so the game's Player branch answers "beside our Link's shoulder". Nothing held on this thread first.
-// A refused write puts back what was stored. Returns true when it stored (then `held` names the slot, parked).
+// Round 3/4, phase 0: when the slot is an actor slot holding another player's PARKED body (`parked`) and our Link's
+// root is known (`link_root`, finite), stores our Link's matching points into all three slot points (kSlotPoints,
+// PointsFor) and Player into the byte (when it was not already), so whichever point the game's Player branch reads
+// answers "beside our Link's shoulder". Nothing held on this thread first. A refused write puts back everything
+// stored. Returns true when it stored (then `held` names the slot, parked).
 template <class Read, class Write>
 bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& parked,
                  const std::optional<std::array<float, 3>>& link_root, Held& held) {
     if (held.slot != 0 || slot == 0 || parked.Empty() || !link_root || !Finite(*link_root)) return false;
     std::uint8_t kind = 0, affiliation = 0;
     std::uint32_t id = kNoId;
-    std::array<float, 3> root{};
+    std::array<std::array<float, 3>, 3> was{};
     if (!read(slot + addr::kSlotKind, &kind, sizeof kind) || kind != kActorSlot ||
         !read(slot + addr::kSlotActorId, &id, sizeof id) || !parked.Has(id) ||
-        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) ||
-        !read(slot + addr::kSlotRoot, root.data(), sizeof root)) {
+        !read(slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation)) {
         return false;
     }
-    if (!write(slot + addr::kSlotRoot, link_root->data(), sizeof root)) return false;
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!read(slot + kSlotPoints[i], was[i].data(), sizeof was[i])) return false;
+    }
+    const auto put = PointsFor(*link_root, was);
+    const auto undo = [&](std::size_t stored) {
+        for (std::size_t i = 0; i < stored; ++i) write(slot + kSlotPoints[i], was[i].data(), sizeof was[i]);
+    };
+    for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+        if (!write(slot + kSlotPoints[i], put[i].data(), sizeof put[i])) {
+            undo(i);
+            return false;
+        }
+    }
     if (affiliation != kPlayer) {
         const std::uint8_t player = kPlayer;
         if (!write(slot + addr::kSlotAffiliation, &player, sizeof player)) {
-            write(slot + addr::kSlotRoot, root.data(), sizeof root);
+            undo(kSlotPoints.size());
             return false;
         }
     }
@@ -184,13 +229,13 @@ bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& p
     held.id = id;
     held.parked = true;
     held.byte_was = affiliation;
-    held.root_was = root;
-    held.root_put = *link_root;
+    held.points_was = was;
+    held.points_put = put;
     return true;
 }
 
 // Phase 1 (after the game's function). Enemy switch: puts Player back only when its byte still reads Enemy. Parked
-// (round 3): puts the slot's root back only when it still reads our Link's root, and the byte only when it still reads
+// (round 3/4): puts each slot point back only when it still reads what we stored, and the byte only when it still reads
 // the Player we stored. A value anyone else wrote meanwhile is theirs. Always forgets the held slot. True when it stored.
 template <class Read, class Write>
 bool Leave(Read&& read, Write&& write, Held& held) {
@@ -200,9 +245,11 @@ bool Leave(Read&& read, Write&& write, Held& held) {
     std::uint8_t affiliation = 0;
     if (was.parked) {
         bool stored = false;
-        std::array<float, 3> root{};
-        if (read(was.slot + addr::kSlotRoot, root.data(), sizeof root) && root == was.root_put) {
-            stored = write(was.slot + addr::kSlotRoot, was.root_was.data(), sizeof root);
+        for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
+            std::array<float, 3> now{};
+            if (read(was.slot + kSlotPoints[i], now.data(), sizeof now) && now == was.points_put[i]) {
+                stored = write(was.slot + kSlotPoints[i], was.points_was[i].data(), sizeof now) || stored;
+            }
         }
         if (was.byte_was != kPlayer && read(was.slot + addr::kSlotAffiliation, &affiliation, sizeof affiliation) &&
             affiliation == kPlayer) {

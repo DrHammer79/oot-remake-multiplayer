@@ -1757,6 +1757,7 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
     REQUIRE(parked != std::string::npos);
     CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
     CHECK(parked < branch.find("CoopNaviPos::Enter("));
     CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
     CHECK(branch.find("AnswerParked") == std::string::npos);  // round 2's manager-place branch is gone
