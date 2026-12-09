@@ -2467,6 +2467,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
     // names (CarryNames: "started", never carried); only link_sound was told until now.
     CoopLinkSound::MadeAgain(slot.link_effect);
+    // owner5c U2 round 3: and its held pieces' (the sword trail): the same per-actor/user cache. Abandon freed the old
+    // pieces, so nothing of them still plays; want/piece stay. link_navi is left: the fairy is not made with the body.
+    CoopLinkSound::MadeAgain(slot.link_piece);
+    slot.steps_watch = {};  // row 510 F3 line: watched again for a copy made again at the old address
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();
