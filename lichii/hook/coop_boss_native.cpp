@@ -1286,14 +1286,34 @@ bool Table::HoldsForParts(Entry& e, bool read, std::int32_t now) {
     for (Entry::Due& d : e.due) {
         d.part_held = true;  // fix-discord-u16-b1-3 (a verb its own game reaches meanwhile: skipped)
     }
-    if (read && e.part_hold_verb && now != *e.part_hold_verb &&
-        std::any_of(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
-            const auto* brain = std::get_if<BossBrain>(&d.change.what);
-            return brain != nullptr && brain->verb == now;
-        })) {
+    const auto reached = !read || !e.part_hold_verb || now == *e.part_hold_verb
+                             ? e.due.end()
+                             : std::find_if(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
+                                   const auto* brain = std::get_if<BossBrain>(&d.change.what);
+                                   return brain != nullptr && brain->verb == now;
+                               });
+    if (reached != e.due.end()) {
         // fix-discord-u16-b1-3: its own game went on, with the part still at 0, to the brain verb its owner's went
         // to (a phase step of its fight, as Twinrova's fusion): its game is past the part, so the owner's changes go
-        // in now (that one left out as already so). Any other verb of its own keeps the hold.
+        // in now. Any other verb of its own keeps the hold.
+        // fix-boss-hold-multiverb: its game is past every held change up to that verb too (as a resync takes the
+        // owner's state now over its queue): they are dropped with it, so an earlier held verb (5 of 5, 6 with its
+        // own at 6) is not forced back and the one it is in not forced again. The first such verb: the owner's
+        // changes after it are new to its game (5, 6, 5 with its own at 5: 6 then 5 go in).
+        const auto end = std::next(reached);
+        if (e.asking == Entry::Asking::due) {
+            e.asking = Entry::Asking::none;  // (its asked change is gone: the call, if made, takes nothing out)
+        }
+        for (auto it = e.due.begin(); it != end; ++it) {
+            if (std::holds_alternative<BossBrain>(it->change.what)) {
+                if (!std::exchange(it->counted, true)) {
+                    ++counts_.brain_came;
+                }
+                ++counts_.brain_already;
+                ++counts_.part_held_already;
+            }
+        }
+        e.due.erase(e.due.begin(), end);
         e.part_hold_spent = true;
         ++counts_.part_hold_own;
         Note(e.name + ": its own game went on (brain verb " + std::to_string(*e.part_hold_verb) + " -> " +
