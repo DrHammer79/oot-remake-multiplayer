@@ -1761,7 +1761,6 @@ struct CopyStepHit {
     CopyRecord record{};         // the incoming record, whole (attack kind, places, strength word)
     std::int32_t sum = 0;        // the game's count for the hit (Life+0x228, kCopyLifeHurt), read in the step
     std::uint64_t attacker = 0;  // the actor the record's handle names (CoopHitReplay::ResolveAttacker), 0: none
-    bool form_zeroed = false;    // design-owner5c-u10: a form's contact, its sum set to 0 (the victim's game judges)
 };
 
 // The copies' Life steps (game thread) note their hits here; the walk (present thread) takes them all.
@@ -2133,11 +2132,13 @@ private:
 
 // A PVP_HURT received (`self` our number): replay the game's hit on our copy of the victim? Yes when it names a form's
 // hit this game zeroed: our own (attacker == self) while we are formed, or within kFormHurtLateUs after our form
-// ended (`form_ended_us`, 0 never) when a contact on that victim is held (`contact_held`: a hit of our Link right after
-// the form is our game's own, already shown); or a third game's, whose former we show as a Foe copy
-// (`shows_foe_of_former`). Never our own hurt, a guarded one or one that took nothing.
+// ended (`form_ended_us`, 0 never) when a contact on that victim is held (`contact_held`) and our game has made no
+// hit of its own on that victim's copy since the form ended (`own_hit_us`, our Link's or our shot's newest, 0 never:
+// that hit's PVP_HURT names us too, and the game already flinched the copy for it); or a third game's, whose former we
+// show as a Foe copy (`shows_foe_of_former`). Never our own hurt, a guarded one or one that took nothing.
 inline bool ReplayFormHurt(const proto::PvpHurt& h, std::uint8_t self, bool formed_now, std::uint64_t form_ended_us,
-                           bool shows_foe_of_former, std::uint64_t now_us, bool contact_held) {
+                           bool shows_foe_of_former, std::uint64_t now_us, bool contact_held,
+                           std::uint64_t own_hit_us) {
     if (self == 0 || h.player_number == self || h.player_number == 0 || h.player_number > proto::kMaxPlayers ||
         h.attacker == 0 || h.attacker > proto::kMaxPlayers || h.attacker == h.player_number) {
         return false;
@@ -2146,7 +2147,7 @@ inline bool ReplayFormHurt(const proto::PvpHurt& h, std::uint8_t self, bool form
     if (h.attacker == self) {
         if (formed_now) return true;
         return form_ended_us != 0 && now_us >= form_ended_us && now_us - form_ended_us <= kFormHurtLateUs &&
-               contact_held;
+               contact_held && (own_hit_us == 0 || own_hit_us < form_ended_us);
     }
     return shows_foe_of_former;
 }
