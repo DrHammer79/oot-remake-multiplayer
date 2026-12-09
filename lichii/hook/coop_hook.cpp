@@ -3021,10 +3021,17 @@ private:
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
-                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
+                    // fix-discord-u12 (player log #531): the R item choice acts on "the player" by M+0x480; whether
+                    // it names our Link as the menu opens (a 'no' here and a stuck left / right = that slot).
+                    const int id_ours = CoopPuppet::PlayerIdOurs();
+                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}{}",
                              !quick                     ? "closed"
                              : reading->menu_world_runs ? "is open: in a menu, the world runs"
-                                                        : "is open: in a menu, paused for the others");
+                                                        : "is open: in a menu, paused for the others",
+                             !quick          ? ""
+                             : id_ours == 1  ? " (player id M+0x480 ours: yes)"
+                             : id_ours == 0  ? " (player id M+0x480 ours: NO)"
+                                             : " (player id M+0x480 ours: ?)");
                     quick_switch_ = quick;
                 }
             }

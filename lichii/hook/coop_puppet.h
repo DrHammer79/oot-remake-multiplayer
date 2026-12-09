@@ -678,13 +678,15 @@ struct HealSession {
     std::set<std::uint32_t> gone_ids;
     std::deque<std::uint32_t> order;
     bool copy_seen = false;   // a copy (slot, parked PvP Player or local seat actor) was seen in this session
+    bool coop = false;        // fix-discord-u12: this frame's `coop` (connected, or local seats asked for)
     // One calc frame: `coop`, a co-op session is connected or local seats are asked for; `any_copy`, a copy actor
     // exists now; `ids`, the readable ids of this frame's copies.
-    void Frame(bool coop, bool any_copy, const std::vector<std::uint32_t>& ids) {
-        if (!coop && !any_copy) {
+    void Frame(bool coop_now, bool any_copy, const std::vector<std::uint32_t>& ids) {
+        if (!coop_now && !any_copy) {
             End();
             return;
         }
+        coop = coop_now;
         copy_seen = copy_seen || any_copy;
         for (const std::uint32_t id : ids) {
             if (id == 0xffffffffu || !gone_ids.insert(id).second) continue;
@@ -697,6 +699,15 @@ struct HealSession {
     }
     void End() { *this = HealSession{}; }
 };
+// fix-discord-u12 (player log #531, 0.13.7: M+0x480 = 0xffffffff from line 254685 to 316708 and 319971 to 331272, our
+// Link 0x63b7 alive the whole time and never put back; 5 of the 22 quick-switch menu openings fall there, and the R item
+// choice, the D-pad shortcuts and equip act on "the player" by M+0x480). A Player's teardown leaves ~0 there: a copy
+// of another player deleted at a load (far player, other scene) takes "the player" with it, and our Link, kept over
+// the load, runs no setup to write its id again. ~0 while our Link lives in a co-op session is that teardown's, so
+// M+0x480 takes ~0 back whenever the session is on (connected or local seats), not only once a copy was seen in it
+// (HealSession::copy_seen, cleared by any frame that is neither connected nor with a copy). Solo: never. M+0x468 keeps
+// copy_seen (its own setup writes it only when ~0; review-504 s6's "connected, no copy yet: left").
+inline bool PlayerIdTakesNone(const HealSession& s) { return s.copy_seen || s.coop; }
 // As EquipGuard (row 499 C1): a write only on the kFrames-th calc frame in a row with the same Link, the same copy's
 // id (or ~0, HealTargetView::take) in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
 // `through_event` (#346, M+0x480 only): our own event does not stop the count. The game's event nodes ask "is this
@@ -1932,6 +1943,7 @@ private:
     std::uint64_t id_said_ms_ = 0;        // row 522: the last 'player id slot' line (rate limit)
     std::uint32_t id_unsaid_ = 0;
     std::uint32_t id_left_said_ = 0xffffffffu;   // row 522: the last "none of these: left" value said
+    std::uint32_t id_kept_said_ = 0;      // fix-discord-u12: the last M+0x480 value whose "not put back: why" was said
     std::uint64_t wear_read_ms_ = 0;      // row 522 4e: the last read of our Link's armor links
     std::string wear_said_;               // row 522 4e: links|EquipArmor|EquipBoot last said
     HealSession heal_session_;            // row 504 round 2: gone copy ids + copy seen, for the whole co-op session
@@ -2445,6 +2457,9 @@ std::uint32_t NativeAllowed();
 // the puppet's _Pvp copy. Set once by CoopPuppetConfig::Configure. Any thread.
 void SetNativePvpCopies(bool on);
 bool NativePvpCopies();
+// fix-discord-u12: the game's player id M+0x480 names our Link (1), another or none (0), not read yet / no Link (-1):
+// the main Director's last KeepOurPlayerId frame. Any thread (the quick-switch menu's status line says it).
+int PlayerIdOurs();
 void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
 void NativeFailed(std::uint8_t number, const std::string& why);
 // Row 11 looks: player `number`'s real Player cannot wear their look (CoopNativeLook::Result::why: another body
