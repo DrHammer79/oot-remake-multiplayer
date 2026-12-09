@@ -729,14 +729,7 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         states.push_back(h);
         h.asking = {"Mido", "Saria"}, h.s.asking = true, h.s.invite = true;
         states.push_back(h);
-        h.confirm_leave = true;
-        states.push_back(h);
-        h.confirm_click = true;
-        states.push_back(h);
-        h.confirm_leave = h.confirm_click = false;
         h.player_name = "Mido", h.names = names;
-        states.push_back(h);
-        h.confirm_kick = true;
         states.push_back(h);
     }
     {
@@ -746,9 +739,7 @@ TEST_CASE("coop i18n: every native co-op row in every view and state has its Chi
         states.push_back(g);
         g.connecting = false, g.players = 3, g.host_name = "Saria", g.s.can_resync = true;
         states.push_back(g);
-        g.confirm_leave = true;
-        states.push_back(g);
-        g.confirm_leave = false, g.s.wait_host = true;
+        g.s.wait_host = true;
         states.push_back(g);
         g.s.wait_host = false, g.turned_away = "full";
         states.push_back(g);

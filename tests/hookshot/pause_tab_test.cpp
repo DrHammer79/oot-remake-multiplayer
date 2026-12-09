@@ -563,7 +563,6 @@ TEST_CASE("pause tab: co-op that came with the game's start, and a failed Host, 
     SessionView lv;
     lv.s = launcher;
     CHECK(RowTexts(lv)[kRowJoin] == "Your game");
-    lv.confirm_leave = true;
     // A Host (or Join) that failed: the row says so (why: the details list).
     Session failed;
     failed.failed = true;
@@ -572,27 +571,6 @@ TEST_CASE("pause tab: co-op that came with the game's start, and a failed Host, 
     CHECK(RowTexts(fv)[kRowHost] == "Co-op failed: why");
 }
 
-TEST_CASE("pause tab: a second A (Leave, Kick, Ban) is waited for only while the cursor stays on its row") {
-    CHECK(KeepConfirm(true, 3, 3));
-    CHECK_FALSE(KeepConfirm(true, 1, 3));
-    CHECK_FALSE(KeepConfirm(true, -1, 3));
-    CHECK_FALSE(KeepConfirm(true, -1, -1));       // (nothing waited for)
-    CHECK(KeepConfirm(true, 2, 2));               // (Kick, on the host's controls)
-    CHECK_FALSE(KeepConfirm(false, 3, 3));   // (System back: no second A waited for)
-}
-
-TEST_CASE("pause tab: row 365: on the - menu's tab of ours the second A is waited for while its cursor stays on the row") {
-    // (rc17f: - menu > Multiplayer > Your game > Leave the game: every update without the + page dropped the wait)
-    CHECK(KeepConfirmMinus(0, 1, false, 1, false));    // (Leave, Multiplayer tab)
-    CHECK(KeepConfirmMinus(1, 3, false, 3, false));      // (Stop hosting, Lobby tab)
-    CHECK(KeepConfirmMinus(0, 2, false, 2, false));                            // (Kick)
-    CHECK(KeepConfirmMinus(0, 3, false, 3, false));                            // (Ban)
-    CHECK_FALSE(KeepConfirmMinus(0, 0, false, 1, false));          // (the cursor left the row)
-    CHECK_FALSE(KeepConfirmMinus(0, 1, true, 1, false));   // (the cursor in the list)
-    CHECK_FALSE(KeepConfirmMinus(-1, 1, false, 1, false)); // (no tab of ours: menu closed / Map)
-    CHECK_FALSE(KeepConfirmMinus(0, -1, false, -1, false));                    // (nothing waited for)
-    CHECK(KeepConfirmMinus(0, 0, false, 1, true));                 // (a click's: until its time)
-    CHECK_FALSE(KeepConfirmMinus(-1, 0, false, 1, true));          // (a click's, the tab gone)
 }
 
 TEST_CASE("pause tab: in a view, B goes back to the five rows instead of leaving the page") {
@@ -1897,12 +1875,6 @@ TEST_CASE("pause tab: the port and relay fields take what each can hold") {
     CHECK(relay.Shown(false, 40) == "relay.example.org:27530x");   // (shown as it is, not as a password)
 }
 
-TEST_CASE("pause tab: the online list's search keeps the rooms with its letters in their name or their host's") {
-    CHECK(RoomMatches("kokiri", "Saria", ""));
-    CHECK(RoomMatches("kokiri", "Saria", "kok"));
-    CHECK(RoomMatches("Kokiri", "Saria", "kok"));      // (any case)
-    CHECK(RoomMatches("forest", "Saria", "sar"));      // (the host's name too)
-    CHECK_FALSE(RoomMatches("forest", "Saria", "fire"));
 }
 
 TEST_CASE("census (the - menu research): screens first seen, state changes, gone, and the menu's categories") {
@@ -2877,75 +2849,7 @@ TEST_CASE("pause tab: the frames given back to the game after the list show only
     for (int r = 0; r < kRows; ++r) CHECK(GivenBackShown(true, r, now.row));
 }
 
-TEST_CASE("pause tab: design-menu-ux G1: the Players view's list is the chat, bottom-anchored, names in colour, ZL / ZR each way") {
-    using CoopChatHistory::Msg;
-    const auto said = [](const std::string& who, const std::string& text, std::uint64_t came, std::uint8_t tint) {
-        Msg m;
-        m.speaker = who, m.text = text, m.time = "12:03", m.came_ms = came, m.tint = tint;
-        return m;
-    };
-    SessionView out;   // (not in a session: nothing on the list)
-    out.chat = {said("Saria", "hi", 1000, 2)};
-    for (const ListLine& l : ChatHistoryLines(out)) CHECK(l.name.empty());
-    SessionView pv;
-    pv.s.in_one = true;
-    pv.s.chat_seen_ms = ~std::uint64_t{0};   // (all seen: no New row)
-    std::vector<ListLine> d = ChatHistoryLines(pv);
-    REQUIRE(d.size() == 8);   // (the foot and 7 rows: a pack with 8 list panes)
-    CHECK(d[0].name.empty());
-    CHECK_FALSE(d[0].paged);
-    CHECK(d[1].name == "No messages yet. Say hi!");   // (the list's note: the game's message box)
-    CHECK(d[1].note);
-    CHECK(NoteLine(d) == 1);
-    // A message: its name row in the speaker's colour with the time dim at the right, then its words, at the foot;
-    // as said (never looked up: a player called "Back" stays "Back").
-    pv.chat = {said("Back", "Back", 1000, 3), {}};
-    pv.chat[1].notice = true, pv.chat[1].text = "Mido joined the game", pv.chat[1].came_ms = 2000;
-    d = ChatHistoryLines(pv);
-    CHECK(d[5].name == "Back");
-    CHECK(d[5].tint == 3);
-    CHECK(d[5].value == "12:03");
-    CHECK(d[5].value_tint == CoopMenuTint::kDim);
-    CHECK(d[6].name == "Back");
-    CHECK(d[6].tint == CoopMenuTint::kNone);
-    CHECK(d[6].value.empty());   // (no value box: the words have the whole row)
-    CHECK(d[7].name == "Mido joined the game");
-    CHECK(d[7].tint == CoopMenuTint::kDim);
-    CHECK(d[1].name.empty());
-    CHECK(d[5].own_name);
-    CHECK(d[0].keys == 0);
-    CHECK(ListCardShown(d, false));   // (on the list's card)
-    // Twenty messages: the newest at the foot, ZL (older) only; scrolled back, ZR too; at the oldest, ZR only.
-    pv.chat.clear();
-    for (int i = 0; i < 20; ++i) pv.chat.push_back(said("P" + std::to_string(i), "line " + std::to_string(i), 1000u + 600000u * static_cast<unsigned>(i), 2));
-    d = ChatHistoryLines(pv);
-    CHECK(d[7].name == "line 19");
-    CHECK(d[6].name == "P19");
-    CHECK(d[0].paged);
-    CHECK(d[0].keys == 1);
-    CHECK(d[0].name.empty());
-    pv.s.chat_place = CoopChatHistory::Page({}, 40, 7, -1);
-    d = ChatHistoryLines(pv);
-    CHECK(d[7].name == "P16");   // (a view of 7 rows older)
-    CHECK(d[0].keys == 3);
-    pv.s.chat_place = {100, 40};
-    d = ChatHistoryLines(pv);
-    CHECK(d[1].name == "P0");
-    CHECK(d[0].keys == 2);
-    // A pack with 7 list panes: 6 rows.
-    pv.s.chat_place = {}, pv.s.chat_rows = 6;
-    d = ChatHistoryLines(pv);
-    REQUIRE(d.size() == 7);
-    CHECK(d[6].name == "line 19");
-    // A long line: on over the next rows, each within the row, no indent marks.
-    pv.s.chat_rows = 7;
-    pv.chat = {said("Saria", std::string(30, 'a') + " " + std::string(30, 'b') + " " + std::string(30, 'c'), 1000, 2)};
-    d = ChatHistoryLines(pv);
-    CHECK(d[4].name == "Saria");
-    CHECK(d[5].name == std::string(30, 'a'));
-    CHECK(d[6].name == std::string(30, 'b'));
-    CHECK(d[7].name == std::string(30, 'c'));
-    for (const ListLine& l : d) CHECK(l.name.size() <= kListLineChars);
+TEST_CASE("pause tab: the chat page row has its help and its log words") {
     CHECK(std::string(RowHelp(RowAction::kChatPage)).size() > 3);
     CHECK(std::string(ActionWords(RowAction::kChatPage)).size() > 3);
 }

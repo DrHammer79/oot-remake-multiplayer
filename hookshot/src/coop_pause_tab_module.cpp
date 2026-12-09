@@ -83,10 +83,6 @@ std::mutex g_mutex;   // everything below: screen updates on several of the game
 Probe g_probe;
 Page g_page;
 std::atomic<int> g_mouse{-2};       // Page::MousePage, for the mouse (it asks often, from any thread)
-// A second A (Leave, Kick, Ban): until when it is waited for (0: not), and on which row of which view. Any thread.
-std::atomic<std::uint64_t> g_confirm_until{0};
-std::atomic<int> g_confirm_row{-1};
-std::atomic<bool> g_confirm_by_mouse{false};   // (the waiting A came from a click: SecondA)
 bool g_act_clicked = false;                    // (Act's row came from a click; Act's thread only)
 // The Players view's page, and the player whose view shows (their number; the views kPlayer, kPlayerHost).
 std::atomic<int> g_players_page{0}, g_player{0};
@@ -988,7 +984,6 @@ SessionView ViewNow() {
     if (const std::string& title = CoopWindowBrand::TitleOf(CoopRuntime::GameDir()); title != CoopWindowBrand::kTitle) {
         v.version = title;   // the kit's release (0.11.6), as the title bar
     }
-    v.confirm_click = g_confirm_by_mouse.load();
     const CoopLobby::Seen seen = CoopLobby::Now();
     if (!v.s.hosting && !seen.refused.empty()) {   // (turned away: co-op's menu says "Press Leave, then join again")
         v.turned_away = CoopTitleMenu::ShortReason(seen.refused);
@@ -4397,10 +4392,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         // (row 462: the pages' screen, layout and opening as read under g_mutex where early_live is set; the pages'
         // own update writes them under it on another thread, so the live rows below use these copies)
         std::uint64_t early_gen = 0, early_screen = 0, early_layout = 0;
-        int focused = -1;
         int minus_words = -1, minus_tab = -1, minus_decide = -1;   // (the - menu's page: after the lock)
-        int minus_shown_tab = -1, minus_row = -1;   // (the - menu's tab of ours and its rows' cursor: the second A's wait)
-        bool minus_in_list = false;
         std::uint64_t gen = 0;
         const bool calls = ctx != nullptr && CanCall();
         const std::uint64_t update_t0 = NowMs();   // (trace: a slow update of ours is logged, below)
@@ -4436,8 +4428,6 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             now_shown = g_page.Shown();
             why = g_page.TakeWhy();
             g_mouse = g_page.MousePage();
-            if (f.kind == Kind::kPages && now_shown) focused = FocusedRow();
-            minus_shown_tab = g_page.MinusTab(), minus_row = g_page.MinusRow(), minus_in_list = g_page.MinusInList();
             if (d.any() && calls) {
                 if (f.kind == Kind::kPages) ApplyPages(ctx, f, d);
                 if (f.kind == Kind::kStrip && d.set_page && g_pages_screen != 0 && g_pages_ok &&
@@ -4484,7 +4474,6 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             CoopRoomList::Look(CoopRoomList::Viewer::kFindAGame, false, NowMs(), {});
         }
         if (f.kind == Kind::kPages && now_shown && f.state <= 2 && calls) {
-            if (!g_confirm_by_mouse.load() && !KeepConfirm(true, focused, g_confirm_row.load())) g_confirm_until = 0;   // (the cursor left that row)
             // (after our lock: the status and the Lobby take their own; read only when the rows are due)
             if (LiveDue(gen)) LiveRows(ctx, f.layout, gen, ViewNow());
         }
@@ -4499,11 +4488,6 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         }
         if (early_live && calls && LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {
             LiveRows(ctx, early_layout, early_gen, ViewNow());   // (another screen's layout: live only)
-        }
-        // (the + page not shown: the wait stays only on the - menu's tab of ours, its cursor on that row; row 365)
-        if (!now_shown && !KeepConfirmMinus(minus_shown_tab, minus_row, minus_in_list, g_confirm_row.load(),
-                                            g_confirm_by_mouse.load())) {
-            g_confirm_until = 0;
         }
         // (trace) A tester saw the screen stop for a moment as the Multiplayer page opened: an update of ours that
         // took long is logged, with the part under our lock (the page's calls) and the rest (the rows' words).

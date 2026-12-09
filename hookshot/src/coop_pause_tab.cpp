@@ -1236,7 +1236,6 @@ const char* RowHelp(RowAction a) {
     case RowAction::kCopyCode: return "Copies your game's room name or code. Send it to your friends so they can join.";
     case RowAction::kAllow: return "Lets in the first player who asks to join your game.";
     case RowAction::kHost: return "Starts hosting a game on this PC now. Your friends play on your save.";
-    case RowAction::kConfirmLeave: return "Leaves the game, or stops hosting yours. Press A again to confirm.";
     case RowAction::kPasteAnswer: return "Pastes the answer code a friend sent you back, so they can come in.";
     case RowAction::kCopyAnswer: return "Copies this game's answer code. Send it to the host so they can let you in.";
     case RowAction::kBack: return "Back to the rows before. B does the same.";
@@ -1253,7 +1252,6 @@ const char* RowHelp(RowAction a) {
     case RowAction::kOwnChat: return "Hides this player's chat for you only, or shows it again.";
     case RowAction::kHostVoice: return "Mutes this player's voice for everyone, or unmutes it.";
     case RowAction::kHostChat: return "Mutes this player's chat for everyone, or unmutes it.";
-    case RowAction::kKick: return "Sends this player out of your game. Press A again to confirm.";
     case RowAction::kBan: return "Keeps this player out until you stop hosting. Press A again to confirm.";
     case RowAction::kTypeRoom: return "Type the room name your friend gave you, or their address (192.168.1.5:27510).";
     case RowAction::kTypePassword: return "Type the game's join password, if it has one.";
@@ -1414,7 +1412,6 @@ const char* ActionWords(RowAction a) {
     case RowAction::kCopyCode: return "the room name, join code or invite code to the clipboard";
     case RowAction::kAllow: return "the oldest player who asks to join let in (/allow)";
     case RowAction::kHost: return "host now, with the kit's settings";
-    case RowAction::kConfirmLeave: return "leave (or stop hosting) after a second A";
     case RowAction::kPasteAnswer: return "a friend's answer code from the clipboard (Paste answer), then co-op's main page";
     case RowAction::kCopyAnswer: return "this game's answer code to the clipboard (Copy answer)";
     case RowAction::kBack: return "back";
@@ -1431,7 +1428,6 @@ const char* ActionWords(RowAction a) {
     case RowAction::kOwnChat: return "their chat muted or shown again (only here)";
     case RowAction::kHostVoice: return "their voice muted or unmuted for everyone";
     case RowAction::kHostChat: return "their chat muted or unmuted for everyone";
-    case RowAction::kKick: return "kick that player after a second A";
     case RowAction::kTypeRoom: return "the room name typed on its row";
     case RowAction::kJoinLan: return "that game's view: its password, then Join this game";
     case RowAction::kJoinLanGame: return "join that game on this network, with the password typed";
@@ -1703,47 +1699,6 @@ int NoteLine(const std::vector<ListLine>& lines) {
         note = static_cast<int>(k);
     }
     return note;
-}
-
-bool RoomMatches(const std::string& room, const std::string& host, const std::string& search) {
-    if (search.empty()) return true;
-    const auto lower = [](std::string s) {
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return s;
-    };
-    const std::string want = lower(search);
-    return lower(room).find(want) != std::string::npos || lower(host).find(want) != std::string::npos;
-}
-
-std::vector<ListLine> ChatHistoryLines(const SessionView& v) {
-    const int view = std::clamp(v.s.chat_rows, 1, kMenuMost);
-    std::vector<ListLine> lines(static_cast<std::size_t>(view) + 1);
-    if (!v.s.in_one) return lines;
-    if (v.chat.empty()) {   // (the list's note: the game's message box, NoteLine)
-        lines[1].name = FitTo(CoopI18n::Tr("No messages yet. Say hi!"), kListLineChars);
-        lines[1].note = true;
-        MarkShown(&lines);
-        return lines;
-    }
-    namespace CH = CoopChatHistory;
-    const std::vector<CH::Row> rows = CH::Build(v.chat, kListLineChars, CH::FirstNew(v.chat, v.s.chat_seen_ms), CoopI18n::Tr("New"));
-    const int total = static_cast<int>(rows.size());
-    const std::vector<CH::Row> shown = CH::Window(rows, v.s.chat_place, view);
-    for (std::size_t i = 0; i < shown.size() && i + 1 < lines.size(); ++i) {
-        const CH::Row& r = shown[i];
-        ListLine& l = lines[i + 1];
-        if (r.kind == CH::RowKind::kName) {   // (the speaker, the time at the right, dim)
-            l.name = FitTo(r.text, kListNameChars), l.value = r.value;
-            l.tint = r.tint, l.value_tint = CoopMenuTint::kDim;
-        } else {
-            l.name = r.text, l.tint = r.tint;
-        }
-    }
-    const std::uint8_t keys = static_cast<std::uint8_t>((CH::MoreOlder(v.s.chat_place, total, view) ? 1 : 0) |
-                                                        (CH::MoreNewer(v.s.chat_place, total, view) ? 2 : 0));
-    lines[0].paged = keys != 0, lines[0].keys = keys;   // (no words: the ZL / ZR keys only, each while there is more)
-    MarkShown(&lines);   // (said as typed, notices already in the player's language: never looked up again)
-    return lines;
 }
 
 DetailPaging DetailPages(const SessionView& v) {
