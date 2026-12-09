@@ -370,6 +370,20 @@ std::optional<Move> Driver::Ability(const Ask& a, std::uint64_t frames, const Pa
     if (kind_->places) {
         // At Link's lock-on target (ZL), as the enemy's own AI puts its foe there, else just ahead of his facing.
         m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM);
+        if (a.verb == verb::kRushAttack) {
+            m.place = Ahead(pad, kRushAheadM);
+            if (pad.lock_at) {
+                // (through the lock-on target, kRushAheadM from Link at least: the charge runs on past the foe)
+                const auto& t = *pad.lock_at;
+                const float dx = t[0] - pad.link_at[0];
+                const float dz = t[2] - pad.link_at[2];
+                const float d = std::sqrt(dx * dx + dz * dz);
+                const float far = std::max(d, kRushAheadM);
+                m.place = d > 0.01f ? std::array<float, 3>{pad.link_at[0] + dx / d * far, t[1],
+                                                            pad.link_at[2] + dz / d * far}
+                                    : t;
+            }
+        }
     }
     asked_ = m;
     asked_frames_ = std::max<std::uint64_t>(frames, 1);

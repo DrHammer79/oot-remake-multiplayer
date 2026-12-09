@@ -275,7 +275,7 @@ void Sender::Reset() {
 
 // ---- Copies ----
 
-void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
+void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_t off_hold_ms) {
     if (m.player_number == proto::kPlayerSelf || m.epoch == 0) {
         return;
     }
@@ -289,13 +289,17 @@ void Copies::Form(const proto::PlayerForm& m, std::uint64_t now_ms) {
         // a form in another scene is not planned here, which ends the bridge in Plan).
         const bool shown = p.wanted && p.live && p.form && p.form->on;
         const bool same = p.form && p.form->scene == m.scene;
-        const bool waiting = p.bridge && p.form && !p.form->on && now_ms < p.bridge_until;
+        // NEXT2-15 R4: a live copy lost here (killed on our screen) holds the same window (Live) until the off
+        // and the spirit's form come.
+        const bool waiting = p.bridge && now_ms < p.bridge_until;
         if (((shown && same) || waiting) && m.on) {
             p.bridge = true;
             p.bridge_until = UINT64_MAX;  // (until the new copy is live or given up)
-        } else if (shown && !m.on) {
+        } else if ((shown || waiting) && !m.on) {
+            // (R4, 2026-12-09: the off came during a lost copy's hold and cut it to kBridgeOffMs; never shorter now)
+            const std::uint64_t until = now_ms + off_hold_ms;
+            p.bridge_until = waiting ? std::max(p.bridge_until, until) : until;
             p.bridge = true;
-            p.bridge_until = now_ms + kBridgeOffMs;
         } else {
             p.bridge = false;
         }
@@ -351,6 +355,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
                                        const std::set<std::uint8_t>& pvp) {
     std::vector<Want> out;
     for (auto& [number, p] : players_) {
+        if (p.bridge && p.bridge_until != UINT64_MAX && now_ms >= p.bridge_until) {
+            p.bridge = false;  // (a timed hold ends on every path: no next form came)
+        }
         std::optional<std::string> actor;
         if (p.form && p.form->on && scene && p.form->scene == *scene && now_ms - p.heard_ms < kStaleMs &&
             p.given_up != p.form->epoch) {
@@ -360,7 +367,7 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
         if (!actor) {
             p.wanted = false;
             p.live = false;
-            if (now_ms >= p.bridge_until || (p.form && p.form->on)) {
+            if (now_ms >= p.bridge_until || (p.form && p.form->on && p.bridge_until == UINT64_MAX)) {
                 p.bridge = false;  // (an off's bridge waits out kBridgeOffMs for the next form)
             }
             continue;
@@ -376,7 +383,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
         if (!p.live && now_ms - p.wanted_ms >= kMakeMs) {
             p.given_up = p.form->epoch;
             p.wanted = false;
-            p.bridge = false;
+            if (p.bridge_until == UINT64_MAX || now_ms >= p.bridge_until) {
+                p.bridge = false;  // (a lost copy's window still waits for the off and the next form)
+            }
             if (gave_up != nullptr) {
                 gave_up->push_back(w);
             }
@@ -387,10 +396,16 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
     return out;
 }
 
-void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live) {
+void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint64_t now_ms) {
     const auto it = players_.find(player);
     if (it == players_.end() || !it->second.form || it->second.form->epoch != epoch || !it->second.wanted) {
         return;
+    }
+    if (it->second.live && !live && it->second.form->on) {
+        // NEXT2-15 R4: the live copy is gone here before its player says so (killed on our screen): the Link
+        // stays hidden for kLostHoldMs, for the off (after the owner's whole death) and the spirit's form to come.
+        it->second.bridge = true;
+        it->second.bridge_until = now_ms + kLostHoldMs;
     }
     it->second.live = live;
     if (live) {
@@ -411,6 +426,28 @@ std::set<std::uint8_t> Copies::HideLinkOf() const {
         if ((p.wanted && p.live) || p.bridge) {
             out.insert(number);
         }
+    }
+    return out;
+}
+
+std::string Copies::Explain(std::uint8_t player, std::uint64_t now_ms) const {
+    const auto it = players_.find(player);
+    if (it == players_.end()) {
+        return "no form heard (forgotten)";
+    }
+    const Player& p = it->second;
+    std::string out = p.form ? ("form " + std::string(p.form->on ? "on" : "off") + " epoch " +
+                                std::to_string(p.form->epoch) + " kind " + p.form->kind + " scene " + p.form->scene)
+                             : std::string("no form");
+    out += std::string(", copy ") + (p.wanted ? (p.live ? "live" : "wanted, not live") : "not wanted");
+    if (p.form && p.given_up == p.form->epoch) out += " (given up)";
+    if (p.form && now_ms - p.heard_ms >= kStaleMs) out += " (stale)";
+    if (!p.bridge) {
+        out += ", no hold";
+    } else if (p.bridge_until == UINT64_MAX) {
+        out += ", hold until the new copy is live";
+    } else {
+        out += ", hold " + std::to_string(p.bridge_until > now_ms ? p.bridge_until - now_ms : 0) + " ms left";
     }
     return out;
 }

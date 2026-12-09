@@ -284,7 +284,13 @@ public:
     static constexpr std::uint64_t kStaleMs = 12000;  // no PLAYER_FORM this long: off (two repeats lost, and some)
     static constexpr std::uint64_t kMakeMs = 4000;    // a wanted copy not live this long: given up for its epoch
     static constexpr std::uint64_t kBridgeOffMs = 750;  // a shown form's off: Link kept hidden this long for a next form
-    void Form(const proto::PlayerForm& m, std::uint64_t now_ms);
+    // A live copy lost here while its form is on (killed on our screen): Link kept hidden this long for the off.
+    // The owner's form plays its whole death first (about 1.5 s), so the off comes late (R4, 2026-12-09).
+    static constexpr std::uint64_t kLostHoldMs = 3000;
+    // `off_hold_ms`: how long a shown form's off keeps the Link hidden for a next form. A Heroes vs Villains Villain
+    // is never shown as Link (a form or its spirit), so its game passes kLostHoldMs (R4, 2026-12-09); a running hold
+    // is never shortened by an off.
+    void Form(const proto::PlayerForm& m, std::uint64_t now_ms, std::uint64_t off_hold_ms = kBridgeOffMs);
     void Moves(const proto::FormMoves& m);
     void Forget(std::uint8_t player);  // PLAYER_LEFT
     void Clear();
@@ -304,7 +310,7 @@ public:
                            std::uint64_t now_ms, std::vector<Want>* gave_up = nullptr,
                            const std::set<std::uint8_t>& pvp = {});
     // The game's side: whether `player`'s copy of `epoch` is on our actor list now.
-    void Live(std::uint8_t player, std::uint32_t epoch, bool live);
+    void Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint64_t now_ms = 0);
     // A3m step 1c: `player`'s new copy waits for their held Foe copy's delete (HoldDelete): its make time starts
     // again each frame of the hold, so a hold is never taken for a copy the game failed to make.
     void Delay(std::uint8_t player, std::uint64_t now_ms);
@@ -316,6 +322,8 @@ public:
     bool Held(std::uint8_t player) const;
     // The players whose Link copy is hidden now: their form's copy is wanted and live.
     std::set<std::uint8_t> HideLinkOf() const;
+    // One line on why `player`'s Link is (not) hidden now: form, copy and hold state (the "shown again" reason).
+    std::string Explain(std::uint8_t player, std::uint64_t now_ms) const;
     // design-forms-native-463 P1 (c, review A1): the enemy kind (PLAYER_FORM's `kind`, "Enemy_Wolfos") `player` is in
     // now by their latest PLAYER_FORM; nothing when they are their Link (off, or never heard).
     std::optional<std::string> FormKindOf(std::uint8_t player) const;
