@@ -2757,10 +2757,19 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
                                              now_ms);
             }
         }
+        // owner5c U2: the receiver's lines (CoopLinkSound ReportEffect, ungated) name the player, the body that plays
+        // their Link's effects here and its effect user's name (read once per user).
+        if (user != slot.link_effect.user || (user != 0 && slot.link_effect.user_name.empty())) {
+            slot.link_effect.user_name = user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string();
+        }
+        const std::string body = "P" + std::to_string(player) + " on P" + std::to_string(slot.number) +
+                                 (slot.native ? " (their real Player)"
+                                  : slot.number >= kDonorBase ? " (their look donor '" + slot.actor_name + "')"
+                                                              : " (their puppet '" + slot.actor_name + "')");
         if (auto c = CoopLinkSound::Next(
                 slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
                 slot.block, now_ms,
-                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, body, say, anim_)) {
             pending_ = Pending::link_effect;
             return c;
         }
