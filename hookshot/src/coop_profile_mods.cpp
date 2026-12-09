@@ -349,4 +349,42 @@ std::optional<List> Boot() {
     return g_boot;
 }
 
+namespace {
+// trust.json ({"mods": [{"id": ..., "accepted": ..., "granted": ["exefs", ...]}]}): whether `id` was granted exefs.
+bool ExefsGranted(const CoopModJson::Value& trust, std::string_view id) {
+    const CoopModJson::Value* mods = trust.Get("mods");
+    if (mods == nullptr || mods->kind != CoopModJson::Value::Kind::Array) return false;
+    for (const auto& m : mods->array) {
+        const auto mid = m.Text("id");
+        if (!mid || *mid != id) continue;
+        const CoopModJson::Value* granted = m.Get("granted");
+        if (granted == nullptr || granted->kind != CoopModJson::Value::Kind::Array) return false;
+        for (const auto& g : granted->array) {
+            if (g.kind == CoopModJson::Value::Kind::String && g.string == "exefs") return true;
+        }
+        return false;
+    }
+    return false;
+}
+}  // namespace
+
+std::string BuiltCodeList(const std::filesystem::path& profile, const List& list) {
+    if (profile.empty() || !list.ok) return {};
+    std::optional<CoopModJson::Value> trust;
+    if (std::ifstream in(profile / "trust.json", std::ios::binary); in) {
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.size() < kMaxText) trust = CoopModJson::Parse(NoBom(text));
+    }
+    std::string out = "# Longshot 4: profile.json's mods that are on with code files; code = ExeFS accepted (trust.json)\n";
+    for (const Entry& e : list.entries) {
+        const std::string folder = Folder(e);
+        if (!e.on || folder.empty()) continue;
+        if (!HasCode(profile / "mods" / std::filesystem::path(std::u8string(folder.begin(), folder.end())))) continue;
+        const bool granted = trust && ExefsGranted(*trust, e.id);
+        out += folder + "\t-\t-\t" + (granted ? "code" : "other") + "\tLongshot 4: " +
+               (granted ? "built in behind its switch, on" : "ExeFS not accepted in trust.json: off") + "\n";
+    }
+    return out;
+}
+
 }  // namespace CoopProfileMods
