@@ -14,7 +14,11 @@ import math
 import os
 import re
 import socket
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session_activity  # noqa: E402  (a request keeps the live.py session's idle watchdog off)
 
 HOST = "127.0.0.1"
 PORT_BASE = 5000          # player N: PORT_BASE + N (p1 5001 ... p4 5004); on test lane L: PORT_BASE + 10*L + N
@@ -102,6 +106,7 @@ class Client:
 
     def request(self, cmd, check=True, reply_timeout=None, **args):
         wait = reply_timeout or self.timeout
+        session_activity.touch(session_activity.port_key(self.port))   # (a live.py session's bridge: its tester is here)
         reconnected = False
         if self.sock is None:
             self._open()

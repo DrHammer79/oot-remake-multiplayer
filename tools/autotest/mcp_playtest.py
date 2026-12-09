@@ -89,6 +89,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["player"],
                      "properties": {"player": {"type": "string", "enum": ["A", "B"]}, "boot": {"type": "string"},
                                     "no_load": {"type": "boolean"}, "restore": {"type": "boolean"}}}},
+    {"name": "client", "description": "A third player: `start` joins the session's server with a coop_test client "
+     "(a player named `name`, default p3, that sends presence; no game, no bridge); `stop` makes it leave. Stop and "
+     "start in the middle of a fight to leave and join. At most 4; the session's end ends them (live.py client).",
+     "inputSchema": {"type": "object", "required": ["action"],
+                     "properties": {"action": {"type": "string", "enum": ["start", "stop"]},
+                                    "name": {"type": "string"}}}},
     {"name": "wait_log", "description": "Wait until a game's log (this run of the game) has at least `min` lines "
      "matching `pattern` (a regular expression; default 1), at most `timeout_s` seconds (default 60). With `max`, "
      "also fails when more lines than that match (`max` 0: none may). A failed check stops a script (a proof's line).",
@@ -1090,6 +1096,9 @@ def call(session, name, args):
     if name == "relaunch":
         return _done(live.relaunch(Args(session=session, player=args["player"], boot=args.get("boot"),
                                         no_load=bool(args.get("no_load")), restore=bool(args.get("restore")))))
+    if name == "client":
+        return _done(live.client_cmd(Args(session=session, action=args["action"], name=args.get("name", "p3"),
+                                          seconds=0, exe=None)))
     if name == "wait_log":
         return _done(live.wait_log(session, args["player"], args["pattern"], args.get("min", 1), args.get("max"),
                                    args.get("timeout_s", 60)))

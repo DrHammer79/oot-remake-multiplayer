@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import placement  # noqa: E402  (where the games' windows go: one monitor, no focus stolen)
 import lanes  # noqa: E402  (brings tools/hookshot/hs.py: run_quiet and popen_quiet start a console child with no window)
 import ocarina_notes  # noqa: E402  (the Ocarina's keys and songs, the ONE table: the runner's `song` step)
+import session_activity  # noqa: E402  (a request on a live.py session's bridge keeps its idle watchdog off)
 
 WINDOWS = os.name == "nt"
 TICKS = 60.0              # script ticks a second
@@ -646,12 +647,15 @@ class Bridge:
         self.waiting = {}
         self.next_id = 1
         self.closed = False
+        self.key = None   # (session_activity key of this bridge: set by connect)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     @classmethod
     def connect(cls, path, timeout=10.0):
-        return cls(open_transport(path, timeout))
+        b = cls(open_transport(path, timeout))
+        b.key = session_activity.pipe_key(path)
+        return b
 
     def _pipe_waiting(self):
         """(Windows) bytes waiting in the pipe, -1 when it is broken. A blocking read on a pipe opened without overlapped
@@ -707,6 +711,8 @@ class Bridge:
 
     def request(self, cmd, reply_timeout=30.0, check=True, **args):
         """Sends one request and waits for its reply (a dict). check: an error reply raises BridgeError."""
+        if self.key:
+            session_activity.touch(self.key)
         q = queue.Queue()
         with self.lock:
             if self.closed:
