@@ -263,7 +263,7 @@ function Get-KitLocalProblems([string]$Kit, [int]$Players, [object[]]$Monitors =
     if ($Players -lt 2 -or -not (Get-KitLocalChoice $Kit).Layout) { return @() }
     if (-not $Monitors) { $Monitors = Get-KitLocalMonitors }
     $c = Get-KitLocalSetupStart $Kit $Players
-    return @(@((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems) + @(if (-not $c.V4) { Get-KitLocalPadProblems $Players @($c.Pads) (Get-KitLocalPads $Kit) }))
+    return @(@((Get-KitLocalSetupPlan $Monitors $c -V4:$c.V4).Plan.Problems) + @(Get-KitLocalPadProblems $Players @($c.Pads) (Get-KitLocalPads $Kit)))
 }
 
 # The words for each local_layout (the setup window's list, the hint's "last setup").
@@ -1833,10 +1833,11 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
     Set-KitLocalPlayer1Name $l1.CoopIni
     $layouts = @($l1)
-    $script:KitLocalPadNumbers = $null   # (Longshot 4: no controller claim, review #357: the builder hands each game its pads with no path, so the launcher's key is never the game's)
+    $script:KitLocalPadDir = Get-KitLocalV4PadDir $l1   # (the SDL3 the builder reads the pads with: local-pads.ps1)
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
     for ($p = 2; $p -le $Players; $p++) {
         $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
-        Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $port $password $fps -V4
+        Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $port $password $fps -V4 -Pad $script:KitLocalPadNumbers[$p - 1]
         if ($lp.GameDir -ne $l1.GameDir) { Write-Host "Local co-op: player $p's profile plays another game folder ($($lp.GameDir)); it may build first." -ForegroundColor Yellow }
         $layouts += $lp
     }
@@ -1879,6 +1880,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
         foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
         Write-KitLocalLog $Kit $lines
         $script:KitLocalClosed = @(1)
+        Unlock-KitLocalPads $Kit 0   # (game 1 lost: the launcher lets go of its numbers now)
         return @()
     }
     # (each game with its player: a game that did not come up leaves no gap that shifts the later windows)
@@ -1896,6 +1898,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $rest = @(); $restWho = @()
     for ($i = 1; $i -lt $games.Count; $i++) { $rest += $games[$i]; $restWho += $who[$i] }
     $placing = Set-KitLocalWindows $rest $PlaceSeconds $place $restWho
+    Unlock-KitLocalPads $Kit
     $gone1 = $false
     try { $gone1 = [bool]$g1.HasExited } catch { }
     # (an array from the start: `1 + @(...)` is a number plus an array and throws, so game 1 is added to an empty array)
@@ -2311,7 +2314,8 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $restarted = @(); $rGames = @(); $lostSeats = @()
     $began = Get-Date
     $problem = ''
-    $script:KitLocalPadNumbers = $null   # (Longshot 4: no controller claim, review #357: the builder hands each game its pads with no path, so the launcher's key is never the game's)
+    $script:KitLocalPadDir = Get-KitLocalV4PadDir $l1
+    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)   # (before a restart: game 1 started again takes player 1's number)
     $host1 = $null   # (row 446: game 1 started again, its window placed before the others start: Wait-KitV4LocalHost)
     $lost = $false
     # (before game 1's restart: its module reads the session's games from it at its start, as Add-KitLocalCoop on v3;
@@ -2386,10 +2390,10 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             $g = $null
             try {
                 $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
-                Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4
+                Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4 -Pad $script:KitLocalPadNumbers[$p - 1]
                 $shape = Get-KitLocalPlayerShape $place $p $l1.GameDir
                 $full = Get-KitLocalSlotFull $place $p
-                Set-KitLocalEnvironment $p $Port $Password $fps $shape
+                Set-KitLocalEnvironment $p $Port $Password $fps $shape -ProfileDir $lp.Profile
                 $b = Start-KitV4Play $lp (Get-KitV4LocalSet $p $fps -Full:$full)
                 if ($b) { [void](Save-KitLocalSeatShape $lp.Profile $b $shape $full $script:KitV4LastKeepBase); $g = Get-KitV4GameProcess $b 120 }
             } catch { if (-not $problem) { $problem = "Player $p's game did not start: $($_.Exception.Message)" } }
@@ -2425,6 +2429,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
         }
     }
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()
+    Unlock-KitLocalPads $Kit   # (after the windows are placed)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n" +
         "restart=$($ask -join ',')`r`nrestarted=$($restarted -join ',')`r`nlost=$($lostSeats -join ',')`r`nnotrefit=$(@($plan.NotRefit) -join ',')`r`n"
     if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
