@@ -934,3 +934,37 @@ TEST_CASE("form actions P2: a copy repeats Walk:Paralysis as an ability (no lead
     CHECK(asks[0].move.variant.empty());
     CHECK_FALSE(asks[0].changed);
 }
+
+// design-owner5c-u10: a Foe's touch that took nothing says why; a guard goes out as a guarded PVP_HURT (amount 0), so
+// the former's game shows no flinch and says its swing was guarded; i-frames and a downed Link send nothing.
+TEST_CASE("owner5c-u10: a Foe miss is downed, guard or no damage, only a guard is sent") {
+    namespace fc = CoopFormCopies;
+    CHECK(fc::FoeMissWhy(0, true) == fc::FoeMiss::downed);
+    CHECK(fc::FoeMissWhy(0, false) == fc::FoeMiss::downed);
+    CHECK(fc::FoeMissWhy(12, true) == fc::FoeMiss::guard);
+    CHECK(fc::FoeMissWhy(12, false) == fc::FoeMiss::no_damage);
+    CHECK(fc::FoeMissWhy(std::nullopt, true) == fc::FoeMiss::guard);
+    CHECK(fc::FoeMissWhy(std::nullopt, false) == fc::FoeMiss::no_damage);
+    fc::FoeHit h;
+    h.player = 2;
+    h.amount = 0;
+    h.life_after = 12;
+    h.miss = fc::FoeMiss::guard;
+    auto hurt = fc::HurtOf(h);
+    REQUIRE(hurt);
+    CHECK(hurt->attacker == 2);
+    CHECK(hurt->amount == 0);
+    CHECK(hurt->life == 12);
+    CHECK(hurt->flags == coop::protocol::pvp_hurt::guarded);
+    CHECK(fc::FoeMissLine(h, "Enemy_Lizalfos") == "form foe: P2's Enemy_Lizalfos touched our Link: sum 0 (guard)");
+    h.miss = fc::FoeMiss::no_damage;
+    CHECK_FALSE(fc::HurtOf(h));
+    h.miss = fc::FoeMiss::downed;
+    h.life_after = 0;
+    h.on_form = true;
+    CHECK_FALSE(fc::HurtOf(h));
+    CHECK(fc::FoeMissLine(h, "") == "form foe: P2's form touched our form: sum 0 (downed)");
+    h.player = 0;
+    h.miss = fc::FoeMiss::guard;
+    CHECK_FALSE(fc::HurtOf(h));
+}
