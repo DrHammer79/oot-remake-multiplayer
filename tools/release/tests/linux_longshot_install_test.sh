@@ -168,7 +168,11 @@ cs="$sq/profile/mods/OoT Character Select"
 mkdir -p "$cs/exefs" "$sq/profile/mods/hand/exefs"
 echo ips >"$cs/exefs/E0F3.ips"; echo ips >"$sq/profile/mods/hand/exefs/a.ips"
 echo 'v0.2.2' >"$cs/coop-charsel.txt"
+# (fix-owner5b-u3, review CHANGES 1: the pin's folder only, and only the pinned code: code_sha256=)
+printf 'folder=OoT Character Select\ncode_sha256=%s\n' "$(sha256_of "$cs/exefs/E0F3.ips")" >"$kit/data/longshot/CHARACTER-SELECT.txt"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}, {"id": "local/hand", "kind": "files", "path": "mods/hand", "trust": {"accepted": false, "asks": true}, "sha256": "cd34"}]'
+# (review CHANGES 2: the list of mods is read with python3; a box without it says so and skips these checks)
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
 : >"$ver/calls.txt"
 out=$(inst); code=$?
 seq=$(cut -d'|' -f1 "$ver/calls.txt" | grep -E '^(mod |build )' | tr '\n' '#')
@@ -176,12 +180,19 @@ check 'code: installed, the kit copy allowed with its hash, then the build' has 
 ((code == 0)) || printf '%s\n' "$out"
 check 'code: said' has "$out" 'OoT Character Select: its code patch accepted (the kit installed it)'
 check 'code: a copy put in by hand is not allowed by the kit' bash -c '! grep -q "allow local/hand" "$1"' _ "$ver/calls.txt"
+echo foreign >"$cs/exefs/other.ips"
+: >"$ver/calls.txt"; out=$(inst)
+check 'code: a foreign .ips beside the kit code: no allow, said' bash -c '! grep -q " allow " "$1" && [[ $2 == *"did not put there (other.ips"* ]]' _ "$ver/calls.txt" "$out"
+rm -f "$cs/exefs/other.ips"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": true, "asks": false}, "sha256": "ab12"}]'
 : >"$ver/calls.txt"; out=$(inst)
 check 'code: accepted already: no allow' bash -c '! grep -q " allow " "$1" && grep -q " installed" "$1"' _ "$ver/calls.txt"
 export FAKE_INSTALLED='[{"id": "local/OoT Character Select", "kind": "files", "path": "mods/OoT Character Select", "trust": {"accepted": false, "asks": true}, "sha256": "ab12"}]'
 out=$(FAKE_ALLOW_FAIL=ab12 inst); code=$?
 check 'code: refused: one line, the start goes on' bash -c '[[ $1 == 0 && $2 == *"OoT Character Select: its code patch was not accepted (exit 1). Accept it in the Mods tab."* ]]' _ "$code" "$out"
+else
+    echo "skip code: installed/said/refused (no python3 on this box: the kit says it did not check, see squadala_approve_kit_code)"
+fi
 rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
 check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
 rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED

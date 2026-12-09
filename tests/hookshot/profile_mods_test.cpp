@@ -244,3 +244,33 @@ TEST_CASE("profile mods: Longshot 4's game file is profile.json \"game\" (design
     CHECK(GameFile(dir).empty());
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("profile mods: Longshot 4's code list from profile.json and trust.json (fix-owner5b-u3, 5c)") {
+    const auto dir = ModTestDir("profile_mods_code_list");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "mods" / "OoT Character Select" / "exefs");
+    std::filesystem::create_directories(dir / "mods" / "coop-puppet" / "romfs");
+    std::filesystem::create_directories(dir / "mods" / "Other Code" / "exefs");
+    std::ofstream(dir / "mods" / "OoT Character Select" / "exefs" / "E0F3.ips", std::ios::binary) << "IPS32";
+    std::ofstream(dir / "mods" / "Other Code" / "exefs" / "A1.ips", std::ios::binary) << "IPS32";
+    const List list = Parse("{\"mods\": [{\"id\": \"local/coop-puppet\", \"path\": \"mods/coop-puppet\", \"on\": true},"
+                            "{\"id\": \"local/OoT Character Select\", \"path\": \"mods/OoT Character Select\", \"on\": true},"
+                            "{\"id\": \"local/Other Code\", \"path\": \"mods/Other Code\", \"on\": false}]}");
+    REQUIRE(list.ok);
+    CHECK(BuiltCodeList({}, list).empty());   // v3: no profile
+    // no trust.json: his code is not accepted, so not applied ("other")
+    std::string t = BuiltCodeList(dir, list);
+    CHECK(t.find("OoT Character Select\t-\t-\tother\t") != std::string::npos);
+    CHECK(t.find("\tcode\t") == std::string::npos);
+    CHECK(t.find("coop-puppet") == std::string::npos);   // no code files
+    CHECK(t.find("Other Code") == std::string::npos);    // off
+    std::ofstream(dir / "trust.json", std::ios::binary)
+        << "{\"mods\": [{\"id\": \"local/OoT Character Select\", \"accepted\": \"sha256:cc\", \"granted\": [\"exefs\"]}]}";
+    t = BuiltCodeList(dir, list);
+    CHECK(t.find("OoT Character Select\t-\t-\tcode\t") != std::string::npos);
+    std::ofstream(dir / "trust.json", std::ios::binary)
+        << "{\"mods\": [{\"id\": \"local/OoT Character Select\", \"granted\": []}]}";
+    CHECK(BuiltCodeList(dir, list).find("\tcode\t") == std::string::npos);
+    std::filesystem::remove_all(dir, ec);
+}
