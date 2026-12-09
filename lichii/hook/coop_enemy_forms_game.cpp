@@ -1596,6 +1596,7 @@ bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* 
         return false;
     }
     s.villain.store(villain, std::memory_order_release);
+    s.last_leave.store(static_cast<std::uint8_t>(ef::Leave::none), std::memory_order_release);
     if (at != nullptr) {
         for (std::size_t i = 0; i < 3; ++i) s.start_at[i].store((*at)[i], std::memory_order_release);
     }
@@ -1910,7 +1911,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
-    const bool asked_end = s.end_asked.exchange(false, std::memory_order_acq_rel);
+    // (read only with a toggle: an EndForm between the two reads keeps its flag for the toggle it sets)
+    const bool asked_end = in.toggle && s.end_asked.exchange(false, std::memory_order_acq_rel);
     if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
         s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
     }
