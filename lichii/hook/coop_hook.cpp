@@ -2460,6 +2460,14 @@ public:
         session_->with_client([&](coop::net::Client& c) { c.set_join_password(password); });
     }
 
+    // The player's new nickname, saved while co-op is on (coop_hook.h). Any thread.
+    void SetName(const std::string& name) {
+        const bool ok = session_->with_client([&](coop::net::Client& c) { return c.set_nickname(name); });
+        if (!ok) {
+            LOG_WARNING(Core, "coop: the new name cannot be sent; this session keeps the old one");
+        }
+    }
+
     // Chat and the player list (coop_hook.h). Any thread.
     bool SendChat(const std::string& text) {
         if (CoopTeleport::OnChat(text, *session_)) {
@@ -2557,7 +2565,8 @@ public:
                          [](const PlayerRow& a, const PlayerRow& b) { return a.self && !b.self; });
         if (!on) {
             // The client drops the room on a lost connection; still show ourselves.
-            PlayerRow self{0, settings_.name, true};
+            const std::string own_name = session_->with_client([](coop::net::Client& c) { return c.nickname(); });
+            PlayerRow self{0, own_name, true};
             self.state = net.name_retry ? "name in use, asking again"
                          : welcomed_once_ && net.state != coop::net::State::refused
                              ? "reconnecting"
@@ -3224,7 +3233,8 @@ private:
             if (name_retries != name_retries_logged_) {
                 name_retries_logged_ = name_retries;
                 LOG_INFO(Core, "coop: name {} is in use on the server; asking again (retry {})",
-                         settings_.name, name_retries - name_retries_base_);
+                         session_->with_client([](coop::net::Client& c) { return c.nickname(); }),
+                         name_retries - name_retries_base_);
             }
             if (!name_retrying) name_retries_base_ = name_retries;
             // Issue 143: the server PINGs every 250 ms. Seconds without a
@@ -3302,6 +3312,14 @@ private:
         case EventKind::player_left:
             LOG_INFO(Core, "coop: player {} '{}' left", event.player, event.nickname);
             break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                LOG_INFO(Core, "coop: the server kept our name '{}': the new one is in use or not allowed",
+                         event.nickname);
+            } else if (event.text != event.nickname) {
+                LOG_INFO(Core, "coop: player {} '{}' is now '{}'", event.player, event.text, event.nickname);
+            }
+            break;
         default:
             break;
         }
@@ -3353,6 +3371,15 @@ private:
             break;
         case EventKind::player_left:
             chat_.Add(name(event.player, event.nickname) + " left", true);
+            break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                chat_.Add("that name is in use here or not allowed: you are still " + event.nickname, true);
+            } else if (event.text != event.nickname) {
+                chat_.Add((event.player == client.player_number() ? std::string("you are") : event.text + " is") +
+                              " now called " + event.nickname,
+                          true);
+            }
             break;
         default:
             break;
@@ -5053,6 +5080,13 @@ void SetJoinPassword(const std::string& password) {
     if (g_coop) {
         g_coop->SetJoinPassword(password);
         LOG_INFO(Core, "coop: this game's own reconnect uses the new join password");   // (never the password)
+    }
+}
+
+void SetName(const std::string& name) {
+    std::lock_guard lock(g_mutex);
+    if (g_coop) {
+        g_coop->SetName(name);
     }
 }
 

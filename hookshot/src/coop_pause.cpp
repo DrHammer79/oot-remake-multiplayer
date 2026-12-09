@@ -731,8 +731,8 @@ void Follow(const HosCoopStatus& st) {
         // A join the host turned away (a wrong join password, a full game, a ban): co-op stops by itself and the Join
         // rows come back with why. Kept on, the title's Join page offered only Leave the game, a tester's "janky".
         // The name in use there (another PC's player of the same name: two Nucleus PCs' "Player1"), after the
-        // client's own retries ran out: joined again as "<name> (2)", (3)... A game started by the launcher keeps its
-        // name (its server and name are the launcher's).
+        // client's own retries ran out: joined again as "<name> (2)", (3)... Not a game started by the launcher (its
+        // server is the launcher's; a new name saved in Settings goes to its client).
         if (name_taken && g_doing == "joined" && !seen.connected && !g_coop_on && g_name_tries < 8 &&
             !g_join_text.empty()) {
             ++g_name_tries;
@@ -1038,6 +1038,13 @@ void Save() {
     // (only what this menu changed: games 2 to 4 and the setup window share the kit's coop-options.ini, so a line one of
     // them wrote since this menu read it stays; audit-v4-21 finding 2)
     g_menu.options().WriteChanges(g_menu.shown(), coop, options);
+    // A new name counts at once, however co-op was started: the running client sends it and joins with it from now on.
+    const bool renamed = g_menu.options().name != g_menu.shown().name && CoopTitleMenu::NameOk(g_menu.options().name);
+    if (renamed) {
+        g_name_suffix.clear();
+        g_name_tries = 0;
+        CoopHook::SetName(g_menu.options().name);
+    }
     bool ok = WriteText(CoopIni(), coop);
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options) && ok;
@@ -1088,7 +1095,8 @@ void Save() {
         note.push_back("No co-op kit found with this game: only your name was saved (coop.ini).");
     }
     if (live && ok) {
-        note.push_back("Saved. Co-op is on: some settings count the next time you host or join.");
+        note.push_back(renamed ? "Saved. Your new name counts now."
+                               : "Saved. Co-op is on: some settings count the next time you host or join.");
     }
     if (!note.empty()) {
         g_menu.SetNote(note);

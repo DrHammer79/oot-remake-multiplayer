@@ -7160,6 +7160,36 @@ TEST_CASE("lobby: a muted player stays muted after leaving and coming back, join
   CHECK(all_to<LobbyMutes>(h, 4) == std::vector<LobbyMutes>{muted});
 }
 
+TEST_CASE("a new name goes to everyone, a refused one only back to its sender, and a mute goes along") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, LobbyAction{LobbyActionKind::mute_chat, 2}, kChannelSession);
+  h.clear();
+  h.receive(2, PlayerName{0, "Sheik"}, kChannelSession);
+  const std::vector<PlayerName> now{PlayerName{2, "Sheik"}};
+  CHECK(all_to<PlayerName>(h, 1) == now);
+  CHECK(all_to<PlayerName>(h, 2) == now);
+  CHECK(all_to<PlayerName>(h, 3) == now);
+  // Another player's name, and a blank one: the sender alone hears the name it keeps.
+  for (const char* bad : {"link", "   "}) {
+    h.clear();
+    h.receive(2, PlayerName{0, bad}, kChannelSession);
+    CHECK(all_to<PlayerName>(h, 2) == now);
+    CHECK(h.to(1).empty());
+    CHECK(h.to(3).empty());
+  }
+  // The player has no key, so the Lobby knows it by name: still muted under the new one.
+  h.clear();
+  h.receive(2, Chat{0, "hi"}, kChannelSession);
+  CHECK(h.to(1).empty());
+  // A player who joins later gets the new name.
+  const Welcome w = h.join(4, "Impa");
+  CHECK(std::count_if(w.players.begin(), w.players.end(),
+                      [](const PlayerInfo& p) { return p.number == 2 && p.nickname == "Sheik"; }) == 1);
+}
+
 TEST_CASE("lobby: a player muted in voice is not relayed, the others are") {
   ObjectHarness h;
   h.receive(1, sample_at("KokiriForest", {0, 0, 0}), kChannelPlayerSamples);
