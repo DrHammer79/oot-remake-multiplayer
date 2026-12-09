@@ -131,5 +131,27 @@ std::optional<List> Boot();
 // "other" (not applied). Empty for no profile or a list that is not ok. Never writes.
 std::string BuiltCodeList(const std::filesystem::path& profile, const List& list);
 
+// The module's own switches (CoopMods::Loader::AskOn: a randomizer seed, the seed gate) asked while no Squadala window
+// could make them: a game the kit starts has no window, so they wait for the next start, whose boot call
+// (CoopStartMerge::BootSwitches) makes them in profile.json before the game reads it. One a line,
+// "on<TAB><id><TAB><path>" or "off<TAB><id><TAB><path>" (path: the entry's "mods/<folder>"); the last line of an id wins.
+// In <profile>/squadala/ (CoopStartMerge::SavedHome), each profile its own (local co-op's profileB-D too).
+inline constexpr const char* kSwitchFile = "coop-switch.txt";
+struct Switch {
+    std::string id;
+    std::string path;
+    bool on = false;
+};
+std::filesystem::path SwitchFile(const std::filesystem::path& profile);
+std::vector<Switch> ParseSwitches(std::string_view text);
+std::string SwitchesText(const std::vector<Switch>& switches);
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile);
+// One switch added to the profile's file (an earlier one of the same id replaced). false and `error`: not written.
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error);
+// Those ids taken out of the profile's file (the file removed when none is left): a switch made since (the window, the
+// page's SetOn, profile.json has it now) is the last choice, so the next boot must not make an older ask. true when
+// there was nothing to take out; false and `error`: the file could not be written.
+bool ForgetAtStart(const std::filesystem::path& profile, const std::vector<std::string>& ids, std::string* error);
+
 }  // namespace CoopProfileMods
 #endif
