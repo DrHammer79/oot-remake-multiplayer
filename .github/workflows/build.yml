@@ -181,6 +181,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_story_effects.py -v
       - name: Save flags tests
         run: python tools/autotest/tests/test_save_flags.py -v
+      - name: Forms unlock saves tests
+        run: python tools/autotest/tests/test_forms_unlock_saves.py -v
       - name: Hookshot autotest driver tests
         run: python tools/autotest/tests/test_hookshot.py -v
       - name: Ocarina key/note table tests
