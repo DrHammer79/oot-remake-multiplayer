@@ -301,6 +301,26 @@ section 2's first offsets are the starts of the records; the value is the record
   wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
   panes are not drawn.
 
+### 5. The Equipment page (design-pause-live-world phase 2, 0.14.x)
+
+- Phase 1 keyed the live picture on screens (`coop_pause_world.h` `kPictureScreens` / `kPicturePanes`, `PicturePlan`).
+  Phase 2 adds the Equipment page's fill: `P_Equipment3DFade_00` on `MenuBG_00` and on `PlusMenu_00` (hash
+  `0xc0a4dec4`, docs/game-ui.md). `PlusMenu_00` is the + menu's own screen (`with` = the menu kind): its row counts
+  only by its own open state (+0x1a6) and only while the + / - menu is in front, never under the R item choice or the
+  ocarina, and it never gets a "screen open" line of its own.
+- The read (romfs Common blarc, `MenuBG_00.buil` and `PlusMenu_00.buil`, 2026-12-08): both panes are 3840x2160 and their
+  material has no texture (a plain full-screen fill, drawn above the frozen picture and under the panels). `MenuBG_00`'s
+  two-frame `IsMask` animation and the + menu's page steps move it with the same curve kind as `In` / `Out` (alpha),
+  so its visible bit is ours: it is hidden on every page (no page test, no race at a page change).
+  `P_3DFade_01` / `P_3DFade_02` (`PlusMenu_00`, 1680x2000) draw `C_3DFade_00` / `C_3DFade_01`'s captures of the 3D
+  model and `ActorFade` takes them from 1 to 0 in 15 frames at a page change: the old model's fade, kept.
+- Check of that read, in every game: a held row whose pane reads visible again is hidden again and said once a session,
+  `coop: pause world: <screen> <pane>: the game showed it again: hidden again`. Each + page change while the world runs
+  says `coop: pause world: menu page change, page <n>, pouch type <t>, P_Equipment3DFade_00 <bit>, hid <screen/pane ...>`
+  (page 3 = Equipment).
+- Not proven: whether the 3D model's own scene (`3DUICamera`, Pouch env) also covers the world behind Link. If the owner
+  still sees no world on Equipment, owner question 3 a is ready: `PictureIn.keep_capture` for that page only.
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause

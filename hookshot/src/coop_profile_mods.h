@@ -120,5 +120,38 @@ std::filesystem::path GameFile(const std::filesystem::path& profile);
 void SetBoot(List list);
 std::optional<List> Boot();
 
+// owner5b 5c (fix-owner5b-u3): Longshot 4 writes no <game>/exefs_patches.txt (the v3 build list): it builds every code
+// mod into the game behind a switch, on while the mod is on and its ExeFS is accepted (<profile>/trust.json "granted"
+// has "exefs"; host log "mods: local/OoT Character Select: ExeFS ...: built into the game behind a switch: on"). Read
+// as the v3 list, the module took Character Select's code as absent (P1 26874 "a Characters tab's code in the game
+// ...: no"), so the - strip's row was laid out for three game tabs while his Characters tab drew (a "???" tab among
+// ours), and the Customize home and the randomizer's Characters layouts went the same wrong way. The same list in
+// exefs_patches.txt's format ("<mod>\t<file>\t<hash>\t<kind>\t<note>", '#' a comment) from `list` (the boot list):
+// each entry on, with a manual folder holding code files (HasCode): kind "code" when trust.json grants it exefs, else
+// "other" (not applied). Empty for no profile or a list that is not ok. Never writes.
+std::string BuiltCodeList(const std::filesystem::path& profile, const List& list);
+
+// The module's own switches (CoopMods::Loader::AskOn: a randomizer seed, the seed gate) asked while no Squadala window
+// could make them: a game the kit starts has no window, so they wait for the next start, whose boot call
+// (CoopStartMerge::BootSwitches) makes them in profile.json before the game reads it. One a line,
+// "on<TAB><id><TAB><path>" or "off<TAB><id><TAB><path>" (path: the entry's "mods/<folder>"); the last line of an id wins.
+// In <profile>/squadala/ (CoopStartMerge::SavedHome), each profile its own (local co-op's profileB-D too).
+inline constexpr const char* kSwitchFile = "coop-switch.txt";
+struct Switch {
+    std::string id;
+    std::string path;
+    bool on = false;
+};
+std::filesystem::path SwitchFile(const std::filesystem::path& profile);
+std::vector<Switch> ParseSwitches(std::string_view text);
+std::string SwitchesText(const std::vector<Switch>& switches);
+std::vector<Switch> ReadSwitches(const std::filesystem::path& profile);
+// One switch added to the profile's file (an earlier one of the same id replaced). false and `error`: not written.
+bool AskAtStart(const std::filesystem::path& profile, const Switch& s, std::string* error);
+// Those ids taken out of the profile's file (the file removed when none is left): a switch made since (the window, the
+// page's SetOn, profile.json has it now) is the last choice, so the next boot must not make an older ask. true when
+// there was nothing to take out; false and `error`: the file could not be written.
+bool ForgetAtStart(const std::filesystem::path& profile, const std::vector<std::string>& ids, std::string* error);
+
 }  // namespace CoopProfileMods
 #endif

@@ -389,6 +389,42 @@ TEST_CASE("hookshot: the scene's per-frame steps run on the game's thread when H
     CHECK(src.find("g_present_scene_ms.store(SteadyMs()") != std::string::npos);
 }
 
+// fix-v4-camera: v4 never called hos_coop_camera_wanted / hos_coop_camera, so CoopCamera::Latest() was always empty
+// (no name tags, markers or map marks). patches-v4 0034 hands each scene draw's camera block from the renderer, as v3's
+// patch 0001 did: the same block (CameraBlockOk, kCameraMatrix), the module's exports by name, every scene draw.
+TEST_CASE("hookshot: v4's renderer hands the scene's camera to the module (patches-v4 0034, fix-v4-camera)") {
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0034-coop-v4-camera.patch");
+    const std::string cpp = NewFile(v4, "gpu/vk/vk_coop_camera.cpp");
+    REQUIRE(!cpp.empty());
+    for (const char* in_cpp : {"\"hos_coop_camera_wanted\"", "\"hos_coop_camera\"", "\"hookshot_coop.dll\"",
+                               "\"hookshot_coop.so\"", "camera_size < 0x130", "VK_FORMAT_B10G11R11_UFLOAT_PACK32",
+                               "float block[0x130 / 4];", "texture_frame_no()",
+                               "memory_read_as_submitted(camera, block, sizeof block)"}) {
+        CHECK_MESSAGE(cpp.find(in_cpp) != std::string::npos, in_cpp);
+    }
+    // (the block the module checks: the target's size at 0x120, the world-to-clip matrix at 0x30, within 0x130 floats)
+    CHECK(CoopHookshot::kCameraMatrix == 0x30 / sizeof(float));
+    float block[0x130 / 4] = {};
+    block[0x120 / 4] = 1920.0f;
+    block[0x124 / 4] = 1080.0f;
+    block[0xa8 / 4] = -1.0f;
+    CHECK(CoopHookshot::CameraBlockOk(block, 1920.0f, 1080.0f));
+    CHECK_FALSE(CoopHookshot::CameraBlockOk(block, 1280.0f, 720.0f));
+    // (called in draw()'s scene block, before the upscalers' gates, with uniform buffer 3 = NVN's binding 0)
+    const auto scene = v4.find(" if (at.n && at.color[0] && at.depth) {");
+    const auto call = v4.find("+        coop::note_scene_draw(at.color[0], at.width, at.height, s.ubo[0][0].addr, s.ubo[0][0].size);");
+    const auto gate = v4.find("         const bool temporal_scene_on =");
+    REQUIRE(scene != std::string::npos);
+    REQUIRE(call != std::string::npos);
+    REQUIRE(gate != std::string::npos);
+    CHECK(scene < call);
+    CHECK(call < gate);
+    // (the module's side, unchanged: what the renderer calls)
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(src.find("COOP_HOOKSHOT_EXPORT int hos_coop_camera_wanted(uint64_t frame, float width, float height) {") != std::string::npos);
+    CHECK(src.find("COOP_HOOKSHOT_EXPORT void hos_coop_camera(uint64_t frame, const float* block, float width, float height) {") != std::string::npos);
+}
+
 // rc3 smoke (0.13.0): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
 // so every game logged "no input wraps" and the native player never ran. It is set from the hello, after the mask.
 TEST_CASE("hookshot: the native player's wraps are set from the world hello, after its mask") {
@@ -1751,7 +1787,8 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
+    CHECK(objects.find("NaviPosBodies(guest, player);") != std::string::npos);  // once a frame: the held player only (fix-owner5c-u4)
+    CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -2992,6 +3029,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // G5: a line per open, capped; no once-a-session gate.
     CHECK(src.find("g_said_kinds") == std::string::npos);
     CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
+    // Phase 2: a held row the game shows again is hidden again and said (the check of the read: the fills' visible bit
+    // is ours), and the + menu's page changes are said with what we hold hidden; a menu's own screen has no lone line.
+    CHECK(src.find(": the game showed it again: hidden again (said once a session)") != std::string::npos);
+    CHECK(src.find("SayLine(std::string(\"coop: pause world: menu page change\") + PlusLook(ctx)") != std::string::npos);
+    CHECK(src.find("kPictureScreens[s].with != MenuKind::kNone) continue;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {

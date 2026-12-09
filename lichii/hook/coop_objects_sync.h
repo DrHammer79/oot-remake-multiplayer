@@ -1197,6 +1197,11 @@ public:
         std::array<std::uint32_t, coop::protocol::kStrikeKindWords> kind{};
     };
     std::vector<LinkStrike> TakeLinkStrikes() { return std::exchange(strikes_, {}); }
+    // fix-owner5c-u9: the kind words of the newest real scream seen here (our own screamer's on our Link, or another
+    // game's shared one), for a formed player's Foe copy's scream (CoopFormCopiesGame::LearnScreamKind).
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> ScreamKindSeen() const {
+        return scream_kind_;
+    }
 
     // Issue 200 (npc-anim). Present thread, before Tick: whether our Link is
     // in an event (a cutscene or a talk, PlayerReading::event_running). While
@@ -2029,6 +2034,7 @@ private:
     };
     std::vector<LinkHit> link_hits_;
     std::vector<LinkStrike> strikes_;
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> scream_kind_;  // (ScreamKindSeen)
     bool in_event_ = false;  // issue 200: SetEvent
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)
