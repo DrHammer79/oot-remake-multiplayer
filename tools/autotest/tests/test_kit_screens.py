@@ -71,6 +71,21 @@ class Boot(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         self.assertEqual(g.loaded, 2)
 
+    def test_a_list_that_does_not_move_with_down_stops_at_once_and_says_so(self):
+        # NEXT87: slot 1 on a list whose focused button (the slide list) stays put: it timed out after 180 s
+        class Stuck(Title):
+            def input(self, stick, buttons, frames):
+                if self.where == "load_list" and buttons[0] in ("DOWN", "UP"):
+                    self.frame += frames
+                    return {"ok": True}
+                return Title.input(self, stick, buttons, frames)
+        g = Stuck()
+        r = ks.boot(g, slot=1)
+        self.assertFalse(r["ok"])
+        self.assertIn("does not follow DOWN", r["why"])
+        self.assertLessEqual([s[2] for s in r["steps"]].count("DOWN"), ks.SLOT_MOVE_TRIES + 1)
+        self.assertIsNone(g.loaded)
+
     def test_stuck_says_where(self):
         r = ks.boot(Title(dead_a=True))
         self.assertFalse(r["ok"])

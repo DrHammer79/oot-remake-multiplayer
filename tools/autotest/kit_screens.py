@@ -11,6 +11,7 @@ import time
 PRESS_ON = ("title", "load_list", "load_question", "system_window")
 STEP_FRAMES = 10        # frames run between two looks when nothing is to be pressed (a screen opening, a load)
 SAME_SCREEN_TRIES = 6   # A pressed this often on the same screen and focus with no change: stuck
+SLOT_MOVE_TRIES = 3     # DOWN or UP pressed this often with the focus on the same button: the slot cannot be reached
 BOOT_TIMEOUT_S = 180
 
 
@@ -52,6 +53,13 @@ def boot(client, slot=None, timeout_s=BOOT_TIMEOUT_S, clock=time.monotonic):
             index = scr.get("focused_index")
             if name == "load_list" and slot is not None and index is not None and index != slot:
                 did = "DOWN" if index < slot else "UP"
+                key = (name, focused, index, did)   # the same focus after a DOWN or UP: the list does not take it
+                same = same + 1 if key == last else 1
+                last = key
+                if same > SLOT_MOVE_TRIES:
+                    return {"ok": False, "why": "the save list's focus does not follow %s (focused %s, index %s, slot %d "
+                            "wanted): the slot cannot be picked from here; boot with no slot (the focused save) or "
+                            "choose it by hand" % (did, focused, index, slot), "steps": steps[-30:], "state": st}
             else:
                 did = "A"
                 key = (name, focused, index)
