@@ -284,6 +284,9 @@ public:
     static constexpr std::uint64_t kStaleMs = 12000;  // no PLAYER_FORM this long: off (two repeats lost, and some)
     static constexpr std::uint64_t kMakeMs = 4000;    // a wanted copy not live this long: given up for its epoch
     static constexpr std::uint64_t kBridgeOffMs = 750;  // a shown form's off: Link kept hidden this long for a next form
+    // A live copy lost here while its form is on (killed on our screen): Link kept hidden this long for the off.
+    // The owner's form plays its whole death first (about 1.5 s), so the off comes late (R4, 2026-12-09).
+    static constexpr std::uint64_t kLostHoldMs = 3000;
     void Form(const proto::PlayerForm& m, std::uint64_t now_ms);
     void Moves(const proto::FormMoves& m);
     void Forget(std::uint8_t player);  // PLAYER_LEFT

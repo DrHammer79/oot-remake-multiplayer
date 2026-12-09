@@ -401,9 +401,9 @@ void Copies::Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint
     }
     if (it->second.live && !live && it->second.form->on) {
         // NEXT2-15 R4: the live copy is gone here before its player says so (killed on our screen): the Link
-        // stays hidden for kBridgeOffMs, for the off and the spirit's form to come.
+        // stays hidden for kLostHoldMs, for the off (after the owner's whole death) and the spirit's form to come.
         it->second.bridge = true;
-        it->second.bridge_until = now_ms + kBridgeOffMs;
+        it->second.bridge_until = now_ms + kLostHoldMs;
     }
     it->second.live = live;
     if (live) {
