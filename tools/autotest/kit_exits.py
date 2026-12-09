@@ -294,29 +294,44 @@ def save_exit(scene, last, prev, to_scene, arrival, folder=kit_route.DATA_DIR, p
 class Watch:
     """Follows Link's place through the replies of a movement tool, and records an exit when the scene changes under
     a walk: the last in-play sample of the old scene, the one before it (for the way walked) and the first in-play
-    sample of the new one. A warp, a song or a load is not a movement tool, so it never records. A death (life 0) or
-    a sample with no position breaks nothing and records nothing."""
+    sample of the new one. Only a movement tool (`moving`) sets the old-scene sample. A wait or a read may only finish
+    a crossing a movement started: the walk's last sample had an event or a load (a door opening, then its load).
+    A warp, a song or a load the game makes itself is not a movement, so it never records. A death (life 0) or a
+    sample with no position breaks nothing and records nothing."""
 
     def __init__(self, folder=kit_route.DATA_DIR, path=START_POINTS_INC):
         self.folder, self.path = folder, path
-        self.active = False
+        self.active = self.moving = self.pending = False
         self.last = self.prev = None
         self.saved = []   # (scene, exit name) recorded by this server
 
-    def begin(self):
-        self.active, self.last, self.prev = True, None, None
+    def begin(self, moving=True):
+        """A movement tool starts afresh; a wait or a read keeps the last sample only while a crossing is pending."""
+        self.active, self.moving = True, moving
+        if moving or not self.pending:
+            self.last = self.prev = None
+            self.pending = False
 
     def end(self):
         self.active = False
+
+    def reset(self):
+        """Any other tool (a warp, a song, a setup...): forget the last place."""
+        self.active = self.moving = self.pending = False
+        self.last = self.prev = None
 
     def see(self, st):
         if not RECORD or not self.active or not isinstance(st, dict):
             return None
         pos, scene = st.get("pos"), st.get("scene")
+        if self.last is not None and (st.get("loading") or st.get("event")) and (
+                self.moving or self.pending):
+            self.pending = True   # a crossing has started: a wait may finish it
         if not pos or not scene or st.get("loading"):
             return None
         if isinstance(st.get("life"), (int, float)) and st["life"] <= 0:
             self.last = self.prev = None
+            self.pending = False
             return None
         sample = {"scene": scene, "pos": list(pos), "facing": st.get("facing")}
         if self.last is not None and scene != self.last["scene"]:
@@ -327,8 +342,12 @@ class Watch:
                 name = None
             if name:
                 self.saved.append((self.last["scene"], name))
-            self.last, self.prev = sample, None
+            self.last, self.prev, self.pending = (sample if self.moving else None), None, False
             return name
+        if not self.moving:
+            return None
+        if not st.get("event"):
+            self.pending = False   # the walk goes on in the same scene: no crossing under way
         if self.last is None or math.hypot(pos[0] - self.last["pos"][0], pos[2] - self.last["pos"][2]) >= 0.05:
             self.prev, self.last = self.last, sample
         return None

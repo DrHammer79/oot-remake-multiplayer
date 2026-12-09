@@ -23,8 +23,9 @@ the game's own: metres, and yaw in degrees (0 toward +z, 90 toward +x), as `get_
 - An exit is a way into another scene: `at` is a position of the file (the last place before the crossing), `yaw` the
   way Link walked through it, `to_scene` the scene he came out in and `to_start` the start point there (from
   `lichii/hook/coop_start_points.inc`), if one was within 8 m. The MCP server writes them itself: a movement tool
-  (`walk_to`, `go_to`, `press`, a wait, ...) that crosses into another scene adds the exit and its position, once per
-  4 m. A warp or a setup records nothing. `go_to` with `scene` chains them.
+  (`walk_to`, `go_to`, `press`, `open`, ...) that crosses into another scene adds the exit and its position, once per
+  4 m. A wait (`step`, `wait_until`, ...) only finishes a crossing a move started (a door's event, then its load). A
+  warp, a song or a load the game makes itself records nothing. `go_to` with `scene` chains them.
 - A position needs `x` and `z`; `y` and `yaw` (-180 to 360) are optional. A route's `start` and every step are
   position names of the same file. `presses` are bridge button names (`A B X Y L R ZL ZR PLUS MINUS LS RS UP DOWN
   LEFT RIGHT`). A stuck spot has a `radius` (0.1 to 50 m) and a `note`.
