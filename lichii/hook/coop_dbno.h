@@ -565,6 +565,13 @@ inline constexpr std::int32_t kCrawlStickPercent = 30;
 // and the left stick (held to a slow walk unless `game_crawl`). No items, no
 // sword, no roll.
 Pad DownedPad(const Pad& in, bool game_crawl = false);
+// U13 (report 530): a player downed with the free Ocarina out. The game's event for it runs until the Ocarina is put
+// away, and its put-away is B, which DownedPad keeps from the game: the Ocarina stayed open for the whole down. Here
+// the game gets DownedPad plus B pressed kOcarinaPutAwayHeld reads of every kOcarinaPutAwayPeriod (a press the game
+// sees as new each time), `read` counting the pad reads since the Ocarina down began (0 = the first).
+inline constexpr std::uint32_t kOcarinaPutAwayPeriod = 8;
+inline constexpr std::uint32_t kOcarinaPutAwayHeld = 3;
+Pad DownedOcarinaPad(const Pad& in, std::uint32_t read);
 // What it gets from a spectating player: the pause buttons and the camera
 // stick; Link does not move (A, the switch button, is ours).
 Pad SpectatorPad(const Pad& in);

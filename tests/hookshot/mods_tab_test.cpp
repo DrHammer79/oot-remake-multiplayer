@@ -17,6 +17,7 @@
 #include "coop_pause_tab.h"
 #include "coop_text_fit.h"
 #include "coop_rando.h"
+#include "coop_forms_switch.h"
 
 namespace fs = std::filesystem;
 using CoopModsTab::Input;
@@ -106,21 +107,16 @@ TEST_CASE("mods tab: a mod's page moves it and changes each kind of setting") {
     CHECK(v.rows[0].kind == RowKind::kHeading);
     CHECK(v.rows[0].name == "Big HUD");
     CHECK(RowNamed(v, "By someone, version 2") > 0);
-    CHECK(v.rows[v.selected].name == "About");   // (the page opens on its text: the description)
-    CHECK(v.help == "Bigger hearts.");
-    tab.Press(Input::kDown);  // On
-    CHECK(tab.view().rows[tab.view().selected].name == "On");
+    // owner6: a one-page About is no row (A on it did nothing): the page opens on On, the description first in its help
+    CHECK(RowNamed(v, "About") < 0);
+    CHECK(v.rows[v.selected].name == "On");
+    CHECK(v.help == "Bigger hearts. Off: the game leaves this mod out from its next start.");
 
-    tab.Press(Input::kDown);  // Move up: first already
-    tab.Press(Input::kDown);  // Move down
-    tab.Press(Input::kDecide);
-    CHECK(m.loader->Rows()[0].name == "a-tunic");
-    tab.Press(Input::kUp);
-    tab.Press(Input::kDecide);
-    CHECK(m.loader->Rows()[0].name == "b-hud");
+    // owner6 (2026-12-09): no Move up / Move down rows (they did nothing a v4 game plays by)
+    CHECK(RowNamed(tab.view(), "Move up") < 0);
+    CHECK(RowNamed(tab.view(), "Move down") < 0);
 
     // Size (number 1 to 3): Right, Right stops at 3.
-    tab.Press(Input::kDown);
     tab.Press(Input::kDown);  // over the heading
     v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Size");
@@ -176,8 +172,7 @@ TEST_CASE("mods tab: typing stops at the setting's max_length and a long value s
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 5; ++i) tab.Press(Input::kDown);   // (About first)
-    tab.Press(Input::kDown);  // Size, look, Label
+    for (int i = 0; i < 3; ++i) tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows: Size, look, Label)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Label");
     tab.Press(Input::kDecide);
@@ -205,7 +200,7 @@ TEST_CASE("mods tab: Paste into a text row (the pad's way) and Ctrl+V while typi
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 6; ++i) tab.Press(Input::kDown);   // (About first)
+    for (int i = 0; i < 3; ++i) tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Label");
     CHECK(v.change == "Paste");
@@ -249,7 +244,7 @@ TEST_CASE("mods tab: Paste is only for text rows (a number row still steps)") {
     Tab tab({m.loader.get(), nullptr, nullptr});
     tab.Show();
     tab.Press(Input::kDecide);
-    for (int i = 0; i < 4; ++i) tab.Press(Input::kDown);   // (About first)
+    tab.Press(Input::kDown);   // (On first; no About of one page, no Move rows)
     auto v = tab.view();
     REQUIRE(v.rows[v.selected].name == "Size");
     CHECK(v.change == "Switch");
@@ -590,7 +585,7 @@ TEST_CASE("mods tab: a mod's title, settings and text are its author's own words
         if (r.kind == RowKind::kHeading && r.name == "Big HUD") heading = r.own_name;
         if (r.name == "Size") caption = r.own_name && r.own_value;
         if (r.name == "Label") text = r.own_name && r.own_value;
-        if (r.name == "Move up" || r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
+        if (r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
     }
     CHECK(heading);
     CHECK(caption);
@@ -730,4 +725,191 @@ TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press
     tab.Select(0);
     tab.Press(Input::kLeft);
     CHECK(tab.view().gold == "Reset the game to use the changes.");
+}
+
+TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no page, no dead On row") {
+    Mods m;
+    Put(m.root / CoopFormsSwitch::kId / "mod.json", CoopFormsSwitch::ManifestText());
+    m.loader->Refresh();
+    m.loader->KeepOwn(CoopFormsSwitch::kId, CoopFormsSwitch::kKey);   // (CoopFormsSwitch::Start does this in the game)
+    const auto forms_on = [&] { return CoopFormsSwitch::On(m.loader->Value(CoopFormsSwitch::kId, CoopFormsSwitch::kKey)); };
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "Enemy forms");
+    REQUIRE(row >= 0);
+    CHECK(v.rows[row].kind == RowKind::kToggle);   // the switch itself, not a Settings button
+    CHECK_FALSE(v.rows[row].on);                   // off by default
+    CHECK_FALSE(v.rows[row].fixed);
+    CHECK_FALSE(forms_on());
+    // A on it: on, and the tab stays on the list (no page with a second control)
+    tab.Select(static_cast<std::size_t>(row));
+    tab.Press(Input::kDecide);
+    CHECK_FALSE(tab.on_mod_page());
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
+    CHECK(forms_on());
+    CHECK(v.rows[v.selected].name == "Enemy forms");   // (still picked)
+    // Left: off; Right: on; a click on its name flips it
+    tab.Press(Input::kLeft);
+    CHECK_FALSE(forms_on());
+    tab.Press(Input::kRight);
+    CHECK(forms_on());
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Enemy forms")), 0);
+    CHECK_FALSE(forms_on());
+    // in a co-op game the host's value: locked, A says so and changes nothing
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopFormsSwitch::kId, CoopFormsSwitch::kKey, "1"}});
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].fixed);
+    CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
+    tab.Select(static_cast<std::size_t>(RowNamed(v, "Enemy forms")));
+    tab.Press(Input::kDecide);
+    CHECK(tab.view().gold == "In this co-op game the host sets this.");
+    m.loader->SetHostValues(std::nullopt);
+    CHECK_FALSE(forms_on());   // (the player's own again)
+}
+
+TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, other mods keep theirs") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    CHECK(RowNamed(tab.view(), "On") < 0);
+    CHECK(RowNamed(tab.view(), "Move up") < 0);
+    tab.Press(Input::kBack);
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    CHECK(RowNamed(tab.view(), "On") > 0);
+    CHECK(RowNamed(tab.view(), "Move down") < 0);
+}
+
+namespace {
+// Everything a press can change that the player sees or the game keeps: the view, the page, the settings, mods' On.
+std::string Seen(const Tab& tab, const Mods& m) {
+    const CoopPauseMenu::View v = tab.view();
+    std::string out = std::to_string(v.selected) + (v.typing ? "T" : "") + (tab.on_mod_page() ? "P|" : "L|") + v.help + "|" +
+                      v.gold + "|";
+    for (const auto& r : v.rows) out += r.name + "=" + r.value + (r.on ? "1" : "0") + ";";
+    for (const auto& s : m.loader->Settings("b-hud")) out += s.setting.key + ":" + s.value + ";";
+    for (const auto& r : m.loader->Rows()) out += r.name + (r.on ? "+" : "-");
+    return out;
+}
+}  // namespace
+
+TEST_CASE("mods tab (owner6): every row the cursor can stop on acts on A, Left or Right (list and a mod's page)") {
+    // owner6 (2026-12-09): "there's still buttons that don't do anything". Each row the tab lets the cursor pick, on the
+    // list and on each mod's page, checked on a fresh tab: A, else Right, else Left changes what the player sees.
+    const auto check_page = [](const std::string& page_mod, bool pin_tunic = false) {
+        std::size_t rows = 0;
+        {
+            Mods m;
+            if (pin_tunic) m.loader->PinOn("a-tunic");   // (a fixed mod with no settings: its page has no row to pick)
+            Tab tab({m.loader.get(), nullptr, nullptr});
+            tab.Show();
+            if (!page_mod.empty()) {
+                tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), page_mod)));
+                tab.Press(Input::kDecide);
+                REQUIRE(tab.on_mod_page());
+            }
+            rows = tab.view().rows.size();
+        }
+        int picked = 0;
+        for (std::size_t i = 0; i < rows; ++i) {
+            Mods m;
+            if (pin_tunic) m.loader->PinOn("a-tunic");
+            Tab tab({m.loader.get(), nullptr, nullptr});
+            tab.Show();
+            if (!page_mod.empty()) {
+                tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), page_mod)));
+                tab.Press(Input::kDecide);
+            }
+            tab.Select(i);
+            if (tab.view().selected != static_cast<int>(i)) continue;   // (a heading or a note: the cursor never stops)
+            ++picked;
+            const std::string name = tab.view().rows[i].name;
+            const std::string before = Seen(tab, m);
+            bool acted = false;
+            for (const Input in : {Input::kDecide, Input::kRight, Input::kLeft}) {
+                tab.Press(in);
+                if (Seen(tab, m) != before) {
+                    acted = true;
+                    break;
+                }
+            }
+            INFO("page '" << page_mod << "' row " << i << " '" << name << "'");
+            CHECK(acted);
+        }
+        CHECK(picked > 0);
+    };
+    check_page("");          // (the list: each mod's row)
+    check_page("Big HUD 2"); // (a mod's page: On and each setting)
+    check_page("", true);    // (the list with a fixed mod: its row opens its page, which says why it is fixed)
+}
+
+namespace {
+// The page's rows' text, one line each (what the player reads on it).
+std::string PageText(const CoopPauseMenu::View& v) {
+    std::string out;
+    for (const auto& r : v.rows) out += r.name + "\n";
+    return out;
+}
+}  // namespace
+
+TEST_CASE("mods tab (owner6 review): a fixed mod with nothing to pick still shows why it is fixed and what it is") {
+    // A mod that cannot be switched (pinned here; v4 while the window cannot edit, "Saving", a problem note: the same
+    // rows) has no On row, and with no settings no row at all to carry its About as help: its note and description
+    // stand on its page as notes, never a page of its title alone.
+    Mods m;
+    Put(m.root / "c-fixed" / "romfs" / "UI" / "a.zs", "z");
+    Put(m.root / "c-fixed" / "mod.json", R"({"id": "fixed", "name": "Fixed Thing", "description": "Makes grass blue."})");
+    m.loader->Refresh();
+    m.loader->PinOn("c-fixed");
+    m.loader->PinOn("a-tunic");
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    for (const char* page : {"Fixed Thing", "a-tunic"}) {
+        tab.Show();
+        const int at = RowNamed(tab.view(), page);
+        REQUIRE(at >= 0);
+        tab.Select(static_cast<std::size_t>(at));
+        REQUIRE(tab.view().selected == at);
+        tab.Press(Input::kDecide);   // (the list row leads to a page that shows something)
+        REQUIRE(tab.on_mod_page());
+        const auto v = tab.view();
+        INFO(page << ": " << PageText(v));
+        CHECK(v.selected == -1);
+        CHECK(RowNamed(v, "On") < 0);
+        CHECK(RowNamed(v, "About") < 0);
+        CHECK(PageText(v).find("Always on") != std::string::npos);   // (its note: why it cannot be switched)
+        if (std::string(page) == "Fixed Thing") CHECK(RowNamed(v, "Makes grass blue.") > 0);   // (its description)
+        for (const auto& r : v.rows) CHECK((r.kind == RowKind::kHeading || r.kind == RowKind::kNote));
+        tab.Press(Input::kBack);
+        CHECK_FALSE(tab.on_mod_page());
+    }
+}
+
+TEST_CASE("mods tab (owner6 review): a fixed mod whose settings all have their own help keeps its About on the page") {
+    Mods m;
+    Put(m.root / "c-fixed" / "romfs" / "UI" / "a.zs", "z");
+    Put(m.root / "c-fixed" / "mod.json", R"({"id": "fixed", "name": "Fixed Thing", "description": "Makes grass blue.",
+        "settings": [{"key": "tint", "name": "Tint", "type": "toggle", "help": "Bluer still."}]})");
+    m.loader->Refresh();
+    m.loader->PinOn("c-fixed");
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Fixed Thing")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    const auto v = tab.view();
+    INFO(PageText(v));
+    CHECK(RowNamed(v, "Makes grass blue.") > 0);                   // (the description, a note where About stood)
+    CHECK(RowNamed(v, "Makes grass blue.") < RowNamed(v, "Tint"));
+    CHECK(PageText(v).find("Always on") != std::string::npos);
+    REQUIRE(v.selected == RowNamed(v, "Tint"));
+    CHECK(v.help == "Bluer still.");                               // (the setting keeps its own help)
 }

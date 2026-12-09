@@ -1998,9 +1998,11 @@ TEST_CASE("spawn: a held copy is the bomb stand-in, and the owner's animation is
     namespace addr = CoopPuppet::addr;
     using R = StandInRig;
     CHECK(std::string(CoopSpawn::HeldStandIn("Item_Bomb")) == "CoopShot_Bomb");
-    CHECK(CoopSpawn::HeldStandIn("Item_Bombchu").empty());
+    CHECK(std::string(CoopSpawn::HeldStandIn("Item_Bombchu")) == "CoopShot_Bombchu");  // fix-owner5c-u6
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShot_Bomb\"}]}") ==
           std::set<std::string>{"CoopShot_Bomb"});
+    CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShot_Bomb\"}, {\"actor\": \"CoopShot_Bombchu\"}]}") ==
+          std::set<std::string>{"CoopShot_Bomb", "CoopShot_Bombchu"});
 
     StandInRig rig;
     CoopSpawn::Director d;
@@ -3191,8 +3193,53 @@ TEST_CASE("spawn: fix-owner5b-u4: another player's held bombchu is not made here
     CHECK(run.copies[0].act == Act::show);
     CHECK(run.sync.HeldCopies() == 0);
     // A bomb is still made in the hands (the stand-in or the game's bomb).
-    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bomb", true));
-    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bombchu", false));
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bomb", true, false));
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bombchu", false, false));
+    CHECK(CoopBombShare::HiddenWhileHeld("Item_Bombchu", true, false));
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bombchu", true, true));  // fix-owner5c-u6: the stand-in
+}
+
+TEST_CASE("spawn: fix-owner5c-u6: another player's held bombchu is made in their hands when the pack has its stand-in") {
+    BombRun run;
+    run.sync.SetHeldChuStandIn(true);
+    run.Tick();
+    proto::ObjectSpawn spawn;
+    spawn.id = kTheirs;
+    spawn.actor = "Item_Bombchu";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {run.now, 0};
+    spawn.state.position = proto::Vec3{10.0f, 1.3f, 2.0f};
+    spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+    spawn.state.state = proto::object_state::held;
+    run.sync.Receive(Wire(spawn, 1));
+    run.Tick();
+    REQUIRE(run.copies.size() == 1);
+    CHECK(run.copies[0].actor == "Item_Bombchu");
+    CHECK(run.copies[0].held);  // the director makes it as CoopShot_Bombchu (HeldStandIn)
+    CHECK(run.copies[0].act == Act::show);
+}
+
+TEST_CASE("spawn: fix-owner5c-u6: a held bombchu copy is created as CoopShot_Bombchu, never the game's own one") {
+    using R = StandInRig;
+    CHECK_FALSE(CoopSpawn::Director{}.HeldStandInReady("Item_Bombchu"));  // pack list not read: none
+    StandInRig rig;
+    CoopSpawn::Director d;
+    d.SetStandIns({"CoopShot_Bomb", "CoopShot_Bombchu"});
+    CHECK(d.HeldStandInReady("Item_Bombchu"));
+    CHECK(d.HeldStandInReady("Item_Bomb"));
+    CHECK_FALSE(d.HeldStandInReady("Item_DekuNut"));
+    Copy copy;
+    copy.key = 9;
+    copy.actor = "Item_Bombchu";
+    copy.position = {1.0f, 2.0f, 3.0f};
+    copy.setter = true;
+    copy.held = true;
+    d.SetInput(R::base, {copy});
+    REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+    auto c = d.Step(rig.guest, true, R::block, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == R::base + CoopPuppet::addr::kCreate);
+    CHECK(rig.Name(*c) == "CoopShot_Bombchu");
 }
 
 TEST_CASE("spawn: fix-owner5b-u4: our bombchu that touches another player's puppet is blown there, its remove exploded") {
