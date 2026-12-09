@@ -1085,7 +1085,8 @@ public:
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
-                                    reading && reading->age == coop::protocol::Age::adult);
+                                    reading && reading->age == coop::protocol::Age::adult,
+                                    reading ? reading->scene : std::nullopt);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -4032,16 +4033,22 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+    std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
     // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
     // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
-    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult) {
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene) {
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
-        if (!asker.Waiting()) {
+        // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
+        if (scene && *scene != horse_probe_scene_) {
+            horse_probe_scene_ = *scene;
+            asker.Probe(*scene);
+        }
+        if (!asker.Waiting() && !asker.Probing()) {
             return;
         }
         coop::host::GameFlags flags(memory);
