@@ -14,6 +14,7 @@
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_game_clock.h"
+#include "coop_log_quiet.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54,6 +55,7 @@
 #include "coop_map_icons.h"
 #include "coop_dbno_draw.h"
 #include "coop/host/map_drop_log.hpp"
+#include "coop/host/mirror_shield.hpp"
 #include "coop/host/save_transfer.hpp"
 #include "coop_char_ages.h"
 #include "coop_flag_native.h"
@@ -72,6 +74,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_orders.h"
+#include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_shots.h"
 #include "coop_every.h"
@@ -178,6 +181,7 @@
 #include "hos_coop_gauge_intake.h"
 #include "hos_coop_bosses.h"
 #include "hos_coop_boss_orders.h"
+#include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -616,6 +620,9 @@ void SetBossOrders() {
              WrapIn(HOS_COOP_WRAP_BOSS_ORDER) ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_ORDERS")
                                               : "not wrapped in this hookshot.exe",
              WrapIn(HOS_COOP_WRAP_BOSS_TILE) ? "wrapped (patch 0081)" : "not wrapped: each game's own");
+    LOG_INFO(Core, "coop: bosses: Twinrova's Mirror Shield query {}",
+             WrapIn(HOS_COOP_WRAP_BOSS_SHIELD) ? "wrapped (patch 0083 / patches-v4 0037): a copy answers its player's shield"
+                                               : "not wrapped in this hookshot.exe: each game's own shields");
 }
 
 // Rows 222, 286 (coop_boss_shooter_table.h): the owner's game decides a boss's shots, when this hookshot.exe wraps
@@ -1347,7 +1354,11 @@ bool Cas32(std::uint64_t address, std::uint32_t expected, std::uint32_t desired,
 }
 void Log(const std::string& line) {
     if (g_api != nullptr && g_api->log != nullptr) {
-        g_api->log(line.c_str());
+        // log-quiet phase 2 (coop_log_quiet.h): dev lines and repeated summaries go out as "debug: ", which a
+        // release game holds back (patch coop-log-quiet) and HOS_LOG_ALL=1 writes.
+        static CoopLogQuiet::SummaryGate gate;
+        const std::string marked = CoopLogQuiet::Mark(gate, line, static_cast<std::int64_t>(SteadyMs()));
+        g_api->log(marked.c_str());
     }
 }
 bool PadButtons(std::uint64_t& out) {
@@ -4201,12 +4212,26 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // publishes once a frame; never our own Link) its affiliation byte reads Enemy during the call, so her own AI
         // takes the manager's place (over the head) instead of the wait place beside the face; phase 1 puts Player
         // back. Hot (every Navi query): the empty snapshot (solo, PvP off) returns at once. The function always runs.
-        // AI queries may run off the main thread: the held slot is per thread.
+        // fix-owner5c-u4 round 3: for a slot holding another player's PARKED body (500 m away) the slot's root reads our
+        // Link's root and its byte Player during the call (CoopNaviPos::EnterParked), so the game's own Player branch
+        // puts her beside our Link's shoulder; phase 1 puts both back. Round 4: all three points that branch can read
+        // (slot+0x20 root, +0x2c mode-8 root, +0x68 attention point) are swapped, not only the root. AI queries may run off the main thread: the held
+        // slot is per thread.
         thread_local CoopNaviPos::Held held;
         const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
         const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
         if (phase == 0) {
-            if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
+            if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
+                                         CoopNaviPos::TheLinkPlace().Get(), held)) {
+                static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
+                if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
+                    const auto& p = held.points_was;
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: "
+                             "measured from our Link (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
+                             "mode-8 root ({:.1f} {:.1f} {:.1f}), attention ({:.1f} {:.1f} {:.1f}) -> ours", held.id,
+                             p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2]);
+                }
+            } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
                 if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
@@ -4267,6 +4292,52 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         x[0] = 1;
         return 1;
+    }
+    if (id == HOS_COOP_WRAP_BOSS_SHIELD) {
+        // fix-twinrova-0140 (patch 0083 / patches-v4 0037, hos_coop_boss_shield.h, coop_boss_shield.h): an actor's
+        // Mirror Shield state, asked only by Twinrova's battle manager's query for its target (x0 points at the
+        // target's link; at phase 1 x0 the state). Phase 0 finds the target; phase 1 answers, for another player's
+        // copy, that player's carried state (the shield that charged and fired is theirs, in their game). Our Link and
+        // every other actor keep the game's answer. The game's function always runs.
+        thread_local std::uint64_t t_shield_target = 0;
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        if (phase == 0) {
+            t_shield_target = coop::host::mirror_shield::target_of(read, x[0]).value_or(0);
+            return 0;
+        }
+        const std::uint64_t target = std::exchange(t_shield_target, 0);
+        if (target == 0) {
+            return 0;
+        }
+        std::uint64_t table = 0, local_table = 0;
+        const auto link = CoopObjects::OurLinkActor();
+        if (link) {
+            CoopRuntime::Read(*link + CoopNativeGuard::kActorTable, &local_table, sizeof local_table);
+        }
+        CoopRuntime::Read(target + CoopNativeGuard::kActorTable, &table, sizeof table);
+        const bool ours = link && *link == target;
+        const std::uint8_t copy = ours || table == 0 || table == local_table ? 0 : CoopNativeGuard::CopyOf(table);
+        const auto game = static_cast<std::uint32_t>(x[0]);
+        const std::uint32_t answer = CoopBossShield::Answer(CoopBossShield::TheTable(), copy, game);
+        x[0] = answer;
+        // One line per change of who is asked about or what the query gets. For our own Link the module's own read
+        // of the same chain (the one each player sends) is logged beside the game's answer: they must agree.
+        static std::atomic<std::uint64_t> said{0};
+        const std::uint64_t now = CoopBossShield::Pack({copy, ours, answer});
+        if (said.exchange(now, std::memory_order_relaxed) != now) {
+            if (ours) {
+                const auto chain = coop::host::mirror_shield::state_of(read, target);
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target our Link, state {} (our own read {})", game,
+                         chain ? std::to_string(*chain) : std::string("failed"));
+            } else if (copy != 0) {
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target P{}'s copy, answered {} (their state; the "
+                               "copy's own {})", copy, answer, game);
+            } else {
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target actor {:#x} (not a player's), state {}",
+                         target, game);
+            }
+        }
+        return 0;
     }
     if (id == HOS_COOP_WRAP_BOSS_TILE && phase == 0) {
         // Ganondorf's floor tiles (P3, coop_boss_orders.h): a tile's handler (x0 its node, x1 the message: +4 type).

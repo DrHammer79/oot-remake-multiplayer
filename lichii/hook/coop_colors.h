@@ -189,6 +189,22 @@ using HurtLooks = ModelLooks<Hurt>;
 inline bool IsParalysisPose(std::string_view anim) {
     return anim == "DamageShock" || anim.find("Paralysis") != std::string_view::npos;
 }
+// F1: the anim of the shown body (the slot whose actor is `body`, PlayerStuns' body_of), nullptr when no slot holds
+// it. Matched by actor, not by the slot's number: while a player's real Player is parked (row 11 native mode) their
+// _Pvp look donor (kDonorBase + n) is the shown body and plays the poses, and the parked Player's own slot keeps a
+// stale anim (owner5c u3: the only DamageShock line was donor P66's, so a look by slot number 2 never went on).
+template <class Slots>
+const std::string* ShownAnim(const Slots& slots, std::uint64_t body) {
+    if (body == 0) {
+        return nullptr;
+    }
+    for (const auto& slot : slots) {
+        if (slot.actor == body) {
+            return &slot.anim_name;
+        }
+    }
+    return nullptr;
+}
 
 class PlayerStuns {
 public:
@@ -213,6 +229,7 @@ public:
     void EndAll() {
         until_ms_.clear();
         on_pose_.clear();
+        pose_notes_.clear();  // (a scene change: no stale note line after it)
     }
     bool On(std::uint8_t key, std::uint64_t now_ms) const {
         const auto it = until_ms_.find(key);

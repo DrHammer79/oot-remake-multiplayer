@@ -974,8 +974,14 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
-        [void](Set-SquadalaSelfTunic $profileDir -Quiet)   # (a pack switched in by the make has none of them yet)
-        $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit   # (the pack put in now: its code mod, issue 353)
+    }
+    # (a pack the make switched in has none of your own tunic files yet: a make that ended DURING the build was switched
+    # in by Invoke-SquadalaBuilder's Update-SquadalaPackMake (Complete-SquadalaPackMake, Done already), one that ended
+    # after it by the wait above; so whenever a make ran, not only when it was still running after the build)
+    # (and the pack put in now has its code mod, issue 353, whichever of the two switched it in)
+    if ($pack) {
+        [void](Set-SquadalaSelfTunic $profileDir -Quiet)
+        $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
     }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)

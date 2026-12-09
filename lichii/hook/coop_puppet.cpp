@@ -14,6 +14,7 @@
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -474,6 +475,20 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
             return call;
         }
     }
+    // fix-owner6-nayru-4: our Link made again with another player's Nayru time (the shared PlayerStatus value their
+    // body's countdown writes): the game's stop on our new part, once. Never on our own cast (see OurNayruNext).
+    if (!our_nayru_asked_) {
+        our_nayru_asked_ = true;
+        const bool remote_on = std::any_of(slots_.begin(), slots_.end(),
+                                           [](const Slot& s) { return s.nayru_timer.on; });
+        if (auto call = CoopLinkSound::OurNayruNext(our_nayru_, guest, input_.main_base,
+                                                    CoopPose::FindPlayer(guest, input_.main_base), remote_on,
+                                                    [this](const std::string& line) { Say(line); })) {
+            pending_ = Pending::our_nayru;
+            ++calls_;
+            return call;
+        }
+    }
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
@@ -731,8 +746,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     calls_ = 0;
     own_asked_ = false;
-    if (pending_ == Pending::own_state) {
-        pending_ = Pending::none;  // not made: asked again this frame
+    our_nayru_asked_ = false;
+    if (pending_ == Pending::own_state || pending_ == Pending::our_nayru) {
+        pending_ = Pending::none;  // not made: asked again this frame (our_nayru_.stop_part kept)
     }
     first_slot_ = slots_.empty() ? 0 : (first_slot_ + 1) % slots_.size();
     if (const std::uint32_t reset = native_reset_.exchange(0, std::memory_order_relaxed); reset != 0) {
@@ -776,6 +792,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
+        } else if (pending_ == Pending::nayru) {
+            CoopLinkSound::NayruTimerDropped(slot.nayru_timer);
         }
         pending_ = Pending::none;
     }
@@ -1658,6 +1676,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         pending_ = Pending::none;
         return;
     }
+    if (pending_ == Pending::our_nayru) {
+        CoopLinkSound::OurNayruFinish(our_nayru_);
+        pending_ = Pending::none;
+        return;
+    }
     Slot& slot = SlotFor(pending_slot_);
     const std::string who = "P" + std::to_string(slot.number);
     switch (pending_) {
@@ -1952,6 +1975,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::nayru:
+        CoopLinkSound::NayruTimerFinish(slot.nayru_timer);
+        break;
     case Pending::navi_red:
         CoopLinkSound::NaviRedFinish(slot.navi_red);
         Say(who + "'s Navi " + (slot.navi_red.shown ? "turns red" : "is no longer red") +
@@ -1974,6 +2000,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         break;
     case Pending::own_state:  // taken above
+    case Pending::our_nayru:  // taken above
     case Pending::none:
         break;
     }
@@ -2466,6 +2493,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
     // names (CarryNames: "started", never carried); only link_sound was told until now.
     CoopLinkSound::MadeAgain(slot.link_effect);
+    // owner5c U2 round 3: and its held pieces' (the sword trail): the same per-actor/user cache. Abandon freed the old
+    // pieces, so nothing of them still plays; want/piece stay. link_navi is left: the fairy is not made with the body.
+    CoopLinkSound::MadeAgain(slot.link_piece);
+    slot.steps_watch = {};  // row 510 F3 line: watched again for a copy made again at the old address
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();
@@ -2755,6 +2786,24 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
         const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
         // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
         const std::uint8_t player = PlayerOf(slot.number);
+        // fix-owner6-nayru: the Nayru's Love crystal is drawn from the body's 'Nayru time left' property, which only
+        // a Player's own code feeds: fed here from their held key, every call, on the body shown now (no call made).
+        // fix-owner6-nayru-3: a shown real Player (RemoteNative) runs that Player code itself and writes -1 over a fed
+        // value each frame: it gets the spell's timer the game's own way (start / stop calls) and feeds itself.
+        if (RemoteNative(slot)) {
+            if (auto c = CoopLinkSound::NayruTimerNext(slot.nayru_timer, guest, input_.main_base, slot.actor,
+                                                       CoopLinkSound::Casting(player, now_ms), now_ms,
+                                                       "P" + std::to_string(player) + " on P" +
+                                                           std::to_string(slot.number),
+                                                       say)) {
+                pending_ = Pending::nayru;
+                return c;
+            }
+        } else {
+            CoopLinkSound::FeedNayru(slot.nayru, guest, slot.actor, user, CoopLinkSound::Casting(player, now_ms),
+                                     now_ms, "P" + std::to_string(player) + " on P" + std::to_string(slot.number),
+                                     say);
+        }
         if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
             std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
                         [](const auto& s) { return !s.name.empty(); })) {
@@ -3338,6 +3387,11 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
 }
 
+namespace {
+std::atomic<int> g_player_id_ours{-1};   // fix-discord-u12: PlayerIdOurs
+}  // namespace
+int PlayerIdOurs() { return g_player_id_ours.load(std::memory_order_relaxed); }
+
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
     // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
@@ -3345,6 +3399,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
+        if (this == g_main_director.load(std::memory_order_relaxed)) g_player_id_ours.store(-1, std::memory_order_relaxed);
         return;
     }
     const std::vector<TheirActor> theirs = OtherPlayersActors(link);
@@ -3357,7 +3412,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     }
     id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
     const std::optional<HealTargetView> view =
-        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, PlayerIdTakesNone(id_session_));
     if (!view) {
         id_guard_.Forget();
         return;
@@ -3387,7 +3442,27 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
             (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
             (input_.local_event ? ", in our event" : "") + ")");
     }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        g_player_id_ours.store(view->kind == HealTargetKind::ours ? 1 : 0, std::memory_order_relaxed);
+    }
     const bool through_event = PlayerIdThroughEvent(*view);
+    // fix-discord-u12: one line per value the keeper leaves (not ours and not put back), with why: no co-op session
+    // (solo), our own event (an unlisted id), or no known scene. 'ours: no' at a stuck quick-switch press = this.
+    if (view->kind != HealTargetKind::ours && view->cur != id_kept_said_) {
+        const char* why = !view->take                                ? "no co-op session (solo): left"
+                          : input_.local_event && !through_event     ? "our event runs: after it"
+                          : input_.scene.empty()                     ? "no known scene (a load): after it"
+                                                                     : nullptr;
+        if (why != nullptr) {
+            id_kept_said_ = view->cur;
+            // (fix-discord-u12-r3: the state that chose it, once per value: why copy_seen / coop were off, if so)
+            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (copy_seen " +
+                (id_session_.copy_seen ? "yes" : "no") + ", coop " + (id_session_.coop ? "yes" : "no") + ", connected " +
+                (heal_coop_.load(std::memory_order_relaxed) ? "yes" : "no") + ", seats " +
+                (CoopLocalGame::HasSeats() ? "yes" : "no") + ", scene '" + input_.scene + "', event " +
+                (input_.local_event ? "yes" : "no") + ") (fix-discord-u12)");
+        }
+    }
     if (view->kind == HealTargetKind::other && (!view->take || (input_.local_event && !through_event)) &&
         view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
@@ -3412,23 +3487,23 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     const std::vector<TheirActor> theirs = link == 0 ? std::vector<TheirActor>{} : OtherPlayersActors(link);
     for (auto it = magic_homes_.begin(); it != magic_homes_.end();) {   // forget the actors gone
         bool kept = it->first == link;
-        for (const auto& t : theirs) kept = kept || (t.player && t.actor == it->first);
+        for (const auto& t : theirs) kept = kept || t.actor == it->first;
         it = kept ? std::next(it) : magic_homes_.erase(it);
     }
-    bool any_player = false;
-    for (const auto& t : theirs) any_player = any_player || t.player;
-    if (link == 0 || DressedByUs(link) || !any_player) {
+    if (link == 0) {
         magic_agreed_.Forget();
         return;
     }
     const auto read = [&guest](std::uint64_t address, void* out, std::size_t size) {
         return guest.Read(address, out, size);
     };
-    const auto home = [&](std::uint64_t actor) -> std::optional<std::uint64_t> {
+    // `again`: a record not found is looked for again (kRetryMs). Real Players: theirs is made with them. Puppets and
+    // donors (fix-owner5c-u1-r2, related case): the pack's Player-model actors are looked at once; most have none.
+    const auto home = [&](std::uint64_t actor, bool again = true) -> std::optional<std::uint64_t> {
         const auto it = magic_homes_.find(actor);
         if (it != magic_homes_.end()) {
             if (it->second.at != 0 && CoopMagicRecord::StillThere(read, it->second.at)) return it->second.at;
-            if (it->second.at == 0 && now_ms < it->second.tried_ms + kRetryMs) return std::nullopt;
+            if (it->second.at == 0 && (!again || now_ms < it->second.tried_ms + kRetryMs)) return std::nullopt;
         }
         const auto at = CoopMagicRecord::Find(read, actor);
         magic_homes_[actor] = MagicHome{at.value_or(0), now_ms};
@@ -3436,7 +3511,19 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     };
     const auto ours_at = home(link);
     std::int32_t ours = 0;
-    if (!ours_at || !guest.Read(*ours_at, &ours, sizeof ours)) {
+    const bool ours_read = ours_at && guest.Read(*ours_at, &ours, sizeof ours);
+    if (ours_read) {   // fix-owner5c-u1-r2: our own record's changes, with or without other players (RecordWatch)
+        if (magic_watched_ != link) {
+            magic_watched_ = link;
+            magic_watch_.Forget();
+        }
+        if (const auto line = magic_watch_.See(ours, now_ms)) Say("magic: " + *line + " (fix-owner5c-u1-r2)");
+    }
+    if (DressedByUs(link) || theirs.empty()) {
+        magic_agreed_.Forget();
+        return;
+    }
+    if (!ours_read) {
         if (magic_missing_said_ != link) {
             magic_missing_said_ = link;
             Say("magic: our Link's magic record not found (" + Hex(link) + "): the other players' real Players' "
@@ -3455,8 +3542,7 @@ void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
     std::vector<Rec> recs;
     std::vector<std::int32_t> seat_values;
     for (const auto& t : theirs) {
-        if (!t.player) continue;
-        const auto at = home(t.actor);
+        const auto at = home(t.actor, t.player);
         std::int32_t value = 0;
         if (!at || !guest.Read(*at, &value, sizeof value)) continue;
         if (magic_said_.insert(t.actor).second) {
@@ -8340,6 +8426,10 @@ void OnEvent(const coop::net::Event& event) {
         }
     } else if (event.kind == EventKind::message) {
         const auto* sample = std::get_if<coop::protocol::PlayerSample>(&event.message);
+        // fix-twinrova-0140 (coop_boss_shield.h): each player's Mirror Shield state, for our battle manager's query.
+        if (sample != nullptr) {
+            CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+        }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||
             sample->player_number >= g_anims.size()) {
             return;

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The enemy forms' switch in the Mods tab (forms-default-off-0140, owner 2026-12-09: "enemy transformations off by
+// default, turned on in the mods tab"; docs/enemy-forms.md, docs/mods.md). The game writes a control mod
+// mods/oot-remake-enemy-forms/mod.json, as the randomizer's (coop_rando.h): its row in the Mods tab is the one toggle
+// "Enemy forms" (default off; owner6: no page, no second control). The setting is shared, so in co-op
+// the host's value is everyone's (locked on a guest's page); it needs no restart: each change reaches
+// CoopEnemyForms::SetTabSwitch at once (lichii/hook/coop_enemy_forms.h SwitchOn), and a form that is on when it goes off
+// goes back to Link (Leave::switch_off). Written only by a module built with the forms (CoopEnemyForms::kBuilt).
+#pragma once
+
+#include <functional>
+#include <string>
+
+namespace CoopMods {
+class Loader;
+}
+
+namespace CoopFormsSwitch {
+
+inline constexpr const char* kId = "oot-remake-enemy-forms";  // the folder's name and the mod's id
+inline constexpr const char* kKey = "on";
+
+// The control mod's mod.json (English only: the tab shows it as written).
+inline std::string ManifestText() {
+    return R"({
+  "id": "oot-remake-enemy-forms",
+  "name": "Enemy forms",
+  "version": "1",
+  "author": "the co-op mod",
+  "description": "Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
+  "coop": "everyone",
+  "settings": [
+    {"key": "on", "name": "Enemy forms", "type": "toggle", "shared": true,
+     "help": "On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's."}
+  ]
+}
+)";
+}
+
+// Whether a setting's value turns the forms on ("1": the toggle's on).
+inline bool On(const std::string& value) {
+    return value == "1";
+}
+
+// The module's start, right after Loader::Start: writes the control mod's mod.json when its text differs (then
+// Refresh), pins its row on (its own setting is the switch, as the randomizer's: row 470), and hands the value to
+// CoopEnemyForms::SetTabSwitch now and at each change (Loader::OnSetting: the player's Set, the host's value coming or
+// going). `log`: one line for the game's log.
+void Start(CoopMods::Loader& loader, const std::function<void(const std::string&)>& log);
+
+}  // namespace CoopFormsSwitch
