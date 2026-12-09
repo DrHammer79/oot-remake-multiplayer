@@ -121,6 +121,43 @@ inline constexpr std::int32_t kUseItem = 238;
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
 
+// fix-carry-hookshot-pull (design-carry-free-actions N6, option b): the hook's state, read with the game's own query.
+// The pull is inside HookshotShoot 5 (romfs Player_Base/Child AI/Player.action.hookshotshoot.module.ainb): node 19
+// QueryEquipmentUserTryGetHookshotHookState gives State, and the S32 selector node 4 runs case 3 as ExecutePlayerClimb
+// (ClimbType 3, MainActionStatus 148): Link is pulled to where the hook bit. Read from the game's code (build
+// e0f3ccfaf50065ae; reports/main.flat, the same text words as dump/main.plain): the query's getName main+0x29f3250 sits
+// in vtable main+0x4a81fa0 at the place QueryEquipmentUserIsEquipStateDrawnAny's has 0x29f20c0; slot 34 of that
+// vtable (QueryEquipmentUserIsEquipStateDrawnAny's calc 0x29f1f90) is main+0x29f3180: EquipmentUser = main+0x7f7690
+// ([[actor+0x270]+0x200]), then main+0x2e00b00(EquipmentUser, s32* state) answers bool (w0 bit 0) and writes the state
+// (byte +0xde of the hook's record, found by the equipped hookshot's name).
+namespace hook_state {
+inline constexpr std::uint64_t kTryGet = 0x2e00b00;          // main+: bool (EquipmentUser*, s32* out)
+inline constexpr std::uint64_t kActorComponents = 0x270;     // actor+: the component table (main+0x7f7690)
+inline constexpr std::uint64_t kComponentEquipmentUser = 0x200;  // table+: EquipmentUser (main+0x7f7698)
+inline constexpr std::int32_t kDone = 0;       // node 4 case 0: the shot is over (result success)
+inline constexpr std::int32_t kFlying = 2;     // case 2: the hook out, the aim/shoot animations
+inline constexpr std::int32_t kPull = 3;       // case 3: bit a target: ExecutePlayerClimb pulls Link to it
+inline constexpr std::int32_t kHitThing = 4;   // case 4: hit a thing (QueryHookshotIsHitEntity: drawn to Link)
+}  // namespace hook_state
+// Read the hook state this frame: only while carried (in the hands, not thrown) and our Link's main verb is the shot.
+inline constexpr bool HookStateWanted(bool carried, std::optional<std::int32_t> main_verb) {
+    return carried && main_verb.has_value() && *main_verb == verb::kHookshotShoot;
+}
+// Our hookshot pulls our Link now: its own verb is the shot and the hook bit a target (state 3).
+inline constexpr bool HookPulls(std::optional<std::int32_t> main_verb, std::optional<std::int32_t> state) {
+    return main_verb.has_value() && *main_verb == verb::kHookshotShoot && state.has_value() &&
+           *state == hook_state::kPull;
+}
+inline const char* HookStateText(std::int32_t state) {
+    switch (state) {
+    case hook_state::kDone: return "the shot is over";
+    case hook_state::kFlying: return "the hook flies";
+    case hook_state::kPull: return "the hook bit a target: the game pulls our Link to it (the carry is freed)";
+    case hook_state::kHitThing: return "the hook hit a thing (drawn to our Link; the carry stays)";
+    default: return "other (the game's failure branch)";
+    }
+}
+
 // What our Link's own lift is doing, from its action verbs.
 enum class OurLift : std::uint8_t {
     none,       // no lift
@@ -1755,6 +1792,9 @@ struct Local {
     // carry-form (owner 12-04: "the carry prompt should go away when you're a form"): our player is an enemy form
     // (CoopEnemyFormsGame::OurFormOn): never lifted (busy).
     bool formed = false;
+    // fix-carry-hookshot-pull (design-carry-free-actions N6 b): our Link's hook state as the game's own query gives it
+    // (hook_state::kTryGet), read only while carried with HookshotShoot as the main verb; not read: none.
+    std::optional<std::int32_t> hook_state;
 };
 
 // Row 511 G1 (design-fix-511 E4): what this game has of ONE asking carrier, as the puppet director last saw it
@@ -1816,6 +1856,7 @@ public:
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
         bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
+        bool hooked = false;                       // fix-carry-hookshot-pull: freed, our hookshot bit (HookPulls)
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
         bool flying = false;
@@ -1845,7 +1886,7 @@ public:
         } else if (by_ != 0 && by_ != m.player_number && !thrown_) {
             a.refusal = proto::LiftRefusal::busy;  // in another player's hands (thrown: out of them, may be caught)
         } else if (by_ == 0 && free_us_ != 0 && now_us >= free_us_ && now_us - free_us_ < kFreeGraceUs) {
-            a.refusal = proto::LiftRefusal::busy;  // just struggled free: not caught again at once
+            a.refusal = proto::LiftRefusal::busy;  // just struggled (or hooked) free: not caught again at once
         } else if (local.lifting) {
             a.refusal = proto::LiftRefusal::busy;
         } else if (local.down) {
@@ -2000,6 +2041,12 @@ public:
         } else if (meter_ >= kStruggleFull) {
             why = proto::LiftRefusal::freed;  // struggled free
             s.struggled = true;
+            free_us_ = now_us;
+        } else if (HookPulls(local.main_verb, local.hook_state)) {
+            // fix-carry-hookshot-pull: our hookshot bit a target; the game pulls our Link to it (inside HookshotShoot).
+            // Freed as a struggle (the carrier is told, the same regrab guard), so the pull is not held in the hands.
+            why = proto::LiftRefusal::freed;
+            s.hooked = true;
             free_us_ = now_us;
         }
         if (why != proto::LiftRefusal::none) {
