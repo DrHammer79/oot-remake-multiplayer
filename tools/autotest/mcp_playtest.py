@@ -415,7 +415,7 @@ SWIM_TOOLS = [
      "inputSchema": {"type": "object", "properties": dict(ACTOR_ARGS, max_frames={
          "type": "integer", "minimum": 30, "maximum": kit_swim.MAX_FRAMES})}},
     {"name": "ride", "description": "Ride Epona to (`x`, `z`): the stick toward the point while `riding` stays true; "
-     "`spur` presses A before each push (a carrot). Progress is judged by the horse's place in the world list "
+     "`spur` presses A before each push (a carrot); without it A follows a look with no progress (`spurs`). Progress is judged by the horse's place in the world list "
      "(`pos_from`: horse, or link when she is not listed); `horse_pos` and `move` (reads, stick) show what moved. "
      "`result`: arrived, stuck, left (off the horse), not riding, no read, or a stop. `trace` is [frames, x, y, z]."
      + SWIM_NOTE,
@@ -424,7 +424,7 @@ SWIM_TOOLS = [
          "tolerance": {"type": "number", "minimum": 0.5, "maximum": 10},
          "max_frames": {"type": "integer", "minimum": 8, "maximum": kit_swim.MAX_FRAMES}}}},
     {"name": "dismount", "description": "Get off Epona: no stick until the horse stands (up to 240 frames; "
-     "`settled`), A for 12 frames, then up to 120 frames for `riding` false; two tries (`verbs`). `result`: dismounted, still riding, not riding, no read." + SWIM_NOTE,
+     "`settled`), B for 12 frames, then up to 120 frames for `riding` false; then the same with A (`buttons`, `prompts`, `verbs`). `result`: dismounted, still riding, not riding, no read." + SWIM_NOTE,
      "inputSchema": {"type": "object", "properties": {}}},
 ]
 

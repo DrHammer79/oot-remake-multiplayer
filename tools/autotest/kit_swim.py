@@ -5,8 +5,13 @@ Swim (84) or WaterDive (18) (coop_playtest_core.h MotionMembers); `riding` is th
 that sends PLAYER_RIDE (lichii/hook/coop_ride.cpp WeRide). Either is null in a module without them: the verbs then
 say so (`no read`) and never guess.
 
-Buttons: getting on and off Epona is A, the way tools/autotest/ingame/test_epona.py does it (`press A 12`, then up to
-150 frames for the ride line). A gets off only once the horse stands: `dismount` waits for her to stop first.
+Buttons: getting on Epona is A, the way tools/autotest/ingame/test_epona.py does it (`press A 12`, then up to 150 frames
+for the ride line). Getting off: #388 saw A on a standing horse give no dismount (the verb stayed Ride, twice), so
+`dismount` tries B first and A second (DISMOUNT_BUTTONS; `buttons` says which ones it pressed). Not proven in the game
+which one it is. The horse waits for her to stop first.
+
+Starting her: #388 saw full stick for 32 frames move her about 0.3 m (`stuck`). `ride` now taps A (a spur) before a push
+that follows a look with no progress, and gives the horse RIDE_STUCK_LOOKS looks, not STUCK_LOOKS, before `stuck`.
 
 Where the rider is: `ride` and `dismount` follow the horse's own place in the world list (the objects walk reads it each
 frame), not the state's `pos`. Our Link's `pos` is Longshot's Link sample (taken in Link's update): on the horse it was
@@ -23,6 +28,7 @@ VERBS = ("swim", "dive", "mount", "ride", "dismount")
 MAX_FRAMES = 600
 CHUNK = 8
 STUCK_LOOKS = 4
+RIDE_STUCK_LOOKS = 8       # a standing horse turns and speeds up slowly (#388: 0.3 m in 32 frames)
 STEP_M = 0.1              # a look that brings Link less than this nearer made no progress
 EPONA = "Animal_Epona_Adult"   # the horse actor (test_epona.py EPONA)
 MOUNT_NEAR_M = 1.5        # test_epona.py BESIDE: the old rows got on from 1.5 m
@@ -34,7 +40,7 @@ DISMOUNT_SETTLE = 240     # at most this many frames for the horse to stand (loo
 SETTLE_LOOK = 10
 SETTLE_M = 0.05           # a look that moved the horse less than this: she stands
 SETTLE_LOOKS = 2          # standing for this many looks in a row
-DISMOUNT_TRIES = 2
+DISMOUNT_BUTTONS = ("B", "A")   # one try each, in this order (#388: A on a standing horse stayed Ride)
 DISMOUNT_WAIT = 120
 DIVE_M = 0.5              # a dive: the height went this far below where the swim started
 DIVE_FRAMES = 60
@@ -65,6 +71,7 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
         return km._out(out, "not " + word, "the state's `%s` is false: Link is not %s" % (key, word), st)
     watch = km._Watch(st)
     still, best = 0, None
+    stuck_looks = RIDE_STUCK_LOOKS if key == "riding" else STUCK_LOOKS
     while True:
         st = km._st(client)
         pos = (locate(st) if locate else None) or km._pos(st)
@@ -82,7 +89,7 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
                 key, dist, "out of the water" if key == "swimming" else "off the horse"), st)
         if best is not None and dist > best - STEP_M:
             still += 1
-            if still >= STUCK_LOOKS:
+            if still >= stuck_looks:
                 return km._out(out, "stuck", "no nearer for %d looks (%.2f m left)" % (still, dist), st)
         else:
             still, best = 0, dist if best is None else min(best, dist)
@@ -90,7 +97,7 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
             return km._out(out, "timed out", "after %d frames, %.2f m left" % (out["frames"], dist), st)
         n = min(chunk, max_frames - out["frames"])
         yaw = pc.yaw_to(pos, x, z) % 360
-        if spur:
+        if spur or (key == "riding" and still > 0):   # (riding: a look with no progress is followed by a spur)
             out["spurs"] = out.get("spurs", 0) + 1
             client.input(None, ["A"], 2)   # (a stick of [angle, strength] in a press is the camera's; a spur is A alone)
             out["frames"] += 2
@@ -110,7 +117,8 @@ def swim(client, x, z, tolerance=0.8, max_frames=MAX_FRAMES, chunk=CHUNK):
 
 def ride(client, x, z, tolerance=2.0, spur=False, max_frames=MAX_FRAMES, chunk=CHUNK, name=EPONA):
     """Ride Epona to (x, z): the stick toward the point while `riding` stays true, judged by the horse's place in the
-    world list (the state's `pos` when she is not in it). `spur`: A before each push. `pos_from` says which was used."""
+    world list (the state's `pos` when she is not in it). `spur`: A before each push; without it, A after a
+    look that made no progress (`spurs` counts them). `pos_from` says which place was used."""
     ident = _ridden_horse(client, name)
     locate = (lambda st: _horse_at(client, ident)) if ident is not None else None
     out = _travel(client, x, z, "riding", tolerance, max_frames, chunk, spur=spur, locate=locate)
@@ -273,9 +281,10 @@ def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
 
 def dismount(client, name=EPONA):
     """Get off: no stick until the horse stands (her place in the world list still for SETTLE_LOOKS looks, up to
-    DISMOUNT_SETTLE frames; DISMOUNT_STOP frames when she is not listed), A pressed PRESS_FRAMES frames, then up to
-    DISMOUNT_WAIT frames for `riding` false; DISMOUNT_TRIES rounds. Results: dismounted, still riding, not riding,
-    no read. `settled` says whether she was seen to stand before each press, `verbs` the action verbs after each."""
+    DISMOUNT_SETTLE frames; DISMOUNT_STOP frames when she is not listed), a button pressed PRESS_FRAMES frames, then up
+    to DISMOUNT_WAIT frames for `riding` false; one round per DISMOUNT_BUTTONS button. Results: dismounted, still
+    riding, not riding, no read. `settled` says whether she was seen to stand before each press, `buttons` what was
+    pressed, `prompts` the state's A prompt before each press, `verbs` the action verbs after each."""
     st = km._st(client)
     out = km._base(st)
     if _flag(st, "riding") is None:
@@ -283,15 +292,18 @@ def dismount(client, name=EPONA):
     if not st["riding"]:
         return km._out(out, "not riding", "the state's `riding` is false", st)
     ident = _ridden_horse(client, name)
-    out["settled"], out["verbs"] = [], []
-    for attempt in range(1, DISMOUNT_TRIES + 1):
+    out["settled"], out["verbs"], out["buttons"], out["prompts"] = [], [], [], []
+    for attempt, button in enumerate(DISMOUNT_BUTTONS, 1):
         out["settled"].append(_settle(client, ident, out))
-        client.input(None, ["A"], PRESS_FRAMES)
+        out["prompts"].append(km._st(client).get("prompt"))
+        out["buttons"].append(button)
+        client.input(None, [button], PRESS_FRAMES)
         out["frames"] += PRESS_FRAMES
         out["tries"] = attempt
         if _wait_riding(client, False, DISMOUNT_WAIT, out):
-            return km._out(out, "dismounted", "off the horse after %d press(es)" % attempt, km._st(client))
+            return km._out(out, "dismounted", "off the horse after %d press(es), the last %s" % (attempt, button),
+                           km._st(client))
         last = km._st(client)
         out["verbs"].append(last.get("verb_name") or last.get("verb"))
-    return km._out(out, "still riding", "A gave no dismount in %d frames, %d tries (horse stood before each: %s)" % (
-        DISMOUNT_WAIT, out["tries"], out["settled"]), km._st(client))
+    return km._out(out, "still riding", "%s gave no dismount in %d frames each (horse stood before each: %s)" % (
+        "/".join(out["buttons"]), DISMOUNT_WAIT, out["settled"]), km._st(client))
