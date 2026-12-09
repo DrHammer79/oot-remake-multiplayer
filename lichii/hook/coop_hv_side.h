@@ -86,6 +86,11 @@ bool TagShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer
 bool MapShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer, coop::protocol::HvSide other,
               bool other_possessing, bool viewer_lens, bool other_revealed = false);
 
+// Whether PvP runs between this game (`mine`) and `other` because of the mode (server HeroesVillains::hit_allowed):
+// Hero and Villain always, Hero and Hero with friendly fire, Villain and Villain never. The mode does not send
+// PVP_MODE, so without this a Villain's form copy on a Hero's game is the plain one and its attack never hurts.
+bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
+
 // "3:05" for 185 seconds.
 std::string Clock(std::uint16_t seconds);
 

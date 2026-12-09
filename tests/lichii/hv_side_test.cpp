@@ -163,3 +163,17 @@ TEST_CASE("heroes villains: the difficulty line counts the Heroes") {
     CHECK(book.Heroes(3) == 2);
     CHECK(book.Heroes(1) == 1);
 }
+
+TEST_CASE("hv side: Row 4 2026-12-09: the mode is PvP between the sides, without PVP_MODE") {
+    using proto::HvSide;
+    proto::HvSettings s;
+    CHECK_FALSE(CoopHvSide::PvpWith(s, HvSide::hero, HvSide::villain));  // mode off: PVP_MODE alone decides
+    s.on = true;
+    CHECK(CoopHvSide::PvpWith(s, HvSide::hero, HvSide::villain));  // a Villain's Foe copy on a Hero's game
+    CHECK(CoopHvSide::PvpWith(s, HvSide::villain, HvSide::hero));
+    CHECK_FALSE(CoopHvSide::PvpWith(s, HvSide::villain, HvSide::villain));
+    CHECK_FALSE(CoopHvSide::PvpWith(s, HvSide::hero, HvSide::hero));
+    s.friendly_fire = true;
+    CHECK(CoopHvSide::PvpWith(s, HvSide::hero, HvSide::hero));
+    CHECK_FALSE(CoopHvSide::PvpWith(s, HvSide::villain, HvSide::villain));
+}
