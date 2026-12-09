@@ -197,6 +197,49 @@ rm -rf "$cs/exefs"; : >"$ver/calls.txt"; out=$(inst)
 check 'code: no exefs, no call' bash -c '! grep -q "^mod " "$1"' _ "$ver/calls.txt"
 rm -rf "$cs" "$sq/profile/mods/hand"; unset FAKE_INSTALLED
 
+# --- The puppet pack (phase I6): made into mods/_coop-puppet.new before the build, swapped in, switched on once -------
+if { python3 -c '' || python -c ''; } >/dev/null 2>&1 </dev/null; then
+tooldir="$kit/data/tools/puppet_pack"
+mkdir -p "$tooldir"
+cat >"$tooldir/build.py" <<'PY'
+import os, sys
+a = sys.argv
+mod = a[a.index("--mod-dir") + 1]
+os.makedirs(mod, exist_ok=True)
+with open(os.environ["PACK_RUNS"], "a") as f:
+    f.write("%s %s\n" % (a[a.index("--romfs") + 1], os.path.basename(mod)))
+if os.environ.get("FAKE_PACK_FAIL"):
+    open(os.path.join(mod, "half.txt"), "w").write("half")
+    sys.exit(5)
+open(os.path.join(mod, "coop_puppet.json"), "w").write(os.environ.get("FAKE_PACK_BODY", "{}"))
+PY
+export PACK_RUNS="$tmp/pack-runs.txt"; : >"$PACK_RUNS"
+pk=$sq/profile/mods/coop-puppet
+: >"$ver/calls.txt"
+out=$(FAKE_PACK_BODY=v1 inst); code=$?
+check 'pack: made from the game file into the profile, stamped, no half folder left' bash -c '
+    [[ $1 == 0 && $(cat "$2/coop_puppet.json") == v1 && -s $2/.coop-stamp && ! -e $3/mods/_coop-puppet.new ]] && grep -q " _coop-puppet.new$" "$4"' _ "$code" "$pk" "$sq/profile" "$PACK_RUNS"
+((code == 0)) || printf '%s\n' "$out"
+check 'pack: a new one is switched on, before the build' bash -c '
+    seq=$(cut -d"|" -f1 "$1" | grep -E "^(mod |build )" | tr "\n" "#"); [[ $seq == *"enable local/coop-puppet #build --profile"* ]]' _ "$ver/calls.txt"
+: >"$ver/calls.txt"; : >"$PACK_RUNS"
+out=$(inst)
+check 'pack: the next start does not make it again' bash -c '[[ $2 == *"puppet pack: up to date"* && ! -s $1 && $(cat "$3/coop_puppet.json") == v1 ]]' _ "$PACK_RUNS" "$out" "$pk"
+echo '# tool changed' >>"$tooldir/build.py"
+out=$(FAKE_PACK_FAIL=1 FAKE_PACK_BODY=v2 inst); code=$?
+check 'pack: a make that fails leaves the one from before, no half folder, the start goes on' bash -c '
+    [[ $1 == 0 && $2 == *"the one from before stays"* && $(cat "$3/coop_puppet.json") == v1 && ! -e $4/mods/_coop-puppet.new ]]' _ "$code" "$out" "$pk" "$sq/profile"
+: >"$ver/calls.txt"
+out=$(FAKE_PACK_BODY=v2 inst); code=$?
+check 'pack: the tool changed: made again and swapped in, not switched on again' bash -c '
+    [[ $1 == 0 && $(cat "$2/coop_puppet.json") == v2 && ! -e $3/mods/_coop-puppet.old ]] && ! grep -q " enable " "$4"' _ "$code" "$pk" "$sq/profile" "$ver/calls.txt"
+: >"$PACK_RUNS"
+out=$(SQUADALA_PACK_FRESH=1 FAKE_PACK_BODY=v3 inst)
+check 'pack: --pack (FRESH) makes it whatever the stamp says' bash -c '[[ $(cat "$1/coop_puppet.json") == v3 && -s $2 ]]' _ "$pk" "$PACK_RUNS"
+else
+    echo "skip pack: (no python3 on this box)"
+fi
+
 # --- The kit's own zstd ----------------------------------------------------------------------------------------------
 printf '#!/bin/sh\n' >"$kit/scripts/zstd"
 check 'the kit'\''s zstd comes before the system'\''s, also when the unzip dropped its executable bit' eq "$(KIT=$kit squadala_zstd)" "$kit/scripts/zstd"
