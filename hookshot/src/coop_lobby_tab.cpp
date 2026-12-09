@@ -825,6 +825,28 @@ View Tab::view() const {
     return v;
 }
 
+Tab Tab::OnTop(std::size_t row) const {
+    Tab top = *this;
+    top.page_ = Page::kTop;
+    top.player_ = 0;
+    top.asked_ = Act::kNone;
+    top.typing_ = false;
+    top.typed_.clear();
+    top.note_.clear();
+    top.request_.reset();
+    top.selected_ = row;
+    top.Clamp();
+    return top;
+}
+
+View Tab::Top(std::size_t row) const {
+    return OnTop(row).view();
+}
+
+View Tab::Preview(std::size_t row) const {
+    return OnTop(0).Child(row);
+}
+
 View Tab::Child(std::size_t row) const {
     if (page_ != Page::kTop) {
         return {};
