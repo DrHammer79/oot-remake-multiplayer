@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include "coop_hv_side.h"
+#include "coop_pvp_native.h"
 
 namespace proto = coop::protocol;
 using CoopHvSide::Book;
@@ -176,4 +177,23 @@ TEST_CASE("hv side: Row 4 2026-12-09: the mode is PvP between the sides, without
     s.friendly_fire = true;
     CHECK(CoopHvSide::PvpWith(s, HvSide::hero, HvSide::hero));
     CHECK_FALSE(CoopHvSide::PvpWith(s, HvSide::villain, HvSide::villain));
+}
+
+TEST_CASE("hv side: Row 4 R4 2026-12-09: with /pvp off a Hero's strike on a Villain's form copy still counts") {
+    using proto::HvSide;
+    proto::HvSettings s;
+    s.on = true;
+    // PvP off, H&V on: Hero and Villain fight both ways; the same side does not.
+    CHECK(CoopHvSide::PvpFor(false, s, HvSide::hero, HvSide::villain));
+    CHECK(CoopHvSide::PvpFor(false, s, HvSide::villain, HvSide::hero));
+    CHECK_FALSE(CoopHvSide::PvpFor(false, s, HvSide::villain, HvSide::villain));
+    // The sword gate and the strike take this value, not the session's PvP alone.
+    CoopPvpNative::GateInput in;
+    in.pvp_on = CoopHvSide::PvpFor(false, s, HvSide::hero, HvSide::villain);
+    in.wanted = true;
+    CHECK(CoopPvpNative::GateOpen(in));
+    // Mode off: the session's PvP alone.
+    s.on = false;
+    CHECK_FALSE(CoopHvSide::PvpFor(false, s, HvSide::hero, HvSide::villain));
+    CHECK(CoopHvSide::PvpFor(true, s, HvSide::hero, HvSide::villain));
 }

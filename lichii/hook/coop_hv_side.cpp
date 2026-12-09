@@ -111,6 +111,10 @@ bool PvpWith(const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other
     return mine == proto::HvSide::hero && s.friendly_fire;
 }
 
+bool PvpFor(bool pvp_on, const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other) {
+    return pvp_on || PvpWith(s, mine, other);
+}
+
 void Book::OnPossess(const proto::PossessState& p) {
     if (!Valid(p.player_number) || p.status == proto::PossessStatus::refused) return;
     possessing_[p.player_number] = p.status == proto::PossessStatus::possessed;
