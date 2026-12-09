@@ -36,6 +36,7 @@
 #include "coop_ocarina.h"
 #include "coop_follow.h"
 #include "coop_lift_player.h"
+#include "coop_magic_record.h"  // owner5c U1: every real Player's magic record mirrors into PlayerStatus.MP
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
 #include "coop_link_sound.h"
@@ -1720,6 +1721,11 @@ private:
     // Row 522 (reports/design-fix-522.md 4b): once per calc frame, after KeepOurHealTarget: the game's player id
     // M+0x480 taken back for our Link from another player's actor (copy, parked PvP Player, seat Link) or a gone one.
     void KeepOurPlayerId(Guest& guest, std::uint64_t now_ms);
+    // owner5c U1 (coop_magic_record.h): once per calc frame, after KeepOurPlayerId: every other player's real Player
+    // (copy, PvP twin, parked PvP Player) keeps its magic record equal to our Link's, and a local co-op seat's change is
+    // the shared value; the game mirrors each Player's record into PlayerStatus.MP, so a copy's own record made our
+    // magic bar bounce. Solo / no real Player of another player: nothing read or written.
+    void KeepCopiesMagic(Guest& guest, std::uint64_t now_ms);
     // The actors of other players the one-player-slot keepers take back from (never our Link): `player` = a real
     // Player (its setup writes M+0x468 / M+0x480).
     struct TheirActor {
@@ -1923,6 +1929,16 @@ private:
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
     HealGuard heal_guard_;                // row 504: no write while loading or on a moving value
     std::uint64_t heal_link_said_ = 0;    // row 527: the Link whose 'our Link's receiver' line was said
+    struct MagicHome {
+        std::uint64_t at = 0;        // the record value's address (0: not found)
+        std::uint64_t tried_ms = 0;  // when it was last looked for
+    };
+    std::map<std::uint64_t, MagicHome> magic_homes_;   // owner5c U1: actor -> its magic record (KeepCopiesMagic)
+    std::set<std::uint64_t> magic_said_;               // owner5c U1: actors whose record line was said
+    CoopMagicRecord::Agreed magic_agreed_;             // owner5c U1: the value all records hold
+    std::uint64_t magic_missing_said_ = 0;             // owner5c U1: the Link whose "not found" line was said
+    std::uint64_t magic_said_ms_ = 0;                  // owner5c U1: the last write line (rate limit)
+    std::uint32_t magic_unsaid_ = 0;                   // owner5c U1: writes not yet said
     std::uint64_t equip_view_link_ = 0;   // row 522 C2: the Link and eu of the last readable equip view
     std::uint64_t equip_view_eu_ = 0;
     HealGuard id_guard_;                  // row 522: as heal_guard_, for M+0x480
@@ -2360,6 +2376,9 @@ void SetOurCarry(OurCarry carry);
 // carry-fable S3: the velocity of the throw of our Link (the carrier game's measure, LIFT_PLACE), set by the lift
 // glue while thrown; given once to our Link's controller when it is off the seat (Director::SeatRideCall). Any thread.
 void SetOurThrowVelocity(const std::array<float, 3>& velocity);
+// interactions-smooth P5: the carrier game's let-go place of the throw (the mark's place) while thrown; nothing
+// otherwise. Read with the throw vector (Throw::note, third_hold::ThrowVectorFrom). Any thread.
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from);
 // carry-fable S2: thrown, our Link is off the seat now (the game's get-off done). Any thread.
 bool OurLinkGotOff();
 // Row 460 (design-fix-460-461): thrown, our Link's Liftable state as the director reads it in the thrown-fly block:

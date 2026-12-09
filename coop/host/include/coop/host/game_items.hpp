@@ -366,6 +366,13 @@ constexpr std::array<Hold, 11> kHolds{{
     {0x5c41a6b1, 0x0be69809, "Item_EyeDrop"},       // Step10
     {0xded8e8d3, 0x02428c32, "Item_ClaimCheck"},    // Step11
 }};
+// U15 (holy, 2026-12-08: Biggoron says "wait 3 days" for good): Biggoron's Claim Check scene
+// (Dm_DeathMtTrail_0050) sets Step11 and stamps GameData UInt GetSwordBigGoron_ElapsedTime with the clock
+// (EventTriggerSetDayTimeStruct: in-game minutes); his flow (Npc_Goron_Biggoron_Adult) asks
+// QueryGameDataCheckElapsedTime for 72 hours since, and that query is false while the stamp is 0 (main+0x2a02024).
+// A game whose Step11 came from the mirrored Claim Check (row 117) never played the scene: stamp 0, no sword.
+constexpr std::uint32_t kStepClaimCheck = 0x02428c32;  // Step11
+constexpr std::uint32_t kClaimStamp = 0x5f25cafb;      // GameData UInt GetSwordBigGoron_ElapsedTime
 }  // namespace trade
 
 // The step to raise our SubEvent_GetSwordBigGoron to, or nothing: the step of
@@ -375,6 +382,9 @@ constexpr std::array<Hold, 11> kHolds{{
 // the list leaves it alone, and so does an unread item.
 std::optional<std::uint32_t> trade_step_raise(std::optional<std::uint32_t> step,
                                               const std::function<std::optional<std::int32_t>(std::uint32_t)>& stock);
+// U15: whether our Claim Check wait has no start (Step11 with a 0 stamp, which only a Step11 the game's own scene
+// did not set leaves): then it gets one from our own clock, as the scene would have given it. Unread: no.
+bool trade_claim_stamp_due(std::optional<std::uint32_t> step, std::optional<std::uint32_t> stamp);
 // Index of `step` in trade::kSteps, or nothing.
 std::optional<std::size_t> trade_step_rank(std::uint32_t step);
 

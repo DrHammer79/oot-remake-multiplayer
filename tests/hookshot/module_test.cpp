@@ -1750,9 +1750,17 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     const std::size_t to = NextWrapBranch(module, from);
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
-    // The game's function always runs (0 at both phases); the byte goes Enemy at phase 0 and back at phase 1, the
-    // held slot per thread (AI queries may run off the main thread), the bodies from the once-a-frame snapshot.
-    CHECK(branch.find("return 1;") == std::string::npos);
+    // The game's function always runs (0 at both phases, never skipped): a slot on another player's PARKED body reads
+    // our Link's root and Player during the call (fix-owner5c-u4 round 3, EnterParked, tried first), else the byte goes
+    // Enemy for the held player's shown body; phase 1 puts back either. The held slot per thread (AI queries may run
+    // off the main thread), the bodies and our Link's root from the once-a-frame snapshots.
+    const std::size_t parked = branch.find("CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),");
+    REQUIRE(parked != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::TheLinkPlace().Get(), held)") != std::string::npos);
+    CHECK(branch.find("mode-8 root") != std::string::npos);  // round 4: the log names all three slot points
+    CHECK(parked < branch.find("CoopNaviPos::Enter("));
+    CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
+    CHECK(branch.find("AnswerParked") == std::string::npos);  // round 2's manager-place branch is gone
     CHECK(branch.find("thread_local CoopNaviPos::Held held;") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)") != std::string::npos);
     CHECK(branch.find("CoopNaviPos::Leave(read, write, held)") != std::string::npos);
@@ -1760,7 +1768,11 @@ TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one r
     CHECK(module.find("id == HOS_COOP_WRAP_NAVI_POS", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_POS)") != std::string::npos);  // the hello's log line
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
-    CHECK(objects.find("NaviPosBodies(guest, on);") != std::string::npos);  // published once a frame (also off: empty)
+    CHECK(objects.find("NaviPosBodies(guest, on, player);") != std::string::npos);  // once a frame (fix-owner5c-u4)
+    CHECK(objects.find("CoopNaviPos::TheParked().Publish(parked, own)") != std::string::npos);  // round 2
+    CHECK(objects.find("CoopNaviPos::TheLinkPlace().Publish(root);") != std::string::npos);  // round 3
+    CHECK(objects.find("if (n == held) add(shown, n, aim, false);") != std::string::npos);  // the aim body only (item 2)
+    CHECK(objects.find("CoopFairy::PlayerBodies(guest)) ids.push_back") == std::string::npos);  // never every body
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -3001,6 +3013,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // G5: a line per open, capped; no once-a-session gate.
     CHECK(src.find("g_said_kinds") == std::string::npos);
     CHECK(src.find("inline constexpr unsigned kOpenLines = 200;") != std::string::npos);
+    // Phase 2: a held row the game shows again is hidden again and said (the check of the read: the fills' visible bit
+    // is ours), and the + menu's page changes are said with what we hold hidden; a menu's own screen has no lone line.
+    CHECK(src.find(": the game showed it again: hidden again (said once a session)") != std::string::npos);
+    CHECK(src.find("SayLine(std::string(\"coop: pause world: menu page change\") + PlusLook(ctx)") != std::string::npos);
+    CHECK(src.find("kPictureScreens[s].with != MenuKind::kNone) continue;") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {

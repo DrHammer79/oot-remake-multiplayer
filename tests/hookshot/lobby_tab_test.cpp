@@ -403,8 +403,10 @@ TEST_CASE("lobby tab G2: Chat: empty note, Say something and Quick message, curs
     Tab t;
     t.Show();
     t.Set(Game(false));
+    CHECK_FALSE(t.view().end);   // (design-menu-ux 3.4.3: only the chat opens at its end)
     Open(t, "Chat");
     View v = t.view();
+    CHECK(v.end);                // (the v4 window's `end`: open at the newest rows)
     CHECK(Names(v) == std::vector<std::string>{"No messages yet. Say hi!", "Say something", "Quick message"});
     CHECK(v.rows[0].kind == RowKind::kNote);
     CHECK(Picked(v) == "Say something");
