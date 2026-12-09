@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace CoopMagicRecord {
@@ -93,27 +94,74 @@ std::optional<std::uint64_t> Find(Read&& read, std::uint64_t actor) {
 }
 
 // The value every record is to hold this frame. `ours`: our Link's record; `seats`: local co-op seats' records (they
-// play our save); other players' real Players never count (they follow). A seat's record that moved off the value
-// agreed last frame while ours did not is a seat's own change (a spell, a jar): it becomes the value; otherwise ours.
+// play our save); other players' real Players never count (they follow). Each record that moved off the value agreed
+// last frame made its own change (a spell, a jar): every change is added to that value, so two changes in one frame
+// (ours and a seat's, or two seats') are both kept (review owner5c-u1 nit 2: ours used to win and the seat's spend was
+// lost). The sum stays within 0 and the highest value one of them read (a jar each never fills past the top).
 class Agreed {
 public:
     std::int32_t Step(std::int32_t ours, const std::vector<std::int32_t>& seats) {
-        std::int32_t value = ours;
-        if (last_ && ours == *last_) {
-            for (const std::int32_t s : seats) {
-                if (s != *last_) {
-                    value = s;
-                    break;
-                }
-            }
+        if (!last_) {
+            last_ = ours;
+            return ours;
         }
-        last_ = value;
-        return value;
+        const std::int64_t was = *last_;
+        std::int64_t value = ours;
+        std::int64_t top = std::max<std::int64_t>(was, ours);
+        for (const std::int32_t s : seats) {
+            value += static_cast<std::int64_t>(s) - was;
+            top = std::max<std::int64_t>(top, s);
+        }
+        value = std::clamp<std::int64_t>(value, 0, top);
+        last_ = static_cast<std::int32_t>(value);
+        return *last_;
     }
     void Forget() { last_.reset(); }
 
 private:
     std::optional<std::int32_t> last_;
+};
+
+// fix-owner5c-u1-r2 (review open point: P2's bar did not drop at its Nayru casts, P2 log 74416 / 75268, with no other
+// player's actor made yet, 75374): our Link's own record, read each frame whatever the other players have, its changes
+// said beside the flag's ("magic: MP a of b -> ..." lines, coop_life_gauge.h MagicWatch). One line per guess:
+//   - no "our Link's record" line at a cast: the game took no magic from our record (the spend never reached it);
+//   - a record line with no flag line: our record moved, the flag stayed (another record, not ours, is mirrored last);
+//   - "went back up": something put our record back after the drop (not a jar the player took).
+class RecordWatch {
+public:
+    static constexpr int kChangeLines = 12;
+    static constexpr std::uint64_t kBackUpMs = 1500;  // a rise this soon after a drop to the value before it
+    std::optional<std::string> See(std::int32_t value, std::uint64_t now_ms) {
+        if (!seen_) {
+            seen_ = true;
+            value_ = value;
+            return "our Link's magic record " + std::to_string(value) + " (first reading)";
+        }
+        if (value == value_) return std::nullopt;
+        const std::int32_t was = value_;
+        value_ = value;
+        ++changes_;
+        const bool back = value > was && drop_ms_ != 0 && now_ms < drop_ms_ + kBackUpMs && value == before_drop_;
+        if (value < was) {
+            drop_ms_ = now_ms == 0 ? 1 : now_ms;
+            before_drop_ = was;
+        }
+        if (change_lines_ >= kChangeLines && !back) return std::nullopt;
+        ++change_lines_;
+        return "our Link's magic record " + std::to_string(was) + " -> " + std::to_string(value) + " (change " +
+               std::to_string(changes_) + ")" +
+               (back ? ": went back up " + std::to_string(now_ms - drop_ms_) +
+                           " ms after the drop to the value before it (something put our record back)"
+                     : "");
+    }
+    void Forget() { seen_ = false; drop_ms_ = 0; }
+
+private:
+    bool seen_ = false;
+    std::int32_t value_ = 0, before_drop_ = 0;
+    std::uint64_t drop_ms_ = 0;
+    int changes_ = 0, change_lines_ = 0;
 };
 
 }  // namespace CoopMagicRecord
