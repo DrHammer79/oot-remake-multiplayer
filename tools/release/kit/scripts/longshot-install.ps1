@@ -509,7 +509,11 @@ function Set-SquadalaShortcut([string]$Kit) {
 # Get-KitCharacterSelectPin, P4), only when the copy there is the kit's (its stamp coop-charsel.txt): a copy the player
 # put in by hand is theirs to switch.
 function Get-SquadalaKitModFolders([string]$SqHome, [string]$ProfileDir, [string]$Kit = '') {
-    $f = @(Split-Path -Leaf (Get-SquadalaPackPaths $SqHome $ProfileDir).Mod)
+    $pp = Get-SquadalaPackPaths $SqHome $ProfileDir
+    $f = @(Split-Path -Leaf $pp.Mod)
+    # (issue 353: the pack's code patch in its own plain mod, as the pack in place has it now: Sync-SquadalaPackCode)
+    if (Get-Command Sync-SquadalaPackCode -ErrorAction SilentlyContinue) { Sync-SquadalaPackCode $pp }
+    if (Test-Path -LiteralPath (Join-Path $pp.Code 'exefs')) { $f += Split-Path -Leaf $pp.Code }
     if ($Kit -and (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) {
         $op = Get-KitCharacterSelectPin $Kit
         if ($op -and $op.folder -and (Test-Path -LiteralPath (Join-Path $ProfileDir "mods\$($op.folder)\coop-charsel.txt") -PathType Leaf)) { $f += [string]$op.folder }
@@ -625,7 +629,7 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
 # the two agree). @() when none is pinned: nothing is accepted by the kit.
 $script:SquadalaPackCodeSha256 = 'e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a'
 function Get-SquadalaKitCodeHashes([string]$Kit, [string]$Folder) {
-    if ($Folder -eq 'coop-puppet') { return @($script:SquadalaPackCodeSha256) }
+    if ($Folder -eq 'coop-puppet' -or $Folder -eq 'coop-puppet-code') { return @($script:SquadalaPackCodeSha256) }
     if (-not $Kit -or -not (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) { return @() }
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op -or "$($op.folder)" -ne $Folder) { return @() }
@@ -948,6 +952,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     if ($pack -and -not $pack.Done) {
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
+        $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit   # (the pack put in now: its code mod, issue 353)
     }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)

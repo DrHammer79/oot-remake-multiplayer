@@ -124,8 +124,14 @@ private:
 
 // The puppet pack where the kit puts it: v3 Build-Hookshot-Coop.bat (hookshot-build.ps1) beside the game, Longshot 4
 // the profile's mods folder (CoopProfileMods::PackDir, design-v4-kit-mods P2).
+// coop_look/ and coop_self/: in the pack's data folder (CoopProfileMods::PackDataDir, issue 353), read once (the kit
+// never changes the pack in place while a game runs).
+const fs::path& DataDir() {
+    static const fs::path dir = CoopProfileMods::PackDataDir(CoopProfileMods::PackDir(CoopRuntime::GameDir()));
+    return dir;
+}
 fs::path LookDir() {
-    return CoopProfileMods::PackDir(CoopRuntime::GameDir()) / "coop_look";
+    return DataDir() / "coop_look";
 }
 
 std::optional<std::vector<std::uint8_t>> ReadFile(const fs::path& p) {
@@ -734,7 +740,7 @@ void PaintOwnLink(const Look& look) {
 void AgreeStartTunic() {
     const char* set = std::getenv("LICHII_COOP_SELF_TUNIC");
     const std::string hint = set != nullptr ? set : "";
-    const fs::path pack = LookDir().parent_path();
+    const fs::path pack = CoopProfileMods::PackDir(CoopRuntime::GameDir());
     // Your own tile (colour-agree packs), else an older pack's tile over the game's.
     std::string own = "Angin_Tile_S_Alb.";
     auto tile = ReadFile(pack / "romfs" / "Tex" / "Angin_Tile_S_Alb.bntx.zs");
@@ -743,7 +749,7 @@ void AgreeStartTunic() {
         tile = ReadFile(pack / "romfs" / "Tex" / "Angin_Tile_A_Alb.bntx.zs");
     }
     const std::string start = PackStartTunic(
-        tile, [&](const std::string& c) { return ReadFile(pack / "coop_self" / (c + "." + own + "bntx.zs")); },
+        tile, [&](const std::string& c) { return ReadFile(DataDir() / "coop_self" / (c + "." + own + "bntx.zs")); },
         hint);
     // The module paints your colour on green's files (CoopLookParts::TunicPainted): the kit's launcher and the
     // autotest put green's in whatever the colour, when the pack has coop_look/green.bin. Another colour's files
@@ -823,7 +829,7 @@ void StartModule() {
     // npc-colour has no own green copies, and its green.bin holds the game's
     // own texels: with it the tunic is not changed in the game at all.
     std::error_code no_file;
-    if (!fs::exists(LookDir().parent_path() / "coop_self" / "green.Angin_Tile_S_Alb.bntx.zs", no_file)) {
+    if (!fs::exists(DataDir() / "coop_self" / "green.Angin_Tile_S_Alb.bntx.zs", no_file)) {
         host.file = [](const std::string&) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; };
         LOG_WARNING(Core, "coop: look: the puppet pack is older than this module (no own green tunic copies): your "
                           "Link's tunic colour is not changed in the game, so the Kokiri keep theirs (make the "

@@ -2752,6 +2752,29 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(d.decompress(build.read(os.path.join(out, f"Model/{project}_Blade{n}.{project}.bfres.zs"))),
                              model)   # (0.12.0's: the game's bytes)
 
+    def test_pack_data_dir(self):
+        # Issue 353 step 2: --data-root puts coop_self/ and coop_look/ in a new folder per make, named in the manifest
+        # (data_dir) and coop_data.txt; self_tunic reads the tunic files there.
+        from puppet_pack import self_tunic
+        self.assertIsNone(build.pack_data_dir(None))
+        a, b = build.pack_data_dir("root"), build.pack_data_dir("root")
+        self.assertEqual(os.path.dirname(a), "root")
+        self.assertNotEqual(a, b)
+        with tempfile.TemporaryDirectory() as tmp:
+            pack, data = os.path.join(tmp, "pack"), os.path.join(tmp, "data", "x")
+            os.makedirs(os.path.join(data, "coop_self"))
+            os.makedirs(os.path.join(pack, "romfs"))
+            with open(os.path.join(data, "coop_self", "green.tile"), "wb") as f:
+                f.write(b"T")
+            self.assertEqual(self_tunic.data_of(pack, {}), pack)
+            m = {"data_dir": data, "tunics": {"green": ["x"]},
+                 "self_files": {"green": {"Tex/Angin_Tile_S_Alb.bntx.zs": "coop_self/green.tile"}}}
+            with open(os.path.join(pack, "coop_puppet.json"), "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            self.assertEqual(self_tunic.put(pack, "", painted=False), "green")
+            with open(os.path.join(pack, "romfs", "Tex", "Angin_Tile_S_Alb.bntx.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"T")
+
     def test_pack_mod_toml_and_size(self):
         # Issue 353 Q3/Q4: the pack is one manifest mod, local/coop-puppet, and its size is counted as Longshot counts
         # a mod (dot names left out).

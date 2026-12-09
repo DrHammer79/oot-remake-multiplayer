@@ -13,6 +13,7 @@
 // opens the file (coop_start_merge): SetOnText / AddEntryText edit the text and keep every other byte.
 #ifndef COOP_PROFILE_MODS_H
 #define COOP_PROFILE_MODS_H
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
@@ -65,6 +66,26 @@ inline std::filesystem::path LoaderModsDir(const std::filesystem::path& game_dir
 // The pack's folder: v4 <profile>/mods/coop-puppet, v3 under `game_dir`.
 inline std::filesystem::path PackDir(const std::filesystem::path& game_dir) {
     return ModsDir(game_dir) / kPackV4;   // (the folder is coop-puppet on both)
+}
+// Where the pack's coop_self/ and coop_look/ are (the module reads them, the game never loads them): the folder its
+// coop_data.txt names (tools/puppet_pack build.py --data-root: Longshot 4 takes a mod of at most 512 MiB, and these are
+// about 160 MiB, so the kit has them made in <Squadala home>/pack/data/<id>, issue 353), else the pack's own folder.
+// coop_data.txt: one UTF-8 line, the absolute path.
+inline std::filesystem::path PackDataDir(const std::filesystem::path& pack) {
+    std::FILE* f = nullptr;
+#ifdef _WIN32
+    f = _wfopen((pack / "coop_data.txt").c_str(), L"rb");
+#else
+    f = std::fopen((pack / "coop_data.txt").c_str(), "rb");
+#endif
+    if (f == nullptr) return pack;
+    std::string s;
+    char buf[1024];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+    std::fclose(f);
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    if (s.empty()) return pack;
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
 }
 
 struct Entry {

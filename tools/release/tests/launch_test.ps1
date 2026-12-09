@@ -262,6 +262,11 @@ try {
     $vcAt = [array]::IndexOf($vcArgs, '--voice-cache')
     Check ($vcAt -ge 0 -and $vcArgs[$vcAt + 1] -eq 'X:\kit\hookshot\voice-cache') "the kit's pack command: --voice-cache <folder> when given (row 490) [$vcArgs]"
     Check (-not (@(Get-KitPackArgs '' '' '') -contains '--voice-cache')) 'the pack command with three arguments: no --voice-cache (row 490)'
+    # Issue 353: the data folder root (Longshot 4: coop_self and coop_look outside the mod) only when named.
+    $drArgs = @(Get-KitPackArgs '' '' '' '' 'X:\sq\pack\data')
+    $drAt = [array]::IndexOf($drArgs, '--data-root')
+    Check ($drAt -ge 0 -and $drArgs[$drAt + 1] -eq 'X:\sq\pack\data' -and -not (@(Get-KitPackArgs '' '' '') -contains '--data-root')) "the kit's pack command: --data-root <folder> only when given (issue 353) [$drArgs]"
+    Check ((Get-KitPackDataDir 'X:\p' ([pscustomobject]@{ data_dir = 'X:\d\1' })) -eq 'X:\d\1' -and (Get-KitPackDataDir 'X:\p' ([pscustomobject]@{})) -eq 'X:\p') 'a pack''s data folder: its data_dir, else the pack (issue 353)'
     # Row 526: the pack tool's lines reach the window at once (-u: a piped stdout is block-buffered without it), and
     # the texts say the first make with Character Select takes about 20 minutes.
     $pa526 = @(Get-KitPackArgs 'T' '' '')

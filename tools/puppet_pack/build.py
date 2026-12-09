@@ -34,6 +34,7 @@ import struct
 import sys
 import tempfile
 import time
+import uuid
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -3242,7 +3243,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None):
+          enemy_forms_on=False, voice_cache_dir=None, data_dir=None, code_apart=False):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -3402,10 +3403,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     self_files = {}
     look_files = {}
     tunics_off = not tunics  # --tunics none: on purpose, the kit says nothing (kit-paths.ps1)
+    # coop_self/ and coop_look/ (the module and the kit read them, the game never loads them): in `data_dir` when given
+    # (--data-root, Longshot 4: they are about 160 MiB and a mod may hold at most 512 MiB), else beside romfs/.
+    data = data_dir or mod_dir
     tunic_files = write_tunics(romfs, out_romfs, dicts, table, tunics, log,
-                               self_dir=os.path.join(mod_dir, tunic.SELF_DIR), self_tiles=self_tiles,
+                               self_dir=os.path.join(data, tunic.SELF_DIR), self_tiles=self_tiles,
                                self_dark_tiles=self_dark_tiles, self_files=self_files,
-                               look_dir=os.path.join(mod_dir, look_live.DIR), look_files=look_files) if tunics else {}
+                               look_dir=os.path.join(data, look_live.DIR), look_files=look_files) if tunics else {}
     tunics = [c for c in tunics if c in tunic_files]
     test_tunic = test_tunic if test_tunic in tunic_files else None
     if tunics:
@@ -3415,18 +3419,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             return dicts.decompress(read(p)) if os.path.isfile(p) else None
         gear_blob = look_live.gear(read_tex, log)
         if gear_blob is not None:
-            write(os.path.join(mod_dir, look_live.DIR, look_live.GEAR_FILE), gear_blob)
+            write(os.path.join(data, look_live.DIR, look_live.GEAR_FILE), gear_blob)
             look_files["gear"] = f"{look_live.DIR}/{look_live.GEAR_FILE}"
             log(f"look: {look_live.DIR}/{look_live.GEAR_FILE} ({len(gear_blob) >> 10} KB of gear textures)")
             # Which metalness blocks lie under which metal part (#202, look_metal).
             metal_blob = look_metal.metal(read_tex, log)
             if metal_blob is not None:
-                write(os.path.join(mod_dir, look_live.DIR, look_metal.FILE), metal_blob)
+                write(os.path.join(data, look_live.DIR, look_metal.FILE), metal_blob)
                 look_files["metal"] = f"{look_live.DIR}/{look_metal.FILE}"
             # Which colour blocks lie wholly on a metal part (row 185, look_metal.regions).
             region_blob = look_metal.regions(read_tex, log)
             if region_blob is not None:
-                write(os.path.join(mod_dir, look_live.DIR, look_metal.REGION_FILE), region_blob)
+                write(os.path.join(data, look_live.DIR, look_metal.REGION_FILE), region_blob)
                 look_files["region"] = f"{look_live.DIR}/{look_metal.REGION_FILE}"
         # The blocks of the tunics' textures that only the cap uses (the Customize page's Cap trim,
         # look_cap), beside green.bin and gear.bin, which hold their texels (the Kokiri tunic's, the
@@ -3437,7 +3441,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 return dicts.decompress(read(p)) if os.path.isfile(p) else None
             cap_blob = look_cap.cap(read_tex, read_model, log)
             if cap_blob is not None:
-                write(os.path.join(mod_dir, look_live.DIR, look_cap.FILE), cap_blob)
+                write(os.path.join(data, look_live.DIR, look_cap.FILE), cap_blob)
                 look_files["cap"] = f"{look_live.DIR}/{look_cap.FILE}"
     look_item_files = None
     look_copies = max(0, min(look_copies, look_items.MAX_COPIES))
@@ -3917,7 +3921,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             charsel_files = charsel_ui.build(romfs, out_romfs, dicts, table,
                                              lambda root, r, data: write(os.path.join(root, r), data), recompress,
                                              log, run=ui_run)
-            charsel_ui.write_code_patch(mod_dir)
+            # (code_apart, --code-apart, Longshot 4: the pack has a mod.toml, and Longshot reads a manifest mod's exefs/
+            # only under a permission and a code-hash accept; so the patch waits in coop_code/exefs/, which Longshot
+            # never reads, and the kit mirrors it into the plain mod coop-puppet-code, Sync-SquadalaPackCode; issue 353)
+            charsel_ui.write_code_patch(os.path.join(mod_dir, CODE_DIR) if code_apart else mod_dir)
         except (charsel_ui.CharselError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"characters tab: left out ({e}); the - menu keeps the game's three tabs and co-op's")
@@ -4162,15 +4169,24 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         manifest["talk_marks"] = []
     log(f"talk marks: {', '.join(manifest['talk_marks']) or 'none (the font has none of them)'}")
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
+    if data_dir:
+        # Where the manifest's coop_self/ and coop_look/ paths are (absolute): the module, the kit and self_tunic.py
+        # read them there; without it, beside coop_puppet.json.
+        manifest["data_dir"] = os.path.abspath(data_dir)
+        # (the module's copy: one UTF-8 line, so it does not read the 16 MB manifest; coop_profile_mods.h PackDataDir)
+        write(os.path.join(mod_dir, DATA_FILE), os.path.abspath(data_dir).encode("utf-8"))
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
     write(os.path.join(mod_dir, MOD_TOML), mod_toml().encode())
     return manifest
 
 
 # Longshot 4 (issue 353, Q3 and Q4): the pack is one manifest mod, id local/coop-puppet (Longshot's convention for a mod
-# never published, docs/modding/manifest.md "Ids"). It has no exefs/ and runs no code, so it asks for no permission:
-# its romfs/ is served as an emulator mod's (manifest.md, "A folder with a manifest brings no code"). The version
+# never published, docs/modding/manifest.md "Ids"). It asks for no permission: its romfs/ is served as an emulator
+# mod's (manifest.md, "A folder with a manifest brings no code"), and its exefs/ would not be read, so the Characters
+# tab's code patch is made into coop_code/exefs/ (--code-apart) for the kit's plain mod coop-puppet-code. The version
 # changes only when the pack's form does. No licence field: the pack is made from the player's own game.
+DATA_FILE = "coop_data.txt"
+CODE_DIR = "coop_code"   # --code-apart: the pack's code patch, as <pack>/coop_code/exefs/<build id>.ips
 MOD_TOML = "mod.toml"
 MOD_ID = "local/coop-puppet"
 MOD_VERSION = "1.0.0"
@@ -4186,6 +4202,12 @@ def mod_toml():
             f'version = "{MOD_VERSION}"\n'
             'description = "The other players\' Links, their looks and the co-op menus, made from your own game by '
             'the Squadala kit."\n')
+
+
+def pack_data_dir(root):
+    """A new folder name under --data-root for one make (None without one): one per make, so a pack kept in the
+    variants and the pack in place never share it; the kit removes the folders no pack names."""
+    return os.path.join(root, uuid.uuid4().hex[:16]) if root else None
 
 
 def shipped_bytes(mod_dir):
@@ -4258,6 +4280,14 @@ def main(argv=None):
                          "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; the kit's pack passes it")
+    ap.add_argument("--data-root", metavar="DIR",
+                    help="Longshot 4 (issue 353): write coop_self/ and coop_look/ (about 160 MiB the game never loads) "
+                         "into a new folder DIR/<id> instead of the pack, and name it in coop_puppet.json data_dir, so the "
+                         "pack stays under Longshot's 512 MiB for one mod (the kit passes <Squadala home>/pack/data)")
+    ap.add_argument("--code-apart", action="store_true",
+                    help="Longshot 4 (issue 353): the Characters tab's code patch goes into coop_code/exefs/ instead of "
+                         "exefs/ (Longshot reads no exefs/ of a mod with a mod.toml without a permission); the kit copies "
+                         "it into its own plain mod folder coop-puppet-code")
     ap.add_argument("--voice-cache", metavar="DIR",
                     help="row 490: keep the Character Select voices in DIR and put them back while the voice code, the "
                          "characters and the game's sound files are the same (the kit passes <kit>/hookshot/voice-cache; "
@@ -4404,7 +4434,8 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None, game_reader=hud_reader,
               body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
-              enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
+              enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache, data_dir=pack_data_dir(a.data_root),
+              code_apart=a.code_apart,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir))
     except BuildError as e:

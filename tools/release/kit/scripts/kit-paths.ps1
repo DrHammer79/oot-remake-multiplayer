@@ -532,6 +532,13 @@ function Get-KitTunic([string]$Color) {
     return $best
 }
 
+# Where a pack's coop_self\ and coop_look\ paths (self_files, look_files) are: its coop_puppet.json data_dir (build.py
+# --data-root, Longshot 4: outside the mod, issue 353), else the pack's own folder. $Json: coop_puppet.json read.
+function Get-KitPackDataDir([string]$PackDir, $Json) {
+    if ($Json -and $Json.PSObject.Properties['data_dir'] -and "$($Json.data_dir)") { return "$($Json.data_dir)" }
+    return $PackDir
+}
+
 # Puts your colour's tunic files in the pack's romfs, so your own Link wears your colour: the pack
 # tool's coop_self/ files, listed in coop_puppet.json as self_files ({colour: {romfs path: file}}).
 # Since colour-agree they are your own textures under their own names (Tex/Angin_Tile_S_Alb, ...)
@@ -558,9 +565,10 @@ function Set-KitSelfTunic([string]$PackDir, [string]$Color, [switch]$Painted) {
     try {
         $json = [System.IO.File]::ReadAllText((Join-Path $PackDir 'coop_puppet.json')) | ConvertFrom-Json -ErrorAction Stop
     } catch { }
+    $data = Get-KitPackDataDir $PackDir $json
     try {
         if ($Painted -and $json -and $json.self_files -and $json.self_files.green -and $json.look_files -and
-            $json.look_files.green -and (Test-Path -LiteralPath (Join-Path $PackDir $json.look_files.green) -PathType Leaf)) {
+            $json.look_files.green -and (Test-Path -LiteralPath (Join-Path $data $json.look_files.green) -PathType Leaf)) {
             $tunic = 'green'
         }
     } catch { }
@@ -581,13 +589,13 @@ function Set-KitSelfTunic([string]$PackDir, [string]$Color, [switch]$Painted) {
         if ($json -and $json.tunics -and $json.tunics.green) {
             if ($json.self_files -and $json.self_files.$tunic) {
                 foreach ($f in $json.self_files.$tunic.PSObject.Properties) {
-                    if ((& $ok $f.Name) -and $f.Value) { $put[$f.Name] = Join-Path $PackDir $f.Value }
+                    if ((& $ok $f.Name) -and $f.Value) { $put[$f.Name] = Join-Path $data $f.Value }
                 }
             } else {
                 $rel = if ($json.self_tiles) { $json.self_tiles.$tunic } else { $null }
                 $relDark = if ($json.self_dark_tiles) { $json.self_dark_tiles.$tunic } else { $null }
-                if ($rel) { $put[$tile] = Join-Path $PackDir $rel }
-                if ($rel -and $relDark) { $put[$dark] = Join-Path $PackDir $relDark }
+                if ($rel) { $put[$tile] = Join-Path $data $rel }
+                if ($rel -and $relDark) { $put[$dark] = Join-Path $data $relDark }
             }
         }
     } catch { $put = [ordered]@{} }
@@ -3947,17 +3955,18 @@ function Get-KitHostPort([string]$Kit, [int[]]$Listening, [int]$Default) {
 $script:KitPackRemake = 'Run make-puppet-pack.cmd again.'
 
 # The files a puppet pack's manifest ($Json, coop_puppet.json read) names that are not there: look_files (beside the
-# manifest: coop_look\<colour>.bin, coop_look\gear.bin) and each tunic's files (in its romfs\). Relative paths, the
+# manifest, or in its data_dir: coop_look\<colour>.bin, coop_look\gear.bin) and each tunic's files (in its romfs\). Relative paths, the
 # manifest's own spelling; @() when all are there. Never throws.
 function Get-KitPuppetPackGaps([string]$Manifest, $Json) {
     $out = @()
     try {
         $dir = Split-Path -Parent $Manifest
         $romfs = Join-Path $dir 'romfs'
+        $data = Get-KitPackDataDir $dir $Json
         if ($Json.look_files) {
             foreach ($p in $Json.look_files.PSObject.Properties) {
                 $rel = "$($p.Value)"
-                if ($rel -and -not (Test-Path -LiteralPath (Join-Path $dir $rel) -PathType Leaf)) { $out += $rel }
+                if ($rel -and -not (Test-Path -LiteralPath (Join-Path $data $rel) -PathType Leaf)) { $out += $rel }
             }
         }
         if ($Json.tunics) {
@@ -4368,9 +4377,14 @@ function Get-KitFormsPackArgs([string]$HookshotDir) {
 
 # $VoiceCache (row 490): the kit's voice cache folder (hookshot\voice-cache, outside every MANIFEST so an update keeps it);
 # the Character Select voices made once are put back from it instead of made again (~20 min). Empty: no cache (lanes).
-function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '') {
+# $DataRoot (Longshot 4, issue 353): build.py --data-root, so coop_self\ and coop_look\ (about 160 MiB the game never
+# loads) go into a new folder under it instead of the pack, which Longshot takes up to 512 MiB.
+function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$VoiceCache = '', [string]$DataRoot = '') {
     $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
+    # (and --code-apart: the Characters tab's code patch waits in coop_code\exefs, Sync-SquadalaPackCode mirrors it
+    # into the plain mod coop-puppet-code; a mod.toml's exefs\ is not read without a permission)
+    if ($DataRoot) { $a += @('--data-root', $DataRoot, '--code-apart') }
     return $a
 }
 
