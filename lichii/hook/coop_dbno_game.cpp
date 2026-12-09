@@ -748,6 +748,10 @@ void SetOurComponents(std::uint64_t bsa, std::uint64_t emitter, bool adult, std:
     TheGlue().emitter.store(emitter, std::memory_order_release);
 }
 
+std::uint64_t OurBsaNow() {
+    return TheGlue().bsa.load(std::memory_order_acquire);
+}
+
 std::optional<std::int32_t> TakeLifeWrite() {
     const std::int32_t want = TheGlue().life_write.exchange(-1);
     if (want < 0) {

@@ -1,0 +1,127 @@
+"""Tests for kit_swim.py (swim, dive, mount, ride, dismount) against a small simulated game: no game, no bridge.
+Run: python -I tools/autotest/tests/test_kit_swim.py"""
+import math
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import kit_swim as ks  # noqa: E402
+import mcp_playtest  # noqa: E402
+
+
+class Sim:
+    """A held game. Water covers x < `shore` (swimming there); Link moves 0.15 m a frame along a `move`'s yaw. A dive
+    button pressed while swimming takes him down 0.05 m a frame to `floor`. A horse stands at `horse`; A within 1.5 m
+    of it mounts (after `mount_after` frames), A while riding and still dismounts. `ride_read` False: the state has no
+    `riding` / `swimming` (null), as an older module."""
+
+    def __init__(self, pos=(0.0, 0.0, 0.0), shore=None, horse=None, ride_read=True):
+        self.pos = list(pos)
+        self.shore = shore
+        self.horse = list(horse) if horse else None
+        self.ride_read = ride_read
+        self.riding = False
+        self.sinking = False
+        self.floor = -3.0
+        self.frame = 100
+        self.mount_after = 20
+        self.pending = None
+        self.dive_button = "A"
+
+    def swimming(self):
+        return self.shore is not None and self.pos[0] < self.shore
+
+    def state(self):
+        sw = self.swimming()
+        st = {"frame": self.frame, "scene": "Lake", "pos": list(self.pos), "life": 12, "event": False,
+              "loading": False, "facing": 0.0, "camera": 0.0}
+        if self.ride_read:
+            st.update(verb=84 if sw else 40, verb_name="Swim" if sw else "Wait", swimming=sw, riding=self.riding)
+        else:
+            st.update(verb=None, verb_name=None, swimming=None, riding=None)
+        return st
+
+    def _run(self, n, yaw=None):
+        for _ in range(n):
+            self.frame += 1
+            if yaw is not None:
+                speed = 0.3 if self.riding else 0.15
+                self.pos[0] += speed * math.sin(math.radians(yaw))
+                self.pos[2] += speed * math.cos(math.radians(yaw))
+            if self.sinking and self.swimming():
+                self.pos[1] = max(self.floor, self.pos[1] - 0.05)
+            if self.pending is not None:
+                self.pending -= 1
+                if self.pending <= 0:
+                    self.riding, self.pending = True, None
+
+    def move(self, yaw, strength, frames, check=True):
+        self._run(frames, yaw)
+        return {"ok": True, "state": self.state()}
+
+    def input(self, stick, buttons, frames):
+        if "A" in buttons and self.riding:
+            self.riding = False
+        elif "A" in buttons and self.horse and math.dist(self.pos, self.horse) <= 1.6:
+            self.pending = self.mount_after
+        if self.dive_button in buttons and self.swimming() and not self.riding:
+            self.sinking = True
+        self._run(frames)
+        return {"ok": True, "state": self.state()}
+
+    def step(self, frames):
+        self._run(frames)
+        return {"ok": True, "state": self.state()}
+
+    def world(self):
+        actors = []
+        if self.horse:
+            actors.append({"id": 7, "name": ks.EPONA, "pos": list(self.horse),
+                           "dist": math.dist(self.pos, self.horse)})
+        return {"frame": self.frame, "world": {"frame": self.frame, "why": None, "actors": actors}}
+
+
+class KitSwimTest(unittest.TestCase):
+    def test_swim_arrives_and_says_when_it_leaves_the_water(self):
+        g = Sim(shore=10.0)
+        self.assertEqual(ks.swim(g, 0.0, 8.0)["result"], "arrived")
+        g = Sim(shore=10.0)
+        out = ks.swim(g, 20.0, 0.0)            # toward the shore and past it
+        self.assertEqual(out["result"], "left")
+        self.assertEqual(ks.swim(Sim(shore=-5.0), 0.0, 8.0)["result"], "not swimming")
+
+    def test_dive_goes_down_and_needs_the_water(self):
+        out = ks.dive(Sim(shore=10.0))
+        self.assertEqual(out["result"], "dived")
+        self.assertGreaterEqual(out["depth_m"], ks.DIVE_M)
+        g = Sim(shore=10.0)
+        g.dive_button = "B"                      # A does nothing here: no dive, never a guess
+        self.assertEqual(ks.dive(g)["result"], "no dive")
+        self.assertEqual(ks.dive(Sim(shore=-5.0))["result"], "not swimming")
+
+    def test_mount_ride_dismount(self):
+        g = Sim(horse=(4.0, 0.0, 0.0))
+        out = ks.mount(g)
+        self.assertEqual(out["result"], "mounted", out)
+        self.assertEqual(ks.mount(g)["result"], "already riding")
+        self.assertEqual(ks.ride(g, 30.0, 0.0)["result"], "arrived")
+        self.assertEqual(ks.dismount(g)["result"], "dismounted")
+        self.assertEqual(ks.dismount(g)["result"], "not riding")
+        self.assertEqual(ks.ride(g, 0.0, 0.0)["result"], "not riding")
+
+    def test_no_horse_and_no_read(self):
+        self.assertEqual(ks.mount(Sim())["result"], "no horse")
+        for verb in (ks.mount, ks.dismount, ks.dive):
+            self.assertEqual(verb(Sim(ride_read=False))["result"], "no read")
+        self.assertEqual(ks.swim(Sim(ride_read=False), 1.0, 1.0)["result"], "no read")
+
+    def test_tools_are_listed_and_dispatched(self):
+        names = {t["name"] for t in mcp_playtest.PLAYER_TOOLS}
+        for v in ks.VERBS:
+            self.assertIn(v, names)
+
+
+if __name__ == "__main__":
+    unittest.main()
