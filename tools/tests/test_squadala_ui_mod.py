@@ -46,6 +46,21 @@ class TestCopy(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(target, "stray.txt")))
         self.assertEqual(squadala_ui_mod.main([self.tree, "--check"]), 0)
 
+    def test_stamp_follows_the_files(self):
+        # (the builder list's "squadala_ui"; make_kit_hookshot.ps1 Get-KitSquadalaUiStamp makes the same, owner5b 5a)
+        self.assertRegex(squadala_ui_mod.stamp(), r"^[0-9a-f]{64}$")
+        self.assertEqual(squadala_ui_mod.main(["--stamp"]), 0)
+        self.assertEqual(squadala_ui_mod.main([self.tree]), 0)
+        target = os.path.join(self.tree, squadala_ui_mod.TARGET)
+        self.assertEqual(squadala_ui_mod.stamp(target), squadala_ui_mod.stamp())
+        os.makedirs(os.path.join(target, "types"))
+        with open(os.path.join(target, "types", "x.d.ts"), "w") as f:
+            f.write("x")
+        self.assertEqual(squadala_ui_mod.stamp(target), squadala_ui_mod.stamp(), "types/ is not shipped")
+        with open(os.path.join(target, "src", "proto.ts"), "a", encoding="utf-8") as f:
+            f.write("// changed\n")
+        self.assertNotEqual(squadala_ui_mod.stamp(target), squadala_ui_mod.stamp())
+
     def test_not_a_v4_tree(self):
         with tempfile.TemporaryDirectory() as other:
             self.assertEqual(squadala_ui_mod.main([other]), 2)
