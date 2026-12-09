@@ -1071,10 +1071,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 c.key = key;
                 c.actor = w.actor;
                 c.position = it->second.first;
+                c.position[1] += fc::LiftFor(w.actor);  // (a spirit's fairy over their place)
                 c.place = false;  // (the caller moves it)
                 c.real = true;    // the pack's own actor by its name, never a stand-in
+                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second});
                 copies.push_back(std::move(c));
-                targets.push_back({key, w.player, w.epoch, it->second.first, w.foe, false, it->second.second});
                 if (f.asked.insert(key).second) {
                     Say("player " + std::to_string(w.player) + " is a " + w.actor + ": asked at their place");
                 }
