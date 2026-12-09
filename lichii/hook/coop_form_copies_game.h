@@ -17,6 +17,7 @@
 // Forms off (LICHII_COOP_ENEMY_FORMS=0), no session, or a pack without the copy: nothing is sent or made.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -55,6 +56,9 @@ std::set<std::uint8_t> HideLinkOf();
 // design-form-attack A3m (NC1), any thread: the player whose live Foe copy (CoopFormFoe_<X>) `actor` is; nothing
 // for any other actor. A hit on our Link by it is the game's own hit (the enemy's swing).
 std::optional<std::uint8_t> FoeCopyOf(std::uint64_t actor) noexcept;
+// fix-owner5c-u9, the present thread (coop_objects.cpp, each frame): the kind words of the newest real ReDead / Gibdo
+// scream seen here (CoopObjects::Sync::ScreamKindSeen), given to our Link when a Foe copy's scream reaches it.
+void LearnScreamKind(const std::array<std::uint32_t, 11>& kind);
 // design-form-damage D3 step 3, the game's Life step (any game thread): a hit on our Link (`on_form` false) or on our
 // form whose attacker is a live Foe copy is queued for PVP_HURT; true when `attacker` is one (whatever the sum).
 bool NoteFoeStepHit(std::uint64_t attacker, std::int32_t sum, std::optional<std::int32_t> life_after,

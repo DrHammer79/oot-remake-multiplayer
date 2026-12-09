@@ -133,6 +133,7 @@
 #include "coop_objects_sync.h"
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force
 #include "coop_follow.h"
+#include "coop_form_copies_game.h"
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
 #include "coop_link_sound.h"
@@ -3197,6 +3198,9 @@ public:
             for (const std::string& line : digest_.Take(server_now_us, *scene, self, entries)) {
                 LOG_INFO(Core, "{}", line);
             }
+        }
+        if (const auto scream = sync_.ScreamKindSeen()) {
+            CoopFormCopiesGame::LearnScreamKind(*scream);  // fix-owner5c-u9: a Foe copy's scream gives our Link this hit
         }
         for (const CoopObjects::Sync::LinkStrike& k : sync_.TakeLinkStrikes()) {
             // Row 230: another game's Redead or Gibdo froze its owner's Link with our Link in its reach: ours takes
