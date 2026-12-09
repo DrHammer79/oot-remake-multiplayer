@@ -46,6 +46,11 @@ MOUNT_WAIT = 150          # test_epona.py: 'wait 150' after each press
 MOUNT_TRIES = 2
 WALK_FRAMES_PER_M = 25    # the walk's frame budget per metre to a far horse (NEXT110: 41-45 m, 120 frames gave 5 m)
 WALK_SLACK = 120          # ... plus this many frames
+HORSE_WAIT = 600          # frames `mount` waits for a called horse to enter the world list (NEXT111b: about 400)
+HORSE_LOOK = 10
+SIDESTEP_M = 3.0          # a stuck walk: step this far to one side (then the other), walk again
+SIDESTEP_TRIES = 2
+SIDESTEP_FRAMES = 90      # at most this many frames per sidestep
 DISMOUNT_STOP = 30        # frames with no stick before the press when the horse's place is not in the world list
 DISMOUNT_SETTLE = 240     # at most this many frames for the horse to stand (looked at every SETTLE_LOOK frames)
 SETTLE_LOOK = 10
@@ -301,6 +306,40 @@ def _walk_to_horse(client, ident, name, frames, out):
             return walk
 
 
+def _wait_horse(client, name, out):
+    """Steps up to HORSE_WAIT frames, looking every HORSE_LOOK, until `name` is in the world list.
+    Returns (horse, why) as _nearest_horse."""
+    used = 0
+    while True:
+        horse, why = _nearest_horse(client, name)
+        if why or horse is not None or used >= HORSE_WAIT:
+            return horse, why
+        client.step(HORSE_LOOK)
+        used += HORSE_LOOK
+        out["frames"] += HORSE_LOOK
+        out["waited_for_horse"] = used
+
+
+def _sidestep(client, ident, side, out):
+    """Walks about SIDESTEP_M to the `side` (+1 left, -1 right) of the line to the horse. True when it moved."""
+    here = km._pos(km._st(client))
+    horse = _horse_at(client, ident)
+    if not here or not horse:
+        return False
+    yaw = math.degrees(math.atan2(horse[0] - here[0], horse[2] - here[2])) + 90.0 * side
+    start, used = here, 0
+    while used < SIDESTEP_FRAMES:
+        if km._refused(client.move(yaw, 1.0, CHUNK, check=False)):
+            break
+        used += CHUNK
+        out["frames"] += CHUNK
+        now = km._pos(km._st(client))
+        if now and math.dist(now, start) >= SIDESTEP_M:
+            break
+    now = km._pos(km._st(client))
+    return bool(now) and math.dist(now, start) >= STEP_M
+
+
 def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
     """Get on the horse: the nearest `name` (or the actor `ident` from get_world), walked to within MOUNT_NEAR_M,
     turned to, A pressed PRESS_FRAMES frames, then up to MOUNT_WAIT frames for `riding`; MOUNT_TRIES rounds. Results:
@@ -313,23 +352,34 @@ def mount(client, ident=None, name=EPONA, max_frames=MAX_FRAMES):
     if st["riding"]:
         return km._out(out, "already riding", "the state's `riding` is true", st)
     if ident is None:
-        horse, why = _nearest_horse(client, name)
+        horse, why = _wait_horse(client, name, out)
         if why:
             return km._out(out, "no horse", why, st)
         if horse is None:
-            return km._out(out, "no horse", "no %s in the world list (adult Link in Hyrule Field or Lon Lon Ranch; "
-                           "Epona's Song calls her)" % name, st)
+            return km._out(out, "no horse", "no %s in the world list after %d frames (adult Link in Hyrule Field or "
+                           "Lon Lon Ranch; Epona's Song calls her)" % (name, HORSE_WAIT), st)
         ident = horse.get("id")
+    waited = out["frames"]
     horse_pos = _horse_at(client, ident)
     here = km._pos(km._st(client))
     far = math.dist(here, horse_pos) if horse_pos and here else 0.0
-    budget = max(max_frames, int(far * WALK_FRAMES_PER_M) + WALK_SLACK)   # (scales with the distance to her)
+    budget = max(max_frames, int(far * WALK_FRAMES_PER_M) + WALK_SLACK) + waited   # (scales with the distance to her)
     for attempt in range(1, MOUNT_TRIES + 1):
         walk = _walk_to_horse(client, ident, name, budget - out["frames"], out)
+        for i in range(SIDESTEP_TRIES):
+            if walk.get("arrived") or not walk.get("stuck"):
+                break
+            out["sidesteps"] = i + 1
+            _sidestep(client, ident, 1 if i == 0 else -1, out)
+            walk = _walk_to_horse(client, ident, name, max(budget - out["frames"], ph.MAX_FRAMES), out)
         if not walk.get("arrived"):
             d = walk.get("distance")
             why = walk.get("reason")
-            if why == "timed out" and d is not None:
+            if walk.get("stuck"):
+                p = km._pos(km._st(client))
+                where = "%.0f, %.0f" % (p[0], p[2]) if p else "?"
+                why = "stuck at %s%s" % (where, ", epona %.0f m away" % d if d is not None else "")
+            elif why == "timed out" and d is not None:
                 why = "%s %.0f m away, could not reach" % (name, d)
             return km._out(out, "not reached", "the walk to %s: %s" % (name, why), km._st(client))
         f = ph.face(client, ident, name)
