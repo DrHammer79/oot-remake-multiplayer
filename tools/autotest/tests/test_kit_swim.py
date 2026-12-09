@@ -18,7 +18,9 @@ class Sim:
     `riding` / `swimming` (null), as an older module. While ridden the horse carries Link (0.3 m a frame) and coasts
     `coast` frames after the stick ends; A while she still moves is a spur, not a dismount. `frozen_ride_pos`: the
     state's `pos` stays where Link got on while he rides (as #388 saw in the game); the world list has her place.
-    `off_button`: the button that gets off a standing horse. `needs_spur`: a ridden horse ignores the stick until A."""
+    `off_button`: the button that gets off a standing horse. `needs_spur`: a ridden horse ignores the stick until A.
+    `turn_frames`: a ridden horse walks only after the stick was held that many frames in a row (she turns on the spot
+    first; a frame with the stick centred starts it again, as NEXT102 saw). The camera looks along +z (`view`)."""
 
     def __init__(self, pos=(0.0, 0.0, 0.0), shore=None, horse=None, ride_read=True):
         self.pos = list(pos)
@@ -40,6 +42,8 @@ class Sim:
         self.off_button = "A"
         self.needs_spur = False
         self.spurred = False
+        self.turn_frames = 0
+        self.held = 0
 
     def swimming(self):
         return self.shore is not None and self.pos[0] < self.shore
@@ -48,7 +52,8 @@ class Sim:
         sw = self.swimming()
         shown = self.mount_pos if self.frozen_ride_pos and self.riding else self.pos
         st = {"frame": self.frame, "scene": "Lake", "pos": list(shown), "life": 12, "event": False,
-              "loading": False, "facing": 0.0, "camera": 0.0}
+              "loading": False, "facing": 0.0, "camera": 0.0,
+              "view": {"clip": [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0]}}
         if self.ride_read:
             st.update(verb=84 if sw else 40, verb_name="Swim" if sw else "Wait", swimming=sw, riding=self.riding)
         else:
@@ -59,6 +64,10 @@ class Sim:
         for _ in range(n):
             self.frame += 1
             way = yaw if not (self.riding and self.needs_spur and not self.spurred) else None
+            if self.riding and self.turn_frames:
+                self.held = self.held + 1 if yaw is not None else 0
+                if self.held < self.turn_frames:
+                    way = None
             if way is None and self.coasting > 0:
                 self.coasting -= 1
                 way = self.last_yaw
@@ -92,7 +101,9 @@ class Sim:
             self.pending = self.mount_after
         if self.dive_button in buttons and self.swimming() and not self.riding:
             self.sinking = True
-        self._run(frames)
+        self._run(frames, stick[0] if stick and stick[1] > 0 else None)
+        if self.riding and stick and stick[1] > 0:
+            self.last_yaw, self.coasting = stick[0], self.coast
         return {"ok": True, "state": self.state()}
 
     def step(self, frames):
@@ -170,6 +181,14 @@ class KitSwimTest(unittest.TestCase):
         out = ks.dismount(g)
         self.assertEqual(out["result"], "still riding")
         self.assertIn("B/A", out["reason"])
+
+    def test_ride_holds_the_stick_through_the_spur_while_she_turns(self):
+        # NEXT102 in the game: 8-frame pushes with a spur on a centred stick between them left her at one place.
+        g = Sim(horse=(4.0, 0.0, 0.0))
+        g.frozen_ride_pos, g.turn_frames, g.off_button = True, 20, "B"   # (A on her standing is no dismount: #388)
+        self.assertEqual(ks.mount(g)["result"], "mounted")
+        out = ks.ride(g, 30.0, 0.0)
+        self.assertEqual((out["result"], out["steer"]), ("arrived", "input"), out)
 
     def test_no_horse_and_no_read(self):
         self.assertEqual(ks.mount(Sim())["result"], "no horse")

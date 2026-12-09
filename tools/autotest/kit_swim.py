@@ -16,7 +16,13 @@ that follows a look with no progress, and gives the horse RIDE_STUCK_LOOKS looks
 Where the rider is: `ride` and `dismount` follow the horse's own place in the world list (the objects walk reads it each
 frame), not the state's `pos`. Our Link's `pos` is Longshot's Link sample (taken in Link's update): on the horse it was
 seen not to change while she was ridden (#388 ride 'stuck' at the mount point), and a horse still galloping after the
-stick ended took A as a spur, not a dismount. The dive button is not proven on the Longshot build: `dive` takes `button` (A by
+stick ended took A as a spur, not a dismount.
+
+Steering her: NEXT102 saw her stand at one place for 78 frames of 8-frame pushes with a spur (A alone, the stick
+centred) between them. A horse turns on the spot before she walks, and a centred stick ends the turn. So on the horse
+the stick is held through the spur: `input` with the stick the camera view gives for the yaw (kit_move.move_stick,
+the bridge's own rule) and A in the same press, and pushes are RIDE_CHUNK frames. `steer` says which way the stick
+went in (`input`, or `move` when the state has no view). The dive button is not proven on the Longshot build: `dive` takes `button` (A by
 default) and judges the dive by the height going down, not by the button."""
 import math
 
@@ -29,6 +35,7 @@ MAX_FRAMES = 600
 CHUNK = 8
 STUCK_LOOKS = 4
 RIDE_STUCK_LOOKS = 8       # a standing horse turns and speeds up slowly (#388: 0.3 m in 32 frames)
+RIDE_CHUNK = 30            # frames per push on the horse: she turns on the spot first (her place does not change)
 STEP_M = 0.1              # a look that brings Link less than this nearer made no progress
 EPONA = "Animal_Epona_Adult"   # the horse actor (test_epona.py EPONA)
 MOUNT_NEAR_M = 1.5        # test_epona.py BESIDE: the old rows got on from 1.5 m
@@ -96,11 +103,24 @@ def _travel(client, x, z, key, tolerance, max_frames, chunk, spur=False, locate=
         if out["frames"] >= max_frames:
             return km._out(out, "timed out", "after %d frames, %.2f m left" % (out["frames"], dist), st)
         n = min(chunk, max_frames - out["frames"])
+        if len(out["trace"]) >= 2:   # (a horse at a gallop covers a push's metres fast: no push past the point)
+            f0, x0, _, z0 = out["trace"][-2]
+            speed = math.hypot(pos[0] - x0, pos[2] - z0) / max(1, out["frames"] - f0)
+            if speed > 0.01:
+                n = max(2, min(n, int(dist / speed)))
         yaw = pc.yaw_to(pos, x, z) % 360
+        stick = km.move_stick(st.get("view"), yaw) if key == "riding" else None
         if spur or (key == "riding" and still > 0):   # (riding: a look with no progress is followed by a spur)
             out["spurs"] = out.get("spurs", 0) + 1
-            client.input(None, ["A"], 2)   # (a stick of [angle, strength] in a press is the camera's; a spur is A alone)
+            client.input(stick, ["A"], 2)   # (with the stick held: a centred stick stops her turning)
             out["frames"] += 2
+        if stick is not None:   # (riding: the stick held as one press, the same as the spur's)
+            out["steer"] = "input"
+            client.input(stick, [], n)
+            out["frames"] += n
+            continue
+        if key == "riding":
+            out["steer"] = "move"
         r = client.move(yaw, 1.0, n, check=False)
         why = km._refused(r)
         if why:
@@ -115,7 +135,7 @@ def swim(client, x, z, tolerance=0.8, max_frames=MAX_FRAMES, chunk=CHUNK):
     return _travel(client, x, z, "swimming", tolerance, max_frames, chunk)
 
 
-def ride(client, x, z, tolerance=2.0, spur=False, max_frames=MAX_FRAMES, chunk=CHUNK, name=EPONA):
+def ride(client, x, z, tolerance=2.0, spur=False, max_frames=MAX_FRAMES, chunk=RIDE_CHUNK, name=EPONA):
     """Ride Epona to (x, z): the stick toward the point while `riding` stays true, judged by the horse's place in the
     world list (the state's `pos` when she is not in it). `spur`: A before each push; without it, A after a
     look that made no progress (`spurs` counts them). `pos_from` says which place was used."""
