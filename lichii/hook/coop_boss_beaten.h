@@ -245,12 +245,22 @@ public:
 
 private:
     void Note(std::uint8_t room, std::uint8_t reason, std::string line);
-    // U14: one more frame of an area wait for `room`; true once it held its limit (the wait ends: give). No clock
-    // (now_us 0): waits, the older rule. `what` names the wait, `key` its two note keys (key: still waits, key+1: given).
+    // U14: one more frame of an area wait for `room`; true once ONE hold held its limit (the wait ends: give). The clock
+    // starts again whenever the hold changes (an event ends and the boss director's state holds, the next part of a
+    // multi-part death begins, the director catches up a tick late): 15 s means 15 s on one hold that never ends, so
+    // time spent on a playing death event never counts toward it. No clock (now_us 0): waits, the older rule.
+    // `what` names the wait, `key` its two note keys (key: still waits, key+1: given).
     bool WaitedOut(std::uint8_t room, std::uint8_t key, const std::string& what, std::uint64_t now_us,
                    const std::function<WaitWhy(std::uint8_t)>& why);
     void Unwait(std::uint8_t room);
-    std::vector<std::pair<std::uint8_t, std::uint64_t>> waits_;  // U14: room, when its area wait began
+    struct Wait {
+        std::uint8_t room = 0;
+        std::uint64_t began = 0;  // the first wait frame (for the log)
+        std::uint64_t since = 0;  // when the current hold began (the limit counts from here)
+        std::string hold;         // the current hold's name
+        bool ends_itself = false;
+    };
+    std::vector<Wait> waits_;  // U14: one per room whose area wait runs
     std::vector<std::string> notes_;
     std::vector<std::uint16_t> noted_;
     std::vector<std::uint8_t> reverts_;  // HostReset's rooms not yet checked
