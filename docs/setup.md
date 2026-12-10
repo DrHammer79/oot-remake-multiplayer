@@ -12,6 +12,7 @@ The kit has one file to start: **`Start Squadala.bat`**. Everything else is done
 - **About 4 GB free** on your Windows drive for Squadala (the start checks this), plus room for Longshot's build cache on the first build. **0.13 kits needed about 60 GB** on the drive the kit is on, for the first build. The 0.13 kit builds Longshot on your PC with co-op built into its source; the 60 GB is the build's peak. Afterwards about 37 GB stay (measured on a built kit): the game in `hookshot\game` is 35 GB (24 GB of it your game's unpacked files, 7 GB its shader programs), and the build files in `hookshot\work`, `tools` and `downloads` are about 2 GB, kept so that updates take minutes.
 - **Your own game as a `.nup` file** (or its `romfs` and `exefs` folders): program `0400486024DEC000`, update v131072, build `e0f3ccfa`. No keys or firmware are needed. Every player needs their own copy of the game.
 - An internet connection for the first build (it downloads Longshot's build tools, about 400 MB) and to play.
+- Still on Longshot 3.2.0? Use [Squadala 0.13.7](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/v0.13.7); 0.14.x needs Longshot 4 (it is built on 4.1.0).
 
 <a id="play-on-hookshot-experimental"></a>
 
