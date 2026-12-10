@@ -70,6 +70,7 @@
 #include "coop_navi_pos.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
+#include "coop_voice_table.h"
 
 namespace {
 
@@ -246,13 +247,94 @@ TEST_CASE("hookshot: the title menu needs patch 0004's table and can be turned o
     CHECK_FALSE(CoopHookshot::TitleMenuPossible(nullptr, ""));
 }
 
+namespace {
+// patches-v4 0044's field at the table's end (design-voice-linux P1): hookshot/src's header is v3 0009's and v4 0023's
+// with exactly this appended.
+const char* const kVoiceKeyHeld =
+    "    /* (patches-v4 0044) Push to talk's key on Linux, where the module cannot read the game's keys itself: 1 while the\n"
+    "       Windows virtual key vk is held and the game's window has the focus, any thread. NULL on Windows (the module reads\n"
+    "       the key there, its own window checked). */\n"
+    "    int (*key_held)(unsigned vk);\n";
+std::string VoiceHeaderBefore0044() {
+    std::string h = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_voice.h");
+    const auto at = h.find(kVoiceKeyHeld);
+    REQUIRE(at != std::string::npos);
+    return h.erase(at, std::strlen(kVoiceKeyHeld));
+}
+int g_held_vk = 0;
+int FakeKeyHeld(unsigned vk) { return static_cast<int>(vk) == g_held_vk ? 1 : 0; }
+int FakeMicList(char*, int, int) { return 0; }
+void FakeMicChoose(const char*) {}
+}  // namespace
+
 TEST_CASE("hookshot: the voice header in patch 0009 is hookshot/src's") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0009-coop-voice.patch");
-    CHECK(NewFile(patch, "host/hos_coop_voice.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_voice.h"));
+    CHECK(NewFile(patch, "host/hos_coop_voice.h") == VoiceHeaderBefore0044());   // (key_held: v4 0044 only)
     // The mixer's hunk and the module's exports it looks for.
     CHECK(patch.find("hos_coop_voice_mix(ch, vn, FRAME);") != std::string::npos);
     CHECK(patch.find("\"hos_coop_voice_attach\"") != std::string::npos);
     CHECK(patch.find("\"hos_coop_voice_render\"") != std::string::npos);
+}
+
+TEST_CASE("hookshot: patches-v4 0044 attaches the voice on Linux and appends key_held (design-voice-linux P1)") {
+    const std::string v0023 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0023-coop-v4-voice.patch");
+    const std::string v0044 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0044-coop-v4-voice-linux.patch");
+    CHECK(NewFile(v0023, "host/hos_coop_voice.h") == VoiceHeaderBefore0044());
+    // 0044 appends exactly hookshot/src's key_held lines after mic_choose.
+    std::istringstream kh(kVoiceKeyHeld);
+    std::string added = "     void (*mic_choose)(const char *name);\n";
+    for (std::string line; std::getline(kh, line);) added += "+" + line + "\n";
+    added += " } HosCoopVoiceApi;\n";
+    CHECK(v0044.find(added) != std::string::npos);
+    // The Linux-only branch is gone: the same attach on both; key_held filled only off Windows.
+    CHECK(v0044.find("-#ifdef _WIN32\n     if (hos_coop_is_off()) {") != std::string::npos);
+    CHECK(v0044.find("-    tried = 2;   /* (Linux: not yet; the module is a .so found another way) */") != std::string::npos);
+    CHECK(v0044.find("+#ifndef _WIN32\n+    api.key_held = voice_key_held;") != std::string::npos);
+    CHECK(v0044.find("GetForegroundWindow() && (GetAsyncKeyState((int)vk) & 0x8000)") != std::string::npos);
+    // The module: Linux's key through the table, the Microphone row by mic_choose's own end (not the whole table's size).
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_voice_hookshot.cpp");
+    CHECK(module.find("return CoopVoiceTable::KeyHeldByGame(g_voice, vk, false);") != std::string::npos);
+    CHECK(module.find("if (CoopVoiceTable::HasMicChoose(api)) {") != std::string::npos);
+    CHECK(module.find("sizeof(HosCoopVoiceApi)") == std::string::npos);
+}
+
+TEST_CASE("hookshot: the voice table's later fields count each by its own end (design-voice-linux P1)") {
+    using namespace CoopVoiceTable;
+    HosCoopVoiceApi api{};
+    api.version = HOS_COOP_VOICE_VERSION;
+    api.mic_list = FakeMicList;
+    api.mic_choose = FakeMicChoose;
+    api.key_held = FakeKeyHeld;
+    g_held_vk = 0x56;   // V
+    // A 0044 Linux game: all of it.
+    api.size = sizeof api;
+    CHECK(HasMicChoose(&api));
+    CHECK(HasKeyHeld(&api));
+    CHECK(KeyHeldByGame(&api, 0x56, false));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x42, false));   // another key
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, true));    // the chat box takes the keys: typing is not talking
+    CHECK_FALSE(KeyHeldByGame(&api, 0, false));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x156, false));
+    g_held_vk = 0;
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));   // not held
+    g_held_vk = 0x56;
+    // A game made before 0044 (every 0.14.x Windows game, any v3 game): the size ends at mic_choose. The Microphone row
+    // stays; key_held is never read (past that game's table), so no key (open mic still works).
+    api.size = static_cast<std::uint32_t>(offsetof(HosCoopVoiceApi, key_held));
+    CHECK(HasMicChoose(&api));
+    CHECK_FALSE(HasKeyHeld(&api));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));
+    // Full size, key_held NULL (a 0044 Windows game): no key here (Windows reads its own).
+    api.size = sizeof api;
+    api.key_held = nullptr;
+    CHECK(HasMicChoose(&api));
+    CHECK_FALSE(HasKeyHeld(&api));
+    CHECK_FALSE(KeyHeldByGame(&api, 0x56, false));
+    // Older still: before mic_list (voice as before, the Insert menu's microphone).
+    api.size = static_cast<std::uint32_t>(offsetof(HosCoopVoiceApi, mic_list));
+    CHECK_FALSE(HasMicChoose(&api));
+    CHECK_FALSE(HasMicChoose(nullptr));
+    CHECK_FALSE(KeyHeldByGame(nullptr, 0x56, false));
 }
 
 TEST_CASE("hookshot: the patch's hook sites are the emulator cave's") {
