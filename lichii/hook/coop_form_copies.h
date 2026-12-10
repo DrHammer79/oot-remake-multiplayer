@@ -21,6 +21,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -388,5 +389,60 @@ private:
     };
     std::map<std::uint8_t, Player> players_;
 };
+
+// Row 4 (a), NEXT2-30: on the victim's game a Foe copy swings only at a target its own Target component holds. When
+// the copy is asked the charge (RushAttack, verb 116), our own Link goes into its Target slots, as the game's own AI
+// fills them: the slot's ActorLink (slot+8: unit +0x10, id +0x18) through the game's ActorLink::Set (main+0x2bc440,
+// which keeps the actor's ref count), then its kind (+0x12a: 2 = an actor), its affiliation (+0xdf: 3 = Player), its
+// place (+0xe0) and its flags (+0x120, bit 0x2: it holds a place). Component [[actor+0x270]+0x418], 16 slots of 0x130
+// from +0x28 (CoopBrainState::addr, row 361); kind / affiliation / id as CoopNaviPos::addr reads them (design-fix-494).
+// The Moblin's RushAttack AI reads TargetSlot 1, 0, 0 (puppet_pack ainb int_params): slots 0 and 1 both get it.
+namespace aim {
+inline constexpr std::uint64_t kSlots = 0x28;
+inline constexpr std::uint64_t kSlotSize = 0x130;
+inline constexpr std::uint32_t kSlotCount = 16;
+inline constexpr std::uint64_t kSlotLink = 0x8;
+inline constexpr std::uint64_t kSlotActorId = 0x18;  // = kSlotLink + the link's id (+0x10)
+inline constexpr std::uint64_t kSlotAffiliation = 0xdf;
+inline constexpr std::uint64_t kSlotPlace = 0xe0;
+inline constexpr std::uint64_t kSlotFlags = 0x120;
+inline constexpr std::uint64_t kSlotKind = 0x12a;
+inline constexpr std::uint32_t kHasPlace = 0x2;
+inline constexpr std::uint8_t kActorKind = 2;
+inline constexpr std::uint8_t kPlayer = 3;
+inline constexpr std::array<std::uint32_t, 2> kAimSlots{0, 1};
+inline constexpr std::int32_t kRushAttack = 116;  // (CoopEnemyForms::verb::kRushAttack, checked equal in the glue)
+inline constexpr float kReachM = 8.0f;            // (the form's own aim reach, CoopEnemyFormsGame kFoeReachM)
+inline constexpr float kMaxDyM = 5.0f;            // (ef::NearestFoe's: a parked body 500 m up is not aimed at)
+}  // namespace aim
+
+// The addresses of slot `n` of a Target component at `component` (none: no component or no such slot).
+struct AimSlot {
+    std::uint64_t slot = 0, link = 0, actor_id = 0, affiliation = 0, place = 0, flags = 0, kind = 0;
+};
+inline std::optional<AimSlot> AimSlotAt(std::uint64_t component, std::uint32_t n) {
+    if (component == 0 || component == ~std::uint64_t{0} || n >= aim::kSlotCount) return std::nullopt;
+    AimSlot a;
+    a.slot = component + aim::kSlots + n * aim::kSlotSize;
+    a.link = a.slot + aim::kSlotLink;
+    a.actor_id = a.slot + aim::kSlotActorId;
+    a.affiliation = a.slot + aim::kSlotAffiliation;
+    a.place = a.slot + aim::kSlotPlace;
+    a.flags = a.slot + aim::kSlotFlags;
+    a.kind = a.slot + aim::kSlotKind;
+    return a;
+}
+// Whether a Foe copy asked `verb` aims at our Link: the charge, and our Link within the form's reach of the copy (the
+// ground distance; not more than kMaxDyM above or below).
+inline bool AimsAtUs(std::int32_t verb, bool foe, const Place& copy_at, const Place& link_at) {
+    if (!foe || verb != aim::kRushAttack) return false;
+    const float dx = link_at[0] - copy_at[0], dy = link_at[1] - copy_at[1], dz = link_at[2] - copy_at[2];
+    return std::isfinite(dx + dy + dz) && dy * dy <= aim::kMaxDyM * aim::kMaxDyM &&
+           dx * dx + dz * dz <= aim::kReachM * aim::kReachM;
+}
+// Whether the slot's link must be set again: it names another actor (or none) or is not an actor slot.
+inline bool AimLinkStale(std::uint32_t slot_id, std::uint8_t slot_kind, std::uint32_t link_id) {
+    return slot_id != link_id || slot_kind != aim::kActorKind;
+}
 
 }  // namespace CoopFormCopies

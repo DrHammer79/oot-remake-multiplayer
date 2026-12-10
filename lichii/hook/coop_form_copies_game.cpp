@@ -33,8 +33,12 @@
 #include "coop_fairy.h"
 #include "coop_form_copies.h"
 #include "coop_move_probe.h"
+#include "coop_brain_state.h"
+#include "coop_navi_pos.h"
+#include "coop_pvp_native.h"
 #include "coop_form_grab.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_link_sound.h"
 #include "coop_lift_player.h"
@@ -56,6 +60,19 @@ namespace bn = CoopBossNative;
 static_assert(fc::kScreamReachM == CoopObjects::kScreamReachM && fc::kScreamHighM == CoopObjects::kScreamHighM &&
               fc::kScreamAngleDeg == CoopObjects::kScreamAngleDeg);
 static_assert(coop::protocol::kStrikeKindWords == CoopObjects::kPvpKindWords);
+// Row 4 (a): the Target slot offsets fc::aim names are the ones row 361 and design-fix-494 read.
+static_assert(fc::aim::kSlots == CoopBrainState::addr::kTargetSlots &&
+              fc::aim::kSlotSize == CoopBrainState::addr::kTargetSlotSize &&
+              fc::aim::kSlotCount == CoopBrainState::addr::kTargetSlotCount &&
+              fc::aim::kSlotPlace == CoopBrainState::addr::kTargetSlotPos &&
+              fc::aim::kSlotFlags == CoopBrainState::addr::kTargetSlotFlags &&
+              fc::aim::kHasPlace == CoopBrainState::addr::kTargetHasPos);
+static_assert(fc::aim::kSlotKind == CoopNaviPos::addr::kSlotKind &&
+              fc::aim::kSlotAffiliation == CoopNaviPos::addr::kSlotAffiliation &&
+              fc::aim::kSlotActorId == CoopNaviPos::addr::kSlotActorId &&
+              fc::aim::kActorKind == CoopNaviPos::kActorSlot && fc::aim::kPlayer == CoopNaviPos::kPlayer);
+static_assert(fc::aim::kSlotLink + CoopPvpNative::kLinkActorId == fc::aim::kSlotActorId);
+static_assert(fc::aim::kRushAttack == CoopEnemyForms::verb::kRushAttack);
 namespace proto = coop::protocol;
 
 constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;      // 0x270
@@ -402,12 +419,18 @@ public:
                     return call;
                 }
             }
+            if (st.aim_due) {
+                // Row 4 (a): after the charge's ask, our Link into its Target slots (one ActorLink::Set per slot).
+                if (auto call = Aim(guest, st)) {
+                    return call;
+                }
+            }
         }
         return std::nullopt;
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, setter, layer, move };
+    enum class Pending : std::uint8_t { none, malloc, setter, layer, move, aim };
     struct State {
         std::uint8_t player = 0;
         std::uint32_t epoch = 0;
@@ -444,6 +467,9 @@ private:
         int anim_frames_said = 0;                 // "form copy anim" lines of its first frames
         int anim_said = 0;                        // ... in all
         std::int32_t anim_verb = 0;               // the verb of the last line
+        bool aim_due = false;                     // row 4 (a): our Link goes into its Target slots this frame
+        std::size_t aim_next = 0;                 // ... the next of fc::aim::kAimSlots
+        int aim_said = 0;                         // "charge target" lines of this copy
         std::string probe_cmd;                    // NEXT2-29 probe: the AS command last logged during an ability
         int probe_said = 0;
         std::optional<float> anim_last_frame;     // its AS frame last read
@@ -485,6 +511,7 @@ private:
         }
         case Pending::setter:
         case Pending::layer:
+        case Pending::aim:
         case Pending::none:
             break;
         }
@@ -733,6 +760,8 @@ private:
         }
         const proto::FormMove& move = ask->move;
         st.verb_now = move.action.verb;
+        st.aim_due = st.foe && move.action.verb == fc::aim::kRushAttack;
+        st.aim_next = 0;
         if (fresh && (st.asks_noted < 12 || st.asks_noted % 50 == 0)) {
             std::int32_t slot = -1;
             guest.Read(bn::addr::ActionVerbAt(st.bsa, 0), &slot, sizeof slot);
@@ -760,6 +789,76 @@ private:
         proto::BossAction action = move.action;
         action.changed = ask->changed;
         return Ask(guest, key, st, action, move.seq, move.variant);
+    }
+
+    // Row 4 (a), NEXT2-30: the charge's target on our game. The Foe copy judges the hit here and swings only at a target
+    // its own Target component holds, so when it is asked RushAttack and our Link is in its reach (and, in Heroes vs
+    // Villains, on the side its player aims at), our Link goes into its slots fc::aim::kAimSlots: kind, affiliation,
+    // place and the has-place flag written, then the slot's ActorLink set through the game's own Set (only when it
+    // names another actor). One slot per call; none when nothing is to change.
+    std::optional<CoopPuppet::Call> Aim(CoopPuppet::Guest& guest, State& st) {
+        const auto done = [&st]() -> std::optional<CoopPuppet::Call> {
+            st.aim_due = false;
+            st.aim_next = 0;
+            return std::nullopt;
+        };
+        const auto link = CoopObjects::OurLinkActor();
+        fc::Place link_at{};
+        std::uint32_t link_id = CoopPvpNative::kNoLockId;
+        if (st.actor == 0 || !link || *link == 0 || !guest.Read(*link + kActorPosition, link_at.data(), sizeof link_at) ||
+            !guest.Read(*link + CoopPvpNative::kActorId, &link_id, sizeof link_id) || link_id == CoopPvpNative::kNoLockId) {
+            return done();
+        }
+        if (const proto::HvSettings hv = CoopHvMode::InForce();
+            hv.on && !CoopHvSide::AimAt(hv, CoopHvSideGame::SideOf(st.player), CoopHvSideGame::MySide())) {
+            return done();
+        }
+        if (!fc::AimsAtUs(st.verb_now, st.foe, st.at, link_at)) {
+            return done();
+        }
+        std::uint64_t table = 0, component = 0;
+        if (!guest.Read(st.actor + kActorComponents, &table, sizeof table) || table == 0 ||
+            !guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
+            component = 0;
+        }
+        while (st.aim_next < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[st.aim_next++];
+            const auto slot = fc::AimSlotAt(component, n);
+            if (!slot) {
+                if (st.aim_said++ < 4) {
+                    Say("foe copy P" + std::to_string(st.player) + ": no Target component: the charge has no target");
+                }
+                return done();
+            }
+            std::uint32_t id = 0, flags = 0;
+            std::uint8_t kind = 0;
+            if (!guest.Read(slot->actor_id, &id, sizeof id) || !guest.Read(slot->kind, &kind, sizeof kind) ||
+                !guest.Read(slot->flags, &flags, sizeof flags)) {
+                continue;
+            }
+            const std::uint8_t player = fc::aim::kPlayer, actor_kind = fc::aim::kActorKind;
+            flags |= fc::aim::kHasPlace;
+            guest.Write(slot->place, link_at.data(), sizeof link_at);
+            guest.Write(slot->affiliation, &player, sizeof player);
+            guest.Write(slot->flags, &flags, sizeof flags);
+            guest.Write(slot->kind, &actor_kind, sizeof actor_kind);
+            if (!fc::AimLinkStale(id, kind, link_id)) {
+                continue;
+            }
+            if (st.aim_said < 8) {
+                ++st.aim_said;
+                Say("foe copy P" + std::to_string(st.player) + ": its charge targets our Link (Target slot " +
+                    std::to_string(n) + ", it held id " + std::to_string(id) + ")");
+            }
+            CoopPuppet::Call c;
+            c.function = main_ + CoopPvpNative::kActorLinkSet;
+            c.x[0] = slot->link;
+            c.x[1] = *link;
+            c.x[2] = 0;
+            pending_ = Pending::aim;
+            return c;
+        }
+        return done();
     }
 
     // fix-owner5c-u9 (owner5c 8c): a formed player's ReDead / Gibdo scream on its Foe copy. The copy has no AI node, so
