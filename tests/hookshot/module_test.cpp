@@ -2773,13 +2773,15 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     // The open title is arranged again only once the game has read the list again (the done case, so only after a
     // switch of the save folder: solo with co-op idle never switches), and a failure changes nothing.
     const auto done = title.find("case R::Action::done:");
-    const auto gave_up = title.find("case R::Action::gave_up:");
+    const auto gave_up = title.find("case R::Action::slow:");   // (row 560: still watched; done arranges later)
     const auto arrange = title.find("ArrangeTitle(ctx, mgr)");
     REQUIRE(done != std::string::npos);
     REQUIRE(gave_up != std::string::npos);
     REQUIRE(arrange != std::string::npos);
     CHECK(done < arrange);
     CHECK(arrange < gave_up);
+    CHECK(title.find("case R::Action::stopped:") > gave_up);
+    CHECK(title.find("g_title_set_up = true;", title.find("if (event == HOS_COOP_TITLE_SETUP) {")) != std::string::npos);
     CHECK(title.find("ArrangeTitle(ctx, mgr)", arrange + 1) == std::string::npos);   // called nowhere else
     // The game's own request path's layout, checked against the title's before any call; the frame is stopped only
     // if BtnNum reaches it, as the game's own request does.
