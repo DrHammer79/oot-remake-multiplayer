@@ -179,6 +179,13 @@ struct ClientConfig {
 // the channel until the timeout (issue 143).
 std::uint32_t packet_flags(std::uint8_t channel);
 
+// Row 544: the calling thread, a network pump (this game's client, or the server a hosting game runs), raised to the
+// game's own highest thread priority. Longshot runs its process ABOVE_NORMAL and its game threads at ABOVE_NORMAL and
+// HIGHEST, pinned to cores; a pump left at NORMAL waits behind them while a long load keeps every core busy, and ten
+// seconds of that is a timeout on both ends of a link on this very PC. A pump sleeps between its rounds, so it takes
+// almost no time at this priority. Windows: THREAD_PRIORITY_HIGHEST, true when set; elsewhere nothing, false.
+bool raise_network_thread_priority();
+
 enum class State : std::uint8_t {
   idle,           // start() not called yet
   connecting,     // ENet connecting
