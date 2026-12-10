@@ -144,6 +144,8 @@
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
 #include "coop_pose.h"
+#include "coop_ride.h"
+#include "coop_spawn.h"
 #include "coop_chat_history.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
@@ -5150,8 +5152,8 @@ void DressCharacters(void* ctx) {
     // is a model of the menu's own, so the eyes chosen showed on your Link in the field but not in the picture,
     // lane-0119 13:03. Your Link there: an actor of the field player's own actor name, while you are Link; never the
     // picker's other characters (review). Each its own cell: 0 your Link's, 1..4 the menu's slots)
-    static std::array<std::uint64_t, 7> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, below)
-    static std::array<bool, 7> cells_asked{};
+    static std::array<std::uint64_t, 8> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, 7: our Epona)
+    static std::array<bool, 8> cells_asked{};
     const auto cell = [&](std::size_t i) {
         if (cells[i] == 0 && !cells_asked[i]) {
             cells_asked[i] = true;
@@ -5278,6 +5280,62 @@ void DressCharacters(void* ctx) {
                 }
             }
             if (fairy_cells[i] != 0) fairies[i].Frame(g, fairy, fairy_cells[i], body);
+        }
+    }
+    // Each player's Epona in their colours (CoopCharColours::HorseLook, look parts 33 to 36): our own (found by name,
+    // as our Navi: solo too) and each other player's copy of theirs (coop_ride.h's CoopRide_Epona, ridden or free).
+    // No colour chosen: nothing is searched or written.
+    {
+        const auto part = [](const auto& look, CoopLook::Part p) -> std::optional<std::uint32_t> {
+            const std::optional<std::uint32_t> c = look[p];
+            return c ? std::optional<std::uint32_t>(*c & 0xFFFFFFu) : std::nullopt;
+        };
+        const auto colours_of = [&part](const CoopLook::Look& look) {
+            return CoopCharColours::HorseColours{part(look, CoopLook::Part::horse_coat),
+                                                 part(look, CoopLook::Part::horse_mane),
+                                                 part(look, CoopLook::Part::horse_saddle),
+                                                 part(look, CoopLook::Part::horse_eyes)};
+        };
+        static CoopCharColours::HorseLook own;
+        const CoopCharColours::HorseColours mine = colours_of(shown);
+        if (mine.Any() || own.Active()) {
+            static std::uint64_t horse = 0, search_ms = 0;
+            static bool searched = false;
+            BridgeGuest guest;
+            if (horse != 0 && !CoopFairy::ActorNamed(guest, horse, "Animal_Epona_Adult")) horse = 0;
+            const std::uint64_t now_ms = SteadyMs();
+            if (horse == 0 && (!searched || now_ms - std::min(now_ms, search_ms) >= 500)) {
+                searched = true;
+                search_ms = now_ms;
+                horse = CoopFairy::FindActor(guest, g.main_base, "Animal_Epona_Adult");
+            }
+            if (horse != 0) own.Frame(g, horse, cell(7), mine);
+        }
+        static std::array<CoopCharColours::HorseLook, coop::protocol::kMaxPlayers> others;
+        static std::array<std::uint64_t, coop::protocol::kMaxPlayers> other_cells{};
+        static std::array<bool, coop::protocol::kMaxPlayers> other_cells_asked{};
+        for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
+            const std::size_t i = static_cast<std::size_t>(t.number - 1);   // (1..kMaxPlayers: PoseTargets)
+            CoopCharColours::HorseColours theirs;
+            if (const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(t.number)) {
+                std::vector<std::pair<std::uint8_t, std::uint32_t>> wire;
+                for (const auto& p : *parts) wire.emplace_back(p.part, p.colour);
+                theirs = colours_of(CoopLook::FromWire(wire));
+            }
+            if (!theirs.Any() && !others[i].Active()) continue;
+            if (other_cells[i] == 0 && !other_cells_asked[i]) {   // (as cell() above: once, the game's malloc)
+                other_cells_asked[i] = true;
+                HosCoopCall k{};
+                k.function = CoopRuntime::MainBase() + CoopPuppet::addr::kMalloc;
+                k.x[0] = CoopCharColours::kCellBytes;
+                std::uint64_t x0 = 0;
+                if (g_api->call(ctx, &k, &x0) && x0 != 0) {
+                    const std::array<std::uint8_t, CoopCharColours::kCellBytes> zero{};
+                    CoopRuntime::Write(x0, zero.data(), zero.size());
+                    other_cells[i] = x0;
+                }
+            }
+            if (other_cells[i] != 0) others[i].Frame(g, t.actor, other_cells[i], theirs);
         }
     }
     if (targets.empty()) return;
