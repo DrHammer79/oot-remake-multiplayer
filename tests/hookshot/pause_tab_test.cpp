@@ -3564,3 +3564,59 @@ TEST_CASE("pause tab (design-menu-ux G3a): Your game's Players row shows the Lob
     p.MinusShowTab(7);   // (not a tab)
     CHECK(p.MinusTab() == 1);
 }
+
+// native-tabs P5 (A10, A11): the mouse finds the line under it from the frame's table (CoopTabLayout::kSlotRects), the
+// rects the pack placed the panes by: every shown slot's centre, at 4 window sizes (pixels -> LayoutPoint), is its
+// line; a note's slots, the gap between two slots and the column of buttons are none.
+TEST_CASE("pause tab: the mouse's line from the frame's table at every window size (native-tabs P5)") {
+    std::vector<ListLine> lines(6);
+    lines[0].name = "Say something", lines[0].value = "hi";   // (the typed field: FOOT)
+    for (int k = 1; k <= 4; ++k) lines[static_cast<std::size_t>(k)].name = std::string("row ") + std::to_string(k);
+    const FrameMap m = MapLines(lines, false, false, true);
+    for (const auto& [w, h] : std::array<std::pair<int, int>, 4>{{{960, 1032}, {1280, 720}, {1920, 1080}, {3840, 2160}}}) {
+        CAPTURE(w);
+        int found = 0;
+        for (std::size_t s = 0; s < static_cast<std::size_t>(CoopTabLayout::kSlots); ++s) {
+            const CoopTabLayout::Rect& r = CoopTabLayout::kSlotRects[s];
+            const CoopTabLayout::Px px = CoopTabLayout::WindowPoint(r.x, r.y, w, h);
+            const auto [lx, ly] = LayoutPoint(static_cast<int>(px.x), static_cast<int>(px.y), w, h);
+            CHECK(FrameLineAt(m.pane_line, m.kind, lx, ly) == m.pane_line[s]);
+            if (m.pane_line[s] >= 0) ++found;
+        }
+        CHECK(found == 5);   // (4 letter rows + the field on FOOT)
+    }
+    const CoopTabLayout::Rect& a = CoopTabLayout::kSlotRects[0];
+    const CoopTabLayout::Rect& b = CoopTabLayout::kSlotRects[1];
+    CHECK(FrameLineAt(m.pane_line, m.kind, a.x, (a.Bottom() + b.Top()) / 2.0f) == -1);   // (between two rows)
+    CHECK(FrameLineAt(m.pane_line, m.kind, -1330.0f, a.y) == -1);                         // (the buttons' column)
+    // A note over slots 1-2: its place is no line; the rows under it are.
+    const FrameMap n = MapLines(lines, true, false, false);
+    CHECK(FrameLineAt(n.pane_line, n.kind, a.x, a.y) == -1);
+    CHECK(FrameLineAt(n.pane_line, n.kind, CoopTabLayout::kSlotRects[2].x, CoopTabLayout::kSlotRects[2].y) == 1);
+    // A heading or empty line has no slot (MapLines skips it): never lit, never hit.
+    std::vector<ListLine> gap = lines;
+    gap[2].name.clear();
+    const FrameMap g = MapLines(gap, false, false, false);
+    for (std::size_t s = 0; s < static_cast<std::size_t>(CoopTabLayout::kSlots); ++s) {
+        CHECK(FrameLineAt(g.pane_line, g.kind, CoopTabLayout::kSlotRects[s].x, CoopTabLayout::kSlotRects[s].y) != 2);
+    }
+}
+
+// native-tabs P5 (A10): the mouse moved onto a letter row picks it and types nothing; a click (PressKey) types.
+TEST_CASE("pause tab: hovering a letter row picks it, typing nothing (native-tabs P5)") {
+    Page p = UsablePage();
+    OnSystem(p, 1000);
+    Open(p, 1000);
+    p.OnPad(0, 1016);
+    REQUIRE(p.Shown());
+    p.HoverKey(2);                                // (not typing: nothing)
+    p.StartTyping(0);
+    const std::string before = p.Field(0).text();
+    p.HoverKey(2);
+    CHECK(p.TypingKey() == 2);
+    CHECK(p.Field(0).text() == before);
+    p.HoverKey(99);                               // (no such row: the pick stays)
+    CHECK(p.TypingKey() == 2);
+    p.PressKey(2);
+    CHECK(p.Field(0).text().size() == before.size() + 1);
+}

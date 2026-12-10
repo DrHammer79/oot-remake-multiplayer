@@ -1640,6 +1640,11 @@ struct LocalRun {
     bool restart = false;             // row 446: and closes this game and starts it again with its part's shape first
     bool waiting = false;             // its answer (CoopLocalStart::kResultFile) is awaited, since asked_ms
     std::uint64_t asked_ms = 0;
+    // rows 557/562: the wait counts silence: heard_ms the launcher's last word (its start, or a new working= line in
+    // the file, heard); late: the wait gave up on a launcher still running (or not watched), whose answer is still shown
+    std::uint64_t heard_ms = 0;
+    std::string heard;
+    bool late = false;
     std::uint64_t counted_ms = 0;     // this PC's games last counted (every 2 s while the page shows)
     std::string note, problem;
     // row R2: the launcher's last answer asked these games to restart to fit their part (restart=): the page's next
@@ -1658,7 +1663,8 @@ struct LocalOutside {
     bool asked = false;             // a Start waits: the session it would host
     CoopLocalStart::Session session;   // a session the running games keep (port 0: none), else a free port to make one on
     std::uint16_t free_port = 0;
-    std::optional<std::string> result;   // the launcher's answer file, while it is awaited
+    std::optional<std::string> result;   // the launcher's answer file, while it is awaited (or late)
+    CoopLocalStart::Launcher launcher = CoopLocalStart::Launcher::kUnknown;   // its process, taken before the file
     std::optional<int> test_ask;         // (local-start.now)
 };
 
@@ -1732,11 +1738,15 @@ LocalOutside GatherLocal(std::uint64_t now) {
     {
         MenuLock lock(__func__);
         o.asked = g_local.ask || o.test_ask;
-        waiting = g_local.waiting;
+        waiting = g_local.waiting || g_local.late;
         const bool shown = (g_shown || g_native) && g_menu.page() == CoopPauseMenu::Page::kLocal;
         o.counted = (shown || TestLocal()) && (o.asked || g_local.counted_ms == 0 || now - g_local.counted_ms >= 2000);
     }
-    if (waiting) o.result = ReadText(LocalRoot() / CoopLocalStart::kResultFile);
+    if (waiting) {
+        // (the process first: one seen ended had written all it ever will, so no answer in the file then is none)
+        o.launcher = CoopLocalStart::LastLauncher();
+        o.result = ReadText(LocalRoot() / CoopLocalStart::kResultFile);
+    }
     if (!o.asked && !o.counted) return o;
     o.offered = LocalOffered();
     if (!o.offered) return o;
@@ -1813,6 +1823,9 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
             g_local.launch = false;
             g_local.waiting = true;   // (LocalAct: not, when the launcher does not start)
             g_local.asked_ms = now;
+            g_local.heard_ms = now;
+            g_local.heard.clear();
+            g_local.late = false;
             g_local_order.launch = true;
             g_local_order.restart = std::exchange(g_local.restart, false);
             g_local_order.reshape = std::exchange(g_local.reshape, {});
@@ -1837,7 +1850,8 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
             return p != nullptr && *p != 0;
         }();
         if (CoopLocalStart::kAutoPlace && v4 && hosting && g_local.games > 0) {
-            const bool allowed = !g_local.launch && !g_local.waiting && g_local.confirm.empty() && !g_local_order.launch;
+            const bool allowed = !g_local.launch && !g_local.waiting && !g_local.late && g_local.confirm.empty() &&
+                                 !g_local_order.launch;
             if (g_local.auto_place.Step(now, static_cast<int>(st.players), allowed)) {
                 g_local_order.launch = true;
                 g_local_order.place_only = true;
@@ -1848,9 +1862,14 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
             }
         }
     }
-    if (g_local.waiting && o.result) {
+    if ((g_local.waiting || g_local.late) && o.result) {
         if (const auto r = CoopLocalStart::ParseResult(*o.result)) {
+            if (g_local.late) {
+                LOG_INFO(Core, "coop: multiplayer tab: local co-op: the launcher answered late, {} s after it was asked",
+                         (now - g_local.asked_ms) / 1000);
+            }
             g_local.waiting = false;
+            g_local.late = false;
             g_local.note = CoopLocalStart::ResultNote(*r);
             const std::string help = CoopLocalStart::ResultHelp(*r);
             g_local.problem = r->problem.empty() || help.empty() ? r->problem + help : r->problem + " " + help;
@@ -1860,11 +1879,39 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
                      r->started.size(), r->running.size(), r->failed.size(), ReshapeText(r->restart),
                      ReshapeText(r->restarted), ReshapeText(r->lost), ReshapeText(r->notrefit),
                      r->problem.empty() ? "" : ": ", r->problem);
-        } else if (now - g_local.asked_ms > CoopLocalStart::kAnswerMs) {
-            g_local.waiting = false;
-            g_local.note = "The launcher did not answer.";
-            LOG_WARNING(Core, "coop: multiplayer tab: local co-op: no answer from the launcher in {} s",
-                        CoopLocalStart::kAnswerMs / 1000);
+        } else if (g_local.waiting) {
+            // (rows 557/562: a new word from the launcher restarts the silence, and the page shows it)
+            if (*o.result != g_local.heard) {
+                g_local.heard = *o.result;
+                g_local.heard_ms = now;
+                if (const auto w = CoopLocalStart::ParseWorking(*o.result); w && !w->empty()) {
+                    if (g_local.note != *w) LOG_INFO(Core, "coop: multiplayer tab: local co-op: launcher: {}", *w);
+                    g_local.note = *w;
+                }
+            }
+            switch (CoopLocalStart::WaitVerdict(now, g_local.heard_ms, o.launcher)) {
+            case CoopLocalStart::Waited::kWait: break;
+            case CoopLocalStart::Waited::kGone:
+                g_local.waiting = false;
+                g_local.note = "The launcher did not answer.";
+                LOG_WARNING(Core, "coop: multiplayer tab: local co-op: the launcher ended with no answer, {} s after it "
+                                  "was asked (see the kit's logs\\local-coop-start.log)",
+                            (now - g_local.asked_ms) / 1000);
+                break;
+            case CoopLocalStart::Waited::kSilent:
+                g_local.waiting = false;
+                g_local.late = true;
+                g_local.note = "No word from the launcher yet.";
+                LOG_WARNING(Core, "coop: multiplayer tab: local co-op: no word from the launcher in {} s (its process: {}); "
+                                  "a later answer is still shown",
+                            (now - g_local.heard_ms) / 1000,
+                            o.launcher == CoopLocalStart::Launcher::kRunning ? "runs" : "not watched");
+                break;
+            }
+        } else if (o.launcher == CoopLocalStart::Launcher::kEnded ||
+                   now - g_local.heard_ms > CoopLocalStart::kHungMs + CoopLocalStart::kAnswerMs) {
+            g_local.late = false;   // (late: it ended with no answer after all, or never will: stop reading)
+            LOG_WARNING(Core, "coop: multiplayer tab: local co-op: the launcher never answered");
         }
     }
     if (g_local.ask && o.asked) {   // (one pressed since GatherLocal waits for the next Follow)
@@ -1952,6 +1999,7 @@ void LocalAct(const LocalOrder& order) {
     }
     MenuLock lock(__func__);
     g_local.waiting = false;
+    g_local.late = false;
     g_local.note = note;
 }
 
@@ -2004,17 +2052,24 @@ void RefreshFound(std::uint64_t now) {
     if (both) {
         for (const CoopLan::Heard& h : CoopLanNet::Games(now)) {
             const bool full = h.game.max > 0 && h.game.players >= h.game.max;
-            games.push_back({h.game.name + "'s game", full ? std::string("Full") : CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol == mine),
+            games.push_back({h.game.name + "'s game",
+                             full && h.game.protocol == mine
+                                 ? std::string("Full")
+                                 : CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol, mine),
                              h.address, h.game.port, CoopLan::Joinable(h, mine), h.game.name, h.game.players,
-                             h.game.max, h.game.protocol == mine, false, false});
+                             h.game.max, h.game.protocol == mine, false, false,
+                             CoopPauseTab::ListWhy(h.game.players, h.game.max, h.game.protocol, mine)});
         }
         for (const CoopRoomList::Room& r : CoopRoomList::Now().rooms) {
             const bool full = r.max > 0 && r.players >= r.max;
-            const std::string count = r.protocol != mine ? CoopI18n::Tr("Other version")
+            // (another version: which one it runs, row fix-join-rows-blocked; the player's report read "Other version"
+            // on every room as the list being broken)
+            const std::string count = r.protocol != mine ? CoopI18n::Tr(CoopPauseTab::ListValue(r.players, r.max, r.protocol, mine))
                                       : full             ? CoopI18n::Tr("Full")
                                       : std::to_string(r.players) + "/" + std::to_string(r.max);
             games.push_back({CoopPauseTab::ListName(r.host, r.room), count, r.room, 0, CoopRoomList::Joinable(r, mine),
-                             r.host, r.players, r.max, r.protocol == mine, r.is_public, true});
+                             r.host, r.players, r.max, r.protocol == mine, r.is_public, true,
+                             CoopPauseTab::ListWhy(r.players, r.max, r.protocol, mine)});
         }
         // (a run's screenshots, LICHII_COOP_TEST_TITLE_GAMES=1: three made-up rooms after the real ones, a public one,
         // one that asks a password and a full one, never joinable for real: their rooms are not on any relay)
@@ -2037,15 +2092,16 @@ void RefreshFound(std::uint64_t now) {
             // (the same words as the Lobby tab's and the pause tab's Public games: CoopRoomList::DetailText)
             games.push_back({CoopPauseTab::ListName(r.host, r.room), CoopI18n::Tr(CoopRoomList::DetailText(r, mine)),
                              r.room, 0, CoopRoomList::Joinable(r, mine), r.host, r.players, r.max, r.protocol == mine,
-                             r.is_public});
+                             r.is_public, false, CoopPauseTab::ListWhy(r.players, r.max, r.protocol, mine)});
         }
         state = rooms.state.empty() ? std::string() : CoopI18n::Tr(rooms.state);
     } else {
         for (const CoopLan::Heard& h : CoopLanNet::Games(now)) {
             games.push_back({h.game.name + "'s game" + (h.game.room.empty() ? "" : " (" + h.game.room + ")"),
-                             CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol == mine), h.address,
+                             CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol, mine), h.address,
                              h.game.port, CoopLan::Joinable(h, mine), h.game.name, h.game.players, h.game.max,
-                             h.game.protocol == mine, false});
+                             h.game.protocol == mine, false, false,
+                             CoopPauseTab::ListWhy(h.game.players, h.game.max, h.game.protocol, mine)});
         }
     }
     g_menu.SetFound(std::move(games), std::move(state));
