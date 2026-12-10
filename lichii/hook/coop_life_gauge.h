@@ -389,6 +389,10 @@ public:
 
     Write Decide(const GaugeWords& now, FormPair pair) {
         if (!seen_ || last_ != pair) {
+            // review fix-form-hp-0140: a new form's first pair gets fresh counters. The end watch of the form before
+            // counts its asks in heals_ (and its shown floats / stuck frames); carried over they gave the new form a
+            // false STILL FOUGHT at once and hid its "refresh asked" lines. The watch itself ends: a form is on.
+            if (!seen_) Reset();
             seen_ = true;
             last_ = pair;
             still_ = 0;
