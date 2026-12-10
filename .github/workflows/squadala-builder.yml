@@ -72,7 +72,8 @@ jobs:
       # (checked by SHA-256 on every use), the cargo target folders (program + packager, and the game's Rust) and the
       # packager itself, keyed by PIN-v4 and patches-v4. Saved by a run on dev only; tags restore nothing, so a release
       # is always built from scratch (Longshot's own rule for its releases). Crates.io crates are fingerprinted by
-      # version, so a patches-v4 change recompiles only Longshot's own crates.
+      # version, so a patches-v4 change recompiles only Longshot's own crates. The target folders fall back only to an
+      # entry of the same PIN-v4 (key pin-src, restore-key pin-): a new pin starts clean, so no old rustc's output piles up.
       - name: Builder cache keys
         id: sqb
         run: |
@@ -97,17 +98,16 @@ jobs:
           path: |
             ${{ env.W }}/rust-work/target
             ${{ env.W }}/rust-game-work/target
-          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.src }}
+          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
           restore-keys: |
             sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-
-            sqb-target-${{ matrix.platform }}-
       - name: Builder cache, packager
         id: sqb-packager
         if: github.ref_type != 'tag'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ env.W }}/bin/longshot-packager
-          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.src }}
+          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
 
       - name: zstd from source (PIN-v4 zstd-pack; the runner's own is another version, whose keys reuse nothing)
         run: |
@@ -289,13 +289,13 @@ jobs:
           path: |
             ${{ env.W }}/rust-work/target
             ${{ env.W }}/rust-game-work/target
-          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.src }}
+          key: sqb-target-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
       - name: Builder cache save, packager
         if: ${{ success() && github.ref == 'refs/heads/dev' && steps.sqb-packager.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ env.W }}/bin/longshot-packager
-          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.src }}
+          key: sqb-packager-${{ matrix.platform }}-${{ steps.sqb.outputs.pin }}-${{ steps.sqb.outputs.src }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
