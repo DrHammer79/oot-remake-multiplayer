@@ -4241,7 +4241,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
             const auto own_form = CoopNaviPos::TheOwnForm().Get();
             if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
-                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
+                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0], held.placed, held.frame);
             } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
                                                 CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
                                                 held)) {
@@ -4258,6 +4258,19 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
                 if (said.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     LOG_INFO(Core, "coop: navi pos: body {} as enemy", held.id);
+                }
+            } else if (CoopNaviPos::EnterStray(read, write, x[0], CoopNaviPos::TheOwnLink().Get(),
+                                               CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
+                                               held)) {
+                // fix-navi-form-choppy-0141 round 2: a Player body that is not our Link and in none of our lists (a
+                // body a character swap or a lift made or left): she waits by our Link (or form) on it.
+                static std::atomic<std::uint32_t> said_stray{CoopNaviPos::kNoId};
+                if (said_stray.exchange(held.id, std::memory_order_relaxed) != held.id) {
+                    const auto& p = held.points_was[0];
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, a Player body that is not our Link "
+                             "and in none of our lists (a body a character swap, a lift or a form made or left): "
+                             "measured from our Link{}; its root was ({:.1f} {:.1f} {:.1f})", held.id,
+                             own_form ? " (our form's root)" : "", p[0], p[1], p[2]);
                 }
             }
         } else if (phase == 1) {

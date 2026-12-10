@@ -2381,6 +2381,8 @@ private:
         std::uint32_t own = CoopNaviPos::kNoId;
         const auto link = OurLinkActor();
         if (link && *link != 0) guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
+        // fix-navi-form-choppy-0141 round 2: the Player branch is for our Link only (CoopNaviPos::EnterStray).
+        CoopNaviPos::TheOwnLink().Publish(on ? own : CoopNaviPos::kNoId);
         std::array<float, 3> root{};
         if (on && link && *link != 0 && guest.Read(*link + CoopNaviPos::addr::kActorPosition, root.data(), sizeof root) &&
             CoopNaviPos::Finite(root)) {
