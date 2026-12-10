@@ -2094,13 +2094,12 @@ def run(a):
                 env[k] = v
             exe = os.path.join(exe_dir(g), "longshot.exe" if WINDOWS else "longshot")
             started[x] = time.time()
-            if not v4:
-                seed_layout(g, env, lambda line, x=x: say("%s: %s" % (x, line)))   # (row 288's test seed, or none: kit too)
-            if v4:
-                procs[x] = v4_start(v4, env, os.path.join(out, "game-out-%s.txt" % x), lambda line, x=x: say("%s: %s" % (x, line)))
-            elif kits[x]:
+            seed_layout(g, env, lambda line, x=x: say("%s: %s" % (x, line)))   # (row 288's test seed, or none: kit and v4 too)
+            if kits[x]:
                 say("%s: the kit's own start (%s)" % (x, kits[x]))
                 procs[x] = PidProcess(kit_start(kits[x], env, out, x))
+            elif v4:   # (a kit's game is its hookshot\game folder, never a v4 home: the kit check may go first)
+                procs[x] = v4_start(v4, env, os.path.join(out, "game-out-%s.txt" % x), lambda line, x=x: say("%s: %s" % (x, line)))
             else:
                 pack_start(g, env, lambda line, x=x: say("%s: %s" % (x, line)))   # (the kit's start does it: row 265)
                 mismatch = code_mods_mismatch(exe_dir(g))
