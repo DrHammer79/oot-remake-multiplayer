@@ -42,6 +42,7 @@
 #include "coop_link_sound.h"
 #include "coop_puppet_flame.h"
 #include "coop_puppet_sound.h"
+#include "coop_seen.h"
 
 namespace coop::protocol {
 struct Equipment;
@@ -324,6 +325,7 @@ static_assert(kSetMatrix < kMainTextEnd);
 inline constexpr std::size_t kGearCount = 13;
 inline constexpr std::size_t kGearHead = 2;  // the mask
 inline constexpr std::size_t kGearArmor = 3;  // the tunic (Armor_Adult_Goron, Armor_Adult_Zora, ...)
+inline constexpr std::size_t kGearBoots = 4;
 inline constexpr std::size_t kGearHeld = 5;  // index of the held item
 inline constexpr std::size_t kGearHand = 6;  // the gauntlets
 inline constexpr std::size_t kGearSubWeapon = 7;
@@ -1177,6 +1179,10 @@ public:
     static_assert(coop::protocol::kMaxPlayers < 32, "LiveMask has one bit per player number");
     std::uint64_t Frames() const { return frames_; }
     void Note(const std::string& text) const { Say(text); }  // any thread
+    // A proof line (coop_seen.h), logged as "coop: seen: ..." (no "puppet:"). Any thread.
+    void Seen(const std::string& text) const {
+        if (log_) log_("coop: " + text);
+    }
 
     static constexpr int kMaxCallsPerFrame = 8;      // the cave allows 16
     static constexpr std::uint64_t kCreateTimeoutMs = 10000;
@@ -1351,6 +1357,7 @@ private:
         std::string anim_name;        // played on it; "" none yet
         CoopOcarina::HandBind ocarina_hand;  // issue 152: Ocarina in hand while it plays
         std::string their_anim;              // their last AS command (debug log)
+        std::uint64_t seen_gear = 0;         // the tunic, boots and age last said in a seen line (0 none)
         std::uint32_t anim_serial = 0;
         std::string sample_name;     // the last sample's command and frame (FrameFollowed)
         float sample_frame = 0.0f;
@@ -1834,6 +1841,12 @@ private:
     Slot& SlotFor(std::uint8_t number);
     void Say(const std::string& text) const;
     void Status(Guest& guest, std::uint64_t now_ms);
+    // The player a slot's seen lines are for: 0 for the debug puppet and a fresh spare (no line).
+    static std::uint8_t SeenPlayer(const Slot& slot) {
+        return slot.number == 0 || slot.number >= kFreshBase ? 0 : PlayerOf(slot.number);
+    }
+    CoopSeen::Once seen_;  // the calc thread only: one seen line per event
+    void SeenGear(Slot& slot);  // after an equip or unequip
 
     Log log_;
     bool verbose_;
