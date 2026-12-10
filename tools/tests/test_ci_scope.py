@@ -68,7 +68,7 @@ class Decide(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_main_integrate_release_tags_always_full(self):
-        for ref in ("refs/heads/main", "refs/heads/integrate-0120", "refs/heads/release-01112", "refs/tags/v0.12.0"):
+        for ref in ("refs/heads/main", "refs/heads/dev", "refs/heads/integrate-0120", "refs/heads/release-01112", "refs/tags/v0.12.0"):
             self.assertTrue(cs.decide(D, ref, ["docs/a.md"])[0], ref)
 
     def test_other_events_always_full(self):
@@ -181,6 +181,18 @@ class RealGit(unittest.TestCase):
         self.assertIn("(base integrate-0121 auto)", err)
         # the named base still overrides auto
         self.assertEqual(self.main_out("integrate-0120")[0], "full=true\nlongshot=true")
+
+    def test_auto_base_picks_dev_when_newest(self):
+        # dev-speed-12: dev is the one integration branch; a branch off dev diffs against dev, not a frozen integrate-*.
+        # A branch merely ending in /dev is not a base.
+        self.commit("hookshot/src/later.cpp")
+        run(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/dev")
+        self.commit("tools/autotest/x.py")
+        run(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/work/dev")
+        self.assertEqual(cs.auto_base(), "dev")
+        out, err = self.main_out("auto")
+        self.assertEqual(out, "full=false\nlongshot=false")
+        self.assertIn("(base dev auto)", err)
 
     def test_auto_base_none_is_full(self):
         run(self.repo, "git", "push", "-q", "origin", ":refs/heads/integrate-0120")
