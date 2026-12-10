@@ -4057,6 +4057,76 @@ TEST_CASE("boss hand-over: a hit passed on after the ask is taken off the answer
   }
 }
 
+// fix-boss-refill-hits: the owner's boss refilled (its next phase) inside the hit window of the hits that ended the
+// phase before. The window's base was the life before the refill, so a hand-over in it capped the new owner's life
+// there (0 here: the boss kept by its old owner as if in its finish, and its life read 0): the refill lost.
+TEST_CASE("boss hand-over: a refill inside the hit window is not capped back to the life before it") {
+  std::vector<std::string> lines;
+  SessionConfig config = quiet_config();
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 3)}, kChannelObjectSamples);
+  h.stand(1, 4);
+  h.stand(2, 6);
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 3, 1, {}, {}}, kChannelOwnership);  // the phase's last hit, by the guest
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());                            // (a life hit stays with its owner)
+  h.now += 10;
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 0)}, kChannelObjectSamples);   // taken
+  h.now += 10;
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);  // the refill
+  CHECK(std::count(lines.begin(), lines.end(), "boss: life raise an object old=0 new=20 by=1") == 1);
+  h.receive(2, Damage{0, placed(7), 0, 2, 2, {}, {}}, kChannelOwnership);  // the guest's first hit after it
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a stun: the ask goes out
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.now += 10;
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 18)}, kChannelOwnership);  // its hit in
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  CHECK(messages_to<HandoverState>(h, 2) == std::vector<HandoverState>{{1, placed(7), 1, state_at(0, 18)}});
+
+  // An older game answers with the life as read (the hit not in it yet): still taken off, once.
+  OwnerHarness old(quiet_config());
+  old.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  old.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 3)}, kChannelObjectSamples);
+  old.stand(1, 4);
+  old.stand(2, 6);
+  old.clear();
+  old.receive(2, Damage{0, placed(7), 0, 3, 1, {}, {}}, kChannelOwnership);
+  old.now += 10;
+  old.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 0)}, kChannelObjectSamples);
+  old.now += 10;
+  old.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);
+  old.receive(2, Damage{0, placed(7), 0, 2, 2, {}, {}}, kChannelOwnership);
+  old.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  REQUIRE(messages_to<HandoverAsk>(old, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  old.now += 10;
+  old.receive(1, HandoverState{0, placed(7), 0, state_at(0, 20)}, kChannelOwnership);
+  REQUIRE(old.session.object_owner(placed(7)) == owned(2, 1));
+  CHECK(messages_to<HandoverState>(old, 2) == std::vector<HandoverState>{{1, placed(7), 1, state_at(0, 18)}});
+}
+
+// fix-boss-refill-hits: a game that joins after the refill gets the refilled life (the owner's last sample).
+TEST_CASE("boss life: a refill reaches every copy at once, and a late joiner gets the refilled life") {
+  OwnerHarness h;
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 2)}, kChannelObjectSamples);
+  h.clear();
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);  // the refill
+  REQUIRE(messages_to<ObjectSample>(h, 2).size() == 1);
+  CHECK(messages_to<ObjectSample>(h, 2)[0].state.life == state_at(0, 20).life);
+  // A game that joins after it is told its owner, then takes the owner's next sample: the refilled life (no life of
+  // the phase before is kept for it anywhere).
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  CHECK(messages_to<ObjectOwner>(h, 3).size() == 1);
+  h.clear();
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 20)}, kChannelObjectSamples);
+  const auto news = messages_to<ObjectSample>(h, 3);
+  REQUIRE(news.size() == 1);
+  CHECK(news[0].state.life == state_at(0, 20).life);
+}
+
 TEST_CASE("boss hand-over: a hit already in the answer's life is not taken off again") {
   OwnerHarness h;
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
