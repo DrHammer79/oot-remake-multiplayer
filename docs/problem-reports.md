@@ -158,6 +158,20 @@ without a display).
 file is never written and the ask is as before. A game started again before the upload finished (about 20 s after the
 crash, longer without network) still asks.
 
+**The note (Linux kit).** After a game whose report holds a crash record (a crash or a load that never ended), and
+after a warnings-only report at most once a day, `problem_report.py after-game` starts that report's upload first (in
+its own process) and then, on a desktop, shows a small box (`zenity`, else `kdialog`): "What happened? (optional)".
+It never shows over a running game (it waits for the game to close, 6 h at most), nor without a display or in Steam's
+Game Mode (gamescope), nor without one of those two tools. An untouched zenity box closes itself after 2 minutes;
+Cancel or an empty box sends nothing. The text is made one line, 500 characters at most, and masked sentence by
+sentence as the logs are (addresses, invite codes, the user and PC names, players' names from the logs; a sentence
+still holding an address becomes `(a part with an address was left out)`); names the logs never gave cannot be
+masked, so the box asks to leave names out. It is queued as its own zip after the report: `problem-report.txt` only,
+first line `Squadala! problem report: player note for report <report id>`, the kit line, the masking line, then the
+text as `Note: ` lines of 200 characters at most; the gate checks it as any zip. Turn the box off or on:
+`bash start-squadala.sh --problem-reports note-off` (`note-on`); sending off means no box either. The setting is
+`"note"` in `logs/problem-send.json` (`"note_day"`: the last day a warnings-only report asked).
+
 **A load that never ends (black-01112).** Row 242's black world was a mod's model naming textures no folder had: the
 game waited for them for good and nothing said so. Now, solo and co-op, the module watches the game's own scene load
 (`Sequence_IsLoadingBanc`, `hookshot/src/coop_stuck_load.h`): still on after 2 minutes of the game running (a pause, the window in the background or the PC asleep adds at most 1 s; counted only once the title has

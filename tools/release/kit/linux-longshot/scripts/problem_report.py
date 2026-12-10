@@ -16,9 +16,10 @@ to Longshot. A quiet session sends nothing.
   problem_report.py send-pending  send what is queued
   problem_report.py now           a report at once, whatever the answer
   problem_report.py on|off|send|nosend   the answers (start-squadala.sh --problem-reports ...): off turns sending off too
+  problem_report.py note-on|note-off     the "What happened?" box after a sent crash report (on unless turned off)
 
 Files (data/logs): problem-reports.json (local reports' answer, sessions read, problems reported), problem-send.json
-(sending's answer, a random install id, crash records sent), coop-report-<date>.zip (the newest 10), problem-send/
+(sending's answer, a random install id, crash records sent, the note box's answer), coop-report-<date>.zip (the newest 10), problem-send/
 (the queue; sent/ and held/ keep copies; result.txt the last result).
 """
 
@@ -35,8 +36,11 @@ import select
 import ssl
 import subprocess
 import sys
+import shutil
 import tempfile
+import textwrap
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import zipfile
@@ -263,12 +267,14 @@ def read_send_state(path):
     return {"send": j.get("send") if j.get("send") in ("on", "off") else "",
             "install": install if re.fullmatch(r"[0-9a-f]{32}", install) else "",
             "asked": str(j.get("asked") or ""), "crashes": [str(c) for c in j.get("crashes") or []],
-            "ask": j.get("ask") if isinstance(j.get("ask"), int) and not isinstance(j.get("ask"), bool) else 0}
+            "ask": j.get("ask") if isinstance(j.get("ask"), int) and not isinstance(j.get("ask"), bool) else 0,
+            "note": "off" if j.get("note") == "off" else "on", "note_day": str(j.get("note_day") or "")}
 
 
 def write_send_state(path, state):
     _write_json(path, {"send": state["send"], "install": state["install"], "asked": state["asked"],
-                       "ask": int(state.get("ask") or 0), "crashes": state["crashes"][-200:]})
+                       "ask": int(state.get("ask") or 0), "crashes": state["crashes"][-200:],
+                       "note": "off" if state.get("note") == "off" else "on", "note_day": str(state.get("note_day") or "")})
 
 
 class Lock:
@@ -846,10 +852,11 @@ def write_result(kit, text):
     (kit.send_dir / "result.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M')} {text}\n", encoding="utf-8")
 
 
-def send_queue(kit, url=None, send=upload, user="", pc=""):
+def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
     url = kit.url() if url is None else url
+    send = upload if send is None else send
     results = []
-    with Lock(kit.logs, "queue", 5) as lock:
+    with Lock(kit.logs, "queue", wait) as lock:
         if lock is None:
             return results
         state = read_send_state(kit.send_state)
@@ -928,6 +935,152 @@ def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print, isatty=None):
     return yes
 
 
+# --- the player's note (reports/design-auto-report-description-0141.md 4.4; problem-send.ps1's twin) --------------------
+# After a report with a crash or a stuck load (warnings only: once a day) a desktop box asks "What happened?". The note
+# is a second queued zip (problem-report.txt only, so the old bot takes it too) named after the report, sorted after it.
+
+NOTE_MAX = 500
+NOTE_LINE = 200
+NOTE_ASK_SECONDS = 120      # (an untouched box closes itself: skip)
+NOTE_CAP_SECONDS = 15 * 60  # (kdialog has no timeout of its own)
+NOTE_GAME_POLL = 10
+NOTE_GAME_CAP = 6 * 3600
+NOTE_TITLE = "Squadala! problem report"
+NOTE_TEXT = ("A problem report from your last game was sent to the Squadala team. What happened? (optional)\n"
+             "Please leave out names. Names, addresses and codes from the logs are masked. 500 characters at most.\n"
+             "Never ask again: bash start-squadala.sh --problem-reports note-off")
+NOTE_HEADER = "Squadala! problem report: player note for report {}"
+NOTE_MASKED = "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit."
+
+
+def note_due(kit, zip_path, today=None):
+    """Whether the report just queued asks for a note (decided before its upload starts: the upload removes the zip).
+    A crash record (a crash or a stuck load) always; problem lines only once a day (note_day); note or sending off never."""
+    with Lock(kit.logs, "reports", 60) as lock:
+        if lock is None or not zip_path:
+            return False
+        s = read_send_state(kit.send_state)
+        if s["send"] != "on" or s["note"] != "on":
+            return False
+        try:
+            with zipfile.ZipFile(zip_path) as z:
+                names = z.namelist()
+        except (OSError, zipfile.BadZipFile):
+            return False
+        if any(re.fullmatch(r"crash-record-[1-3]\.txt", n) for n in names):
+            return True
+        today = today or time.strftime("%Y-%m-%d")
+        if s["note_day"] == today:
+            return False
+        s["note_day"] = today
+        write_send_state(kit.send_state, s)
+        return True
+
+
+def mask_note(text, user="", pc="", names=None):
+    """The typed text as it may leave the PC: control characters out, one line, 500 characters at most, each sentence
+    masked as the logs are (one mask over the note), players' names of the logs too; a sentence still holding an address
+    is left out."""
+    names = set() if names is None else names
+    t = re.sub(r"\s+", " ", text or "")
+    t = "".join(c for c in t if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co")).strip()[:NOTE_MAX]
+    mask = Mask()
+    out = []
+    for s in re.split(r"(?<=[.!?])\s+", t):
+        if not s:
+            continue
+        m = protect_names(protect(s, mask, user, pc), names)
+        out.append("(a part with an address was left out)" if has_address(m) else m)
+    return " ".join(out).strip()
+
+
+def new_note_zip(kit, report_zip, text, version="", user="", pc="", names=None):
+    """The note for report_zip queued as its own zip, its name's time at least a second after the report's (the queue
+    is sent sorted by name, so the report always goes first). The path, or None for an empty note."""
+    note = mask_note(text, user, pc, names)
+    if not note:
+        return None
+    stem = Path(report_zip).stem
+    rid = stem.rsplit("-", 1)[-1]
+    try:
+        after = time.mktime(time.strptime("-".join(stem.split("-")[:2]), "%Y%m%d-%H%M%S")) + 1
+    except ValueError:
+        after = 0
+    when = max(after, time.time())
+    mask = Mask()
+    lines = [NOTE_HEADER.format(rid), f"Kit: {protect(version, mask, user, pc)}", NOTE_MASKED, ""]
+    lines += ["Note: " + l for l in textwrap.wrap(note, NOTE_LINE - len("Note: "), break_on_hyphens=False)]
+    out = kit.send_dir / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(when))}-{secrets.token_hex(16)}.zip"
+    return write_zip({"problem-report.txt": "\r\n".join(lines) + "\r\n"}, out)
+
+
+def note_display(env=None):
+    """A desktop to show the box on: a display, and not Steam's Game Mode (gamescope)."""
+    env = os.environ if env is None else env
+    if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+        return False
+    if "gamescope" in env.get("XDG_CURRENT_DESKTOP", "").lower():
+        return False
+    return not (env.get("GAMESCOPE_WAYLAND_DISPLAY") or "SteamGamepadUI" in env)
+
+
+def ask_note(env=None, which=shutil.which, run=subprocess.run):
+    """The box (zenity, else kdialog): the typed text, or None (no desktop, no tool, Cancel, timeout, any error)."""
+    env = os.environ if env is None else env
+    if not note_display(env):
+        return None
+    if which("zenity"):
+        cmd = [which("zenity"), "--entry", "--title", NOTE_TITLE, "--text", NOTE_TEXT, f"--timeout={NOTE_ASK_SECONDS}"]
+    elif which("kdialog"):
+        cmd = [which("kdialog"), "--title", NOTE_TITLE, "--inputbox", NOTE_TEXT, ""]
+    else:
+        return None
+    try:
+        r = run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=NOTE_CAP_SECONDS, env=dict(env))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if r.returncode != 0:
+        return None
+    return (r.stdout or "").strip() or None
+
+
+def after_game(kit, version="", user="", pc="", logs=None, game_dirs=None, ask_note=ask_note, spawn=None,
+               running=game_running, sleep=time.sleep, display=note_display):
+    """The report of the finished sessions queued; when a note is due, the queue's upload starts first in its own
+    process, then (no game running) the box; a typed note is queued and sent. The note's zip path or None."""
+    spawn = globals()["spawn"] if spawn is None else spawn
+    try:
+        rep = add_report(kit, version, logs, game_dirs, user, pc)
+    except OSError:
+        rep = None
+    try:
+        due = bool(rep) and display() and note_due(kit, rep)   # (no desktop, Game Mode: as before, no box)
+    except Exception:
+        due = False
+    if not due:
+        send_queue(kit, user=user, pc=pc)
+        return None
+    spawn(str(kit.kit), "send-pending")   # (the report never waits for the box)
+    try:
+        waited = 0
+        while running():   # (never a box over a game started again)
+            if waited >= NOTE_GAME_CAP:
+                return None
+            sleep(NOTE_GAME_POLL)
+            waited += NOTE_GAME_POLL
+        text = ask_note()
+        if not text or not text.strip():
+            return None
+        names = set()
+        log_names(kit.logs_to_read(running=False) if logs is None else logs, names)
+        note = new_note_zip(kit, rep, text, version, user, pc, names)
+        if note:
+            send_queue(kit, user=user, pc=pc, wait=60)   # (the report's own upload may still hold the queue)
+        return note
+    except Exception:
+        return None
+
+
 def spawn(kit_path, command):
     """This script in the background, on its own (never waited for; it outlives start.sh)."""
     try:
@@ -971,6 +1124,13 @@ def main(argv=None):
             set_choice(kit, False)
             print("Sending problem reports is off too.")
         return 0
+    if cmd in ("note-on", "note-off"):
+        s = read_send_state(kit.send_state)
+        s["note"] = cmd[5:]
+        write_send_state(kit.send_state, s)
+        print("After a sent crash report (warnings: once a day) a small window asks what happened; you may leave it empty."
+              if cmd == "note-on" else "The 'What happened?' window is off; reports are still sent as before.")
+        return 0
     if cmd == "after-game-bg":
         if ss["send"] == "on":
             spawn(kit_path, "after-game")
@@ -978,11 +1138,7 @@ def main(argv=None):
     if cmd == "after-game":
         time.sleep(float(os.environ.get("OOT_COOP_AFTER_GAME_WAIT", "20")))   # Longshot's crash watcher writes its record
         if ss["send"] == "on":
-            try:
-                add_report(kit, version, user=user, pc=pc)
-            except OSError:
-                pass
-            send_queue(kit, user=user, pc=pc)
+            after_game(kit, version, user, pc)
         return 0
     if cmd == "send-pending":
         send_queue(kit, user=user, pc=pc)
