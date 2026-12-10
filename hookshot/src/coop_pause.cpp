@@ -624,25 +624,30 @@ void Follow(const HosCoopStatus& st) {
     const bool relay_out = st.problem == HOS_COOP_PROBLEM_RELAY_FAILED || NowMs() - wait_from > kRelayWaitMs;
     const std::string share = ShareCode(st, true);
     if (host && !share.empty() && (relay_in || relay_out) && !g_copied && !g_copy_tried) {
-#ifndef _WIN32
-        g_copy_tried = true;   // one try per code (Windows tries again each round: a busy clipboard frees up)
-#endif
+        // One copy at a time (it ends on a later Tick, and a busy clipboard's tries take ~0.5 s: queued each 250 ms
+        // round they piled up and later wrote over what the player copied since). Linux: one try per code; Windows
+        // tries again on the next round when it failed (a busy clipboard frees up).
+        g_copy_tried = true;
         CopyThen(share, [session, relay_in](bool ok) {
             if (session != g_session) {
                 return;
             }
             g_copied = ok;
+#ifdef _WIN32
+            g_copy_tried = ok;
+#endif
             LOG_INFO(Core, "coop: multiplayer tab: host: the {} is on the clipboard{}",
                      relay_in ? "relay's room or join code" : "invite code", ok ? "" : " (it could not be)");
         });
     }
     if (!host && st.state == HOS_COOP_WAIT_HOST && st.answer[0] != 0 && !g_answer_copied && !g_answer_copy_tried) {
-#ifndef _WIN32
-        g_answer_copy_tried = true;
-#endif
+        g_answer_copy_tried = true;   // (one copy at a time, as the invite code's above)
         CopyThen(st.answer, [session](bool ok) {
             if (session == g_session) {
                 g_answer_copied = ok;
+#ifdef _WIN32
+                g_answer_copy_tried = ok;
+#endif
             }
         });
     }
