@@ -2813,3 +2813,82 @@ TEST_CASE("fix-owner8-form-attacks: A is every form's jump, with no target the k
     CHECK(Row("CoopForm_Wolfos").special.variant == "ToBehind");
     CHECK(Row("CoopForm_MiddleBoss_Lizalfos").special.variant == "Bend");
 }
+
+// owner8 form control P1 (design-owner8-form-control-2 build step 2, review rule B1): held, the walk's place is kLeadM
+// along the head direction, never more than the kind's turn off the BODY's facing; at rest the stop is wanted every
+// frame on the kind's rest verbs; an ability is busy (no call) and still cuts in; the Wait asks are unchanged.
+TEST_CASE("form control P1: the place follows the head from the body's facing, the stop every rest frame") {
+    namespace fd = CoopFormDrive;
+    const Kind& k = Row("CoopForm_Stalfos");
+    Driver d(k);
+    constexpr float kPi = 3.14159265358979323846f;
+    // Body faces +z (yaw 0), stick straight back (yaw pi): the place is 24 deg off the facing, not behind the body.
+    Pad p = LinkPad(1.0f, kPi);
+    p.body_facing_yaw = 0.0f;
+    auto m = d.Step(p, 1, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->place);
+    const float place_yaw = std::atan2((*m->place)[0], (*m->place)[2]);
+    CHECK(fd::AngleDeg(place_yaw, 0.0f) <= fd::kTurnDegPerFrame + 1e-3f);
+    CHECK(std::hypot((*m->place)[0], (*m->place)[2]) == doctest::Approx(Driver::kLeadM));
+    CHECK(d.Drive().want == fd::Want::head);
+    CHECK(fd::AngleDeg(std::atan2(d.Drive().dir[0], d.Drive().dir[2]), place_yaw) < 0.01f);
+    d.Answer(true, 1);
+    // Facing unread: today's place along the stick, no call.
+    Pad q = LinkPad(1.0f, kPi);
+    m = d.Step(q, 2, Slot{k.walk, false});
+    REQUIRE(m);
+    CHECK((*m->place)[2] == doctest::Approx(-Driver::kLeadM));
+    CHECK(d.Drive().want == fd::Want::none);
+    d.Answer(true, 2);
+    // Let go: the stop on every frame (100 of 100) while the slot holds Wait or the kind's walk; Wait asked as before.
+    int stops = 0, waits = 0;
+    for (std::uint64_t f = 3; f < 103; ++f) {
+        Pad r = LinkPad(0.0f);
+        r.body_facing_yaw = 0.0f;
+        const auto w = d.Step(r, f, Slot{f == 3 ? k.walk : verb::kWait, false});
+        stops += d.Drive().want == fd::Want::stop ? 1 : 0;
+        waits += w && w->verb == verb::kWait ? 1 : 0;
+        if (w) {
+            d.Answer(true, f);
+        }
+    }
+    CHECK(stops == 100);
+    CHECK(waits == 100);
+    // A world verb (Fall / Land) in the slot: nothing.
+    Pad r = LinkPad(0.0f);
+    r.body_facing_yaw = 0.0f;
+    d.Step(r, 200, Slot{verb::kWait, true});
+    CHECK(d.Drive().want == fd::Want::none);
+    // An ability cuts in: busy, no call while it plays.
+    Pad a = LinkPad(1.0f, 1.0f);
+    a.body_facing_yaw = 0.0f;
+    a.attack = true;
+    m = d.Step(a, 201, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == k.attack.verb);
+    CHECK(d.Drive().want == fd::Want::none);
+    d.Answer(true, 201);
+    a.attack = false;
+    d.Step(a, 202, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::none);
+}
+
+TEST_CASE("form control P1: hop and circle kinds are never headed, stopped at rest") {
+    namespace fd = CoopFormDrive;
+    for (const char* actor : {"CoopForm_Tektite_Red", "CoopForm_MiddleBoss_BigOcto"}) {
+        const Kind& k = Row(actor);
+        CHECK((k.hop || k.head_off));
+        Driver d(k);
+        Pad p = LinkPad(1.0f, 2.0f);
+        p.body_facing_yaw = 0.0f;
+        const auto m = d.Step(p, 1, Slot{verb::kWait, false});
+        REQUIRE(m);
+        CHECK((*m->place)[0] == doctest::Approx(Driver::kLeadM * std::sin(2.0f)));  // (today's place along the stick)
+        CHECK(d.Drive().want == fd::Want::none);
+        Driver e(k);
+        Pad r = LinkPad(0.0f);
+        e.Step(r, 1, Slot{verb::kWait, false});
+        CHECK(e.Drive().want == fd::Want::stop);
+    }
+}
