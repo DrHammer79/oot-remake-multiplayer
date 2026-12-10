@@ -340,7 +340,7 @@ index 000000000..7d5c9f4c9
 +    #[test]
 +    fn co_ops_lines_are_known_and_no_other() {
 +        for line in [
-+            "[hos host] coop: module started (C:\g\squadala\hookshot_coop.dll)",
++            "[hos host] coop: module started (C:\\g\\squadala\\hookshot_coop.dll)",
 +            "[hos Main] coop: player slot: actor 0x1 (Link) is another player's\n",
 +            "[hos Main] [warn] coop voice: the microphone did not open",
 +            "[hos Main] [error] warning: coop: server 203.0.113.5:9000 did not answer",
