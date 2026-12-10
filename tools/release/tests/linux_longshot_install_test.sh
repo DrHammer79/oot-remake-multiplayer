@@ -347,6 +347,7 @@ if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     code=$?
     check 'start.sh: builds, then plays our profile' bash -c '[[ $1 == 0 ]] && grep -q "^play --profile .*/squadala/profile --output user" "$2"' _ "$code" "$ver/calls.txt"
     ((code == 0)) || cat "$tmp/start.out"
+    : >"$ver/calls.txt"   # (the play line of the case above is not this one's)
     OOT_COOP_NO_SHORTCUT=1 FAKE_PACK_FAIL=1 bash "$kit/scripts/start.sh" --pack </dev/null >"$tmp/pack1.out" 2>&1; code=$?
     check 'start.sh --pack: a failed make fails, no game started' bash -c '[[ $1 != 0 && $(grep -c "^play " "$2") == 0 ]] && grep -q "was not made" "$3"' _ "$code" "$ver/calls.txt" "$tmp/pack1.out"
     : >"$ver/calls.txt"
