@@ -8,6 +8,8 @@
 # Any other worktree: -Worktree <path> [-BuildDir <path>] (default build dir = <OOT REMAKE>\build-<worktree name minus wt->).
 # Every compile goes through sccache. Paths are made relative to the worktree and build dir (SCCACHE_BASEDIRS),
 # so a NEW worktree compiles only the files no worktree has compiled before.
+# Hence no compile definition may hold an absolute path: it hashes the same in every worktree, and the object served
+# would carry the first worktree's path (tools/tests/test_no_baked_paths.py; tests/coop_test_paths.cpp reads them at run time).
 #
 # Examples
 #   tools\dev\dev-build.ps1 -Ref origin/release-0140                 # move wt-dev, incremental build of everything

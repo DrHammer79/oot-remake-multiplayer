@@ -4,6 +4,7 @@
 // in coop-mods.list as patch 0011's host/mods.c reads them, the settings, the
 // hashes, and the Mods tab's Loader in a temporary mods folder.
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <algorithm>
 #include <chrono>

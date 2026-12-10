@@ -3,6 +3,7 @@
 // the table's lines, the lines the tab builds around a number, a name or a
 // code (Tr()'s shapes), and the English a table does not have.
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <algorithm>
 #include <cstdlib>
