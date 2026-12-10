@@ -23,7 +23,8 @@ function Get-SquadalaPackPaths([string]$SqHome, [string]$ProfileDir) {
     $st = Join-Path $SqHome 'pack'
     return [pscustomobject]@{
         Mod = (Join-Path $ProfileDir 'mods\coop-puppet'); New = (Join-Path $ProfileDir 'mods\_coop-puppet.new')
-        State = $st; VoiceCache = (Join-Path $st 'voice-cache'); Variants = (Join-Path $st 'variants')
+        Code = (Join-Path $ProfileDir 'mods\coop-puppet-code')
+        State = $st; VoiceCache = (Join-Path $st 'voice-cache'); Variants = (Join-Path $st 'variants'); Data = (Join-Path $st 'data')
         Note = (Join-Path $st 'make.txt'); Out = (Join-Path $st 'make.out'); Err = (Join-Path $st 'make.err')
     }
 }
@@ -136,7 +137,63 @@ function Test-SquadalaGameRunning { return [bool](Get-Process longshot-game -Err
 # Switch-KitPuppetPack: a held file fails the swap whole, the pack in place never half-deleted; the one before kept in
 # variants\ for its Character Select set). Only with no Squadala game running: the callers ask Test-SquadalaGameRunning
 # first. $true when it is in place.
-function Install-SquadalaPackNew([string]$Kit, $Paths) { return (Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants) }
+function Install-SquadalaPackNew([string]$Kit, $Paths) {
+    $ok = Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants
+    Clear-SquadalaPackData $Paths
+    Sync-SquadalaPackCode $Paths
+    return $ok
+}
+
+# Issue 353 (review of the mod.toml change): Longshot reads a mod.toml mod's exefs\ only under the permission "exefs"
+# and a code-hash accept, so the pack's code patch (the Characters tab, charsel_ui.write_code_patch) is made into
+# <pack>\coop_code\exefs (build.py --code-apart) and mirrored here into the plain mod folder coop-puppet-code (no
+# mod.toml: Longshot reads its exefs\ as an emulator mod's; the kit enables it and accepts its code by the file hash, as
+# it did the pack's). Run whenever the pack in place may have changed (a pack put in, Get-SquadalaKitModFolders), so the
+# code always is the pack in place's: none when it has none. Never throws.
+function Sync-SquadalaPackCode($Paths) {
+    try {
+        $src = Join-Path $Paths.Mod 'coop_code\exefs'
+        $want = @(Get-ChildItem -LiteralPath $src -File -ErrorAction SilentlyContinue)
+        if (-not $want.Count) {
+            if (Test-Path -LiteralPath $Paths.Code) { Remove-Item -LiteralPath $Paths.Code -Recurse -Force -ErrorAction SilentlyContinue }
+            return
+        }
+        $dst = Join-Path $Paths.Code 'exefs'
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        foreach ($f in @(Get-ChildItem -LiteralPath $dst -File -ErrorAction SilentlyContinue)) {
+            if (@($want | ForEach-Object Name) -notcontains $f.Name) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+        }
+        foreach ($f in $want) {
+            $to = Join-Path $dst $f.Name
+            if (-not (Test-Path -LiteralPath $to) -or (Get-FileHash -LiteralPath $to).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) {
+                Copy-Item -LiteralPath $f.FullName -Destination $to -Force
+            }
+        }
+    } catch { }
+}
+
+# Issue 353: each make's coop_self\ and coop_look\ are in their own folder under pack\data (build.py --data-root), named
+# by its coop_puppet.json data_dir, so a pack moved into the variants or back keeps its own. Removes the folders that no
+# pack names: the pack in place and the one waiting (every profile's: a local-coop player's mirror reads them too) and
+# the kept ones. Never throws.
+function Clear-SquadalaPackData($Paths) {
+    try {
+        if (-not (Test-Path -LiteralPath $Paths.Data)) { return }
+        $home_ = Split-Path -Parent $Paths.State
+        $named = @{}
+        $manifests = @(Get-ChildItem -LiteralPath $home_ -Directory -Filter 'profile*' -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'mods\coop-puppet\coop_puppet.json'; Join-Path $_.FullName 'mods\_coop-puppet.new\coop_puppet.json' }) +
+            @((Join-Path $Paths.Mod 'coop_puppet.json'), (Join-Path $Paths.New 'coop_puppet.json')) +
+            @(Get-ChildItem -LiteralPath $Paths.Variants -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'coop-puppet\coop_puppet.json' })
+        foreach ($m in $manifests) {
+            if (-not (Test-Path -LiteralPath $m -PathType Leaf)) { continue }
+            try { $j = [System.IO.File]::ReadAllText($m) | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+            if ($j.PSObject.Properties['data_dir'] -and "$($j.data_dir)") { $named[(Split-Path -Leaf "$($j.data_dir)").ToLowerInvariant()] = $true }
+        }
+        Get-ChildItem -LiteralPath $Paths.Data -Directory -ErrorAction SilentlyContinue | Where-Object { -not $named.ContainsKey($_.Name.ToLowerInvariant()) } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    } catch { }
+}
 
 # A whole pack made earlier waits in _coop-puppet.new for a start with no game running (make.txt "ready").
 function Test-SquadalaPackReady($Paths) {
@@ -283,7 +340,7 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     if ($why) { Write-Host "  $((($why -split '\. ')[0]).TrimEnd('.'))." }
     $words = if ($estimate -gt 4) { 'about 20 minutes this first time: the Character Select characters'' voices are made from your game, then kept' } else { '1 to 4 minutes' }
     Write-Host "  Making the puppet pack beside the game build (how you see the other players; $words). Its lines count up below. Closing the window is safe: the next start carries on."
-    $packArgs = @('-X', 'utf8') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
+    $packArgs = @('-X', 'utf8') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache $p.Data) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
     foreach ($f in $p.Out, $p.Err) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     # (-NoNewWindow: the make belongs to this window, so closing it stops the make too; the next start carries on)
     $proc = Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $packArgs) -WorkingDirectory $p.State -NoNewWindow -PassThru -RedirectStandardOutput $p.Out -RedirectStandardError $p.Err

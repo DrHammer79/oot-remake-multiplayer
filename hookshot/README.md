@@ -94,7 +94,7 @@ Co-op inside [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) (Team M
 1. `powershell -ExecutionPolicy Bypass -File hookshot\fetch.ps1`.
 2. The tools Hookshot's readme lists under "Build from source" (the kit's `Build-Hookshot-Coop.bat` does all of this for players: [setup.md, "Play on Hookshot"](../docs/setup.md#play-on-hookshot-experimental)). In `hookshot-src`: `python -I nx2/make_game.py --nup <your .nup> --out <game folder> --language en-US`. Its log says `co-op hooks: frame hook at ...`.
 3. `cmake --build build --config Release --target hookshot_coop` here; `hookshot_coop.dll` beside `hookshot.exe`.
-4. The puppet pack: `tools/puppet_pack/build.py --romfs <your .nup> --mod-dir "<game folder>\mods\contents\0400486024DEC000\coop-puppet"`.
+4. The puppet pack: `tools/puppet_pack/build.py --romfs <your .nup> --mod-dir "<game folder>\mods\contents\0400486024DEC000\coop-puppet"`. On Longshot 4 (the pack has a `mod.toml`) add `--code-apart` and copy `coop_code\exefs\` into a plain mod folder `coop-puppet-code\exefs\` beside the pack: Longshot does not read a `mod.toml` mod's own `exefs\` without a permission, so a patch left there is dropped (docs/puppet.md).
 5. `coop.ini` beside `hookshot.exe` (as the emulator's: `server = 127.0.0.1`, `name = Saria`) and the `LICHII_COOP_*` switches as in the kit's `coop-options.ini`. `hookshot_log.txt` says `coop: module loaded` and `coop: connected`.
 
 `HOS_COOP=0` keeps the module out for a run.

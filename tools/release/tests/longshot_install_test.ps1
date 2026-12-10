@@ -1173,6 +1173,15 @@ public static class FakePy { public static int Main(string[] a) {
 
     # (a) before: only the pack is the kit's; no kit given lists the pack alone
     Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4 $ck) -join '|') -eq 'coop-puppet' -and (@(Get-SquadalaKitModFolders $sqP4 $profP4) -join '|') -eq 'coop-puppet') 'p4 kit mods: no Character Select folder yet -> the pack alone'
+    # Issue 353: a pack with a mod.toml keeps its code patch in coop_code\exefs; the kit mirrors it into the plain mod
+    # coop-puppet-code (listed: enabled and its code accepted by the pack's hash), and takes it away with the patch.
+    $ppP4 = Get-SquadalaPackPaths $sqP4 $profP4
+    Write-File (Join-Path $ppP4.Mod 'coop_code\exefs\E0F3.ips') 'PATCH'
+    Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4) -join '|') -eq 'coop-puppet|coop-puppet-code' -and
+        (Get-Content -Raw -LiteralPath (Join-Path $ppP4.Code 'exefs\E0F3.ips')).Trim() -eq 'PATCH' -and
+        @(Get-SquadalaKitCodeHashes '' 'coop-puppet-code') -contains $script:SquadalaPackCodeSha256) 'issue 353: the pack''s code patch is found and put in the plain mod coop-puppet-code'
+    Remove-Item -LiteralPath (Join-Path $ppP4.Mod 'coop_code') -Recurse -Force
+    Check ((@(Get-SquadalaKitModFolders $sqP4 $profP4) -join '|') -eq 'coop-puppet' -and -not (Test-Path -LiteralPath $ppP4.Code)) 'issue 353: no code patch in the pack -> no coop-puppet-code'
     # (b) the start's step with the answer 'no' kept: the Characters page (ui part) placed in the profile's mods
     Set-KitCharacterSelectChoice $ck 'no'
     & $putZip

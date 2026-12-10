@@ -2,8 +2,8 @@
 
 A puppet's shield, sword, boots and gauntlets are the game's own item actors, and every Link on
 screen draws the same item with the same textures. So colouring one player's shield would colour
-everyone's. The pack therefore makes COPIES copies of each coloured item (a pool: one per other player of a
-full game), and one more, the neutral copy, each with textures of its own:
+everyone's. The pack therefore makes COPIES copies of each coloured item (a pool: one per other player, up
+to 12: Longshot 4's 512 MiB limit for a mod), and one more, the neutral copy, each with textures of its own:
 
 - the actor `<item>_Look<k>` (k = 1..COPIES + 1): the game's pack of the item with its ActorParam under
   the new name and a ModelInfo naming the model project `<item>_Look<k>`; its ActorInfo and
@@ -30,9 +30,14 @@ from .tunic import COLORS, TunicError, rename, renamed_bntx
 # G5 (0.13.0): 15 copies, one per other player of a full game (coop::protocol::kMaxPlayers 16), then the neutral
 # copy. 0.12.x had 4 slots of 2 (8 copies + the neutral 9th). A copy's name has one character for its number
 # (`C<k>_`, `C<k>n_`, `L<k>`: as long as the game's names), from COPY_CHARS (CoopLookParts::kCopyChars).
-COPIES = 15
+# Longshot 4 (issue 353, Q3): a mod is at most 512 MiB together (modtool sources.rs MOD_MAX), and each copy is about
+# 22 MiB of models and textures. 15 copies and the neutral one made romfs alone about 547 MiB; 12 and the neutral one
+# about 482 MiB. So the pack makes 12: thirteen players of a game have gear colours of their own; with more, a puppet
+# whose look finds no free copy wears the neutral one (the game's colours) until a copy is free (coop_look_share.h).
+# `--look-copies` makes up to MAX_COPIES for a hand-made pack (no longer one `mod add` takes).
+COPIES = 12
 MAX_COPIES = 15
-COPY_CHARS = "123456789abcdefg"  # copy k = COPY_CHARS[k - 1]: the pool's 15, the neutral 16th
+COPY_CHARS = "123456789abcdefg"  # copy k = COPY_CHARS[k - 1]: up to 15 for the pool, then the neutral one
 
 # The coloured items (hookshot/src/coop_look_parts.cpp names their textures). The Kokiri boots are
 # in the player's own model, not an item: see BODY_BOOTS.

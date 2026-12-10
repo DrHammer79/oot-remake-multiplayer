@@ -119,6 +119,13 @@ def start_color(switch, options_ini=None, coop_ini=None, tunics=""):
     return ini_color(coop_ini) if coop_ini else ""
 
 
+def data_of(pack, manifest):
+    """Where the manifest's coop_self/ and coop_look/ paths are: its data_dir (build.py --data-root, Longshot 4),
+    else the pack's own folder."""
+    d = manifest.get("data_dir")
+    return d if isinstance(d, str) and d else pack
+
+
 def painted_here(pack, manifest):
     """Whether the pack lets the module paint any colour on green's files: green's own files and
     coop_look/green.bin (look_files)."""
@@ -126,7 +133,7 @@ def painted_here(pack, manifest):
     looks = manifest.get("look_files") if isinstance(manifest.get("look_files"), dict) else {}
     green = looks.get("green")
     return (isinstance(files.get("green"), dict) and isinstance(green, str) and bool(green)
-            and os.path.isfile(os.path.join(pack, green)))
+            and os.path.isfile(os.path.join(data_of(pack, manifest), green)))
 
 
 def put(pack, color, painted=True):
@@ -155,7 +162,7 @@ def put(pack, color, painted=True):
     if tunics.get("green") and isinstance(files.get(want), dict):
         for rel, src in files[want].items():
             if isinstance(rel, str) and _OK.match(rel) and isinstance(src, str) and src:
-                chosen[rel] = os.path.join(pack, src)
+                chosen[rel] = os.path.join(data_of(pack, manifest), src)
     # A main tile must be there (the own S tile, or a pack's older game-name tile).
     if not any(_MAIN.match(r) and os.path.isfile(p) for r, p in chosen.items()):
         chosen = {}
