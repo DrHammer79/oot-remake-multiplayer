@@ -913,6 +913,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         return false;
     }
     if (e->role == Role::owner) {
+        if (!own) {
+            NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
+        }
         if (event_) {
             return false;  // our event's move, not the fight's
         }
@@ -983,6 +986,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     const std::int32_t ask_verb = Get<std::int32_t>(request, addr::kReqVerb);
     if (!e->wanted) {
         // No owner's state yet: the game runs its ask, so its brain and body are in that move (row 361's resume test).
+        NoteGameAsk(*e, request);
         if (node != 0) {
             e->own_last_verb[ask_slot] = ask_verb;
         }
@@ -991,6 +995,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     if (OwnTime(*e)) {
         ++counts_.copy_own_run;
         e->own_action_ran = true;  // its body leaves the owner's move: a resync asks that move again
+        NoteGameAsk(*e, request);
         if (node != 0) {
             e->own_last_verb[ask_slot] = ask_verb;
         }
@@ -1034,6 +1039,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         if (runs) {
             e->own_moves[ask_slot] = {ask_verb, steps_};
             e->own_last_verb[ask_slot] = ask_verb;
+            NoteGameAsk(*e, request);
             if (e->start_hold && e->start_hold->slot == ask_slot) {
                 if (e->start_hold->verb == ask_verb) {
                     ++counts_.own_start_holds_met;
@@ -1098,6 +1104,10 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     }
     ++counts_.copy_skipped;
     return true;
+}
+
+void Table::NoteGameAsk(Entry& e, const Request& request) {
+    e.game_asks[Get<std::int32_t>(request, addr::kReqSlot)] = {Get<std::int32_t>(request, addr::kReqVerb), steps_};
 }
 
 bool HoldsOwnStarts(std::string_view name) {
@@ -2393,9 +2403,24 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         case Pending::late: {
             ++counts_.copy_own_late;
             const Entry* e = Find(pending_bsa_);
-            NoteAnswer("its own move made late", result,
-                       e != nullptr && !e->own_late.empty() && std::holds_alternative<BossAction>(e->own_late.front()));
-            Made(true);
+            const BossAction* late =
+                e != nullptr && !e->own_late.empty() ? std::get_if<BossAction>(&e->own_late.front()) : nullptr;
+            if (late != nullptr && result == addr::kActionSlotBusy) {
+                // fix-enemy-late-move-busy-0141: its own AI's ask of this frame took the slot first (OnActionVerb lets
+                // every ask of a copy in its own time, or of one made ours, through to the game: NoteGameAsk). The
+                // same move: the game runs it, taken, not said. Another move: its AI chose that one after the late
+                // one (a late move is a skipped ask of before), and the slot runs one move: the late one is stale,
+                // dropped quietly, its body never ran it (own_action_ran untouched).
+                const auto ask = e->game_asks.find(late->slot);
+                if (ask != e->game_asks.end() && steps_ - ask->second.second <= 1) {
+                    const bool same = ask->second.first == late->verb;
+                    ++(same ? counts_.late_busy_own_runs : counts_.late_busy_stale);
+                    Made(true, same);
+                    break;
+                }
+            }
+            NoteAnswer("its own move made late", result, late != nullptr);
+            Made(true, result == addr::kActionTaken);  // (a brain verb's x0 is no answer: late is null, not read)
             break;
         }
         case Pending::rechoose:
@@ -2474,7 +2499,7 @@ void Table::NoteAnswer(const char* what, std::uint64_t result, bool is_action) {
     }
 }
 
-void Table::Made(bool made) {
+void Table::Made(bool made, bool late_ran) {
     Entry* e = Find(std::exchange(pending_bsa_, 0));
     if (e == nullptr) {
         return;  // (gone from the walk meanwhile)
@@ -2494,8 +2519,8 @@ void Table::Made(bool made) {
         }
         e->due.pop_front();
     } else if (asking == Entry::Asking::late && !e->own_late.empty()) {
-        if (std::holds_alternative<BossAction>(e->own_late.front())) {
-            e->own_action_ran = true;  // (a move of its own, made late)
+        if (std::holds_alternative<BossAction>(e->own_late.front()) && late_ran) {
+            e->own_action_ran = true;  // (a move of its own, made late, the game ran)
         }
         e->own_late.pop_front();
     }
