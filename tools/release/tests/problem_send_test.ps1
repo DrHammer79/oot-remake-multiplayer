@@ -310,6 +310,22 @@ foreach ($f in $kitFiles) {
 }
 Check ($clash.Count -eq 0) "no dot-sourced script rebinds its caller's parameters $($clash -join '; ')"
 
+# fix-stuck-load-0141: a load that never ended (the module's stuck record in coop-stuck) goes with the missing files of that load
+$stuckLog = New-Log 'longshot_log.5.txt' '55555555555555555555555555555555' @(
+    '[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it (1 such opens so far)',
+    '[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen''s layout is called into until it ends',
+    '[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it (2 such opens so far)',
+    '[hos Presentation Thread] warning: coop: stuck load: a scene load (the game''s Sequence_IsLoadingBanc) has run 120 s and not ended')
+New-Item -ItemType Directory -Path (Join-Path $game 'bug-reports\coop-stuck') -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $game 'bug-reports\coop-stuck\stuck-20261121T200000Z.txt'), "a scene load has run 120 s and not ended at C:\Users\Testuser\x`r`n")
+$stuckZip = Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01'
+$sf = if ($stuckZip) { Read-ZipText $stuckZip } else { @{} }
+$st = "$($sf['crash-record-1.txt'])"
+Check ($st.StartsWith('stuck-20261121T200000Z.txt') -and $st -match 'C:\\Users\\<user>\\x') 'a stuck-load record is sent as a record, masked'
+Check ($st -match 'not found'' lines of that load: 1' -and $st -match 'Mt_Missing_Alb' -and $st -notmatch 'Before_Alb') 'with the missing files of that load only'
+Check ((Test-ProblemSendZip $stuckZip 'Testuser' 'TESTPC-01') -eq '') 'the stuck record''s zip passes the gate'
+Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($stuckLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'all problem-send checks passed'

@@ -304,6 +304,8 @@ void GroundOut(bool on, bool closing) {
 
 // The frame to the gameplay view hook (row 458: CameraEvent): an event or cutscene runs.
 std::atomic<bool> g_event{false};
+// fix-form-held-pack-0141: a swap was refused with NoStart::pack_held since the module last took it (TakeHeldRefusal).
+std::atomic<bool> g_held_refusal{false};
 // The frame to the caller (design-form-move P1 (3) M3): the pause menu (or another menu over play) shows.
 std::atomic<bool> g_menu{false};
 
@@ -2483,6 +2485,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     const std::size_t kind_at = f.session.On() ? s.form_kind.load(std::memory_order_acquire) : chosen;
     const ef::Kind& kind = ef::kKinds[kind_at];
     in.start.form_in_pack = ef::FormActorFor(kind.enemy, *f.pack).has_value();
+    // fix-form-held-pack-0141 (row 576): the module holds this actor's creates (HoldPack): it would never be made.
+    in.start.pack_held = CoopPuppet::CreateHeld(kind.actor);
     in.start.adult_ok = kind.age == ef::Age::any;
     in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy) ||  // (forms-gate-342: killed on this save)
                       s.skip_gate.load(std::memory_order_acquire);   // (a possession: no gate)
@@ -2633,7 +2637,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         return;
     }
     const auto out = f.session.Step(in, now_ms);
-    if (out.refused != ef::NoStart::none) {
+    if (out.refused == ef::NoStart::pack_held) {
+        Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
+            CoopPuppet::CreatesHeldWhy() + ")");
+        g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
+    } else if (out.refused != ef::NoStart::none) {
         Say("not now: " + std::string(ef::NoStartName(out.refused)));
     }
     if (out.left != ef::Leave::none) {
@@ -2721,6 +2729,10 @@ std::optional<FormLifePair> OurFormLifePair() noexcept {
     const std::int32_t max = s.form_life_max.load(std::memory_order_acquire);
     if (life < 0 || max <= 0) return std::nullopt;
     return FormLifePair{life, max};
+}
+
+bool TakeHeldRefusal() noexcept {
+    return g_held_refusal.exchange(false, std::memory_order_acq_rel);
 }
 
 bool OurFormStarted() noexcept {

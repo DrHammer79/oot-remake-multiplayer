@@ -428,9 +428,9 @@ TEST_CASE("pause tab: Join a game: the games found are its rows, a public game j
     m.Show(o);
     m.Open(Page::kJoin);
     CoopPauseMenu::Menu::Found pub{"forest-4821", "Public game, Players 1/8", "forest-4821", 0, true, "forest-4821",
-                                   1, 8, true, true};
+                                   1, 8, true, true, false, {}};
     CoopPauseMenu::Menu::Found priv{"kokiri (Saria)", "Needs the host's password, Players 1/4", "kokiri", 0, true,
-                                    "Saria", 1, 4, true, false};
+                                    "Saria", 1, 4, true, false, false, {}};
     m.SetFound({pub, priv}, "");
     CHECK(SelectedValue(m) == "Paste");
     CHECK(m.view().rows[static_cast<std::size_t>(Index(m, "Public games"))].value == "2");   // (P2: the list's count on its row)
@@ -468,7 +468,7 @@ TEST_CASE("pause tab: Join a game pages its games by kFindPerPage under a Page r
     const auto rooms = [&](int n) {
         std::vector<Menu::Found> out;
         for (int i = 0; i < n; ++i) {
-            out.push_back({nm(i), "1/32", nm(i), 0, true, "Host", 31 - i, 32, true, false});   // (most players first)
+            out.push_back({nm(i), "1/32", nm(i), 0, true, "Host", 31 - i, 32, true, false, false, {}});   // (most players first)
         }
         return out;
     };
@@ -2365,6 +2365,68 @@ TEST_CASE("pause tab: the title's Join opens on one list of both kinds, Enter a 
     m.Open(Page::kJoin);
     CHECK(m.page() == Page::kJoin);
     CHECK(Names(m)[0] == "Paste code and join");
+}
+
+TEST_CASE("pause tab: hosting, the Join pages' dim rows say why and how to join instead (fix-join-rows-blocked)") {
+    // The player's report (12-10): Paste a code and Type an address dim, and A on them said "Not now." with the row's
+    // own help ("Your friend sees the code on their Host screen..."), which read as the rows being broken.
+    Menu m;
+    CoopTitleMenu::Options o;
+    m.Show(o);
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    (void)m.TakeRequest();
+    m.SetFound({}, "");
+    SelectRow(m, "Enter a code or address");
+    m.Press(Input::kDecide);
+    REQUIRE(m.page() == Page::kJoin);
+    CHECK(Names(m) == std::vector<std::string>{"Paste a code", "Type an address", "Join"});
+    // Not hosting: each row its own help.
+    SelectRow(m, "Paste a code");
+    CHECK(m.view().help.find("You are hosting") == std::string::npos);
+    m.SetSession(Hosting(1));
+    for (const char* row : {"Paste a code", "Type an address", "Join"}) {
+        SelectRow(m, row);
+        CHECK_MESSAGE(m.view().help.find("You are hosting a game.") != std::string::npos, row);
+        CHECK_MESSAGE(m.view().help.find("Host, then Stop hosting") != std::string::npos, row);
+    }
+    SelectRow(m, "Paste a code");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());   // (still nothing tried while hosting)
+    CHECK(m.view().help.find("Stop hosting") != std::string::npos);
+    // The title's list: every row dim while hosting, each says the same (B from the Join page while hosting goes
+    // back to the title's menu; the list opened again).
+    m.Open(Page::kFind);
+    REQUIRE(m.page() == Page::kFind);
+    SelectRow(m, "Enter a code or address");
+    CHECK(m.view().help.find("You are hosting a game.") != std::string::npos);
+    // The pause menu's Join page: the way out is under Your game.
+    m.SetTitle(false);
+    m.Open(Page::kJoin);
+    SelectRow(m, "Paste code and join");
+    CHECK(m.view().help.find("Your game, then Stop hosting") != std::string::npos);
+    // Not hosting any more: the rows' own help again.
+    m.SetSession(Session{});
+    SelectRow(m, "Paste code and join");
+    CHECK(m.view().help.find("You are hosting") == std::string::npos);
+}
+
+TEST_CASE("pause tab: a game of another version says which one it runs, and why it cannot be joined (fix-join-rows-blocked)") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    m.Show(o);
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    (void)m.TakeRequest();
+    Menu::Found old{"Squadala public game (squadala)", "Runs 0.13.7", "squadala", 0, false, "squadala", 0, 16, false,
+                    true, true, "This game runs co-op 0.13.7, an older version. Its host needs to update before you can join."};
+    m.SetFound({old}, "");
+    CHECK(m.view().rows[0].value == "Runs 0.13.7");
+    SelectRow(m, "Squadala public game");
+    CHECK(m.view().help.find("runs co-op 0.13.7") != std::string::npos);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.view().help.find("Its host needs to update") != std::string::npos);
 }
 
 TEST_CASE("pause tab: a title row's game name gives way, never its players, kind or words (title-join-shots)") {
