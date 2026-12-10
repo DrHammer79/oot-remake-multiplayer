@@ -93,7 +93,7 @@ inline void Order(std::vector<Room>& rooms, const std::vector<Proof>& proofs, st
 // A listing's version as a Room has it (the public bit taken off into is_public, the difficulty into difficulty).
 Room FromListing(std::string room, std::string host, int players, int max, int version);
 
-// What a room's cell says: "kokiri (2/4)", "(full)", "(other version)" as the games on this network's rows.
+// What a room's cell says: "kokiri (2/4)", "(full)", "(runs 0.13.7)" / "(newer version)" as the games on this network's rows.
 std::string CellText(const Room& r, int my_protocol);
 // The line under it, plain words: "Public game, Players 2/4, Hard" or "Needs the host's password, Players 2/4,
 // Automatic" (and "Full", "Needs an update" / "Another version"; no difficulty from an older host), as the Lobby
