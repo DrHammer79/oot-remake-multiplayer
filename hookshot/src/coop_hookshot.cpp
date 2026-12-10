@@ -5688,7 +5688,10 @@ static CoopMenuTabsRule::Now MenuNow() {
 // its thread as SDL's (Linux: the window's event loop, where SDL's clipboard may be read); the bridge's thread is not
 // SDL's, so a paste there takes the tools' way (review-c123-13 17:56, port-g7 follow-up).
 static int KeyPress(uint32_t vk, bool repeat) {
-    if (CoopHookshot::TypeKey(vk, repeat) || CoopModsRuntime::Key(vk, repeat)) return 1;
+    if (CoopHookshot::TypeKey(vk, repeat)) return 1;
+    // (native-tabs P4, L4: a folder mod's key never fires while a field takes the keys: the - menu's, the Mods tab's,
+    // the Lobby's or the chat box (CoopHookshot::KeysTaken, hos_coop_keys_taken's answer))
+    if (!CoopHookshot::KeysTaken() && CoopModsRuntime::Key(vk, repeat)) return 1;
     CoopHookshot::HistoryKeyPress(vk, repeat);   // (never takes the key)
     // F1 in free play: co-op's home, the - menu's Multiplayer tab (menu-polish-01113, owner O5). Where the - menu
     // cannot open now (an event, a load, the title, a file screen: f1-event-c31) Longshot's menu, on co-op's
