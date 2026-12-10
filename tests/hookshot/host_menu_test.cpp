@@ -12,6 +12,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <new>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -25,6 +26,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop_host_menu.h"
+#include "coop_off_frame.h"
 #include "coop_title_menu.h"
 #include "nat_codes.hpp"
 #include "nat_net.hpp"
@@ -757,6 +759,28 @@ TEST_CASE("host menu: every game's memory line is due once a minute, the first a
   CHECK(CoopHostMenu::MemoryLineDue(65'000, next));
   CHECK(next == 125'000);
   CHECK(CoopHostMenu::kGameMemoryLineMs == 60'000);
+}
+
+TEST_CASE("host menu: the PC's free commit reads a number (issue #242)") {
+  const auto free_mb = CoopHostMenu::CommitFreeMb();
+  REQUIRE(free_mb.has_value());   // Windows: GlobalMemoryStatusEx; Linux: /proc/meminfo
+  CHECK(*free_mb > 0);
+}
+
+TEST_CASE("host menu: an allocation failure in the memory line's job ends the job, not the game (issue #242)") {
+  // The once-a-minute memory line (and #242's low-memory warning) runs in a CoopOffFrame::Slot job: a std::bad_alloc
+  // near the commit limit is caught there; the next minute's job starts as usual.
+  CoopOffFrame::Slot slot;
+  std::atomic<int> ran{0};
+  REQUIRE(slot.Start([&ran] {
+    ++ran;
+    throw std::bad_alloc();
+  }));
+  for (int i = 0; i < 500 && slot.Busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  CHECK_FALSE(slot.Busy());
+  REQUIRE(slot.Start([&ran] { ++ran; }));
+  for (int i = 0; i < 500 && slot.Busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  CHECK(ran.load() == 2);
 }
 
 TEST_CASE("host menu: the autotest's in-game host reads PORT:PASSWORD and nothing else (row 260)") {

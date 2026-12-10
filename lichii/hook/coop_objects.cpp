@@ -85,6 +85,7 @@
 #include "coop_navi_override.h"
 #include "coop_navi_pos.h"
 #include "coop_navi_state.h"
+#include "coop_mem_probe.h"
 #include "coop_camera.h"
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
@@ -1230,6 +1231,7 @@ public:
             }
             work_plays_ = plays_;
             next_play_ = 0;
+            TrimPlayNotes();  // issue #242: per-actor notes of copies no longer played (coop_mem_probe.h)
             GateFrame(guest, now_ms);
             if (block_ != 0) {
                 work_node_starts_ = std::exchange(node_starts_, {});
@@ -2088,6 +2090,22 @@ private:
     std::size_t npc_framed_ = 0;
     std::unordered_map<u64, std::uint64_t> checked_sample_;  // actor: sample time checked
     std::unordered_map<u64, std::pair<std::string, u64>> played_at_;  // actor: name, ms
+    // Issue #242: checked_sample_ and played_at_ were never trimmed (every copy address a session played stayed);
+    // past kNoteCap only the copies in this play list stay. Then the probe's counts (coop_mem_probe.h).
+    void TrimPlayNotes() {
+        if (checked_sample_.size() > CoopMemProbe::kNoteCap || played_at_.size() > CoopMemProbe::kNoteCap) {
+            std::unordered_set<u64> live;
+            for (const PlayWish& w : plays_) {
+                live.insert(w.slot == 0 ? w.address : w.address ^ (static_cast<u64>(w.slot) << 56));
+            }
+            const auto is_live = [&live](u64 key) { return live.contains(key); };
+            CoopMemProbe::TrimToLive(checked_sample_, CoopMemProbe::kNoteCap, is_live);
+            CoopMemProbe::TrimToLive(played_at_, CoopMemProbe::kNoteCap, is_live);
+        }
+        CoopMemProbe::Note(CoopMemProbe::Source::plays,
+                           {0, checked_sample_.size() + played_at_.size(),
+                            CoopMemProbe::TableBytes(checked_sample_) + CoopMemProbe::TableBytes(played_at_)});
+    }
     std::vector<std::pair<u64, std::string>> took_over_;  // copies whose own AI changed slot 0, and to what
     // enemy-sync phase 1 (GateFrame, coop_copy_gate.h).
     static constexpr u64 kGateStaleMs = 2500;  // no wish list this long (Sync::kPoseStaleUs): nothing gated
@@ -3938,6 +3956,11 @@ public:
         for (const Seen& s : seen) {
             if (!s.animation || !IsShared(s.name)) {
                 continue;
+            }
+            if (anim_logged_.size() > CoopMemProbe::kNoteCap) {  // issue #242: actors of scenes left
+                CoopMemProbe::TrimToLive(anim_logged_, CoopMemProbe::kNoteCap, [&seen](u64 a) {
+                    return std::any_of(seen.begin(), seen.end(), [a](const Seen& x) { return x.address == a; });
+                });
             }
             auto& last = anim_logged_[s.address];
             if (last != s.animation->name && anim_lines_ < 400) {
@@ -8223,6 +8246,9 @@ private:
             it = actors_.erase(it);
         }
         first_ = false;
+        CoopMemProbe::Note(CoopMemProbe::Source::walk,  // issue #242: the once-a-minute `mem:` line's counts
+                           {actors_.size(), anim_logged_.size(),
+                            CoopMemProbe::TableBytes(actors_) + CoopMemProbe::TableBytes(anim_logged_)});
     }
 
     // The Forest Temple basement's turning floor (Obj_ForestTemple_PivotedFloor_A_01, docs/dungeon.md "The

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The pose copy (coop_pose.h). No emulator header, so the unit tests build it.
 #include "coop_pose.h"
+#include "coop_mem_probe.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1638,6 +1639,9 @@ void PublishPoses() {
     s.built_ms = now;
     // design-anim-sync-p4-r3 step 4 (case b): a copy published a whole second and never built from its skeleton (the
     // skeleton we write is not the one drawn): said once per actor, debug or not.
+    // Issue #242: said-once marks of copies long gone (their addresses only grew over a session) past a cap.
+    CoopMemProbe::TrimToLive(s.not_built_said, CoopMemProbe::kNoteCap,
+                             [&s](std::uint64_t a) { return s.built_counts.count(a) != 0; });
     for (const auto& [actor, c] : s.built_counts) {
         if (c.published == 0 || c.built != 0 || !s.not_built_said.insert(actor).second) continue;
         if (s.log) {
