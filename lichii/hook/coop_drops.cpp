@@ -256,7 +256,7 @@ void Sync::Lose(Drop& d, Drop* winner, State state, std::uint64_t now_us,
         if (d.key != 0) {  // the director's slot goes with the actor
             winner->key = d.key;
             winner->made = d.made;
-            winner->asked_us = d.asked_us;
+            winner->waited_us = d.waited_us;
         }
         Note(Tag(d.id) + " " + d.name + " lost to " + Tag(winner->id) + ", actor kept");
     } else if (address != 0) {
@@ -407,6 +407,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // The server time estimate can step back when the clock offset is
     // measured again; every wait here subtracts times, so keep it monotonic.
     now_us = std::max(now_us, last_now_);
+    // Row 583: the play since the last walk. A longer gap (no walk: a load) and a walk without our Link
+    // (a load, the title) are not play: our game makes no actor then, so no create waits on that time.
+    const std::uint64_t played_us =
+        player && last_now_ != 0 && now_us - last_now_ <= kPlayStepUs ? now_us - last_now_ : 0;
     last_now_ = now_us;
     if (scene != scene_) {
         Reset();
@@ -742,21 +746,26 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 Note(Tag(id) + " " + d.name + " already lying here: kept as it");
                 continue;
             }
-            if (now_us < d.got_us + d.wait_us || d.id.maker == self) {
+            // Row 583: not asked while our Link is not in the world (a load): asked once it is.
+            if (now_us < d.got_us + d.wait_us || d.id.maker == self || !player) {
                 continue;
             }
             d.key = next_key_++;
-            d.asked_us = now_us;
+            d.waited_us = 0;
         }
         if (d.key == 0) {
             continue;
         }
-        if (d.address == 0 && now_us - d.asked_us > kCreateWaitUs) {
+        if (d.address == 0) {
+            d.waited_us += played_us;
+        }
+        if (d.address == 0 && d.waited_us > kCreateWaitUs) {
             ghosts_.push_back({d.name, d.position, now_us});
             d.key = 0;
             d.state = State::away;
             d.done_us = now_us;
-            Note(Tag(id) + " " + d.name + " could not be made here");
+            Note(Tag(id) + " " + d.name + " could not be made here: no actor after " +
+                 std::to_string(kCreateWaitUs / 1'000'000) + " s of play (the director's create line says why)");
             continue;
         }
         creates.push_back({d.key, d.name, d.position, d.address != 0 && d.made});
