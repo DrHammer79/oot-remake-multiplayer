@@ -510,6 +510,7 @@ void WorldSync::Reset() {
     scene_since_ = 0;
     objects_.clear();
     broken_.clear();
+    held_breaks_.clear();
     remote_.clear();
     gone_.clear();
     went_.clear();
@@ -799,17 +800,28 @@ void WorldSync::Drain(std::uint64_t now_us) {
     }
 }
 
-void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out) {
+void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out, bool held) {
     if (o.sent_break || broken_.contains(o.hash)) {
         return;
     }
-    // fix-rock-midair-0140 (owner 12-10: thrown rocks break in mid air): our copy of an object another game is
-    // moving broke here (the stand-in's own drop lands at once while the thrower's rock still flies). Its break is
-    // the mover's: sent here it deleted the mover's rock in the air. Our copy goes when the mover's break comes.
-    if (!o.ours && o.followed_us != 0 && now_us - o.followed_us < kQuietUs) {
+    // fix-rock-midair-0140 (owner 12-10: thrown rocks break in mid air): our copy of an object another game was
+    // moving live broke here (the stand-in's own drop lands at once while the thrower's rock still flies). Sent at
+    // once it deleted the mover's rock in the air. So it is held (HeldBreaks): the mover's break, or its rest place
+    // (put down whole), drops it; else it is sent once the mover stopped, so a real hit here is never lost.
+    if (!held && !o.ours && o.followed_us != 0 && now_us - o.followed_us < kQuietUs) {
+        if (!held_breaks_.contains(o.hash)) {
+            Held h;
+            h.object = o;
+            h.at_us = now_us;
+            h.how = how;
+            if (const auto r = remote_.find(o.hash); r != remote_.end()) {
+                h.place_serial = r->second.place_serial;
+            }
+            held_breaks_.emplace(o.hash, std::move(h));
+            out.notes.push_back(Line("world: %016llx %s broken here while another player moves it (%s): held "
+                                     "until the mover says", o.hash, o.name, how));
+        }
         o.sent_break = true;
-        out.notes.push_back(Line("world: %016llx %s broken here while another player moves it (%s): theirs to "
-                                 "say, not sent", o.hash, o.name, how));
         return;
     }
     o.sent_break = true;
@@ -843,6 +855,42 @@ void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out
         if (const auto w = owed_.find(placement); placement != 0 && w != owed_.end() && w->second.made) {
             out.token_keys.push_back(placement);
         }
+    }
+}
+
+void WorldSync::HeldBreaks(std::uint64_t now_us, Out& out) {
+    for (auto it = held_breaks_.begin(); it != held_breaks_.end();) {
+        const std::uint64_t hash = it->first;
+        Held& h = it->second;
+        if (broken_.contains(hash)) {
+            out.notes.push_back(Line("world: %016llx %s: the mover's break came: ours not sent%s", hash,
+                                     h.object.name, ""));
+            it = held_breaks_.erase(it);
+            continue;
+        }
+        const auto r = remote_.find(hash);
+        if (r != remote_.end() && r->second.place && r->second.place_serial != h.place_serial) {
+            // The mover put it down whole after our copy broke: the stand-in's drop broke ours, not a hit.
+            out.notes.push_back(Line("world: %016llx %s: the mover put it down whole: ours not sent%s", hash,
+                                     h.object.name, ""));
+            it = held_breaks_.erase(it);
+            continue;
+        }
+        const bool live = r != remote_.end() && !r->second.samples.empty() && now_us - r->second.got_us < kQuietUs;
+        if (live || now_us - h.at_us < kQuietUs) {
+            ++it;
+            continue;
+        }
+        // No break and no rest place from the mover once it stopped: our break was a real one (a hit here).
+        const bool here = std::any_of(objects_.begin(), objects_.end(),
+                                      [hash](const auto& e) { return e.second.hash == hash; });
+        const std::string how = h.how + ", held: the mover sent no break";
+        LocalBreak(h.object, now_us, how.c_str(), out, true);
+        if (const auto b = broken_.find(hash); b != broken_.end() && !here) {
+            b->second.seen_go = true;
+            b->second.gone_us = now_us;
+        }
+        it = held_breaks_.erase(it);
     }
 }
 
@@ -1401,7 +1449,9 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
                 Line("world: %016llx %s moved by another player%s", o.hash, o.name, ""));
         }
         o.following = true;
-        o.followed_us = now_us;
+        if (remote) {
+            o.followed_us = now_us;  // live moves only: a settling copy's breaks are ours to send at once
+        }
         o.rest = o.position;
         o.rest_rotation = o.rotation;
         o.quiet_until = now_us + kQuietUs;
@@ -1591,6 +1641,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         scene_since_ = now_us;
         objects_.clear();
         broken_.clear();
+        held_breaks_.clear();
         twins_said_ = false;
         remote_.clear();
         gone_.clear();
@@ -1900,6 +1951,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         it = gone_.erase(it);
     }
     std::erase_if(went_, [now_us](const auto& w) { return now_us - w.first > 4 * kGoneHoldUs; });
+    HeldBreaks(now_us, out);
     // Keys given back for locks opened twice (Drain and the walk above).
     out.key_refunds.insert(out.key_refunds.end(), refunds_.begin(), refunds_.end());
     refunds_.clear();
