@@ -1034,7 +1034,7 @@ try {
     $said = Read-File $res508
     Check ($said -match '(?m)^started=2\r?$' -and $said -match '(?m)^failed=3\r?$' -and $said -match 'game 3 closed right after') "row 508: Add-KitLocalCoop: the last game closed at its start: re-checked after the settle, moved to failed ($($said -replace '\r?\n', ' | '))"
     Check ($global:told508.Count -eq 1 -and $global:told508[0] -match 'game 3 closed right after') 'row 508: Add-KitLocalCoop: a game found closed after the settle is told on the screen (the page may have its answer already)'
-    # (review-504 s12: the result is written right after the starts, BEFORE the settle: the page's 60 s answer is not
+    # (review-504 s12: the result is written right after the starts, BEFORE the settle: the page's answer is not
     # delayed; a game closing during the settle rewrites it)
     Remove-Item -LiteralPath $res508 -Force -ErrorAction SilentlyContinue
     $global:snap508 = $null; $global:res508 = $res508
@@ -1063,6 +1063,16 @@ try {
     $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launch508 -Settle 0 -PlaceSeconds 1 6>$null)
     Check ((Read-File $res508) -match '(?m)^started=2,3\r?$' -and (Read-File $res508) -match '(?m)^failed=\r?$') 'row 508: Add-KitLocalCoop: both started and alive: started=2,3'
     Check ($global:told508.Count -eq 0) 'row 508: Add-KitLocalCoop: nothing closed: nothing told'
+    # (rows 557/562: the launcher's word while it works, a working= line alone, replaced by the answer at the end)
+    $global:work508 = @(); $global:l508 = @(); $global:l508Dead = @()
+    $launchWork = { param($exe, $p) $global:work508 += (Read-File $global:res508); & $launch508 $exe $p }
+    $null = @(Add-KitLocalCoop $kit $exe508 3 27561 'pw508' 0 $res508 -Pause 0 -Launch $launchWork -Settle 0 -PlaceSeconds 1 6>$null)
+    $said = Read-File $res508
+    Check ($global:work508.Count -eq 2 -and $global:work508[0] -match '^working=Starting game 2\.\.\.\r?\n$' -and $global:work508[1] -match '^working=Starting game 3\.\.\.\r?\n$') "rows 557/562: Add-KitLocalCoop: the result file says which game starts while it works ($(($global:work508 -join ' / ') -replace '\r?\n', ''))"
+    Check ($said -match '(?m)^started=2,3\r?$' -and $said -notmatch 'working=') 'rows 557/562: Add-KitLocalCoop: the answer replaces the working line'
+    $lcWork = Read-File (Join-Path $scripts 'local-coop.ps1')
+    $v4Body = [regex]::Match($lcWork, 'function Add-KitLocalCoopV4[\s\S]*?\n}').Value
+    Check (([regex]::Matches($v4Body, 'Write-KitLocalWorking \$Result')).Count -eq 5 -and $v4Body.IndexOf('Write-KitLocalWorking') -lt $v4Body.IndexOf('WriteAllText($Result')) 'rows 557/562: Add-KitLocalCoopV4: a working line before game 1''s restart, each seat''s restart, profile, start and the placing, all before the answer'
     # (a restarted game 1 that closes during its wait: nothing more is started, the player is told)
     $global:told508 = @()
     $script:KitLocalNotify = { param($t) $global:told508 += $t }
