@@ -51,7 +51,11 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-inline constexpr std::uint16_t kProtocolVersion = 21;
+// 22 (0.14.1): object component 32 part_orders (design-boss-part-targets S4: a root's orders per part). A protocol 21
+// server keeps the decoded state, which has no 32, as an object's last state and re-encodes what it relays, so the
+// orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
+// are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
+inline constexpr std::uint16_t kProtocolVersion = 22;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1277,9 +1281,9 @@ struct BossOrders {
 // the ROOT's samples. The deciding game is the root's owner's, also for a part with a player of its own
 // (object_group::own_owner), so a part's game takes them from the root's samples, not from the part's. `to` is the
 // part's place in the root's fixed part-name list (lichii/hook/coop_objects_sync.h OrdersPartIndex), each at most
-// once, and `orders` is as component 23 (same seqs: the root owner's own count for that part). Component 23 is still
-// sent in a part's own samples while the part's owner is its root's owner, so an older reader, which skips 32 by its
-// length, loses nothing. Ganondorf's floor tiles never ride here (his tiles entry stays in component 23).
+// once, and `orders` is as component 23 (same seqs: the root owner's own count for that part). Protocol 22: a game
+// skips 32 by its length, but a protocol 21 server re-encodes the samples it relays and keeps without 32, so mixed
+// versions are refused at HELLO. Ganondorf's floor tiles never ride here (his tiles entry stays in component 23).
 inline constexpr std::size_t kMaxBossPartOrders = 8;
 struct BossPartOrder {
   std::uint8_t to = 0;
