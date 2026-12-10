@@ -43,7 +43,6 @@
 #include "coop_form_grab.h"
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
-#include "coop_navi_pos.h"  // row 4 probe: the slot's kind, affiliation and actor id offsets
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
@@ -497,7 +496,6 @@ private:
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             return;
         }
-        ProbeMoblin(guest, main);
         std::array<float, 3> at{};
         link_facing_.reset();
         const bool at_read = guest.Read(link_ + kActorPosition, at.data(), sizeof at);
@@ -1078,107 +1076,6 @@ private:
                (t.HoldsPlace() ? " place (" + Fixed(t.place[0]) + ", " + Fixed(t.place[1]) + ", " + Fixed(t.place[2]) + ")"
                                : std::string(" no place"));
     }
-    // Row 4 probe (read only, coordinator's option b): a plain Moblin's own Target slots 0-3 in full, logged when their
-    // shape changes (ef::SameShape), at most kProbeLines lines a session. Never written; for the form's fill later.
-    static ef::SlotSeen ReadSlotSeen(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t n) {
-        namespace ba = CoopBrainState::addr;
-        namespace na = CoopNaviPos::addr;
-        ef::SlotSeen t;
-        std::uint64_t components = 0;
-        std::uint64_t target = 0;
-        if (!guest.Read(actor + kActorComponents, &components, sizeof components) || components == 0 ||
-            components == ~std::uint64_t{0} || !guest.Read(components + ba::kComponentTarget, &target, sizeof target) ||
-            target == 0 || target == ~std::uint64_t{0}) {
-            return t;
-        }
-        const std::uint64_t slot = target + ba::kTargetSlots + n * ba::kTargetSlotSize;
-        t.read = guest.Read(slot + na::kSlotKind, &t.kind, sizeof t.kind) &&
-                 guest.Read(slot + na::kSlotAffiliation, &t.affiliation, sizeof t.affiliation) &&
-                 guest.Read(slot + na::kSlotActorId, &t.actor_id, sizeof t.actor_id) &&
-                 guest.Read(slot + ba::kTargetSlotFlags, &t.flags, sizeof t.flags) &&
-                 guest.Read(slot + ba::kTargetSlotPos, t.place.data(), sizeof t.place);
-        return t;
-    }
-    // Row 4 probe 2 (read only): the first actor named Enemy_Mob* that is not our own form, on every game (probe 1 looked
-    // for exactly "Enemy_Moblin" and found none on A). Each line: its name, its place, our Link's, and its slots 0-3.
-    static constexpr std::uint32_t kProbeLines = 60;
-    static constexpr std::uint64_t kProbeEvery = 120;  // (2 s at 60 frames)
-    static std::string ActorNameText(CoopPuppet::Guest& guest, std::uint64_t actor) {
-        std::uint64_t text = 0;
-        std::array<char, 48> buf{};
-        if (!guest.Read(actor + CoopFairy::addr::kActorName, &text, sizeof text) || text == 0 ||
-            !guest.Read(text, buf.data(), buf.size() - 1)) {
-            return {};
-        }
-        return std::string(buf.data());
-    }
-    static std::string PlaceText(CoopPuppet::Guest& guest, std::uint64_t actor) {
-        std::array<float, 3> p{};
-        if (actor == 0 || !guest.Read(actor + CoopPuppet::addr::kActorPosition, p.data(), sizeof p)) {
-            return "unread";
-        }
-        char text[64];
-        std::snprintf(text, sizeof text, "(%.2f, %.2f, %.2f)", static_cast<double>(p[0]), static_cast<double>(p[1]),
-                      static_cast<double>(p[2]));
-        return text;
-    }
-    void ProbeMoblin(CoopPuppet::Guest& guest, std::uint64_t main) {
-        if (probe_lines_ >= kProbeLines) {
-            return;
-        }
-        if (probe_moblin_ != 0 && (probe_moblin_ == form_ || !CoopFairy::ActorPresent(guest, probe_moblin_))) {
-            probe_moblin_ = 0;
-        }
-        if (probe_moblin_ == 0) {
-            if (frames_ % kFindEveryFrames != 1) {
-                return;
-            }
-            std::string enemies;  // (the Enemy_* names on the list, said once per new set)
-            std::string name;
-            probe_moblin_ = 0;
-            CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
-                if (!CoopFairy::ActorPresent(guest, a)) {
-                    return false;
-                }
-                const std::string n = ActorNameText(guest, a);
-                if (n.rfind("Enemy_", 0) == 0 && enemies.size() < 400) {
-                    enemies += (enemies.empty() ? "" : ", ") + n + (a == form_ ? " (our form)" : "");
-                }
-                if (probe_moblin_ == 0 && a != form_ && n.rfind("Enemy_Mob", 0) == 0) {
-                    probe_moblin_ = a;
-                    name = n;
-                }
-                return false;
-            });
-            if (enemies != probe_enemies_) {
-                probe_enemies_ = enemies;
-                ++probe_lines_;
-                Say("probe: enemies on the list: " + (enemies.empty() ? std::string("none") : enemies));
-            }
-            probe_have_ = false;
-            probe_name_ = name;
-            if (probe_moblin_ == 0) {
-                return;
-            }
-        }
-        ef::SlotsSeen now;
-        for (std::uint32_t n = 0; n < ef::kProbeSlots; ++n) {
-            now[n] = ReadSlotSeen(guest, probe_moblin_, n);
-        }
-        if (!ef::ProbeLineDue(probe_have_, ef::SameShape(now, probe_last_), frames_ - probe_at_, kProbeEvery)) {
-            return;
-        }
-        probe_have_ = true;
-        probe_last_ = now;
-        probe_at_ = frames_;
-        ++probe_lines_;
-        std::uint32_t link_id = 0;
-        guest.Read(link_ + CoopFormAnchor::addr::kActorId, &link_id, sizeof link_id);
-        Say("probe: " + probe_name_ + " " + Hex(probe_moblin_) + " at " + PlaceText(guest, probe_moblin_) +
-            ", our Link (id " + Hex(link_id) + ") at " + PlaceText(guest, link_) + ", our form " + Hex(form_) +
-            "; target slots: " + ef::ProbeText(now));
-    }
-
     // Step 1 (read-only): the form's Target slots 0-3 at the first ask of each move of this form (N2's data).
     void NoteSlots(CoopPuppet::Guest& guest, std::int32_t verb, std::string_view variant) {
         const std::string what = VerbText(verb, variant);
@@ -1193,6 +1090,28 @@ private:
     }
     // Step 2 (runtime gate, row 361's own rule): write `place` into slot kAimSlot ONLY when it already holds a place;
     // a slot is never turned on by us (no flag written, no actor). True: the place is in.
+    // Row 4: the other players' bodies on our game (their puppets: CoopPuppet_*, CoopNative_*), their places.
+    static constexpr float kFoeReachM = 8.0f;  // (ef::Driver's kRushAheadM: the charge's own length)
+    static constexpr std::uint64_t kFoeEveryFrames = 10;
+    static std::vector<std::array<float, 3>> OtherBodies(CoopPuppet::Guest& guest, std::uint64_t main) {
+        std::vector<std::array<float, 3>> out;
+        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+            std::uint64_t text = 0;
+            std::array<char, 12> name{};
+            if (CoopFairy::ActorPresent(guest, a) && guest.Read(a + CoopFairy::addr::kActorName, &text, sizeof text) &&
+                text != 0 && guest.Read(text, name.data(), 11)) {
+                const std::string_view n(name.data());
+                std::array<float, 3> at{};
+                if ((n.starts_with("CoopPuppet_") || n.starts_with("CoopNative_")) &&
+                    guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+                    out.push_back(at);
+                }
+            }
+            return out.size() >= 64;
+        });
+        return out;
+    }
+
     bool PutAimPlace(CoopPuppet::Guest& guest, const TargetSlot& t, const std::array<float, 3>& place) {
         return t.HoldsPlace() && guest.Write(t.place_at, place.data(), sizeof place);
     }
@@ -1224,6 +1143,21 @@ private:
             sy = s.move_y;
             strip_open = s.strip_open;
         }
+        // Row 4: with no lock-on, the moves aim at the nearest other player in reach (ef::NearestFoe), found again on a
+        // press and every kFoeEveryFrames (a press the Driver keeps for a move's end is asked on a later frame).
+        if (lock_at_ || form_ == 0) {
+            foe_at_.reset();
+        } else if (p.attack || p.attack2 || p.special || frames_ % kFoeEveryFrames == 0) {
+            const auto was = foe_at_;
+            foe_at_ = ef::NearestFoe(form_at_, OtherBodies(guest, main), kFoeReachM);
+            if (foe_at_.has_value() != was.has_value() && foe_noted_ < 8) {
+                ++foe_noted_;
+                Say(foe_at_ ? "form aim: no lock-on, moves aim at the nearest player (" + Fixed((*foe_at_)[0]) + ", " +
+                                  Fixed((*foe_at_)[1]) + ", " + Fixed((*foe_at_)[2]) + ")"
+                            : std::string("form aim: no player in reach, moves go ahead"));
+            }
+        }
+        p.foe_at = foe_at_;
         if (!ef::FormMayMove(life_)) {
             // design-form-damage D1 (G1): the form is dying: nothing asked, the presses above and any PvP flinch dropped.
             s.hit.store(false, std::memory_order_release);
@@ -1562,6 +1496,8 @@ private:
     CoopFormAnchor::FirstAnchor first_{anchor_};
     std::uint64_t key_ = 0;
     std::uint64_t form_ = 0;
+    std::optional<std::array<float, 3>> foe_at_;  // row 4: the nearest other player in reach (no lock-on)
+    std::uint32_t foe_noted_ = 0;
     std::uint64_t bsa_ = 0;
     std::array<float, 3> form_at_{};
     ef::FormLife life_;    // design-form-damage D1: the form's own life (read only)
@@ -1745,13 +1681,6 @@ private:
     std::uint64_t lock_actor_ = 0;
     std::uint32_t lock_id_ = 0;
     int lock_noted_ = 0;
-    std::uint64_t probe_moblin_ = 0;  // row 4 probe: the plain Moblin watched (read only)
-    ef::SlotsSeen probe_last_{};
-    bool probe_have_ = false;
-    std::uint32_t probe_lines_ = 0;
-    std::uint64_t probe_at_ = 0;
-    std::string probe_name_;
-    std::string probe_enemies_;
     std::set<std::string> slots_noted_;  // P3 step 1: the moves whose first ask logged the Target slots (this form)
     int aim_noted_ = 0;                  // P3: the "slot 0 <- lock-on place" lines
     std::uint64_t kept_hidden_frames_ = 0;  // form to form: frames Link was kept hidden with no form (phase 4)

@@ -2799,29 +2799,36 @@ TEST_CASE("enemy forms: row 510 F2: a Link gone clears every 'in a form' value a
     CHECK(s.form_life_now.load() == -1);
 }
 
-TEST_CASE("Row 4 probe: a slot line is logged on a shape change, not on a moved place") {
+TEST_CASE("Row 4: with no lock-on the rush aims at the nearest other player in reach") {
     namespace ef = CoopEnemyForms;
-    ef::SlotsSeen a{};
-    a[0] = {.read = true, .kind = 2, .affiliation = 3, .actor_id = 0x1a2, .flags = 0x3, .place = {1.f, 2.f, 3.f}};
-    ef::SlotsSeen b = a;
-    b[0].place = {5.f, 6.f, 7.f};
-    CHECK(ef::SameShape(a, b));  // (the place moves every frame)
-    b[0].flags = 0x1;
-    CHECK_FALSE(ef::SameShape(a, b));
-    b = a;
-    b[2].read = true;
-    CHECK_FALSE(ef::SameShape(a, b));
-    ef::SlotsSeen c{};
-    c[1].kind = 9;  // (an unread slot's bytes are not compared)
-    CHECK(ef::SameShape(ef::SlotsSeen{}, c));
-    CHECK(ef::ProbeText(a) ==
-          "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; s2 unread; s3 unread");
-}
-
-TEST_CASE("row 4 probe 2: a line on a new or changed shape, else one every so often") {
-    namespace ef = CoopEnemyForms;
-    CHECK(ef::ProbeLineDue(false, true, 0, 120));
-    CHECK(ef::ProbeLineDue(true, false, 1, 120));
-    CHECK_FALSE(ef::ProbeLineDue(true, true, 119, 120));
-    CHECK(ef::ProbeLineDue(true, true, 120, 120));
+    const std::array<float, 3> form{0.f, 0.f, 0.f};
+    // NearestFoe: the nearest within reach on the ground; none past it.
+    const std::vector<std::array<float, 3>> bodies{{6.f, 0.f, 0.f}, {0.f, 1.f, 3.f}, {20.f, 0.f, 0.f}};
+    const auto foe = ef::NearestFoe(form, bodies, 8.f);
+    REQUIRE(foe.has_value());
+    CHECK((*foe)[2] == doctest::Approx(3.f));
+    CHECK_FALSE(ef::NearestFoe(form, {{{20.f, 0.f, 0.f}}}, 8.f).has_value());
+    // A parked twin 500 m up at the same x, z (nearer on the ground) is skipped.
+    const auto live = ef::NearestFoe(form, {{{0.f, 500.f, 1.f}}, {{0.f, 0.f, 2.f}}}, 8.f);
+    REQUIRE(live.has_value());
+    CHECK((*live)[1] == doctest::Approx(0.f));
+    // The Moblin's RushAttack, a foe off Link's facing, no lock-on: the place goes through the foe, 8 m out.
+    const ef::Kind& k = Row("CoopForm_Moblin");
+    ef::Driver d(k);
+    ef::Pad p = LinkPad(0.0f, 1.5707964f);  // (Link faces +x)
+    p.attack = true;
+    p.foe_at = std::array<float, 3>{0.f, 0.f, 3.f};
+    const std::array<float, 3> at = p.link_at;
+    auto m = d.Step(p, 1);
+    REQUIRE(m);
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] == doctest::Approx(at[0]).epsilon(0.001));
+    CHECK((*m->place)[2] - at[2] == doctest::Approx(8.f));
+    // A lock-on wins over the nearest player.
+    ef::Driver e(k);
+    p.lock_at = std::array<float, 3>{at[0] - 4.f, 0.f, at[2]};
+    m = e.Step(p, 1);
+    REQUIRE(m);
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] - at[0] == doctest::Approx(-8.f));
 }

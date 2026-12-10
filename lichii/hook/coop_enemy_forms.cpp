@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 
 namespace CoopEnemyForms {
 
@@ -373,12 +372,14 @@ std::optional<Move> Driver::Ability(const Ask& a, std::uint64_t frames, const Pa
     m.start_over = (last_ability_ == a.verb && last_variant_ == a.variant) || VariantSwitch(a.verb, a.variant);
     if (kind_->places) {
         // At Link's lock-on target (ZL), as the enemy's own AI puts its foe there, else just ahead of his facing.
-        m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM);
+        // (row 4: with no lock-on, the nearest other player in reach, as a lock)
+        const std::optional<std::array<float, 3>>& aim = pad.lock_at ? pad.lock_at : pad.foe_at;
+        m.place = aim ? *aim : Ahead(pad, kAbilityAheadM);
         if (a.verb == verb::kRushAttack) {
             m.place = Ahead(pad, kRushAheadM);
-            if (pad.lock_at) {
+            if (aim) {
                 // (through the lock-on target, kRushAheadM from Link at least: the charge runs on past the foe)
-                const auto& t = *pad.lock_at;
+                const auto& t = *aim;
                 const float dx = t[0] - pad.link_at[0];
                 const float dz = t[2] - pad.link_at[2];
                 const float d = std::sqrt(dx * dx + dz * dz);
@@ -1046,25 +1047,6 @@ void StrayAsks::Reset() {
     }
     total_.store(0, std::memory_order_relaxed);
     said_ = 0;
-}
-
-std::string ProbeText(const SlotsSeen& slots) {
-    std::string line;
-    for (std::size_t n = 0; n < kProbeSlots; ++n) {
-        const SlotSeen& t = slots[n];
-        char text[160];
-        if (!t.read) {
-            std::snprintf(text, sizeof text, "s%zu unread", n);
-        } else {
-            std::snprintf(text, sizeof text, "s%zu kind %u aff %u id %#x flags %#x place (%.2f, %.2f, %.2f)", n,
-                          static_cast<unsigned>(t.kind), static_cast<unsigned>(t.affiliation), t.actor_id, t.flags,
-                          static_cast<double>(t.place[0]), static_cast<double>(t.place[1]),
-                          static_cast<double>(t.place[2]));
-        }
-        line += text;
-        if (n + 1 < kProbeSlots) line += "; ";
-    }
-    return line;
 }
 
 }  // namespace CoopEnemyForms

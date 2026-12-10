@@ -20,7 +20,6 @@
 
 #include <array>
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -291,6 +290,29 @@ constexpr std::optional<std::size_t> VariantIndex(std::string_view name) {
     return std::nullopt;
 }
 
+// Row 4: the nearest of the other players' bodies (their puppets on our game) within `max_m` of `from` on the ground
+// (x, z), none when none is that near. A body more than kFoeMaxDyM above or below is skipped: a player's parked twin
+// (a native player's donor or copy, a hidden puppet) stands 500 m off on y at the same x, z. With no lock-on the form's moves aim at it, so the charge runs at the player in
+// reach, not at a spot ahead of the hidden Link (NEXT2-28: a RushAttack 45 degrees off ran into a wall for 360 frames).
+inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>& from,
+                                                      const std::vector<std::array<float, 3>>& bodies, float max_m) {
+    constexpr float kFoeMaxDyM = 5.0f;
+    std::optional<std::array<float, 3>> best;
+    float best_d2 = max_m * max_m;
+    for (const auto& b : bodies) {
+        const float dy = b[1] - from[1];
+        if (dy * dy > kFoeMaxDyM * kFoeMaxDyM) continue;
+        const float dx = b[0] - from[0];
+        const float dz = b[2] - from[2];
+        const float d2 = dx * dx + dz * dz;
+        if (d2 <= best_d2) {
+            best_d2 = d2;
+            best = b;
+        }
+    }
+    return best;
+}
+
 struct Pad {
     bool attack = false;   // B or Y, this frame's press
     bool attack2 = false;  // X, this frame's press (design-form-actions-all P1)
@@ -337,6 +359,8 @@ struct Pad {
     std::optional<float> facing_yaw;
     // Link's lock-on target's place (design-forms-control-452 P3): an attack, A or R move goes at it.
     std::optional<std::array<float, 3>> lock_at;
+    // Row 4: with no lock_at, the nearest other player's body in reach (NearestFoe): moves aim at it as at a lock.
+    std::optional<std::array<float, 3>> foe_at;
     // design-forms-pvp-hit P2: a PvP strike on our form was applied since the last frame (CoopEnemyFormsGame::
     // AskReaction): the body's small-hit reaction (verb::kInterruptSmallHit) is asked, as the game asks it of a hit
     // enemy, ahead of any press or locomotion.
@@ -1006,38 +1030,6 @@ void ClearFormShared(S& s) {
     s.form_actor.store(0, std::memory_order_release);
     s.form_life.store(0, std::memory_order_release);
     s.form_life_now.store(-1, std::memory_order_release);
-}
-
-// Row 4 probe (read only): what a plain Moblin's own Target slots hold while it chases a Link, so a form's slot can
-// later be filled the same way. Per slot: the kind byte (+0x12a, 2 = an actor), the affiliation byte (+0xdf, 3 Player,
-// 1 Enemy), the target's actor id (+0x18), the flags (+0x120, bit 1 = a place) and the place (+0xe0). Nothing is
-// written. A line is logged when a slot's shape (all but the place) changes; the place moves every frame.
-struct SlotSeen {
-    bool read = false;
-    std::uint8_t kind = 0;
-    std::uint8_t affiliation = 0;
-    std::uint32_t actor_id = 0;
-    std::uint32_t flags = 0;
-    std::array<float, 3> place{};
-};
-inline constexpr std::size_t kProbeSlots = 4;
-using SlotsSeen = std::array<SlotSeen, kProbeSlots>;
-constexpr bool SameShape(const SlotSeen& a, const SlotSeen& b) {
-    return a.read == b.read && (!a.read || (a.kind == b.kind && a.affiliation == b.affiliation &&
-                                            a.actor_id == b.actor_id && a.flags == b.flags));
-}
-constexpr bool SameShape(const SlotsSeen& a, const SlotsSeen& b) {
-    for (std::size_t n = 0; n < kProbeSlots; ++n) {
-        if (!SameShape(a[n], b[n])) return false;
-    }
-    return true;
-}
-// "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; ..."
-std::string ProbeText(const SlotsSeen& slots);
-// Row 4 probe 2: a line when the slots first show or change shape, else one every `every` frames (the places and the
-// actor's chase show over time).
-constexpr bool ProbeLineDue(bool have, bool same_shape, std::uint64_t since, std::uint64_t every) {
-    return !have || !same_shape || since >= every;
 }
 
 }  // namespace CoopEnemyForms
