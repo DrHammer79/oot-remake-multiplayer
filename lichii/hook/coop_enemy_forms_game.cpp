@@ -43,6 +43,9 @@
 #include "coop_form_grab.h"
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
 #include "coop_life_gauge.h"
+#include "coop_hv_mode.h"
+#include "coop_hv_side.h"
+#include "coop_hv_side_game.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
@@ -1090,11 +1093,29 @@ private:
     }
     // Step 2 (runtime gate, row 361's own rule): write `place` into slot kAimSlot ONLY when it already holds a place;
     // a slot is never turned on by us (no flag written, no actor). True: the place is in.
-    // Row 4: the other players' bodies on our game (their puppets: CoopPuppet_*, CoopNative_*), their places.
+    // Row 4: the other players' bodies on our game, their places. Heroes vs Villains on: only the other side's
+    // (CoopHvSide::AimAt), each player's drawn body (Director::LivePvpAimActor, else LiveSeenActor). Off: every
+    // other player's puppet (CoopPuppet_*, CoopNative_*).
     static constexpr float kFoeReachM = 8.0f;  // (ef::Driver's kRushAheadM: the charge's own length)
     static constexpr std::uint64_t kFoeEveryFrames = 10;
     static std::vector<std::array<float, 3>> OtherBodies(CoopPuppet::Guest& guest, std::uint64_t main) {
         std::vector<std::array<float, 3>> out;
+        const coop::protocol::HvSettings hv = CoopHvMode::InForce();
+        if (hv.on) {
+            const coop::protocol::HvSide mine = CoopHvSideGame::MySide();
+            const auto& director = CoopPuppet::TheDirector();
+            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+                if (!CoopHvSide::AimAt(hv, mine, CoopHvSideGame::SideOf(n))) continue;
+                std::uint64_t a = director.LivePvpAimActor(n);
+                if (a == 0) a = director.LiveSeenActor(n);
+                std::array<float, 3> at{};
+                if (a != 0 && CoopFairy::ActorPresent(guest, a) &&
+                    guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+                    out.push_back(at);
+                }
+            }
+            return out;
+        }
         CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
             std::uint64_t text = 0;
             std::array<char, 12> name{};

@@ -96,6 +96,10 @@ bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, c
 // (Row 4 R4 2026-12-09: with /pvp off a Hero's sword on a Villain's form copy was dropped as "PvP off").
 bool PvpFor(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
+// Whether an enemy form played on this game (`mine`) aims its moves at `other`'s body with no lock-on (Row 4
+// 2026-12-09, ef::NearestFoe): with the mode on, only at the other side (never a teammate); off, at any player.
+bool AimAt(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
+
 // "3:05" for 185 seconds.
 std::string Clock(std::uint16_t seconds);
 
