@@ -307,7 +307,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     if (form_rows && std::all_of(form_rows->begin(), form_rows->end(), [](float v) { return std::isfinite(v); })) {
         form_rows_ = form_rows;
     }
-    place_at_ = LeadPlace(form_at_, form_rows_);
+    const std::optional<float> aim = std::exchange(aim_set_, std::nullopt);
+    place_at_ = aim ? AimPlace(form_at_, *aim) : LeadPlace(form_at_, form_rows_);
     if (form_ != was) {
         // fix-493 R4.2: form end or swap with the window on: off, nothing eaten, NO call here (a form end leaves Link
         // on the ground state, MoveState's leave path sees Ours(); a swap's new form asks Free by MoveState's own ask).
@@ -490,6 +491,21 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         }
     }
     return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Anchor::PlaceAim(CoopPuppet::Guest& guest, float yaw) {
+    if (form_ == 0 || link_ == 0 || !placed_ || !std::isfinite(yaw) || ground_.On() || ground_.Closing()) {
+        return std::nullopt;
+    }
+    place_at_ = AimPlace(form_at_, yaw);
+    if (!guest.Write(link_ + kActorPosition, place_at_.data(), sizeof place_at_)) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call c;
+    c.function = main_ + CoopPuppet::addr::kSetMatrix;
+    c.x[0] = link_;
+    c.x[1] = 0;
+    return c;
 }
 
 void Anchor::Answer(std::uint64_t result) {
