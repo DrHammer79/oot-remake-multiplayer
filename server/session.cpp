@@ -2860,7 +2860,7 @@ void Session::note_attack(Object& o, std::uint16_t epoch, const ObjectState& sam
   o.attack_read = read;
 }
 
-std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, std::uint64_t now_us) {
+std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, std::uint64_t now_us, TurnNote* note) {
   if (config_.boss_turn_us == 0 || o.root) return std::nullopt;
   if (!in_fight(o, now_us)) {
     o.fight_began = 0;
@@ -2868,7 +2868,11 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   }
   if (o.fight_began == 0) o.fight_began = stamp(now_us);
   const std::uint64_t turn_began = std::max(o.fight_began, o.changed_at);
-  if (now_us - turn_began < config_.boss_turn_us) return std::nullopt;
+  // design-boss-part-targets S2: a boss's row (boss_turns.hpp): attack ends and least time with one owner. Every boss
+  // not listed, and a plain enemy, keep today's rule (1 attack end, boss_turn_us).
+  const TurnRule rule = o.boss ? turn_rule(o.actor, config_.boss_turn_us, config_.boss_turn_table)
+                               : TurnRule{1, config_.boss_turn_us, false};
+  if (now_us - turn_began < rule.min_us) return std::nullopt;
   // A plain enemy (ai-turns): only a kind its owner's game lists (takes_turns: the hook's big melee kinds), and at
   // most one move per enemy_turn_gap_us (report 138's shuttle).
   if (!o.boss && (!o.takes_turns.contains(owner) || now_us - turn_began < config_.enemy_turn_gap_us)) {
@@ -2877,10 +2881,31 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   // Only right where its own attack ended in its owner's game (boss_turn_edge_us): never in an attack or in a
   // reaction's tail (Phantom Ganon's SmallDamage into 'Run'), never in a phase with no attack, and never for an
   // owner that reads no attacks. An edge older than the turn (the old owner's) does not count.
-  if (!o.attack_read || o.attacking || o.attack_ended_at == 0 || o.attack_ended_at < turn_began ||
-      now_us - o.attack_ended_at > config_.boss_turn_edge_us) {
-    return std::nullopt;
+  const auto edge = [&](const Object& x) {
+    return x.attack_read && !x.attacking && x.attack_ended_at != 0 && x.attack_ended_at >= turn_began &&
+           now_us - x.attack_ended_at <= config_.boss_turn_edge_us;
+  };
+  bool part_edge = false;
+  std::uint32_t ends = o.attack_ends;
+  if (o.boss && rule.part_edges) {
+    // S3 (Bongo Bongo): an attack end of a plain part (one that follows the root's owner) is the group's, read against
+    // the ROOT's turn start; never while any plain part is mid-attack or was hit lately (the calm test of the part).
+    for (const ObjectId& id : o.members) {
+      const auto m = objects_.find(id);
+      if (m == objects_.end() || m->second.own_owner || m->second.removed) continue;
+      const Object& p = m->second;
+      if (p.attack_read && p.attacking) return std::nullopt;
+      if (p.hit_at != 0 && now_us - p.hit_at < config_.boss_turn_quiet_us) return std::nullopt;
+      if (!p.owner || *p.owner != owner) continue;  // not handed on with the root yet: another game's samples
+      ends += p.attack_ends;
+      if (edge(p)) part_edge = true;
+    }
   }
+  const bool own_edge = edge(o);
+  if (!own_edge && !part_edge) return std::nullopt;
+  if (o.attack_read && o.attacking) return std::nullopt;  // (a part's edge in the body's own attack)
+  if (ends < rule.attack_ends_per_turn) return std::nullopt;  // S2: the row's count (counted since the owner changed)
+  if (note != nullptr) *note = TurnNote{!own_edge, ends, rule.attack_ends_per_turn};
   // A calm moment: nobody hit it lately, and it is not dying or in a cutscene.
   if (owner_hit_lately(o, now_us)) return std::nullopt;
   if (o.hit_at != 0 && now_us - o.hit_at < config_.boss_turn_quiet_us) return std::nullopt;
@@ -3624,17 +3649,22 @@ void Session::run_ownership(std::uint64_t now_us) {
     // breath aimed at each in turn). Every other enemy too, among the players
     // near it, of the kinds the hook lists (takes_turns), under next_turn's caps (a mob would shuttle, report 138).
     if (o.boss || (config_.enemy_turns && !o.fish)) {
-      if (auto next = next_turn(o, owner, now_us)) {
+      TurnNote note;
+      if (auto next = next_turn(o, owner, now_us, &note)) {
         ++(o.boss ? stats_.boss_turns : stats_.enemy_turns);
         // One line per turn (proof runs read it: a turn passes only at "its attack ended").
         const auto from = connections_.find(owner);
         const auto to = connections_.find(*next);
         if (o.boss && from != connections_.end() && to != connections_.end()) {  // (plain enemies: counted only)
           log("boss turns: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
-              std::to_string(from->second.number) + ": its attack ended: to player " +
-              std::to_string(to->second.number) + " (turn " + std::to_string(stats_.boss_turns) + ")");
+              std::to_string(from->second.number) + ": " +
+              (note.part_edge ? "a part's attack ended" : "its attack ended") + ": to player " +
+              std::to_string(to->second.number) + " (turn " + std::to_string(stats_.boss_turns) + ")" +
+              (note.per_turn > 1 ? " (attack " + std::to_string(note.attack_ends) + " of " +
+                                       std::to_string(note.per_turn) + ")"
+                                 : std::string()));
         }
-        ask_handover(oid, o, *next, now_us, "a turn: its attack ended");
+        ask_handover(oid, o, *next, now_us, note.part_edge ? "a turn: a part's attack ended" : "a turn: its attack ended");
         if (o.ask) o.ask->turn = true;  // no hitter cooldown from a turn (hitter_changed_at)
         continue;
       }
