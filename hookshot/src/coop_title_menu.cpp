@@ -1183,12 +1183,19 @@ SaveListRefresh::Action SaveListRefresh::Step(const Input& in) {
     }
     if (asked_) {
         if (in.manager && !in.busy && in.state == kRead) {
-            asked_ = false;
+            asked_ = false, slow_ = false;
             return Action::done;
         }
-        if (in.now_ms - asked_ms_ >= kGiveUpMs) {
-            asked_ = false;
-            return Action::gave_up;
+        if (in.now_ms - asked_ms_ < kSlowMs) {
+            return Action::none;
+        }
+        if (in.manager && !in.busy && in.state == 0) {
+            asked_ = false, slow_ = false;   // (idle, cleared: the read never ran; a later switch asks again)
+            return Action::stopped;
+        }
+        if (!slow_) {
+            slow_ = true;   // (a slow disk: still reading, its end arranges the title as any done does)
+            return Action::slow;
         }
         return Action::none;
     }
