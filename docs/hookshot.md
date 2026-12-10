@@ -494,6 +494,12 @@ the heap's top (StaticScreenHeap ends 0x1080166a88; the 10.7 KB block ended 3004
 SystemLoadList_00 1722 KB, then the question SystemSaveLoad_00 1253 KB and SystemWindow_00 105 KB (both seen made
 together with the list at the title). Live total after the free: 23889 KB, so 5355 KB free in all, 3080 KB needed.
 
+On Longshot v4: `patches-v4/0043-coop-v4-charsel-screens-free.patch`, a `replace` site `coop.screens.charselFree` on the
+same `mov x19, x0` (f_809e1670 +0x18; Longshot names the function `saves.screenLoad`), its handler
+`hos_coop_site_charsel_free` in host/coop_bridge.c the same guard with `game_call` (the name lookup, then the unload
+f_80e64720), build e0f3ccfa only. The v4 game's logs give the same heap numbers (StaticScreenHeap 29244 KB, CoopTalk_00
+1293, CoopFormSwap_00 748, CharacterMenu_00 2991), so the same crash and the same margin.
+
 ## Emulator and Hookshot players together
 
 Yes, by design. Both run main `e0f3ccfaf50065ae` with the same co-op code, so positions, actor names, flag hashes and scene names are the same; both send the same `HELLO` with the same protocol version to the same `coop_server`, which compares only the game build. Proof (4) below checks it.

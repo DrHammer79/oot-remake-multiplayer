@@ -263,7 +263,7 @@ jobs:
         run: python tools/hookshot/tests/test_cmdbuf_slot_guard.py -v
       - name: Loading screen kept (Longshot patch 0079, rows 516 to 518) tests
         run: python tools/hookshot/tests/test_loading_fade_keep.py -v
-      - name: Character Select's closed screens freed (Longshot patch 0086, crash-0140-13) tests
+      - name: Character Select's closed screens freed (Longshot patch 0086, patches-v4 0043, crash-0140-13) tests
         run: python tools/hookshot/tests/test_charsel_screens_free.py -v
       - name: This PC's pad numbers (Longshot patch 0050, patches-v4 0029) tests
         run: python tools/hookshot/tests/test_pad_numbers.py -v
