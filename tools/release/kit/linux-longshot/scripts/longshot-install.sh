@@ -471,18 +471,23 @@ squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place
     [[ -n $program && -f $2/mods/coop-puppet/coop_puppet.json ]] && squadala_enable_mod "$program" "$2" "$3" coop-puppet
     return 0
 }
+# fix-v4-pack-missing-0141: why this start has no pack, handed to the game by start.sh as SQUADALA_PACK_WHY (the module's
+# "no puppet pack at ..." line says it: a problem report carries no line of this window). Empty: none said.
+SQUADALA_PACK_WHY=
 squadala_pack_make() {
-    SQUADALA_PACK_MADE=0
+    SQUADALA_PACK_MADE=0 SQUADALA_PACK_WHY=
     local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
     # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
     [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
     if [[ ! -f $tool/build.py ]]; then
         say "  No puppet pack: this kit has no pack tool ($tool/build.py). The other players show as names only."
+        SQUADALA_PACK_WHY='this kit has no pack tool (data/tools/puppet_pack/build.py)'
         return 0
     fi
     py=$(squadala_pack_python) || {
         say "  No puppet pack this time (no python3 on this PC): the other players show as names only. The next start tries again."
+        SQUADALA_PACK_WHY='no python3 on this PC (the pack tool needs it)'
         return 0
     }
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
@@ -506,8 +511,11 @@ squadala_pack_make() {
     rm -f "$rc"
     { "$py" -I -B -u "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
             --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
-            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | sed 's/^/    /'   # (the make's own exit code, not sed's)
+            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | tee "$kit/data/pack-make.log" | sed 's/^/    /'   # (the make's own exit code, not sed's)
     if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
+        local last
+        last=$(grep -v '^[[:space:]]*$' "$kit/data/pack-make.log" 2>/dev/null | tail -n 1 | cut -c1-160) || last=
+        SQUADALA_PACK_WHY="the make failed (code $(cat "$rc" 2>/dev/null || echo '?'))${last:+; it said: $last}"
         rm -f "$rc"
         rm -rf "$new"
         if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
@@ -520,12 +528,14 @@ squadala_pack_make() {
     if [[ -e $mod ]] && ! mv "$mod" "$old"; then
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place (is a file in it held open?): the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but the pack in place could not be moved aside (a file in it held open?)'
         return 0
     fi
     if ! mv "$new" "$mod"; then
         [[ -e $old ]] && mv "$old" "$mod"
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place: the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but it could not be put in place (a rename failed)'
         return 0
     fi
     rm -rf "$old"
