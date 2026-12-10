@@ -27,6 +27,11 @@ CoopClipboard::Done Nothing() {
     return d;
 }
 
+// A job that throws (an OS call the C++ runtime turns into an exception).
+CoopClipboard::Done Throwing() {
+    throw std::runtime_error("x");
+}
+
 }  // namespace
 
 TEST_CASE("clipboard jobs: a paste that blocks returns at once, the text arrives later") {
@@ -64,7 +69,7 @@ TEST_CASE("clipboard jobs: run in order, an unread clipboard and a throwing job 
         order += "b";
         return Nothing();   // (OpenClipboard never opened: nothing)
     });
-    const auto c = jobs.Add([]() -> CoopClipboard::Done { throw std::runtime_error("x"); });
+    const auto c = jobs.Add(Throwing);
     const auto dc = WaitFor(jobs, c);
     REQUIRE(dc.has_value());
     CHECK_FALSE(dc->ok);
