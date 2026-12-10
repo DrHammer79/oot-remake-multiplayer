@@ -348,6 +348,17 @@ Check ($d1 -match 'C:\\Users\\<user>\\game' -and $d1 -notmatch 'Testuser' -and $
 Check ($d2 -notmatch 'frame line' -and $d2 -notmatch 'GPU / driver') 'another reason gets none'
 Check ((Test-ProblemSendZip $dlZip 'Testuser' 'TESTPC-01') -eq '') 'the device-lost zip passes the gate'
 
+# tooling-devlost-send-0141: an unclean-*.txt record with 'log_tail_device_lost: yes' is sent like a crash record (once); any other is not
+[System.IO.File]::WriteAllText((Join-Path $pend 'unclean-20261122T120000Z.txt'), "reason: ended without a clean exit`r`nrun_id: 66666666666666666666666666666666`r`nlog_tail_device_lost: yes`r`n")
+[System.IO.File]::WriteAllText((Join-Path $pend 'unclean-20261122T130000Z.txt'), "reason: ended without a clean exit`r`nrun_id: 66666666666666666666666666666666`r`nlog_tail_device_lost: no`r`n")
+$ucZip = Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TESTPC-01'
+$uf = if ($ucZip) { Read-ZipText $ucZip } else { @{} }
+$u1 = "$($uf['crash-record-1.txt'])"
+Check (@($uf.Keys | Where-Object { $_ -like 'crash-record-*' }).Count -eq 1 -and $u1.StartsWith('unclean-20261122T120000Z.txt')) 'an unclean record with log_tail_device_lost: yes is sent; the one with no is not'
+Check ($u1 -match 'frame line 45 ' -and $u1 -match 'GPU / driver lines: 1' -and $u1 -notmatch 'Testuser' -and $u1 -notmatch '192\.168\.7\.8') 'with the log lines and the GPU line, masked'
+Check ((Test-ProblemSendZip $ucZip 'Testuser' 'TESTPC-01') -eq '') 'its zip passes the gate'
+Check ($null -eq (Add-ProblemSendReport $kit 'kit: x' @($dlLog) @($game) 'Testuser' 'TESTPC-01')) 'and is never sent twice'
+
 # The player's note (design-auto-report-description-0141, Windows): "What happened?" after a sent crash report
 $kit3 = Join-Path $tmp 'kit3'
 New-Item -ItemType Directory -Path (Join-Path $kit3 'logs') -Force | Out-Null
