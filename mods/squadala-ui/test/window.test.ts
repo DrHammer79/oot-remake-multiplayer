@@ -115,6 +115,7 @@ export default {
     const t = game.ui.text();
     assert.ok(t.includes("Co-op is not running in this game") && t.includes("Squadala kit"), `the plain note: ${t}`);
     assert.ok(!t.includes("Connecting to co-op..."), "no endless connecting");
+    assert.equal(game.logs.filter((l) => l.text.includes("no co-op module answered")).length, 1, "one log line, once");
     const pipe = game.ipc.attempts.map((a) => a.endpoint).find((e) => e.startsWith("pipe:"))!;
     game.ipc.listen(pipe, (conn) => {
       const f = new Frames();
