@@ -231,6 +231,12 @@ kit_run_game() {
     if [[ -f $LOGS/game-output.log ]] && (($(stat -c %s -- "$LOGS/game-output.log" 2>/dev/null || echo 0) > 20971520)); then
         mv -f -- "$LOGS/game-output.log" "$LOGS/game-output.1.log" 2>/dev/null || true
     fi
+    # (fix-deck-no-mp-menu: where this game's output starts, so whether co-op was in it is read after it)
+    local coop_from=0 coop_stamp=$LOGS/.game-start
+    if ((${v4:-0})); then
+        coop_from=$(stat -c %s -- "$LOGS/game-output.log" 2>/dev/null) || coop_from=0
+        : >"$coop_stamp" 2>/dev/null || true
+    fi
     if kit_tty; then
         # Row 433: from a terminal the game logs to the terminal alone (Longshot writes logs/longshot_log.txt only when its
         # stderr goes nowhere: host/hos_main.c, a tty is the console), so --logs found no game log. The same lines into
@@ -249,6 +255,10 @@ kit_run_game() {
     if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
         "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" after-game-bg >/dev/null 2>&1 9>&- || true
     fi
+    if ((${v4:-0} && code != restart_code)); then
+        squadala_coop_after_game "$LOGS" "$coop_from" "$coop_stamp" "$(squadala_game_dir || true)"
+    fi
+    rm -f -- "$coop_stamp"
     if ((code == restart_code)); then
         say "The game's menu asked for a restart: start-squadala.sh starts again${restart_args[*]:+ (${restart_args[*]})}."
         # (the lock let go and its file closed, so the start below takes it anew as at any start)
@@ -264,6 +274,7 @@ kit_run_game() {
 # --- 3 and 4 on the player's Longshot 4 ----------------------------------------------------------
 if ((v4)); then
     kit_clean_env
+    squadala_coop_last_say "$LOGS"
     install_args=()
     for ((i = 0; i < ${#build_args[@]}; i++)); do
         case ${build_args[i]} in
