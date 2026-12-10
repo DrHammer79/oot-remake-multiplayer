@@ -14,6 +14,8 @@
 #   bash start-squadala.sh --fsr4              AMD FSR 4 and its native AA: builds the game with it (--no-fsr4: without
 #                                              it again; AMD's Linux library is yours to put beside the game)
 #   bash start-squadala.sh --no-update         no update check this time
+#   bash start-squadala.sh --local 2|3|4       local co-op on this PC: a game window and a controller per player, game 1
+#                                              hosts, the others join it (start-squadala-local-coop.sh; Longshot 4 kits)
 #   bash start-squadala.sh --logs              collect the logs for a bug report, start nothing
 #   bash start-squadala.sh --pack              make the puppet pack again (how you see the others), start nothing
 #   bash start-squadala.sh --problem-reports send|nosend|on|off   send problem reports after games (or not); local
@@ -48,13 +50,16 @@ while (($#)); do
         --pack) pack_only=1 ;;
         --game | --exefs | --jobs) build_args+=("$1" "${2-}"); shift ;;
         --rebuild | --check-only | --dlss | --no-dlss | --fsr4 | --no-fsr4) build_args+=("$1") ;;
+        --local)   # (start-squadala-local-coop.sh sets OOT_COOP_LOCAL_PLAYERS itself; exported, so an update's restart keeps it)
+            case ${2-} in 2 | 3 | 4) export OOT_COOP_LOCAL_PLAYERS=$2 ;; *) fail 'Use: --local 2, 3 or 4' ;; esac
+            shift ;;
         --problem-reports)
             pr_py=$DATA/builder/image/usr/python/bin/python3
             [[ -x $pr_py ]] || pr_py=$(command -v python3 || true)
             [[ -n $pr_py ]] || fail 'Problem reports need Python 3 (python3), which this PC does not have.'
             case ${2-} in send | nosend | on | off) ;; *) fail 'Use: --problem-reports send, nosend, on or off' ;; esac
             exec "$pr_py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" "$2" ;;
-        -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "Unknown option: $1 (bash start-squadala.sh --help lists them)" ;;
     esac
     shift
@@ -296,7 +301,10 @@ if ((v4)); then
     if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
         "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" at-start || true
     fi
-    step 'Starting the game: Host or Join in its menu (Multiplayer)'
+    case ${OOT_COOP_LOCAL_PLAYERS-} in
+        2 | 3 | 4) step "Starting local co-op: $OOT_COOP_LOCAL_PLAYERS games, game 1 hosts and the others join it" ;;
+        *) step 'Starting the game: Host or Join in its menu (Multiplayer)' ;;
+    esac
     export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA LONGSHOT_CACHE=$SQUADALA_CACHE
     kit_window_env
     kit_steam_input_hint
@@ -321,7 +329,28 @@ if ((v4)); then
             unset LICHII_COOP_SELF_TUNIC
         fi
     fi
-    export OOT_COOP_KIT_START=1 OOT_COOP_RESTART_LOOP=1
+    # Local co-op (design-linux-local-coop P1): 2 to 4 games of this build, each its own profile and controller, game 1
+    # hosting (scripts/local-coop.sh). Asked for only by start-squadala-local-coop.sh / --local / OOT_COOP_LOCAL_PLAYERS:
+    # a solo start never comes in here. Steam Deck's Game Mode shows one window at a time: the solo game there.
+    export OOT_COOP_KIT_START=1
+    if [[ -f $KIT/scripts/local-coop.sh ]]; then
+        . "$KIT/scripts/local-coop.sh"
+        if local_n=$(local_coop_wanted); then
+            if local_coop_gamescope; then
+                warn 'Local co-op on one Steam Deck needs Desktop Mode (or a docked screen in Desktop Mode): Game Mode shows one game window at a time. This start opens one game.'
+            else
+                code=0 LOCAL_COOP_SOLO=
+                local_coop_start "$local_n" || code=$?
+                if [[ -z $LOCAL_COOP_SOLO ]]; then   # (LOCAL_COOP_SOLO=1: it said why it could not start; the solo game below)
+                    if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
+                        "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" after-game-bg >/dev/null 2>&1 9>&- || true
+                    fi
+                    exit "$code"
+                fi
+            fi
+        fi
+    fi
+    export OOT_COOP_RESTART_LOOP=1
     cd "${SQUADALA_PROGRAM%/*}"
     kit_run_game "$SQUADALA_PROGRAM" play --profile "$SQUADALA_PROFILE" --output user
 fi
@@ -396,6 +425,8 @@ if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
     "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" at-start || true
 fi
 step 'Starting the game: Host or Join in its menu (Multiplayer)'
+[[ ${OOT_COOP_LOCAL_PLAYERS-} == [234] ]] &&
+    warn 'Local co-op on Linux needs a Longshot 4 kit (the one with scripts/squadala-builders.json): this kit starts one game.'
 kit_clean_env
 export LONGSHOT_NO_UPDATE_CHECK=1 OOT_COOP_KIT=$DATA
 kit_window_env
