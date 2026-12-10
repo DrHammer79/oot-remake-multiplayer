@@ -108,6 +108,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(LinkEffect{0, kLinkEffectEnd, "DinFire"});
   all.push_back(Emote{2, 5});
   all.push_back(Emote{0, 1});
+  all.push_back(PlayerName{2, "Zelda"});
   all.push_back(PlayerLook{0, {}});
   all.push_back(PlayerLook{3, {{0, 0xC83020}, {4, 0x2050FF}, {63, 0}}});
   all.push_back(DropSpawn{0, kMadeId, "Graveyard", "Obj_Rupee_Green", {1.0f, 2.0f, 3.0f}, 123456789, drop_spawn::owned});
