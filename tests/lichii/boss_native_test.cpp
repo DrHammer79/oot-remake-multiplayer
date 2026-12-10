@@ -5612,3 +5612,77 @@ TEST_CASE("native boss: fix-boss-hold-multiverb: an owner's chain back to the sa
     CHECK(HeldChainThenOwn(t, {5, 6, 5}, 5) == std::vector<std::uint32_t>{6, 5});
     CHECK(t.Totals().part_held_already == 1);
 }
+
+// fix-enemy-move-not-taken-0141 (rows 543, 548): a copy whose own AI asks the put move on (changed 0) takes the slot
+// first every frame (OnActionVerb lets that repeat through, the game runs it), so our put of the same move was answered
+// busy on every retry and every heal: "asked again 3 times, not taken" while the copy ran it.
+TEST_CASE("native boss: fix-enemy-move-not-taken: its own AI asks the owner's move on: no heal, nothing given up") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    for (int i = 0; i < Table::kBusyAsks; ++i) {  // (row 211's retries, all busy: put_action is 233, not taken)
+        REQUIRE(FramesToAsk(t, g, 2) > 0);
+        CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    }
+    int asks = 0;
+    for (std::uint64_t i = 0; i < 10 * Table::kHealSteps; ++i) {
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // its repeat: the game runs it
+        if (t.Step(g, false, 0, kMain)) {
+            ++asks;
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    CHECK(asks == 0);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().heal_own_runs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-move-not-taken: a heal answered busy by its own ask of that move is taken, not said") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    for (int i = 0; i < Table::kBusyAsks; ++i) {
+        REQUIRE(FramesToAsk(t, g, 2) > 0);
+        CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    }
+    t.TakeNotes();
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal (its AI asked nothing for 30 frames)
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // this frame its AI asks it on first
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    CHECK(t.Totals().action_busy_own_runs == 1);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_given_up == 0);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("not taken") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-move-not-taken: the owner's next move answered busy by its repeat of the old one "
+          "goes in next frame") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 40, addr::kActionTaken);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // its repeat of the put move runs
+    const BossAction next = PlainAction(41, true);
+    t.Receive(kActor, BossBsa{3, 2, next, {BossChange{3, next}}});
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 41);
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));  // its repeat of 40 took the slot this frame
+    CHECK(t.Totals().action_busy_own_runs == 0);                   // (another move: not running)
+    // Next frame its repeat of 40 waits (answered taken, the game not called), and 41 goes in.
+    CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+    CHECK(t.Totals().own_repeats_held == 1);
+    c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 41);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    // Taken: its repeats of 41 run again, nothing held.
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(41, kNode), false, false));
+    CHECK(t.Totals().own_repeats_held == 1);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
+}
