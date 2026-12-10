@@ -51,6 +51,7 @@
 #include "coop_flags.h"
 #include "coop_puppet.h"
 #include "coop_svc.h"
+#include "coop_frame_top.h"
 
 namespace CoopBoss {
 namespace {
@@ -736,6 +737,8 @@ void OnEvent(const coop::net::Event& event) {
         // it gets its beaten set at a scene outside the boss's (coop_boss_beaten.h, coop_hook.cpp).
         if (const auto room = CoopBossBeaten::ProvenDeath(event.message);
             room && CoopBossBeaten::TheRecord().Add(*room)) {
+            // fix-283: the slow presents of the next 10 s say which part of our frame work (coop_frame_top.h)
+            CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::boss_kill, CoopFrameTop::NowUs());
             LOG_INFO(Core, "coop: boss: the group beat the boss of room {}: kept for this session", *room);
         }
     }

@@ -147,6 +147,7 @@
 #include "coop_pack_notice.h"
 #include "coop_frame_clock.h"
 #include "coop_frame_cost.h"
+#include "coop_frame_top.h"
 #include "coop_original.h"
 #include "coop_profile_mods.h"
 #include "coop_start_merge.h"
@@ -5249,17 +5250,30 @@ COOP_HOOKSHOT_EXPORT void hos_coop_frame(void* ctx, int site) {
     // Row 283: co-op's own share of a slow frame, said at most once in 5 s (coop_frame_cost.h). Per thread: the sites
     // may come from more than one of the game's threads.
     thread_local CoopFrameCost::Tally cost;
+    // fix-283-final-blow-frames: which part (CoopFrameTop marks in the frame work), said for each slow present in the
+    // 10 s after a boss kill or our Link's event start (coop_frame_top.h).
+    thread_local std::uint64_t last_present_us = 0;
     const auto began = std::chrono::steady_clock::now();
-    CoopExportGuard::Guard(guard_site, [&] {
-        CoopHookshot::Frame(ctx, site);
-    });
-    const auto ended = std::chrono::steady_clock::now();
     const auto us = [](std::chrono::steady_clock::time_point t) {
         return static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count());
     };
-    if (auto line = cost.Note(site, us(ended) - us(began), us(ended))) {
+    CoopFrameTop::ThreadMarks().Begin(us(began));
+    CoopExportGuard::Guard(guard_site, [&] {
+        CoopHookshot::Frame(ctx, site);
+    });
+    const auto ended = std::chrono::steady_clock::now();
+    const CoopFrameTop::Top top = CoopFrameTop::ThreadMarks().End(us(ended));
+    if (auto line = cost.Note(site, us(ended) - us(began), us(ended), top.name, top.us)) {
         LOG_INFO(Core, "{}", *line);
+    }
+    if (site == HOS_COOP_SITE_PRESENT) {
+        // The present's interval: from the last present call's start to this one's (one call a present).
+        const std::uint64_t frame_us = last_present_us != 0 ? us(began) - last_present_us : 0;
+        last_present_us = us(began);
+        if (auto line = CoopFrameTop::TheWindow().Note(frame_us, us(ended) - us(began), top, us(ended))) {
+            LOG_INFO(Core, "coop: {}", *line);
+        }
     }
 }
 COOP_HOOKSHOT_EXPORT uint32_t hos_coop_hold(uint64_t component, uint32_t bits) {
