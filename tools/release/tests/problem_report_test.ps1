@@ -94,7 +94,8 @@ foreach ($l in @(
     '[hos host] coop: stuck load: the load has run 30 s',
     '[hos host] coop: net: lost the link, no packets from the server for 10 s',
     '[hos host] coop: lift: Pot has no Liftable, refused',
-    '[hos host] coop: owner: the owner''s move for Pot was not taken')) { Check (Test-ProblemLine $l) "still a problem: $l" }
+    '[hos host] coop: owner: the owner''s move for Pot was not taken',
+    '[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)')) { Check (Test-ProblemLine $l) "still a problem: $l" }
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: actors: unfailing wrongness')) 'the words are whole words'

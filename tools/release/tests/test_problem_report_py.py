@@ -101,7 +101,8 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: stuck load: the load has run 30 s",
                      "[hos host] coop: net: lost the link, no packets from the server for 10 s",
                      "[hos host] coop: lift: Pot has no Liftable, refused",
-                     "[hos host] coop: owner: the owner's move for Pot was not taken"]:
+                     "[hos host] coop: owner: the owner's move for Pot was not taken",
+                     "[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)"]:
             self.assertTrue(pr.is_problem(line), line)
 
     def test_lock_line_one_largest_0141(self):
