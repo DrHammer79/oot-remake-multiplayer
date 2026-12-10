@@ -1984,7 +1984,8 @@ void Init(bool coop_on) {
 // public rooms are heard and handed to it, as the pause menu's browser lists them. g_mutex.
 bool g_finding = false;
 void RefreshFound(std::uint64_t now) {
-    const bool want = (g_shown || g_native) && g_menu.page() == CoopPauseMenu::Page::kFind;
+    const bool want = (g_shown || g_native) && (g_menu.page() == CoopPauseMenu::Page::kFind ||
+                                                g_menu.page() == CoopPauseMenu::Page::kFindOptions);   // (P2: its options page keeps the list fresh)
     if (!want) {
         if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
         g_finding = false;
@@ -3167,7 +3168,8 @@ bool TestMenu(const std::string& page) {
             {"set-controls", CoopPauseMenu::Page::kSetControls}, {"set-map", CoopPauseMenu::Page::kSetMap},
             {"set-hosting", CoopPauseMenu::Page::kSetHosting}, {"set-game", CoopPauseMenu::Page::kSetGame},
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
-            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty}};
+            {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
+            {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {
             if (which == word) {
