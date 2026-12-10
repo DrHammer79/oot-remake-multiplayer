@@ -60,6 +60,8 @@ std::array<std::uint64_t, kPicturePanes.size()> g_hidden_layout{};
 std::atomic<unsigned> g_hidden_state{0};   // g_hidden for the bridge's state and OurInputOff (any thread; review B2)
 ScreenCache g_cache;
 std::uint64_t g_layer = 0;                 // the layer of kMenuLayerTag, looked up once per menu (0: not yet)
+int g_pouch_was = -1, g_pouch_page = -1;   // the + menu's display type we replaced and its page (PouchPlan; -1 none)
+std::atomic<bool> g_look_model{false};     // Settings and look's Link shows (LookModel, the pages' update)
 MenuKind g_kind = MenuKind::kNone;         // OnScreen's menu last time
 bool g_free = false;                       // this update: in force, not failed, no hold held after the release
 bool g_watch = false;                      // this update: in force and the manager read (screens read, lines per open)
@@ -564,6 +566,33 @@ void SayOtherHolds(const Snapshot& s) {
     }
 }
 
+// The + menu's 3D model under a running world (PouchPlan, coop_pause_world.h): type 4 asked with the game's own call
+// while the world runs under the + / - menu, the page's own given back if it stops with the menu still on that page.
+// One line per call.
+void Pouch(void* ctx, bool live, MenuKind kind) {
+    const bool menu = kind == MenuKind::kMenu;
+    const std::uint64_t mgr = menu ? Read64(Base() + kPlusManager) : 0;
+    const std::uint64_t holder = mgr != 0 ? Read64(mgr + kPlusPouch) : 0;
+    std::int32_t type = -1;
+    if (holder == 0 || !Read(holder + kPouchType, &type, sizeof type)) type = -1;
+    const PouchOut out = PouchPlan(PouchIn{live, menu, g_look_model.load(std::memory_order_relaxed), menu ? PlusPage() : -1,
+                                           type, g_pouch_was, g_pouch_page});
+    g_pouch_was = out.was, g_pouch_page = out.was_page;
+    if (out.set < 0 || !CanCall()) return;
+    if (!Call2(ctx, Base() + kSetPouchType, holder, static_cast<std::uint64_t>(out.set))) {
+        g_pouch_was = g_pouch_page = -1;
+        return;
+    }
+    char line[200];
+    std::snprintf(line, sizeof line,
+                  out.set == kPouchNone
+                      ? "coop: pause world: page %d: the menu's model (display type %d) off while the world runs "
+                        "(type 4, as System: its model scene is the still picture)"
+                      : "coop: pause world: page %d: the world held again: the menu's model back (display type %d)",
+                  PlusPage(), out.set == kPouchNone ? type : out.set);
+    Log(line);
+}
+
 void LogFallback(const std::string& why) {
     if (std::exchange(g_fallback_logged, true)) return;
     Log("coop: pause world: " + why + ": menus pause the world as in 0.12.0 (fallback; said once a session)");
@@ -584,6 +613,7 @@ void Follow(void* ctx, bool runs, MenuKind kind) {
         std::string ignored;
         Picture(ctx, false, kind, ignored);
     }
+    Pouch(ctx, g_world_runs.load(), kind);
     if (runs && g_world_runs.load()) SayEpisode(ctx, kind, true);
 }
 
@@ -744,6 +774,10 @@ bool OurInputOff() noexcept {
     const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&
                               Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
     return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);
+}
+
+void LookModel(bool shown) noexcept {
+    g_look_model.store(shown, std::memory_order_relaxed);
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {

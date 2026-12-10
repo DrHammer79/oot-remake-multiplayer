@@ -6,6 +6,7 @@
 // tests drive Page and Probe themselves).
 #include "coop_i18n.h"
 #include "coop_pause_tab.h"
+#include "coop_pause_world.h"
 #include "coop_fresh.h"
 #include "coop_chat_history.h"
 #include "coop_list_pages.h"
@@ -1795,6 +1796,8 @@ void MenuModel(void* ctx, const Facts& f, bool want) {
     const std::uint64_t base = CoopRuntime::MainBase();
     const std::uint64_t manager = Read<std::uint64_t>(base + kMenuManager);
     const std::uint64_t obj = manager != 0 ? Read<std::uint64_t>(manager + kPouchObject) : 0;
+    // (fix-owner8-pause-live: while his Link shows, the live world's PouchPlan leaves the display type to us)
+    CoopPauseWorld::LookModel(want && obj != 0);
     if (obj == 0) {
         g_model = MenuModelState{};
         return;

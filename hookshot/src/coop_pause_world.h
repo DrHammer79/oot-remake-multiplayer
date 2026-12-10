@@ -349,6 +349,46 @@ inline constexpr std::uint64_t kPlusPage = 0x530;             // manager +: s32 
 inline constexpr std::uint64_t kPlusPouch = 0x4e8;            // manager +: -> the pouch actor's holder
 inline constexpr std::uint64_t kPouchType = 0x228;            // holder +: s32 its display type
 
+// Owner 12-09 (fix-owner8-pause-live): live only on System, a still on every other page. The + menu's 3D model (the
+// pouch actor) is what differs: f_80e01af0(holder, type) (main+0xde1af0, the page graph's
+// SeqOneShotSetPouchActorDisplayType; coop_pause_tab_module.cpp MenuModel) read 2026-12-09 with capstone on
+// dump/main.plain: types 0..3 (a model shown: 0 Equipment's Link, 1 Collection / Items) show layer 6 of the layer table
+// (main+0xde1ed8..0xde1ff0, SetLayerVisible's write under the layer's mutex) and set bit 1 of the layer registry's
+// +0x118 (`ldset` at main+0xde1f20: the menu's model scene); types 4 (System) and 5 hide the slots, hide layer 6
+// (main+0xde1ff4) and hide every visible layer of the menu's model tag through main+0xe7f810 (each by main+0x11745c0,
+// the layer-visible write; remembered in registry +0x110, +0x118 bit 0). So only System leaves the world's own view to
+// the layer the module shows (layer_on): the model scene's picture is the still the owner saw. design-pause-live-world
+// Q3 b, now on every page: while the world runs under the + / - menu, the module asks type 4 (none, as System) with the
+// game's own call, and gives the page's type back if the world stops with the menu still on that page. Settings and
+// look's Link (MenuModel asks type 0 for Customize Link) wins while it shows: nothing asked then.
+inline constexpr std::uint64_t kSetPouchType = 0xde1af0;      // main+: f_80e01af0(holder, type)
+inline constexpr int kPouchNone = 4;                          // System's: no model, the model scene off
+constexpr bool PouchShowsModel(int type) { return type >= 0 && type <= 3; }
+struct PouchIn {
+    bool live = false;        // the world runs under a menu kind kMenu (WorldRuns, this update)
+    bool menu = false;        // kind kMenu in front (the + / - menu)
+    bool look = false;        // Settings and look's Link shows (MenuModel): its type is its own
+    int page = -1;            // kPlusPage now
+    int type = -1;            // the holder's display type now (-1 unread)
+    int was = -1;             // the type we replaced (-1: nothing asked by us)
+    int was_page = -1;        // the page it was on
+};
+struct PouchOut {
+    int set = -1;             // call kSetPouchType with this (-1: no call)
+    int was = -1, was_page = -1;   // what to remember after
+};
+constexpr PouchOut PouchPlan(const PouchIn& in) {
+    if (in.look || !in.menu || in.type < 0) return PouchOut{};   // (the look's own, or no menu: forget, no call)
+    if (in.live) {
+        if (PouchShowsModel(in.type)) return PouchOut{kPouchNone, in.type, in.page};   // (a page change set its own again)
+        return PouchOut{-1, in.was, in.was_page};
+    }
+    // the world held again with the menu still up: the page's own model back, only on the page we asked on and only
+    // while our type is still in place (a page change set the new page's own)
+    if (in.was >= 0 && in.type == kPouchNone && in.page == in.was_page) return PouchOut{in.was, -1, -1};
+    return PouchOut{};
+}
+
 // design-pause-live-world C5 + review B1: the screen cache. Per table screen resolve ONCE (hash -> index, the game's
 // call) and keep its INDEX, screen pointer and layout; per update only reads: mgr+kUiMgrScreens, then per resolved
 // screen its slot screens[at] (compared with the cached pointer: a non-Resident screen can be freed and re-made outside a
@@ -411,6 +451,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept;
 bool WorldRuns() noexcept;
 // InputOff(WorldRuns(), the menu kind the world runs under): what both input-off wraps read. Any thread.
 bool OurInputOff() noexcept;
+// Settings and look's Link on the page (coop_pause_tab_module.cpp MenuModel): while true, PouchPlan leaves the menu's
+// display type to it. Any thread.
+void LookModel(bool shown) noexcept;
 // The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
 // on each screen's vtable and state, read from the game. Any thread.
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;
