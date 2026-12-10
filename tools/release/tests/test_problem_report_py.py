@@ -95,6 +95,10 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: lift: P2's copy is left to our Link's lift (carrying Pot), not asked: asked already in this lift (refused or ended)",
                      "[hos host] coop: drops: P2 Rupee lost, actor deleted",
                      "[hos host] coop: puppet: P2: create refused 10 times; trying again every 5 s",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a randomizer seed is served (its placements may hold other items)",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a mod's saved values list is served",
+                     "[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: No answer code found in what you copied",
+                     "[hos host] coop: puppet: P2 lift: our Link's lift would take it, but its game is known to refuse (carrying Pot): not left to the game, placed again (no rise, no ask)",
                      "[hos host] CRASH: [x1+00000] 00 11 22 33"]:
             self.assertFalse(pr.is_problem(line), line)
         for line in ["[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
@@ -105,6 +109,8 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: puppet: P2 real Player's poses, last 60 frames: 60 seen, 5 refused",
                      "[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)",
                      "[hos host] warning: coop: flags: a load window open for 12 s",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: no one-time list with heart lines",
+                     "[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: it could not be used",
                      "[hos host] CRASH: exception 0xc0000005 (read 0x8) at longshot.exe+0x1a2b3c",
                      "[hos host] CRASH: guest backtrace 0x1 0x2",
                      "[hos host] CRASH: host backtrace longshot.exe+0x10",

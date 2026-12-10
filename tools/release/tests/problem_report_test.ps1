@@ -88,6 +88,10 @@ foreach ($l in @(
     '[hos host] coop: lift: P2''s copy is left to our Link''s lift (carrying Pot), not asked: asked already in this lift (refused or ended)',
     '[hos host] coop: drops: P2 Rupee lost, actor deleted',
     '[hos host] coop: puppet: P2: create refused 10 times; trying again every 5 s',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a randomizer seed is served (its placements may hold other items)',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a mod''s saved values list is served',
+    '[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: No answer code found in what you copied',
+    '[hos host] coop: puppet: P2 lift: our Link''s lift would take it, but its game is known to refuse (carrying Pot): not left to the game, placed again (no rise, no ask)',
     '[hos host] CRASH: [x1+00000] 00 11 22 33')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
 foreach ($l in @(
     '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 5 refused',
@@ -105,6 +109,8 @@ foreach ($l in @(
     '[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit []',
     '[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit []: the launcher failed',
     '[hos host] coop: puppet: P2: create refused (most often the game does not know Octorok: no row); trying again each second',
+    '[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: no one-time list with heart lines',
+    '[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: it could not be used',
     '[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)')) { Check (Test-ProblemLine $l) "still a problem: $l" }
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'
