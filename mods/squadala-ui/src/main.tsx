@@ -19,6 +19,7 @@ import ipc from "longshot/ipc";
 import settingsHost from "longshot/settings-host";
 import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
+import { info as logInfo } from "longshot/log";
 import { action } from "longshot/input";
 import { ButtonPrompt, Canvas, Pressable, Scroll, Text, Window, mount, screen, styles } from "longshot/ui";
 import type { Mounted, UiNode } from "longshot/ui";
@@ -33,6 +34,12 @@ import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
 const MOD_VERSION = "0.1.0";
 const TITLE = "Squadala";
 const RETRY_SECONDS = 2;
+// Rounds of endpoints with no module answering before the window stops saying "Connecting" and says co-op is not in this
+// game (fix-linux-no-mp-menu-fr-0141): the module's endpoint is up within seconds of the game's start, so 10 rounds
+// (about 20 s) with none is a game with no module (the builder or Longshot started on its own, or the module did not load).
+const NO_MODULE_ROUNDS = 10;
+const NO_MODULE_NOTE = "Co-op is not running in this game. Start the game with the Squadala kit (Start Squadala): " +
+  "Longshot or the Squadala builder started on its own has no co-op.";
 const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
 const CHROME = 8;           // (virtual px the window's border adds round its body)
 
@@ -76,6 +83,7 @@ const state: State = {
 let conn: ReturnType<typeof ipc.connect> | null = null;
 let tried = 0;          // the endpoint tried now (endpoints()'s index)
 let waiting = false;    // between two rounds of endpoints
+let emptyRounds = 0;    // rounds since the last answer in which no endpoint answered (NO_MODULE_ROUNDS)
 let seq = 0;
 const backs = new Map<number, number>();   // a Back's seq: its tab
 
@@ -89,6 +97,11 @@ function connectNext(): void {
   if (tried >= list.length) {   // (none answered: again in a while; the module may not be up yet)
     tried = 0;
     waiting = true;
+    if (++emptyRounds === NO_MODULE_ROUNDS) {   // (once: the log line a player's log answers "was co-op in this game?" with)
+      logInfo(`squadala: no co-op module answered at ${list.join(", ")} for ${NO_MODULE_ROUNDS * RETRY_SECONDS} s: ` +
+        "this game has no co-op (started without the kit, or the module did not load)");
+      render();
+    }
     return;
   }
   const c = ipc.connect(list[tried]);
@@ -143,6 +156,7 @@ function receive(m: FromModule): void {
   switch (m.t) {
     case "hello_r":
       state.connected = true;
+      emptyRounds = 0;
       state.mismatch = m.v !== VERSION;
       state.tabs = m.tabs;
       break;
@@ -198,7 +212,7 @@ function openLongshot(): void {
   try {
     settingsHost.open();
   } catch (e) {
-    console.log(`squadala: Longshot's menu did not open: ${e}`);
+    logInfo(`squadala: Longshot's menu did not open: ${e}`);
   }
 }
 
@@ -209,7 +223,7 @@ function answer(yes: boolean): void {
   if (!q) return;
   send({ t: "restart", answer: yes ? "yes" : "no" });
   if (yes && q.how === "longshot") {
-    modsHost.restartToApply().catch((e: unknown) => console.log(`squadala: the restart was not taken: ${e}`));
+    modsHost.restartToApply().catch((e: unknown) => logInfo(`squadala: the restart was not taken: ${e}`));
   }
   render();
 }
@@ -295,7 +309,8 @@ function Squadala(_: { v: number }): UiNode {
           sendRect();
         }
       }}>
-        {!state.connected ? <Text style={s.note}>Connecting to co-op...</Text>
+        {!state.connected
+          ? <Text style={s.note}>{emptyRounds >= NO_MODULE_ROUNDS ? NO_MODULE_NOTE : "Connecting to co-op..."}</Text>
           : state.mismatch ? <Text style={s.note}>Squadala needs its matching game build.</Text>
           : state.question ? <QuestionView text={state.question.text} />
           : <Tabs titles={state.tabs} selected={state.tab} onChange={(i) => openWindow(i, false)}>
