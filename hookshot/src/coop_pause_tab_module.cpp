@@ -2732,6 +2732,14 @@ CoopShowStep::Fade g_minus_note_vis;   // row 379: FadeVisible (shown as last se
 // is kept hidden (LookMinusPage). 0: an older pack, none.
 std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
 bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
+// Owner8 (12-09, "our native tabs are all not aligned properly"): the list's card as a plain picture of our page,
+// pause_menu.py's P_CoopCard_00 (a copy of the card's own picture P_BG_00, laid round the rows with even margins),
+// stored hidden; shown while the list shows (g_minus_card_want). The System page's card drawn through its capture
+// (MinusKeys' card, C_Base_00 / P_Base_00) is not fitted with the menu on a window narrower than 16:9 (local co-op's
+// 960 x 1032: about 0.84 of its size against the rows, the first row above it): with this pane found it is never
+// shown. 0: an older pack, the captured card as before.
+std::uint64_t g_minus_card = 0;     // its pane in our page's part (LookMinusPage, before LookMinusKeys). g_mutex
+CoopShowStep::Fade g_minus_card_vis;   // FadeVisible (shown as last set)
 // Row 370: the list's ZL / ZR keys as MinusWords last said: the list pages (its heading's `paged`, read before
 // BottomHeading, which shows no heading of words: "Chat  Page 3/3" is not drawn, its keys are). g_mutex
 bool g_minus_keys_want = false;
@@ -2887,12 +2895,16 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
         for (const std::uint64_t q : card_others) k.hide.push_back(q), SetVisible(ctx, q, false);
     }
     const bool picture_off = card_others.size() == std::size(kCardOthers);   // (never the card with the picture on it)
-    if (k.card[0] == 0 || k.card[1] == 0 || !picture_off) {   // (no card: the keys alone, in the game's place)
+    // (owner8: our own card, g_minus_card, stands for the captured one, which is then always hidden with the rest)
+    if (k.card[0] == 0 || k.card[1] == 0 || !picture_off || g_minus_card != 0) {   // (no card: the keys alone)
         for (const std::uint64_t q : k.card) {
             if (q != 0) k.hide.push_back(q), SetVisible(ctx, q, false);
         }
         k.card = {};
-        LOG_INFO(Core, "coop: pause tab: the - menu's page: no card in its controller picture: the list on the backdrop");
+        LOG_INFO(Core, "coop: pause tab: the - menu's page: {}",
+                 g_minus_card != 0 ? "the list's card is our page's own (P_CoopCard_00), the controller picture's "
+                                     "captured card hidden"
+                                   : "no card in its controller picture: the list on the backdrop");
     }
     const float drop = k.card[0] != 0 ? kCardDrop : 0.0f;   // (the card centred on the rows: kCardDrop)
     PlacePaneY(ctx, picture, kPictureY - drop);
@@ -3028,6 +3040,8 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
                            : "lines not as the pack lays them: left in place");
     }
     g_minus_lines = {}, g_minus_line_alpha.fill(1.0f), g_minus_rows_set.fill(-1.0f);
+    g_minus_card = PaneIn(ctx, part, "P_CoopCard_00"), g_minus_card_vis = {};   // (owner8: before LookMinusKeys)
+    if (g_minus_card != 0) SetVisible(ctx, g_minus_card, false), g_minus_card_vis.shown = 0;
     LookMinusKeys(ctx, part);
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
     g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = {};
@@ -3260,6 +3274,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     // (and the list's card behind it while any line shows, ListCardShown)
     ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want,
                    g_minus_line_alpha[g_minus_keys_bare ? 1 : 0], g_minus_keys_which);
+    FadeVisible(ctx, g_minus_card, g_minus_card_vis, g_minus_card_want);   // (owner8: our own card, when the pack has it)
     // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
@@ -3745,6 +3760,7 @@ void ForgetCoopMenu(const char* why) {
     g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = {};
     g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = {};
     g_minus_column = 0, g_minus_column_vis = {};
+    g_minus_card = 0, g_minus_card_vis = {};
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
