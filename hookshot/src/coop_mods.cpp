@@ -27,6 +27,15 @@ bool Wanted(const Mod& m, const State& state) {
     return !m.folder_off && !state.IsOff(m.name);
 }
 
+void SetOffIn(State& state, const std::string& name, bool on) {
+    const auto at = std::find_if(state.off.begin(), state.off.end(), [&](const std::string& n) { return NameSame(n, name); });
+    if (on && at != state.off.end()) {
+        state.off.erase(at);
+    } else if (!on && at == state.off.end()) {
+        state.off.push_back(name);
+    }
+}
+
 // The mods in the tab's order: the state's, then the ones no list can name.
 std::vector<const Mod*> InOrder(const std::vector<Mod>& mods, const State& state) {
     std::vector<const Mod*> out;
@@ -105,6 +114,39 @@ void FolderRows(const CoopProfileMods::List& list, const std::vector<Mod>& mods,
     }
 }
 
+// Longshot v4 loads co-op's own packs (the puppet pack) where profile.json lists them, like any other mod: the last
+// entry wins a file two mods have. The state never names them (Normalize: internal), so IndexOrder ranks them under
+// every listed mod, or (profile.json with mods_recorded: default off) leaves them out; with "OoT Character Select"
+// listed BEFORE coop-puppet the module then took Character Select's size and actor tables as the ones the game reads,
+// while the game read coop-puppet's (the kit merged into it, merge_tables.py profile_order) and every puppet was refused
+// (lane-v4, mod order). Each own pack the game sees and the list names goes to its entry's place: after every mod
+// listed before it; one it lists off is not indexed. One it does not name keeps IndexOrder's place.
+std::vector<std::string> PlaceOwnPacks(std::vector<std::string> order, const CoopProfileMods::List& list,
+                                       const std::vector<Mod>& mods) {
+    const auto entry_of = [&](const std::string& name) -> std::ptrdiff_t {
+        for (const Mod& m : mods) {
+            if (!NameSame(m.name, name)) continue;
+            const std::string id = m.toml_id.empty() ? "local/" + m.name : m.toml_id;
+            for (std::size_t i = 0; i < list.entries.size(); ++i) {
+                if (list.entries[i].id == id) return static_cast<std::ptrdiff_t>(i);   // (the first entry counts)
+            }
+            return -1;
+        }
+        return -1;
+    };
+    for (const Mod& m : mods) {
+        if (!m.internal || m.folder_off || !(m.has_romfs || m.has_exefs)) continue;   // (IndexOrder: the game sees it)
+        const std::ptrdiff_t at = entry_of(m.name);
+        if (at < 0) continue;
+        order.erase(std::remove_if(order.begin(), order.end(), [&](const std::string& n) { return NameSame(n, m.name); }),
+                    order.end());
+        if (!list.entries[static_cast<std::size_t>(at)].on) continue;
+        auto pos = std::find_if(order.begin(), order.end(), [&](const std::string& n) { return entry_of(n) > at; });
+        order.insert(pos, m.name);
+    }
+    return order;
+}
+
 std::string RestartKey(const Mod& m, const Setting& s) {
     return m.manifest.id + "\n" + s.key;
 }
@@ -118,6 +160,7 @@ Loader::Loader(std::filesystem::path mods_root, Hooks hooks, Profile v4)
 
 void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
     const CoopProfileMods::List list = CoopProfileMods::Read(p4_.profile);
+    list_ = list;
     const bool was_ok = list_ok_;
     list_ok_ = list.ok;
     if (!list.ok) {
@@ -133,6 +176,35 @@ void Loader::ReadProfileLocked(std::vector<std::string>* problems) {
     }
     Normalize(state_, mods_);
     DropModuleOnlyLocked(state_);
+    ApplyAskedLocked();
+}
+
+void Loader::ApplyAskedLocked() {
+    std::vector<std::string> made;
+    for (auto it = asked_.begin(); it != asked_.end();) {
+        if (it->second != state_.IsOff(it->first)) {
+            made.push_back(IdOf(it->first));
+            it = asked_.erase(it);   // (profile.json has it now: the window made it, or the boot did)
+            continue;
+        }
+        SetOffIn(state_, it->first, it->second);
+        ++it;
+    }
+    // (made: the next start has nothing to make, and a later switch through the window must not be undone by it)
+    if (!made.empty() && list_ok_) {
+        (void)CoopProfileMods::ForgetAtStart(p4_.profile, made, nullptr);
+    }
+}
+
+bool Loader::ForgetAskLocked(const Mod& m, bool file) {
+    const auto same = [&](const std::pair<std::string, bool>& a) { return NameSame(a.first, m.name); };
+    const std::size_t before = asked_.size() + when_window_.size();
+    asked_.erase(std::remove_if(asked_.begin(), asked_.end(), same), asked_.end());
+    when_window_.erase(std::remove_if(when_window_.begin(), when_window_.end(), same), when_window_.end());
+    if (file) {
+        (void)CoopProfileMods::ForgetAtStart(p4_.profile, {IdOf(m.name)}, nullptr);
+    }
+    return asked_.size() + when_window_.size() != before;
 }
 
 bool Loader::ModuleOnlyLocked(const Mod& m) const {
@@ -220,6 +292,27 @@ void Loader::Start() {
         state_ = Load(root_, &problems);   // (v4: its settings; the order and switches are the profile's, below)
         if (v4_) {
             ReadProfileLocked(&problems);
+            // What AskOn saved for a start that the boot could not make (a confined game, a busy lock, a code mod):
+            // shown as asked and sent to a window that comes; the file stays until a boot makes it.
+            std::vector<std::string> made;
+            for (const CoopProfileMods::Switch& s : CoopProfileMods::ReadSwitches(p4_.profile)) {
+                for (const Mod& m : mods_) {
+                    if (IdOf(m.name) != s.id || ModuleOnlyLocked(m)) {
+                        continue;
+                    }
+                    if (s.on != state_.IsOff(m.name)) {
+                        if (list_ok_) made.push_back(s.id);   // (profile.json has it already: nothing left to ask)
+                        break;
+                    }
+                    asked_.emplace_back(m.name, s.on);
+                    when_window_.emplace_back(m.name, s.on);
+                    break;
+                }
+            }
+            if (!made.empty()) {
+                (void)CoopProfileMods::ForgetAtStart(p4_.profile, made, nullptr);
+            }
+            ApplyAskedLocked();
         }
         Normalize(state_, mods_);
         const Applied applied = v4_ ? Applied{} : LoadApplied(root_);
@@ -246,14 +339,17 @@ void Loader::Start() {
             // What this run uses: the list the game started with (the boot call kept it before v4's loader read the
             // file), as v3 read coop-mods.applied. No boot call (an older game): the list read now.
             State boot = state_;
-            if (std::optional<CoopProfileMods::List> b = p4_.boot_list ? p4_.boot_list() : std::nullopt;
-                b && b->ok) {
+            std::optional<CoopProfileMods::List> b = p4_.boot_list ? p4_.boot_list() : std::nullopt;
+            if (b && b->ok) {
                 FromList(*b, boot, nullptr);
                 FolderRows(*b, mods_, boot, nullptr);
                 Normalize(boot, mods_);
                 DropModuleOnlyLocked(boot);
+            } else {
+                b = list_;
             }
             files_now_ = IndexOrder(mods_, boot);
+            if (b->ok) files_now_ = PlaceOwnPacks(std::move(files_now_), *b, mods_);
         } else if (exe_reads_list_) {
             for (const auto& [name, files] : applied.on) {
                 files_now_.push_back(name);
@@ -451,7 +547,6 @@ std::vector<Row> Loader::Rows() const {
         std::string edit_why;
         const bool can_edit = !v4_ || CanEditLocked(&edit_why);
         r.can_switch = reachable && !pinned && (exe_reads_list_ || !GameSees(*m)) && can_edit && !ModuleOnlyLocked(*m);
-        r.can_move = reachable && exe_reads_list_ && can_edit;
         const int held = Held(*m);
         if (v4_ && p4_.edits != nullptr && p4_.edits->Pending(IdOf(m->name))) {
             r.note = kSavingLine;   // (its request waits for the window's answer)
@@ -523,7 +618,11 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
         if (ModuleOnlyLocked(*m)) {   // (no Longshot row: its own setting is the switch, never a request)
             return on ? true : fail(kModuleOnlyLine);
         }
-        if (on != state_.IsOff(m->name)) {
+        // (the player's switch is the last choice: an ask of the module's still waiting, for a window that comes or
+        // for the next start, is dropped, so neither the boot nor a queued request undoes it; the row is profile.json's
+        // again at the answer. With an ask the row showed the ask, so it is sent even when it looks as asked.)
+        const bool had_ask = ForgetAskLocked(*m, true);
+        if (!had_ask && on != state_.IsOff(m->name)) {
             return true;
         }
         p4_.edits->SetMods({{IdOf(m->name), on}});
@@ -540,6 +639,66 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
         state_.off.push_back(m->name);
     }
     return SaveLocked(problem);
+}
+
+bool Loader::AskOn(std::string_view name, bool on, std::string* problem) {
+    if (!v4_) {
+        return SetOn(name, on, problem);
+    }
+    std::string said;
+    {
+        const std::lock_guard lock(mutex_);
+        const Mod* m = Find(name);
+        const auto fail = [&](const char* why) {
+            if (problem != nullptr) {
+                *problem = why;
+            }
+            return false;
+        };
+        if (m == nullptr) {
+            return fail("There is no such mod (any more).");
+        }
+        if (!m->listable || m->folder_off) {
+            return fail("This mod is switched by its folder's name.");
+        }
+        if (!on && Pinned(m->name)) {
+            return fail(kPinnedNote);
+        }
+        if (!list_ok_) {
+            return fail(kUnreadableLine);
+        }
+        if (ModuleOnlyLocked(*m)) {   // (no Longshot row: its own setting is the switch, never a request)
+            return on ? true : fail(kModuleOnlyLine);
+        }
+        if (on != state_.IsOff(m->name)) {
+            return true;   // (as asked already: the list has it, or an earlier ask the rows show)
+        }
+        const std::string id = IdOf(m->name);
+        const bool window = p4_.edits != nullptr && CanEditLocked(nullptr);
+        (void)ForgetAskLocked(*m, window);   // (window: an older ask saved for the next start must not undo this one)
+        asked_.emplace_back(m->name, on);
+        SetOffIn(state_, m->name, on);
+        if (window) {
+            p4_.edits->SetMods({{id, on}});
+        } else {
+            // (no window that can edit now: the next start makes it, and a window that comes in this run does)
+            when_window_.emplace_back(m->name, on);
+            std::string error;
+            const std::string path = "mods/" + ToUtf8(m->folder.filename());
+            if (!CoopProfileMods::AskAtStart(p4_.profile, CoopProfileMods::Switch{id, path, on}, &error)) {
+                said = id + " is to be switched " + (on ? "on" : "off") +
+                       " at the next start, but " + error + ": switch it in Squadala's Mods tab";
+            } else {
+                said = id + " switched " + (on ? "on" : "off") +
+                       " for the next start (no Squadala window to make it now; the start makes it before the game "
+                       "reads the list)";
+            }
+        }
+    }
+    if (!said.empty()) {
+        Say(said);
+    }
+    return true;
 }
 
 bool Loader::Move(std::string_view name, int by, std::string* problem) {
@@ -689,6 +848,14 @@ std::vector<SharedValue> Loader::SharedValues() const {
     return out;
 }
 
+void Loader::KeepOwn(std::string_view id, std::string_view key) {
+    const std::lock_guard lock(mutex_);
+    std::string k = std::string(id) + "\n" + std::string(key);
+    if (std::find(keep_own_.begin(), keep_own_.end(), k) == keep_own_.end()) {
+        keep_own_.push_back(std::move(k));
+    }
+}
+
 void Loader::SetHostValues(std::optional<std::vector<SharedValue>> values) {
     std::vector<SettingFn> tell;
     std::vector<SharedValue> changed;
@@ -712,11 +879,13 @@ void Loader::SetHostValues(std::optional<std::vector<SharedValue>> values) {
             host_values_.reset();
         }
         // The host's values become this player's own too: a restart before joining again (or a game alone after it)
-        // plays the same seed instead of making one of its own.
+        // plays the same seed instead of making one of its own. Not a KeepOwn setting: its own value stays saved and
+        // counts again once the host's is gone.
         bool keep = false;
         for (const Mod& m : mods_) {
             for (const Setting& s : m.manifest.settings) {
-                if (HostSets(m, s) && ValueOf(m, s, state_) != Effective(m, s)) {
+                if (HostSets(m, s) && ValueOf(m, s, state_) != Effective(m, s) &&
+                    std::find(keep_own_.begin(), keep_own_.end(), RestartKey(m, s)) == keep_own_.end()) {
                     state_.settings[m.manifest.id][s.key] = Effective(m, s);
                     keep = true;
                 }
@@ -775,6 +944,7 @@ Restart Loader::RestartNeeded() const {
     std::vector<std::string> next;
     if (exe_reads_list_) {
         next = IndexOrder(mods_, state_);
+        if (v4_ && list_.ok) next = PlaceOwnPacks(std::move(next), list_, mods_);
     } else {
         for (const Mod& m : mods_) {
             if (GameSees(m)) {
@@ -913,6 +1083,13 @@ std::vector<std::string> Loader::PollEdits() {
         };
         for (const CoopModsEdits::Result& r : results) {
             again = true;   // (every answer: the rows show profile.json as it is now, made or not)
+            if (!r.ok) {   // (an AskOn the window did not make: the row is profile.json's again)
+                asked_.erase(std::remove_if(asked_.begin(), asked_.end(),
+                                            [&](const std::pair<std::string, bool>& a) {
+                                                return std::find(r.ids.begin(), r.ids.end(), IdOf(a.first)) != r.ids.end();
+                                            }),
+                             asked_.end());
+            }
             if (r.ok) {
                 read_only_.clear();
             } else if (r.why == "refused") {

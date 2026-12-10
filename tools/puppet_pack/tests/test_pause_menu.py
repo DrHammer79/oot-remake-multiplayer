@@ -152,6 +152,34 @@ class GuideKeyTest(unittest.TestCase):
         self.assertIn("keep the game's own guide", said[0])
 
 
+
+class CardTest(unittest.TestCase):
+    def test_owner8_the_lists_card_round_the_rows_with_even_margins_inside_the_page(self):
+        # owner8 (12-09: "our native tabs are all not aligned properly"): the list's card is our own plain picture
+        # (add_card), laid round the rows: the same margin left and right, the same top and bottom
+        x, y, w, h = pm.card_rect()
+        rows_top = pm.ROW_TOP + pm.ROW_SIZE[1] / 2.0
+        rows_bottom = pm.ROW_TOP + pm.ROW_STEP * (pm.ROWS - 1) - pm.ROW_SIZE[1] / 2.0
+        left, right = pm.ROW_X - pm.ROW_SIZE[0] / 2.0 - (x - w / 2.0), x + w / 2.0 - (pm.ROW_X + pm.ROW_SIZE[0] / 2.0)
+        top, bottom = y + h / 2.0 - rows_top, rows_bottom - (y - h / 2.0)
+        self.assertEqual((left, right), (pm.CARD_PAD[0], pm.CARD_PAD[0]))
+        self.assertEqual((top, bottom), (pm.CARD_PAD[1], pm.CARD_PAD[1]))
+        self.assertLess(y + h / 2.0, pm.COLUMN_TOP)                       # (under the strip's header band)
+        self.assertGreater(y - h / 2.0, pm.SCREEN_BOTTOM + pm.HELP_MARGIN)   # (clear of the footer's guide)
+        self.assertGreater(x - w / 2.0, -1330.0 + pm.COLUMN_WIDTH / 2.0)  # (clear of the buttons' column panel)
+        # the ZL / ZR icons beside the foot line (coop_pause_tab_module.cpp kKeyX: icon centres 90 outside the rows'
+        # ends at -490 and 1570, 108 wide) stand on the card
+        self.assertLess(x - w / 2.0, pm.ROW_X - pm.ROW_SIZE[0] / 2.0 - 70.0 - 54.0)
+        self.assertGreater(x + w / 2.0, pm.ROW_X + pm.ROW_SIZE[0] / 2.0 + 70.0 + 54.0)
+
+    def test_no_card_layout_the_list_keeps_the_captured_card(self):
+        said = []
+        d = system()
+        self.assertEqual(pm.with_card(d, None, log=said.append), d)
+        self.assertEqual(pm.with_card(d, b"not a layout", log=said.append), d)
+        self.assertEqual(len(said), 2)
+
+
 class MinusPageTest(unittest.TestCase):
     def test_the_minus_page_a_system_layout_part_where_a_shown_page_sits(self):
         p = pages()

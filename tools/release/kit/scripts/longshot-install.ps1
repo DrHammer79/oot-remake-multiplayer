@@ -662,6 +662,93 @@ function Enable-SquadalaMods([string]$Exe, [string]$ProfileDir, [string]$Cache, 
     return $on
 }
 
+# fix-native-tabs-cs (owner, 0.14.0-rc1 2026-12-08: an NPC pick on the Characters page said Snail's mod was needed):
+# Longshot 4.1 builds a mod's ExeFS code only once the player accepted it, a mod of the emulators' layout too (no
+# mod.toml: api loader/mod.rs plain_code_row; exefs.rs "not applied: it waits for the player to accept it"), so the code
+# patch of the Character Select copy the kit installs for the player was never in the game. The kit accepts the code of
+# ITS OWN copies ($Folders: Get-SquadalaKitModFolders, the pack's and Character Select's with the kit's stamp; a copy put
+# in by hand is the player's to accept in the Mods tab) as a launcher that asked the player itself does (modtool
+# cmd/allow.rs: `mod allow <id> --yes --sha256 <hash>`, no window, the yes bound to the code as it is now). The hash is
+# Longshot's own: `mod --profile <p> --output json installed` gives each row's "trust" ("asks") and "sha256" (state.rs:
+# a files row's code hash). Only folders with files in exefs\ are looked up; one line per id not accepted, the start goes
+# on. Run before the build, so this build has the code. Player N's profile gets player 1's trust.json (local-coop.ps1
+# Initialize-KitV4LocalProfile; a yes is bound to the copy's content, the same in player N's mirror). Returns how many.
+# fix-owner5b-u3 (review CHANGES 1 of fix-native-tabs-cs): the yes is the kit's only for the code the kit itself put in
+# its copy, not for whatever sits in the folder now (another .ips dropped into "mods\OoT Character Select\exefs" by
+# hand, a tool or a mod manager would be trusted silently, the very thing Longshot's window is for). The SHA-256 of the
+# kit's own code for $Folder, lower case: Character Select's pin code_sha256= (comma-separated; his release's .ips
+# without his customizer, as Complete-KitCharacterSelectFolder writes it: moves with release=), the pack's the kit's
+# charsel-native.ips (tools/puppet_pack/charsel/data, charsel_ui.write_code_patch copies it as it is; a test checks
+# the two agree). @() when none is pinned: nothing is accepted by the kit.
+$script:SquadalaPackCodeSha256 = 'e9e93e0b94d6946038455bc3767b149b479958fcfc17e3e381e41657cb691b5a'
+function Get-SquadalaKitCodeHashes([string]$Kit, [string]$Folder) {
+    if ($Folder -eq 'coop-puppet') { return @($script:SquadalaPackCodeSha256) }
+    if (-not $Kit -or -not (Get-Command Get-KitCharacterSelectPin -ErrorAction SilentlyContinue)) { return @() }
+    $op = Get-KitCharacterSelectPin $Kit
+    if (-not $op -or "$($op.folder)" -ne $Folder) { return @() }
+    return @("$($op.code_sha256)" -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ -match '^[0-9a-f]{64}$' })
+}
+# The files under $Dir\exefs (any depth) whose SHA-256 is not one of $Hashes, by their name under exefs.
+function Get-SquadalaForeignCode([string]$Dir, [string[]]$Hashes) {
+    $ex = Join-Path $Dir 'exefs'
+    $out = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $ex -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        $h = "$((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)".ToLowerInvariant()
+        if (@($Hashes) -notcontains $h) { $out += $f.FullName.Substring($ex.Length).TrimStart('\') }
+    }
+    return $out
+}
+function Approve-SquadalaKitModCode([string]$Exe, [string]$ProfileDir, [string]$Cache, [string[]]$Folders, [string]$Kit = '') {
+    $asking = @(@($Folders) | Where-Object { $_ -and @(Get-ChildItem -LiteralPath (Join-Path $ProfileDir "mods\$_\exefs") -File -ErrorAction SilentlyContinue).Count })
+    if (-not $asking.Count) { return 0 }
+    $r = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'installed') $Cache
+    $rows = $null
+    foreach ($l in @("$($r.Out)" -split "`n")) {
+        $t = $l.Trim()
+        if (-not $t.StartsWith('{')) { continue }
+        try { $j = $t | ConvertFrom-Json } catch { continue }
+        if ($j.result -and $null -ne $j.result.mods) { $rows = @($j.result.mods) }
+    }
+    if ($r.Code -ne 0 -or $null -eq $rows) {
+        Write-Host "  The code patches of the kit's mods could not be checked (Longshot.exe mod installed: exit $($r.Code)); if the Mods tab says one waits, accept it there." -ForegroundColor Yellow
+        return 0
+    }
+    $done = 0
+    foreach ($f in $asking) {
+        $id = Get-KitModId (Join-Path $ProfileDir 'mods') $f
+        $row = @($rows | Where-Object { $_ -and "$($_.id)" -ceq $id }) | Select-Object -First 1
+        if (-not $row -or -not $row.trust -or $row.trust.asks -ne $true) { continue }
+        $name = if ($f -eq 'coop-puppet') { 'co-op pack' } else { $f }
+        $foreign = @(Get-SquadalaForeignCode (Join-Path $ProfileDir "mods\$f") (Get-SquadalaKitCodeHashes $Kit $f))
+        if ($foreign.Count) {
+            Write-Host "  ${name}: its code patch waits to be accepted, and its exefs has code the kit did not put there ($($foreign -join ', ')): the kit leaves it to you; accept it in the Mods tab only if you trust it." -ForegroundColor Yellow
+            continue
+        }
+        $sha = "$($row.sha256)"
+        if (-not $sha) {
+            Write-Host "  ${name}: its code patch waits to be accepted and Longshot gave no hash of it: accept it in the Mods tab." -ForegroundColor Yellow
+            continue
+        }
+        $a = Invoke-SquadalaModTool $Exe @('mod', '--profile', $ProfileDir, '--output', 'json', 'allow', $id, '--yes', '--sha256', $sha) $Cache
+        if ($a.Code -eq 0) {
+            Write-Host "  ${name}: its code patch accepted (the kit installed it), so it is in this build" -ForegroundColor Green
+            $done++
+            continue
+        }
+        $code = ''; $text = ''
+        foreach ($l in @("$($a.Out)" -split "`n")) {
+            $t = $l.Trim()
+            if (-not $t.StartsWith('{')) { continue }
+            try { $j = $t | ConvertFrom-Json } catch { continue }
+            if ($j.error) { $code = "$($j.error.code)"; $text = "$($j.error.text)" }
+        }
+        if (-not $code) { $code = "exit $($a.Code)" }
+        if (-not $text) { $text = (("$($a.Err)" -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) -as [string]).Trim() }
+        Write-Host "  ${name}: its code patch was not accepted (${code}: ${text}). Accept it in the Mods tab." -ForegroundColor Yellow
+    }
+    return $done
+}
+
 # Character Select on Longshot 4 (design-v4-kit-mods P4): the 0.13 start's own step (kit-paths.ps1
 # Invoke-KitCharacterSelectStep: asked once, the Characters page for every kit, the NPC characters on the player's yes,
 # out after "Uninstall Character Select.bat", one copy) on the profile's mods folder, before the pack and the build so his
@@ -781,6 +868,26 @@ function Get-SquadalaV4LocalPlayers([string]$Kit, [switch]$Ask, [switch]$Restart
 
 # $AskLocal: the kit's own start (play.ps1: no OOT_COOP_TEST_KIT, not a restart), Get-SquadalaV4LocalPlayers -Ask.
 # $Restart: a restart from the game's menu (play.ps1 -RestartOf): one game, Get-SquadalaV4LocalPlayers -Restart.
+# Your own Link's tunic files in the profile's co-op pack before the game reads its mods (kit-paths.ps1 Set-KitSelfTunic
+# -Painted; the 0.13 start's Use-KitPuppetPack): green's own files (Tex/Angin_Tile_S_Alb, ...), on which the module
+# paints your colour. The game's start merge needs that tile to give a mod's Link models (Character Select's) co-op's
+# own tunic names (merge_tables.py merge_self_models, row 265); without it they name the game's shared tunic and your
+# own colour never shows on your Link, while the others see it (owner5c symptom 2: the v4 start never ran this step).
+# LICHII_COOP_SELF_TUNIC goes to the game as on 0.13. Returns the tunic put in, or ''.
+function Set-SquadalaSelfTunic([string]$ProfileDir, [switch]$Quiet) {
+    $packDir = Join-Path $ProfileDir 'mods\coop-puppet'
+    $self = ''
+    if ((Get-Command Set-KitSelfTunic -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $packDir 'coop_puppet.json') -PathType Leaf)) {
+        $want = if ($env:LICHII_COOP_TUNICS -match '^(0|off)$') { '' } else { $env:LICHII_COOP_COLOR }
+        $self = Set-KitSelfTunic $packDir $want -Painted
+    }
+    if ($self) {
+        $env:LICHII_COOP_SELF_TUNIC = $self
+        if (-not $Quiet) { Write-Host "  Your Link: the $self tunic files in the co-op pack (your coop-options.ini color is painted on in the game)." }
+    } elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    return $self
+}
+
 function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart) {
     $sq = Get-SquadalaHome
     $was = Read-SquadalaInstallJson $sq
@@ -906,7 +1013,11 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the kit's own mods on in Longshot's list before the build reads it, design-v4-kit-mods P1: a pack put back or
     # switched in by the make's start above is in place now; one being made goes in after the build, below)
     $kitMods = Get-SquadalaKitModFolders $sq $profileDir $Kit
+    # (your own tunic files in the pack in place now, before the build and the game read its files)
+    [void](Set-SquadalaSelfTunic $profileDir)
     [void](Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed)
+    # (fix-native-tabs-cs: the code patches of the kit's own mods accepted before the build reads the trust)
+    [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)
     # (design-v4-dlss P2: an upscaler the player's own Longshot builds with is asked once; a yes goes on THIS build as
     # the builder's own --upscaler <whole list> --accept-licenses <vendor>, which writes it into the profile)
     # (not on -Restart, the game's menu restart: its console may take no answer while the game is closed, so a question
@@ -924,10 +1035,15 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         if ($code -eq 0) { Write-Host '  The game is built; the puppet pack is still being made (the game starts when it is done).' }
         [void](Wait-SquadalaPackMake $pack)
     }
+    # (a pack the make switched in has none of your own tunic files yet: a make that ended DURING the build was switched
+    # in by Invoke-SquadalaBuilder's Update-SquadalaPackMake (Complete-SquadalaPackMake, Done already), one that ended
+    # after it by the wait above; so whenever a make ran, not only when it was still running after the build)
+    if ($pack) { [void](Set-SquadalaSelfTunic $profileDir -Quiet) }
     # (the build records the list: a pack switched in after it began is entered off ("copied") by Longshot, so the
     # same rule runs again; when it switched a mod on, the game is built again with it, at most two builds a start)
     if ($code -eq 0 -and (Enable-SquadalaMods $exe $profileDir $cache $kitMods $modsFailed) -gt 0) {
         Write-Host '  Putting the co-op pack into the game: Longshot builds once more (seconds to a few minutes; its window shows the progress).'
+        [void](Approve-SquadalaKitModCode $exe $profileDir $cache $kitMods $Kit)   # (a mod switched in after the first build: its code too)
         $code = Invoke-SquadalaBuilder $exe @('build', '--profile', $profileDir, '--game', $game, '--output', 'user') $cache 'Building with the co-op pack'
     }
     Complete-SquadalaCharacterSelect $Kit $csMods $code

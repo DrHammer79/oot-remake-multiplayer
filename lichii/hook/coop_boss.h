@@ -424,5 +424,7 @@ std::vector<std::string> TakeLines();
 //   (CoopBossScenes::Director::DeathMayRun; with the boss cutscenes off, LICHII_COOP_BOSS_SCENES=0 or no request
 //   wrap, the Director never asks one: false; the hook also waits while our game runs any event).
 bool DeathMayRun(std::uint8_t boss);
+// - U14: the same as the hold's name for the log (nullptr: none).
+const char* DeathHold(std::uint8_t boss);
 
 } // namespace CoopBoss
