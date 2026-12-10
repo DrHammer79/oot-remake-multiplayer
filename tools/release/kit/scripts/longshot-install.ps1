@@ -557,7 +557,9 @@ function Test-SquadalaNupFile([string]$Path) {
     $fs = $null
     try {
         if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-        $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+        # (.NET opens a relative path from the process folder, not PowerShell's: the full path first)
+        $full = (Resolve-Path -LiteralPath $Path).ProviderPath
+        $fs = [System.IO.File]::Open($full, 'Open', 'Read', 'ReadWrite, Delete')
         $h = New-Object byte[] 4
         if ($fs.Read($h, 0, 4) -ne 4) { return $false }
         return ($h[0] -eq 0x4E -and $h[1] -eq 0x55 -and $h[2] -eq 0x50 -and $h[3] -eq 1)
