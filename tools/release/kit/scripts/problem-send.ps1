@@ -211,15 +211,36 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
 }
 
 # Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; not the
-# "unclean-" ones) that no report had yet, oldest first, at most 3.
+# "unclean-" ones) and the module's stuck-load records (stuck-<UTC>.txt in coop-stuck beside pending: a load that never
+# ended, fix-stuck-load-0141) that no report had yet, oldest first, at most 3.
 function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known) {
     $found = @()
     foreach ($d in $GameDirs) {
         $p = Get-KitCrashPendingDir $d
         $found += @(Get-ChildItem -LiteralPath $p -Filter 'crash-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^crash-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
+        $found += @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $p) 'coop-stuck') -Filter 'stuck-*.txt' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^stuck-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
     }
-    @($found | Sort-Object Name | Select-Object -Last 3)
+    @($found | Sort-Object { $_.Name -replace '^(crash|stuck)-', '' } | Select-Object -Last 3)
+}
+
+# A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines between the last
+# 'scene load began' and the module's 'coop: stuck load: a scene load' line, in the newest log that has one. Raw (the
+# caller masks them); at most 40.
+$script:StuckFsMax = 40
+function Get-ProblemStuckFsLines([string[]]$Logs) {
+    foreach ($log in @($Logs | Sort-Object { (Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue).LastWriteTime } -Descending)) {
+        $lines = @()
+        try { $lines = @(Get-Content -LiteralPath $log -ErrorAction Stop) } catch { continue }
+        $stuck = -1
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'coop: stuck load: a scene load') { $stuck = $i; break } }
+        if ($stuck -lt 0) { continue }
+        $from = 0
+        for ($i = $stuck; $i -ge 0; $i--) { if ($lines[$i] -match 'scene load began') { $from = $i; break } }
+        return @($lines[$from..$stuck] | Where-Object { $_ -match 'fs: OpenFile\(.*\): not found' } | Select-Object -First $script:StuckFsMax)
+    }
+    @()
 }
 
 # A crash record, masked as a problem line is: Protect-LogText, players' names (those in $Names, from the sessions' logs,
@@ -250,7 +271,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [string[]]$StuckFs = @()) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -272,6 +293,14 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
         foreach ($c in @($Crashes)) {
             $n++
             $text = "$($c.Name -replace '-\d+-\d+(?=\.txt$)', '')`r`n" + (Get-ProblemCrashText $c.FullName $mask $UserName $PcName $Names)
+            if ($c.Name -like 'stuck-*') {   # (fix-stuck-load-0141: which files that load waited for, masked as the rest)
+                $text += "Longshot's 'fs: ... not found' lines of that load: $(@($StuckFs).Count)`r`n"
+                foreach ($l in @($StuckFs)) {
+                    $m = Protect-ProblemNames (Protect-LogText $l $mask $UserName $PcName) $Names
+                    if (Test-ProblemHasAddress $m) { $m = '(a line with an address was left out)' }
+                    $text += $m + "`r`n"
+                }
+            }
             [System.IO.File]::WriteAllText((Join-Path $stage "crash-record-$n.txt"), $text, (New-Object System.Text.UTF8Encoding $false))
         }
         $dir = Split-Path -Parent $OutZip
@@ -461,7 +490,8 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names
+        $stuckFs = if (@($crashes | Where-Object { $_.Name -like 'stuck-*' }).Count) { @(Get-ProblemStuckFsLines $Logs) } else { @() }
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $stuckFs
         Write-ProblemState $rf $rs
         if ($crashes) {
             $ss.crashes = @($ss.crashes) + @($crashes | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss
