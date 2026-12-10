@@ -101,6 +101,22 @@ std::optional<Manifest> ParseManifest(std::string_view text, std::string_view fo
 // The manifest of a mod without a mod.json.
 Manifest PlainManifest(std::string_view folder_name);
 
+// Longshot 4's manifest file. OOTRR >= 0.9.1 writes it into every seed in place of mod.json (its mod_out.rs
+// write_mod_toml: id "local/<the seed folder's name in lower case>", name, version, description; an old mod.json is
+// deleted). Longshot 4 then names the seed's row by that id (loader/mod.rs find_mods), no longer local/<folder>.
+inline constexpr const char* kTomlManifestFile = "mod.toml";
+// What co-op reads of a mod.toml: its top-level "id", "name" and "version" strings (the first of each, before any
+// [table]); a key that is not there, or not a plain one-line string, is empty. Not a TOML reader: Longshot's is.
+struct TomlManifest {
+    std::string id;
+    std::string name;
+    std::string version;
+};
+TomlManifest ReadTomlManifest(std::string_view text);
+// Whether a mod.toml id can be a Longshot row's id as co-op sends it: "<owner>/<name>", both parts non-empty, of
+// a-z 0-9 . _ - (OOTRR's mod_id makes no other), at most kMaxManifestId.
+bool TomlIdOk(std::string_view id);
+
 // ---- the folder ----
 
 struct Mod {
@@ -117,6 +133,7 @@ struct Mod {
     bool listable = false;          // its name can go into coop-mods.list (plain ASCII, short enough)
     std::filesystem::path code;     // the library to load, checked to be a file inside the folder; empty: none
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
+    std::string toml_id;            // its mod.toml's id when TomlIdOk (Longshot 4 names its row so); empty: none
 };
 
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a
@@ -157,6 +174,9 @@ State Load(const std::filesystem::path& mods_root, std::vector<std::string>* pro
 // Writes both (each to a temporary file first, then renamed over the old one). False with `problem` on failure.
 bool Save(const std::filesystem::path& mods_root, const State& state, const std::vector<Mod>& mods,
           std::string* problem);
+
+// coop-mods.settings.json alone (Longshot v4: the list is the profile's, never written here, design-longshot4-p4 2.9).
+bool SaveSettings(const std::filesystem::path& mods_root, const State& state, std::string* problem);
 
 // A setting's value now: the player's when valid, else the mod's initial one.
 std::string ValueOf(const Mod& mod, const Setting& setting, const State& state);

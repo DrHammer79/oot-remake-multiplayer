@@ -47,6 +47,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
 
@@ -136,6 +137,8 @@ public:
     // Network thread.
     void Receive(const coop::protocol::PlayerRide& ride, std::uint64_t now_us);
     void Forget(std::uint8_t number);  // the player left
+    // anim-sync-all P3: player `number`'s last PLAYER_RIDE flags (kRideRiding, kRideFree), 0 when off or stale.
+    std::uint8_t FlagsOf(std::uint8_t number, std::uint64_t now_us);
 
     // Present thread. `remotes`: CoopPuppet::Collect, as the puppets plan.
     // `live_puppets`: CoopPuppet::LivePuppets (bit n: puppet n is live and
@@ -162,6 +165,12 @@ private:
     std::map<std::uint8_t, std::uint8_t> shown_;  // present thread: kRideRiding or kRideFree
     std::vector<std::string> changes_;    // present thread
 };
+
+// anim-sync-all P1 (coord reports/design-anim-sync-all.md): the horse copies the spawn director has live
+// (Director::Live: key to actor) as pose targets. Each player's copy takes that player's poses of her skeleton
+// (CoopPose::WriteCopies), and its AS command (Copy::animation) is played only while they do not drive it
+// (CoopPose::DrivesCopyActor). The rider's game sends its Epona as a pose source while it sends PLAYER_RIDE.
+std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live);
 
 // The hook (emulator only): CoopHook's frame, after CoopPuppet::Publish.
 // `own_animation`: our Link's AS command (PlayerReading::animation).

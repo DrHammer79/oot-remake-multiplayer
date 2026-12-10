@@ -401,6 +401,22 @@ returns before anything when not connected).
     AS version, a clip name missing or named twice) the build says so and the copies keep the game's AS, so
     `Eaten` plays Link's own Like Like hold (`Eaten_F`/`_B`), the closest pose Link himself has. One side effect:
     a young player really held by a Like Like also shows Ruto's pose on the copies (their copy's `Eaten`).
+  - **Since design-carry-free-actions (0.14.0, P1-P3): no carried pose is sent or held any more.** A carried
+    player's Link stays in the game's own `Wait` while in the hands (its move asks are made `Wait` at the
+    action-verb wrap, `CoopLiftPlayer::HeldVerb`), so it can use its items, sword and shield there; its samples
+    carry what it really plays (held, thrown or landed), and every game knows a carried player by the lift state
+    (`CoopPuppet::PlayerLifted`), not by the name `Eaten`. The hold of our own Link's slot 0
+    (`CoopCarriedPose::Body`, caller order 76) and the kill switch `LICHII_COOP_CARRY_FREE=0` are removed;
+    an older build's `Eaten` is still shown as the stand (`CoopCarriedPose::ShownCommand`).
+  - **The hookshot in the hands (fix-carry-hookshot-pull, 0.14.x; design N6 option b).** The pull is inside
+    `HookshotShoot` 5: the game's `Player.action.hookshotshoot` AI switches on
+    `QueryEquipmentUserTryGetHookshotHookState` (0 done, 2 flying, 3 the hook bit a target, 4 it hit a thing) and
+    runs `ExecutePlayerClimb` (ClimbType 3) on state 3. While our Link is carried with the shot as its main verb, a
+    caller (order 80, `coop_objects.cpp` `HookStateCaller`) asks the game's own query, main+0x2e00b00(our
+    EquipmentUser, out), once a frame; on state 3 the lift frees itself as a struggle does (LIFT_ANSWER `freed`,
+    the same regrab guard), so the game's pull takes our Link out of the hands instead of fighting the hold. Logs:
+    `coop: lift: our held Link's hookshot: hook state N (...)` on each change, and the free line ends
+    `(its hookshot bit a target: ...)`. A hook that hits a thing (4) keeps the carry. Tests: `lift_player_test.cpp`.
   - **The carried player's own screen: the exact limit.** Our own Link is the game's real `Player_Child`, on
     the game's own AS (changing that file would change solo play, which must stay untouched), and its pose is
     picked each frame by its own action AI (`Player.action.*`): no action of the player is "carried" (the
@@ -925,8 +941,8 @@ Every game address U2/U3/U5 need is read before its glue lands; until then the g
   (forgets an attacker that leaves or joins again: review LOW 1), path B's amount and mercy, `StrikeSource`,
   `WantedCopy`, and `RemakeNow`: a copy lifted by our Link or whose player lifts or carries something keeps its
   plain or `_Pvp` actor until that ends (review LOW 2; read from `GameHolds()` and the copy's animation, no lift
-  file touched). A copy in the lift's carried pose (`CoopLiftPlayer::kCarriedPose`: its player is carried by
-  someone) counts as busy too (`CopyBusy`, tests/lichii/puppet_test.cpp).
+  file touched). A copy whose player is carried by someone counts as busy too (`CopyBusy`, by the lift state
+  `CoopPuppet::PlayerLifted` since design-carry-free-actions P2; tests/lichii/puppet_test.cpp).
 - 3 done: `--puppet-pvp` (tools/puppet_pack/build.py `add_pvp`, `pvp_sensors`, `attention_clients`; checked on the
   game's romfs: `Tgt` / `Body_Tgt` only; the plain puppets byte for byte as before).
 - 4 done (glue part 1 + 2; nothing of it runs without `LICHII_COOP_PVP_NATIVE=1`):

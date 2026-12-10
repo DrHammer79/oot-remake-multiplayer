@@ -388,6 +388,9 @@ def kit_build(kit):
     KIT/VERSION.txt 'co-op repo: <git rev-parse HEAD> (<branch>)[ with uncommitted changes]' and
     'hookshot_coop.dll: <sha256 first 16>', and copies the module to KIT/hookshot/hookshot_coop.dll. Returns
     {commit, dll, dll_sha256}; SetupFail if the record is missing, dirty, or does not match the kit's module."""
+    h = os.path.join(kit, "Squadala files")   # (a clean kit, 0.14.0 on: its files are there; design-kit-cleanup)
+    if os.path.isdir(os.path.join(h, "scripts")):
+        kit = h
     vf = os.path.join(kit, "VERSION.txt")
     try:
         with open(vf, encoding="utf-8-sig", errors="replace") as fh:

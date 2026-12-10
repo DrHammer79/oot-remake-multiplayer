@@ -48,16 +48,19 @@ inline constexpr int kEnemyForms = 72;    // row 342: our enemy form, after the 
 inline constexpr int kFormCopies = 73;    // row 342 P3: the others' forms' copies, after the spawn copies made them (coop_form_copies_game.h)
 inline constexpr int kPvpBlade = 74;      // gap 4: the _Pvp copies' swords' attack layer (coop_objects.cpp)
 inline constexpr int kHeldGravity = 75;   // carry-held-grav: our Link's gravity 0 while the carrier copy's Lifter holds it (coop_objects.cpp HeldGravityStep)
-inline constexpr int kCarriedPose = 76;   // lift-anim-0131: our carried Link held in the carried pose on our screen (coop_carried_pose.h)
+// 76 stays reserved: lift-anim-0131's carried pose of our own Link, removed by design-carry-free-actions P3 (the held
+// Link plays the game's own Wait and items).
 // 77 stays reserved: lift-throw-0131-2's throw order, no AddCaller since row 402 (the throw is a moving hold).
 inline constexpr int kLiftHeldStill = 78; // row 419: our Link's Liftable gate (LiftGateStep, coop_objects.cpp); no speed or put
 inline constexpr int kPvpStun = 79;       // design-pvp-nut-stun: a nut's stun of our Link, Paralyze then Wait (coop_pvp_stun_game.h)
+inline constexpr int kHookState = 80;     // fix-carry-hookshot-pull: our held Link's hook state, the game's own query (coop_objects.cpp HookStateCaller)
+inline constexpr int kFormScream = 81;    // fix-redead-ability-effects-0141: our ReDead / Gibdo form's scream stuns real enemies (coop_form_scream_game.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
-                                 kHeldGravity, kCarriedPose, kLiftHeldStill, kPvpStun};
+                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

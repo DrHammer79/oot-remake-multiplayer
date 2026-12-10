@@ -85,26 +85,62 @@ TEST_CASE("menu nav: a mask of lines, as the - page keeps them") {
     CHECK(StepMask(0, 0, 1) == 0);
 }
 
-TEST_CASE("menu nav: the typing keys go round on a press, stop at the ends when held, the letter wheel always goes round") {
-    int key = 3;   // (4 keys: Letter 0, Delete 1, Cancel 2, OK 3)
-    std::size_t letter = 0;
-    CHECK_FALSE(TypingKeysStep(1, 0, true, 4, 0, 26, &key, &letter));   // (held Down at the last key: stays)
-    CHECK(key == 3);
-    CHECK(TypingKeysStep(1, 0, false, 4, 0, 26, &key, &letter));        // (a fresh Down: round to the first)
-    CHECK(key == 0);
-    CHECK_FALSE(TypingKeysStep(-1, 0, true, 4, 0, 26, &key, &letter));  // (held Up at the first: stays)
-    CHECK(TypingKeysStep(-1, 0, false, 4, 0, 26, &key, &letter));       // (a fresh Up: round to the last)
-    CHECK(key == 3);
-    CHECK(TypingKeysStep(-1, 0, true, 4, 0, 26, &key, &letter));        // (held, not at the end: moves)
-    CHECK(key == 2);
-    key = 0;
-    CHECK(TypingKeysStep(0, -1, true, 4, 0, 26, &key, &letter));        // (the letter wheel, held: round)
-    CHECK(letter == 25);
-    CHECK(TypingKeysStep(0, 1, true, 4, 0, 26, &key, &letter));
-    CHECK(letter == 0);
-    key = 1;
-    CHECK_FALSE(TypingKeysStep(0, 1, false, 4, 0, 26, &key, &letter));  // (Left/Right off the Letter key: nothing)
-    CHECK(letter == 0);
+TEST_CASE("menu nav: letter rows go round on a fresh Up/Down, stop when held, the letter goes round in its row (G4)") {
+    const KeyRows k = MakeKeyRows("abcdefghijklmnopqrstuvwxyz0123456789-_");
+    REQUIRE(k.rows.size() == 4u);                // (QWERTY, owner 2026-12-07)
+    CHECK(k.rows[0] == "1234567890");
+    CHECK(k.rows[1] == "qwertyuiop");
+    CHECK(k.rows[2] == "asdfghjkl");
+    CHECK(k.rows[3] == "zxcvbnm-_");             // (the signs after m while the row fits)
+    CHECK(KeyRowsHome(k) == 1);
+    CHECK_FALSE(k.caps);
+    int row = 3;
+    std::size_t col = 0;
+    CHECK_FALSE(KeyRowsStep(1, 0, true, k, &row, &col));   // (held Down at the last row: stays)
+    CHECK(row == 3);
+    CHECK(KeyRowsStep(1, 0, false, k, &row, &col));        // (a fresh Down: round to the first)
+    CHECK(row == 0);
+    CHECK_FALSE(KeyRowsStep(-1, 0, true, k, &row, &col));  // (held Up at the first: stays)
+    CHECK(KeyRowsStep(-1, 0, false, k, &row, &col));       // (a fresh Up: round to the last)
+    CHECK(row == 3);
+    CHECK(KeyRowsStep(-1, 0, true, k, &row, &col));        // (held, not at the end: moves)
+    CHECK(row == 2);
+    col = 8;
+    CHECK(KeyRowsStep(-1, 0, false, k, &row, &col));       // (the letter's place kept)
+    CHECK(row == 1);
+    CHECK(col == 8);
+    CHECK(KeyRowsStep(0, 1, true, k, &row, &col));
+    CHECK(col == 9);
+    CHECK(KeyRowsStep(0, 1, true, k, &row, &col));         // (the letter, held: round in its row)
+    CHECK(col == 0);
+    CHECK(KeyRowsStep(0, -1, true, k, &row, &col));
+    CHECK(col == 9);
+    CHECK(KeyAt(k, row, col, false) == 'p');
+    CHECK(KeyRowText(k, 1, 2, false) == "q w [e] r t y u i o p");
+    CHECK(KeyRowText(k, 1, -1, false) == "q w e r t y u i o p");
+    // Letters the field does not take are left out (QWERTY order kept), a row left empty dropped; a shorter row:
+    // the letter's place is its last.
+    const KeyRows d = MakeKeyRows("abcxyz.");
+    REQUIRE(d.rows.size() == 3u);
+    CHECK(d.rows[0] == "y");
+    CHECK(d.rows[1] == "a");
+    CHECK(d.rows[2] == "zxcb.");
+    CHECK(KeyRowsHome(d) == 0);
+    row = 2, col = 3;
+    CHECK(KeyRowsStep(-1, 0, false, d, &row, &col));
+    CHECK(row == 1);
+    CHECK(KeyAt(d, row, col, false) == 'a');
+    // Capitals: X on a small letter whose capital the field takes; a capital alone is a sign of its own.
+    const KeyRows c = MakeKeyRows("abAB Q");
+    CHECK(c.caps);
+    REQUIRE(c.rows.size() == 3u);
+    CHECK(c.rows[0] == "a");
+    CHECK(c.rows[1] == "bQ");                    // (Q: a sign here, after the last letter row's b)
+    CHECK(KeyAt(c, 1, 0, true) == 'B');
+    CHECK(KeyAt(c, 1, 0, false) == 'b');
+    CHECK(KeyAt(c, 1, 1, true) == 'Q');
+    CHECK(KeyRowText(c, 2, 0, false) == "[Space]");
+    CHECK(KeyAt(c, 9, 0, false) == 0);           // (no such row)
 }
 
 TEST_CASE("menu nav: another's list read at its page's refresh, trusted only while no move went to it since") {
@@ -125,4 +161,41 @@ TEST_CASE("menu nav: another's list read at its page's refresh, trusted only whi
     CHECK_FALSE(r.CanRepeat(-1, 6));                 // (at its first pickable line: the heading above is not one)
     r.Fill(7, {true, true}, -1);
     CHECK_FALSE(r.Trusted(7));                       // (no line picked)
+}
+
+TEST_CASE("menu nav: the stick is one held direction, as the d-pad (fix-owner7-stick-nav)") {
+    constexpr StickBits b{1, 2, 4, 8};   // up, down, left, right
+    StickDirs s;
+    CHECK(s.Bits(0, 0, b) == 0);
+    CHECK(s.Bits(0, 19999, b) == 0);                  // (not past the line yet)
+    CHECK(s.Bits(0, 20000, b) == 1);                  // (pushed: up)
+    CHECK(s.Bits(0, 15000, b) == 1);                  // (back under the line but past let go: still held, no new press)
+    CHECK(s.Bits(0, 12000, b) == 1);
+    CHECK(s.Bits(0, 11999, b) == 0);                  // (let go)
+    CHECK(s.Bits(0, 15000, b) == 0);                  // (not pushed again until past the line)
+    CHECK(s.Bits(0, -32767, b) == 2);                 // (down)
+    CHECK(s.Bits(0, 32767, b) == 1);                  // (flicked straight to up: up)
+    // a diagonal: the bigger axis only, and the held one stays until the other leads by kStickSwitchBy
+    StickDirs d;
+    CHECK(d.Bits(25000, 24000, b) == 8);              // (right)
+    CHECK(d.Bits(25000, 27000, b) == 8);              // (up leads by 2000 only: right stays)
+    CHECK(d.Bits(25000, 29001, b) == 1);              // (up leads by more: up)
+    CHECK(d.Bits(-30000, 10000, b) == 4);             // (up let go, left pushed)
+    // the press edges the Repeat sees: a stick resting at the line makes one press, never one a read
+    StickDirs e;
+    Repeat r;
+    int presses = 0;
+    for (int i = 0; i < 100; ++i) {
+        const std::int32_t y = i % 2 == 0 ? 20500 : 19500;   // (jitter across the line)
+        if ((r.Presses(e.Bits(0, y, b), 1000 + static_cast<std::uint64_t>(i), 3) & 3) != 0) ++presses;
+    }
+    CHECK(presses == 1);                              // (100 reads in 100 ms: under the repeat delay)
+}
+
+TEST_CASE("menu nav: the stick's directions as the d-pad's for the game") {
+    constexpr StickBits stick{1u << 17, 1u << 19, 1u << 16, 1u << 18}, dpad{1u << 13, 1u << 15, 1u << 12, 1u << 14};
+    CHECK(StickAsDpad(0, stick, dpad) == 0);
+    CHECK(StickAsDpad(1u << 17, stick, dpad) == (1u << 13));
+    CHECK(StickAsDpad((1u << 19) | (1u << 18) | 1u, stick, dpad) == ((1u << 15) | (1u << 14)));
+    CHECK(StickAsDpad(1u << 13, stick, dpad) == 0);   // (the d-pad's own bits are not the stick's)
 }

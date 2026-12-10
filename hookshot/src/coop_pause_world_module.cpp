@@ -9,6 +9,10 @@
 // design-pause-run phase 1: the picture follows WorldRuns (Follow): while the world runs under the + / - menu, the R
 // item choice or the ocarina's notes, the 3D layer the menu hid is visible again and the backdrop's capture picture panes are hidden; on every
 // path that makes WorldRuns false they are shown again in the same update (Follow is the one place g_world_runs is set).
+// design-pause-live-world phase 1: the picture is keyed on SCREENS (kPictureScreens / kPicturePanes): every open table
+// screen's frozen picture and darkening go while the world runs or, with no menu kind in front, while the world is free
+// and the menu layer reads visible; the screens are resolved once (ScreenCache: no game call per update); one log line
+// per open (capped 200 a session).
 #include "coop_pause_world.h"
 
 #include <atomic>
@@ -48,23 +52,60 @@ std::uint64_t g_last_menu_us = 0;          // the last update with a menu kind i
 bool g_failed = false;                     // a release failed in this session: menus pause as in 0.12.0
 bool g_fallback_logged = false;            // the fallback's line, once per session
 bool g_release_logged = false;             // the first menu release's line, once per session
-// The picture (the game's thread): the panes we hold hidden and the pane each was, the menu layer found for this menu.
+// The picture (the game's thread): the rows we hold hidden, the pane each was and the layout it was found on, the
+// screen cache (design-pause-live-world C5), the menu layer found for this menu.
 PaneSet g_hidden = 0;
-std::array<std::uint64_t, kBackdropPanes.size()> g_hidden_pane{};
-std::atomic<unsigned> g_hidden_state{0};   // g_hidden for the bridge's state (any thread)
+std::array<std::uint64_t, kPicturePanes.size()> g_hidden_pane{};
+std::array<std::uint64_t, kPicturePanes.size()> g_hidden_layout{};
+// fix-owner8-pause-live-3 (cause 2): the moved rows (MovedRows) we hold off screen, each one's own x before and its
+// held x (HeldX), so a restore puts back only a place that still reads ours.
+PaneSet g_moved = 0;
+std::array<float, kPicturePanes.size()> g_own_x{};
+std::array<float, kPicturePanes.size()> g_held_x{};
+std::atomic<unsigned> g_hidden_state{0};   // g_hidden for the bridge's state and OurInputOff (any thread; review B2)
+ScreenCache g_cache;
 std::uint64_t g_layer = 0;                 // the layer of kMenuLayerTag, looked up once per menu (0: not yet)
 MenuKind g_kind = MenuKind::kNone;         // OnScreen's menu last time
-// One log line per menu kind per session (design section 3): what this menu's update did, once the world runs under
-// it, or when it shuts without the world having run (the R item choice's open question, design "Not proven" 3).
+bool g_free = false;                       // this update: in force, not failed, no hold held after the release
+bool g_watch = false;                      // this update: in force and the manager read (screens read, lines per open)
+bool g_picture_used = false;               // the session state below was touched (kIdle clears it once)
+PaneSet g_row_skipped = 0;                 // rows said "not found: skipped" this session
+std::array<std::uint32_t, 8> g_held_keys{};   // the held holds' keys at this update (for the lines per open)
+std::size_t g_held_n = 0;
+// design-pause-live-world G5: one line PER OPEN (not once a session) of a menu kind and of every table screen opened
+// with no menu kind, capped at kOpenLines a session (then once "more not logged"; the count goes at kIdle).
+inline constexpr unsigned kOpenLines = 200;
+unsigned g_open_lines = 0;
+bool g_more_said = false;
+// A menu kind's line: what this menu's update did, once the world runs under it, or when it shuts without the world
+// having run (the R item choice's open question, design "Not proven" 3).
 struct Episode {
     std::string holds;        // the menu holds seen held
     unsigned released = 0;    // releases made
     int layer_before = -1, layer_after = -1;
     std::string hid;          // the panes hidden
     bool said = false;
+    std::int32_t page = -1;   // the + menu's page last said (phase 2: a line at each page change)
+    // fix-owner8-pause-live-2 probe: the page as shown (PageKey: + page, or 100 + the - menu's category), since when,
+    // and whether its one steady-state line was said
+    std::int32_t probe_key = -1;
+    std::uint64_t probe_since_us = 0;
+    bool probe_said = false;
 };
 Episode g_episode;
-unsigned g_said_kinds = 0;   // bit per MenuKind: its line said this session
+PaneSet g_reshown_said = 0;   // rows said "the game showed it again" this session (phase 2's check of its read)
+// fix-owner8-pause-live-2 probe: per held row, how many times the game showed it again on the page shown now (reset at
+// each page; the "said once a session" line above hid how often it happens)
+std::array<std::uint32_t, kPicturePanes.size()> g_reshown_count{};
+// A screen opened with no menu kind of its own (SystemBG_00, MessageLog_01, EnemyInfo_00): its open, as last seen.
+struct LoneOpen {
+    bool open = false, said = false;
+    MenuKind kind = MenuKind::kNone;
+    bool world_runs = false, held = false, input_off = false;
+    int layer = -1;
+    std::string holds, hid;
+};
+std::array<LoneOpen, kPictureScreens.size()> g_lone{};
 // design-pause-run appendix (v1 phase 1b = v2 phase 1a): a hold that is not the menu's, held for kOtherUpdates screen
 // updates in a session, logged once per key per session: the pauses a session still has (the game's thread).
 inline constexpr unsigned kOtherUpdates = 30;
@@ -170,28 +211,29 @@ bool Call2(void* ctx, std::uint64_t fn, std::uint64_t a0, std::uint64_t a1, std:
     return ok;
 }
 
-// The backdrop screen of kBackdropPanes[i] by its name hash, the lookup SeqOneShotCloseScreen makes; then its picture
-// pane by name. 0: not found (a bad index is no screen, never slot 0; a screen without the pane is not the backdrop).
-std::uint64_t FindBackdropPane(void* ctx, std::size_t i) {
-    const BackdropPane& b = kBackdropPanes[i];
-    const std::uint64_t mgr = Read64(Read64(Base() + kUiMgrGot));
-    const std::uint64_t hashes = mgr != 0 ? Read64(mgr + kUiMgrHashes) : 0;
-    const std::uint64_t vtable = hashes != 0 ? Read64(hashes) : 0;
-    const std::uint64_t fn = vtable != 0 ? Read64(vtable + 8ull * kUiMgrIndexSlot) : 0;
-    std::uint64_t index = 0;
-    std::uint32_t count = 0;
-    if (fn == 0 || !Call2(ctx, fn, hashes, b.screen_hash, &index) || !Read(mgr + kUiMgrCount, &count, sizeof count)) {
-        return 0;
-    }
-    const auto at = static_cast<std::int32_t>(index & 0xffffffffu);
-    if (at < 0 || static_cast<std::uint32_t>(at) >= count) return 0;
-    const std::uint64_t screens = Read64(mgr + kUiMgrScreens);
-    const std::uint64_t screen = screens != 0 ? Read64(screens + 8ull * static_cast<std::uint32_t>(at)) : 0;
-    const std::uint64_t layout = screen != 0 ? Read64(screen + kBackdropLayout) : 0;
-    if (layout == 0) return 0;
-    const std::uint64_t name = g_api->scratch(ctx, b.pane, std::strlen(b.pane) + 1);
-    std::uint64_t pane = 0;
-    return name != 0 && Call2(ctx, Base() + kFindPaneFn, layout, name, &pane) ? pane : 0;
+// The screen cache's game side: the hash -> index lookup SeqOneShotCloseScreen makes (mgr+0x48's vtable slot 10; a
+// bad index is no screen, never slot 0) and the pane by name (kFindPaneFn). Calls only on a resolve / first find.
+ScreenGame Game(void* ctx) {
+    ScreenGame g;
+    g.read = Read;
+    g.index_of = [ctx](std::uint64_t mgr, std::uint32_t hash) -> std::int32_t {
+        const std::uint64_t hashes = Read64(mgr + kUiMgrHashes);
+        const std::uint64_t vtable = hashes != 0 ? Read64(hashes) : 0;
+        const std::uint64_t fn = vtable != 0 ? Read64(vtable + 8ull * kUiMgrIndexSlot) : 0;
+        std::uint64_t index = 0;
+        if (fn == 0 || !Call2(ctx, fn, hashes, hash, &index)) return -1;
+        return static_cast<std::int32_t>(index & 0xffffffffu);
+    };
+    g.find_pane = [ctx](std::uint64_t layout, const char* pane) -> std::uint64_t {
+        const std::uint64_t name = g_api->scratch(ctx, pane, std::strlen(pane) + 1);
+        std::uint64_t out = 0;
+        return name != 0 && Call2(ctx, Base() + kFindPaneFn, layout, name, &out) ? out : 0;
+    };
+    return g;
+}
+
+std::uint64_t UiMgr() {
+    return Read64(Read64(Base() + kUiMgrGot));
 }
 
 // The layer of kMenuLayerTag, found as SeqOneShotSetLayerVisible's run finds it (coop_pause_world.h), the search under
@@ -239,77 +281,370 @@ bool LayerVisible(void* ctx, std::uint64_t layer, int& before, int& after) {
     return wrote && after == 1;
 }
 
-// Shows kBackdropPanes[i] again: only the very pane we hid, found again by name (a layout made anew since, e.g. after a
-// quit to the title, starts visible and the old pane may be freed: nothing is called on it).
-void RestorePane(void* ctx, std::size_t i) {
-    const std::uint64_t was = g_hidden_pane[i];
-    g_hidden = static_cast<PaneSet>(g_hidden & ~(1u << i));
-    g_hidden_pane[i] = 0;
-    if (was == 0 || !CanPicture()) return;
-    const std::uint64_t pane = FindBackdropPane(ctx, i);
-    if (pane == was) {
-        Call2(ctx, Base() + kSetPaneVisible, pane, 1);
-    } else {
-        Log(std::string("coop: pause world: ") + kBackdropPanes[i].pane + " is a new pane since it was hidden: left as made");
-    }
-}
-
-// This update's picture (BackdropPlan). false + `why`: a read or call failed (the caller falls back).
-bool Picture(void* ctx, bool world_runs, MenuKind kind, std::string& why) {
-    const Backdrop plan = BackdropPlan(world_runs, kind, g_hidden);
-    for (std::size_t i = 0; i < kBackdropPanes.size(); ++i) {
-        if ((plan.restore >> i) & 1u) RestorePane(ctx, i);
-    }
-    g_hidden_state.store(g_hidden, std::memory_order_relaxed);
-    if (!plan.layer_on && plan.hide == 0) return true;
-    if (!CanPicture()) {
-        why = "this exe cannot make the game's calls for the picture";
+bool SayLine(const std::string& line) {
+    if (g_open_lines >= kOpenLines) {
+        if (!std::exchange(g_more_said, true)) {
+            Log("coop: pause world: more screen opens not logged this session (" + std::to_string(kOpenLines) + " said)");
+        }
         return false;
     }
-    if (plan.layer_on) {
-        if (g_layer == 0) g_layer = FindMenuLayer(ctx);
-        int before = -1, after = -1;
-        if (g_layer == 0) {
-            why = "the menu layer (tag 0x1b6ce343) not found";
-            return false;
-        }
-        if (!LayerVisible(ctx, g_layer, before, after)) {
-            why = "the menu layer could not be shown";
-            return false;
-        }
-        if (g_episode.layer_before < 0) g_episode.layer_before = before;
-        g_episode.layer_after = after;
-    }
-    // (panes only once the layer shows: a hidden picture over a hidden layer would leave nothing behind the menu)
-    for (std::size_t i = 0; i < kBackdropPanes.size(); ++i) {
-        if (((plan.hide >> i) & 1u) == 0) continue;
-        const std::uint64_t pane = FindBackdropPane(ctx, i);
-        if (pane == 0) {
-            why = std::string(kBackdropPanes[i].screen) + " " + kBackdropPanes[i].pane + " not found";
-            return false;   // (never hide a pane we did not find)
-        }
-        if (!Call2(ctx, Base() + kSetPaneVisible, pane, 0)) {
-            why = std::string(kBackdropPanes[i].pane) + " could not be hidden";
-            return false;
-        }
-        g_hidden = static_cast<PaneSet>(g_hidden | (1u << i));
-        g_hidden_pane[i] = pane;
-        g_episode.hid += std::string(g_episode.hid.empty() ? "" : " ") + kBackdropPanes[i].pane;
-    }
-    g_hidden_state.store(g_hidden, std::memory_order_relaxed);
+    ++g_open_lines;
+    Log(line);
     return true;
 }
 
-void SayEpisode(MenuKind kind, bool world_runs) {
-    const unsigned bit = 1u << static_cast<unsigned>(kind);
-    if (kind == MenuKind::kNone || g_episode.said || (g_said_kinds & bit) != 0) return;
+std::string HeldKeys() {
+    std::string out;
+    for (std::size_t i = 0; i < g_held_n && i < g_held_keys.size(); ++i) {
+        char key[16];
+        std::snprintf(key, sizeof key, "0x%x", g_held_keys[i]);
+        out += std::string(out.empty() ? "" : " ") + key;
+    }
+    return out.empty() ? std::string("none") : out;
+}
+
+// Forgets row i without a game call: the pane we hid is no longer the one its screen has (a layout made anew, the
+// screen freed or re-made, e.g. after a quit to the title: the new one starts visible and the old may be freed).
+void ForgetRow(std::size_t i) {
+    g_hidden = static_cast<PaneSet>(g_hidden & ~(1u << i));
+    g_moved = static_cast<PaneSet>(g_moved & ~(1u << i));
+    g_hidden_pane[i] = 0;
+    g_hidden_layout[i] = 0;
+    Log(std::string("coop: pause world: ") + kPictureScreens[kPicturePanes[i].screen].name + " " + kPicturePanes[i].pane +
+        " is a new pane since it was hidden: left as made");
+}
+
+// A moved row's pane off screen (HeldX of its own x), as the game's place setter does it: x at +0x6c, then the pane's
+// place marked changed (coop_pause_tab's PlacePane). Kept: the x it had. false: not read or not written.
+bool HoldAway(void* ctx, std::size_t i, std::uint64_t pane) {
+    float own = 0.0f;
+    if (!Read(pane + kPaneOwnX, &own, sizeof own)) return false;
+    const float held = HeldX(own);
+    if (g_api->write(pane + kPaneOwnX, &held, sizeof held) == 0) return false;
+    Call2(ctx, Base() + kPaneMovedFn, pane, 0);
+    g_moved = static_cast<PaneSet>(g_moved | (1u << i));
+    g_own_x[i] = own, g_held_x[i] = held;
+    return true;
+}
+// Its own x back, only while the pane still reads our held x (PutBack). The caller made sure it is the pane we moved.
+void PutPlaceBack(void* ctx, std::size_t i, std::uint64_t pane) {
+    if (((g_moved >> i) & 1u) == 0) return;
+    g_moved = static_cast<PaneSet>(g_moved & ~(1u << i));
+    float now = 0.0f;
+    if (!Read(pane + kPaneOwnX, &now, sizeof now) || !PutBack(now, g_held_x[i])) return;
+    const float own = g_own_x[i];
+    if (g_api->write(pane + kPaneOwnX, &own, sizeof own) != 0) Call2(ctx, Base() + kPaneMovedFn, pane, 0);
+}
+
+// Shows row i again: only the very pane we hid, on the layout it was found on (read this update).
+void RestoreRow(void* ctx, std::size_t i, const ScreensNow& now, const ScreenGame& game) {
+    const std::uint64_t was = g_hidden_pane[i], layout = g_hidden_layout[i];
+    const std::size_t s = kPicturePanes[i].screen;
+    if (was == 0 || !CanPicture()) {
+        g_moved = static_cast<PaneSet>(g_moved & ~(1u << i));
+        g_hidden = static_cast<PaneSet>(g_hidden & ~(1u << i));
+        g_hidden_pane[i] = 0, g_hidden_layout[i] = 0;
+        return;
+    }
+    if (((now.valid >> s) & 1u) == 0 || g_cache.slots[s].layout != layout || PaneOf(g_cache, game, i) != was) {
+        ForgetRow(i);
+        return;
+    }
+    g_hidden = static_cast<PaneSet>(g_hidden & ~(1u << i));
+    g_hidden_pane[i] = 0, g_hidden_layout[i] = 0;
+    PutPlaceBack(ctx, i, was);
+    Call2(ctx, Base() + kSetPaneVisible, was, 1);
+}
+
+// The + menu's page and pouch display type, and MenuBG_00's Equipment fade pane's visible bit (design C1: phase 2's
+// read, said on every + open). Reads, and one pane lookup by name.
+std::int32_t PlusPage() {
+    const std::uint64_t mgr = Read64(Base() + kPlusManager);
+    std::int32_t page = -1;
+    if (mgr == 0 || !Read(mgr + kPlusPage, &page, sizeof page)) page = -1;
+    return page;
+}
+std::string PlusLook(void* ctx) {
+    const std::uint64_t mgr = Read64(Base() + kPlusManager);
+    std::int32_t page = PlusPage(), type = -1;
+    const std::uint64_t pouch = mgr != 0 ? Read64(mgr + kPlusPouch) : 0;
+    if (pouch == 0 || !Read(pouch + kPouchType, &type, sizeof type)) type = -1;
+    int fade = -1;
+    const ScreenSlot& sl = g_cache.slots[0];   // (MenuBG_00)
+    if (CanPicture() && sl.layout != 0) {
+        const std::uint64_t pane = Game(ctx).find_pane(sl.layout, "P_Equipment3DFade_00");
+        std::uint8_t flags = 0;
+        if (pane != 0 && Read(pane + kPaneFlags, &flags, 1)) fade = flags & 1;
+    }
+    return ", page " + std::to_string(page) + ", pouch type " + std::to_string(type) + ", P_Equipment3DFade_00 " +
+           (fade < 0 ? std::string("?") : std::to_string(fade));
+}
+// The page as shown: the + menu's page, or 100 + the - menu's category while a - category is current (manager +0x53c;
+// docs/game-ui.md "The page index"). The + page (+0x530) stays at the last + page under the - menu: the 0.14.0 owner
+// log's `menu up ... page 4, pouch type 4` (squadala-run.log:1839) was the - menu (Map), not Items.
+std::int32_t PageKey() {
+    const std::uint64_t mgr = Read64(Base() + kPlusManager);
+    std::int32_t minus_on = 0, minus = -1;
+    if (mgr != 0 && Read(mgr + kMinusOn, &minus_on, sizeof minus_on) && minus_on == 1 &&
+        Read(mgr + kMinusPage, &minus, sizeof minus) && minus >= 0) {
+        return 100 + minus;
+    }
+    return PlusPage();
+}
+std::string PaneLook(void* ctx, std::size_t screen, const char* name) {
+    const ScreenSlot& sl = g_cache.slots[screen];
+    std::uint64_t pane = 0;
+    if (CanPicture() && sl.layout != 0) pane = Game(ctx).find_pane(sl.layout, name);
+    std::uint8_t flags = 0;
+    float alpha = -1.0f;
+    if (pane == 0 || !Read(pane + kPaneFlags, &flags, 1)) return std::string(" ") + name + " ?";
+    if (!Read(pane + kPaneDrawAlpha, &alpha, sizeof alpha)) alpha = -1.0f;
+    char buf[96];
+    std::snprintf(buf, sizeof buf, " %s %u/%.2f", name, static_cast<unsigned>(flags & 1u), static_cast<double>(alpha));
+    return buf;
+}
+// One line per page shown (+ or -) while the world runs, kProbeSettleUs after the page settled: the open guesses for
+// the still on every page but System (reports/fix-owner8-pause-live-2.md): (1) the game shows a held picture pane again
+// every frame on that page (count per row since the page came), (2) PlusMenu_00's P_3DFade_01/02 (drawing
+// C_3DFade_00/01's captures) stay over the world, (3) the pouch display type there (steady, not at the page flip).
+void ProbePage(void* ctx, std::uint64_t now_us) {
+    const std::int32_t key = PageKey();
+    if (key != g_episode.probe_key) {
+        g_episode.probe_key = key;
+        g_episode.probe_since_us = now_us;
+        g_episode.probe_said = false;
+        g_reshown_count.fill(0);
+        return;
+    }
+    if (g_episode.probe_said || now_us < g_episode.probe_since_us + kProbeSettleUs) return;
+    g_episode.probe_said = true;
+    std::string again;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (g_reshown_count[i] == 0) continue;
+        again += std::string(again.empty() ? "" : " ") + kPictureScreens[kPicturePanes[i].screen].name + "/" +
+                 kPicturePanes[i].pane + " x" + std::to_string(g_reshown_count[i]);
+    }
+    char away[16];
+    std::snprintf(away, sizeof away, "0x%x", static_cast<unsigned>(g_moved));
+    // (cause 1's read: the render mode the model's view runs in on this page; reads only)
+    const std::uint64_t got = Read64(Base() + kRenderModeGot);
+    const std::uint64_t rm = got != 0 ? Read64(got) : 0;
+    std::uint8_t mode[2] = {0xff, 0xff};
+    const bool mode_ok = rm != 0 && Read(rm + kRenderModeNow, &mode[0], 1) && Read(rm + kRenderModeAsk, &mode[1], 1);
+    char render[32] = "?";
+    if (mode_ok) std::snprintf(render, sizeof render, "%u (asked %u)", mode[0], mode[1]);
+    SayLine(std::string("coop: pause world: probe: ") + (key >= 100 ? "- category " + std::to_string(key - 100)
+                                                                     : "+ page " + std::to_string(key)) +
+            " steady" + PlusLook(ctx) + ", shown again by the game: " + (again.empty() ? std::string("none") : again) +
+            ";" + PaneLook(ctx, 5, "P_3DFade_01") + PaneLook(ctx, 5, "P_3DFade_02") + PaneLook(ctx, 5, "C_3DFade_00") +
+            PaneLook(ctx, 0, "P_Capture_00") + PaneLook(ctx, 0, "C_Capture_00") + "; held away " + away + "; render mode " + render);
+}
+
+// This update's picture (PicturePlan, design-pause-live-world). false + `why`: a read or call failed (the caller falls
+// back). Order: screens read (cache) -> rows no longer ours forgotten -> layer read (no menu kind) -> plan -> restore ->
+// layer on (menu kinds) -> hide.
+bool Picture(void* ctx, bool world_runs, MenuKind kind, std::string& why) {
+    const bool can = CanPicture();
+    const bool menu_front = BackdropScreens(kind) != 0;
+    const bool may_live = can && ((world_runs && menu_front) || g_free);
+    ScreensNow now;
+    ScreenGame game;
+    if (can && (g_watch || g_hidden != 0)) {
+        g_picture_used = true;
+        game = Game(ctx);
+        // (a lookup, the game's call, only while a row may go live, or for a row we hold: never under a held world)
+        const auto all = static_cast<ScreenSet>((1u << kPictureScreens.size()) - 1u);
+        now = ReadScreens(g_cache, game, UiMgr(), NowUs(), may_live ? all : ScreensOf(g_hidden));
+        for (std::size_t s = 0; s < kPictureScreens.size(); ++s) {
+            if ((now.missing >> s) & 1u) {
+                Log(std::string("coop: pause world: ") + kPictureScreens[s].name +
+                    " not found by its name hash: its rows skipped (said once a session)");
+            }
+        }
+        for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+            const std::size_t s = kPicturePanes[i].screen;
+            if (((g_hidden >> i) & 1u) == 0) continue;
+            if (((now.dropped >> s) & 1u) || (((now.valid >> s) & 1u) && g_cache.slots[s].layout != g_hidden_layout[i])) {
+                ForgetRow(i);   // (counts as not hidden: hidden again below on the new pane if still wanted)
+            }
+        }
+    }
+    int layer_reads = -1;
+    if (may_live && !menu_front && now.open != 0) {   // (design C2: a READ, never LayerVisible's write)
+        if (g_layer == 0) g_layer = FindMenuLayer(ctx);
+        std::uint16_t flags = 0;
+        if (g_layer != 0 && Read(g_layer + kLayerFlags, &flags, sizeof flags)) layer_reads = flags & 1;
+    }
+    const PictureOut plan = PicturePlan(PictureIn{world_runs, kind, g_free, layer_reads, now.open, g_hidden, false});
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if ((plan.restore >> i) & 1u) RestoreRow(ctx, i, now, game);
+    }
+    g_hidden_state.store(g_hidden, std::memory_order_relaxed);
+    // Phase 2's check of its read (the Equipment fills' visible bit is ours, the game moves only their alpha): a row we
+    // hold whose pane reads visible again was shown by the game; hidden again, said once a session per row. Only on a
+    // screen read this update whose layout is the one we hid on (a read per held row, a game call only on a flip).
+    if (CanPicture()) {
+        for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+            const std::size_t s = kPicturePanes[i].screen;
+            if (((g_hidden >> i) & 1u) == 0 || ((plan.hide >> i) & 1u) || ((now.valid >> s) & 1u) == 0) continue;
+            if (g_hidden_pane[i] == 0 || g_cache.slots[s].layout != g_hidden_layout[i]) continue;
+            // (cause 2: a moved row's place is checked EVERY update too: placed again by the game = held away again
+            // from its new own x; a hold that could not be made is tried again here)
+            if (kPicturePanes[i].moved) {
+                float x = 0.0f;
+                if (((g_moved >> i) & 1u) == 0 || (Read(g_hidden_pane[i] + kPaneOwnX, &x, sizeof x) && x != g_held_x[i])) {
+                    g_moved = static_cast<PaneSet>(g_moved & ~(1u << i));
+                    HoldAway(ctx, i, g_hidden_pane[i]);
+                }
+            }
+            std::uint8_t flags = 0;
+            if (!Read(g_hidden_pane[i] + kPaneFlags, &flags, 1) || (flags & 1u) == 0) continue;
+            ++g_reshown_count[i];
+            if (((g_reshown_said >> i) & 1u) == 0) {
+                g_reshown_said = static_cast<PaneSet>(g_reshown_said | (1u << i));
+                Log(std::string("coop: pause world: ") + kPictureScreens[s].name + " " + kPicturePanes[i].pane +
+                    ": the game showed it again: hidden again (said once a session)");
+            }
+            if (!Call2(ctx, Base() + kSetPaneVisible, g_hidden_pane[i], 0)) {
+                why = std::string(kPicturePanes[i].pane) + " could not be hidden again";
+                return false;
+            }
+        }
+    }
+    if (plan.layer_on || plan.hide != 0) {
+        if (!can) {
+            why = "this exe cannot make the game's calls for the picture";
+            return false;
+        }
+        if (plan.layer_on) {
+            if (g_layer == 0) g_layer = FindMenuLayer(ctx);
+            int before = -1, after = -1;
+            if (g_layer == 0) {
+                why = "the menu layer (tag 0x1b6ce343) not found";
+                return false;
+            }
+            if (!LayerVisible(ctx, g_layer, before, after)) {
+                why = "the menu layer could not be shown";
+                return false;
+            }
+            if (g_episode.layer_before < 0) g_episode.layer_before = before;
+            g_episode.layer_after = after;
+        }
+        // (panes only once the layer shows: a hidden picture over a hidden layer would leave nothing behind the menu)
+        for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+            if (((plan.hide >> i) & 1u) == 0) continue;
+            const PicturePane& row = kPicturePanes[i];
+            const PictureScreen& screen = kPictureScreens[row.screen];
+            const std::uint64_t pane = ((now.valid >> row.screen) & 1u) ? PaneOf(g_cache, game, i) : 0;
+            if (pane == 0) {
+                if (row.essential) {
+                    why = std::string(screen.name) + " " + row.pane + " not found";
+                    return false;   // (never hide a pane we did not find)
+                }
+                if (((g_row_skipped >> i) & 1u) == 0) {
+                    g_row_skipped = static_cast<PaneSet>(g_row_skipped | (1u << i));
+                    Log(std::string("coop: pause world: ") + screen.name + " " + row.pane +
+                        " not found: skipped, the other rows work (said once a session)");
+                }
+                continue;
+            }
+            if (!Call2(ctx, Base() + kSetPaneVisible, pane, 0)) {
+                why = std::string(row.pane) + " could not be hidden";
+                return false;
+            }
+            g_hidden = static_cast<PaneSet>(g_hidden | (1u << i));
+            g_hidden_pane[i] = pane;
+            g_hidden_layout[i] = g_cache.slots[row.screen].layout;
+            if (row.moved) HoldAway(ctx, i, pane);   // (not held = the visible bit alone; tried again next update)
+            std::string& hid = screen.backdrop_of != MenuKind::kNone ? g_episode.hid : g_lone[row.screen].hid;
+            hid += std::string(hid.empty() ? "" : " ") + row.pane;
+        }
+        g_hidden_state.store(g_hidden, std::memory_order_relaxed);
+    }
+    // The lines per open of the screens with no menu kind of their own (design minor): at the first update a row of
+    // it is hidden, or at its close if none ever was.
+    if (g_watch) {
+        for (std::size_t s = 0; s < kPictureScreens.size(); ++s) {
+            if (kPictureScreens[s].backdrop_of != MenuKind::kNone || kPictureScreens[s].with != MenuKind::kNone) continue;
+            const auto rows = RowsOf(static_cast<ScreenSet>(1u << s));
+            const bool open = (now.open & rows) != 0;
+            LoneOpen& lo = g_lone[s];
+            if (open && !lo.open) {
+                const std::string hid = lo.hid;   // (rows hidden this very update, before the open was seen)
+                lo = LoneOpen{};
+                lo.open = true, lo.hid = hid;
+            }
+            const std::string head = std::string("coop: pause world: ") + kPictureScreens[s].name + " open: kind ";
+            if (open) {
+                lo.kind = kind, lo.world_runs = world_runs, lo.held = !g_free, lo.layer = layer_reads;
+                lo.input_off = InputOff(world_runs, kind, g_hidden != 0);
+                lo.holds = HeldKeys();
+                if (!lo.said && (g_hidden & rows) != 0) {
+                    lo.said = true;
+                    SayLine(head + MenuName(lo.kind) + ", world_runs " + (lo.world_runs ? "1" : "0") + ", holds " +
+                            lo.holds + ", layer read " + (lo.layer < 0 ? std::string("?") : std::to_string(lo.layer)) +
+                            ", hid " + lo.hid + ", input_off " + (lo.input_off ? "1" : "0"));
+                }
+            } else if (lo.open) {
+                if (!lo.said) {
+                    SayLine(head + MenuName(lo.kind) + ", world_runs " + (lo.world_runs ? "1" : "0") + ", holds " +
+                            lo.holds + ", layer read " + (lo.layer < 0 ? std::string("?") : std::to_string(lo.layer)) +
+                            ", hid none | kept (" + (lo.held ? "world held" : lo.layer != 1 ? "layer hidden" : "not live") +
+                            "), input_off " + (lo.input_off ? "1" : "0"));
+                }
+                lo = LoneOpen{};
+            }
+        }
+    }
+    return true;
+}
+
+// A menu kind's line, once per open (design-pause-live-world G5; the + menu adds its page, C1).
+// The rows we hold hidden on the screens in `screens`, by name ("none" if none).
+std::string HiddenOn(ScreenSet screens) {
+    std::string out;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (((g_hidden >> i) & 1u) == 0 || ((screens >> kPicturePanes[i].screen) & 1u) == 0) continue;
+        out += std::string(out.empty() ? "" : " ") + kPictureScreens[kPicturePanes[i].screen].name + "/" +
+               kPicturePanes[i].pane;
+    }
+    return out.empty() ? std::string("none") : out;
+}
+
+void SayEpisode(void* ctx, MenuKind kind, bool world_runs) {
+    if (kind == MenuKind::kNone) return;
+    if (g_episode.said) {
+        // (phase 2: the + menu's page changes while the world runs, one line each: which page, what we hold hidden on
+        // MenuBG_00 / PlusMenu_00; the owner's look at the Equipment page goes with it)
+        if (kind != MenuKind::kMenu || !world_runs) return;
+        ProbePage(ctx, NowUs());
+        const std::int32_t page = PlusPage();
+        if (page == g_episode.page) return;
+        g_episode.page = page;
+        SayLine(std::string("coop: pause world: menu page change") + PlusLook(ctx) + ", hid " +
+                HiddenOn(static_cast<ScreenSet>(BackdropScreens(kind) | WithScreens(kind))));
+        return;
+    }
     g_episode.said = true;
-    g_said_kinds |= bit;
-    Log(std::string("coop: pause world: ") + MenuName(kind) + " up: holds " +
-        (g_episode.holds.empty() ? std::string("none") : g_episode.holds) + ", released " +
-        std::to_string(g_episode.released) + ", world_runs " + (world_runs ? "1" : "0") + ", layer " +
-        std::to_string(g_episode.layer_before) + "->" + std::to_string(g_episode.layer_after) + ", hid " +
-        (g_episode.hid.empty() ? std::string("none") : g_episode.hid));
+    if (kind == MenuKind::kMenu) {
+        g_episode.page = PlusPage();
+        if (world_runs) ProbePage(ctx, NowUs());
+    }
+    SayLine(std::string("coop: pause world: ") + MenuName(kind) + " up: holds " +
+            (g_episode.holds.empty() ? std::string("none") : g_episode.holds) + ", released " +
+            std::to_string(g_episode.released) + ", world_runs " + (world_runs ? "1" : "0") + ", layer " +
+            std::to_string(g_episode.layer_before) + "->" + std::to_string(g_episode.layer_after) + ", hid " +
+            (g_episode.hid.empty() ? std::string("none") : g_episode.hid) +
+            (kind == MenuKind::kMenu ? PlusLook(ctx) : std::string()));
+}
+
+// The session's picture state goes (kIdle: the session ended or the host turned it off), after the restore.
+void ResetPictureSession() {
+    if (!std::exchange(g_picture_used, false)) return;
+    g_cache = ScreenCache{};
+    g_lone = {};
+    g_row_skipped = 0, g_open_lines = 0, g_more_said = false, g_layer = 0, g_reshown_said = 0, g_moved = 0;
+    g_reshown_count.fill(0);
 }
 
 // One update's look at the holds that are not the menu's (kMenuHolds): a key held kOtherUpdates updates in a row is
@@ -358,11 +693,12 @@ void Follow(void* ctx, bool runs, MenuKind kind) {
     if (!Picture(ctx, runs, kind, why)) {
         g_failed = true;
         LogFallback("the live picture: " + why);
+        g_free = g_watch = false;   // (the fallback: every row shown again, nothing watched)
         g_world_runs.store(false);
         std::string ignored;
         Picture(ctx, false, kind, ignored);
     }
-    if (runs && g_world_runs.load()) SayEpisode(kind, true);
+    if (runs && g_world_runs.load()) SayEpisode(ctx, kind, true);
 }
 
 }  // namespace
@@ -420,6 +756,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         menu = MenuKind::kNone;
     }
     const bool menu_up = menu != MenuKind::kNone;
+    g_free = g_watch = false;   // (set for the picture only at the normal end below, after the release)
     try {
         if (g_release.load(std::memory_order_relaxed) >= 0) {
             const std::int64_t index = g_release.exchange(-1);
@@ -437,7 +774,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         const bool in_force = CoopPauseWorldMode::InForce();
         if (menu != g_kind) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
-            if (in_force && g_kind != MenuKind::kNone) SayEpisode(g_kind, false);
+            if (in_force && g_kind != MenuKind::kNone) SayEpisode(ctx, g_kind, false);
             g_kind = menu;
             g_episode = Episode{};
             g_layer = 0;
@@ -451,9 +788,10 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         switch (PlanFor(in_force, CanCall(), g_failed, s, gate)) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
-            g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false, g_said_kinds = 0;
+            g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false;
             g_other = {};
             Follow(ctx, false, menu);
+            if (g_hidden == 0) ResetPictureSession();   // (after the restore: the next session resolves anew)
             return;
         case Plan::kFallback:
             LogFallback(!CanCall() ? std::string("this exe cannot call the game's release")
@@ -491,10 +829,18 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
             break;
         }
         }
-        // (order inside one update, design phase 1: release -> WorldRuns again -> the picture)
+        // (order inside one update, design phase 1: release -> WorldRuns again -> the picture; design-pause-live-world:
+        // a screen with no menu kind follows WorldFree, the world free after the release)
+        g_free = !g_failed && WorldFree(s);
+        g_watch = s.ok;
+        g_held_n = 0;
+        for (const Hold& h : s.held) {
+            if (g_held_n < g_held_keys.size()) g_held_keys[g_held_n++] = h.key;
+        }
         Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);
     } catch (...) {
         g_failed = true;
+        g_free = g_watch = false;
         try {
             Follow(ctx, false, menu);
         } catch (...) {
@@ -508,7 +854,10 @@ bool WorldRuns() noexcept {
 }
 
 bool OurInputOff() noexcept {
-    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));
+    // (design-pause-live-world C2 / review B2: a row we hold hidden over the live world, from the atomic, while fresh)
+    const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&
+                              Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
+    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {

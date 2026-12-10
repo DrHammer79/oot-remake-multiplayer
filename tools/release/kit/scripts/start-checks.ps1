@@ -24,7 +24,8 @@ function Get-KitOneDriveRoots {
 # Why this folder is a bad place for the game build, or '':
 #   'onedrive' inside OneDrive (it would upload the 60 GB the build writes, and its online-only files break it)
 #   'unicode'  letters outside plain ASCII in the path (Hookshot's build tools cannot take them)
-#   'long'     a path so long the build's deep folders pass Windows' 260-letter limit
+#   'long'     a path so long the build's deep folders pass Windows' 260-letter limit (over 80 letters; set for a 0.13
+#              kit that builds the game in itself. start.ps1 passes the top, the folder the player picked, for every layout)
 # Spaces are fine (the test kits ran in "OOT REMAKE\coop-kit\...").
 function Get-KitPathProblem([string]$Kit, [string[]]$OneDriveRoots = @(Get-KitOneDriveRoots)) {
     $full = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')
@@ -77,8 +78,15 @@ function Get-KitMoveTarget([string[]]$Bases = @("$env:SystemDrive\Squadala", "$e
 function Get-KitMissingFiles([string]$Kit) {
     $manifest = Join-Path $Kit 'MANIFEST.txt'
     if (-not (Test-Path -LiteralPath $manifest)) { return @() }
-    @(Get-Content -LiteralPath $manifest | Where-Object { $_ -and $_ -notmatch '^#' } |
-        Where-Object { -not (Test-Path -LiteralPath (Join-Path $Kit $_)) })
+    $lines = @(Get-Content -LiteralPath $manifest | Where-Object { $_ -and $_ -notmatch '^#' })
+    # (a clean kit's MANIFEST.txt, in its home "Squadala files", is TOP-relative: "Squadala files\scripts\start.ps1",
+    # "Tools\Revert.bat"; design-kit-cleanup K2)
+    $base = [System.IO.Path]::GetFullPath($Kit).TrimEnd('\')
+    if ((Split-Path -Leaf $base) -ieq 'Squadala files' -and @($lines | Where-Object { $_ -like 'Squadala files\*' }).Count) { $base = Split-Path -Parent $base }
+    # An update that was stopped half way (update.ps1 update-in-progress.txt, at the top): MANIFEST.txt is still the old
+    # version's while some of its files are gone already; the update check of this start finishes it (play.ps1).
+    if (Test-Path -LiteralPath (Join-Path $base 'update-in-progress.txt')) { return @() }
+    @($lines | Where-Object { -not (Test-Path -LiteralPath (Join-Path $base $_)) })
 }
 
 function Get-KitMissingFilesText([string[]]$Missing) {
@@ -105,7 +113,7 @@ function Get-KitMissingRuntime([string]$Kit, [string]$System32 = "$env:SystemRoo
 # an antivirus took them. Said, not rebuilt (a rebuild is 45 minutes and would be taken again).
 function Get-KitGameQuarantined([string]$Game) {
     if (-not (Test-Path -LiteralPath (Join-Path $Game 'coop-built-from.txt'))) { return '' }
-    $exe = @((Join-Path $Game 'bin\longshot.exe'), (Join-Path $Game 'longshot.exe'), (Join-Path $Game 'bin\hookshot.exe'), (Join-Path $Game 'hookshot.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $exe = Get-KitHookshotExe $Game -Old
     if (-not $exe) { return 'longshot.exe' }
     if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'hookshot_coop.dll'))) { return 'hookshot_coop.dll' }
     return ''

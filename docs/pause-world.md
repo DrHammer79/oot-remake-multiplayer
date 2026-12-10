@@ -301,6 +301,70 @@ section 2's first offsets are the starts of the records; the value is the record
   wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
   panes are not drawn.
 
+### 5. The Equipment page (design-pause-live-world phase 2, 0.14.x)
+
+- Phase 1 keyed the live picture on screens (`coop_pause_world.h` `kPictureScreens` / `kPicturePanes`, `PicturePlan`).
+  Phase 2 adds the Equipment page's fill: `P_Equipment3DFade_00` on `MenuBG_00` and on `PlusMenu_00` (hash
+  `0xc0a4dec4`, docs/game-ui.md). `PlusMenu_00` is the + menu's own screen (`with` = the menu kind): its row counts
+  only by its own open state (+0x1a6) and only while the + / - menu is in front, never under the R item choice or the
+  ocarina, and it never gets a "screen open" line of its own.
+- The read (romfs Common blarc, `MenuBG_00.buil` and `PlusMenu_00.buil`, 2026-12-08): both panes are 3840x2160 and their
+  material has no texture (a plain full-screen fill, drawn above the frozen picture and under the panels). It is
+  hidden on every page (no page test). Corrected 2026-12-10 (design-owner8-pause-live): the animation target code
+  `60 02` that `IsMask` and the page steps key is the pane's VISIBLE bit, not alpha (`60 04` is alpha), so the game's
+  own animations do write these visible bits (`IsMask`: `P_Capture_00` 1 -> 0, `P_Equipment3DFade_00` 0 -> 1); see 6.
+  `P_3DFade_01` / `P_3DFade_02` (`PlusMenu_00`, 1680x2000) draw `C_3DFade_00` / `C_3DFade_01`'s captures of the 3D
+  model and `ActorFade` takes them from 1 to 0 in 15 frames at a page change (hidden while the world runs since 6).
+- Check of that read, in every game: a held row whose pane reads visible again is hidden again and said once a session,
+  `coop: pause world: <screen> <pane>: the game showed it again: hidden again`. Each + page change while the world runs
+  says `coop: pause world: menu page change, page <n>, pouch type <t>, P_Equipment3DFade_00 <bit>, hid <screen/pane ...>`
+  (page 3 = Equipment).
+- Not proven: whether the 3D model's own scene (`3DUICamera`, Pouch env) also covers the world behind Link. If the owner
+  still sees no world on Equipment, owner question 3 a is ready: `PictureIn.keep_capture` for that page only.
+
+### 6. A still on every page but System (owner 2026-12-09): open, probed
+
+- The owner's test of 0.14.0 (kit owner-kit-0140-10): the world was live only on the System page; on the other pages a
+  still picture of the moment the menu opened. The log had the world running there (`world_runs 1`, the same panes
+  hidden on pages 0, 3, 4 and 5), so neither the holds nor our hides are page-gated.
+- Not the cause: the pouch display type alone. `f_80e01af0` (main+0xde1af0) sends types 0, 1, 3 and System's 4 through
+  the same tail (layer 6 shown, layer registry `+0x118` bit 1); only type 5 hides layer 6. Types 0/1 differ from 4 by
+  the slot actor shown, `+0x30c` (3, against 0) and type 0's `f_80b7a990`; the holder's update (main+0x3394d2c) runs
+  `f_83396fe0` for every type but 4 and 5. A first fix that asked type 4 on every page (a87c94979) was reverted: it
+  dropped the Link / item 3D preview.
+- `menu up ... page 4, pouch type 4` (squadala-run.log:1839) was the - menu (the tab strip's line before it: "the Minus
+  menu, lights category 2", Map): `+0x530` keeps the last + page under the - menu. The probe keys pages on `+0x53c` /
+  `+0x52c` too.
+- The layouts (romfs Common blarc, 2026-12-10): no + page layout (`PaCollectMenu_00`, `PaEquipmentMenu_00`,
+  `PaItemMenu_00`, `PaSystemMenu_00`) has a capture pane. `PlusMenu_00` has `C_3DFade_00/01` (captures) drawn by
+  `P_3DFade_01/02` (1680x2000 at x -1080 / +1080: the screen but a 480-wide middle strip). `MenuBG_00` has `In`, `Out`,
+  `SystemIn` (0 to 8 frames, a colour 1 -> 0.62) and `IsMask` (two frames, two targets, step keys 1 -> 0).
+  `MapMenu_00` and `ChallengeMenu_01` have capture panes of their own (`C_CaptureMap_00`, `C_CapU_00`, ...).
+- Open guesses, one probe line each page (+ or -), 1 s after the page came, while the world runs:
+  `coop: pause world: probe: + page <n> | - category <c> steady, page <n>, pouch type <t>, P_Equipment3DFade_00 <bit>,
+  shown again by the game: <screen/pane xN ...>; P_3DFade_01 <visible>/<alpha> P_3DFade_02 ... C_3DFade_00 ...
+  P_Capture_00 ... C_Capture_00 ...`. (1) A held picture pane shown again every frame on that page (`IsMask` or a page
+  step keying `P_Capture_00`): a count in the hundreds there and 0 on System. (2) `P_3DFade_01/02` left visible at
+  alpha 1 over the world: `1/1.00` there and `0` or `/0.00` on System. (3) The steady pouch type per page.
+
+- Built (fix-owner8-pause-live-3, 2026-12-10; design-owner8-pause-live causes 2 and 3, the owner's log still to
+  decide which one it was):
+  - Cause 2, the game's own animations re-show a held pane (`60 02` is the VISIBLE bit: `IsMask` and the + page steps
+    key `P_Capture_00` and `P_Equipment3DFade_00`). Those rows (`PicturePane::moved`) are now also held off screen by
+    their place: own x (+0x6c) + 20000, the place marked changed (main+0x152af50, as the game's place setter ends),
+    checked every update (placed again by the game = held away again from its new x), and put back at the restore only
+    while the place still reads ours. The visible-bit re-hide every update stays.
+  - Cause 3, `PlusMenu_00`'s `P_3DFade_01` / `P_3DFade_02` (the model's one-shot captures): two more rows, hidden while
+    the world runs under the + menu, held the same way. Lost while the world runs: the model's 15-frame crossfade at a
+    page change. The model itself (scene 1, layer 6) is not touched.
+  - Probe line: `...; held away 0x<rows>; render mode <applied> (asked <pending>)`.
+- Cause 1 read (who draws scene 1's backdrop): the pouch setter's tail (main+0xde1f24..0xde1f5c) also writes byte
+  +0x2e6 of the object at `**(main+0x4c7e740)` (the type when 2 or 3, else 0), a request the object's update
+  (main+0x31bff10) moves to +0x2e7 and applies with main+0xe83a30 on the render view `[*(main+0x4e950a8)+0x58][1]`
+  (mode 1 one way, every other mode another: view +0x168 -> +0x540, +0x1b70 -> +0x20, +0xd14 bit 1). That is the
+  engine's render setup of the model's view, not a 2D pane: no module-level switch found that keeps the model and drops
+  only a backdrop. Open as a design question; the probe's render mode per page tells whether System differs.
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause

@@ -5,9 +5,23 @@
 #include "coop_enemy_forms.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <tuple>
 
 namespace CoopEnemyForms {
+
+namespace {
+std::atomic<bool> g_tab_switch{false};  // forms-default-off-0140: off until the Mods tab's value says on
+}  // namespace
+
+void SetTabSwitch(bool on) noexcept {
+    g_tab_switch.store(on, std::memory_order_release);
+}
+
+bool TabSwitch() noexcept {
+    return g_tab_switch.load(std::memory_order_acquire);
+}
 
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms) {
     for (const Form& f : kForms) {
@@ -175,7 +189,10 @@ std::optional<Ask> Driver::AskOf(Button b, Dir dir, bool aimed) const {
         a = k.special;
         break;
     case Button::jump:
-        a = k.Hides() ? Ask{} : k.jump;
+        // fix-owner8-form-attacks: a jump that needs a target (class T) with none held: the kind's jump without one.
+        a = k.Hides()                                                              ? Ask{}
+            : k.jump.needs_target && !(kTargetSlotLive && aimed) && !k.jump_free.Empty() ? k.jump_free
+                                                                                   : k.jump;
         break;
     case Button::evade:
         switch (dir) {
@@ -302,7 +319,8 @@ std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uin
             now.done_seen = true;
         }
     }
-    // review-0140-l B2: shown to be stepped by a clip change or a result word other than 4.
+    // review-0140-l B2: shown to be stepped by a clip change or a result word other than 4 (log only since
+    // design-owner5c-u8 (2): a one-clip move never shows it, so it no longer sets the bound).
     if (changed || (pad.result_word && *pad.result_word != 4)) {
         now.stepped = true;
     }
@@ -322,18 +340,20 @@ std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uin
             return EndBy::rest;
         }
     }
-    // design-forms-487 R1 (4) + review-0140-l B2 (binding): a stepped move whose clip still plays (flag false now) is
-    // bound by kHoldBoundTimes x the count; any other by the PLAIN count (P1 B1; the restart guard judges there).
-    const bool clip_playing = now.done_last && !*now.done_last;
-    const std::uint64_t bound = now.stepped && clip_playing ? kHoldBoundTimes * now.frames : now.frames;
+    // design-owner5c-u8 (2): while the game's flag reads false now (its clip still plays) the bound is
+    // kHoldBoundTimes x the count, whatever "stepped" says; flag unread or already true: the plain count.
+    const std::uint64_t bound = HeldBound(now) ? kHoldBoundTimes * now.frames : now.frames;
     return frames >= bound ? std::optional<EndBy>(EndBy::count) : std::nullopt;
 }
 
-std::array<float, 3> Driver::Ahead(const Pad& pad, float m) const {
-    if (!pad.facing_yaw) {
+std::array<float, 3> Driver::Ahead(const Pad& pad, float m, std::optional<float> yaw) const {
+    if (!yaw) {
+        yaw = pad.facing_yaw;
+    }
+    if (!yaw) {
         return pad.link_at;
     }
-    const float y = *pad.facing_yaw;
+    const float y = *yaw;
     return {pad.link_at[0] + m * std::sin(y), pad.link_at[1], pad.link_at[2] + m * std::cos(y)};
 }
 
@@ -347,14 +367,48 @@ std::optional<std::array<float, 3>> Driver::Lead(const Pad& pad) {
     return std::array<float, 3>{b[0] + kLeadM * std::sin(y), b[1], b[2] + kLeadM * std::cos(y)};
 }
 
+std::pair<std::optional<float>, Driver::AimBy> Driver::AimFor(const Pad& pad) {
+    if (pad.lock_at && pad.body_at) {
+        const float dx = (*pad.lock_at)[0] - (*pad.body_at)[0];
+        const float dz = (*pad.lock_at)[2] - (*pad.body_at)[2];
+        if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+            return {std::atan2(dx, dz), AimBy::lock};
+        }
+    }
+    if (!pad.no_input && pad.stick > kStickDeadZone && pad.stick_yaw && std::isfinite(*pad.stick_yaw)) {
+        return {*pad.stick_yaw, AimBy::stick};
+    }
+    if (pad.body_facing_yaw && std::isfinite(*pad.body_facing_yaw)) {
+        return {*pad.body_facing_yaw, AimBy::facing};
+    }
+    if (pad.facing_yaw && std::isfinite(*pad.facing_yaw)) {
+        return {*pad.facing_yaw, AimBy::facing};
+    }
+    return {std::nullopt, AimBy::none};
+}
+
+std::string_view Driver::AimName(AimBy by) {
+    switch (by) {
+    case AimBy::lock: return "lock-on target";
+    case AimBy::stick: return "stick";
+    case AimBy::facing: return "facing";
+    case AimBy::none: break;
+    }
+    return "none";
+}
+
 std::optional<Move> Driver::Ability(const Ask& a, std::uint64_t frames, const Pad& pad) {
     Move m;
     m.verb = a.verb;
     m.variant = a.variant;
-    m.start_over = last_ability_ == a.verb && last_variant_ == a.variant;
+    // design-owner5c-u8 (3): the slot's root node is chosen by verb AND variation: the same verb with another variation
+    // than the slot's last taken ask (Jump after Jump:ToBehind, 8:Left after 8:Right) is a new node, so it starts over.
+    m.start_over = (last_ability_ == a.verb && last_variant_ == a.variant) || VariantSwitch(a.verb, a.variant);
     if (kind_->places) {
         // At Link's lock-on target (ZL), as the enemy's own AI puts its foe there, else just ahead of his facing.
-        m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM);
+        // fix-form-attack-direction-0141: "else" ahead along the aim taken at the press (AimFor: the stick's way, else
+        // the body's facing), not Link's facing (the form's own, which the move itself turns).
+        m.place = pad.lock_at ? *pad.lock_at : Ahead(pad, kAbilityAheadM, aim_yaw_);
     }
     asked_ = m;
     asked_frames_ = std::max<std::uint64_t>(frames, 1);
@@ -367,6 +421,8 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
         // The hide pair (A): sink, and sunk, rise; with no place (as P1's Stalchild).
         Move m;
         m.verb = sunk_ ? k.rise : k.sink;
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         asked_ = m;
         asked_frames_ = CountFor(Button::jump);
         asked_button_ = b;
@@ -378,6 +434,14 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
     const auto a = AskOf(b, dir, Aimed(pad));
     if (!a) {
         return std::nullopt;
+    }
+    // fix-form-attack-direction-0141: the attacks and the jump go where the player aims at the press; R's evade (its
+    // own left / right / back, by the stick's direction) and L's pose keep the body's own way.
+    if (b == Button::attack || b == Button::attack2 || b == Button::special || b == Button::jump) {
+        std::tie(aim_yaw_, aim_by_) = AimFor(pad);
+    } else {
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
     }
     auto m = Ability(*a, CountFor(b), pad);
     asked_button_ = b;
@@ -393,10 +457,18 @@ std::optional<Move> Driver::PressFor(Button b, Dir dir, const Pad& pad) {
 }
 
 std::optional<Move> Driver::Locomotion(std::int32_t want, std::optional<std::array<float, 3>> place) {
+    aim_yaw_.reset();  // (fix-form-attack-direction-0141: no aim held past the aimed move)
+    aim_by_ = AimBy::none;
     Move m;
     m.verb = want;
     m.place = place;
     m.changed = false;  // (fact 2: a repeat only stores the place; another verb starts by itself, fact 4)
+    if (VariantSwitch(want, {})) {
+        // design-owner5c-u8 (3): the slot holds this verb with a variation (ReDead / Gibdo Walk:Paralysis, node 4): a
+        // plain ask with changed 0 would only store the place and keep that node; the plain verb is a new node.
+        m.changed = true;
+        m.start_over = true;
+    }
     asked_ = m;
     asked_frames_ = 0;
     asked_button_.reset();
@@ -407,20 +479,22 @@ std::optional<Move> Driver::Rest(const std::optional<Slot>& slot) {
     (void)slot;
     // design-forms-487 R1 (2): at rest Wait is asked EVERY frame, like walk (changed 0): the game carries an action on
     // only in the frames it is asked, so Wait's own slow-down runs (row 488's glide: the last speed was never taken
-    // off). A refused Wait is not asked again (until a taken locomotion); a world verb in the slot is never asked
-    // over (Step returns before this).
+    // off). A Wait refused for good is not asked again (until a taken locomotion; design-owner5c-u8 (5): a momentary
+    // kActionNoSlot answer is asked again next frame); a world verb in the slot is never asked over (Step returns
+    // first).
     if (wait_refused_) {
         return std::nullopt;
     }
     return Locomotion(verb::kWait, std::nullopt);
 }
 
-bool Driver::CarryOff(std::int32_t verb, std::string_view variant) const {
-    return std::find(carry_off_.begin(), carry_off_.end(), std::make_pair(verb, variant)) != carry_off_.end();
+bool Driver::VariantSwitch(std::int32_t verb, std::string_view variant) const {
+    return slot_verb_ != 0 && slot_verb_ == verb && slot_variant_ != variant;
 }
 
 std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot) {
     step_frame_ = frame;
+    drive_ = {};  // (owner8 form control P1: every return before the locomotion / rest branch is "busy": no call)
     carry_asked_ = false;
     if (!retry_) {
         asked_pose_ = false;
@@ -446,6 +520,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     }
     if (appear_due_) {
         appear_due_ = false;  // (a busy answer asks it again through retry_)
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         Move m;
         m.verb = k.appear;
         asked_ = m;
@@ -460,13 +536,15 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             ended_ = Ended{playing_->verb,      playing_->variant,    frame - playing_->from, playing_->seen,
                            EndBy::hit,          playing_->command,    playing_->last_frame,   !playing_->read,
                            playing_->done_last, playing_->first_not_done, playing_->clips, playing_->asks,
-                           false,               playing_->carry_refused};
+                           playing_->carry_refused, HeldBound(*playing_), playing_->stepped};
             playing_.reset();
         }
         kept_.reset();
         after_.reset();
         posed_.reset();  // (the reaction takes the body out of its pose, as the game's own)
         loco_ = 0;  // (the locomotion want is asked again after it)
+        aim_yaw_.reset();
+        aim_by_ = AimBy::none;
         Move m;
         m.verb = verb::kInterruptSmallHit;
         m.start_over = last_ability_ == m.verb;
@@ -514,8 +592,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             }
             // design-forms-487 R1 (1): the move is asked again every frame while it plays (start_over off, changed 0,
             // the same verb, plug and place), as an AI asks its current action: the game steps it only then. Not a
-            // hit reaction (its count, as today), not a verb the restart guard took off (R1 (5)).
-            if (now.carry && !now.hit && !CarryOff(now.verb, now.variant)) {
+            // hit reaction (its count, as today). design-owner5c-u8 (1): every press, no restart guard.
+            if (now.carry && !now.hit) {
                 Move m = *now.carry;
                 m.start_over = false;
                 m.changed = false;
@@ -526,19 +604,9 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             }
             return std::nullopt;
         }
-        // R1 (5) + B2: re-asked, yet at its plain count not shown stepped (no clip change, flag never true, result word
-        // 4 all along): the carry-on did not step it; asked once only for the rest of this form (today's behaviour).
-        const bool stuck = *by == EndBy::count && now.asks > 1 && !now.stepped && !now.done_seen && !now.hit;
-        if (stuck && !CarryOff(now.verb, now.variant)) {
-            carry_off_.emplace_back(now.verb, now.variant);
-        }
-        if (now.done_seen && std::find(flag_true_.begin(), flag_true_.end(), std::make_pair(now.verb, now.variant)) ==
-                                 flag_true_.end()) {
-            flag_true_.emplace_back(now.verb, now.variant);  // (B2: a later move of this verb counts as stepped)
-        }
-        ended_ = Ended{now.verb,    now.variant,       frames,           now.seen,          *by,
-                       now.command, now.last_frame,    !now.read,        now.done_last,     now.first_not_done,
-                       now.clips,   now.asks,          stuck,            now.carry_refused};
+        ended_ = Ended{now.verb,    now.variant,       frames,           now.seen,           *by,
+                       now.command, now.last_frame,    !now.read,        now.done_last,      now.first_not_done,
+                       now.clips,   now.asks,          now.carry_refused, HeldBound(now),    now.stepped};
         playing_.reset();
         loco_ = 0;  // (the want is asked again now, whatever was asked before the ability)
     }
@@ -567,6 +635,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
             if (press && *press != Button::pose) {
                 after_ = Kept{*press, frame, press_dir};
             }
+            aim_yaw_.reset();
+            aim_by_ = AimBy::none;
             auto m = Ability(leave, CountFor(Button::pose), pad);
             asked_button_ = Button::pose;
             return m;
@@ -581,10 +651,43 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     if (sunk_) {
         return std::nullopt;  // under the ground: only A brings it up (the game's Stalchild walks only above)
     }
+    // owner8 form control P1 (design-owner8-form-control-2 (a1), (a2), (b); review rule B1): the controller's want this
+    // frame. Held: the head direction, turned from the BODY's facing toward the stick by at most the kind's turn, and
+    // the walk's place kLeadM along it (so the walk's turn test, against the facing, never sees more than that angle
+    // and never falls into Turn). At rest on the kind's Wait / Walk / Run: the stop, every frame (the caller calls it).
+    namespace fd = CoopFormDrive;
+    fd::In in;
+    in.held = want_ != verb::kWait;
+    in.stick_yaw = pad.stick_yaw;
+    in.facing_yaw = pad.body_facing_yaw;
+    in.turn_deg = k.turn_deg;
+    in.hop_now = k.hop || k.head_off;
+    in.rest_verb = slot && !slot->world &&
+                   (slot->verb == verb::kWait || slot->verb == k.walk || (k.run != 0 && slot->verb == k.run));
+    drive_ = fd::Step(in);
     if (want_ != verb::kWait) {
-        if (const auto place = Lead(pad)) {
+        auto place = Lead(pad);
+        if (drive_.want == fd::Want::head && pad.body_at) {
+            const auto& b = *pad.body_at;
+            place = std::array<float, 3>{b[0] + kLeadM * drive_.dir[0], b[1], b[2] + kLeadM * drive_.dir[2]};
+        } else if (drive_.want == fd::Want::head) {
+            drive_ = {};  // (no place: no head either)
+        }
+        if (place) {
             if (k.hop) {
                 // C3: one whole hop, asked as an ability with the lead place; the runner ends it.
+                // fix-form-attack-direction-0141 round 2 (review CHANGE 1): the hop goes past Locomotion, so the aim
+                // of an earlier attack was kept while it played (Link held along that old way, the hop chasing it):
+                // the hop's own aim is its lead place's bearing (the stick's way, turned as the head allows).
+                const auto& b = pad.body_at ? *pad.body_at : *place;
+                const float dx = (*place)[0] - b[0], dz = (*place)[2] - b[2];
+                if (pad.body_at && std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+                    aim_yaw_ = std::atan2(dx, dz);
+                    aim_by_ = AimBy::stick;
+                } else {
+                    aim_yaw_.reset();
+                    aim_by_ = AimBy::none;
+                }
                 Move m;
                 m.verb = k.walk;
                 m.place = place;
@@ -626,9 +729,13 @@ void Driver::Answer(bool taken, std::uint64_t frame) {
     if (asked_frames_ == 0) {
         loco_ = v;
         wait_refused_ = false;
+        slot_verb_ = v;  // design-owner5c-u8 (3): the slot's last taken ask (a locomotion ask is plain)
+        slot_variant_ = {};
     } else {
         last_ability_ = v;
         last_variant_ = asked_->variant;
+        slot_verb_ = v;
+        slot_variant_ = asked_->variant;
         if (k.Hides() && asked_button_ == Button::jump && (v == k.sink || v == k.rise)) {
             sunk_ = v == k.sink;
         } else if (k.Hides() && v == k.rise && !asked_button_) {
@@ -651,9 +758,6 @@ void Driver::Answer(bool taken, std::uint64_t frame) {
         play.hit = v == verb::kInterruptSmallHit;  // (kHitFrames by its count)
         play.carry = *asked_;  // design-forms-487 R1 (1): re-asked each frame while it plays
         play.asks = 1;
-        // B2: a verb whose flag read true earlier in this form counts as stepped.
-        play.stepped = std::find(flag_true_.begin(), flag_true_.end(), std::make_pair(v, asked_->variant)) !=
-                       flag_true_.end();
         playing_ = play;
     }
     asked_.reset();
@@ -685,8 +789,10 @@ void Driver::Refused(bool lasting) {
         }
     }
     if (asked_ && asked_frames_ == 0) {
-        loco_ = asked_->verb;  // (a refused Wait is not asked again every frame)
-        wait_refused_ = wait_refused_ || asked_->verb == verb::kWait;
+        loco_ = asked_->verb;
+        // design-owner5c-u8 (5): only a lasting refusal stops Wait being asked every frame; a momentary one
+        // (kActionNoSlot) is asked again next frame.
+        wait_refused_ = wait_refused_ || (lasting && asked_->verb == verb::kWait);
     }
     asked_.reset();
 }

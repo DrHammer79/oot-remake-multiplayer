@@ -59,6 +59,7 @@ bool View(CoopPauseMenu::View* out, bool* on_mod_page) {
     std::lock_guard lock(g_mutex);
     Tab* tab = TheTab();
     if (tab == nullptr) return false;
+    tab->Poll();   // (v4: the window's answers to the page's edits, coop_mods_edits.h)
     *out = tab->view();
     *on_mod_page = tab->on_mod_page();
     return true;
@@ -105,6 +106,11 @@ bool Key(std::uint32_t vk, bool repeat) {
 bool Char(std::uint32_t cp) {
     std::lock_guard lock(g_mutex);
     return g_tab != nullptr && g_tab->Char(cp);
+}
+
+bool SetTyped(const std::vector<std::uint32_t>& text) {
+    std::lock_guard lock(g_mutex);
+    return g_tab != nullptr && g_tab->SetTyped(text);
 }
 
 void Paste(const std::optional<std::string>& clip, bool into_typing) {

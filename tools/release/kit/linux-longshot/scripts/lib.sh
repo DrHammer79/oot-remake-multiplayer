@@ -51,6 +51,8 @@ pin_get() {
 }
 
 # fetch URL OUT: a download with curl or wget (OOT_COOP_FETCH_LOCAL=1, for tests: URL may be a local file).
+# KIT_FETCH_ONCE=1: one try only (fetch_verified's own 3 tries and waits; curl's --retry inside each made 12 tries
+# and 21 s per host that cannot be reached, a dead DNS name included: ci-speed-parallel).
 fetch() {
     # (OOT_COOP_TEST_BLOCK_HOST, tests only: a host matching that regex fails as if blocked)
     if [[ -n ${OOT_COOP_TEST_BLOCK_HOST-} ]]; then
@@ -60,9 +62,9 @@ fetch() {
     case $1 in
         http://* | https://*)
             if command -v curl >/dev/null 2>&1; then
-                curl -fL --retry 3 --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
+                curl -fL --retry "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 0 || echo 3 )" --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
             else
-                wget ${KIT_QUIET_FETCH:+-q} -t 3 -T 60 -O "$2" "$1"
+                wget ${KIT_QUIET_FETCH:+-q} -t "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 1 || echo 3 )" -T 60 -O "$2" "$1"
             fi ;;
         *) [[ -n ${OOT_COOP_FETCH_LOCAL-} ]] && cp -- "${1#file://}" "$2" ;;
     esac
@@ -125,7 +127,7 @@ fetch_verified() {
         ok= wait=${KIT_FETCH_WAIT:-2}
         for i in 1 2 3; do
             rm -f "$out.part"
-            if fetch "$url" "$out.part"; then ok=1; break; fi
+            if KIT_FETCH_ONCE=1 fetch "$url" "$out.part"; then ok=1; break; fi
             if ((i < 3)); then say "  $h failed (try $i of 3), trying again in ${wait} s ..."; sleep "$wait"; wait=$((wait * 2)); fi
         done
         if [[ -z $ok ]]; then why+=("$h: the download failed"); continue; fi
@@ -260,13 +262,196 @@ kit_steam_input_hint() {
     return 0
 }
 
-# Is this kit's game running? (a process whose program is data/game/longshot)
+# Is this kit's game running? (a process whose program is data/game/longshot, or Squadala's game on Longshot 4:
+# longshot-game in the folder install.json names)
 kit_game_running() {
-    local exe p
-    [[ -e $GAME/longshot ]] || return 1
-    exe=$(readlink -f "$GAME/longshot")
+    local exe= v4= p now
+    [[ -e $GAME/longshot ]] && exe=$(readlink -f "$GAME/longshot")
+    v4=$(squadala_game_dir) && v4=$(readlink -f "$v4/longshot-game" 2>/dev/null) || v4=
+    [[ -n $exe$v4 ]] || return 1
     for p in /proc/[0-9]*; do
-        [[ $(readlink "$p/exe" 2>/dev/null) == "$exe" ]] && return 0
+        now=$(readlink "$p/exe" 2>/dev/null) || continue
+        [[ -n $now && ($now == "$exe" || $now == "$v4") ]] && return 0
     done
     return 1
+}
+
+# fix-519 3.3 item 2 (design-longshot4-p4 2.9 P-B "Kit writer"), the twin of the Windows kit's scripts/kit-v4-home.ps1:
+# on Longshot v4 the module's one home is <version>/squadala/ and the game's own start merge looks there FIRST for
+# coop-kit.txt (one line: the kit's folder, the one with tools/puppet_pack/merge_tables.py, here data/). Written at
+# every start, only when it says another folder, so a moved kit is found at the next start. Never fails the start.
+kit_v4_squadala_homes() {   # every <Squadala home>/longshot-*/squadala/ that exists; $1: the home (default squadala_home)
+    local home=${1:-$(squadala_home)} d
+    [[ -d $home ]] || return 0
+    for d in "$home"/longshot-*/squadala; do
+        [[ -d $d ]] && printf '%s\n' "$d"
+    done
+    return 0
+}
+kit_write_coop_kit_file() {   # $1: the kit folder; the homes on stdin (one a line). Prints each file written.
+    local kit h f line
+    kit=$(cd "$1" 2>/dev/null && pwd) || return 0
+    line=$kit
+    while IFS= read -r h; do
+        [[ -n $h ]] || continue
+        f=$h/coop-kit.txt
+        [[ -f $f && $(cat "$f" 2>/dev/null) == "$line" ]] && continue
+        if printf '%s\n' "$line" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f" 2>/dev/null; then
+            printf '%s\n' "$f"
+        else
+            rm -f "$f.tmp" 2>/dev/null
+        fi
+    done
+    return 0
+}
+
+# --- The player's Longshot 4 (design-longshot4-install, phase I3) --------------------------------------------------
+# The Linux twin of kit-paths.ps1: every Linux kit script asks these functions where Longshot's things are, and no
+# script spells a path of Longshot's itself. Everything here only READS the player's Longshot.
+
+# json_str FILE KEY: the first string value of "KEY" in a JSON file (one key, no python3 needed). Fails when the file
+# or the key is not there.
+json_str() {
+    local v
+    [[ -f $1 ]] || return 1
+    v=$(tr '\r\n' '  ' <"$1" | grep -oE "\"$2\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\"" | head -n1)
+    [[ -n $v ]] || return 1
+    v=${v#*:}
+    v=${v#*\"}
+    printf '%s\n' "${v%\"}" | sed 's/\\\(["\\/]\)/\1/g'
+}
+
+# longshot_data_home: where a launcher installed for this user keeps versions/ and profiles/.
+longshot_data_home() {
+    local d=${XDG_DATA_HOME-}
+    [[ $d == /* ]] || d=$HOME/.local/share   # (the XDG rule: a relative or empty value is ignored)
+    printf '%s\n' "$d/longshot"
+}
+
+# longshot_program DIR: the program in a version folder or a standalone folder: the one longshot_release.json names,
+# else Longshot. Fails when there is none.
+longshot_program() {
+    local name
+    name=$(json_str "$1/longshot_release.json" program) && [[ $name != */* ]] || name=Longshot
+    [[ -f $1/$name ]] && printf '%s\n' "$1/$name"
+}
+
+# longshot_info PROGRAM: what the program says about itself ('info --output text': JSON, indented by two spaces a
+# level). Fails when it cannot be run or does not answer. The file is theirs: never made executable here.
+longshot_info() {
+    local out
+    local -a limit=()
+    [[ -x $1 ]] || return 1
+    command -v timeout >/dev/null 2>&1 && limit=(timeout 60)
+    out=$(${limit[@]+"${limit[@]}"} "$1" info --output text </dev/null 2>/dev/null) || return 1
+    [[ $out == *'"platform"'* ]] && printf '%s\n' "$out"
+}
+
+# longshot_info_get INFO KEY [OBJECT]: the string KEY of longshot_info's answer, at the top or inside OBJECT.
+longshot_info_get() {
+    printf '%s\n' "$1" | KEY=$2 OBJECT=${3-} awk '
+        BEGIN { key = ENVIRON["KEY"]; object = ENVIRON["OBJECT"]; pad = object == "" ? "  " : "    "; inside = object == "" }
+        { sub(/\r$/, "") }
+        object != "" && index($0, "  \"" object "\": {") == 1 { inside = 1; next }
+        object != "" && inside && /^  }/ { inside = 0 }
+        inside && index($0, pad "\"" key "\": \"") == 1 {
+            v = substr($0, length(pad key) + 6); sub(/",?$/, "", v); print v; found = 1; exit
+        }
+        END { exit !found }' | sed 's/\\\(["\\/]\)/\1/g'
+    return "${PIPESTATUS[1]}"
+}
+
+# longshot_instance DIR: the launcher-instance.json beside the program, when it is a format this kit reads (1).
+longshot_instance() {
+    local f=$1/launcher-instance.json format
+    [[ -f $f ]] || return 1
+    format=$(tr '\r\n' '  ' <"$f" | sed -n 's/.*"format"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+    [[ -z $format || $format == 1 ]] && printf '%s\n' "$f"
+}
+
+# longshot_cache DIR: the folder LONGSHOT_CACHE must name for the program in DIR (a wrong one builds from cold and
+# says nothing). In Longshot's order: launcher-instance.json's cache as written; a portable launcher's
+# Longshot/cache; a standalone folder's own cache/ with something in it; the per-user cache.
+longshot_cache() {
+    local dir=${1%/} f v x
+    if f=$(longshot_instance "$dir") && v=$(json_str "$f" cache) && [[ -n $v ]]; then
+        printf '%s\n' "$v"
+    elif [[ $dir == */Longshot/data/versions/* ]]; then
+        printf '%s\n' "${dir%/data/versions/*}/cache/longshot-builder"
+    elif [[ -d $dir/cache && -n $(ls -A "$dir/cache" 2>/dev/null) ]]; then
+        printf '%s\n' "$dir/cache"
+    else
+        x=${XDG_CACHE_HOME-}
+        [[ $x == /* ]] || x=$HOME/.cache
+        printf '%s\n' "$x/longshot/longshot-builder"
+    fi
+}
+
+# --- Squadala's own places on Longshot 4 (the Linux twin of kit-paths.ps1 Get-KitV4Home / Get-KitV4Layout) -----------
+
+squadala_home() {   # SQUADALA_HOME, else <data home>/squadala (~/.local/share/squadala)
+    local h=${SQUADALA_HOME-} d
+    if [[ $h != /* ]]; then
+        d=$(longshot_data_home)
+        h=${d%/longshot}/squadala
+    fi
+    printf '%s\n' "${h%/}"
+}
+
+squadala_install_get() { json_str "$(squadala_home)/install.json" "$1"; }   # KEY: of install.json (longshot-install.sh)
+
+squadala_profile_dir() { printf '%s\n' "$(squadala_home)/profile"; }
+
+# squadala_game_dir: the game folder of the last good build. Fails when there is none.
+squadala_game_dir() {
+    local d
+    d=$(squadala_install_get game_dir) && [[ -n $d && -d $d ]] && printf '%s\n' "$d"
+}
+
+# squadala_info PROGRAM PROFILE CACHE: the program's 'info' for one profile (its build folder).
+squadala_info() {
+    local out
+    local -a limit=()
+    command -v timeout >/dev/null 2>&1 && limit=(timeout 60)
+    out=$(LONGSHOT_CACHE=$3 ${limit[@]+"${limit[@]}"} "$1" info --profile "$2" --output text </dev/null 2>/dev/null) || return 1
+    [[ $out == *'"platform"'* ]] && printf '%s\n' "$out"
+}
+
+# squadala_log_dir GAMEDIR, squadala_crash_dir GAMEDIR: where a v4 game folder keeps its logs and crash records.
+squadala_log_dir() {
+    if [[ -f $1/data/image.bin ]]; then printf '%s\n' "$1/diagnostics/logs"; else printf '%s\n' "$1/logs"; fi
+}
+squadala_crash_dir() {
+    if [[ -d $1/diagnostics ]]; then printf '%s\n' "$1/diagnostics/bug-reports/pending"; else printf '%s\n' "$1/bug-reports/pending"; fi
+}
+
+# --- JSON without python3 -------------------------------------------------------------------------------------------
+
+# json_flat FILE: every string, number and word of a JSON file as 'a/b/0<TAB>value' lines. Fails with no file.
+json_flat() {
+    [[ -f $1 ]] || return 1
+    tr '\r\n\t' '   ' <"$1" | grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:," ]+' | awk '
+        $0 == "{" { d++; list[d] = 0; want = 1; next }
+        $0 == "[" { d++; list[d] = 1; key[d] = 0; want = 0; next }
+        $0 == "}" || $0 == "]" { d--; want = 0; next }
+        $0 == ":" { want = 0; next }
+        $0 == "," { if (list[d]) key[d]++; else want = 1; next }
+        {
+            v = $0
+            if (substr(v, 1, 1) == "\"") v = substr(v, 2, length(v) - 2)
+            if (want) { key[d] = v; next }
+            p = key[1]
+            for (i = 2; i <= d; i++) p = p "/" key[i]
+            print p "\t" v
+        }' | sed 's/\\\(["\\/]\)/\1/g'
+}
+
+# json_flat_get FLAT PATH: the value at PATH in json_flat's lines; nothing when it is not there.
+json_flat_get() {
+    printf '%s\n' "$1" | P=$2 awk -F '\t' '$1 == ENVIRON["P"] { print $2; exit }'
+}
+
+json_esc() {   # TEXT: as the inside of a JSON string
+    local s=${1//\\/\\\\}
+    printf '%s' "${s//\"/\\\"}"
 }

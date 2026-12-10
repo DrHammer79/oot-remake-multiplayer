@@ -15,12 +15,18 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "coop_menu_state.h"
 #include "coop_pause_menu.h"
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
+
+namespace CoopMenuHandoff {
+struct Page;
+}
 
 namespace CoopPause {
 
@@ -45,6 +51,9 @@ void Tick();
 int Tabs();
 const char* TabName(int tab);
 bool Page(int tab, HosCoopMenuPage* out);
+// The page this thread's last Page(tab) filled (null: none yet), for what the v4 window's `page` carries beyond
+// hos_coop_menu.h (design-menu-ux G6: rows' tints, `end`). The same thread, right after Page.
+std::shared_ptr<const CoopMenuHandoff::Page> HeldPage(int tab);
 // hos_coop_menu_picture.h's export (patch 0019): the Customize page's live window onto your own Link (the camera:
 // coop_look_view.h), else its flat picture of him.
 bool Picture(int tab, HosCoopMenuPicture* out);
@@ -72,6 +81,9 @@ bool TabShown();
 bool Key(std::uint32_t vk, bool repeat);
 bool Char(std::uint32_t cp);
 bool KeysTaken();
+// The Squadala window's text field (design-longshot4-ui row 0022, coop_ui_ipc_codec.h `text`): the field typed into on
+// `tab`'s row `row` set to this text whole. false: that row is not the one being typed into now. Any thread.
+bool SetText(int tab, int row, const std::vector<std::uint32_t>& text);
 
 // The menu opened on the tab at this page (the title's rows, Minus at the
 // title): Host hosts at once, Join pastes a code already copied.
@@ -96,6 +108,11 @@ void NativeRefresh();
 void NativeGo(CoopPauseMenu::Page page);
 // Co-op settings shown natively: its first host row selected (Menu::HostRulesRow; the Host view's Host settings).
 void NativeSelectHostRules();
+// design-menu-ux G3a, the - menu's Multiplayer tab draws the menu's tree: its first page (with row `row` selected,
+// for that row's help; -1 as it is) and the page its row `row` opens (Menu::Child), as they would show wherever the
+// menu is now. Read only (copies; nothing asked, nothing changed). Empty while the menu is not open natively.
+CoopPauseMenu::View NativeFirst(int row = -1);
+CoopPauseMenu::View NativeChild(int row);
 
 // The pause menu's Multiplayer page (coop_pause_tab.h): its copies, done on the page itself (co-op's menu stays shut): the host's room name (else its relay join code,
 // else its invite code), a waiting guest's answer code, the host's same-network or VPN join line (as the menu's rows).

@@ -171,6 +171,26 @@ TEST_CASE("navi state: design-form-attack B1: NaviTarget reads Navi's own manage
     CHECK(NaviTargetPlayer(read, 0, bodies) == 0);
 }
 
+TEST_CASE("navi state: fix-owner5b-u6: a player is our Navi's target only while ZL holds the lock (LockingOn 1 or ZL)") {
+    const NaviLock on_p1{true, 0x318, 1};
+    const std::optional<std::int32_t> zero{0}, one{1};
+    CHECK(HeldPlayer(on_p1, std::nullopt, false) == 0);  // LockingOn unread (no Navi, a load), no ZL
+    CHECK(HeldPlayer(on_p1, zero, false) == 0);          // her own pick, no ZL: she stays by our Link
+    CHECK(HeldPlayer(on_p1, one, false) == 1);           // the game's lock is on (ZL let go in Switch targeting)
+    // fix-owner5b-u6-4: the ZL press starts the lock before the game sets LockingOn (it does so only with the override on)
+    CHECK(HeldPlayer(on_p1, zero, true) == 1);
+    CHECK(HeldPlayer(on_p1, std::nullopt, true) == 1);
+    CHECK(HeldPlayer(on_p1, one, true) == 1);
+    CHECK(HeldSource(zero, true) == HeldBy::zl);
+    CHECK(HeldSource(one, true) == HeldBy::locking_on);
+    CHECK(HeldSource(std::nullopt, false) == HeldBy::none);
+    const NaviLock on_enemy{true, 0x999, 0};
+    CHECK(HeldPlayer(on_enemy, one, true) == 0);  // ZL on an enemy: no player
+    CHECK(HeldPlayer(on_enemy, zero, true) == 0);
+    CHECK(HeldPlayer(NaviLock{}, one, true) == 0);
+    CHECK(kPadZl == (1ull << 8));
+}
+
 TEST_CASE("navi state: design-form-attack B1: the target line names both ids, once per change, never solo") {
     TargetLog log;
     NaviLock t{true, 0x1a2, 2};

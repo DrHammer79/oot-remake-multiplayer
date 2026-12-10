@@ -79,7 +79,9 @@ WEAR_SLOTS = ("weapon", "shield", "head", "armor", "boots", "hand")
 # The `menu` step's words: lichii/hook/coop_testinput.h kMenuWords and kMenuPages, the one lists
 # (tests/test_ingame_menu_pages.py checks these copies against them).
 MENU_WORDS = ("customize", "close", "host", "paste", "leave", "main")
-MENU_PAGES = ("main", "host", "join", "local", "settings", "commands", "customize", "find")
+MENU_PAGES = ("main", "host", "join", "local", "settings", "commands", "customize", "find",
+              "your-game", "invite", "connection", "rules", "set-you", "set-voice", "set-controls", "set-map", "set-hosting",
+              "set-game", "who-can-join", "down-but-not-out", "shared-items", "difficulty")
 MODULE_ONLY = ("chat", "give", "wear", "dress", "assign", "place", "face", "aim", "kill", "hit", "stun", "drop", "verb", "hurt", "setflag", "setenum", "menu",
                "dump", "event", "autosave")
 
@@ -1507,7 +1509,9 @@ def host_in_game_env(port, password):
     return {"LICHII_COOP_TEST_HOST": "%d:%s" % (port, password), "LICHII_COOP_NAME": "A"}
 
 
-TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"))
+# (HOS_LOG_ALL: Longshot patch 0084 / v4 0039 write every log line, the digest's included, as before: a release game's
+# log holds back repeated statistics)
+TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"), ("HOS_LOG_ALL", "1"))
 
 
 def test_game_defaults(env):
@@ -1716,8 +1720,16 @@ def pack_start(game, env, say):
 # build is never started by a test: the start fails and says so). OOT_COOP_TEST_KIT keeps the test server and join
 # password in the game's variables (the title menu's Join otherwise) and gets the game's process id back.
 
+def kit_home(kit):
+    """Where a kit's scripts\, hookshot\ and server\ are: KIT/Squadala files for a clean kit (0.14.0 on,
+    design-kit-cleanup: the top holds only the launchers, Tools and that folder), else KIT itself."""
+    h = os.path.join(kit, "Squadala files")
+    return h if os.path.isdir(os.path.join(h, "scripts")) else kit
+
+
 def kit_game_folder(kit):
     """The game folder the kit's start uses (kit-paths.ps1 Get-KitHookshotGame, without the other-kit check)."""
+    kit = kit_home(kit)
     where = os.path.join(kit, "hookshot", "game-folder.txt")
     g = ""
     if os.path.isfile(where):
@@ -1735,7 +1747,7 @@ def same_path(a, b):
 def kit_start_command(kit):
     ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
                       "powershell.exe") if WINDOWS else "pwsh"
-    return [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(kit, "scripts", "play.ps1"),
+    return [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(kit_home(kit), "scripts", "play.ps1"),
             "-Mode", "choose", "-Hookshot", "-NoUpdate"]
 
 

@@ -25,9 +25,14 @@
 #include "coop_mod_screens.h"
 #include "coop_mod_data.h"
 #include "coop_mod_share.h"
+#include "coop_mods_edits.h"
+#include "coop_start_merge.h"
+#include "coop_profile_mods.h"
 #include "coop_part_fallback.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
+#include "coop_enemy_forms.h"
+#include "coop_forms_switch.h"
 #include "coop_rando.h"
 #include "coop_shop_sale.h"
 #include "coop_story.h"
@@ -159,14 +164,14 @@ std::string Env(const char* name) {
     return v != nullptr ? v : "";
 }
 
-// As Hookshot's host/mods.c finds it.
-std::filesystem::path ModsRoot() {
-    const std::string env = Env("HOS_MODS");
-    if (!env.empty()) {
-        return CoopMods::FromUtf8(env);
-    }
-    return CoopRuntime::GameDir() / "mods";
+// Longshot v4: the profile the builder started the game with (LONGSHOT_PROFILE); empty on v3.
+std::filesystem::path Profile() {
+    const std::string env = Env(CoopProfileMods::kProfileEnv);
+    return env.empty() ? std::filesystem::path() : CoopMods::FromUtf8(env);
 }
+
+// As Hookshot's host/mods.c finds it; on Longshot v4 the profile's mods/ folder (design-longshot4-p4 2.9).
+std::filesystem::path ModsRoot() { return CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()); }
 
 unsigned long ThisProcess() {
 #ifdef _WIN32
@@ -343,13 +348,62 @@ void Start() {
     if (g_loader) {
         return;
     }
-    g_loader = std::make_unique<CoopMods::Loader>(
-        ModsRoot(), CoopMods::Loader::Hooks{[](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); },
-                                            ThisProcess(), ProcessRuns, [] { return CoopPause::ExefsList(); }});
+    CoopMods::Loader::Hooks hooks{[](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); }, ThisProcess(),
+                                  ProcessRuns, [] { return CoopPause::ExefsList(); }};
+    CoopMods::Loader::Profile v4{Profile(), nullptr, nullptr};
+    if (!v4.profile.empty()) {
+        // (v4: profile.json is the list, edits go through the Squadala window; no "as built" exe list: a code mod's
+        // switch needs no build there, v4 builds on its restart, design 2.9 F5)
+        v4.edits = &CoopModsEdits::Global();
+        v4.boot_list = [] { return CoopProfileMods::Boot(); };
+        hooks.exefs_list = nullptr;
+    }
+    g_loader = std::make_unique<CoopMods::Loader>(ModsRoot(), std::move(hooks), std::move(v4));
     g_loader->Start();
+    if (g_loader->V4()) {
+        // Original game's way back (coop_start_merge.h): the saved mods the boot edit could not switch on itself go
+        // through the Squadala window once it can edit; their saved list goes once it answered ok.
+        CoopStartMerge::Boot boot;
+        std::filesystem::path saved;
+        if (CoopStartMerge::TakePending(&boot, &saved)) {
+            if (!boot.left_out.empty()) {
+                std::string names;
+                for (const auto& id : boot.left_out) names += (names.empty() ? "" : ", ") + id;
+                g_loader->AddPageLine("Left as they were: " + names + " (required / no longer installed)");
+            }
+            std::vector<std::pair<std::string, bool>> ids;
+            for (const auto& id : boot.when_window) ids.emplace_back(id, true);
+            const bool remove = boot.remove_saved_on_ok;
+            g_loader->SetWhenWindowIds(std::move(ids), [remove, saved](bool ok) {
+                if (!ok) {
+                    CoopRuntime::Log("coop: original game off: the window did not switch every saved mod on; the next "
+                                     "start tries again");
+                    return;
+                }
+                std::error_code ec;
+                if (remove) std::filesystem::remove(saved, ec);
+                CoopRuntime::Log("coop: original game off: the saved mods are on (Restart needed for those with code)");
+            });
+        }
+    }
+    if constexpr (CoopEnemyForms::kBuilt) {
+        // forms-default-off-0140: the Enemy forms row (off by default; in co-op the host's), before the list for
+        // co-op is made (its shared value goes with the randomizer's).
+        CoopFormsSwitch::Start(*g_loader, [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); });
+    }
     CoopRando::Rando::Hooks rando;
     rando.log = [](const std::string& l) { CoopRuntime::Log("coop: mods: " + l); };
     rando.game_dir = CoopRuntime::GameDir();
+    // Longshot 4: Squadala home, two folders above the module home (<version>\squadala; design-v4-kit-mods P2). v3 (the
+    // module home is the game folder itself): none.
+    if (!Profile().empty()) {
+        if (const std::filesystem::path home = CoopStartMerge::Home(rando.game_dir); home != rando.game_dir) {
+            rando.squadala_home = home.parent_path().parent_path();
+        }
+        // Longshot 4: the player's game (profile.json "game", the .nup) is what ootrr build reads (design-v4-kit-mods-p2b);
+        // there is no romfs folder. v3: none.
+        rando.game_file = CoopProfileMods::GameFile(Profile());
+    }
     rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {
         return CoopRando::RunProgram(program, args, log, kOotrrLimit, &g_stop_ootrr);
@@ -377,7 +431,7 @@ void Start() {
     g_rando = std::make_unique<CoopRando::Rando>(*g_loader, std::move(rando));
     g_rando->Start();  // before the list for co-op is made: it may switch seeds
     CoopShopSale::SetSeedHasShops(g_rando->SeedHasShops());  // docs/items.md "One-time sales": read at Host/Join
-    CoopShopSale::SetSeedTradeShuffle(g_rando->SeedShufflesTrade());  // OOTRR 0.9.0: the trade step is OOTRR's own
+    CoopShopSale::SetSeedTradeShuffle(g_rando->SeedShufflesTrade());  // OOTRR >= 0.9.0: the trade step is OOTRR's own
     {
         // Row 331 (docs/items.md, "Randomizer tokens"): a seed that places a token off a Skulltula (or one whose
         // placements are not read: a hand-put folder) lets another one-time pickup pay for a token gain first.
@@ -508,6 +562,8 @@ void Frame() {
         g_running = true;
     }
     if (g_running) {
+        g_loader->Tick();   // (v4: switches waiting for the Squadala window, sent once it can edit; g_loader is set
+                            // before g_pending)
         g_host->Frame();
     }
 }
@@ -595,7 +651,7 @@ bool SeedRowsOff(const std::string& keep, std::string* problem) {
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
         if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
-            ok = g_loader->SetOn(r.name, false, problem) && ok;
+            ok = g_loader->AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
         }
     }
     return ok;

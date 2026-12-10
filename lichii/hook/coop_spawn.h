@@ -30,6 +30,7 @@
 #include "coop_bomb_share.h"
 #include "coop_enemy_shots.h"
 #include "coop_lift_player.h"
+#include "coop_pose.h"  // anim-sync-all P2: CopyTarget
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
 
@@ -164,6 +165,10 @@ struct Copy {
     // director makes it as the game's own bomb when that player's real Player can hold it (object_hold::
     // HeldBombIsGameBomb) and hands it to that Lifter (CoopPuppet::SetBombHolders); no place of ours while held.
     std::uint8_t holder = std::uint8_t(CoopLiftPlayer::object_hold::kPlayers);
+    // anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): the player whose poses of this
+    // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's hookshot tip, not held
+    // (PoseStandIn: the chain). Its AS command then waits (CoopPose::DrivesCopyActor).
+    std::uint8_t pose_of = 0;
 };
 
 class Sync {
@@ -202,6 +207,11 @@ public:
     bool BombShare() const { return bomb_share_; }
     // Present thread, before Tick: the pouch's "Bomb" count (a stash).
     void SetPouch(std::optional<int> count, std::uint64_t now_us) { pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: the pouch's "Bombchu" count (a bombchu put away).
+    void SetChuPouch(std::optional<int> count, std::uint64_t now_us) { chu_pouch_.Read(count, now_us); }
+    // fix-owner5b-u4, present thread, before Tick: where the other players' puppets are drawn here (their number,
+    // CoopPuppet::ShownPlace), for our bombchus' touch (CoopBombShare::ChuTouches). Empty: none known.
+    void SetPuppetPlaces(std::vector<std::pair<std::uint8_t, Vec3>> places) { puppet_places_ = std::move(places); }
     // Present thread, before Tick (bomb-putaway-0131): the copies (Copy::key) our Link's Lifter holds now, as the
     // director read them on the game's thread (Director::LiftedByUs): the game's own word on our lift.
     void SetLiftedByUs(std::set<std::uint64_t> keys) { lifted_by_us_ = std::move(keys); }
@@ -211,6 +221,9 @@ public:
     void SetOurHeld(std::optional<CoopLiftPlayer::GameHeld> held) { our_held_ = held; }
     // Row 501 F3a, present thread, before Tick: the copies live as their held stand-in (Director::HeldStandInsLive).
     void SetHeldStandIns(std::set<std::uint64_t> keys) { held_stand_ins_ = std::move(keys); }
+    // fix-owner5c-u6, present thread, before Tick: the pack has a usable held bombchu stand-in
+    // (Director::HeldStandInReady): another player's held bombchu is made as it, else not made (HiddenWhileHeld).
+    void SetHeldChuStandIn(bool has) { held_chu_stand_in_ = has; }
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -256,6 +269,10 @@ public:
     // Issue 151: where our own cast lures are (CoopProjectiles::IsLure), as
     // of the last walk.
     std::vector<Vec3> OwnLures() const;
+    // anim-sync-all P2: our hookshot tips on the list this walk (PoseStandIn: their model is the whole chain), newest
+    // first (CoopPose sends one per skeleton id: the newest, B2). No other shot: CoopPose would send all its bones
+    // (never-sent first, then each refresh) though none moves.
+    std::vector<std::uint64_t> PoseSources() const;
     std::size_t Copies() const { return copies_.size(); }
     // Our bombs' fuse as learnt so far (coop_projectiles.h).
     const CoopProjectiles::FuseClock& Fuse() const { return fuse_; }
@@ -396,6 +413,7 @@ private:
         bool blown = false;
         std::uint64_t vtable = 0;
         bool flower = false;  // row 332: a lifted bomb flower fruit (placed: never handed on, never deleted)
+        bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
     };
     struct Remote {
         std::uint64_t key = 0;
@@ -414,6 +432,7 @@ private:
         bool blasted = false;         // added to TheBlasts once
         bool landed = false;          // counted in landed_ once (issue 166)
         bool impacted = false;        // its impacts asked for once (issue 166)
+        bool hidden_said = false;     // fix-owner5b-u4: "held, not made here" said once for this key
         bool effect_asked = false;    // its hit effect was asked for once (issue 166)
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
@@ -540,9 +559,12 @@ private:
     std::vector<coop::protocol::Message> bomb_inbox_;  // under inbox_mutex_
     CoopBombShare::Takes takes_;
     CoopBombShare::PouchWatch pouch_;
+    CoopBombShare::PouchWatch chu_pouch_;  // fix-owner5b-u4: SetChuPouch
+    std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
     std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)
+    bool held_chu_stand_in_ = false;          // SetHeldChuStandIn (fix-owner5c-u6)
     CoopBombShare::Announce announce_;
     std::vector<Doomed> blow_own_;
     std::vector<std::string> bomb_notes_;
@@ -564,6 +586,15 @@ private:
 // (no physics, sensor, attack or AI), so it is drawn wherever it is put, and
 // it can hit nothing. Empty when the actor has none.
 std::string_view StandIn(std::string_view actor);
+// anim-sync-all P2: the shots whose bones go as poses (Sync::PoseSources) and whose copies take them (Copy::pose_of):
+// the hookshot tips, whose model is the 128-bone chain the game animates (ChainExtend). Not the seed, arrow, lures or
+// boomerang: no animation set on their stand-in and no bone shown to move, and CoopPose sends every bone of a source
+// (never-sent first, all again each kBoneRefreshMs) whether it moves or not. The boomerang's spin is the copy's turn.
+bool PoseStandIn(std::string_view actor);
+// anim-sync-all P2: the copies in `live` (key to actor) whose key has a player in `pose_of` (Copy::pose_of), as
+// CoopPose targets (Director::PoseTargets).
+std::vector<CoopPose::CopyTarget> PoseTargetsOf(const std::map<std::uint64_t, std::uint8_t>& pose_of,
+                                                const std::map<std::uint64_t, std::uint64_t>& live);
 // Issue 151: shared actors whose copy is only ever the stand-in. A lure made
 // as the game's own Weapon_Lure would be a lure the fish here can bite, so
 // with no stand-in in the pack (or after it failed) no copy is made at all.
@@ -668,6 +699,9 @@ public:
     void SetBlowOwn(const std::vector<Doomed>& blow);
     std::size_t Deleted() const;  // enemy shots deleted so far
     std::map<std::uint64_t, std::uint64_t> Live() const;  // key to actor
+    // anim-sync-all P2: the live copies another player's poses drive (Copy::pose_of of the last SetInput), as
+    // CoopPose targets (order: the key; Sync's keys grow, so the newest shot of one model wins, B2).
+    std::vector<CoopPose::CopyTarget> PoseTargets() const;
     // Present thread: the stand-ins the installed puppet pack has
     // (StandInsIn). None (the default): every copy is the game's own actor.
     void SetStandIns(std::set<std::string> names);
@@ -683,6 +717,8 @@ public:
     std::set<std::uint64_t> LiftedByUs() const;
     // Row 501 F3a (design-fix-501 F3 a2): the copies (Copy::key) live as their held stand-in this frame.
     std::set<std::uint64_t> HeldStandInsLive() const;
+    // fix-owner5c-u6: the pack has `actor`'s held stand-in (HeldStandIn) and it was not dropped kStandInTries times.
+    bool HeldStandInReady(std::string_view actor) const;
     // Row 390: what our Link's Lifter held at the director's last step (its state and held actor id); nothing
     // when it could not be read (no Link yet).
     std::optional<CoopLiftPlayer::GameHeld> OurHeld() const;
@@ -757,6 +793,7 @@ private:
     std::uint64_t next_form_copy_base_ = 0;  // guarded
     std::vector<Copy> next_form_copies_;     // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
+    std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 
     std::uint64_t base_ = 0;
     std::vector<Copy> copies_;

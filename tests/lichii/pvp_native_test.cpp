@@ -2038,3 +2038,98 @@ TEST_CASE("pvp nut stun F2: the thrower starts the look on its copy for its own 
     old.seq = 139;
     CHECK(sent.Taken(old, 1));
 }
+
+// design-owner5c-u10: one judge for a form's hit. The contact our game zeroed keeps its kind words for the victim's
+// PVP_HURT; the hurt replays only for a form's hit that landed.
+TEST_CASE("owner5c-u10: FormSwings keeps each former's newest contact per victim") {
+    FormSwings s;
+    proto::PvpKind lizalfos{};
+    lizalfos[0] = 0x11;
+    proto::PvpKind wolfos{};
+    wolfos[0] = 0x22;
+    CHECK(s.For(0, 2, kNow).source == FormSwings::Source::none);
+    CHECK(s.For(0, 2, kNow).kind == proto::PvpKind{});
+    s.Note(0, 2, lizalfos, Vec3{1, 2, 3}, kNow);
+    auto f = s.For(0, 2, kNow + 100'000);
+    CHECK(f.source == FormSwings::Source::contact);
+    CHECK(f.kind == lizalfos);
+    CHECK(f.at == Vec3{1, 2, 3});
+    CHECK(s.Holds(0, 2, kNow + 100'000));
+    // Another victim of the same former: its newest kind, no place.
+    f = s.For(0, 3, kNow + 100'000);
+    CHECK(f.source == FormSwings::Source::older);
+    CHECK(f.kind == lizalfos);
+    CHECK_FALSE(s.Holds(0, 3, kNow + 100'000));
+    // Stale: older, never contact.
+    f = s.For(0, 2, kNow + kFormSwingKeepUs + 1);
+    CHECK(f.source == FormSwings::Source::older);
+    // Newest wins; formers are apart.
+    s.Note(0, 3, wolfos, Vec3{}, kNow + 200'000);
+    CHECK(s.For(0, 4, kNow + 300'000).kind == wolfos);
+    CHECK(s.For(1, 2, kNow).source == FormSwings::Source::none);
+    s.Note(1, 2, wolfos, Vec3{}, kNow);
+    CHECK(s.For(1, 2, kNow).kind == wolfos);
+    // Player 2 leaves: nothing of theirs as victim (or former).
+    s.Forget(2);
+    CHECK(s.For(1, 2, kNow).source == FormSwings::Source::none);
+    CHECK(s.For(0, 2, kNow + 300'000).source == FormSwings::Source::older);  // (0 -> 3 is kept)
+    s.Reset();
+    CHECK(s.For(0, 3, kNow + 300'000).source == FormSwings::Source::none);
+    // Out of range: ignored.
+    s.Note(0, 0, wolfos, Vec3{}, kNow);
+    s.Note(proto::kMaxPlayers + 1, 1, wolfos, Vec3{}, kNow);
+    CHECK(s.For(0, 1, kNow).source == FormSwings::Source::none);
+}
+
+TEST_CASE("owner5c-u10: ReplayFormHurt replays a landed form hit on the attacker's and third games only") {
+    proto::PvpHurt h;
+    h.player_number = 1;  // the victim
+    h.attacker = 2;       // the former
+    h.amount = 8;
+    h.life = 40;
+    // Our own form (we are 2): while formed.
+    CHECK(ReplayFormHurt(h, 2, true, 0, false, kNow, false, 0));
+    // Not formed, never were: our Link's hit, already shown by our game.
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, 0, false, kNow, true, 0));
+    // Late: the form ended 1 s ago and a contact on that victim is held.
+    CHECK(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, false, 0));  // (no contact held)
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - kFormHurtLateUs - 1, false, kNow, true, 0));
+    // fix-owner5c-u10-nits: a hit of our own (Link or shot) on that victim after the form ended: its PVP_HURT names us
+    // too and our game already flinched the copy, so no replay (no double flinch); one before the form ended does not
+    // count.
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 500'000));
+    CHECK_FALSE(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 1'000'000));
+    CHECK(ReplayFormHurt(h, 2, false, kNow - 1'000'000, false, kNow, true, kNow - 2'000'000));
+    // (while formed, our own hits are not looked at)
+    CHECK(ReplayFormHurt(h, 2, true, 0, false, kNow, false, kNow - 100));
+    // A third game (we are 3): only a former we show as a Foe copy.
+    CHECK(ReplayFormHurt(h, 3, false, 0, true, kNow, false, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 3, false, 0, false, kNow, false, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 3, true, 0, false, kNow, true, 0));  // (our form is not this hit's former)
+    // Our own hurt (we are the victim): our game took it natively.
+    CHECK_FALSE(ReplayFormHurt(h, 1, true, 0, true, kNow, true, 0));
+    // Took nothing / guarded: no flinch anywhere.
+    proto::PvpHurt g = h;
+    g.amount = 0;
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
+    g = h;
+    g.flags = proto::pvp_hurt::guarded;
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
+    CHECK(GuardedOurForm(g, 2));
+    CHECK_FALSE(GuardedOurForm(g, 3));
+    CHECK_FALSE(GuardedOurForm(h, 2));
+    // A killing blow replays too (the downed pose comes by sync).
+    g = h;
+    g.life = 0;
+    g.flags = proto::pvp_hurt::died;
+    CHECK(ReplayFormHurt(g, 2, true, 0, false, kNow, false, 0));
+    // Bad numbers, no self.
+    g = h;
+    g.attacker = 1;
+    CHECK_FALSE(ReplayFormHurt(g, 2, true, 0, true, kNow, true, 0));
+    CHECK_FALSE(ReplayFormHurt(h, 0, true, 0, true, kNow, true, 0));
+    g = h;
+    g.attacker = proto::kMaxPlayers + 1;
+    CHECK_FALSE(ReplayFormHurt(g, 3, true, 0, true, kNow, true, 0));
+}

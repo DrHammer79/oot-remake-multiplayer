@@ -10,13 +10,16 @@
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
+#include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 
@@ -66,11 +69,15 @@ std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2
 // Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
 // real Player slot, cleared on its delete and with the director.
 std::array<std::atomic<std::uint8_t>, 32> g_carrier_here{};
+std::array<std::atomic<std::uint8_t>, 32> g_lift_known_no{};  // interactions-smooth P3: LiftKnownNo, by player
+std::atomic<std::uint32_t> g_our_carrier_wait{0};             // interactions-smooth P3: OurCarrierWaitFrames
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
+std::array<std::atomic<float>, 3> g_our_throw_from{};      // interactions-smooth P5: SetOurThrowFrom
+std::atomic<bool> g_our_throw_from_set{false};
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
 std::atomic<std::uint8_t> g_our_thrown_state{0};           // row 460: OurLinkThrownState (CoopLiftPlayer::ThrownState)
 std::atomic<std::uint32_t> g_held_preabyss{0};             // row 461: NoteHeldPreAbyssSkipped (this hold)
@@ -306,8 +313,9 @@ void Director::Say(const std::string& text) const {
 std::vector<Director::SlotView> Director::Slots() const {
     std::vector<SlotView> out;
     for (const auto& s : slots_) {
+        const Target* t = Wanted(s.number);
         out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked, {},
-                       s.shown, s.seen});
+                       s.shown, s.seen, t != nullptr && t->anim ? t->anim->name : std::string()});
         for (const auto& stray : s.strays) {
             if (stray.actor != 0 && CoopNativePlayer::IsPlayerActor(stray.name)) out.back().stray_players.push_back(stray.actor);
         }
@@ -468,6 +476,20 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
             return call;
         }
     }
+    // fix-owner6-nayru-4: our Link made again with another player's Nayru time (the shared PlayerStatus value their
+    // body's countdown writes): the game's stop on our new part, once. Never on our own cast (see OurNayruNext).
+    if (!our_nayru_asked_) {
+        our_nayru_asked_ = true;
+        const bool remote_on = std::any_of(slots_.begin(), slots_.end(),
+                                           [](const Slot& s) { return s.nayru_timer.on; });
+        if (auto call = CoopLinkSound::OurNayruNext(our_nayru_, guest, input_.main_base,
+                                                    CoopPose::FindPlayer(guest, input_.main_base), remote_on,
+                                                    [this](const std::string& line) { Say(line); })) {
+            pending_ = Pending::our_nayru;
+            ++calls_;
+            return call;
+        }
+    }
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
@@ -554,6 +576,22 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     CoopPose::OnCalcFrame(guest, input_.main_base, puppets, now_ms);
+    // anim-sync-all P1/P2: each player's copies of their other bodies (their Epona, their shots' stand-ins: the
+    // hookshot chain) take those bodies' poses.
+    {
+        const auto live = CoopSpawn::TheDirector().Live();
+        auto targets = CoopRide::PoseTargets(live);
+        auto shots = CoopSpawn::TheDirector().PoseTargets();
+        targets.insert(targets.end(), shots.begin(), shots.end());
+        // anim-sync P4: each player's enemy form copy takes their form's pose, only at the world build (its own AS
+        // keeps playing FORM_MOVES' moves and would draw over a first-SVC write: none is made without the wrap).
+        if (CoopPose::AtWorldBuild() && CoopPose::FormPoseOn()) {
+            auto forms = CoopFormCopiesGame::PoseTargets(live);
+            targets.insert(targets.end(), forms.begin(), forms.end());
+        }
+        CoopPose::WriteCopies(guest, targets, now_ms);
+    }
+    CoopPose::PublishPoses();  // anim-sync P4: the frame's writes to the world build's wrap (nothing without it)
     // carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): the proof the holder's poses take. A
     // line when a real Player starts taking its player's poses, then one a second: frames written, and whether the
     // game kept the bone written the frame before (kept) or its own animation put its bone over it (overwritten).
@@ -577,8 +615,11 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         } else if (++s_holder_frames % 60 == 0) {
             const CoopPose::ActorWrites w = CoopPose::TakeWritesOf(holder->actor);
             Say(who + " real Player's poses, last 60 frames: " + std::to_string(w.written) + " written, " +
-                std::to_string(w.none) + " none came, " + std::to_string(w.refused) + " refused; the game kept " +
-                std::to_string(w.kept) + ", put its own over " + std::to_string(w.overwritten));
+                std::to_string(w.none) + " none came, " + std::to_string(w.refused) + " refused; " +
+                (CoopPose::AtWorldBuild() ? "its world was built from them " + std::to_string(w.kept) + ", not " +
+                                                std::to_string(w.overwritten)
+                                          : "the game kept " + std::to_string(w.kept) + ", put its own over " +
+                                                std::to_string(w.overwritten)));
         }
     }
 }
@@ -706,8 +747,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     calls_ = 0;
     own_asked_ = false;
-    if (pending_ == Pending::own_state) {
-        pending_ = Pending::none;  // not made: asked again this frame
+    our_nayru_asked_ = false;
+    if (pending_ == Pending::own_state || pending_ == Pending::our_nayru) {
+        pending_ = Pending::none;  // not made: asked again this frame (our_nayru_.stop_part kept)
     }
     first_slot_ = slots_.empty() ? 0 : (first_slot_ + 1) % slots_.size();
     if (const std::uint32_t reset = native_reset_.exchange(0, std::memory_order_relaxed); reset != 0) {
@@ -751,6 +793,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
+        } else if (pending_ == Pending::nayru) {
+            CoopLinkSound::NayruTimerDropped(slot.nayru_timer);
         }
         pending_ = Pending::none;
     }
@@ -782,7 +826,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         if (!NativeShown(t)) {
             d = t;  // (a copy of its target: drawn, animated and equipped as their puppet)
             d.why = "stand-in for the real Player";
-            t.sounds.clear();  // (heard on the stand-in: the parked real Player plays none)
+            // (heard on the stand-in: the parked real Player plays none). Row 510: but their Navi's keys stay on
+            // their own slot (NaviKeysCall: a donor never plays them, so dropped here they were never heard).
+            t.sounds.erase(std::remove_if(t.sounds.begin(), t.sounds.end(),
+                                          [](const CoopLinkSound::Sound& s) {
+                                              return !(s.effect && s.piece == CoopLinkSound::kNaviPiece);
+                                          }),
+                           t.sounds.end());
         } else {
             d.position = t.position;
             d.rotation = t.rotation;
@@ -925,7 +975,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
             slot.seat_said = false;
-            slot.seat_velocity_owed = false;
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -1221,6 +1270,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             local_table != 0 && ReadValue(guest, slot.actor + addr::kActorParts, table)) {
                             if (CoopNativeGuard::SetSeat(slot.number, table, local_table)) {
                                 clear_sets_room(table, local_table);  // row 521
+                                // Row 521 seat case (patch-v4 0030): the seat Link's bodies, which the game's
+                                // player-only map/room/save areas skip (only our Link enters them). Every pass: a
+                                // re-made Link has new bodies.
+                                const auto bodies = CoopNativeGuard::SeatBodies(read, table);
+                                const std::size_t listed = CoopNativeGuard::SetSeatBodies(slot.number, bodies);
+                                static int s_bodies_said = 0;  // first 4 a run
+                                if (s_bodies_said < 4 && log_) {
+                                    ++s_bodies_said;
+                                    log_("coop: area: P" + std::to_string(slot.number) + "'s Link " +
+                                         Hex(slot.actor) + ": " + std::to_string(listed) + " of " +
+                                         std::to_string(bodies.size()) +
+                                         " bodies listed (the map, room and save areas see only our Link)");
+                                }
                             }
                         } else {
                             CoopNativeGuard::Clear(slot.number);
@@ -1359,7 +1421,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (slot.seen == Show::hide) {
                         slot.meter_skip = true;  // issue 194: it was parked, not drawn
                     }
-                    if (seen == Show::hide) slot.throw_left.Reset();  // carry-smooth-0121: parked: no throw left
+                    if (seen == Show::hide) slot.release_left.Reset();  // carry-smooth-0121: parked: no throw left
                     Say("P" + std::to_string(slot.number) + " " + ShowText(slot.seen) + " -> " + ShowText(seen) +
                         (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.seen = seen;
@@ -1529,6 +1591,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     KeepOurHealTarget(guest, now_ms);        // row 504: heals and magic to our Link, not a copy
     KeepOurPlayerId(guest, now_ms);          // row 522: the game's "the player" id names our Link, not a copy
+    KeepCopiesMagic(guest, now_ms);          // owner5c U1: a copy's magic record never puts its MP into ours
     Status(guest, now_ms);
 }
 
@@ -1611,6 +1674,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         // Its own clock: the hook's reader compares it with its own (coop_puppet_own.h).
         CoopPuppetOwn::TheDrawn().Set(own_index_, static_cast<std::uint32_t>(result),
                                       CoopPuppetOwn::NowMs());
+        pending_ = Pending::none;
+        return;
+    }
+    if (pending_ == Pending::our_nayru) {
+        CoopLinkSound::OurNayruFinish(our_nayru_);
         pending_ = Pending::none;
         return;
     }
@@ -1908,6 +1976,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::nayru:
+        CoopLinkSound::NayruTimerFinish(slot.nayru_timer);
+        break;
     case Pending::navi_red:
         CoopLinkSound::NaviRedFinish(slot.navi_red);
         Say(who + "'s Navi " + (slot.navi_red.shown ? "turns red" : "is no longer red") +
@@ -1930,20 +2001,21 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         break;
     case Pending::own_state:  // taken above
+    case Pending::our_nayru:  // taken above
     case Pending::none:
         break;
     }
     pending_ = Pending::none;
 }
 
-// Phase 4: player `number`'s copy is lifted by our Link (GameHolds), or its player lifts or carries something
-// (a bomb, a pot, another player: its main animation has "lift" or "carry", as phase 3 reads our own): its
-// actor is not re-made for a PvP mode change now.
+// Phase 4: player `number`'s copy is carried (PlayerLifted: by our Link, GameHolds, or by another), or its player
+// lifts or carries something (a bomb, a pot, another player: its main animation has "lift" or "carry", as phase 3
+// reads our own): its actor is not re-made for a PvP mode change now.
 static bool CopyBusy(std::uint8_t number, const Target& t) {
-    if (GameHolds() == PlayerOf(number)) return true;  // (row 312: a look donor is its player's copy)
-    // Its player holds something, or is carried (lift-young: the carried pose on every copy of it).
-    return t.anim && (CoopLiftPlayer::OurLinkLifts(std::string_view(t.anim->name)) ||
-                      t.anim->name == CoopLiftPlayer::kCarriedPose);
+    // (row 312: a look donor is its player's copy.) design-carry-free-actions P2: carried by the lift state, not the
+    // carried pose's name (held free, a carried player sends what it really plays).
+    if (PlayerLifted(PlayerOf(number))) return true;
+    return t.anim && CoopLiftPlayer::OurLinkLifts(std::string_view(t.anim->name));
 }
 
 // The live copy keeps its actor: the wanted one differs only by the _Pvp copy and the copy is busy.
@@ -2129,9 +2201,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 slot.steps_watch.Frame(slot.actor,
                                  t != nullptr && t->show != Show::hide && t->anim && t->anim->name == "Move", now_ms)) {
                 const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+                std::string relayed;  // row 510: what of it we started from their game (HeardCall), to tell its own apart
+                for (const auto& s : slot.link_sound.started) {
+                    if (!s.name.empty()) relayed += (relayed.empty() ? "" : ",") + s.name;
+                }
                 Say(CoopPuppetSound::StepsLine(slot.number, user,
                                                user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string(),
-                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string()));
+                                               user != 0 ? CoopPuppetSound::Playing(guest, user) : std::string(),
+                                               relayed));
             }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
@@ -2140,7 +2217,25 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = NativeGravity(slot, guest)) return c;
             if (auto c = NativeStill(slot, guest)) return c;  // sweep-fix-a A2: after gravity 0, before the setter
             if (slot.body_move) return Move(slot, guest);
-            return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
+            if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
+            if (auto c = Equip(slot, *t, guest, now_ms)) return c;
+            // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
+            // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
+            // own slot, either way (NaviKeysCall).
+            if (t->show != Show::hide) {
+                if (!slot.native_parked) {
+                    if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
+                } else if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
+                    pending_ = Pending::link_effect;
+                    return c;
+                }
+                return NaviKeysCall(slot, guest, now_ms);
+            }
+            if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
+                pending_ = Pending::link_effect;
+                return c;
+            }
+            return std::nullopt;
         }
         // lift-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
         if (auto c = LetGoCall(slot)) {
@@ -2170,92 +2265,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 (our_user_named_ != 0 ? CoopPuppetSound::UserName(guest, our_user_named_) : std::string()) + "'");
         }
         if (t->show != Show::hide) {
-            const std::string who = "P" + std::to_string(slot.number);
-            const auto say = [this](const std::string& line) { Say(line); };
-            if (VoiceLines()) {
-                CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
-            }
-            if (!OcarinaSoundOn()) {
-                // notes are received and logged by the receiver, not played
-            } else if (auto c = CoopPuppetSound::Next(slot.sound, t->ocarina, guest,
-                                                      input_.main_base, slot.actor, slot.block,
-                                                      now_ms, who, say)) {
-                pending_ = Pending::sound;
-                return c;
-            }
-            // The player's own sounds (coop_link_sound.h), while no note is being started:
-            // the two share the block's asset and text cells.
-            if (slot.sound.step == CoopPuppetSound::State::Step::none &&
-                slot.sound.pending == CoopPuppetSound::State::Step::none) {
-                const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_sound, sound_budget_, guest, input_.main_base, slot.actor, user,
-                        slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, VoiceLines())) {
-                    pending_ = Pending::link_sound;
-                    return c;
-                }
-            }
-            // The player's own effects (row 310, coop_link_sound.h): their own cells, on the puppet's ELink user.
-            {
-                const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
-                // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
-                const std::uint8_t player = PlayerOf(slot.number);
-                if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
-                    std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
-                                [](const auto& s) { return !s.name.empty(); })) {
-                    slot.link_effect.held_check_ms = now_ms;
-                    if (const auto held = CoopLinkSound::Casting(player, now_ms); !held.empty()) {
-                        CoopLinkSound::ForgetStopped(slot.link_effect, held, CoopPuppetSound::Playing(guest, user),
-                                                     now_ms);
-                    }
-                }
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
-                        slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                    pending_ = Pending::link_effect;
-                    return c;
-                }
-            }
-            // Its held pieces' effects (the sword trail): on the puppet's piece in the same slot, its own ELink user.
-            if (auto c = CoopLinkSound::Leave(slot.link_piece, input_.main_base, slot.block)) {
-                pending_ = Pending::link_piece;
-                return c;
-            }
-            if (slot.link_piece.piece != 0) {
-                const std::uint64_t piece = PieceIn(slot, guest, slot.link_piece.piece - 1u);
-                const std::uint64_t user = piece != 0 ? CoopPuppetSound::EffectUser(guest, piece) : 0;
-                if (auto c = CoopLinkSound::Next(
-                        slot.link_piece, effect_budget_, guest, input_.main_base, piece != 0 ? piece : slot.actor,
-                        user, slot.block, now_ms,
-                        [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                    pending_ = Pending::link_piece;
-                    return c;
-                }
-            }
-            // Row 316: their Navi's effects, on their fairy (CoopFairy::FairyActor) and its own ELink user. With no
-            // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
-            // handles (Next: another actor), as a puppet made again does.
-            if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
-                const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
-                const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
-                const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
-                if (fairy != 0 && user != 0) {
-                    if (auto c = CoopLinkSound::Next(
-                            slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
-                            [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
-                        pending_ = Pending::link_navi;
-                        return c;
-                    }
-                }
-                // Her red (Status_Red): on, off, and again on a new fairy.
-                if (auto c = CoopLinkSound::NaviRedNext(slot.navi_red, guest, input_.main_base, fairy, slot.block,
-                                                        now_ms)) {
-                    pending_ = Pending::navi_red;
-                    return c;
-                }
-            }
+            if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
+            if (auto c = NaviKeysCall(slot, guest, now_ms)) return c;
         } else if (auto c = CoopLinkSound::StopAll(slot.link_effect, input_.main_base, slot.block)) {
             // design-nayru-puppet: a hidden body plays no Link effect (the body shown carries the held ones).
             pending_ = Pending::link_effect;
@@ -2479,6 +2490,14 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.ocarina_hand = {};  // a new puppet may reuse the old address
     CoopPuppetSound::MadeAgain(slot.sound);     // (so may its sound user: row 319 review)
     CoopLinkSound::MadeAgain(slot.link_sound);
+    // owner5c U2 round 2: so is its Link effect Player. A remake (a scene load, a donor made again) at the old address
+    // with its user at the old address kept the old body's assets (a freed asset emitted: nothing plays) and started
+    // names (CarryNames: "started", never carried); only link_sound was told until now.
+    CoopLinkSound::MadeAgain(slot.link_effect);
+    // owner5c U2 round 3: and its held pieces' (the sword trail): the same per-actor/user cache. Abandon freed the old
+    // pieces, so nothing of them still plays; want/piece stay. link_navi is left: the fairy is not made with the body.
+    CoopLinkSound::MadeAgain(slot.link_piece);
+    slot.steps_watch = {};  // row 510 F3 line: watched again for a copy made again at the old address
     slot.their_anim.clear();
     slot.anim_serial = 0;
     slot.frame_to_set.reset();
@@ -2491,7 +2510,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.carry_replay = false;
     slot.carry_follow = false;
     slot.after_lift.Reset();   // (row 408: a new actor is the pre-lift state; no fresh copy owed)
-    slot.throw_left.Reset();   // (carry-smooth-0121: a new actor is no thrown copy)
+    slot.release_left.Reset();   // (carry-smooth-0121: a new actor is no thrown copy)
     slot.lift_fresh = false;
     slot.fresh_frames = 0;
     slot.fresh_old = false;
@@ -2731,6 +2750,136 @@ std::optional<Call> Director::Dress(Slot& slot, const Target& target, Guest& gue
 // gauntlets) with the game's own call (addr::kUnequipArmor); a sword or a
 // shield, which has no known call, or armor the call refused, by making the
 // puppet again without it (slot.remake; issue 91: a mask taken off stayed on).
+// Row 510: what player t's game sent of their own Link (coop_link_sound.h: sounds, effects, held pieces' effects),
+// started on the body shown for them, with the same calls for a puppet and for a shown real Player. Until row 510 the
+// real Player's branch of Next returned before these, so a walking player (shown by their real Player since 0.13.2)
+// was heard with none of their relayed footsteps, voice or effects, and Nayru's Love carried onto it
+// (HeldEffectsSlot) never started. A name the body already plays itself is not started again (AlreadyPlaying).
+std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
+    const std::string who = "P" + std::to_string(slot.number);
+    const auto say = [this](const std::string& line) { Say(line); };
+    if (VoiceLines()) {
+        CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
+    }
+    if (!OcarinaSoundOn()) {
+        // notes are received and logged by the receiver, not played
+    } else if (auto c = CoopPuppetSound::Next(slot.sound, t.ocarina, guest,
+                                              input_.main_base, slot.actor, slot.block,
+                                              now_ms, who, say)) {
+        pending_ = Pending::sound;
+        return c;
+    }
+    // The player's own sounds (coop_link_sound.h), while no note is being started:
+    // the two share the block's asset and text cells.
+    if (slot.sound.step == CoopPuppetSound::State::Step::none &&
+        slot.sound.pending == CoopPuppetSound::State::Step::none) {
+        const std::uint64_t user = CoopPuppetSound::SoundUser(guest, slot.actor);
+        if (auto c = CoopLinkSound::Next(
+                slot.link_sound, sound_budget_, guest, input_.main_base, slot.actor, user,
+                slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, VoiceLines())) {
+            pending_ = Pending::link_sound;
+            return c;
+        }
+    }
+    // The player's own effects (row 310, coop_link_sound.h): their own cells, on the puppet's ELink user.
+    {
+        const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
+        // design-nayru-puppet: a started held key this body no longer plays is started again (Carry).
+        const std::uint8_t player = PlayerOf(slot.number);
+        // fix-owner6-nayru: the Nayru's Love crystal is drawn from the body's 'Nayru time left' property, which only
+        // a Player's own code feeds: fed here from their held key, every call, on the body shown now (no call made).
+        // fix-owner6-nayru-3: a shown real Player (RemoteNative) runs that Player code itself and writes -1 over a fed
+        // value each frame: it gets the spell's timer the game's own way (start / stop calls) and feeds itself.
+        if (RemoteNative(slot)) {
+            if (auto c = CoopLinkSound::NayruTimerNext(slot.nayru_timer, guest, input_.main_base, slot.actor,
+                                                       CoopLinkSound::Casting(player, now_ms), now_ms,
+                                                       "P" + std::to_string(player) + " on P" +
+                                                           std::to_string(slot.number),
+                                                       say)) {
+                pending_ = Pending::nayru;
+                return c;
+            }
+        } else {
+            CoopLinkSound::FeedNayru(slot.nayru, guest, slot.actor, user, CoopLinkSound::Casting(player, now_ms),
+                                     now_ms, "P" + std::to_string(player) + " on P" + std::to_string(slot.number),
+                                     say);
+        }
+        if (user != 0 && CoopLinkSound::HeldCheckDue(slot.link_effect, now_ms) &&
+            std::any_of(slot.link_effect.started.begin(), slot.link_effect.started.end(),
+                        [](const auto& s) { return !s.name.empty(); })) {
+            slot.link_effect.held_check_ms = now_ms;
+            if (const auto held = CoopLinkSound::Casting(player, now_ms); !held.empty()) {
+                CoopLinkSound::ForgetStopped(slot.link_effect, held, CoopPuppetSound::Playing(guest, user),
+                                             now_ms);
+            }
+        }
+        // owner5c U2: the receiver's lines (CoopLinkSound ReportEffect, ungated) name the player, the body that plays
+        // their Link's effects here and its effect user's name (read once per user).
+        if (user != slot.link_effect.user || (user != 0 && slot.link_effect.user_name.empty())) {
+            slot.link_effect.user_name = user != 0 ? CoopPuppetSound::UserName(guest, user) : std::string();
+        }
+        const std::string body = "P" + std::to_string(player) + " on P" + std::to_string(slot.number) +
+                                 (slot.native ? " (their real Player)"
+                                  : slot.number >= kDonorBase ? " (their look donor '" + slot.actor_name + "')"
+                                                              : " (their puppet '" + slot.actor_name + "')");
+        if (auto c = CoopLinkSound::Next(
+                slot.link_effect, effect_budget_, guest, input_.main_base, slot.actor, user,
+                slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, body, say, anim_)) {
+            pending_ = Pending::link_effect;
+            return c;
+        }
+    }
+    // Its held pieces' effects (the sword trail): on the puppet's piece in the same slot, its own ELink user.
+    if (auto c = CoopLinkSound::Leave(slot.link_piece, input_.main_base, slot.block)) {
+        pending_ = Pending::link_piece;
+        return c;
+    }
+    if (slot.link_piece.piece != 0) {
+        const std::uint64_t piece = PieceIn(slot, guest, slot.link_piece.piece - 1u);
+        const std::uint64_t user = piece != 0 ? CoopPuppetSound::EffectUser(guest, piece) : 0;
+        if (auto c = CoopLinkSound::Next(
+                slot.link_piece, effect_budget_, guest, input_.main_base, piece != 0 ? piece : slot.actor,
+                user, slot.block, now_ms,
+                [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+            pending_ = Pending::link_piece;
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+// Row 316 / row 510: their Navi's keys on their fairy. Only the player's own slot plays them (their puppet, or their
+// real Player shown or parked: the fairy does not change with the body), never a look donor standing in.
+std::optional<Call> Director::NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms) {
+    const std::string who = "P" + std::to_string(slot.number);
+    const auto say = [this](const std::string& line) { Say(line); };
+    // Row 316: their Navi's effects, on their fairy (CoopFairy::FairyActor) and its own ELink user. With no
+    // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
+    // handles (Next: another actor), as a puppet made again does.
+    if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+        const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
+        const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
+        const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
+        if (fairy != 0 && user != 0) {
+            if (auto c = CoopLinkSound::Next(
+                    slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
+                    [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+                pending_ = Pending::link_navi;
+                return c;
+            }
+        }
+        // Her red (Status_Red): on, off, and again on a new fairy.
+        if (auto c = CoopLinkSound::NaviRedNext(slot.navi_red, guest, input_.main_base, fairy, slot.block,
+                                                now_ms)) {
+            pending_ = Pending::navi_red;
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& guest,
                                     std::uint64_t now_ms) {
     if (anim_ && now_ms - slot.gear_log_ms >= 2000) {
@@ -3239,12 +3388,19 @@ void Director::KeepOurHealTarget(Guest& guest, std::uint64_t now_ms) {
         Hex(view->ours) + ", taken back, heals and magic reach our Link again (rows 504/527)");
 }
 
+namespace {
+std::atomic<int> g_player_id_ours{-1};   // fix-discord-u12: PlayerIdOurs
+}  // namespace
+int PlayerIdOurs() { return g_player_id_ours.load(std::memory_order_relaxed); }
+
 void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     // Row 522 (reports/design-fix-522.md 4b). Calc thread (NewFrame, as the heal keeper); one 4-byte store to M+0x480,
-    // re-read right before it; the same guards (3 steady frames, same known scene, no local event, our Link only).
+    // re-read right before it; the same guards (3 steady frames, same known scene, our Link only) except our own event:
+    // #346, the slot is taken back inside our cutscene too (HealGuard::Step through_event; coop_puppet.h).
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0 || DressedByUs(link)) {
         id_guard_.Forget();
+        if (this == g_main_director.load(std::memory_order_relaxed)) g_player_id_ours.store(-1, std::memory_order_relaxed);
         return;
     }
     const std::vector<TheirActor> theirs = OtherPlayersActors(link);
@@ -3257,7 +3413,7 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
     }
     id_session_.Frame(heal_coop_.load(std::memory_order_relaxed) || CoopLocalGame::HasSeats(), !actors.empty(), ids);
     const std::optional<HealTargetView> view =
-        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, id_session_.copy_seen);
+        ReadPlayerIdSlot(guest, input_.main_base, link, actors, id_session_.gone_ids, PlayerIdTakesNone(id_session_));
     if (!view) {
         id_guard_.Forget();
         return;
@@ -3284,17 +3440,140 @@ void Director::KeepOurPlayerId(Guest& guest, std::uint64_t now_ms) {
         id_seen_ = view->cur;
         id_seen_valid_ = true;
         say("player id slot: M+0x480 = " + Hex(view->cur) + " (ours: " +
-            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose + ")");
+            (view->kind == HealTargetKind::ours ? "yes" : "no") + ", our Link " + Hex(view->ours) + ", " + whose +
+            (input_.local_event ? ", in our event" : "") + ")");
     }
-    if (view->kind == HealTargetKind::other && view->cur != id_left_said_) {
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        g_player_id_ours.store(view->kind == HealTargetKind::ours ? 1 : 0, std::memory_order_relaxed);
+    }
+    const bool through_event = PlayerIdThroughEvent(*view);
+    // fix-discord-u12: one line per value the keeper leaves (not ours and not put back), with why: no co-op session
+    // (solo), our own event (an unlisted id), or no known scene. 'ours: no' at a stuck quick-switch press = this.
+    if (view->kind != HealTargetKind::ours && view->cur != id_kept_said_) {
+        const char* why = !view->take                                ? "no co-op session (solo): left"
+                          : input_.local_event && !through_event     ? "our event runs: after it"
+                          : input_.scene.empty()                     ? "no known scene (a load): after it"
+                                                                     : nullptr;
+        if (why != nullptr) {
+            id_kept_said_ = view->cur;
+            // (fix-discord-u12-r3: the state that chose it, once per value: why copy_seen / coop were off, if so)
+            Say("player id slot: M+0x480 = " + Hex(view->cur) + " not put back now: " + why + " (copy_seen " +
+                (id_session_.copy_seen ? "yes" : "no") + ", coop " + (id_session_.coop ? "yes" : "no") + ", connected " +
+                (heal_coop_.load(std::memory_order_relaxed) ? "yes" : "no") + ", seats " +
+                (CoopLocalGame::HasSeats() ? "yes" : "no") + ", scene '" + input_.scene + "', event " +
+                (input_.local_event ? "yes" : "no") + ") (fix-discord-u12)");
+        }
+    }
+    if (view->kind == HealTargetKind::other && (!view->take || (input_.local_event && !through_event)) &&
+        view->cur != id_left_said_) {
         id_left_said_ = view->cur;   // an actor that is none of ours or theirs: left, said once
-        Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left (row 522)");
+        Say("player id slot: M+0x480 = " + Hex(view->cur) + " names none of the other players' actors: left" +
+            std::string(view->take ? " while our event runs, taken back after it (audit v4-17 #1)" : "") + " (row 522)");
     }
     SayOurWear(guest, now_ms, view->kind == HealTargetKind::ours);
-    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event) || !WriteHealTarget(guest, *view)) return;
+    if (!id_guard_.Step(link, *view, input_.scene, input_.local_event, through_event) || !WriteHealTarget(guest, *view)) {
+        return;
+    }
     id_seen_ = view->ours;
     say("player id slot: M+0x480 was " + whose + " " + Hex(view->cur) + ": our Link's id " + Hex(view->ours) +
-        " put back (row 522)");
+        " put back (row 522" + std::string(input_.local_event ? "; in our event, #346" : "") + ")");
+}
+
+void Director::KeepCopiesMagic(Guest& guest, std::uint64_t now_ms) {
+    // owner5c U1 (coop_magic_record.h). Calc thread (NewFrame, as the slot keepers); each write is one 4-byte store of
+    // a record's value, re-read right before it (as the game's own record, an i32).
+    constexpr std::uint64_t kRetryMs = 1000;   // a record not found is looked for again at most once a second
+    constexpr std::uint64_t kSayEveryMs = 2000;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    const std::vector<TheirActor> theirs = link == 0 ? std::vector<TheirActor>{} : OtherPlayersActors(link);
+    for (auto it = magic_homes_.begin(); it != magic_homes_.end();) {   // forget the actors gone
+        bool kept = it->first == link;
+        for (const auto& t : theirs) kept = kept || t.actor == it->first;
+        it = kept ? std::next(it) : magic_homes_.erase(it);
+    }
+    if (link == 0) {
+        magic_agreed_.Forget();
+        return;
+    }
+    const auto read = [&guest](std::uint64_t address, void* out, std::size_t size) {
+        return guest.Read(address, out, size);
+    };
+    // `again`: a record not found is looked for again (kRetryMs). Real Players: theirs is made with them. Puppets and
+    // donors (fix-owner5c-u1-r2, related case): the pack's Player-model actors are looked at once; most have none.
+    const auto home = [&](std::uint64_t actor, bool again = true) -> std::optional<std::uint64_t> {
+        const auto it = magic_homes_.find(actor);
+        if (it != magic_homes_.end()) {
+            if (it->second.at != 0 && CoopMagicRecord::StillThere(read, it->second.at)) return it->second.at;
+            if (it->second.at == 0 && (!again || now_ms < it->second.tried_ms + kRetryMs)) return std::nullopt;
+        }
+        const auto at = CoopMagicRecord::Find(read, actor);
+        magic_homes_[actor] = MagicHome{at.value_or(0), now_ms};
+        return at;
+    };
+    const auto ours_at = home(link);
+    std::int32_t ours = 0;
+    const bool ours_read = ours_at && guest.Read(*ours_at, &ours, sizeof ours);
+    if (ours_read) {   // fix-owner5c-u1-r2: our own record's changes, with or without other players (RecordWatch)
+        if (magic_watched_ != link) {
+            magic_watched_ = link;
+            magic_watch_.Forget();
+        }
+        if (const auto line = magic_watch_.See(ours, now_ms)) Say("magic: " + *line + " (fix-owner5c-u1-r2)");
+    }
+    if (DressedByUs(link) || theirs.empty()) {
+        magic_agreed_.Forget();
+        return;
+    }
+    if (!ours_read) {
+        if (magic_missing_said_ != link) {
+            magic_missing_said_ = link;
+            Say("magic: our Link's magic record not found (" + Hex(link) + "): the other players' real Players' "
+                "records are left alone (owner5c U1)");
+        }
+        magic_agreed_.Forget();
+        return;
+    }
+    std::set<std::uint64_t> seats;
+    for (const auto& seat : CoopLocalGame::Seats()) seats.insert(seat.actor);
+    struct Rec {
+        std::uint64_t at;
+        std::int32_t value;
+        const TheirActor* who;
+    };
+    std::vector<Rec> recs;
+    std::vector<std::int32_t> seat_values;
+    for (const auto& t : theirs) {
+        const auto at = home(t.actor, t.player);
+        std::int32_t value = 0;
+        if (!at || !guest.Read(*at, &value, sizeof value)) continue;
+        if (magic_said_.insert(t.actor).second) {
+            Say("magic: " + t.who + " " + Hex(t.actor) + " keeps its own magic record (" + Hex(*at) + ": " +
+                std::to_string(value) + "; our Link's " + std::to_string(ours) + " at " + Hex(*ours_at) +
+                "), which the game puts into PlayerStatus.MP: " +
+                (seats.count(t.actor) != 0 ? "shared with ours (a seat plays our save)" : "kept equal to ours") +
+                " (owner5c U1)");
+        }
+        recs.push_back(Rec{*at, value, &t});
+        if (seats.count(t.actor) != 0) seat_values.push_back(value);
+    }
+    const std::int32_t want = magic_agreed_.Step(ours, seat_values);
+    const auto put = [&](std::uint64_t at, std::int32_t old, const std::string& who) {
+        std::int32_t now = 0;
+        if (!guest.Read(at, &now, sizeof now) || now != old || !guest.Write(at, &want, sizeof want)) return;
+        if (magic_said_ms_ != 0 && now_ms < magic_said_ms_ + kSayEveryMs) {
+            ++magic_unsaid_;
+            return;
+        }
+        Say("magic: record written by co-op (" + who + "'s own record would go into PlayerStatus.MP) " +
+            std::to_string(old) + " -> " + std::to_string(want) + " (owner5c U1)" +
+            (magic_unsaid_ != 0 ? " (" + std::to_string(magic_unsaid_) + " more since the last line)" : ""));
+        magic_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        magic_unsaid_ = 0;
+    };
+    if (want != ours) put(*ours_at, ours, "our Link, a local seat's change");
+    for (const auto& r : recs) {
+        if (r.value != want) put(r.at, r.value, r.who->who + " " + Hex(r.who->actor));
+    }
 }
 
 void Director::SayOurWear(Guest& guest, std::uint64_t now_ms, bool id_ours) {
@@ -4220,7 +4499,7 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     g_our_main_verb.store(own_lift_ ? main : -1, std::memory_order_relaxed);  // (own_lift_: the verbs were read)
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
-    if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
+    if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ReleaseLeft's start)
     // (release: OurLinkLiftRead takes the lift and the throw of one read)
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_release);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
@@ -5279,9 +5558,35 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         case Throw::note: {
             Vec3 game{};
             const bool game_read = ReadValue(guest, lifter + th::kLifterThrowVelocity, game);
-            const Vec3 thrown = game_read ? th::ThrowVector(game, measured) : game;
-            const bool turned = game_read && thrown != game;
-            if (turned) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
+            const Vec3 headed = game_read ? th::ThrowVector(game, measured) : game;
+            const bool turned = game_read && headed != game;
+            // interactions-smooth P5: our Link starts at our copy of the carrier's hands, drawn D behind its game;
+            // the carrier's game threw from its hands at the let-go (the mark's place). The landing is moved by that
+            // flat gap (third_hold::ThrowVectorFrom), so ours lands where the carrier's screen shows it.
+            Vec3 thrown = headed;
+            if (game_read) {
+                Vec3 ours{};
+                const bool from_set = g_our_throw_from_set.load(std::memory_order_acquire);
+                const Vec3 from{g_our_throw_from[0].load(std::memory_order_relaxed),
+                                g_our_throw_from[1].load(std::memory_order_relaxed),
+                                g_our_throw_from[2].load(std::memory_order_relaxed)};
+                const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
+                const auto gap = from_set && ours_read ? th::ThrowOriginGap(from, ours) : std::nullopt;
+                if (gap) thrown = th::ThrowVectorFrom(headed, *gap);
+                char gap_m[48];
+                std::snprintf(gap_m, sizeof gap_m, "%.2f",
+                              from_set && ours_read
+                                  ? std::sqrt(static_cast<double>((from[0] - ours[0]) * (from[0] - ours[0]) +
+                                                                  (from[2] - ours[2]) * (from[2] - ours[2])))
+                                  : 0.0);
+                Say("throw origin: " + who + "'s game let go at " + (from_set ? VecText(from) : std::string("(no mark place)")) +
+                    ", our Link starts at " + (ours_read ? VecText(ours) : std::string("(not read)")) + ": " +
+                    (!from_set || !ours_read ? std::string("gap unknown, the throw is not moved")
+                     : gap ? std::string(gap_m) + " m flat, landing moved by it (vector " + VecText(headed) + " -> " +
+                                 VecText(thrown) + ")"
+                           : std::string(gap_m) + " m flat, not moved (under 0.10 m or over 2.00 m)"));
+            }
+            if (thrown != game) WriteValue(guest, lifter + th::kLifterThrowVelocity, thrown);
             char angle[32];
             std::snprintf(angle, sizeof angle, "%.1f", static_cast<double>(th::FlatAngleDeg(game, measured)));
             Say(who + "'s Lifter: the set-up's throw vector " + (game_read ? VecText(game) : std::string("(not read)")) +
@@ -5319,6 +5624,15 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             "): no lift call until it stands and its Lifter is free");
     }
     if (!want) slot.third_busy_said = false;
+    if (self) {
+        // interactions-smooth P3 (N3): the frames our carrier waited on CarrierReady in this carry (the Victim's
+        // 'held N ms after the ask' line names them).
+        if (!want) {
+            g_our_carrier_wait.store(0, std::memory_order_relaxed);
+        } else if (!held && !carrier_ready) {
+            g_our_carrier_wait.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     const auto step = slot.third_hold.Frame(want, held, other, busy);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
@@ -5401,12 +5715,12 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     }
     // KILL SWITCH: off (the default), nothing here ever runs: no bind, no ride call (P0b: the call crashed the game).
     const std::optional<std::int32_t> seat_on = CarrySeat();
-    if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;
+    if (!seat_on && !slot.seat_ride.Bound()) return std::nullopt;
     const std::uint8_t a = PlayerOf(slot.number);
     const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
     const bool carry_held = seat_on && !ending && our_carrier && our_carry == OurCarry::held;
-    if (!carry_held && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) {
+    if (!carry_held && !slot.seat_ride.Bound()) {
         slot.seat_said = false;
         return std::nullopt;
     }
@@ -5510,11 +5824,10 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     case CoopLiftPlayer::SeatRide::Do::unbind:
         if (slot.seat_ride.GotOff()) {
             const bool thrown = our_carrier && our_carry == OurCarry::thrown;
-            Say("our Link is off " + who + "'s copy" + (thrown ? " (thrown: its velocity is given next)" : ""));
-            if (thrown) {
-                slot.seat_velocity_owed = true;
-                g_our_got_off.store(true, std::memory_order_relaxed);
-            }
+            // interactions-smooth P1 (r2 C2): no velocity call after the get-off any more (it never flew a Player,
+            // throw-dist-fable); the game's own fall flies our Link. The mark's velocity is read by ThrowVector only.
+            Say("our Link is off " + who + "'s copy" + (thrown ? " (thrown: the game's own fall flies it)" : ""));
+            if (thrown) g_our_got_off.store(true, std::memory_order_relaxed);
         }
         if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
         c.function = input_.main_base + th::kUnbind;
@@ -5529,39 +5842,6 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
         Say("our Link still rides after " + std::to_string(st::kOffTries) +
             " get-off calls (rider state " + std::to_string(rider_state) + "): left to the game, the cell stays bound");
         break;
-    }
-    if (slot.seat_velocity_owed && !slot.seat_ride.Bound()) {
-        // carry-fable S3: thrown and off the seat: the carrier game's measured velocity, once, through our Link's
-        // controller's own SetLinearVelocity (only the proven class: VelocityCallOk); its own fall does the rest.
-        slot.seat_velocity_owed = false;
-        namespace tv = CoopLiftPlayer::thrown_velocity;
-        const std::array<float, 4> v{g_our_throw_velocity[0].load(std::memory_order_relaxed),
-                                     g_our_throw_velocity[1].load(std::memory_order_relaxed),
-                                     g_our_throw_velocity[2].load(std::memory_order_relaxed), 0.0f};
-        std::uint64_t p = ours;
-        for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
-            if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
-        }
-        std::uint64_t vtable = 0, function = 0;
-        if (p != 0 && ReadValue(guest, p, vtable) && vtable != 0) {
-            ReadValue(guest, vtable + tv::kSlotSetLinearVelocity, function);
-        }
-        const bool thrown = our_carrier && our_carry == OurCarry::thrown;
-        char text[96];
-        std::snprintf(text, sizeof text, "%.2f %.2f %.2f", static_cast<double>(v[0]), static_cast<double>(v[1]),
-                      static_cast<double>(v[2]));
-        if (!thrown || !CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)) {
-            Say(std::string("our Link's throw velocity ") + text + " not given (" +
-                (!thrown ? "the throw is over" : "its controller is not the proven class") + "): it falls from the seat");
-            return std::nullopt;
-        }
-        WriteValue(guest, slot.block + block::kSeatVelocity, v);
-        Say(std::string("our Link thrown: velocity ") + text + " m/s given once (" + who +
-            "'s game measured it; its own fall flies it, carry-fable S3)");
-        c.function = function;
-        c.x[0] = p;
-        c.x[1] = slot.block + block::kSeatVelocity;
-        return c;
     }
     return std::nullopt;
 }
@@ -5744,10 +6024,11 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
     const bool carrier = player != 0 && (g_our_carrier.load(std::memory_order_relaxed) == player ||
                                          (player < 32 && (g_third_lifters.load(std::memory_order_relaxed) &
                                                           (1u << player)) != 0));
-    const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
+    // design-carry-free-actions P2: carried by the lift state (PlayerLifted), not the carried pose's name.
+    const bool in_lift = PlayerLifted(player) ||
                          slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
-                         g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
-                         ThirdHeld(slot) || carrier || slot.throw_left.Active();  // (carry-smooth-0121)
+                         slot.lift_yield.Yielding() ||
+                         ThirdHeld(slot) || carrier || slot.release_left.Active();  // (carry-smooth-0121)
     if (in_lift && slot.lift_fresh) {
         slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
         Say("P" + std::to_string(slot.number) + " lift again before its fresh copy: made after this lift");
@@ -6234,8 +6515,19 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             if (own_held_ && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
                 game_held = CoopLiftPlayer::HeldOf(*own_held_, copy_id);
             }
+            // interactions-smooth P3: a lift its player's game is KNOWN to refuse is never left to the game (no rise).
+            const auto known_no = LiftKnownNo(PlayerOf(slot.number));
             yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
-                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held);
+                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held,
+                                           known_no != coop::protocol::LiftRefusal::none);
+            const auto said = slot.lift_yield.KnownNo() ? known_no : coop::protocol::LiftRefusal::none;
+            if (said != slot.lift_known_no_said) {
+                slot.lift_known_no_said = said;
+                if (said != coop::protocol::LiftRefusal::none) {
+                    Say(who + " lift: our Link's lift would take it, but its game is known to refuse (" +
+                        CoopLiftPlayer::KnownRefusalText(said) + "): not left to the game, placed again (no rise, no ask)");
+                }
+            }
             if (game_held && *game_held != slot.lift_held_said) {
                 // Row 400: our Lifter let go of this copy (its drop or throw, asked or not): the copy's AS follows
                 // its player's commands again (UnderPose following), from its command now, not the game's carry clip.
@@ -6244,15 +6536,14 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                     // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
-                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and its
-                    // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
+                    // kThrowLeftUs before it): the game's own throw flies the copy; left to it until it lands and is
+                    // handed back to its player's samples (show-delay late, still in our hands now): ReleaseLeft.
                     const std::uint64_t steady = SteadyMs();
                     if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
                                                   CoopLiftPlayer::kThrowLeftUs / 1000) {
-                        slot.throw_left.Start(game_read, now_ms);
-                        if (slot.throw_left.Active()) {
-                            Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
-                                      "its samples catch up");
+                        slot.release_left.Start(game_read, now_ms);
+                        if (slot.release_left.Active()) {
+                            Say(who + " lift: thrown by our Link: left to the game's own throw until it lands");
                         }
                     }
                 }
@@ -6295,19 +6586,27 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
         // carry-smooth-0121 (a): a copy our Link threw stays the game's (its own throw) until handed back.
         bool thrown = false;
-        if (slot.throw_left.Active()) {
+        if (slot.release_left.Active()) {
             if (holds || yields) {
-                slot.throw_left.Reset();  // taken again (a new lift): the lift's own rules
+                slot.release_left.Reset();  // taken again (a new lift): the lift's own rules
             } else {
-                thrown = slot.throw_left.Frame(game_read, target.position, now_ms);
+                thrown = slot.release_left.Frame(game_read, target.position, target.velocity, now_ms);
                 if (!thrown) {
                     const float off = game_read ? CoopLiftPlayer::Distance(*game_read, target.position) : -1.0f;
-                    char buf[160];
-                    std::snprintf(buf, sizeof(buf),
-                                  " lift: our thrown copy handed back to its samples (%s; flown %.2f m, %.2f m "
-                                  "from its samples)",
-                                  CoopLiftPlayer::ThrowLeftText(slot.throw_left.Ended()), slot.throw_left.Flown(),
-                                  off);
+                    const auto why = slot.release_left.Ended();
+                    char buf[192];
+                    if (game_read && CoopLiftPlayer::ReleaseEases(why)) {
+                        // interactions-smooth P1: eased from the game's place to the samples (no sit, no jump).
+                        slot.smooth.EaseFrom(*game_read, CoopLiftPlayer::kHandEaseMs);
+                        std::snprintf(buf, sizeof(buf),
+                                      " lift: thrown copy eased %.2f m to its samples (%s; flown %.2f m)", off,
+                                      CoopLiftPlayer::ReleaseLeftText(why), slot.release_left.Flown());
+                    } else {
+                        std::snprintf(buf, sizeof(buf),
+                                      " lift: our thrown copy handed back to its samples (%s; flown %.2f m, %.2f m "
+                                      "from its samples)",
+                                      CoopLiftPlayer::ReleaseLeftText(why), slot.release_left.Flown(), off);
+                    }
                     Say(who + buf);
                 }
             }
@@ -8089,10 +8388,7 @@ void OnEvent(const coop::net::Event& event) {
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
-        std::lock_guard lock(g_anim_mutex);
-        auto& queue = g_sounds[sound->player_number];
-        CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
-        queue.push_back(CoopLinkSound::Sound{sound->name, now_ms, false, false});
+        QueueSound(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false});
     } else if (const auto* effect = std::get_if<coop::protocol::LinkEffect>(&event.message);
                event.kind == EventKind::message && effect != nullptr) {
         // LINK_EFFECT (row 310): the same queue as the sounds, marked, played on the puppet's effect user.
@@ -8107,10 +8403,7 @@ void OnEvent(const coop::net::Event& event) {
         if (effect->piece != coop::protocol::kLinkEffectNavi) {  // row 316: her Navi's keys are not her Link's casts
             CoopLinkSound::NoteEffect(effect->player_number, effect->name, end, now_ms);
         }
-        std::lock_guard lock(g_anim_mutex);
-        auto& queue = g_sounds[effect->player_number];
-        CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
-        queue.push_back(CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece});
+        QueueSound(effect->player_number, CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece});
     } else if (const auto* emote = std::get_if<coop::protocol::Emote>(&event.message);
                event.kind == EventKind::message && emote != nullptr) {
         // EMOTE (coop_emote.h): the puppet holds the emote's animation (Collect); a call is said by its Navi (coop_emote_body.h). An id this
@@ -8134,6 +8427,10 @@ void OnEvent(const coop::net::Event& event) {
         }
     } else if (event.kind == EventKind::message) {
         const auto* sample = std::get_if<coop::protocol::PlayerSample>(&event.message);
+        // fix-twinrova-0140 (coop_boss_shield.h): each player's Mirror Shield state, for our battle manager's query.
+        if (sample != nullptr) {
+            CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+        }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||
             sample->player_number >= g_anims.size()) {
             return;
@@ -8255,6 +8552,12 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
 }
 
+bool PlayerLifted(std::uint8_t player) {
+    return player != 0 &&
+           (CoopPose::AsShown(player) || g_game_holds.load(std::memory_order_relaxed) == player ||
+            (player < 32 && (g_third_lifted.load(std::memory_order_relaxed) & (1u << player)) != 0));
+}
+
 void SetOurCarrier(std::uint8_t number) {
     g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
@@ -8270,6 +8573,13 @@ void SetOurCarry(OurCarry carry) {
 
 void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
     for (std::size_t i = 0; i < 3; ++i) g_our_throw_velocity[i].store(velocity[i], std::memory_order_relaxed);
+}
+
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from) {
+    if (from) {
+        for (std::size_t i = 0; i < 3; ++i) g_our_throw_from[i].store((*from)[i], std::memory_order_relaxed);
+    }
+    g_our_throw_from_set.store(from.has_value(), std::memory_order_release);
 }
 
 bool OurLinkGotOff() {
@@ -8300,6 +8610,20 @@ bool OurLinkLifterHeld() {
 CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player) {
     if (player >= g_carrier_here.size()) return CoopLiftPlayer::CarrierHere::none;
     return static_cast<CoopLiftPlayer::CarrierHere>(g_carrier_here[player].load(std::memory_order_relaxed));
+}
+
+void SetLiftKnownNo(std::uint8_t player, coop::protocol::LiftRefusal why) {
+    if (player >= g_lift_known_no.size()) return;
+    g_lift_known_no[player].store(static_cast<std::uint8_t>(why), std::memory_order_relaxed);
+}
+
+coop::protocol::LiftRefusal LiftKnownNo(std::uint8_t player) {
+    if (player >= g_lift_known_no.size()) return coop::protocol::LiftRefusal::none;
+    return static_cast<coop::protocol::LiftRefusal>(g_lift_known_no[player].load(std::memory_order_relaxed));
+}
+
+std::uint32_t OurCarrierWaitFrames() {
+    return g_our_carrier_wait.load(std::memory_order_relaxed);
 }
 
 bool OurLinkHeldInHands() {
@@ -8517,73 +8841,117 @@ void NativeUndressed(std::uint8_t number, std::uint32_t handles) {
     if (g_configured && g_director) g_director->SetNativeUndressed(number, handles);
 }
 
+namespace {
+
+using ShowTimes = std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1>;
+
+// Collect's presence half: every remote player presence shows at `server_now_us`, each one's own shown time in
+// `show_us`. Called with the presence lock held (Collect: with_presence), never with g_anim_mutex.
+std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t server_now_us, ShowTimes& show_us) {
+    std::vector<Remote> remotes;
+    // jitter-3: the animation at the place's own time; report 37: that time is each
+    // player's own (its delay follows its samples' ages: coop/presence show_delay.hpp).
+    for (const std::uint8_t n : p.players()) {
+        // The same time as the markers' collect() this frame.
+        const auto pose = p.shown(n, server_now_us);
+        if (!pose) {
+            continue;
+        }
+        if (n < show_us.size()) {
+            show_us[n] = pose->at_us;
+            CoopShowDelay::Set(n, server_now_us > pose->at_us ? server_now_us - pose->at_us : 0);
+        }
+        Remote r;
+        r.number = n;
+        r.position = pose->position;
+        r.velocity = pose->velocity;
+        r.rotation = pose->rotation;
+        r.fade = pose->fade;
+        if (const auto* player = p.player(n)) {
+            r.scene = player->scene();
+            r.status = player->flags();
+            r.adult = player->age() == coop::protocol::Age::adult;
+            r.young = player->age() == coop::protocol::Age::child;
+        }
+        remotes.push_back(std::move(r));
+    }
+    return remotes;
+}
+
+// Collect's other half: each player's animation, emote, gear and look. It reads only; the received sounds are not
+// handed out here (TakeSounds, Publish's alone), so any number of Collect callers a frame leave them to the puppets.
+void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
+    std::lock_guard lock(g_anim_mutex);
+    for (auto& r : remotes) {
+        if (r.number < g_anims.size()) {
+            if (const Received* a = g_anims[r.number].At(show_us[r.number])) {
+                r.anim = a->anim;
+                r.anim_serial = a->serial;
+                r.as_vars = a->as_vars;
+            }
+            // An emote in hand (coop_emote.h): its AS command, at a serial of its own so it plays once.
+            const auto emote_now_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
+            if (const CoopEmote::Def* e =
+                    g_emotes.Apply(r.number, r.anim ? std::string_view(r.anim->name) : std::string_view(),
+                                   emote_now_ms)) {
+                r.anim = Anim{e->command, 0.0f, 1.0f};
+                r.anim_serial = kEmoteSerialBase + g_emote_serials[r.number];
+            }
+        }
+        if (r.number < g_gear.size()) {
+            r.gear = g_gear[r.number];
+            r.drawn = g_drawn[r.number];
+            r.lit = g_lit[r.number];
+            r.color = g_color[r.number];
+            r.tunic_copy = TunicCopyOf(r.number);
+            r.ocarina = g_ocarina[r.number];
+        }
+        r.look_copy = CoopLookShare::CopyOf(r.number);
+        r.character = CoopLookShare::CharacterOf(r.number);
+        r.custom = CoopLookShare::CustomOf(r.number);
+    }
+}
+
+}  // namespace
+
+std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us) {
+    ShowTimes show_us{};
+    std::vector<Remote> remotes = CollectShown(presence, server_now_us, show_us);
+    CollectDressed(remotes, show_us);
+    return remotes;
+}
+
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us) {
     std::vector<Remote> remotes;
     if (session != nullptr && server_now_us != 0) {
-        // jitter-3: the animation at the place's own time; report 37: that time is each
-        // player's own (its delay follows its samples' ages: coop/presence show_delay.hpp).
-        std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> show_us{};
-        session->with_presence([&](coop::presence::Presence& p) {
-            for (const std::uint8_t n : p.players()) {
-                // The same time as the markers' collect() this frame.
-                const auto pose = p.shown(n, server_now_us);
-                if (!pose) {
-                    continue;
-                }
-                if (n < show_us.size()) {
-                    show_us[n] = pose->at_us;
-                    CoopShowDelay::Set(n, server_now_us > pose->at_us ? server_now_us - pose->at_us : 0);
-                }
-                Remote r;
-                r.number = n;
-                r.position = pose->position;
-                r.velocity = pose->velocity;
-                r.rotation = pose->rotation;
-                r.fade = pose->fade;
-                if (const auto* player = p.player(n)) {
-                    r.scene = player->scene();
-                    r.status = player->flags();
-                    r.adult = player->age() == coop::protocol::Age::adult;
-                    r.young = player->age() == coop::protocol::Age::child;
-                }
-                remotes.push_back(std::move(r));
-            }
-        });
-        std::lock_guard lock(g_anim_mutex);
-        for (auto& r : remotes) {
-            if (r.number < g_anims.size()) {
-                if (const Received* a = g_anims[r.number].At(show_us[r.number])) {
-                    r.anim = a->anim;
-                    r.anim_serial = a->serial;
-                    r.as_vars = a->as_vars;
-                }
-                // An emote in hand (coop_emote.h): its AS command, at a serial of its own so it plays once.
-                const auto emote_now_ms = static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch())
-                        .count());
-                if (const CoopEmote::Def* e =
-                        g_emotes.Apply(r.number, r.anim ? std::string_view(r.anim->name) : std::string_view(),
-                                       emote_now_ms)) {
-                    r.anim = Anim{e->command, 0.0f, 1.0f};
-                    r.anim_serial = kEmoteSerialBase + g_emote_serials[r.number];
-                }
-            }
-            if (r.number < g_gear.size()) {
-                r.gear = g_gear[r.number];
-                r.drawn = g_drawn[r.number];
-                r.lit = g_lit[r.number];
-                r.color = g_color[r.number];
-                r.tunic_copy = TunicCopyOf(r.number);
-                r.ocarina = g_ocarina[r.number];
-                r.sounds = std::exchange(g_sounds[r.number], {});
-            }
-            r.look_copy = CoopLookShare::CopyOf(r.number);
-            r.character = CoopLookShare::CharacterOf(r.number);
-            r.custom = CoopLookShare::CustomOf(r.number);
-        }
+        ShowTimes show_us{};
+        session->with_presence(
+            [&](coop::presence::Presence& p) { remotes = CollectShown(p, server_now_us, show_us); });
+        CollectDressed(remotes, show_us);   // after the presence lock, as before
     }
     return remotes;
+}
+
+void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound) {
+    if (number == 0 || number >= g_sounds.size()) {
+        return;
+    }
+    std::lock_guard lock(g_anim_mutex);
+    auto& queue = g_sounds[number];
+    CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
+    queue.push_back(std::move(sound));
+}
+
+void TakeSounds(std::vector<Remote>& remotes) {
+    std::lock_guard lock(g_anim_mutex);
+    for (auto& r : remotes) {
+        if (r.number < g_sounds.size()) {
+            r.sounds = std::exchange(g_sounds[r.number], {});
+        }
+    }
 }
 
 void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
@@ -8593,6 +8961,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         return;  // puppets are off
     }
     std::vector<Remote> remotes = Collect(session, server_now_us);
+    TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {
         // One log line when a puppet starts playing an emote (its serial is the emote's own: kEmoteSerialBase up).
         std::lock_guard lock(g_anim_mutex);

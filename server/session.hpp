@@ -625,6 +625,9 @@ struct Stats {
   std::uint64_t pvp_strikes_relayed = 0;  // PVP_STRIKE passed on to its victim
   std::uint64_t pvp_strikes_dropped = 0;  // PvP off, not native, other scene, no fresh place, not its object
   std::uint64_t pvp_strikes_flood = 0;    // past kPvpStrikesPerSecond from one attacker
+  std::uint64_t horse_hits_relayed = 0;   // HORSE_HIT passed on to the horse's player
+  std::uint64_t horse_hits_dropped = 0;   // no fresh ride, other scene, ridden with PvP off, to itself
+  std::uint64_t horse_hits_flood = 0;     // past kHorseHitsPerSecond from one hitter
   std::uint64_t pvp_results_relayed = 0;  // PVP_RESULT passed on to the victim's scene
   std::uint64_t pvp_results_dropped = 0;  // no strike in flight with that attacker and seq
   std::uint64_t handover_chased = 0;      // asked because a copy chased its player
@@ -862,6 +865,12 @@ class Session {
     bool pvp_native = false;
     // As an attacker: when its last PVP_STRIKEs came (the last second).
     std::deque<std::uint64_t> pvp_strike_times;
+    // PLAYER_RIDE (anim-sync-all P3): when its last came and its flags (kRideRiding, kRideFree; 0 off), so a
+    // HORSE_HIT reaches it only while its horse is out.
+    std::uint64_t ride_us = 0;
+    std::uint8_t ride_flags = 0;
+    // As a hitter: when its last HORSE_HITs came (the last second).
+    std::deque<std::uint64_t> horse_hit_times;
     // As a victim: strikes relayed to it and not answered yet. A PVP_RESULT
     // is relayed only for one of these, once.
     struct PvpPending {
@@ -912,6 +921,7 @@ class Session {
     bool projectile = false;  // a made projectile: never handed over
     bool removed = false;     // its owner removed it; kept until nobody has it
     bool boss = false;        // OBJECT_GROUP said so: the long fight lock
+    bool own_owner = false;   // OBJECT_GROUP object_group::own_owner: a boss part with its own player (part_owner)
     bool fish = false;        // FISH_LURE listed it: owned by the nearest lure
     std::uint8_t last_owner = 0;  // the player who owned it before, 0: none
     // The owner before the last change, for a kill that crossed it.
@@ -1013,6 +1023,7 @@ class Session {
   };
   using Objects = std::map<protocol::ObjectId, Object>;
 
+  void on_player_name(ConnectionId id, Connection& c, const std::string& nickname);  // PLAYER_NAME
   void on_hello(ConnectionId id, Connection& c, const protocol::Hello& hello,
                 std::uint64_t now_us);
   void on_join_proof(ConnectionId id, Connection& c, const protocol::JoinProof& proof,
@@ -1169,6 +1180,11 @@ class Session {
   // `why`: the rule that asks, for the 'hand-over:' log line (change_owner).
   bool ask_handover(const protocol::ObjectId& oid, Object& o, ConnectionId to,
                     std::uint64_t now_us, std::string why);
+  // SH5 (design-boss-sync-adult1): the player a boss part with object_group::own_owner should have. Keeps `owner`
+  // while it is fit, has the part loaded, is ready for the root's fight, and is not holding 2+ of this root's own
+  // parts while a fit player holds none; else the fit, loaded, ready, not busy player of o.present holding the fewest
+  // (lowest number on a tie); none: the root's owner. Never tied to the root's owner otherwise.
+  std::optional<ConnectionId> part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
   // Row 215: a boss root whose owner's last state says it is at life 0 or plays its death (anim::IsDeath).
   static bool boss_finishing(const Object& o);
   // Row 303: a boss whose owner's last state plays its wait before the fight (anim::IsPreBattle: Gohma's
@@ -1195,6 +1211,7 @@ class Session {
                std::uint64_t now_us);
   // Native puppets phase 4 (docs/protocol.md "PvP on real bodies"):
   // PVP_STRIKE to its victim, PVP_RESULT to the victim's scene.
+  void on_horse_hit(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   void on_pvp_strike(ConnectionId id, Connection& c, protocol::Message& message,
                      std::uint64_t now_us);
   void on_pvp_result(ConnectionId id, Connection& c, protocol::Message& message,

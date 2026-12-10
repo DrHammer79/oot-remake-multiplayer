@@ -47,7 +47,11 @@ namespace coop::protocol {
 // of one message together at most kMaxModSettingValuesBytes (row 447: an OOTRR settings string with excluded
 // locations is longer than 400, up to about 34000). A protocol 19 reader refuses such a value as string_too_long and
 // drops the whole message (the guest builds another world), so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 20;
+// 21 (0.14.0): OBJECT_GROUP flag bit 1 (object_group::own_owner, Morpha's tentacles, design-boss-sync-adult1 SH5).
+// A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
+// (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
+// (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
+inline constexpr std::uint16_t kProtocolVersion = 21;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -233,7 +237,9 @@ enum class MessageType : std::uint16_t {
   player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
   form_moves = 571,
   kill_credit = 572,
+  horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
+  player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
 };
 
 // PLAYER_SAMPLE component ids.
@@ -248,6 +254,7 @@ enum class SampleComponent : std::uint16_t {
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
   as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
   as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
+  shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -470,6 +477,16 @@ struct PlayerJoined {
   std::uint8_t player_number = 1;  // 1 to 4
   std::string nickname;
   bool operator==(const PlayerJoined&) const = default;
+};
+
+// PLAYER_NAME (630): a player's new nickname in a running session. A client sends it with player 0; the
+// server checks the name as it checks HELLO's, keeps it and sends it to every player with the sender's
+// number, the sender included. A name it refuses is answered to the sender alone with the name it still has.
+// A reader that does not know the type skips it.
+struct PlayerName {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 from the server
+  std::string nickname;                      // 1 to kMaxNicknameChars
+  bool operator==(const PlayerName&) const = default;
 };
 
 enum class LeaveReason : std::uint8_t {
@@ -741,6 +758,9 @@ struct PlayerSample {
   std::optional<Age> age;
   std::optional<Animation> animation;
   std::optional<AsVars> as_vars;
+  // fix-twinrova-0140 (component 11, no bump): the sender's Link's Mirror Shield state, as the game's main+0x3062350
+  // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
+  std::optional<std::uint32_t> shield_state;
   bool operator==(const PlayerSample&) const = default;
 };
 
@@ -1724,6 +1744,10 @@ struct TimeOfDay {
 // out of any group; it is also how a lone object is marked a boss.
 namespace object_group {
 inline constexpr std::uint8_t boss = 1u << 0;  // the member is a boss: 60 s fight lock
+// A boss part with a player of its own (design-boss-sync-adult1 SH5): the server's part_owner spreads such parts of
+// one root over the fit players instead of making them follow the root's owner. Protocol 21: a protocol 20 reader
+// refuses the bit and drops the whole OBJECT_GROUP, so the two never meet (HELLO refuses the mix).
+inline constexpr std::uint8_t own_owner = 1u << 1;
 }  // namespace object_group
 
 struct ObjectGroupEntry {
@@ -2598,6 +2622,23 @@ struct PvpStrike {
   bool operator==(const PvpStrike&) const = default;
 };
 
+// HORSE_HIT (anim-sync-all P3, docs/protocol.md "Horse hits"): the sender's own game hit `owner`'s Epona as its
+// copy (CoopRide_Epona, with her hit sensor and a Life its game never lets die). To the owner only; the owner's
+// game replays the hit on its real Epona, and her reaction (rearing, running off, throwing her rider) is its own.
+// record: the hit as the sender's game took it on the copy (as DAMAGE's protocol 14 tail: the attacker pointer,
+// words 0 and 1, and the present word 3 are zero). amount: what the sender's game counted on the copy (Life
+// +0x228), so the owner's damage step is given the same hit (as DAMAGE's amount).
+struct HorseHit {
+  std::uint8_t player_number = kPlayerSelf;  // the hitter: 0 from a client, 1 to 16 relayed
+  std::uint8_t owner = 0;                    // the horse's player, 1 to 16, not the hitter
+  std::uint32_t seq = 0;                     // the hitter's own count
+  std::int32_t amount = 0;                   // 0 or more
+  HitRecord record{};
+  Vec3 at{};    // where the hit landed (finite)
+  Vec3 from{};  // where the hitter stood (finite)
+  bool operator==(const HorseHit&) const = default;
+};
+
 // The victim's word on a strike (PVP_RESULT's result).
 enum class PvpOutcome : std::uint8_t {
   taken = 0,
@@ -2746,7 +2787,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName>;
 
 MessageType type_of(const Message& message);
 

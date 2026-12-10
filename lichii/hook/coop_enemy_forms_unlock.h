@@ -39,21 +39,22 @@
 
 namespace CoopEnemyFormsUnlock {
 
-// The owner's playtest switch (owner 2026-12-01, row 342: "my playtest having all the ones you have finished
-// included"): LICHII_COOP_FORMS_ALL=1 offers every form kind from the start, no kill needed. OFF unless set: the normal
-// kit has no such line, so a form still needs a kill there. The rc builder puts `LICHII_COOP_FORMS_ALL=1` in the owner
-// kit's coop-options.ini only (kit-paths.ps1 Read-KitOptions -> play.ps1 Set-KitOptionVariables -> this variable).
-// It writes nothing to the save (the game's DefeatedEnemyNum counters stay the player's own) and needs the forms on.
-// forms-off-0131 (owner 2026-12-01: forms out of 0.13.0): ignored while CoopEnemyForms::kBuilt is false
-// (CoopEnemyFormsGame::AllUnlocked is false); the owner kit carries no such line any more.
+// Every form open (owner 2026-12-04, form-unlock-kill-rules: "first test build: all forms unlocked"; kill counts matter
+// from a later build). fix-forms-locked-0140 (owner test 0140-13, 2026-12-10: "none of my forms worked I think they were
+// locked"): this was ON only with LICHII_COOP_FORMS_ALL=1, which no kit sets any more, so with Mods > Enemy forms on
+// every kind stayed locked ("baseline (0 kinds on, 0 earned)", every pick "not unlocked yet"). Now ON by default:
+// with the forms on (Mods > Enemy forms, default off) every form kind is offered from the start, no kill needed.
+// LICHII_COOP_FORMS_ALL=0 (or off) keeps the kill gate (tests of it). It writes nothing to the save (the game's
+// DefeatedEnemyNum counters stay the player's own) and needs the forms on; with the forms off nothing changes.
+// Ignored while CoopEnemyForms::kBuilt is false (CoopEnemyFormsGame::AllUnlocked is false).
 inline constexpr const char* kAllSwitch = "LICHII_COOP_FORMS_ALL";
-// On only for "1", "on", "ON", "On"; unset, empty or anything else is off.
+// Off only for "0", "off", "OFF", "Off" (the kill gate); unset, empty or anything else is on (every form open).
 constexpr bool AllSwitchOn(const char* value) {
     if (value == nullptr) {
-        return false;
+        return true;
     }
     const std::string_view v(value);
-    return v == "1" || v == "on" || v == "ON" || v == "On";
+    return !(v == "0" || v == "off" || v == "OFF" || v == "Off");
 }
 
 // One actor and the game's kill counter it raises on death.
@@ -205,7 +206,7 @@ void Loading();
 // The kinds earned during play since the last call (Book::TakeNew), for the unlock notice (coop_form_unlock_notice.h).
 std::vector<std::string> TakeNewlyEarned();
 // One log line after a baseline read whose counts differ from the last one said since the title: "form unlock notice:
-// baseline (N kinds on, E earned)" (E: kinds whose own counter passes the gate). With LICHII_COOP_FORMS_ALL the line
+// baseline (N kinds on, E earned)" (E: kinds whose own counter passes the gate). With every form open (AllSwitchOn) the line
 // also lists each kind on the way: "; would unlock at: Enemy_Wolfos 2/8, ..." (design-form-unlock-counts: the
 // owner's playtest kit shows his counts). None most frames.
 std::optional<std::string> TakeBaselineLine();

@@ -7,6 +7,16 @@
 # kit's emulator\user folder at this copy's own; a folder the player chose elsewhere
 # is left as it is.
 
+# The kit folder the player sees (design-kit-cleanup K2): for a clean kit's home ("Squadala files", the parent of
+# scripts\) the folder above it, which holds Start Squadala.bat and Tools\; an old-layout kit is its own top
+# (kit-layout.ps1 Resolve-KitTop; without that file beside this one, $Kit itself).
+function Get-KitTop([string]$Kit) {
+    $layout = Join-Path $PSScriptRoot 'kit-layout.ps1'
+    if (-not (Test-Path -LiteralPath $layout)) { return $Kit }
+    . $layout
+    return (Resolve-KitTop $Kit)
+}
+
 function Repair-KitPaths([string]$User) {
     $ini = Join-Path $User 'config\qt-config.ini'
     if (-not (Test-Path -LiteralPath $ini)) { return @() }
@@ -260,7 +270,9 @@ function Wait-KitProcessGone([int]$Id, [int]$Seconds = 30) {
 }
 
 # Reads coop-options.ini: NAME=value lines for LICHII_COOP_* switches and the emulator's
-# own EDEN_NX2_* switches. Blank lines and lines starting with # or ; are skipped, and so
+# own EDEN_NX2_* switches, and HOS_LOG_ALL (Longshot patch 0084 / v4 0039: 1 writes every log line; the owner's test
+# kits have 'HOS_LOG_ALL = 1', players' kits nothing: their game's log holds back repeated statistics).
+# Blank lines and lines starting with # or ; are skipped, and so
 # are auto_update and verify_signature (the updater reads them, the emulator does not). 'color = <colour>'
 # is passed as LICHII_COOP_COLOR when Test-CoopColor (coop-ini.ps1) takes it. Returns an ordered table.
 function Read-KitOptions([string]$Path) {
@@ -281,7 +293,7 @@ function Read-KitOptions([string]$Path) {
             $values['LICHII_COOP_COLOR'] = $c
             continue
         }
-        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
+        if ($t -match '^((LICHII_COOP|EDEN_NX2)_[A-Z0-9_]+|HOS_LOG_ALL)\s*=\s*(.*)$') { $values[$Matches[1]] = $Matches[3] }
         else { Write-Host "coop-options.ini: skipped '$t' (only LICHII_COOP_NAME=value or EDEN_NX2_NAME=value lines)" }
     }
     return $values
@@ -949,15 +961,22 @@ function Find-KitHookshotGameToCopy([string]$Kit, [string]$Stamp, [string[]]$Oth
     return ''
 }
 
+# The co-op game cache of the 0.13 kits on this PC: OOT_COOP_HS_CACHE or %LOCALAPPDATA%\oot-coop\hs-cache ('' when
+# neither can be named). tools/hookshot/hs.py fills it (test lanes, dev PCs; it holds junctions); no player kit does, and
+# nothing in the kit removes it.
+function Get-KitV3CacheRoot {
+    if ($env:OOT_COOP_HS_CACHE) { return $env:OOT_COOP_HS_CACHE }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'oot-coop\hs-cache') }
+    return ''
+}
+
 # A built game in the co-op game cache on this PC made from $Stamp (Get-KitHookshotStamp): <cache>\<key>\game, where
 # <cache> is OOT_COOP_HS_CACHE or %LOCALAPPDATA%\oot-coop\hs-cache (tools/hookshot/hs.py fills it; it keeps the last 3
 # builds). Its game folders hold nothing of a player's. $Dlss, $Fsr4: as Find-KitHookshotGameToCopy's. Returns the game
 # folder, or ''.
 function Find-KitHookshotCachedGame([string]$Stamp, [string]$Root = '', [bool]$Dlss = $false, [bool]$Fsr4 = $false) {
     if (-not $Stamp) { return '' }
-    if (-not $Root) {
-        $Root = if ($env:OOT_COOP_HS_CACHE) { $env:OOT_COOP_HS_CACHE } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'oot-coop\hs-cache' } else { '' }
-    }
+    if (-not $Root) { $Root = Get-KitV3CacheRoot }
     if (-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return '' }
     # (as hs.py's key_of: line endings and trailing space do not count)
     $norm = { param($t) (@(("$t" -replace "`r", '').Trim() -split "`n") | ForEach-Object { $_.TrimEnd() }) -join "`n" }
@@ -1065,10 +1084,13 @@ function Sync-KitHookshotXess([string]$ExeDir, [bool]$Want, [string]$Python, [st
     return $lines + @($last | ForEach-Object { "    $_" }) + "  Intel XeSS: Intel's library could not be downloaded (exit $code; offline?). The game works without it; ""Intel XeSS.bat"" tries again, ""Intel XeSS.bat"" -NoXess turns it off."
 }
 
-# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null.
-function Get-KitHookshotExe([string]$Game) {
+# longshot.exe of a game folder (a builder's game folder has it in bin\), or $null. -Old: also an older game's
+# hookshot.exe (start-checks.ps1 Get-KitGameQuarantined).
+function Get-KitHookshotExe([string]$Game, [switch]$Old) {
     if (-not $Game) { return $null }
-    foreach ($p in (Join-KitPath $Game 'bin\longshot.exe'), (Join-KitPath $Game 'longshot.exe')) {   # (Join-KitPath: row 505)
+    $names = @('bin\longshot.exe', 'longshot.exe')
+    if ($Old) { $names += @('bin\hookshot.exe', 'hookshot.exe') }
+    foreach ($p in @($names | ForEach-Object { Join-KitPath $Game $_ })) {   # (Join-KitPath: row 505)
         if (Test-Path -LiteralPath $p) { return $p }
     }
     return $null
@@ -1114,12 +1136,14 @@ function Get-KitHookshotLogDirs([string]$Exe) {
 
 # The game's log files (longshot_log*.txt, hookshot_log*.txt) for one game folder of Get-KitHookshotLogDirs: in it
 # (Longshot up to rc.3, 0.11.1's games) and in its logs\ (rc.4). Each as @{ File; Sub } with Sub '' or 'logs'.
-function Get-KitHookshotLogFiles([string]$Dir) {
+# -LongshotOnly: longshot_log*.txt only.
+function Get-KitHookshotLogFiles([string]$Dir, [switch]$LongshotOnly) {
     if (-not $Dir) { return @() }
+    $names = if ($LongshotOnly) { @('longshot_log*.txt') } else { @('longshot_log*.txt', 'hookshot_log*.txt') }
     foreach ($sub in '', 'logs') {
         $d = if ($sub) { Join-Path $Dir $sub } else { $Dir }
         if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
-        Get-ChildItem (Join-Path $d '*') -Include 'longshot_log*.txt', 'hookshot_log*.txt' -File -ErrorAction SilentlyContinue |
+        Get-ChildItem (Join-Path $d '*') -Include $names -File -ErrorAction SilentlyContinue |
             ForEach-Object { [pscustomobject]@{ File = $_; Sub = $sub } }
     }
 }
@@ -1144,12 +1168,15 @@ function Get-KitGameCrashFiles([string]$Dir, [switch]$WithDumps) {
                 ForEach-Object { [pscustomobject]@{ File = $_; Sub = $Sub; Binary = $Binary } }
         }
     }
-    & $take 'bug-reports\pending' @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
-    & $take 'bug-reports\coop-stuck' @('stuck-*.txt') $false
+    # (v4 keeps bug-reports in diagnostics\, appendix A2: both looked in)
+    foreach ($bugs in 'bug-reports', 'diagnostics\bug-reports') {
+        & $take "$bugs\pending" @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
+        & $take "$bugs\coop-stuck" @('stuck-*.txt') $false
+    }
     & $take 'cache' @('longshot_driver_faults.txt') $false
     & $take '' @('longshot_driver_faults.txt') $false
     if ($WithDumps) {
-        $dumps = @(& $take 'bug-reports\local-only' @('*.dmp') $true | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
+        $dumps = @(@('bug-reports', 'diagnostics\bug-reports') | ForEach-Object { & $take "$_\local-only" @('*.dmp') $true } | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
         foreach ($dmp in $dumps) {
             $dmp
             $outcome = Join-Path $dmp.File.DirectoryName ($dmp.File.BaseName + '.outcome.txt')
@@ -1768,6 +1795,8 @@ function Test-KitOotrrRuns([string]$Exe, [int]$WaitMs = 1500) {
 # back first. Never touches saves, seeds or other mods. Returns @{ Ok; Why; Release; Had; Lines }:
 #   Ok  $true when the pinned OOTRR is in place (already, or now); Why '' or why not ('offline': no internet, no try)
 #   Had the release that was there before ('' for none); Lines what to show.
+# $ExeDir is the folder that gets tools\ootrr: the game folder on 0.13, the Squadala home on Longshot 4
+# (design-v4-kit-mods P3; the module looks there: coop_rando.cpp FindOotrr, OotrrMissingText).
 function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = '') {
     $r = @{ Ok = $false; Why = ''; Release = ''; Had = ''; Lines = @() }
     $pin = Join-Path $Kit 'hookshot\OOTRR.txt'
@@ -1922,12 +1951,13 @@ function Set-KitCharacterSelectChoice([string]$Kit, [string]$Value) {
 
 # Every key the kit reads or throws away while it starts (row 302): a 2, 3 or 4 is kept for local co-op's question in
 # the file Show-KitLocalPlayersHint named ($env:OOT_COOP_LOCAL_PRESSED; local-coop.ps1 Receive-KitLocalDigit takes it).
-# No hint said (a solo-only start, no console, OOT_COOP_LOCAL_PLAYERS set, or past the question): nothing kept. $true
-# when it was such a digit. It never answers a question by itself (C2-2). Never fails.
+# Also L (last setup) and S (the setup window), kept upper case (design-local-coop-layouts phase 2). No hint said (a
+# solo-only start, no console, OOT_COOP_LOCAL_PLAYERS or OOT_COOP_LOCAL_SETUP set, or past the question): nothing kept.
+# $true when it was such a key. It never answers a question by itself (C2-2). Never fails.
 function Save-KitLocalDigit($Key) {
-    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4]$') { return $false }
+    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4LlSs]$') { return $false }
     $file = "$env:OOT_COOP_LOCAL_PRESSED"
-    if ($file) { try { [System.IO.File]::WriteAllText($file, "$($Key.KeyChar)`r`n") } catch { } }
+    if ($file) { try { [System.IO.File]::WriteAllText($file, "$("$($Key.KeyChar)".ToUpperInvariant())`r`n") } catch { } }
     return $true
 }
 
@@ -1948,8 +1978,11 @@ function Clear-KitKeysAhead([scriptblock]$ReadKey = $null) {
 # giving a key object or $null). The Characters page itself comes with every kit either way.
 # The kit's one rule for a timed question (launcher-clarity, 0.12.0): its line says what Y does, what N does and what
 # no key does, with the seconds left; after the answer one line says what happened and how to change it later.
-function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey = $null) {
+# owner5b 1 (fix-owner5b-u3): $Wanted > 0 (Get-KitCharacterSelectWanted: the last game picked that character and showed
+# Link, as it was not downloaded) makes no key a yes: the player already chose one of them in the game.
+function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey = $null, [int]$Wanted = 0) {
     $q = 'NPC characters: press Y to download them, N to skip'
+    $noKey = if ($Wanted -gt 0) { 'download' } else { 'skip' }
     Write-Host ''
     Write-Host 'The Characters page (in the - menu) comes with the kit: Character Select by Snail (snaildev99).'
     Write-Host '  Its NPC characters (Saria, Sheik, Darunia and over a hundred more) are an extra download from Snail''s own'
@@ -1957,13 +1990,14 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
     Write-Host '  downloaded. The Legend of Zelda: Ocarina of Time and its characters belong to Nintendo.'
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
+    if ($Wanted -gt 0) { Write-Host "  Your last game picked character $Wanted on the Characters page and showed Link: it needs them, so no key downloads them." -ForegroundColor Yellow }
     if ($redirected -and -not $ReadKey) { Write-Host "$($q): skipped (no console)"; return $false }
     if (-not $ReadKey) { [void](Clear-KitKeysAhead) }
     $end = (Get-Date).AddSeconds($Seconds)
     $left = -1
     while ((Get-Date) -lt $end) {
         $now = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r$q (no key in $left s: skip)  " }
+        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r$q (no key in $left s: $noKey)  " }
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
         if ($key) {
             if ("$($key.Key)" -eq 'Y') { Write-Host 'Y'; return $true }
@@ -1973,7 +2007,34 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
         Start-Sleep -Milliseconds 100
     }
     Write-Host 'no key'
-    return $false
+    return ($Wanted -gt 0)
+}
+
+# owner5b 1 (fix-owner5b-u3): the character the last game wanted (the module's note coop-charsel-wanted.txt, lichii
+# coop_puppet_config NoteWantedPick: "coop-charsel-wanted 1", then "pick <n>", written when it put a pick whose model is
+# not here back to Link), 0 when none. $ModsDir: the folder holding his mod; on Longshot 4 (<home>\profile\mods) every
+# profile beside it too (local co-op: each game has its own, profileB...).
+function Get-KitCharacterSelectWantedFiles([string]$ModsDir) {
+    if (-not $ModsDir) { return @() }
+    $dirs = @($ModsDir)
+    $prof = Split-Path -Parent $ModsDir
+    if ((Split-Path -Leaf $ModsDir) -eq 'mods' -and (Split-Path -Leaf $prof) -like 'profile*') {
+        $dirs += @(Get-ChildItem -LiteralPath (Split-Path -Parent $prof) -Directory -Filter 'profile*' -ErrorAction SilentlyContinue |
+                   ForEach-Object { Join-Path $_.FullName 'mods' })
+    }
+    return @($dirs | Select-Object -Unique | ForEach-Object { Join-Path $_ 'coop-charsel-wanted.txt' })
+}
+function Get-KitCharacterSelectWanted([string]$ModsDir) {
+    foreach ($f in (Get-KitCharacterSelectWantedFiles $ModsDir)) {
+        $lines = @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue)
+        if ($lines.Count -ge 2 -and "$($lines[0])".Trim() -eq 'coop-charsel-wanted 1' -and "$($lines[1])" -match '^pick (\d{1,5})\s*$' -and [int]$Matches[1] -gt 0) {
+            return [int]$Matches[1]
+        }
+    }
+    return 0
+}
+function Clear-KitCharacterSelectWanted([string]$ModsDir) {
+    foreach ($f in (Get-KitCharacterSelectWantedFiles $ModsDir)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
 
 # How to change the NPC characters later, said after the answer or a change (build.sh says the same lines).
@@ -2254,6 +2315,71 @@ function Get-KitGameRomfs([string]$ModsDir) {
     if ($r) { return "$r" } else { return '' }
 }
 
+# Character Select on Longshot 4 (design-v4-kit-mods P4): the Python his tool, charsel_arms.py and part_check.py run with,
+# and the game RomFS they read. $Tools: $null on a 0.13 kit (<kit>\hookshot\tools\python; the RomFS beside longshot.exe,
+# Get-KitGameRomfs), else @{ Python (puppet-pack.ps1 Get-SquadalaPackPython: <Squadala home>\python); Nup (the game the
+# v4 build reads: a .nup, or a RomFS dump folder); RomfsDir (where the .nup's RomFS is taken out, once, only when one of
+# the tools runs: <Squadala home>\downloads\charsel-romfs; the start removes it after the step); Why (set here: why the
+# RomFS could not be taken out) }. A v4 game folder has no RomFS (data\image.bin): the .nup is read with the pack tool's
+# own reader (tools/puppet_pack/nup.py, the same base + newest update the game reads), the whole RomFS (about 1 GB), so
+# his tool finds every file a dump has (design N5's fallback).
+function Get-KitCharselPython([string]$Kit, [hashtable]$Tools = $null) {
+    if ($Tools -and $Tools.Python) { return [string]$Tools.Python }
+    return (Join-Path $Kit 'hookshot\tools\python\python.exe')
+}
+
+$script:KitNupRomfsCode = @'
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import nup
+src, out = sys.argv[2], sys.argv[3]
+tmp = out + '.part'
+shutil.rmtree(tmp, ignore_errors=True)
+count = [0]
+with nup.Nup(src) as n:
+    def walk(d):
+        for name, (kind, _i) in sorted(n.listdir(d).items()):
+            rel = d + '/' + name if d else name
+            if kind == 'd':
+                walk(rel)
+                continue
+            nup.write_under(tmp, rel, n.read(rel))
+            count[0] += 1
+            if count[0] % 1000 == 0:
+                print(count[0], 'files', flush=True)
+    walk('')
+os.replace(tmp, out)
+print(count[0], 'files')
+'@
+
+function Get-KitCharselRomfs([string]$Kit, [string]$ModsDir, [hashtable]$Tools = $null) {
+    if (-not $Tools -or -not $Tools.Nup) { return (Get-KitGameRomfs $ModsDir) }
+    $src = [string]$Tools.Nup
+    if (Test-Path -LiteralPath $src -PathType Container) {
+        foreach ($d in $src, (Join-Path $src 'romfs')) { if (Test-Path -LiteralPath (Join-Path $d 'Pack\ZsDic.pack.zs')) { return $d } }
+        $Tools.Why = "no game RomFS in $src to make its files from"
+        return ''
+    }
+    $out = [string]$Tools.RomfsDir
+    if ($out -and (Test-Path -LiteralPath (Join-Path $out 'Pack\ZsDic.pack.zs'))) { return $out }
+    if ($Tools.Why) { return '' }   # (tried once this start)
+    $python = Get-KitCharselPython $Kit $Tools
+    $reader = Join-Path $Kit 'tools\puppet_pack\nup.py'
+    if (-not $out -or -not (Test-Path -LiteralPath $src -PathType Leaf) -or -not (Test-Path -LiteralPath $reader) -or -not (Test-Path -LiteralPath $python)) {
+        $Tools.Why = "the game's files could not be read from $src (no $(if (-not (Test-Path -LiteralPath $reader)) { $reader } else { $python }))"
+        return ''
+    }
+    foreach ($d in $out, "$out.part") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $out) | Out-Null
+    Write-Host "  taking the game's files out of your game file for Character Select's tool (about 1 GB for a few minutes, removed after) ..."
+    $run = Invoke-KitToolLimited $python @('-I', '-B', '-u', '-c', $script:KitNupRomfsCode, (Split-Path -Parent $reader), $src, $out) $KitCharselToolIdle $KitCharselToolMax
+    if ($run.Code -eq 0 -and -not $run.Stopped -and (Test-Path -LiteralPath (Join-Path $out 'Pack\ZsDic.pack.zs'))) { return $out }
+    $last = if ($run.Stopped) { "stopped: $($run.Stopped)" } else { @(@($run.Err) + @($run.Std) | Where-Object { "$_".Trim() }) | Select-Object -Last 1 }
+    foreach ($d in $out, "$out.part") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    $Tools.Why = "the game's files could not be taken out of $src ($last); nothing of it was put in"
+    return ''
+}
+
 # Row 280: tools\puppet_pack\part_check.py on a part the kit makes. 'list' (before any file is left out: the files of
 # its release, <mod>\coop-release-files.txt) or 'check' (after: a kept file naming a released file neither the part nor
 # the game has is left out, the game's own used, and <mod>\coop-fallback.txt holds one line the module shows).
@@ -2262,27 +2388,28 @@ function Get-KitGameRomfs([string]$ModsDir) {
 # (Fx_Arm_2 / Fx_Wrist, Snail's rig) folded into their joints, so the game's hand IK (Wrist's parent and grandparent:
 # the bow, hookshot, hammer, Epona, lifts, climbing) bends the elbow and the shoulder as on Link. Nothing moves at rest.
 # @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
-function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs, [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $tool = Join-Path $Kit 'tools\puppet_pack\charsel_arms.py'
     if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
     $out = @(& $python -I -B $tool --mod $Mod --romfs $Romfs 2>&1 | ForEach-Object { "$_" })
     return @{ Code = $LASTEXITCODE; Lines = $out }
 }
 
-function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @()) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @(), [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $tool = Join-Path $Kit 'tools\puppet_pack\part_check.py'
     if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
     $out = @(& $python -I -B $tool $What --mod $Mod @More 2>&1 | ForEach-Object { "$_" })
     return @{ Code = $LASTEXITCODE; Lines = $out }
 }
 
-function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]$New, [string]$ModsDir, [string]$Downloads, [string]$Part) {
-    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]$New, [string]$ModsDir, [string]$Downloads, [string]$Part, [hashtable]$Tools = $null) {
+    $python = Get-KitCharselPython $Kit $Tools
     $exeDir = Split-Path -Parent $ModsDir
-    $romfs = Get-KitGameRomfs $ModsDir
     if (-not (Test-Path -LiteralPath $python)) { return "no $python to make its files with" }
+    $romfs = Get-KitCharselRomfs $Kit $ModsDir $Tools
+    if (-not $romfs -and $Tools -and $Tools.Why) { return "$($Tools.Why)" }
     if (-not $romfs) { return "no game RomFS beside $exeDir to make its files from" }
     $tool = Join-Path $Downloads 'charsel-tool'
     if (Test-Path -LiteralPath $tool) { Remove-Item -LiteralPath $tool -Recurse -Force -ErrorAction Stop }
@@ -2305,7 +2432,7 @@ function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]
     $out = $run.Out; $code = $run.Code
     # (row 280: the files of the release, the ones its tool made and the ones it was told to leave out, before any is
     # left out; the check after Complete-KitCharacterSelectFolder reads them)
-    if ($code -eq 0 -and -not $run.Stopped) { [void](Invoke-KitPartCheck $Kit 'list' $New @('--recipes', (Join-Path $tool 'recipes.json'))) }
+    if ($code -eq 0 -and -not $run.Stopped) { [void](Invoke-KitPartCheck $Kit 'list' $New @('--recipes', (Join-Path $tool 'recipes.json')) $Tools) }
     Remove-Item -LiteralPath $tool -Recurse -Force -ErrorAction SilentlyContinue
     if ($run.Stopped) {
         return "making its files from your game was stopped ($($run.Stopped)): its tool stopped answering. The game files it reads may be damaged (dump the game again); nothing of it was put in"
@@ -2334,7 +2461,8 @@ function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]
 # copy of the same release is changed in place (hard links, no download): a full one to its default part, or (a
 # 0.11.8 copy, or another strip) to the same part with his patch stripped. Else his release zip is downloaded. A
 # failure (offline, a download or SHA-256 mismatch, too little disk) is said in one line and leaves what was there.
-function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Downloads = '', [string]$Part = 'full') {
+# $Tools (Longshot 4, design-v4-kit-mods P4): Get-KitCharselRomfs's @{ Python; Nup; RomfsDir }; $null on a 0.13 kit.
+function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Downloads = '', [string]$Part = 'full', [hashtable]$Tools = $null) {
     $r = @{ Ok = $false; Changed = $false; Why = ''; Lines = @() }
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { $r.Ok = $true; return $r }
@@ -2373,7 +2501,7 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             New-Item -ItemType Directory -Force -Path $new | Out-Null
             $skip = if ($Part -eq 'ui') { { param($rel) Test-KitCharacterSelectNpcFile $rel } } else { { param($rel) Test-KitCharacterSelectVoiceFile $rel } }
             # (row 280: a copy made before the release list was kept lists what it has; the copy below takes the list along)
-            if (-not (Test-Path -LiteralPath (Join-Path $dir 'coop-release-files.txt'))) { [void](Invoke-KitPartCheck $Kit 'list' $dir) }
+            if (-not (Test-Path -LiteralPath (Join-Path $dir 'coop-release-files.txt'))) { [void](Invoke-KitPartCheck $Kit 'list' $dir @() $Tools) }
             Copy-KitTreeLinked $dir $new $skip
             $json = Join-Path $dir 'characters.json'
             $ips = ''
@@ -2382,7 +2510,9 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # (v0.2.2: a 145 MB zip, then 230 MB (default part) or 1.1 GB (with the NPC part) once the tool has made the game's files; the swap keeps the old folder until the new one is in place, so an update holds two copies: about 3 GB with the zip)
             $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($ModsDir))
             $free = try { (New-Object System.IO.DriveInfo $root).AvailableFreeSpace } catch { [long]::MaxValue }
-            if ($free -lt $(if ($zipOk) { 2GB } else { 3GB })) { $why = "too little disk space (about 3 GB free needed on $root)" }
+            # (Longshot 4: and about 1 GB more while the game's files taken out of the .nup for his tool are there)
+            $extra = if ($Tools -and $Tools.Nup -and (Test-Path -LiteralPath $Tools.Nup -PathType Leaf)) { 1GB } else { 0 }
+            if ($free -lt $(if ($zipOk) { 2GB } else { 3GB }) + $extra) { $why = "too little disk space (about $(3 + $extra / 1GB) GB free needed on $root)" }
             elseif (-not $zipOk -and (Test-KitOffline)) { $why = 'offline' }
             if (-not $why) { $why = Get-KitDownload @("$($op.url)/$($op.zip)") $zip $op.zip_sha256 @() 2; if ($why) { $why = "the download of Snail's release failed ($why)" } }
             if (-not $why) { $why = Get-KitDownload @($op.overlay_url) $json $op.overlay_sha256 @() 2; if ($why) { $why = "the download of characters.json failed ($why)" } }
@@ -2395,8 +2525,8 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
                 & "$env:SystemRoot\System32\tar.exe" -x -f $zip -C $new "--strip-components=$depth" "$($op.zip_folder)" 2>&1 | Out-Null
                 if ($LASTEXITCODE -ne 0) { $why = "unpacking $($op.zip) failed (tar $LASTEXITCODE)" }
                 elseif (-not (Test-Path -LiteralPath (Join-Path $new 'romfs'))) { $why = "$($op.zip) has no $($op.zip_folder)/romfs" }
-                elseif ($op.tool_folder) { $why = Invoke-KitCharacterSelectTool $Kit $zip $op $new $ModsDir $Downloads $Part }
-                else { [void](Invoke-KitPartCheck $Kit 'list' $new) }
+                elseif ($op.tool_folder) { $why = Invoke-KitCharacterSelectTool $Kit $zip $op $new $ModsDir $Downloads $Part $Tools }
+                else { [void](Invoke-KitPartCheck $Kit 'list' $new @() $Tools) }
             }
         }
         if (-not $why) { $why = Complete-KitCharacterSelectFolder $new $op $Part $json $ips $want }
@@ -2404,11 +2534,11 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # (row 280: a kept file that names a file neither this part nor the game has makes every load of it wait for
             # good (a black world); such files are left out, so the game's own are used, and the module says so. Character
             # models are guarded by the module itself (coop_char_slots). Never stops the install.)
-            $gr = Get-KitGameRomfs $ModsDir
+            $gr = Get-KitCharselRomfs $Kit $ModsDir $Tools
             if ($gr) {
-                $ar = Invoke-KitCharselArms $Kit $new $gr
+                $ar = Invoke-KitCharselArms $Kit $new $gr $Tools
                 if ($ar.Code -eq 2) { $r.Lines += "Character Select: $(@($ar.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1); the characters' arms stay as his release has them." }
-                $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.')
+                $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.') $Tools
                 if ($pc.Code -eq 2) { $r.Lines += "Character Select: its files could not be checked ($(@($pc.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1)); it is put in as it is." }
                 elseif ($pc.Code -eq 0) {
                     $note = Join-Path $new 'coop-fallback.txt'
@@ -2544,10 +2674,298 @@ function Sync-KitOriginalMods([string]$ModsDir, [bool]$On) {
     }
 }
 
+# ---- Original game on Longshot v4 (design-longshot4-p4 2.9 P-B "Kit Original game on v4") ----
+# On v4 the mods list is <profile>\profile.json ("mods": [{"id", "path", "on"}], loader/list.rs). The kit's start runs
+# BEFORE Longshot.exe's builder reads it, so it switches every kind of mod (code and downloaded ones too) and the build
+# follows: ON saves the ids that are on to <home>\coop-original.txt (a first time only: a second ON keeps the player's
+# list) and switches off every entry that is on and not ours; OFF switches the saved ids back on (those still in the
+# list) and removes the file. The module's boot edit (hookshot/src/coop_start_merge.h, the same file and rules) covers a
+# start the kit did not make. Written as v4's own editors do (launcher-profile edit.rs, file.rs write_in_place): under
+# <profile>\.longshot-edit.lock (waited for up to 2 s), the new text to profile.json.bak first, then profile.json
+# rewritten in place (never a file moved over it), the .bak removed; only "on" values change, every other byte is kept.
+# The line said, or ''.
+
+# Ours (hookshot/src/hos_coop_mods.h hos_coop_mods_own on the entry's name: the folder of its "path", else its id).
+function Test-KitOwnModName([string]$Name) {
+    $leaf = ($Name -split '[\\/]')[-1]
+    foreach ($o in @('coop-puppet', 'coop_hud', 'coop-hud')) { if ($leaf.StartsWith($o, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
+}
+
+# profile.json's "mods" entries: each {Id, Path, On, IdAt, IdEnd, OnAt, OnEnd} with the character spans of its top-level
+# "id" value and "on" value (OnAt -1: none) in $Text; $null when the text is not a list (loader/list.rs's rules, loosely:
+# an object whose "mods" is an array of objects with a string "id" and an optional true/false "on"). An id twice: its first
+# entry only. [ref]$Recorded (optional): set to whether the list is recorded ("mods_recorded", loader/mod.rs:1840).
+function Get-KitProfileEntries([string]$Text, [ref]$Recorded) {
+    $i = 0
+    $n = $Text.Length
+    if ($n -and $Text[0] -eq [char]0xFEFF) { $i = 1 }
+    $skipWs = { param($k) while ($k -lt $n -and " `t`r`n".Contains($Text[$k])) { $k++ }; $k }
+    # (the end of the JSON value at $k: past a string, or the matching bracket, or a bare word/number)
+    $valueEnd = {
+        param($k)
+        $c = $Text[$k]
+        if ($c -eq '"') {
+            $k++
+            while ($k -lt $n -and $Text[$k] -ne '"') { if ($Text[$k] -eq '\') { $k++ }; $k++ }
+            return $k + 1
+        }
+        if ($c -eq '{' -or $c -eq '[') {
+            $depth = 0
+            while ($k -lt $n) {
+                $d = $Text[$k]
+                if ($d -eq '"') { $k = & $valueEnd $k; continue }
+                if ($d -eq '{' -or $d -eq '[') { $depth++ } elseif ($d -eq '}' -or $d -eq ']') { $depth--; if ($depth -eq 0) { return $k + 1 } }
+                $k++
+            }
+            return -1
+        }
+        while ($k -lt $n -and -not ",}] `t`r`n".Contains($Text[$k])) { $k++ }
+        return $k
+    }
+    # (an object's members at $k ('{'): @{key = @(valueStart, valueEnd)}, or $null)
+    $members = {
+        param($k)
+        $m = @{}
+        $k = & $skipWs ($k + 1)
+        while ($k -lt $n -and $Text[$k] -ne '}') {
+            if ($Text[$k] -ne '"') { return $null }
+            $ke = & $valueEnd $k
+            try { $key = ConvertFrom-Json ($Text.Substring($k, $ke - $k)) } catch { return $null }
+            $k = & $skipWs $ke
+            if ($k -ge $n -or $Text[$k] -ne ':') { return $null }
+            $vs = & $skipWs ($k + 1)
+            $ve = & $valueEnd $vs
+            if ($ve -lt 0) { return $null }
+            if (-not $m.ContainsKey($key)) { $m[$key] = @($vs, $ve) }
+            $k = & $skipWs $ve
+            if ($k -lt $n -and $Text[$k] -eq ',') { $k = & $skipWs ($k + 1) }
+        }
+        return $m
+    }
+    $i = & $skipWs $i
+    if ($i -ge $n -or $Text[$i] -ne '{') { return $null }
+    try { [void](ConvertFrom-Json $Text.Substring($i)) } catch { return $null }
+    $top = & $members $i
+    if ($null -eq $top) { return $null }
+    # (-Recorded: whether the list has "mods_recorded", list.rs RECORDED: present = recorded, whatever its value)
+    if ($Recorded) { $Recorded.Value = [bool](@($top.Keys) -ccontains 'mods_recorded') }
+    if (-not $top.ContainsKey('mods')) { return ,@() }
+    $k = $top['mods'][0]
+    if ($Text[$k] -ne '[') { return $null }
+    $out = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    $k = & $skipWs ($k + 1)
+    while ($k -lt $n -and $Text[$k] -ne ']') {
+        if ($Text[$k] -ne '{') { return $null }
+        $e = & $members $k
+        if ($null -eq $e -or -not $e.ContainsKey('id')) { return $null }
+        $idSpan = $e['id']
+        $idText = $Text.Substring($idSpan[0], $idSpan[1] - $idSpan[0])
+        if ($idText[0] -ne '"') { return $null }
+        $id = ConvertFrom-Json $idText
+        $on = $true
+        $onAt = -1; $onEnd = -1
+        if ($e.ContainsKey('on')) {
+            $onAt = $e['on'][0]; $onEnd = $e['on'][1]
+            $w = $Text.Substring($onAt, $onEnd - $onAt)
+            if ($w -ceq 'false') { $on = $false } elseif ($w -cne 'true') { return $null }
+        }
+        $path = $null
+        if ($e.ContainsKey('path')) {
+            $pt = $Text.Substring($e['path'][0], $e['path'][1] - $e['path'][0])
+            if ($pt[0] -eq '"') { $path = ConvertFrom-Json $pt }
+        }
+        if (-not $seen.ContainsKey($id)) {
+            $seen[$id] = $true
+            $out.Add([pscustomobject]@{ Id = $id; Path = $path; On = $on; IdAt = $idSpan[0]; IdEnd = $idSpan[1]; OnAt = $onAt; OnEnd = $onEnd })
+        }
+        $k = & $skipWs (& $valueEnd $k)
+        if ($k -lt $n -and $Text[$k] -eq ',') { $k = & $skipWs ($k + 1) }
+    }
+    return ,$out.ToArray()
+}
+
+# $Text with entry $E's "on" set to $On (its value replaced, or ', "on": <v>' put after its id), every other byte kept.
+function Set-KitProfileOnText([string]$Text, $E, [bool]$On) {
+    $w = if ($On) { 'true' } else { 'false' }
+    if ($E.OnAt -ge 0) { return $Text.Substring(0, $E.OnAt) + $w + $Text.Substring($E.OnEnd) }
+    return $Text.Substring(0, $E.IdEnd) + ', "on": ' + $w + $Text.Substring($E.IdEnd)
+}
+
+function Get-KitProfileEntryName($E) {
+    if ($E.Path -and $E.Path -match '^mods[\\/](.+)$') { return $Matches[1] }
+    return $E.Id
+}
+
+# The entries Original game leaves as they are: ours, and Longshot's system mods (v4 loader/mod.rs: an id starting with
+# "system/" is a system mod; required mods are system mods), as the window's originalOn skips system and required rows.
+function Test-KitOriginalKeeps($E) {
+    return ($E.Id -eq 'local/coop-puppet' -or $E.Id.StartsWith('system/') -or (Test-KitOwnModName (Get-KitProfileEntryName $E)))
+}
+
+# coop-options.ini's Original game switch (play.ps1's rule, the module's CoopOriginal::OnIn).
+function Get-KitOriginalGameOn([string]$OptionsFile) {
+    if (-not $OptionsFile) { return $false }
+    return @(Get-Content -LiteralPath $OptionsFile -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '^\s*original_game\s*=\s*(on|1|yes|true)\s*$' }).Count -gt 0
+}
+
+# The coop-options.ini the game saves its switches in (hookshot coop_title.cpp KitOptionsFile, the module's
+# hos_coop_before_mods): the kit's (OOT_COOP_KIT, else the kit <module home>\coop-kit.txt names), else the home's own.
+function Get-KitV4OptionsFile([string]$ModuleHome) {
+    $kits = @()
+    if ($env:OOT_COOP_KIT) { $kits += $env:OOT_COOP_KIT }
+    $named = Join-Path $ModuleHome 'coop-kit.txt'
+    if (Test-Path -LiteralPath $named) {
+        $k = @(Get-Content -LiteralPath $named -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })[0]
+        if ($k) { $kits += $k.Trim() }
+    }
+    foreach ($k in $kits) {
+        $f = Join-Path $k 'coop-options.ini'
+        if (Test-Path -LiteralPath $f) { return $f }
+    }
+    return (Join-Path $ModuleHome 'coop-options.ini')
+}
+
+# A v4 layout's profile.json in step with Original game before its builder reads it (Start-KitV4Play; longshot-install's
+# build step calls it too). The switch: Get-KitV4OptionsFile. The saved list: <profile>\squadala\coop-original.txt for
+# every profile, the main one and a local co-op player's profileB-D alike (the module's CoopStartMerge::SavedHome).
+# The line said, or ''.
+function Sync-KitV4OriginalGame([string]$ProfileDir, [string]$ModuleHome) {
+    if (-not $ProfileDir -or -not $ModuleHome) { return '' }
+    $on = Get-KitOriginalGameOn (Get-KitV4OptionsFile $ModuleHome)
+    return (Sync-KitOriginalProfile $ProfileDir (Join-Path $ProfileDir 'squadala') $on)
+}
+
+# $script:KitProfileLockWaitMs (tests): how long the edit lock is waited for.
+$script:KitProfileLockWaitMs = 2000
+function Sync-KitOriginalProfile([string]$ProfileDir, [string]$HomeDir, [bool]$On) {
+    if (-not $ProfileDir -or -not $HomeDir) { return '' }
+    $file = Join-Path $ProfileDir 'profile.json'
+    $saved = Join-Path $HomeDir 'coop-original.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
+    if (-not $On -and -not (Test-Path -LiteralPath $saved -PathType Leaf)) { return '' }
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $lock = $null
+    try {
+        $lockPath = Join-Path $ProfileDir '.longshot-edit.lock'
+        $lock = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+        $until = (Get-Date).AddMilliseconds($script:KitProfileLockWaitMs)
+        $locked = $false
+        while (-not $locked) {
+            try { $lock.Lock(0, [long]::MaxValue); $locked = $true }
+            catch [System.IO.IOException] {
+                if ((Get-Date) -ge $until) { return 'Original game: the mods list is being changed by Longshot; nothing switched this start.' }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        $bytes = [System.IO.File]::ReadAllBytes($file)
+        $text = $enc.GetString($bytes)
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $text = [char]0xFEFF + $text.Substring(1) }
+        $entries = Get-KitProfileEntries $text
+        if ($null -eq $entries) { return 'Original game: the mods list (profile.json) cannot be read; nothing switched.' }
+        $next = $text
+        $changed = 0
+        $line = ''
+        # (edits from the end, so earlier spans stay right)
+        $todo = New-Object System.Collections.Generic.List[object]
+        if ($On) {
+            if (-not (Test-Path -LiteralPath $saved -PathType Leaf)) {
+                $ids = @($entries | Where-Object { $_.On -and -not (Test-KitOriginalKeeps $_) } | ForEach-Object { $_.Id })
+                [void](New-Item -ItemType Directory -Force -Path $HomeDir)
+                $body = "# Original game: the mods that were on when it was switched on (Squadala puts them back)`n"
+                foreach ($id in $ids) { $body += "$id`n" }
+                [System.IO.File]::WriteAllText($saved, $body, $enc)
+            }
+            foreach ($e in $entries) {
+                if ($e.On -and -not (Test-KitOriginalKeeps $e)) { $todo.Add(@($e, $false)) }
+            }
+            $line = 'Original game is on: every mod but co-op''s own is switched off in the mods list.'
+        } else {
+            $want = @{}
+            foreach ($l in [System.IO.File]::ReadAllLines($saved, $enc)) { $t = $l.Trim(); if ($t -and -not $t.StartsWith('#')) { $want[$t] = $true } }
+            foreach ($e in $entries) { if ($want.ContainsKey($e.Id) -and -not $e.On) { $todo.Add(@($e, $true)) } }
+            $line = 'Original game is off: the mods you had on are on again.'
+        }
+        $sorted = @($todo | Sort-Object { $_[0].IdAt } -Descending)
+        foreach ($t in $sorted) { $next = Set-KitProfileOnText $next $t[0] $t[1]; $changed++ }
+        if ($changed) {
+            $out = $enc.GetBytes($(if ($next.Length -and $next[0] -eq [char]0xFEFF) { $next.Substring(1) } else { $next }))
+            if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $out = [byte[]](0xEF, 0xBB, 0xBF) + $out }
+            $bak = "$file.bak"
+            [System.IO.File]::WriteAllBytes($bak, $out)
+            $fs = [System.IO.File]::Open($file, 'Open', 'ReadWrite', 'ReadWrite, Delete')
+            try { $fs.Write($out, 0, $out.Length); $fs.SetLength($out.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+            Remove-Item -LiteralPath $bak -Force
+        }
+        if (-not $On) { Remove-Item -LiteralPath $saved -Force }
+        if (-not $changed) { return '' }
+        return $line
+    } catch {
+        return "Original game: the mods list could not be put in step ($($_.Exception.Message)); its copy, if any, is $file.bak."
+    } finally {
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
+# Longshot 4's id for the manual mod <ModsDir>\$Name (loader/mod.rs find_mods): the top-level "id" of its mod.toml when it
+# has one Longshot takes (lower-case letters, digits, . _ -, one '/' inside, at most 128 characters; OOTRR 0.9.1 seeds:
+# local/randomizer-<seed in lower case>), else local/<folder>. The same rule as the module's IdOf (coop_mods.cpp,
+# coop_mod_library.cpp ReadTomlManifest + TomlIdOk): every kit-side mod remove / enable / list lookup asks with this id.
+function Get-KitModId([string]$ModsDir, [string]$Name) {
+    $id = Get-KitModTomlId $ModsDir $Name
+    if ($null -ne $id) { return $id }
+    return "local/$Name"
+}
+
+# The mod.toml id Longshot takes for <ModsDir>\$Name (Get-KitModId), or $null when the folder has none it takes. A folder
+# with one is a manifest row (loader/mod.rs:1568): it starts OFF, unlike a plain folder's local/<folder> row.
+function Get-KitModTomlId([string]$ModsDir, [string]$Name) {
+    $toml = Join-Path (Join-Path $ModsDir $Name) 'mod.toml'
+    if (Test-Path -LiteralPath $toml -PathType Leaf) {
+        $text = ''
+        try { $text = [System.IO.File]::ReadAllText($toml) } catch { }
+        foreach ($raw in @($text -split "`n")) {
+            $line = $raw.Trim(" `t`r".ToCharArray())
+            if ($line.StartsWith('[')) { break }   # (a table: the top-level keys are over)
+            $eq = $line.IndexOf('=')
+            if ($eq -lt 0 -or $line.Substring(0, $eq).Trim(" `t".ToCharArray()) -cne 'id') { continue }
+            $v = $line.Substring($eq + 1).Trim(" `t".ToCharArray())
+            $m = [regex]::Match($v, '^(?:"((?:[^"\\]|\\["\\])*)"|''([^'']*)'')')
+            if (-not $m.Success) { continue }   # (no string: the next id line may give it; the first one read stands)
+            $id = if ($m.Groups[1].Success) { $m.Groups[1].Value -replace '\\(["\\])', '$1' } else { $m.Groups[2].Value }
+            if ($id.Length -le 128 -and $id -cmatch '^[a-z0-9._-]+/[a-z0-9._-]+$') { return $id }
+            break
+        }
+    }
+    return $null
+}
+
 # The Mods tab's list (<mods>\coop-mods.list, "coop-mods 1") names $Name (the path under mods with '/') off: the first
 # row for it, as the game reads it. No list, another version, or no row: on; no row in a list with the "default off"
 # line (Original game, hos_coop_mods.h): off.
 function Test-KitModListOff([string]$ModsDir, [string]$Name) {
+    # Longshot 4 (design-longshot4-install I6): a profile's mods (its profile.json beside it) is switched by that
+    # file's "mods" list (v4 profiles.md "mods"), Longshot's rule (loader/mod.rs read_state, as the module's FromList +
+    # TomlRows, coop_mods.cpp): the row of mods/<name> has the id Get-KitModId (its mod.toml's, else local/<name>), and only
+    # the first entry whose "id" is exactly that id switches it (:1849; "on": false -> off). An entry for the folder under
+    # another id (a stale local/<folder> or a "path" of mods/<name>) is not its switch. No such entry: a folder with a
+    # mod.toml id is off (:1568), a plain folder is off once the list is recorded ("mods_recorded", :1840), else on; a list
+    # that cannot be read switches nothing (the same defaults, not recorded). As tools/puppet_pack build.py profile_mod_off.
+    $pj = Join-Path (Split-Path -Parent $ModsDir) 'profile.json'
+    if (Test-Path -LiteralPath $pj -PathType Leaf) {
+        $entries = $null
+        $recorded = $false
+        try { $entries = Get-KitProfileEntries ([System.IO.File]::ReadAllText($pj)) ([ref]$recorded) } catch { }
+        if ($null -eq $entries) { $recorded = $false }
+        $toml = Get-KitModTomlId $ModsDir $Name
+        $id = if ($null -ne $toml) { $toml } else { "local/$Name" }
+        foreach ($e in @($entries)) {
+            if ($e -and "$($e.Id)" -ceq $id) { return (-not $e.On) }
+        }
+        return ($null -ne $toml -or $recorded)
+    }
     $list = Join-Path $ModsDir 'coop-mods.list'
     if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return $false }
     $defaultOff = $false
@@ -2590,16 +3008,20 @@ function Get-KitCharacterSelectSeen([string]$Manifest, [switch]$Folder) {
     $pack = Split-Path -Parent $Manifest
     $title = Split-Path -Parent $pack
     $contents = Split-Path -Parent $title
-    if (-not $contents -or (Split-Path -Leaf $contents) -ine 'contents') { return $null }
-    $mods = Split-Path -Parent $contents
-    foreach ($root in $title, $mods) {
+    # (the emulator layout, mods\contents\<title>\coop-puppet: beside the pack and in mods; Longshot 4, design-longshot4-install
+    # I6: the pack is the profile's manual mod <profile>\mods\coop-puppet (or its make folder there), mods its one root)
+    if ($contents -and (Split-Path -Leaf $contents) -ieq 'contents') { $mods = Split-Path -Parent $contents; $roots = @($title, $mods) }
+    elseif ($title -and (Split-Path -Leaf $title) -ieq 'mods' -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $title) 'profile.json') -PathType Leaf)) {
+        $mods = $title; $roots = @($title)
+    } else { return $null }
+    foreach ($root in $roots) {
         foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
             if ($d.Name -match '^[-_.]') { continue }
             $file = Join-Path $d.FullName 'characters.json'
             if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (-not $Folder -and -not (Test-Path -LiteralPath (Join-Path $d.FullName 'romfs\Model')))) { continue }
             try { $doc = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop } catch { continue }
             if ($doc.mod -ne 'OoT Character Select' -or $doc.format -ne 1) { continue }
-            $listName = if ($root -eq $title) { "contents/$(Split-Path -Leaf $title)/$($d.Name)" } else { $d.Name }
+            $listName = if ($root -eq $title -and $roots.Count -gt 1) { "contents/$(Split-Path -Leaf $title)/$($d.Name)" } else { $d.Name }
             if (Test-KitModListOff $mods $listName) { continue }
             if ($Folder) { return $d.FullName }   # (-Folder: the mod's folder, on, models or not: Test-KitCharselNative)
             $models = Get-KitCharacterSelectModels $d.FullName $doc
@@ -2710,8 +3132,12 @@ function Get-KitPackCharactersKey($Json) {
 # within $Seconds changes it. Off: N (the in-game page says "press N at the kit's start") or Y downloads them; on: N
 # takes them out. Any other key goes on at once (a local co-op digit is kept: Save-KitLocalDigit). $true when changed. No console (a scripted start): no wait, no change.
 # $ReadKey: tests.
-function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scriptblock]$ReadKey = $null) {
+# owner5b 1 (fix-owner5b-u3): off with $Wanted > 0 (the last game picked that character and showed Link): no key or Y
+# downloads them, N starts without them.
+function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scriptblock]$ReadKey = $null, [int]$Wanted = 0) {
+    $wants = $Choice -ne 'yes' -and $Wanted -gt 0
     $now = if ($Choice -eq 'yes') { "on. To take them out press N within $Seconds s (no key: they stay)." }
+           elseif ($wants) { "not downloaded, and your last game picked character $Wanted (shown as Link). They download now (145 MB, about 1.1 GB on disk); press N within $Seconds s to start without them." }
            else { "not downloaded. To download them now (145 MB, about 1.1 GB on disk) press N or Y within $Seconds s (no key: the game starts without them)." }
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
@@ -2723,16 +3149,19 @@ function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scri
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
         if ($key) {
             $k = "$($key.Key)"
+            if ($wants -and $k -eq 'N') { Write-Host '  N: the game starts without them.'; return $false }
             if ($k -eq 'N' -or ($k -eq 'Y' -and $Choice -ne 'yes')) {
                 Write-Host $(if ($Choice -eq 'yes') { '  N: taking them out now.' } else { "  $($k): downloading them now." })
                 return $true
             }
             [void](Save-KitLocalDigit $key)   # (row 302: a 2 pressed for local co-op goes on too, and is kept for its question)
-            return $false
+            if ($wants) { Write-Host '  downloading them now.' }
+            return $wants
         }
         Start-Sleep -Milliseconds 100
     }
-    return $false
+    if ($wants) { Write-Host '  no key: downloading them now.' }
+    return $wants
 }
 
 # The NPC part already in the game's mods folder: the kit's own copy (stamped) of any release, made with its NPC
@@ -2754,7 +3183,9 @@ function Test-KitCharacterSelectHasNpc([string]$ModsDir, [string]$Folder) {
 # without it, nothing put back until Reinstall); Reinstall = his copy set aside (the download zip too, so it is fetched
 # again) and the question asked again. Saves, settings and the character picks (coop-player.ini) are not touched.
 # '' or why not.
-function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSet('uninstall', 'reinstall')][string]$Do) {
+# Longshot 4 (design-v4-kit-mods P4): $GameDir = Squadala home (a game running from it is found the same way) and
+# -ModsDir its profile's mods.
+function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSet('uninstall', 'reinstall')][string]$Do, [string]$ModsDir = '') {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return 'this kit has no Character Select (no CHARACTER-SELECT.txt)' }
     if ($GameDir) {
@@ -2768,7 +3199,7 @@ function Set-KitCharacterSelectFiles([string]$Kit, [string]$GameDir, [ValidateSe
         return ''
     }
     if ($GameDir) {
-        $mods = Join-Path $GameDir 'mods'
+        $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
         $dir = Join-Path $mods $op.folder
         if ((Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath (Join-Path $dir 'coop-charsel.txt'))) {
             return "mods\$($op.folder) is your own copy (the kit did not put it in): remove it yourself first, then double-click this file again"
@@ -2824,6 +3255,9 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
             }
         }
     }
+    # (Longshot 4, design-v4-kit-mods P4: a profile's mods are switched by its profile.json, not coop-mods.list:
+    # Test-KitModListOff reads that list by Longshot's rule; the start's step switches the kit's copy on before this)
+    $v4List = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $ModsDir) 'profile.json') -PathType Leaf
     $walk = {
         param([string]$dir, [int]$depth)
         foreach ($d in @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -2837,7 +3271,8 @@ function Get-KitCharacterSelectCopies([string]$ModsDir, [string]$Own = '') {
                     ($isOwn -or (Test-Path -LiteralPath (Join-Path $d.FullName 'romfs\Sequence\CharacterMenu.module.ainb') -PathType Leaf)) -and
                     (Test-Path -LiteralPath (Join-Path $d.FullName 'exefs') -PathType Container)) {
                     $relFold = ConvertTo-KitModFold $rel
-                    $found.Add(@{ Dir = $rel; Path = $d.FullName; Off = ($off.Contains($relFold) -or ($defaultOff -and -not $seen.Contains($relFold))) })
+                    $isOff = if ($v4List) { Test-KitModListOff $ModsDir $rel } else { $off.Contains($relFold) -or ($defaultOff -and -not $seen.Contains($relFold)) }
+                    $found.Add(@{ Dir = $rel; Path = $d.FullName; Off = $isOff })
                 }
                 continue
             }
@@ -2895,10 +3330,16 @@ function Resolve-KitCharacterSelectCopies([string]$Kit, [string]$ModsDir) {
 # coop-options.ini, or "Reinstall Character Select.bat" changes it). 'off' ("Uninstall Character Select.bat"): the
 # kit's copy is taken out (kept as _<folder>.prev until the game is built without it) and nothing is asked. $true when the mods folder changed (the game build and the pack
 # then follow from their stamps). $GameDir: longshot.exe's folder.
-function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15) {
+# Longshot 4 (design-v4-kit-mods P4: one step, two callers): -ModsDir <Squadala profile>\mods and -Tools (Install-
+# KitCharacterSelect's) from longshot-install.ps1 Invoke-SquadalaCharacterSelect; $GameDir is then not read.
+# -Enable (Longshot 4): called with the pin's folder once the kit's copy is in place, before the one-copy check: it
+# switches the kit's copy on in profile.json as the start leaves it (Enable-SquadalaMods). Under Longshot's rule
+# (Test-KitModListOff) a copy the list does not name yet is off once the list is recorded, so read before that, the
+# kit's fresh copy looked switched off by the player and a hand copy stayed on beside it (two code patches).
+function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Seconds = 15, [string]$ModsDir = '', [hashtable]$Tools = $null, [scriptblock]$Enable = $null) {
     $op = Get-KitCharacterSelectPin $Kit
     if (-not $op) { return $false }
-    $mods = Join-Path $GameDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $GameDir 'mods' }
     $choice = Get-KitCharacterSelectChoice $Kit
     if ($choice -eq 'off') {
         $dir = Join-Path $mods $op.folder
@@ -2911,6 +3352,11 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
         Write-Host 'Character Select: uninstalled now (the game is built again without it). To put it back: double-click "Reinstall Character Select.bat".'
         return $true
     }
+    # (owner5b 1: the last game put a pick of his NPC characters back to Link, as they were not downloaded: asked
+    # again with yes as the default; the note goes once asked)
+    $wanted = if ($choice -ne 'yes') { Get-KitCharacterSelectWanted $mods } else { 0 }
+    if ($wanted -gt 0) { Write-Host "Character Select: your last game picked character $wanted, which needs the NPC characters (not downloaded)." }
+    if ($choice -eq 'yes') { Clear-KitCharacterSelectWanted $mods }
     if ($choice -eq 'ask') {
         # (asked by hand, coop-options.ini 'character_select = ask', or by "Reinstall Character Select.bat": asked)
         $askedInIni = @(Get-Content -LiteralPath (Join-Path $Kit 'coop-options.ini') -ErrorAction SilentlyContinue |
@@ -2921,7 +3367,7 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
             Write-Host 'NPC characters (Characters page): found in your game from before, kept.'
             Write-Host $script:KitCharselTakeOut
         } else {
-            $choice = if (Read-KitCharacterSelectAnswer $Seconds) { 'yes' } else { 'no' }
+            $choice = if (Read-KitCharacterSelectAnswer $Seconds $null $wanted) { 'yes' } else { 'no' }
             if ($choice -eq 'yes') { Write-Host '  Downloading them now (once).'; Write-Host $script:KitCharselTakeOut }
             else { Write-Host '  Skipped: you play as Link.'; Write-Host $script:KitCharselGetLater }
         }
@@ -2929,14 +3375,17 @@ function Invoke-KitCharacterSelectStep([string]$Kit, [string]$GameDir, [int]$Sec
         # (review-pool-b2: an 'ask' line in coop-options.ini takes the answer too, else it wins over the kept answer and
         # the question comes back at every start, with no N line)
         Set-KitOptionsCharacterSelect $Kit $choice
-    } elseif (Read-KitCharacterSelectToggle $choice 3) {
+    } elseif (Read-KitCharacterSelectToggle $choice $(if ($wanted -gt 0) { $Seconds } else { 3 }) $null $wanted) {
         # (row 206: on or off from the kit itself, no file to edit; coop-options.ini's line, if any, takes it too)
         $choice = if ($choice -eq 'yes') { 'no' } else { 'yes' }
         Set-KitCharacterSelectChoice $Kit $choice
         Set-KitOptionsCharacterSelect $Kit $choice
     }
-    $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' })
+    if ($wanted -gt 0) { Clear-KitCharacterSelectWanted $mods }
+    $r = Install-KitCharacterSelect $Kit $mods '' $(if ($choice -eq 'yes') { 'full' } else { 'ui' }) $Tools
     foreach ($l in $r.Lines) { Write-Host $l -ForegroundColor $(if ($r.Ok -or $r.Why -eq 'offline') { 'Gray' } else { 'Yellow' }) }
+    # (Longshot 4: the kit's copy switched on first, unless the player switched it off; see -Enable above)
+    if ($Enable) { & $Enable ([string]$op.folder) }
     # (black-cs-01112: one copy of his mod in the game, after the kit's own is in place)
     $two = Resolve-KitCharacterSelectCopies $Kit $mods
     foreach ($l in $two.Lines) { Write-Host $l -ForegroundColor Yellow }
@@ -2978,9 +3427,12 @@ function Get-KitOtherSizeTables([string]$ModsDir) {
 # build of the game writes): a tab-built seed copied from another PC has none, so it is kept untouched, marked
 # (coop-seed-kept.txt, Get-KitStaleRandoSeeds) and said, never removed with a "makes it again" line that is false here.
 # Run while the game is closed (the module step). The lines to show.
-function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '') {
+# Longshot 4 (design-v4-kit-mods P3, round 2 R2): the seeds are in the profile's mods ($ModsDir) and each one is an entry
+# of Longshot's list, so $RemoveSeed (a scriptblock taking the seed folder's name, '' when gone, else why not) removes
+# it with Longshot's own `mod remove` (entry and folder together); deleting the folder by hand would leave a stale entry.
+function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '', [string]$ModsDir = '', [scriptblock]$RemoveSeed = $null) {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     foreach ($d in @(Get-ChildItem -LiteralPath $mods -Directory -Filter 'randomizer-*' -ErrorAction SilentlyContinue)) {
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'coop-seed.txt'))) { continue }
@@ -2990,10 +3442,12 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
             $lines += "randomizer: seed $($d.Name) kept (made with OOTRR $(if ($Was) { $Was } else { 'of before' }), and this PC has no seed file to make it again with $Release): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(Get-KitSeedWord $d.FullName) in Mods > Randomizer."
             continue
         }
-        Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $notGone = ''
+        if ($RemoveSeed) { $notGone = "$(& $RemoveSeed $d.Name)" }
+        else { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).ootrr") -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).spoiler.txt") -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $d.FullName) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release" }
+        if ($notGone -or (Test-Path -LiteralPath $d.FullName)) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release$(if ($notGone) { " ($notGone)" })" }
         else { $lines += "randomizer: seed $($d.Name) removed for OOTRR $Release`: the game makes it again at its next start (another world: start a new save)" }
     }
     return $lines
@@ -3012,8 +3466,9 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
 # empty note (kept this start, filled after the size-table merge by Complete-KitSeedKeptNotes) is not stale, a filled
 # one is stale only when it differs from Get-KitSeedTablesText. That note wins over coop-seed-tables.txt (a copy may
 # carry the other PC's).
-function Get-KitStaleRandoSeeds([string]$ExeDir) {
-    $mods = Join-Path $ExeDir 'mods'
+# $ModsDir: another mods folder than <ExeDir>\mods (Longshot 4: the profile's, design-v4-kit-mods P3).
+function Get-KitStaleRandoSeeds([string]$ExeDir, [string]$ModsDir = '') {
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $others = @(Get-KitOtherSizeTables $mods)
     if (-not $others) { return @() }
     $newest = ($others | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
@@ -3124,14 +3579,20 @@ function Get-KitSeedSettingsString([string]$SeedDir) {
 # byte-identical to the folder's spoiler.txt. The old folder is swapped out safely (renamed aside, put back on any
 # failure). A seed that cannot be built again here is KEPT untouched, never removed: marked (Set-KitSeedKeptMark;
 # merge_tables.py then merges it like a hand-put mod, so it cannot abort the game) and said. The lines to show.
-function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
+# Longshot 4 (design-v4-kit-mods P3): $ModsDir the profile's mods (the seeds and the control folder are there, each seed
+# rebuilt in its own folder: its entry and switch in Longshot's list stay), $Ootrr <Squadala home>\tools\ootrr\ootrr.exe,
+# and $Game the profile's game file (.nup): a v4 build leaves no romfs beside the game, and OOTRR (0.9.0+) reads the
+# .nup itself (`ootrr build <seed> <game> ...`).
+function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '', [string]$ModsDir = '', [string]$Game = '') {
     $lines = @()
-    $mods = Join-Path $ExeDir 'mods'
+    $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     # (-Ootrr: another OOTRR program, for the kit tests; the game's own by default)
     $ootrr = if ($Ootrr) { $Ootrr } else { Join-Path $ExeDir 'tools\ootrr\ootrr.exe' }
-    $romfs = @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
-    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir)) {
+    $romfs = if ($Game -and (Test-Path -LiteralPath $Game -PathType Leaf)) { $Game } else {
+        @((Join-Path $ExeDir 'romfs'), (Join-Path (Split-Path -Parent $ExeDir) 'romfs')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'System') } | Select-Object -First 1
+    }
+    foreach ($name in @(Get-KitStaleRandoSeeds $ExeDir $mods)) {
         $seedDir = Join-Path $mods $name
         $seedFile = Join-Path $control "$name.ootrr"
         $stage = Join-Path $control '_seed-build'
@@ -3241,31 +3702,80 @@ function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '') {
 # kept there moves it back. The newest $Keep stay.
 function Get-KitPackKeepRoot([string]$Kit) { return (Join-Path $Kit 'hookshot\pack-variants') }
 
-function Get-KitPackKeepText([string]$Tool, [string]$Characters) { return "tool=$Tool`ncharacters=$Characters" }
+# Row 530: and whether it was made with co-op's own Characters tab (Get-KitPackNativeTab; '' for a pack that does not say).
+function Get-KitPackKeepText([string]$Tool, [string]$Characters, [string]$Tab = '') {
+    $t = "tool=$Tool`ncharacters=$Characters"
+    if ($Tab) { $t += "`ntab=$Tab" }
+    return $t
+}
 
-# A folder moved, or copied and then removed where a move cannot (another drive). $true when done.
+# Row 530: whether the pack was made for co-op's own Characters tab (build.py charsel_native_wanted, its manifest's
+# "charsel_native_wanted"): 'own' (made for it), 'his' (made for Character Select's own tab), '' when the pack does not
+# say (made before row 530: then only a pack that HAS the tab's files says 'own'; an empty list is also a tab that could
+# not be made, so it says nothing). $Json: coop_puppet.json read.
+function Get-KitPackNativeTab($Json) {
+    if ($null -eq $Json) { return '' }
+    if ($Json.PSObject.Properties['charsel_native_wanted']) { return $(if ($Json.charsel_native_wanted -eq $true) { 'own' } else { 'his' }) }
+    if ($Json.PSObject.Properties['charsel_native'] -and @($Json.charsel_native | Where-Object { $_ }).Count) { return 'own' }
+    return ''
+}
+
+# Row 530: the tab the pack at $Manifest would be made for now ('own' / 'his', Test-KitCharselNative), '' when the pack
+# is not in a mods folder (nothing to compare).
+function Get-KitWantedNativeTab([string]$Manifest) {
+    if ($null -eq (Get-KitCharacterSelectSeen $Manifest -Folder)) { return '' }
+    return $(if (Test-KitCharselNative $Manifest) { 'own' } else { 'his' })
+}
+
+# A folder moved, or copied and then removed where a move cannot (another drive). $true when done. $false, nothing
+# touched, when $To is there already: Move-Item / Copy-Item -Recurse would put $From INSIDE it (and the copy's clean-up
+# would remove the folder that was there); every caller removes $To first and takes $false as "not moved".
 function Move-KitFolder([string]$From, [string]$To) {
+    if (Test-Path -LiteralPath $To) { return $false }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
     try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return $true } catch { }
-    try {
-        Copy-Item -LiteralPath $From -Destination $To -Recurse -Force -ErrorAction Stop
-        Remove-Item -LiteralPath $From -Recurse -Force -ErrorAction Stop
-        return $true
-    } catch {
-        Remove-Item -LiteralPath $To -Recurse -Force -ErrorAction SilentlyContinue
+    try { Copy-Item -LiteralPath $From -Destination $To -Recurse -Force -ErrorAction Stop }
+    catch { Remove-Item -LiteralPath $To -Recurse -Force -ErrorAction SilentlyContinue; return $false }
+    # (the copy is whole: a source file held open must not cost the copy too, as when the catch above removed $To after
+    # a half-done source removal; what is left of $From the caller removes or finds again)
+    Remove-Item -LiteralPath $From -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+}
+
+# $From (a whole pack) takes the place of the pack in $Mod by renames only: the one there is renamed aside first
+# (_<leaf>.old beside it; a file in it held open, a game reading it -> that rename fails whole and nothing changed), $From
+# goes in, and only then the one aside is kept (Save-KitPuppetPack, for its Character Select set) or removed. $From not
+# going in -> the one aside is renamed back. (Was: Save-KitPuppetPack + Remove-KitFolderRetry on the pack in place, which a
+# held file left half-deleted: review longshot4-install-i6 re-review 0da3a2dfe.) $true when $From is in place.
+function Switch-KitPuppetPack([string]$Kit, [string]$Mod, [string]$From, [string]$KeepRoot = '') {
+    $aside = Join-Path (Split-Path -Parent $Mod) ('_{0}.old' -f (Split-Path -Leaf $Mod))
+    if (Test-Path -LiteralPath $aside) {
+        Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $aside) { return $false }
+    }
+    $had = Test-Path -LiteralPath $Mod
+    if ($had) { try { [System.IO.Directory]::Move($Mod, $aside) } catch { return $false } }
+    if (-not (Move-KitFolder $From $Mod)) {
+        if ($had) { try { [System.IO.Directory]::Move($aside, $Mod) } catch { } }
         return $false
     }
+    if ($had) {
+        [void](Save-KitPuppetPack $Kit $aside 2 $KeepRoot)
+        if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    return $true
 }
 
 # Keeps the pack in $Mod (its coop_puppet.json says what it was made for) before it is made again: moved out, so $Mod is
 # gone afterwards. Only a whole pack (Get-KitPuppetPackGaps finds nothing missing). Returns its keep folder, or ''.
-function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2) {
+# $KeepRoot: where the kept packs go ('' = the kit's, Get-KitPackKeepRoot; Longshot 4: <Squadala home>\pack\variants).
+function Save-KitPuppetPack([string]$Kit, [string]$Mod, [int]$Keep = 2, [string]$KeepRoot = '') {
     $manifest = Join-Path $Mod 'coop_puppet.json'
     if (-not (Test-Path -LiteralPath $manifest)) { return '' }
     try { $json = [System.IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop } catch { return '' }
     if (-not $json.tool_sha256 -or $json.sound -ne $true -or @(Get-KitPuppetPackGaps $manifest $json).Count) { return '' }
-    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json)
-    $root = Get-KitPackKeepRoot $Kit
+    $text = Get-KitPackKeepText $json.tool_sha256 (Get-KitPackCharactersKey $json) (Get-KitPackNativeTab $json)
+    $root = if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }
     $dir = Join-Path $root (Get-KitVariantKey $text)
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if (-not (Move-KitFolder $Mod (Join-Path $dir 'coop-puppet'))) { return '' }
@@ -3300,21 +3810,19 @@ function Restore-KitPuppetPackAfterStop([string]$Hs, [string]$Mod) {
 # Get-KitCharacterSelectSeen finds them), moved back into $Mod. A pack there (made for something else) is kept first.
 # The line to show, or '' when none was kept (the pack is made then). Its size tables get this time as their date:
 # a randomizer seed built beside another pack's tables is then built again (Get-KitStaleRandoSeeds).
-function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir) {
+function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir, [string]$KeepRoot = '') {
     $manifest = Join-Path $Mod 'coop_puppet.json'
-    $cs = Get-KitCharacterSelectSeen $manifest
-    $tool = Get-PuppetToolHash $ToolDir
-    if ($null -eq $cs -or -not $tool) { return '' }
-    $text = Get-KitPackKeepText $tool $cs
-    $dir = Join-Path (Get-KitPackKeepRoot $Kit) (Get-KitVariantKey $text)
+    $dir = Get-KitPuppetPackKept $Kit $Mod $ToolDir $KeepRoot
+    if (-not $dir) { return '' }
+    # (its key goes first, so Save-KitPuppetPack's keep-2 count of the pack put aside does not count this emptied one;
+    # back when the pack could not go in)
     $key = Join-Path $dir 'key.txt'
-    if (-not (Test-Path -LiteralPath $key) -or [System.IO.File]::ReadAllText($key) -ne $text -or
-        -not (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return '' }
-    if (Test-Path -LiteralPath $Mod) {
-        [void](Save-KitPuppetPack $Kit $Mod)
-        if (Test-Path -LiteralPath $Mod) { Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue }
+    $keyText = [System.IO.File]::ReadAllText($key)
+    Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+    if (-not (Switch-KitPuppetPack $Kit $Mod (Join-Path $dir 'coop-puppet') $KeepRoot)) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json')) { [System.IO.File]::WriteAllText($key, $keyText) }
+        return ''
     }
-    if (-not (Move-KitFolder (Join-Path $dir 'coop-puppet') $Mod)) { return '' }
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     if (Get-PuppetPackHint $manifest $ToolDir) {
         Remove-Item -LiteralPath $Mod -Recurse -Force -ErrorAction SilentlyContinue
@@ -3324,6 +3832,25 @@ function Restore-KitPuppetPack([string]$Kit, [string]$Mod, [string]$ToolDir) {
     Get-ChildItem -LiteralPath (Join-Path $Mod 'romfs\System\Resource') -File -Filter '*.rsizetable.zs' -ErrorAction SilentlyContinue |
         ForEach-Object { try { $_.LastWriteTimeUtc = $now } catch { } }
     return '  puppet pack: the one made before for these characters is put back (seconds, instead of making it again)'
+}
+
+# The keep folder of the pack kept for what $Mod's pack would be made for now (Restore-KitPuppetPack), or ''.
+function Get-KitPuppetPackKept([string]$Kit, [string]$Mod, [string]$ToolDir, [string]$KeepRoot = '') {
+    $manifest = Join-Path $Mod 'coop_puppet.json'
+    $cs = Get-KitCharacterSelectSeen $manifest
+    $tool = Get-PuppetToolHash $ToolDir
+    if ($null -eq $cs -or -not $tool) { return '' }
+    # (row 530: the one kept for the tab it would be made for now; else one kept before packs said their tab, which
+    # Restore-KitPuppetPack checks with Get-PuppetPackHint once it is back)
+    $tab = Get-KitWantedNativeTab $manifest
+    foreach ($text in @($(if ($tab) { Get-KitPackKeepText $tool $cs $tab }), (Get-KitPackKeepText $tool $cs))) {
+        if (-not $text) { continue }
+        $dir = Join-Path $(if ($KeepRoot) { $KeepRoot } else { Get-KitPackKeepRoot $Kit }) (Get-KitVariantKey $text)
+        $key = Join-Path $dir 'key.txt'
+        if ((Test-Path -LiteralPath $key) -and [System.IO.File]::ReadAllText($key) -eq $text -and
+            (Test-Path -LiteralPath (Join-Path $dir 'coop-puppet\coop_puppet.json'))) { return $dir }
+    }
+    return ''
 }
 
 # A puppet pack to make (again) before the game starts: none there, or one Get-PuppetPackHint calls old (no sound,
@@ -3493,6 +4020,16 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
             if ($packedKey -ne $cs) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
+        }
+        # Row 530: the Characters tab the pack was made for is not the one wanted now. Character Select put in with only
+        # his default part (no NPC models: the characters key above stays '' both ways) brings his own tab and code, so
+        # the pack must leave co-op's own out (build.py charsel_native_wanted); a pack made before he came kept its tab's
+        # files (its saved values list adds his values too: merge_tables.py refused both lists, "room twice"). And the
+        # other way: he is gone or switched off, so co-op's own tab is wanted and the pack has none.
+        $packTab = Get-KitPackNativeTab $json
+        $wantTab = Get-KitWantedNativeTab $Manifest
+        if ($packTab -and $wantTab -and $packTab -ne $wantTab) {
+            return "Puppet pack: made $(if ($packTab -eq 'own') { "with co-op's own Characters tab while Character Select's own is in mods now" } else { "for Character Select's Characters tab, which is not in mods any more" }). $script:KitPackRemake"
         }
         # A pack made with lifting (0.13.0 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
         # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.
@@ -3937,6 +4474,362 @@ function Invoke-KitDiscordStatus([string]$Kit, [string]$ExeDir) {
     return $out
 }
 
+# ---- v4 kit paths: ONE layout source (design-longshot4-install section 3, appendix A2/A3; phase I1b) ----
+# Every kit script takes a Longshot 4 place from here; no other script joins a v4 path itself (the guard test,
+# tools/release/tests/kit_v4_paths_test.ps1). The game folder is not a fixed name on v4 (builds\default, or
+# builds\<stamp> with accepted code mods): it is asked of the builder, Longshot.exe info --profile <p> --output json ->
+# build.folder / present / up_to_date (v4: docs/dev/reference/build.md:476-490). Asked once per start and profile,
+# again after a build (-Fresh). The v3 functions above stay only for the kit's v3 start until phase I6 removes it
+# (DESIGN ANSWER Coordinator #276, 01:42 UTC 12-07).
+
+# Squadala home (longshot-find.ps1 Get-SquadalaHome: SQUADALA_HOME, else %LOCALAPPDATA%\Squadala).
+function Get-KitV4Home {
+    if (Get-Command Get-SquadalaHome -ErrorAction SilentlyContinue) { return (Get-SquadalaHome) }
+    if ($env:SQUADALA_HOME) { return $env:SQUADALA_HOME }
+    return (Join-Path $env:LOCALAPPDATA 'Squadala')
+}
+
+# The record files of the default build in the player's own Longshot version folder $VersionDir, in the builder's
+# order (game-files code_mods.rs BUILDS + DEFAULT_BUILD, folder.rs RECORD_FILES): read by longshot-find.ps1
+# Get-SquadalaBaseUpscalers (play.rs installed_upscalers).
+function Get-KitV4BaseBuildRecords([string]$VersionDir) {
+    return @('longshot_build.json', 'longshot_builder.json', 'longshot.json' | ForEach-Object { Join-Path $VersionDir "builds\default\$_" })
+}
+
+# Every v4 module home on this PC (fix-519 3.3 item 2: Write-KitCoopKitFile writes coop-kit.txt in each): the
+# install's own (<version>\squadala, Get-KitV4Install) and each <Squadala home>\longshot-<version>\squadala that exists
+# (one per Longshot version the player had). $SqHome: default Get-KitV4Home.
+function Get-KitV4ModuleHomes([string]$SqHome = '') {
+    if (-not $SqHome) { $SqHome = Get-KitV4Home }
+    if (-not $SqHome -or -not (Test-Path -LiteralPath $SqHome -PathType Container)) { return @() }
+    $out = @()
+    $inst = Get-KitV4Install $SqHome
+    if ($inst) { $out += (Join-Path $inst.Version 'squadala') }
+    $out += @(Get-ChildItem -LiteralPath $SqHome -Directory -Filter 'longshot-*' -ErrorAction SilentlyContinue |
+        Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'squadala' })
+    @($out | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
+# What longshot-install.ps1 made (install.json): @{ Home; Version; Program; Cache; Kit } or $null (no v4 install:
+# the v3 start's places then).
+function Get-KitV4Install([string]$SqHome = '') {
+    if (-not $SqHome) { $SqHome = Get-KitV4Home }
+    $j = $null
+    try { $j = Get-Content -LiteralPath (Join-Path $SqHome 'install.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    if (-not $j -or -not $j.version_dir) { return $null }
+    $exe = Join-Path ([string]$j.version_dir) 'Longshot.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
+    return [pscustomobject]@{ Home = $SqHome; Version = [string]$j.version_dir; Program = $exe; Cache = [string]$j.cache; Kit = [string]$j.kit }
+}
+
+# Player N's profile (local co-op, design section 3: game 2 is a second PROFILE played by the same program and game
+# folder): 1 <home>\profile, 2 profileB, 3 profileC, 4 profileD.
+function Get-KitV4ProfileDir($Install, [int]$Player = 1) {
+    if ($Player -le 1) { return (Join-Path $Install.Home 'profile') }
+    return (Join-Path $Install.Home ('profile' + [char](64 + $Player)))
+}
+
+# The builder's answer for one profile (tests: $script:KitV4InfoRun, a scriptblock (exe, profile, cache) -> JSON text).
+$script:KitV4InfoRun = $null
+function Invoke-KitV4Info([string]$Exe, [string]$Profile, [string]$Cache) {
+    $text = ''
+    if ($script:KitV4InfoRun) { $text = [string](& $script:KitV4InfoRun $Exe $Profile $Cache) }
+    else {
+        $had = $env:LONGSHOT_CACHE
+        try {
+            if ($Cache) { $env:LONGSHOT_CACHE = $Cache }
+            $text = (& $Exe info --profile $Profile --output json 2>$null | Out-String)
+        } catch { $text = '' } finally { $env:LONGSHOT_CACHE = $had }
+    }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+
+# The v4 places of one profile (appendix A2): Program, Version, Profile, Cache, ModuleHome (<version>\squadala, patch-v4
+# 0027), CoopIni (the profile's squadala\coop.ini when it has one, else the module home's: appendix A3 (5)),
+# ProfileCoopDir (<profile>\squadala), GameDir/Present/UpToDate (info's build), GameExe (<game>\longshot-game.exe),
+# LogDir (<game>\diagnostics\logs when <game>\data\image.bin, else <game>\logs), Log, BugReports, BugPending,
+# Settings (<profile>\settings\settings.toml: read only, the kit never writes it), Saves, RunLog (<profile>\squadala-run.log,
+# this profile's game's stderr: the folder log is rotated at every start of any game in it, game_log.rs:184-200).
+$script:KitV4Layouts = @{}
+function Get-KitV4Layout($Install, [string]$Profile = '', [switch]$Fresh) {
+    if (-not $Install) { return $null }
+    if (-not $Profile) { $Profile = Get-KitV4ProfileDir $Install 1 }
+    $key = "$($Install.Program)|$Profile"
+    if (-not $Fresh -and $script:KitV4Layouts.ContainsKey($key)) { return $script:KitV4Layouts[$key] }
+    $info = Invoke-KitV4Info $Install.Program $Profile $Install.Cache
+    $game = ''
+    if ($info -and $info.build -and $info.build.folder) { $game = [string]$info.build.folder }
+    $logDir = ''; $bug = ''
+    if ($game) {
+        $diag = Join-Path $game 'diagnostics'
+        $logDir = if (Test-Path -LiteralPath (Join-Path $game 'data\image.bin')) { Join-Path $diag 'logs' } else { Join-Path $game 'logs' }
+        $bug = Join-Path $diag 'bug-reports'
+    }
+    $profCoop = Join-Path $Profile 'squadala'
+    $module = Join-Path $Install.Version 'squadala'
+    $ini = if (Test-Path -LiteralPath (Join-Path $profCoop 'coop.ini')) { Join-Path $profCoop 'coop.ini' } else { Join-Path $module 'coop.ini' }
+    $l = [pscustomobject]@{
+        Program = $Install.Program; Version = $Install.Version; Profile = $Profile; Cache = $Install.Cache
+        ModuleHome = $module; ProfileCoopDir = $profCoop; CoopIni = $ini; CoopPlayerIni = (Join-Path $profCoop 'coop-player.ini')
+        GameDir = $game; Present = [bool]($info -and $info.build -and $info.build.present); UpToDate = [bool]($info -and $info.build -and $info.build.up_to_date)
+        GameExe = $(if ($game) { Join-Path $game 'longshot-game.exe' } else { '' })
+        LogDir = $logDir; Log = $(if ($logDir) { Join-Path $logDir 'longshot_log.txt' } else { '' })
+        BugReports = $bug; BugPending = $(if ($bug) { Join-Path $bug 'pending' } else { '' })
+        Settings = (Join-Path $Profile 'settings\settings.toml'); Saves = (Join-Path $Profile 'saves\save')
+        RunLog = (Join-Path $Profile 'squadala-run.log')
+    }
+    $script:KitV4Layouts[$key] = $l
+    return $l
+}
+
+# Every Squadala profile that exists (profile.json), player 1 first, as layouts.
+function Get-KitV4Layouts($Install, [switch]$Fresh) {
+    if (-not $Install) { return @() }
+    foreach ($p in 1..4) {
+        $dir = Get-KitV4ProfileDir $Install $p
+        if (Test-Path -LiteralPath (Join-Path $dir 'profile.json')) { Get-KitV4Layout $Install $dir -Fresh:$Fresh }
+    }
+}
+
+# One profile's logs: its run logs (squadala-run*.log) and the game folder's rotated set (longshot_log*.txt), each as
+# @{ File; Sub } like Get-KitHookshotLogFiles (Sub 'run' or 'game').
+function Get-KitV4LogFiles($Layout) {
+    if (-not $Layout) { return }
+    Get-ChildItem -LiteralPath $Layout.Profile -Filter 'squadala-run*.log' -File -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ File = $_; Sub = 'run' } }
+    if ($Layout.LogDir) {
+        Get-ChildItem -LiteralPath $Layout.LogDir -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ File = $_; Sub = 'game' } }
+    }
+}
+
+# The game's log files under a folder the kit's own logs\ holds (a player copied them there; collect-logs).
+function Get-KitCopiedGameLogs([string]$Dir) { Get-ChildItem -LiteralPath $Dir -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue }
+
+# The game log's file name, for the words the kit shows a player (v3 and v4 alike).
+function Get-KitGameLogName { return 'longshot_log.txt' }
+
+# A Nucleus instance's logs (Get-KitHookshotLogFiles) without those of a logs\ an older handler linked to the game's own
+# (that log is the kit's game's, zipped already).
+function Get-KitNucleusLogFiles([string]$Inst) {
+    $logs = @(Get-KitHookshotLogFiles $Inst)
+    $logsDir = Join-Path $Inst 'logs'
+    if ((Test-Path -LiteralPath $logsDir) -and ((Get-Item -LiteralPath $logsDir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $logs = @($logs | Where-Object { $_.Sub -ne 'logs' })
+    }
+    $logs
+}
+
+# Where a game folder keeps the crash records the crash window and coop_problem_ask read: v4 <game>\diagnostics\
+# bug-reports\pending, v3 <game>\bug-reports\pending.
+function Get-KitCrashPendingDir([string]$GameDir) {
+    $v4 = Join-Path $GameDir 'diagnostics\bug-reports\pending'
+    if (Test-Path -LiteralPath (Join-Path $GameDir 'diagnostics')) { return $v4 }
+    return (Join-Path $GameDir 'bug-reports\pending')
+}
+
+# A comma list with $Entry added (once; a LONGSHOT_SET entry for the same mod:key is replaced).
+function Add-KitEnvEntry([string]$List, [string]$Entry) {
+    $kept = @()
+    $key = ($Entry -split '=', 2)[0].Trim()
+    foreach ($e in @("$List" -split ',')) {
+        $t = $e.Trim()
+        if (-not $t -or $t -eq $Entry -or ($Entry -match '=' -and ($t -split '=', 2)[0].Trim() -eq $key)) { continue }
+        $kept += $t
+    }
+    return (@($kept) + $Entry) -join ','
+}
+
+# (co-op, patch-v4 0032) Mod $Id's setting $Key's value in a v4 settings.toml text, as the file writes it (TOML:
+# "1920x1080", true, 2, a choice's "name"), '' when the file has no such line. Its table: ["<id>"] (or a bare [<id>]).
+function Get-KitV4SettingsValue([string]$Text, [string]$Id, [string]$Key) {
+    $in = $false
+    $table = '^\s*\[\s*("' + [regex]::Escape($Id) + '"|' + [regex]::Escape($Id) + ')\s*\]\s*(#.*)?$'
+    $line = '^\s*("?)' + [regex]::Escape($Key) + '\1\s*=\s*(.*)$'
+    foreach ($l in ("$Text" -split "`r?`n")) {
+        if ($l -match '^\s*\[') { $in = $l -match $table; continue }
+        if (-not $in -or $l -notmatch $line) { continue }
+        $v = $Matches[2].Trim()
+        if ($v.StartsWith('"')) { $m = [regex]::Match($v, '^"(?:[^"\\]|\\.)*"'); if ($m.Success) { return $m.Value } }
+        return ($v -replace '\s*#.*$', '').Trim()
+    }
+    return ''
+}
+
+# (co-op, patch-v4 0032) LONGSHOT_KEEP_BASE for these run entries: each one's <mod id>:<key> with its value in the
+# profile's settings.toml at $SettingsPath (read only; Get-KitV4SettingsValue; a comma as \,), an empty value for no line.
+# The game holds a kept entry while the file still has that value: a change the player saves in the game wins at
+# Longshot's own restart (run_set.rs kept).
+# A device setting with no line of its own (the game's settings_file::Schema::device): the line its value is saved in,
+# its id's, which the game's kept entry is held by.
+$script:KitV4DeviceLines = @{ 'system/graphics:fullscreen_monitor' = 'fullscreen_monitor_id'; 'system/audio:output_device' = 'audio_output_device_id' }
+function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
+    $text = ''
+    if ($SettingsPath) { try { $text = [System.IO.File]::ReadAllText($SettingsPath) } catch { $text = '' } }
+    $out = @()
+    foreach ($e in @($Entries | Where-Object { $_ })) {
+        $target = ($e -split '=', 2)[0].Trim()
+        if ($target -notmatch '^(.+):([^:]+)$') { continue }
+        $line = if ($script:KitV4DeviceLines.ContainsKey($target)) { $script:KitV4DeviceLines[$target] } else { $Matches[2] }
+        $v = Get-KitV4SettingsValue $text $Matches[1] $line
+        $out += "$target=$($v -replace ',', '\,')"
+    }
+    return ($out -join ',')
+}
+
+# Starts one profile's game: Longshot.exe play --profile <p> [--set <mod id>:<key>=<value> ...] --output user, with
+# LONGSHOT_CACHE = the player's cache and its stderr (every game line: the builder's StderrTee, game_log.rs:1-9, :126)
+# in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
+# $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
+$script:KitV4PlayRun = $null
+# Run values outlive Longshot's own restart (fix-v4-restart-runset, patch-v4 0032): the builder starts the game again
+# without LONGSHOT_SET (build-driver play.rs ONE_OFF_VARS), so the whole run list (LONGSHOT_SET's and $Set's, $Set winning)
+# also goes in LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (Get-KitV4KeepBase), for this start's
+# environment alone. A "keep:<mod id>:<key>=<value>" entry of $Set goes in LONGSHOT_KEEP alone (over the list's): the
+# restart's value, not the first start's (Get-KitV4LocalSet -Full). A game without 0032 has its --set/LONGSHOT_SET as before.
+# $script:KitV4LastKeepBase: the LONGSHOT_KEEP_BASE this start set ('' for none), for its seat's run-shape.txt
+# (local-coop.ps1 Save-KitLocalSeatShape: the builder's own value, never worked out a second time).
+$script:KitV4LastKeepBase = ''
+function Start-KitV4Play($Layout, [string[]]$Set = @()) {
+    $script:KitV4LastKeepBase = ''
+    # (Original game: the profile's list in step before the builder reads it for its build and stamp)
+    $orig = if ($Layout) { Sync-KitV4OriginalGame $Layout.Profile $Layout.ModuleHome } else { '' }
+    if ($orig) { Write-Host $orig }
+    $run = $Layout.RunLog
+    $old = [System.IO.Path]::ChangeExtension($run, '.1.log')
+    if (Test-Path -LiteralPath $run) { try { Move-Item -LiteralPath $run -Destination $old -Force -ErrorAction Stop } catch { } }
+    # (play --set REPLACES LONGSHOT_SET, builder play.rs:810-816: the run values already in it (the kit's Skip title off and
+    # Field of view, the player's own) go into the --set list too, an entry of $Set winning per mod:key)
+    $keepOnly = @($Set | Where-Object { $_ -like 'keep:*' } | ForEach-Object { $_.Substring(5).Trim() } | Where-Object { $_ })
+    $Set = @($Set | Where-Object { $_ -and $_ -notlike 'keep:*' })
+    if ($Set.Count -and $env:LONGSHOT_SET) {
+        $list = $env:LONGSHOT_SET
+        foreach ($s in $Set) { $list = Add-KitEnvEntry $list $s }
+        $Set = @($list -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $keep = if ($Set.Count) { ($Set -join ',') } else { "$env:LONGSHOT_SET" }
+    foreach ($k in $keepOnly) { $keep = Add-KitEnvEntry $keep $k }
+    $keepList = @($keep -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $a = @('play', '--profile', $Layout.Profile)
+    foreach ($s in $Set) { $a += @('--set', $s) }
+    $a += @('--output', 'user')
+    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE }
+    try {
+        if ($keepList.Count) {
+            $env:LONGSHOT_KEEP = $keepList -join ','
+            $env:LONGSHOT_KEEP_BASE = Get-KitV4KeepBase $keepList $Layout.Settings
+            $script:KitV4LastKeepBase = "$env:LONGSHOT_KEEP_BASE"
+        }
+        if ($script:KitV4PlayRun) { return (& $script:KitV4PlayRun $Layout.Program $a $run) }
+        if ($Layout.Cache) { $env:LONGSHOT_CACHE = $Layout.Cache }
+        return (Start-Process -FilePath $Layout.Program -ArgumentList (ConvertTo-KitArgLine $a) -WorkingDirectory $Layout.Version -RedirectStandardError $run -PassThru)
+    } finally {
+        foreach ($k in $had.Keys) {
+            if ($null -eq $had[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "Env:$k" -Value $had[$k] }
+        }
+    }
+}
+
+# The game program a builder process started (longshot-game.exe, its child), waited for up to $Seconds; $null if none.
+function Get-KitV4GameProcess($Builder, [int]$Seconds = 120) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        $c = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue)
+        if ($c) { try { return (Get-Process -Id $c[0].ProcessId -ErrorAction Stop) } catch { } }
+        if ($Builder.HasExited -or (Get-Date) -ge $until) { return $null }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# Games (longshot-game.exe) running from $GameDir.
+function Get-KitV4RunningGames([string]$GameDir) {
+    if (-not $GameDir) { return @() }
+    @(Get-Process longshot-game -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(($GameDir.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
+}
+
+# ---- v3 places local-coop.ps1 still needs for the v3 start (until I6) ----
+$script:KitLocalDirsNotLinked = @('user', 'logs', 'local-players', 'nucleus-players', 'bug-reports', 'playtest')
+# The small files a game writes in place (not through a .tmp moved over them): each game its own copy, made once.
+# (as tools/nucleus/OoTCoop.js Game.FileSymlinkCopyInstead)
+$script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pipeline_states.bin', 'longshot_compute_variants.bin',
+    'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
+function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
+function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
+
+# Row 508 (review of fix-508-nucleus): Nucleus Co-op's own log. Our handler's Context.Log lines (OoTCoop.js: "OoT Co-op:
+# player N: Game.Play reached", "OoT Co-op: preflight failed: <step>") and Nucleus's "ERROR - <message> | Stacktrace" line
+# go to LogManager's app.log (Nucleus.Gaming IO/Logging/LogManager.cs GetLogPath: %APPDATA%\Nucleus Coop\app.log; ALPHA
+# builds <Nucleus>\content\app.log), not debug-log.txt (GenericGameHandler's "HANDLER:" lines, only with its debug log on).
+# Nucleus empties app.log at each of its starts (FileMode.Create) and lets it grow to 1 GB; LogExceptionFile writes the
+# error dialog's message and stack trace (which step threw) beside it as DDMMYYYY_HHMMSS.log.
+# $Roots: Nucleus's folders. The log folders of those that exist.
+function Get-KitNucleusLogDirs([string[]]$Roots) {
+    $dirs = @()
+    if ($env:APPDATA) { $dirs += Join-Path $env:APPDATA 'Nucleus Coop' }
+    $dirs += @($Roots | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'content' })
+    return @($dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+
+# The newest app.log of $Dirs, bounded: only its last $Bytes are read (with sharing: Nucleus may still write it), and of
+# those our handler's lines and Nucleus's errors (the last 200) plus its last $Tail lines, in file order ('...' between
+# parts). @{ File; Text } (Text not masked yet), $null when there is none; never throws.
+function Get-KitNucleusAppLog([string[]]$Dirs, [long]$Bytes = 2MB, [int]$Tail = 300) {
+    $f = @($Dirs | Where-Object { $_ } | ForEach-Object { Get-Item -LiteralPath (Join-Path $_ 'app.log') -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_ } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    if (-not $f) { return $null }
+    $cut = $false
+    try {
+        $in = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            if ($in.Length -gt $Bytes) { $cut = $true; [void]$in.Seek(-$Bytes, [System.IO.SeekOrigin]::End) }
+            $text = (New-Object System.IO.StreamReader($in, (New-Object System.Text.UTF8Encoding($false)), $true)).ReadToEnd()
+        } finally { $in.Dispose() }
+    } catch { return [pscustomobject]@{ File = $f; Text = "(Nucleus app.log not readable: $($_.Exception.Message))" } }
+    $lines = @($text -split "`r?`n")
+    if ($cut -and $lines.Count) { $lines = @($lines | Select-Object -Skip 1) }   # (the first line read is cut)
+    $keep = New-Object bool[] ($lines.Count)
+    $hits = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '(?i)OoT Co-op|ERROR|Exception|denied') { $i } })
+    foreach ($i in @($hits | Select-Object -Last 200)) { $keep[$i] = $true }
+    for ($i = [Math]::Max(0, $lines.Count - $Tail); $i -lt $lines.Count; $i++) { $keep[$i] = $true }
+    $out = @("(Nucleus app.log, $($f.Length) bytes, last written $($f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) local time: our handler's lines, Nucleus's errors and its last $Tail lines$(if ($cut) { ", of its last $Bytes bytes" }))")
+    $prev = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if (-not $keep[$i]) { continue }
+        if ($i -gt $prev + 1) { $out += '...' }
+        $out += $lines[$i]; $prev = $i
+    }
+    return [pscustomobject]@{ File = $f; Text = ($out -join "`r`n") }
+}
+
+# Nucleus's error files in $Dirs (LogExceptionFile: DDMMYYYY_HHMMSS.log, the dialog's message and stack trace), newest $Max.
+function Get-KitNucleusErrorFiles([string[]]$Dirs, [int]$Max = 3) {
+    return @($Dirs | Where-Object { $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*_*.log' -File -Force -ErrorAction SilentlyContinue } |
+        Where-Object { $_.Name -match '^\d{8}_\d{6}\.log$' } | Sort-Object LastWriteTime -Descending | Select-Object -First $Max)
+}
+
+# Row 508 (cause B2): each graphics adapter's name and dedicated memory (VRAM) in GB, from the display class's
+# HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
+# throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
+$script:KitGpuMemoryOf = $null
+function Get-KitGpuMemory {
+    if ($script:KitGpuMemoryOf) { return @(& $script:KitGpuMemoryOf) }
+    $out = @()
+    try {
+        $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        # (SilentlyContinue: the class's Properties key refuses a plain user; Stop would end the whole list there)
+        foreach ($key in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+            $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            if (-not $p -or -not $p.DriverDesc) { continue }
+            $m = $p.'HardwareInformation.qwMemorySize'
+            if ($null -eq $m) { $m = $p.'HardwareInformation.MemorySize' }
+            if ($m -is [byte[]]) { $m = if ($m.Length -ge 8) { [BitConverter]::ToUInt64($m, 0) } elseif ($m.Length -ge 4) { [BitConverter]::ToUInt32($m, 0) } else { 0 } }
+            $gb = 0
+            try { $gb = [math]::Round([double]$m / 1GB, 1) } catch { }
+            if ($gb -gt 0) { $out += [pscustomobject]@{ Name = [string]$p.DriverDesc; GB = $gb } }
+        }
+    } catch { }
+    return @($out)
+}
+
+
 # ---- The start window's lines in a file (player report 266: what the start and the update said was not in the logs) ----
 # Start Squadala's window is copied into <kit>\hookshot\logs\start-log.txt (collect-logs.ps1 zips it, and the one
 # before as start-log.1.txt): a transcript of this PowerShell, started fresh by start.ps1 and appended to by the
@@ -4035,4 +4928,11 @@ function Update-KitNucleusHandler([string]$Kit, [string]$Game = '', [string[]]$R
         Write-Host "Nucleus Co-op: its handler was not checked: $($_.Exception.Message)"
     }
     return $done
+}
+
+# Is this relative path a game's own log (the game's text log, the hookshot log, or the run log of a profile)? Used by
+# collect-logs.ps1 to cap the logs' copies (fix-discord-u16); one place names the files, the guard in
+# tests\kit_v4_paths_test.ps1 keeps the other scripts free of them.
+function Test-KitGameLogPath([string]$Path) {
+    return ($Path -match '(?i)(^|\\)(longshot_log[^\\]*\.txt|hookshot_log[^\\]*\.txt|squadala-run[^\\]*\.log)$')
 }

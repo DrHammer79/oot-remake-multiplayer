@@ -522,9 +522,10 @@ std::optional<std::string> UnseenWhy(bool downed_or_spectating, std::uint8_t sta
     return std::nullopt;
 }
 
-void Crawl::SetPuppetActor(PuppetActor find) {
+void Crawl::SetPuppetActor(PuppetActor find, ActorLive live) {
     std::lock_guard lock(mutex_);
     puppet_actor_ = std::move(find);
+    actor_live_ = std::move(live);
 }
 
 void Crawl::SetGroundOf(GroundOf ground) {
@@ -1391,19 +1392,40 @@ std::optional<CoopPuppet::Call> Crawl::StepPuppets(CoopPuppet::Guest& guest, std
         if (h.tried) {
             continue;
         }
-        // Their puppet's PerceptionEmitter now: [[actor + 0x270] + 0x328] (0:
-        // no puppet, or a pack without perception).
+        // Their shown body's PerceptionEmitter now: [[actor + 0x270] + 0x328] (0:
+        // no body seen here, or a pack without perception).
         std::uint64_t component = 0;
-        if (const std::uint64_t actor = puppet_actor_ ? puppet_actor_(n) : 0; actor != 0) {
+        const std::uint64_t actor = puppet_actor_ ? puppet_actor_(n) : 0;
+        if (actor != 0) {
             std::uint64_t table = 0;
             if (guest.Read(actor + CoopBossNative::addr::kActorComponents, &table, sizeof table) && table != 0 &&
                 !guest.Read(table + addr::kComponentEmitter, &component, sizeof component)) {
                 component = 0;
             }
         }
+        if (h.on_at != 0 && h.on_at != component) {
+            // review-owner5c-u3-r2: our key is on a body that is no longer their shown one (donor <-> real Player <->
+            // fresh spare, a remade puppet, or none now). Still a live slot: its component is still there, so the key
+            // comes out of it first (its emitter on again; a parked donor drawn later is seen), and the shown body
+            // gets it the next frame while still wanted. Gone: its component went with it; nothing is called on it.
+            if (h.on_actor != 0 && actor_live_ && actor_live_(h.on_actor)) {
+                if (auto c = Step(guest, h, Pending::puppet, h.on_at, main_base, false)) {
+                    pending_number_ = n;
+                    pending_why_.clear();
+                    pending_actor_ = h.on_actor;
+                    pending_moved_ = true;
+                    return c;
+                }
+                continue;
+            }
+            h.on_at = 0;
+            h.on_actor = 0;
+        }
         if (auto c = Step(guest, h, Pending::puppet, component, main_base, want)) {
             pending_number_ = n;
             pending_why_ = want ? wanted->why : std::string();
+            pending_actor_ = actor;
+            pending_moved_ = false;
             return c;
         }
     }
@@ -1448,8 +1470,14 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         case Pending::puppet: {
             Hold& h = puppets_[pending_number_];
             h.on_at = pending_on_ ? pending_at_ : 0;
+            h.on_actor = pending_on_ ? pending_actor_ : 0;
             if (pending_on_) {
                 ++counts_.puppets_unseen_on;
+            }
+            if (std::exchange(pending_moved_, false)) {
+                Note("the game's perception emitter on again for player " + std::to_string(pending_number_) +
+                     "'s earlier body: their shown body changed");
+                break;
             }
             Note("the game's perception emitter " + std::string(pending_on_ ? "off" : "on again") + " for player " +
                  std::to_string(pending_number_) + "'s puppet: " + (pending_on_ ? "they are " + pending_why_ : "they are back"));

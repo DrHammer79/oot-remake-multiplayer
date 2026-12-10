@@ -1212,6 +1212,85 @@ TEST_CASE("dbno body: a remade puppet gets the key again, a gone one is never ca
     CHECK(RunFrame(c, g, 1300).empty());
 }
 
+TEST_CASE("dbno body: the shown body changes while a teammate is down: the key leaves the old body, then the new") {
+    // review-owner5c-u3-r2: their look donor (shown while down) -> a fresh spare; both still live slots.
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    std::uint64_t actor = kPuppet;
+    GivePuppet(g, kPuppet, kTable, kPuppetEmitter);
+    GivePuppet(g, 0x70000, 0x71000, 0x72000);
+    c.SetPuppetActor([&actor](std::uint8_t n) { return n == 2 ? actor : 0; },
+                     [](std::uint64_t a) { return a == kPuppet || a == 0x70000; });
+    c.Want(Teammates({2}));
+    RunFrame(c, g, 1000);
+    CHECK(g_lists.emitter_off.count({kPuppetEmitter + addr::kEmitterKeys, addr::kOurKey}) == 1);
+    c.TakeNotes();
+    actor = 0x70000;
+    const auto out = RunFrame(c, g, 1100);
+    REQUIRE(Count(out, addr::kEmitterSwitch) == 1);
+    CHECK(out[0].x0 == kPuppetEmitter + addr::kEmitterKeys);
+    CHECK(out[0].x2 == 1);  // the old body seen again
+    CHECK(g_lists.emitter_off.empty());
+    const auto notes = c.TakeNotes();
+    CHECK(std::find(notes.begin(), notes.end(),
+                    "the game's perception emitter on again for player 2's earlier body: their shown body changed") !=
+          notes.end());
+    const auto in = RunFrame(c, g, 1200);
+    REQUIRE(Count(in, addr::kEmitterSwitch) == 1);
+    CHECK(in[0].x0 == 0x72000 + addr::kEmitterKeys);
+    CHECK(in[0].x2 == 0);
+    CHECK(g_lists.emitter_off.count({0x72000 + addr::kEmitterKeys, addr::kOurKey}) == 1);
+    CHECK(RunFrame(c, g, 1300).empty());
+    // Up: the key leaves the body it is on.
+    c.Want(Teammates({}));
+    REQUIRE(Count(RunFrame(c, g, 1400), addr::kEmitterSwitch) == 1);
+    CHECK(g_lists.emitter_off.empty());
+    CHECK(RunFrame(c, g, 1500).empty());
+}
+
+TEST_CASE("dbno body: no shown body any more (up as their real Player): the parked donor gets its emitter back") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    std::uint64_t actor = kPuppet;
+    GivePuppet(g, kPuppet, kTable, kPuppetEmitter);
+    c.SetPuppetActor([&actor](std::uint8_t n) { return n == 2 ? actor : 0; },
+                     [](std::uint64_t a) { return a == kPuppet; });  // the donor stays a live (parked) slot
+    c.Want(Teammates({2}));
+    RunFrame(c, g, 1000);
+    REQUIRE(g_lists.emitter_off.size() == 1);
+    actor = 0;  // LiveSeenActor 0: the real Player is shown (never a perception body)
+    c.Want(Teammates({}));
+    const auto out = RunFrame(c, g, 1100);
+    REQUIRE(Count(out, addr::kEmitterSwitch) == 1);
+    CHECK(out[0].x0 == kPuppetEmitter + addr::kEmitterKeys);
+    CHECK(out[0].x2 == 1);
+    CHECK(g_lists.emitter_off.empty());
+    CHECK(RunFrame(c, g, 1200).empty());
+}
+
+TEST_CASE("dbno body: SeenBodyOf: the shown donor, never the parked real Player by slot number") {
+    using SV = CoopPuppet::Director::SlotView;
+    std::vector<SV> slots(3);
+    slots[0].number = 2;  // the parked real Player
+    slots[0].actor = 0x50000;
+    slots[0].phase = CoopPuppet::Phase::live;
+    slots[0].parked = true;
+    slots[1].number = 34;  // their look donor, shown
+    slots[1].actor = 0x60000;
+    slots[1].phase = CoopPuppet::Phase::live;
+    slots[2].number = 3;  // being deleted
+    slots[2].actor = 0x80000;
+    slots[2].phase = CoopPuppet::Phase::deleting;
+    CHECK(SeenBodyOf(0x60000, slots) == 0x60000);
+    CHECK(SeenBodyOf(0, slots) == 0);
+    CHECK(SeenBodyOf(0x80000, slots) == 0);  // not live: its components may be freed
+    CHECK(SeenBodyOf(0x90000, slots) == 0);  // no slot of ours
+    CHECK(LiveBody(0x50000, slots));
+    CHECK_FALSE(LiveBody(0, slots));
+}
+
 TEST_CASE("dbno body: a puppet without perception (no emitter) or no puppet: the game is never asked") {
     Guest g;
     Crawl c;

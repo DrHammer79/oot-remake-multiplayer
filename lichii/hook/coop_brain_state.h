@@ -17,13 +17,15 @@
 // - the owner's game reads the keys of kKeys its boss has, each frame, and sends them in the boss's samples
 //   (OBJECT_SAMPLE component 25 `brain`, coop::protocol::KeyedValues, owner 0; the server keeps them for
 //   HANDOVER_STATE);
-// - a copy keeps the owner's last values and changes nothing in its own game (its place and verbs are the owner's);
+// - a copy keeps the owner's last values, and a carried s32/bool key its own AI writes is put back to the owner's
+//   value through the game's setters once it has differed kCopyBackFrames frames (CopyPlan; its place and verbs are
+//   the owner's);
 // - a game made the owner puts those values into its own blackboard first, through the game's own setters, called
 //   by our caller on the game's calc thread before the boss table's caller (kBrainState < kBossTable), so its brain
 //   decides from where the old owner's stood. Until they are in, it sends them on unchanged, never its stale own.
 // Generic: a key is an actor's name and a blackboard key's name, and goes on the wire as the hash of the key's
 // name, so any actor can be listed in kKeys. Listed now: every boss with such state (Twinrova's battle state is
-// carried as orders, coop_boss_orders.h).
+// carried as orders, coop_boss_orders.h; her element streak as rows).
 #pragma once
 
 #include <array>
@@ -32,6 +34,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +43,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_caller_orders.h"
+#include "coop_every.h"
 #include "coop_move_state.h"
 #include "coop_puppet.h"
 
@@ -106,8 +110,8 @@ inline constexpr std::uint32_t kTargetSlotCount = 16;
 // The kinds carried now (all go as the wire's s32). cct_move (row 287) is no blackboard key: the index of the move
 // state the actor's physics character controller is in (coop_move_probe.h's chain), put in through the game's own
 // change (coop_move_state.h).
-// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in the actor's Target slot
-// (RollTargetSlot) its own move set at its start, as float bits.
+// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in one of the actor's Target slots (the
+// slot its kAimSlots row names), as float bits.
 enum class Kind : std::uint8_t { s32, boolean, cct_move, target_x, target_y, target_z };
 constexpr bool IsTarget(Kind k) { return k == Kind::target_x || k == Kind::target_y || k == Kind::target_z; }
 
@@ -180,6 +184,40 @@ inline constexpr Key kCctMoveKey = MakeKey("", "Coop_PhysicsCctMoveState", Kind:
 // has it put into its own slot, so his roll goes on to where it was heading (CoopBossNative MadeOurs::roll_on).
 inline constexpr std::uint32_t kRollTargetSlot = 1;
 
+// SH2 (design-boss-sync-child P2, shared by every boss design): a boss's aim. A move that fires reads its place from
+// one of the boss's Target slots, and only the owner's AI (its actionseq) sets it there: a copy's slot keeps its own
+// stale place, so the copy's split shot goes another way. A row names the actor, the slot and the carried keys (kKeys
+// rows of Kind::target_x/_y/_z, in that order) holding the owner's place. On a copy (Table::Step) the owner's place is
+// written into that slot as it is (no setter, no call: the game's slot set has no callable form), only into a slot
+// that already holds a place, never while the copy runs its own changes (runs_own: our event, ...). The row 361
+// hand-over put-in uses the same rows. A row only where the node that reads the slot is named:
+// - King Dodongo: his fire (DungeonBossDodongo.action.basicattack [5]) aims at slot 1, the slot his roll leg sets.
+// Not rows (no Target-slot place is read): Barinade's beam (Barinade.action.BasicAttack [2] QueryBSAGetActionVerbArgs
+// gives the place of the ACTOR in verb TargetSlot 0, each game's own; the beam module aims at that), Phantom Ganon's
+// thunder and Volvagia's hole (adult1 r4), Twinrova and Ganondorf (adult2 C6).
+struct AimSlot {
+    std::string_view actor;
+    std::uint32_t slot = 0;
+    std::array<std::uint32_t, 3> keys{};  // KeyId of the x, y, z keys
+};
+inline constexpr std::array kAimSlots{
+    AimSlot{"Enemy_DungeonBoss_Dodongo", kRollTargetSlot,
+            {KeyId("Coop_RollTargetPosX"), KeyId("Coop_RollTargetPosY"), KeyId("Coop_RollTargetPosZ")}},
+};
+// Where a target key's value lives: its row's slot and the axis (0 x, 1 y, 2 z). Nothing: no row has it.
+struct AimAxis {
+    std::uint32_t slot = 0;
+    std::uint32_t axis = 0;
+};
+constexpr std::optional<AimAxis> AimAxisOf(std::string_view actor, std::uint32_t key) {
+    for (const AimSlot& row : kAimSlots) {
+        for (std::uint32_t i = 0; i < row.keys.size(); ++i) {
+            if (row.actor == actor && row.keys[i] == key) return AimAxis{row.slot, i};
+        }
+    }
+    return std::nullopt;
+}
+
 // What a boss chooses its next move from: counters, indexes, the way round, a phase, a forced next move. Not the
 // one-frame triggers its actions raise from its own contacts, not what follows from its place or animation (those
 // are the copy's own, from the owner's place and verbs), no actor or perception ids (each game's own).
@@ -211,6 +249,17 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsForceCeilingBattle", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsClimbFromOutside", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsJumpOffImmediately", Kind::boolean),
+    // design-boss-sync-child P1: the egg drop, her leave of a move and her climb's end, each written once per move edge
+    // by other modules than the ones that read it, so a game made her owner goes on from the old owner's:
+    // IsStartSpawnEgg: set by action.spawn [12] (state [15] Enter) and action.root [52] ([51] Leave), cleared by the
+    //   CircleMoveAndSummonLarva actionseq [24]; read by that actionseq and action.root.
+    // IsLeaveMove: set by interruptweakpointhit [4] and brain.landbattle [4]/[24]/[50], cleared by action.spawn [9]
+    //   (Leave) and brain.hangingbattle [7].
+    // IsFinishClimb: set by action.Climb [5], cleared and read by brain.hangingbattle [12].
+    // Not carried: IsEnabledGuard (declared in utility.root's list only, no writer).
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsStartSpawnEgg", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsLeaveMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Gohma", "DungeonBossGohma_IsFinishClimb", Kind::boolean),
     // Phantom Ganon: the light ball rally, the aura, his hits taken on the ground, the forced special attack.
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_ShootLioghtBallIndex", Kind::s32),
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_CurrentDarknessAuraType", Kind::s32),
@@ -220,6 +269,16 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_IsDoFirstAttackAfterForceSpecialAttack",
         Kind::boolean),
     MakeKey("Enemy_DungeonBoss_PhantomGanon", "Ganondorf_Common_IsForceSpecialAttack", Kind::boolean),
+    // design-boss-sync-adult1 P6 (r3 writers): the battle he is in (sky or ground) and his ground fight's vanish, each
+    // written once per edge by another module than the one that reads it, so a copy and a game made his owner go on
+    // from the owner's:
+    // IsFlyingBattleEnv: set by brain.root [56] once at start and interruptsmalldamage [56]/[57] on the PhaseChange AS
+    //   event, not cleared in that module.
+    // IsEstablishDisappear: set by the LandBattle actionseq [13] once on Enter and the disappear module [12] on an AS event.
+    // Not carried: Ganondorf_Common_IsDamageTriggerForChanceTime, IsSpecialAttackForNearPlayer (no writer); the painting
+    // he rides out of (each game's own prop, from its own boss copy's message: design r6).
+    MakeKey("Enemy_DungeonBoss_PhantomGanon", "IsFlyingBattleEnv", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_PhantomGanon", "IsEstablishDisappear", Kind::boolean),
     // Ganondorf: the same common state, his own light ball index, the final phase and its attack count.
     MakeKey("Enemy_DungeonBoss_Ganondorf", "Ganondorf_Common_ShootLioghtBallIndex", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Ganondorf", "Ganondorf_Common_CurrentDarknessAuraType", Kind::s32),
@@ -243,11 +302,26 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsFirstAttackExeced", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsSlamCleared", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_IsSpinCleared", Kind::boolean),
-    // Bongo Bongo: the attack he is forced to next and with which hand.
+    // Bongo Bongo: the attack he is forced to next and with which hand; the order each hand got last
+    // (design-boss-sync-adult2 P1): LeftHandState / RightHandState are written only by his LandBattle actionseq
+    // ([53]-[58], [67], [70], [78], [81], all ExecuteBlackboardSetS32 ExecuteOnce=True), each right after his own
+    // OneShotBongoBongoMessageSend of that order to the hand, and no Leave resets them: a game made his owner goes on
+    // with the hands' old orders (a hand down stays down). Not carried (P0's fight line logs them): IsWeakpointEnable,
+    // IsForceModelVisible (every writer ExecuteOnce=False, the copy's own roots).
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_ForceAttackCommand", Kind::s32),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceRightHand", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceLeftHand", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceWait", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHandState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_RightHandState", Kind::s32),
+    // Twinrova: her element streak, how many shots in a row were of one element and which element the last was
+    // (design-boss-sync-adult2 P2). Written only by her rangedattack module, per shot: PrevElement [13]/[14],
+    // SameElementBulletContinuityNum [15]/[18]/[22]/[23] (all ExecuteBlackboardSetS32 ExecuteOnce=True, chosen by the
+    // selectors [17]/[19] from the count), and no Leave resets them: a game made her owner goes on with the old owner's
+    // streak (she switches element after as many shots as before the turn). Not carried (P0's fight line logs them):
+    // MaxNum, MoveDir and the target place indexes (effect unproven), the EO=False and utility-root keys.
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PrevElement", Kind::s32),
     // Ganon: his sequence, the final rush's hits, each weak point's life and whether it is broken, his charge.
     MakeKey("Enemy_DungeonBoss_Ganon", "CurrentSequenceType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_FinalRushCurrentHitNum", Kind::s32),
@@ -260,10 +334,12 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsBrokenThirdEyeWeakPoint", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsForbidChargeAttack", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_CanRushAttack", Kind::boolean),
-    // Barinade: its form, the jellyfish move and the arms left.
+    // Barinade: its form and the jellyfish move; the arms left are the game's own count from her arms. RemainArmCount
+    // has no ExecuteBlackboardSet* in any Barinade .ainb (the game's own arm code writes it, in every game, as her
+    // arms die there), so a put-back would fight that count; IsDisableCounterAt is set and reset by InterruptSmallHit
+    // alone (Enter [155] / Leave [156]), the state the copy runs itself: neither is carried (design-boss-sync-child P1).
     MakeKey("Enemy_DungeonBoss_Barinade", "CurrentFormType", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Barinade", "CurrentJellyfishActionType", Kind::s32),
-    MakeKey("Enemy_DungeonBoss_Barinade", "RemainArmCount", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsBeamAttackAfterChanceTime", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Barinade", "IsKnockBackAfterChanceTime", Kind::boolean),
 };
@@ -283,8 +359,73 @@ constexpr bool KeysFit() {
 }
 static_assert(KeysFit());
 
+// design-boss-sync-adult2 P0: keys only WATCHED, for the fight line (Table::TakeFightLines): read in each game, never
+// sent, never put in or back. They are the keys the design found not to be rows (a writer with ExecuteOnce=False the
+// copy runs itself, a one-shot request, a root the copy runs per game) or rows of a later phase, so two players' logs
+// show whether a copy's own value drifts from its owner's (tools/boss_keys_diff.py). Writers named in
+// coord reports/design-boss-sync-adult2.md 'r3 answers' C1.
+inline constexpr std::array kWatchKeys{
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_IsForceModelVisible", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand_ActionState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_IsHideModel", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_IsInvincibleEnable", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_RightHand_ActionState", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsHideModel", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_DungeonBoss_BongoBongo_IsInvincibleEnable", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_SameElementBulletContinuityMaxNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_MoveDir", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_CurrentTargetPosIndex", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_PreTargetPosIndex", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_AttackChainedNum", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledAttackElementFire", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledAttackElementIce", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsTargetUnderField", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsEnabledMoveRushAttack", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsGuardBreakDamageRequest", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganondorf_IsRequestFallBrokenFloor", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganondorf_IsRequestFallAllBrokenFloor", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsRequestedMiddleDemo", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsStartMiddleDemoStartAction", Kind::boolean),
+};
+
+// A watched key is a blackboard s32 or bool and never one of its actor's rows (a row is logged as a row).
+constexpr bool WatchFits() {
+    for (const Key& w : kWatchKeys) {
+        if (w.kind != Kind::s32 && w.kind != Kind::boolean) return false;
+        for (const Key& k : kKeys) {
+            if (k.boss == w.boss && k.id == w.id) return false;
+        }
+    }
+    return true;
+}
+static_assert(WatchFits());
+
+// SH2: every target key of kKeys is one axis of one kAimSlots row (of its own actor, its own axis), and every row's
+// keys are carried kKeys rows.
+constexpr bool AimRowsFit() {
+    for (const Key& k : kKeys) {
+        if (!IsTarget(k.kind)) continue;
+        const auto at = AimAxisOf(k.boss, k.id);
+        const std::uint32_t axis = k.kind == Kind::target_x ? 0 : k.kind == Kind::target_y ? 1 : 2;
+        if (!at || at->axis != axis) return false;
+    }
+    for (const AimSlot& row : kAimSlots) {
+        if (row.slot >= addr::kTargetSlotCount) return false;
+        for (const std::uint32_t id : row.keys) {
+            bool found = false;
+            for (const Key& k : kKeys) found = found || (k.boss == row.actor && k.id == id && IsTarget(k.kind));
+            if (!found) return false;
+        }
+    }
+    return true;
+}
+static_assert(AimRowsFit());
+
 // The keys of one actor, in id order, the wire's: its blackboard keys of kKeys and kCctMoveKey.
 std::vector<Key> KeysOf(std::string_view boss);
+// design-boss-sync-adult2 P0: the keys of kWatchKeys of one actor (its fight line's watched keys).
+std::vector<Key> WatchKeysOf(std::string_view boss);
 
 // The planner, without game memory (tested): which of the old owner's values a game made the owner puts in, in
 // order. Only keys of this boss, each once; a value our game already has is left alone (`ours`: what our blackboard
@@ -305,6 +446,16 @@ struct Member {
     bool runs_own = false;
 };
 
+// design-boss-sync-adult1 r8/r9 (L4): a copy's put-backs of one carried key. back: put back (N); refused: the game's
+// setter left it alone (M); lag: lag pairs (L, a watched key's); catch_up: catch-ups (C, a watched key's).
+// Uncancelled (U) = back - 2 * lag - catch_up.
+struct KeyCounts {
+    std::uint64_t back = 0;
+    std::uint64_t refused = 0;
+    std::uint64_t lag = 0;
+    std::uint64_t catch_up = 0;
+};
+
 struct Counts {
     std::uint64_t handed = 0;    // bosses made ours whose old owner's values were looked at
     std::uint64_t put = 0;       // values put into our blackboard (they differed)
@@ -313,22 +464,62 @@ struct Counts {
     std::uint64_t unread = 0;    // a boss whose blackboard or keys were not found
     std::uint64_t moves = 0;     // row 287: CCT move states put in through the game's change (counted in `put` too)
     std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
+    std::uint64_t aims = 0;           // SH2: a copy's aim slot set to its owner's place (whole places, not axes)
+    std::uint64_t aims_unplaced = 0;  // SH2: owner places left alone: no place in the copy's slot (it aims as its own)
     std::uint64_t copy_back = 0;     // boss-copy-sync: a copy's own value put back to its owner's (not in `put`)
     std::uint64_t copy_refused = 0;  // boss-copy-sync: ... that the game's setter left alone (a locked key)
     std::uint64_t made_ours = 0;        // fix-528 phase 1: a boss made ours (role copy -> owner)
     std::uint64_t made_ours_state = 0;  // fix-528 phase 1: ... with its old owner's move state come
+    // design-boss-sync-adult1 r8 (L4): copy_back / copy_refused / lag / catch-ups by key id, over all entries since
+    // Reset (tests read it; the log's summary is each entry's own, Table::SayCounts).
+    std::map<std::uint32_t, KeyCounts> per_key;
 };
 
 // boss-copy-sync (rows 222, 286, 287): what a COPY puts back. Its own AI runs the owner's moves (the boss table puts
 // them in) but reads and writes its own blackboard: a value of a carried s32 or bool key that differs from the
 // owner's newest is the copy's own write, and is put back to the owner's once it has differed kCopyBackFrames frames
 // (the owner's next samples, 50 ms apart, may still bring the same change: no tug of war with them). Not the CCT move
-// state and not the target place (the copy's body and roll follow the owner's motion, coop_objects), not a key either
+// state and not the target place (the copy's body follows the owner's motion; its aim slot: Aim, SH2), not a key either
 // side did not read. `differ`: the frame each key was first seen differing (updated: keys that agree are dropped);
 // `frame` now. The values due, in key order; a bool as 0 or 1.
 inline constexpr std::uint64_t kCopyBackFrames = 6;
+
+// design-boss-sync-adult1 r7-r9 (L2/L3, logging only): the keys whose EVERY put-back and refusal is noted with its values
+// (own -> owner's, frame) and a number per entry, so a fight's log shows whether a copy chose what its owner chose.
+// Volvagia's held hole: airdive writes it from its own hole choice (QueryVolvagiaGetHolePosNearOrderByInputNumber [62]
+// -> [65]), so a put-back that is neither half of a lag pair nor a catch-up means the copy chose another hole.
+// - lag pair: a put-back within kCopyLagFrames of the last unpaired one of the key that is its exact reverse (own ==
+//   its owner's, owner's == its own): the copy wrote the owner's choice before the owner's sample came (copy ahead).
+// - catch-up: else, the first put-back after the owner's value of the key changed (Receive arms it), while the copy
+//   still held the owner's previous value since that change (a plan reading another value disarms it): the copy had
+//   not chosen yet (copy behind).
+// The copy's own value is taken when the put-back is planned; with a plan pending across frames the copy may write
+// again before the set lands, so a catch-up may read as uncancelled or the reverse, either way rare: the frames in the
+// notes show it (review-design-boss-sync-adult1-r9 CHANGES 2).
+inline constexpr std::array kCopyWatchKeys{KeyId("DungeonBossVolvagia_HoldingAppearHoleIndex")};
+// The owner samples every 50 ms (3 frames at 60 fps); a lag pair closes about kCopyBackFrames + one sample + one-way
+// network after its first half. 60 frames (1 s at 60 fps) covers latency up to about 0.8 s.
+inline constexpr std::uint64_t kCopyLagFrames = 60;
+constexpr bool CopyWatched(std::uint32_t key) {
+    for (const std::uint32_t k : kCopyWatchKeys) {
+        if (k == key) {
+            return true;
+        }
+    }
+    return false;
+}
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
+
+// design-boss-sync-adult2 P0: one boss's fight line, every kFightLineUs while it is walked (owner and copy alike):
+// "<actor> <owner|copy> p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>..."
+// rows: its carried keys (kKeys, CCT move state, target axes) as its game holds them now; watch: its kWatchKeys;
+// back: per row, how often its copy's own write was put back (CopyPlan) since it was first walked. "-": none. Two
+// players' lines diff with tools/boss_keys_diff.py; a row put back more than once a second leaves kKeys (SH1).
+inline constexpr std::uint64_t kFightLineUs = 2'000'000;
+std::string FightLine(const Member& m, std::span<const Key> keys, const BrainState& values,
+                      std::span<const Key> watch, const BrainState& watched,
+                      const std::map<std::uint32_t, std::uint64_t>& back);
 
 class Table {
 public:
@@ -362,6 +553,10 @@ public:
 
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
+    // design-boss-sync-adult2 P0: the fight lines made since the last call (FightLine), logged apart from the notes.
+    std::vector<std::string> TakeFightLines();
+    // The steady clock the fight lines are timed by (tests: their own).
+    void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
     // may go on with a move chosen from the stale ones (CoopBossNative::Table::StateChanged).
     std::vector<std::uint64_t> TakeChanged();
@@ -396,9 +591,38 @@ private:
         // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
         // write: the lock may be over) drops the refused entry, so a lock held only for a while is not kept for good.
         std::map<std::uint32_t, std::int32_t> left_own;
-        bool copy_said = false;          // its first put-back's note
+        // design-boss-sync-adult1 r7 (L1): the keys whose first put-back / first refusal was noted (a watched key's
+        // are all noted, L2).
+        std::set<std::uint32_t> copy_said;
+        std::set<std::uint32_t> refused_said;
+        // r8 (L4): this entry's counts by key, for its summary (SayCounts) when it is forgotten.
+        std::map<std::uint32_t, KeyCounts> key_counts;
+        // r8 (L3): a watched key's own value when its put-back was planned, the last watched put-back, its number.
+        struct CopyWatch {
+            std::uint32_t n = 0;
+            std::int32_t own = 0;
+            std::int32_t owner = 0;
+            std::uint64_t frame = 0;
+            bool paired = false;  // half of a lag pair, or a catch-up: never paired again
+        };
+        std::map<std::uint32_t, std::int32_t> copy_own;
+        std::map<std::uint32_t, CopyWatch> last_watch;
+        std::uint32_t watch_n = 0;
+        // r9 (C): the owner's value of a watched key before its last change, and whether the next put-back may be a
+        // catch-up. A role change clears none of these (a new fight or boss is a new Entry).
+        std::map<std::uint32_t, std::int32_t> owner_prev;
+        std::map<std::uint32_t, bool> catch_up_armed;
+        // design-boss-sync-adult2 P0: its watched keys (WatchKeysOf), found in `blackboard` as `slots` are, and how
+        // often each row's copy write was put back (by key id), for its fight line.
+        std::vector<Slot> watch;
+        std::map<std::uint32_t, std::uint64_t> back_by_key;
+        // SH2: by aim slot, the owner's place its last note named (a note per new place of the owner's: each aim)
+        std::map<std::uint32_t, std::array<std::int32_t, 3>> aim_said;
+        std::uint32_t aim_notes = 0;
     };
     void Note(std::string text);
+    // r8 (L4): one summary note per key of the entry with any count (mutex_ held).
+    void SayCounts(const Entry& e);
     void DropGame();  // (mutex_ held)
     // Finds what the entry carries: its blackboard and its keys in it, and its CCT (false: neither now). Reads only.
     bool Find(CoopPuppet::Guest& guest, Entry& e);
@@ -406,13 +630,21 @@ private:
     // The index of the move state the actor's CCT is in (nothing: no CCT, or a link of its chain is not there).
     static std::optional<std::int32_t> MoveOf(CoopPuppet::Guest& guest, std::uint64_t actor);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e);
-    // Row 361: where the actor's Target slot kRollTargetSlot holds its place (0: no component, or no place in it).
-    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor);
+    static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e, std::span<const Slot> slots);
+    // design-boss-sync-adult2 P0: the entry's fight line, when its blackboard holds a row or a watched key.
+    void FightLineOf(CoopPuppet::Guest& guest, Entry& e);
+    // Row 361: where the actor's Target slot `slot` holds its place (0: no component, or no place in it).
+    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
+    // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
+    void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by actor
     Counts counts_{};
     std::vector<std::string> notes_;
+    std::vector<std::string> fight_lines_;           // (TakeFightLines)
+    CoopEvery::Every fight_every_{kFightLineUs};     // design-boss-sync-adult2 P0
+    std::uint64_t (*clock_)() = CoopEvery::NowUs;
     std::vector<std::uint64_t> changed_;  // (TakeChanged)
     std::uint64_t main_base_ = 0;
     std::uint64_t block_ = 0;

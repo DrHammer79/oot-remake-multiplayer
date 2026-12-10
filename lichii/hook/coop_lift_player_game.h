@@ -40,14 +40,31 @@ bool OurInputOff();
 // throw-fable-2: thrown, flying and out of the carrier's hands: our Link's buttons are NOT held off (its sticks are):
 // the game's own jump attack out of Fall. Only meaningful while OurInputOff(). Any thread.
 bool OurFlightButtons();
+// design-carry-free-actions P1, any thread: our Link is held in the carrier's hands and free to act (its items, sword
+// and shield; it never moves: CoopLiftPlayer::HeldVerb at the action-verb wrap). CoopLiftPlayer::HeldFreeRule without
+// its menu term: the hookshot sites add CoopPauseWorld::OurInputOff. Always on (P3 removed the P1-P2 kill switch).
+bool HeldFree();
+// LICHII_COOP_CARRY_FREE_AIMSTICK=1 (off by default; design N5): the move stick passes while our held Link aims
+// (CoopLiftPlayer::AimStickPass), and then is no struggle (CoopLiftPlayer::StruggleMask). Any thread.
+bool CarryFreeAimStick();
+// Game threads (the action-verb wrap): one main-slot ask of our held Link and what HeldVerb made of it; counted, the
+// present thread logs each passed verb once per hold and the counts at the hold's end.
+void NoteHeldAsk(std::int32_t asked, CoopLiftPlayer::HeldAsk what, std::int32_t main_now);
+// Game threads: the input-off wrap (wrap 18) ran for a check while our Link was held free (expected never: it is dead).
+void NoteHeldWrap18();
 
 
-// Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose
-// (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Off, or not lifted: unchanged.
-void CarriedPose(std::optional<coop::host::PlayerReading>& reading);
+// Read()'s step (coop_hook.cpp): the probe of what our lifted Link plays (logged once per change). The reading is
+// sent unchanged (design-carry-free-actions P3: no carried mark any more; its copies play what it plays).
+void CarriedPose(const std::optional<coop::host::PlayerReading>& reading);
 
-// Any thread: our Link is lifted now (CarriedPose gives its reading the carried pose). Off: false.
+// Any thread: our Link is lifted now (asked yes, not thrown). Off: false.
 bool Carried();
+
+// fix-carry-hookshot-pull, game thread (coop_objects.cpp HookStateCaller): our held Link's hook state as the game's own
+// query answered it this frame (CoopLiftPlayer::hook_state), or none (not read, not carried, not the shot). The lift
+// frame reads it while fresh (InputOffFresh) and frees the carry when the hook pulls (CoopLiftPlayer::HookPulls).
+void SetOurHookState(std::optional<std::int32_t> state);
 
 // Break free (coop_lift_player.h Victim::Struggle): player 1's struggle bits (face buttons and the stick's four
 // directions) at each pad read, from hos_coop_pad (any thread). Counts new presses only while our Link is lifted.

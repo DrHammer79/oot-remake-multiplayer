@@ -48,6 +48,30 @@ once from Desktop Mode (step 3) when a friend has a newer version. A kit older t
 one start file, `start-squadala.sh`: the update moves your menu entry and Steam entry over to it (if Steam was open,
 restart it once).
 
+## With your Longshot 4
+
+A kit made for Longshot 4 (it has `scripts/squadala-builders.json`) puts Squadala beside your own Longshot 4 instead of
+building the older game described on the rest of this page. **Your Longshot is only read, never changed.**
+
+- It looks for your Longshot (its launcher install first; from a terminal it can ask you for the folder). With none, or
+  another version, Squadala downloads its own copy of the program.
+- Squadala lives in `~/.local/share/squadala` (or `$SQUADALA_HOME`): the program and the co-op files in
+  `longshot-<version>/`, its own profile and saves in `profile/`. It uses Longshot's build cache, so a game you already
+  built there is mostly reused.
+- Saves are copied once: from this kit's older game (`data/game`) when it has one, else from your Longshot profile.
+  Both stay as they are.
+- `--rebuild` repairs: the game is built again where needed and Longshot checks every file of the game folder (a damaged
+  file is put back). The downloaded program is kept as long as it is whole.
+- The **puppet pack** (how you see the other players' Link) is made from your game file before the build, into your Squadala
+  profile's `mods/coop-puppet` (1 to 4 minutes; with the Character Select mod about 20 minutes the first time, its voices
+  need `numpy` for python3). It is made again when the pack tool or the Character Select characters change, or with
+  `bash start-squadala.sh --pack`, which makes it and builds the game with it, without starting the game. It is also
+  made again when a file in it is missing. Without python3 the other players show as their names without a Link. Each
+  start switches it on if it is not on yet; if you switch it off in the Mods tab it stays off.
+  `--game <your .nup>` names the game file. `--dlss` and `--fsr4` do nothing there yet.
+- To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
+  (keep `squadala/profile/saves` if you want your saves).
+
 ## If something goes wrong
 
 The terminal says what happened and what to do. Common ones:
@@ -71,7 +95,7 @@ the bot takes a `.zip` only.
 
 ## Discord status
 
-As on Windows ([setup.md, "Discord status"](setup.md#discord-status)): with Discord running (also the Flatpak or Snap one), it shows **Playing Squadala!**; the game's Insert menu row **Discord status** turns it off. The kit writes its lines into `data/game/longshot_options.ini`.
+As on Windows ([setup.md, "Discord status"](setup.md#discord-status)): with Discord running (also the Flatpak or Snap one), it shows **Playing Squadala!**; to turn it off with a Longshot 4 kit, add the line `discord_status = 0` to `~/.local/share/squadala/longshot-<version>/squadala/coop.ini` (under `$SQUADALA_HOME` if you set it). With the older game, the game's Insert menu row **Discord status** turns it off, and the kit writes its lines into `data/game/longshot_options.ini`.
 
 ## NVIDIA DLSS
 

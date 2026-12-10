@@ -500,6 +500,38 @@ private:
     std::uint64_t sent_us_ = 0;
 };
 
+// design-interactions-smooth P4: the ring on the reviver's screen. The downed game counts the hold and tells it in
+// DBNO_STATE (kStateSendRevivingUs), so a ring drawn from those alone started ~RTT + 100 ms after the press. While we
+// hold, the ring counts here from the first held frame (the frame of our first DBNO_REVIVE) at the downed game's pace
+// (Rules::ReviveUs); each new DBNO_STATE pulls it: a larger downed value is taken, a smaller one by more than
+// kRingLeadMax is eased to in kRingEaseUs (a revive the downed game does not count, e.g. it took another reviver: its
+// value for us is 0); the local count never runs past the downed value by more than kRingLeadMax (5 s hold: 0.75 s,
+// well over RTT + the 0.1 s state period). Not holding: the downed value only.
+inline constexpr float kRingLeadMax = 0.15f;
+inline constexpr std::uint64_t kRingEaseUs = 200'000;
+
+class ReviveRing {
+public:
+    // Each frame on the reviver. `target`/`holding`: Reviver::Out. `told`: the downed game's share for us (its
+    // DBNO_STATE progress when it names us the reviver, else 0); `told_at_us`: when that DBNO_STATE came
+    // (Roster::Entry::at_us; 0 none). Returns the ring, 0 to 1.
+    float Frame(std::uint64_t now_us, std::uint8_t target, bool holding, std::uint64_t revive_us, float told,
+                std::uint64_t told_at_us);
+    void Reset();
+
+private:
+    std::uint8_t target_ = 0;
+    bool holding_ = false;
+    float shown_ = 0.0f;
+    std::uint64_t last_us_ = 0;
+    std::uint64_t told_at_us_ = 0;
+    bool easing_ = false;
+    bool stalled_ = false;  // eased down: no own count until the downed value rises
+    float ease_from_ = 0.0f;
+    float ease_to_ = 0.0f;
+    std::uint64_t ease_start_us_ = 0;
+};
+
 // --- The pad ---
 
 // Switch pad bits (nn::hid::NpadButton) the rules name.
@@ -533,6 +565,13 @@ inline constexpr std::int32_t kCrawlStickPercent = 30;
 // and the left stick (held to a slow walk unless `game_crawl`). No items, no
 // sword, no roll.
 Pad DownedPad(const Pad& in, bool game_crawl = false);
+// U13 (report 530): a player downed with the free Ocarina out. The game's event for it runs until the Ocarina is put
+// away, and its put-away is B, which DownedPad keeps from the game: the Ocarina stayed open for the whole down. Here
+// the game gets DownedPad plus B pressed kOcarinaPutAwayHeld reads of every kOcarinaPutAwayPeriod (a press the game
+// sees as new each time), `read` counting the pad reads since the Ocarina down began (0 = the first).
+inline constexpr std::uint32_t kOcarinaPutAwayPeriod = 8;
+inline constexpr std::uint32_t kOcarinaPutAwayHeld = 3;
+Pad DownedOcarinaPad(const Pad& in, std::uint32_t read);
 // What it gets from a spectating player: the pause buttons and the camera
 // stick; Link does not move (A, the switch button, is ours).
 Pad SpectatorPad(const Pad& in);

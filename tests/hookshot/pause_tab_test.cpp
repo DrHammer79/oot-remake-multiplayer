@@ -444,115 +444,6 @@ TEST_CASE("pause tab: the probe logs a screen's first update, its first second's
     CHECK(p.Seen(Blocker(2), 0).empty());
 }
 
-TEST_CASE("pause tab (0.11.9): five fixed entries, each opening its own view, whatever co-op is doing") {
-    Session idle;
-    Session joined;
-    joined.in_one = true;
-    Session hosting_no_code;
-    hosting_no_code.hosting = hosting_no_code.in_one = true;
-    Session hosting = hosting_no_code;
-    hosting.code = true;
-
-    for (const Session& s : {idle, joined, hosting_no_code, hosting}) {
-        CHECK(ActionFor(kRowFind, s) == RowAction::kViewLan);
-        CHECK(ActionFor(kRowHost, s) == RowAction::kViewHost);
-        CHECK(ActionFor(kRowJoin, s) == RowAction::kViewJoin);
-        CHECK(ActionFor(kRowPlayers, s) == RowAction::kViewPlayers);   // (every entry opens: "just you" too)
-        CHECK(ActionFor(kRowSettings, s) == RowAction::kViewMenu);
-        CHECK(ActionFor(-1, s) == RowAction::kNone);              // (no row under the cursor)
-        CHECK(ActionFor(kRows, s) == RowAction::kNone);
-        for (int row = 0; row < kRows; ++row) CHECK(ActionFor(row, s) != RowAction::kNone);
-    }
-    // Co-op failed: the Host entry shows why (the Session view, which starts hosting again).
-    Session failed;
-    failed.failed = true;
-    CHECK(ActionFor(kRowHost, failed) == RowAction::kViewSession);
-    // A guest the host could not reach: the Join entry copies this game's answer code (co-op's menu's Copy answer).
-    Session waiting;
-    waiting.in_one = waiting.wait_host = true;
-    CHECK(ActionFor(kRowJoin, waiting) == RowAction::kCopyAnswer);
-    // Each has words for the log.
-    for (RowAction a : {RowAction::kNone, RowAction::kOpenMain, RowAction::kCopyCode, RowAction::kAllow,
-                        RowAction::kHost, RowAction::kConfirmLeave, RowAction::kViewHost}) {
-        CHECK(std::string(ActionWords(a)).size() > 3);
-    }
-}
-
-TEST_CASE("pause tab (0.11.9): the Host view: Start hosting alone, the game's code, Let in, details and Stop hosting") {
-    Session idle;
-    CHECK(ActionFor(View::kHost, 0, idle) == RowAction::kHost);
-    CHECK(ActionFor(View::kHost, 1, idle) == RowAction::kViewHostSettings);   // (Co-op settings at its host rows)
-    CHECK(ActionFor(View::kHost, 2, idle) == RowAction::kNone);
-    CHECK(ActionFor(View::kHost, kRows - 1, idle) == RowAction::kBack);
-    Session host;
-    host.hosting = host.in_one = true;
-    CHECK(ActionFor(View::kHost, 0, host) == RowAction::kViewSession);   // (the code still coming)
-    host.code = true;
-    CHECK(ActionFor(View::kHost, 0, host) == RowAction::kCopyCode);
-    CHECK(ActionFor(View::kHost, 1, host) == RowAction::kViewLetIn);     // (nobody asks: the view says so)
-    CHECK(ActionFor(View::kHost, 2, host) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kHost, kHostRowStop, host) == RowAction::kConfirmLeave);
-    Session guest;
-    guest.in_one = true;
-    CHECK(ActionFor(View::kHost, 0, guest) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kHost, 1, guest) == RowAction::kViewJoin);     // (leave there first)
-
-    SessionView v;
-    CHECK(RowTexts(View::kHost, v) == std::vector<std::string>{"Start hosting", "Host settings", "", "", "Back"});
-    v.s.hosting = v.s.in_one = v.s.code = v.s.invite = true;
-    v.players = 1;
-    CHECK(RowTexts(View::kHost, v) ==
-          std::vector<std::string>{"Copy invite code", "Let in: answer code", "Session details", "Stop hosting", "Back"});
-    v.s.invite = false;
-    v.room = "forest-gang";
-    CHECK(RowTexts(View::kHost, v)[0] == "Room: forest-gang");
-    CHECK(RowTexts(View::kHost, v)[1] == "Nobody asks to join");
-    v.asking = {"Saria"};
-    v.s.asking = true;
-    CHECK(RowTexts(View::kHost, v)[1] == "Let in Saria");
-    v.asking = {"Saria", "Mido", "Darunia"};
-    CHECK(RowTexts(View::kHost, v)[1] == "Let in Saria (+2)");
-    v.confirm_leave = true;
-    CHECK(RowTexts(View::kHost, v)[kHostRowStop] == "A again: stop hosting");
-    v.confirm_click = true;   // (the first a click: the second one too)
-    CHECK(RowTexts(View::kHost, v)[kHostRowStop] == "Click again to stop");
-    SessionView starting;   // (the page's own Host, still starting)
-    starting.s.in_one = starting.s.hosting = true;
-    starting.connecting = true;
-    CHECK(RowTexts(View::kHost, starting)[0] == "Starting to host...");
-    CHECK(RowTexts(View::kHost, starting)[kHostRowStop] == "Stop hosting");
-    CHECK(RowTexts(View::kLetIn, v).back() == "Back");
-}
-
-TEST_CASE("pause tab (0.11.9): the Join view in a friend's game: its details and Leave, a host goes to its game") {
-    Session guest;
-    guest.in_one = true;
-    CHECK(ActionFor(View::kJoin, 0, guest) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kJoin, kJoinRowLeave, guest) == RowAction::kConfirmLeave);
-    CHECK(ActionFor(View::kJoin, 2, guest) == RowAction::kNone);
-    Session waiting = guest;
-    waiting.wait_host = true;
-    CHECK(ActionFor(View::kJoin, 0, waiting) == RowAction::kCopyAnswer);
-    Session launcher;
-    launcher.by_launcher = true;
-    CHECK(ActionFor(View::kJoin, kJoinRowLeave, launcher) == RowAction::kConfirmLeave);   // (left here too)
-    Session host;
-    host.hosting = host.in_one = true;
-    CHECK(ActionFor(View::kJoin, 0, host) == RowAction::kViewHost);
-    CHECK(ActionFor(View::kJoin, 1, host) == RowAction::kNone);
-
-    SessionView g;
-    g.s.in_one = true;
-    CHECK(RowTexts(View::kJoin, g) == std::vector<std::string>{"Session details", "Leave the game", "", "", "Back"});
-    g.confirm_leave = true;
-    CHECK(RowTexts(View::kJoin, g)[kJoinRowLeave] == "A again: leave");
-    g.confirm_click = true;
-    CHECK(RowTexts(View::kJoin, g)[kJoinRowLeave] == "Click again to leave");
-    SessionView h;
-    h.s.in_one = h.s.hosting = true;
-    CHECK(RowTexts(View::kJoin, h)[0] == "Hosting: open Your game");
-}
-
 TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width") {
     SessionView idle;
     CHECK(RowTexts(idle) ==
@@ -592,17 +483,8 @@ TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width
     turned.turned_away = "full";
     CHECK(RowTexts(turned)[kRowJoin] == "Turned away");
 
-    // A long room name is cut at a UTF-8 character's start, with "..." (the Host view's first row).
-    host.asking.clear();
-    host.room = std::string(30, 'a') + "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9";
-    const std::string cut = RowTexts(View::kHost, host)[0];
-    CHECK(cut.size() <= kRowChars);
-    CHECK(cut.substr(cut.size() - 3) == "...");
-    CHECK((static_cast<unsigned char>(cut[cut.size() - 4]) & 0xc0) != 0xc0);   // (no lead byte left alone)
     for (const SessionView& v : {idle, host, guest, joining, w, starting, fv, turned}) {
         for (const std::string& r : RowTexts(v)) CHECK(r.size() <= kRowChars);
-        for (const std::string& r : RowTexts(View::kHost, v)) CHECK(r.size() <= kRowChars);
-        for (const std::string& r : RowTexts(View::kJoin, v)) CHECK(r.size() <= kRowChars);
     }
 }
 
@@ -677,116 +559,16 @@ TEST_CASE("pause tab: co-op that came with the game's start, and a failed Host, 
     // (the launcher rule, as co-op's menu: Host.bat / Join.bat / coop.ini co-op is not started or stopped here)
     Session launcher;
     launcher.by_launcher = launcher.in_one = true;
-    CHECK(ActionFor(View::kHost, 0, launcher) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kJoin, kJoinRowLeave, launcher) == RowAction::kConfirmLeave);   // (left there, after a second A)
     launcher.in_one = false;   // (not connected yet: still not Host)
-    CHECK(ActionFor(View::kHost, 0, launcher) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kJoin, kJoinRowLeave, launcher) == RowAction::kConfirmLeave);
     SessionView lv;
     lv.s = launcher;
     CHECK(RowTexts(lv)[kRowJoin] == "Your game");
-    CHECK(RowTexts(View::kJoin, lv)[kJoinRowLeave] == "Leave the game");
-    lv.confirm_leave = true;
-    CHECK(RowTexts(View::kJoin, lv)[kJoinRowLeave] == "A again: leave");
-    // A Host (or Join) that failed: the row says so (why: the details list), and A shows the Session view.
+    // A Host (or Join) that failed: the row says so (why: the details list).
     Session failed;
     failed.failed = true;
-    CHECK(ActionFor(kRowHost, failed) == RowAction::kViewSession);
     SessionView fv;
     fv.s = failed;
     CHECK(RowTexts(fv)[kRowHost] == "Co-op failed: why");
-}
-
-TEST_CASE("pause tab: a second A (Leave, Kick, Ban) is waited for only while the cursor stays on its row") {
-    CHECK(KeepConfirm(true, kHostRowStop, kHostRowStop));
-    CHECK_FALSE(KeepConfirm(true, 1, kHostRowStop));
-    CHECK_FALSE(KeepConfirm(true, -1, kHostRowStop));
-    CHECK_FALSE(KeepConfirm(true, -1, -1));       // (nothing waited for)
-    CHECK(KeepConfirm(true, 2, 2));               // (Kick, on the host's controls)
-    CHECK_FALSE(KeepConfirm(false, kHostRowStop, kHostRowStop));   // (System back: no second A waited for)
-}
-
-TEST_CASE("pause tab: row 365: on the - menu's tab of ours the second A is waited for while its cursor stays on the row") {
-    // (rc17f: - menu > Multiplayer > Your game > Leave the game: every update without the + page dropped the wait)
-    CHECK(KeepConfirmMinus(0, kJoinRowLeave, false, kJoinRowLeave, false));    // (Leave, Multiplayer tab)
-    CHECK(KeepConfirmMinus(1, kHostRowStop, false, kHostRowStop, false));      // (Stop hosting, Lobby tab)
-    CHECK(KeepConfirmMinus(0, 2, false, 2, false));                            // (Kick)
-    CHECK(KeepConfirmMinus(0, 3, false, 3, false));                            // (Ban)
-    CHECK_FALSE(KeepConfirmMinus(0, 0, false, kJoinRowLeave, false));          // (the cursor left the row)
-    CHECK_FALSE(KeepConfirmMinus(0, kJoinRowLeave, true, kJoinRowLeave, false));   // (the cursor in the list)
-    CHECK_FALSE(KeepConfirmMinus(-1, kJoinRowLeave, false, kJoinRowLeave, false)); // (no tab of ours: menu closed / Map)
-    CHECK_FALSE(KeepConfirmMinus(0, -1, false, -1, false));                    // (nothing waited for)
-    CHECK(KeepConfirmMinus(0, 0, false, kJoinRowLeave, true));                 // (a click's: until its time)
-    CHECK_FALSE(KeepConfirmMinus(-1, 0, false, kJoinRowLeave, true));          // (a click's, the tab gone)
-}
-
-TEST_CASE("pause tab: the rows' own views: Players, Let in and Join on the same five rows, Back last") {
-    Session idle;
-    Session host;
-    host.hosting = host.in_one = host.code = true;
-    // Players: who is in, one a row; only Back acts.
-    SessionView pv;
-    pv.s.in_one = true;
-    pv.names = {"dauro (you)", "Saria (host)"};
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"dauro (you)", "Saria (host)", "", "Chat", "Back"});
-    pv.names = {"a", "b", "c", "d", "e", "f"};   // (in a session row 3 is Chat: two a page and the turn, row 340)
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"a", "b", "More players (1/3)", "Chat", "Back"});
-    SessionView none;
-    CHECK(RowTexts(View::kPlayers, none)[0] == "Not in a session");
-    CHECK(RowTexts(View::kPlayers, none)[kPlayersRowChat].empty());   // (solo: no Chat row)
-    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kPlayers, r, idle) == RowAction::kNone);
-    for (int r = 0; r < kPlayersRowChat; ++r) CHECK(ActionFor(View::kPlayers, r, host) == RowAction::kNone);
-    CHECK(ActionFor(View::kPlayers, kPlayersRowChat, host) == RowAction::kViewChat);
-    CHECK(ActionFor(View::kPlayers, kRows - 1, host) == RowAction::kBack);
-    // Let in: the oldest who asks, Let in (/allow) or Refuse (/deny); nobody: nothing to press.
-    CHECK(ActionFor(View::kLetIn, 0, host) == RowAction::kNone);
-    host.asking = true;
-    CHECK(ActionFor(View::kLetIn, 0, host) == RowAction::kAllow);
-    CHECK(ActionFor(View::kLetIn, 1, host) == RowAction::kDeny);
-    CHECK(ActionFor(View::kLetIn, 2, host) == RowAction::kNone);
-    CHECK(ActionFor(View::kLetIn, kRows - 1, host) == RowAction::kBack);
-    SessionView lv;
-    lv.s = host;
-    CHECK(RowTexts(View::kLetIn, lv)[0] == "Nobody asks to join");
-    lv.asking = {"Mido", "Darunia"};
-    CHECK(RowTexts(View::kLetIn, lv) == std::vector<std::string>{"Let in Mido", "Refuse Mido", "+1 more ask", "", "Back"});
-    // Join: the clipboard's code, a room name and its password typed on their rows, then that room (or the last game
-    // again while no room name is typed); never from inside a session.
-    CHECK(ActionFor(View::kJoin, 0, idle) == RowAction::kJoinPaste);
-    CHECK(ActionFor(View::kJoin, 1, idle) == RowAction::kTypeRoom);
-    CHECK(ActionFor(View::kJoin, 3, idle) == RowAction::kNone);   // (no last game kept, no room name)
-    Session again = idle;
-    again.rejoin = true;
-    CHECK(ActionFor(View::kJoin, 3, again) == RowAction::kRejoin);
-    CHECK(ActionFor(View::kJoin, 2, idle) == RowAction::kTypePassword);
-    CHECK(ActionFor(View::kJoin, kRows - 1, idle) == RowAction::kBack);
-    Session in_one;
-    in_one.in_one = in_one.rejoin = true;
-    // (0.11.9: in a session the Join view is that session's: its details and Leave, nobody joins from inside it)
-    CHECK(ActionFor(View::kJoin, 0, in_one) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kJoin, 1, in_one) == RowAction::kConfirmLeave);
-    CHECK(ActionFor(View::kJoin, 2, in_one) == RowAction::kNone);
-    CHECK(ActionFor(View::kJoin, 3, in_one) == RowAction::kNone);
-    Session launcher;
-    launcher.by_launcher = launcher.rejoin = true;
-    CHECK(ActionFor(View::kJoin, 0, launcher) == RowAction::kViewSession);
-    SessionView jv;
-    jv.s = again;
-    jv.rejoin_host = "Saria";
-    CHECK(RowTexts(View::kJoin, jv) == std::vector<std::string>{"Paste code and join", "Room or IP: A to type",
-                                                               "Password: A to type", "Join Saria again", "Back"});
-    // The main view is the five rows; out of range is nothing.
-    CHECK(ActionFor(View::kMain, kRowPlayers, idle) == ActionFor(kRowPlayers, idle));
-    CHECK(RowTexts(View::kMain, none) == RowTexts(none));
-    CHECK(ActionFor(View::kJoin, -1, idle) == RowAction::kNone);
-    CHECK(ActionFor(View::kLetIn, kRows, host) == RowAction::kNone);
-    for (View w : {View::kPlayers, View::kLetIn, View::kJoin}) {
-        for (const std::string& r : RowTexts(w, lv)) CHECK(r.size() <= kRowChars);   // ("": not shown)
-    }
-    for (RowAction a : {RowAction::kViewPlayers, RowAction::kViewLetIn, RowAction::kViewJoin, RowAction::kBack,
-                        RowAction::kDeny, RowAction::kJoinPaste, RowAction::kRejoin}) {
-        CHECK(std::string(ActionWords(a)).size() > 3);
-    }
 }
 
 TEST_CASE("pause tab: in a view, B goes back to the five rows instead of leaving the page") {
@@ -850,108 +632,12 @@ TEST_CASE("pause tab: a screen update nested on the same thread is told so, othe
     CHECK_FALSE(after.Nested());
 }
 
-TEST_CASE("pause tab: the Session view: the host's lines to copy, a guest's host, why co-op failed") {
-    // The host: its players, the room (or invite code) and the same-network and VPN lines to copy; Back last.
-    Session host;
-    host.hosting = host.in_one = host.code = true;
-    CHECK(ActionFor(View::kSession, 0, host) == RowAction::kNone);
-    CHECK(ActionFor(View::kSession, 1, host) == RowAction::kCopyCode);
-    CHECK(ActionFor(View::kSession, 2, host) == RowAction::kCopyLan);
-    CHECK(ActionFor(View::kSession, 3, host) == RowAction::kCopyVpn);
-    CHECK(ActionFor(View::kSession, kRows - 1, host) == RowAction::kBack);
-    host.code = false;   // (the code still coming: nothing to copy yet)
-    CHECK(ActionFor(View::kSession, 1, host) == RowAction::kNone);
-    SessionView hv;
-    hv.s = host;
-    hv.players = 3;
-    CHECK(RowTexts(View::kSession, hv) == std::vector<std::string>{"Hosting: 3 players", "Room: coming...",
-                                                                    "Copy network address", "Copy VPN address", "Back"});
-    hv.s.code = true;
-    hv.room = "forest-gang";
-    hv.note = "Copied the room name";   // (what the last copy did, on the row the player looks at)
-    CHECK(RowTexts(View::kSession, hv)[0] == "Copied the room name");
-    CHECK(RowTexts(View::kSession, hv)[1] == "Copy room: forest-gang");
-    hv.note.clear();
-    hv.players = 1;
-    CHECK(RowTexts(View::kSession, hv)[0] == "Hosting: just you");
-    // Its join password: the first row shows it on the details list or hides it (a new one is typed from the list's
-    // Join password line); the other rows keep their copies.
-    hv.s.has_password = host.has_password = true;
-    CHECK(ActionFor(View::kSession, 0, host) == RowAction::kShowPassword);
-    CHECK(RowTexts(View::kSession, hv)[0] == "Show join password");
-    CHECK(ActionFor(View::kSession, 2, host) == RowAction::kCopyLan);
-    CHECK(ActionFor(View::kSession, kRows - 1, host) == RowAction::kBack);
-    CHECK(RowTexts(View::kPassword, hv) ==
-          std::vector<std::string>{"Show join password", "Change join password", "", "", "Back"});
-    CHECK(ActionFor(View::kPassword, 0, host) == RowAction::kShowPassword);
-    CHECK(ActionFor(View::kPassword, 1, host) == RowAction::kChangePassword);
-    CHECK(ActionFor(View::kPassword, 2, host) == RowAction::kNone);
-    CHECK(ActionFor(View::kPassword, kRows - 1, host) == RowAction::kBack);
-    CHECK(BackOf(View::kPassword) == View::kSession);
-    hv.host_password = "ABCDEFGHJKLMNPQRSTUV";
-    hv.s.password_shown = host.password_shown = true;
-    CHECK(RowTexts(View::kPassword, hv)[0] == "Hide join password");
-    CHECK(DetailLines(View::kPassword, hv)[0].name == "Hosting");   // (the password on the details list there too)
-    Session guest_pw;   // (not hosting: nothing to show or change)
-    guest_pw.in_one = true;
-    CHECK(ActionFor(View::kPassword, 1, guest_pw) == RowAction::kNone);
-    hv.s.password_shown = host.password_shown = false;
-    hv.host_password.clear();
-    // The Host view's code row says what its copy did too.
-    hv.note = "No clipboard here";
-    CHECK(RowTexts(View::kHost, hv)[0] == "No clipboard here");
-
-    // A guest: whose game, how many, Resync from host when its game can take the host's save, co-op's hint.
-    Session guest;
-    guest.in_one = true;
-    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kSession, r, guest) == RowAction::kNone);
-    guest.can_resync = true;
-    CHECK(ActionFor(View::kSession, 3, guest) == RowAction::kResync);
-    SessionView gv;
-    gv.s = guest;
-    gv.host_name = "Saria";
-    gv.players = 2;
-    // (how many, and co-op's hint: on the details list; rows with nothing on them are not shown)
-    CHECK(RowTexts(View::kSession, gv) == std::vector<std::string>{"Joined Saria", "", "", "Resync from host", "Back"});
-    gv.why = "Voice chat is off";
-    CHECK(RowTexts(View::kSession, gv)[2].empty());
-    // A guest the host could not reach: its answer code to copy.
-    Session waiting;
-    waiting.in_one = waiting.wait_host = true;
-    CHECK(ActionFor(View::kSession, 1, waiting) == RowAction::kCopyAnswer);
-    SessionView wv;
-    wv.s = waiting;
-    wv.connecting = true;
-    CHECK(RowTexts(View::kSession, wv)[0] == "Waiting for the host");
-    CHECK(RowTexts(View::kSession, wv)[1] == "Copy answer code");
-
-    // Failed: Host again (not for co-op that came with the game's start); why is on the details list.
-    Session failed;
-    failed.failed = true;
-    CHECK(ActionFor(View::kSession, 3, failed) == RowAction::kHost);
-    CHECK(ActionFor(View::kSession, 1, failed) == RowAction::kNone);
-    SessionView fv;
-    fv.s = failed;
-    fv.why = "The port 27015 is in use by another program: close it, or pick another port in coop.ini";
-    CHECK(RowTexts(View::kSession, fv) == std::vector<std::string>{"Co-op failed", "", "", "Host again", "Back"});
-    fv.s.by_launcher = true;
-    CHECK(ActionFor(View::kSession, 3, fv.s) == RowAction::kNone);
-    CHECK(RowTexts(View::kSession, fv)[3].empty());
-    fv.s.by_launcher = false;
-    SessionView idle;
-    CHECK(RowTexts(View::kSession, idle)[0] == "Not in a session");
-    for (const SessionView& v : {hv, gv, wv, fv, idle}) {
-        CHECK(!RowTexts(View::kSession, v)[0].empty());   // (the first row always says something: the cursor lands there)
-        for (const std::string& r : RowTexts(View::kSession, v)) CHECK(r.size() <= kRowChars);
-    }
-}
-
 TEST_CASE("pause tab: the details list on the right: the session, why co-op failed, the release") {
     // In no session: the header says so, auto-rejoin, and the release last (its brand left off).
     SessionView idle;
     idle.version = "Squadala! v0.11.6";
     idle.s.auto_rejoin = true;
-    std::vector<ListLine> d = DetailLines(View::kMain, idle);
+    std::vector<ListLine> d = DetailLines(idle);
     REQUIRE(d.size() == static_cast<std::size_t>(kListRows));
     CHECK(d[0].name == "Not in a session");
     CHECK(d[0].value.empty());   // (the header: no value box)
@@ -966,12 +652,9 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     CHECK(d[5].name.empty());
     idle.room_name = "kokiri";
     idle.s.list_room = true;
-    CHECK(DetailLines(View::kMain, idle)[1].value == "kokiri");
-    CHECK(DetailLines(View::kMain, idle)[2].value == "On");
-    CHECK(DetailLines(View::kSession, idle)[0].name == "Not in a session");   // (the same on the Session view)
-    for (View w : {View::kPlayers, View::kLetIn, View::kLan}) {   // (row 339b: the Host and Join views have their card)
-        for (const ListLine& l : DetailLines(w, idle)) CHECK(l.name.empty());   // (none on the other views)
-    }
+    CHECK(DetailLines(idle)[1].value == "kokiri");
+    CHECK(DetailLines(idle)[2].value == "On");
+    CHECK(DetailLines(idle)[0].name == "Not in a session");   // (the same on the Session view)
     // Failed: why as lines of text (no value) on the free lines, the release kept on the last.
     SessionView fv;
     fv.s.failed = true;
@@ -979,7 +662,7 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     fv.why = "no answer from the relay 127.0.0.1:27530: is the address right, and is the relay running? (a relay from "
              "before room names does not answer room names: ask the host for the join code; a relay behind a "
              "firewall needs its UDP port open to the internet, and a relay on this PC needs the port forwarded)";
-    d = DetailLines(View::kMain, fv);
+    d = DetailLines(fv);
     CHECK(d[0].name == "Co-op failed");
     CHECK(d[1].name.rfind("no answer from the relay", 0) == 0);
     // (lines with no value: the hidden value box's room too, row 139)
@@ -994,7 +677,7 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     // (it needs every line: the release gives its line up, and the rest is cut)
     CHECK(d[kListRows - 1].name.substr(d[kListRows - 1].name.size() - 3) == "...");
     fv.why = "The port 27015 is in use";   // (a short one: the release on the line after it)
-    d = DetailLines(View::kMain, fv);
+    d = DetailLines(fv);
     CHECK(d[1].name == "The port 27015 is in use");
     CHECK(d[2].name == "Release");
     // Hosting: the room, how many, the join password (hidden until asked, then in fives), who asks.
@@ -1002,7 +685,7 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     hv.s.hosting = hv.s.in_one = hv.s.code = hv.s.has_password = true;
     hv.room = "forest-gang";
     hv.players = 2;
-    d = DetailLines(View::kSession, hv);
+    d = DetailLines(hv);
     CHECK(d[0].name == "Hosting");
     CHECK(d[1].name == "Room");
     CHECK(d[1].value == "forest-gang");
@@ -1011,13 +694,13 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     CHECK(d[3].value == "Hidden");
     CHECK(d[4].name.empty());   // (nobody asks: the Let in row says so)
     hv.asking = {"Mido"};
-    d = DetailLines(View::kSession, hv);
+    d = DetailLines(hv);
     CHECK(d[4].name == "Asking to join");
     CHECK(d[4].value == "1");
     hv.asking.clear();
     hv.s.password_shown = true;
     hv.host_password = "ABCDEFGHJKLMNPQRSTUV";
-    d = DetailLines(View::kSession, hv);
+    d = DetailLines(hv);
     CHECK(d[3].value == "ABCDE FGHJK");
     CHECK(d[4].name == " ");
     CHECK(d[4].value == "LMNPQ RSTUV");
@@ -1032,7 +715,7 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     gv.host_name = "Saria";
     gv.players = 3;
     gv.why = "Voice chat is off";
-    d = DetailLines(View::kMain, gv);
+    d = DetailLines(gv);
     CHECK(d[0].name == "In a session");
     CHECK(d[1].name == "Host");
     CHECK(d[1].value == "Saria");
@@ -1047,16 +730,16 @@ TEST_CASE("pause tab: the details list: who can reach a host, the router in word
     hv.s.hosting = hv.s.in_one = hv.s.has_password = true;
     hv.version = "Squadala! v0.11.7";
     hv.players = 1;
-    CHECK(DetailLines(View::kMain, hv)[0].value == "Starting...");
+    CHECK(DetailLines(hv)[0].value == "Starting...");
     hv.s.invite = hv.s.code = true;
-    std::vector<ListLine> d = DetailLines(View::kMain, hv);
+    std::vector<ListLine> d = DetailLines(hv);
     CHECK(d[0].name == "Hosting");
     CHECK(d[0].value == "Online");
     // The router kept its port shut: a line of ours for it and one hint line, the release still on the last.
     hv.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;
     hv.why = "the router did not open the port (UPnP, PCP and NAT-PMP are off on it, or it said no)";
     hv.port = 27510;
-    d = DetailLines(View::kMain, hv);
+    d = DetailLines(hv);
     CHECK(d[1].name == "Room");
     CHECK(d[1].value == "Invite code");
     CHECK(d[1].act == RowAction::kCopyCode);          // (an A copies it)
@@ -1075,32 +758,30 @@ TEST_CASE("pause tab: the details list: who can reach a host, the router in word
         CHECK(l.name.size() <= kListNameChars);
         CHECK(l.value.size() <= kListValueChars);
     }
-    hv.s.listed = 2;
-    CHECK(DetailLines(View::kMain, hv)[2].act == RowAction::kViewPlayers);
     // No invite code and no room: this network only.
     SessionView lan;
     lan.s.hosting = lan.s.in_one = true;
     lan.problem = HOS_COOP_PROBLEM_NO_INVITE_CODE;
     lan.why = "no invite code: STUN did not answer";
-    d = DetailLines(View::kMain, lan);
+    d = DetailLines(lan);
     CHECK(d[0].value == "This network");
     CHECK(d[1].value == "Coming...");
     // The port open: said so, no hint.
     SessionView open;
     open.s.hosting = open.s.in_one = open.s.invite = true;
     open.port_open = true;
-    d = DetailLines(View::kMain, open);
+    d = DetailLines(open);
     CHECK(d[0].value == "Online");
     CHECK(d[4].name == "Port");
     CHECK(d[4].value == "open");   // (no port known here)
     // Another hint keeps its words, with a capital letter.
     open.why = "voice chat is off";
-    CHECK(DetailLines(View::kMain, open)[5].name == "Voice chat is off");
+    CHECK(DetailLines(open)[5].name == "Voice chat is off");
     // Not in a session: the Room name line types it, List my room and Auto-rejoin are switches (an A on them), the
     // others nothing.
     SessionView idle;
     idle.version = "Squadala! v0.11.7";
-    d = DetailLines(View::kMain, idle);
+    d = DetailLines(idle);
     CHECK(d[1].act == RowAction::kTypeRoomName);
     CHECK(d[2].act == RowAction::kListRoom);
     CHECK(d[3].name == "Auto-rejoin");
@@ -1165,156 +846,6 @@ TEST_CASE("pause tab: the game's cursor on a hidden button goes on the way it ca
     i.up = true;
     CHECK(mouse.Step(i) == 0);
     CHECK(mouse.Step(at(t += 16, 3, true)) == kPadUp);
-}
-
-TEST_CASE("pause tab: the Players view's pages and a player's view, with the host's controls") {
-    // Up to four players a page; more: three a page, the fourth row turns it.
-    CHECK(PlayerIndex(2, 0, 0) == 0);
-    CHECK(PlayerIndex(2, 0, 2) == -1);
-    CHECK(PlayerIndex(4, 0, 3) == 3);
-    CHECK(PlayerIndex(0, 0, 0) == -1);
-    CHECK(PlayerPages(4) == 1);
-    CHECK(PlayerPages(5) == 2);
-    CHECK(PlayerPages(7) == 3);
-    CHECK(PlayerIndex(5, 0, 3) == -1);   // (the page's turn)
-    CHECK(PlayerIndex(5, 1, 0) == 3);
-    CHECK(PlayerIndex(5, 1, 1) == 4);
-    CHECK(PlayerIndex(5, 1, 2) == -1);
-    CHECK(PlayerIndex(5, 2, 0) == 0);    // (past the last page: the first again)
-    CHECK(PlayerIndex(5, 0, kRows - 1) == -1);
-    // In a session (row 340) three slots: up to three a page; more: two a page, the third row turns it, row 3 Chat.
-    CHECK(PlayerPages(3, 3) == 1);
-    CHECK(PlayerPages(4, 3) == 2);
-    CHECK(PlayerPages(5, 3) == 3);
-    CHECK(PlayerPages(16, 3) == 8);
-    CHECK(PlayerIndex(3, 0, 2, 3) == 2);
-    CHECK(PlayerIndex(3, 0, 3, 3) == -1);   // (Chat's row)
-    CHECK(PlayerIndex(5, 0, 2, 3) == -1);   // (the page's turn)
-    CHECK(PlayerIndex(5, 1, 0, 3) == 2);
-    CHECK(PlayerIndex(5, 2, 0, 3) == 4);
-    CHECK(PlayerIndex(5, 2, 1, 3) == -1);
-    CHECK(PlayerIndex(5, 3, 0, 3) == 0);    // (past the last page: the first again)
-    Session solo;
-    CHECK(PlayerSlots(solo) == kRows - 1);
-    Session list;
-    list.in_one = true;
-    list.listed = 5;
-    CHECK(PlayerSlots(list) == 3);
-    CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
-    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kMorePlayers);
-    CHECK(ActionFor(View::kPlayers, 3, list) == RowAction::kViewChat);
-    list.self = 1;   // (our own row: nothing to do to ourselves)
-    CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
-    CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
-    list.self = -1;
-    list.page = 2;
-    CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
-    SessionView lv;
-    lv.s = list;
-    lv.names = {"a", "b", "c", "d", "e"};
-    CHECK(RowTexts(View::kPlayers, lv) == std::vector<std::string>{"e", "", "More players (3/3)", "Chat", "Back"});
-
-    // Another player, as a guest: teleport and our own mutes; nothing more.
-    Session other;
-    other.in_one = true;
-    other.player = 2;
-    CHECK(ActionFor(View::kPlayer, 0, other) == RowAction::kTeleport);
-    CHECK(ActionFor(View::kPlayer, 1, other) == RowAction::kOwnVoice);
-    CHECK(ActionFor(View::kPlayer, 2, other) == RowAction::kOwnChat);
-    CHECK(ActionFor(View::kPlayer, 3, other) == RowAction::kNone);
-    CHECK(ActionFor(View::kPlayerHost, 2, other) == RowAction::kNone);   // (no host controls for a guest)
-    SessionView pv;
-    pv.s = other;
-    pv.player_name = "Mido";
-    CHECK(RowTexts(View::kPlayer, pv) == std::vector<std::string>{"Teleport to Mido", "Mute their voice (you)",
-                                                                   "Mute their chat (you)", "", "Back"});
-    pv.own_mutes = kMuteVoice | kMuteChat;
-    CHECK(RowTexts(View::kPlayer, pv)[1] == "Hear their voice again");
-    CHECK(RowTexts(View::kPlayer, pv)[2] == "Show their chat again");
-    // The host: its controls on row 3, then mutes for everyone, Kick and Ban (each after a second A).
-    Session host = other;
-    host.hosting = true;
-    CHECK(ActionFor(View::kPlayer, 3, host) == RowAction::kHostControls);
-    CHECK(ActionFor(View::kPlayerHost, 0, host) == RowAction::kHostVoice);
-    CHECK(ActionFor(View::kPlayerHost, 1, host) == RowAction::kHostChat);
-    CHECK(ActionFor(View::kPlayerHost, 2, host) == RowAction::kKick);
-    CHECK(ActionFor(View::kPlayerHost, 3, host) == RowAction::kBan);
-    CHECK(ActionFor(View::kPlayerHost, kRows - 1, host) == RowAction::kBack);
-    SessionView cv;
-    cv.s = host;
-    cv.player_name = "Mido";
-    CHECK(RowTexts(View::kPlayerHost, cv) == std::vector<std::string>{"Mute voice for all", "Mute chat for all",
-                                                                       "Kick Mido", "Ban for this session", "Back"});
-    cv.host_mutes = kMuteVoice;
-    cv.confirm_kick = true;
-    CHECK(RowTexts(View::kPlayerHost, cv)[0] == "Unmute voice for all");
-    CHECK(RowTexts(View::kPlayerHost, cv)[2] == "A again: kick Mido");
-    cv.confirm_kick = false, cv.confirm_ban = true;
-    CHECK(RowTexts(View::kPlayerHost, cv)[3] == "A again: ban Mido");
-    // Us, or a player who left: nothing to do to them.
-    Session self = host;
-    self.player = 1;
-    Session gone = host;
-    gone.player = 0;
-    for (const Session& s : {self, gone}) {
-        for (int r = 0; r < kRows - 1; ++r) {
-            CHECK(ActionFor(View::kPlayer, r, s) == RowAction::kNone);
-            CHECK(ActionFor(View::kPlayerHost, r, s) == RowAction::kNone);
-        }
-    }
-    SessionView sv;
-    sv.s = self;
-    sv.player_name = "dauro";
-    CHECK(RowTexts(View::kPlayer, sv)[0] == "dauro (you)");
-    sv.s = gone;
-    CHECK(RowTexts(View::kPlayer, sv)[0] == "They left the session");
-    CHECK(RowTexts(View::kPlayerHost, sv)[0] == "They left the session");
-    // Back (and B): the host's controls to the player, the player to the list, the rest to the five rows.
-    CHECK(BackOf(View::kPlayerHost) == View::kPlayer);
-    CHECK(BackOf(View::kPlayer) == View::kPlayers);
-    CHECK(BackOf(View::kChat) == View::kPlayers);
-    for (View w : {View::kPlayers, View::kLetIn, View::kJoin, View::kSession, View::kMain}) {
-        CHECK(BackOf(w) == View::kMain);
-    }
-    for (RowAction a : {RowAction::kViewSession, RowAction::kCopyLan, RowAction::kCopyVpn, RowAction::kResync,
-                        RowAction::kViewPlayer, RowAction::kMorePlayers, RowAction::kHostControls,
-                        RowAction::kTeleport, RowAction::kOwnVoice, RowAction::kOwnChat, RowAction::kHostVoice,
-                        RowAction::kHostChat, RowAction::kKick, RowAction::kBan, RowAction::kViewChat,
-                        RowAction::kQuickChat}) {
-        CHECK(std::string(ActionWords(a)).size() > 3);
-    }
-}
-
-TEST_CASE("pause tab: chat-box-340 5/5: the Chat view, quick messages a row, the chat list on the right, Back") {
-    Session in;
-    in.in_one = true;
-    SessionView cv;
-    cv.s = in;
-    CHECK(RowTexts(View::kChat, cv) ==
-          std::vector<std::string>{"Hi!", "Follow me!", "Wait for me!", "Thanks!", "Back"});
-    for (int r = 0; r < kQuickChats; ++r) {
-        CHECK(ActionFor(View::kChat, r, in) == RowAction::kQuickChat);
-        REQUIRE(QuickChat(r) != nullptr);
-        CHECK(std::string(RowHelp(RowAction::kQuickChat)).size() > 3);
-    }
-    CHECK(QuickChat(kQuickChats) == nullptr);
-    CHECK(QuickChat(-1) == nullptr);
-    CHECK(ActionFor(View::kChat, kRows - 1, in) == RowAction::kBack);
-    CHECK(std::string(ViewWord(View::kChat)) == "chat");
-    // Out of a session (it ended while open): nothing to say, nothing sent; Back stays.
-    Session out;
-    SessionView ov;
-    CHECK(RowTexts(View::kChat, ov)[0] == "Not in a session");
-    for (int r = 0; r < kQuickChats; ++r) CHECK(ActionFor(View::kChat, r, out) == RowAction::kNone);
-    CHECK(ActionFor(View::kChat, kRows - 1, out) == RowAction::kBack);
-    // The chat list on the right, as the Players view's (times, newest page).
-    cv.chat = {"12:03 Saria: hi", "12:04 dauro: Hi!"};
-    const std::vector<ListLine> d = DetailLines(View::kChat, cv);
-    CHECK(d[1].name == "12:03 Saria: hi");
-    CHECK(d[2].name == "12:04 dauro: Hi!");
-    for (const ListLine& l : DetailLines(View::kChat, ov)) CHECK(l.name.empty());
-    // Every row fits its button.
-    for (const std::string& r : RowTexts(View::kChat, cv)) CHECK(r.size() <= kRowChars);
 }
 
 TEST_CASE("pause tab: a room name typed with a pad: Up and Down cycle a letter, Left and Right move, Y deletes") {
@@ -1388,7 +919,7 @@ TEST_CASE("pause tab: a password shows as stars but for the letter typed into, a
     CHECK(brackets.Shown(true, 12).find("[ ]") != std::string::npos);   // (at the end: the empty place in view)
 }
 
-TEST_CASE("pause tab: typing with the pad: the list's rows are the keys, every button the page's until OK or Cancel") {
+TEST_CASE("pause tab: typing with the pad: letter rows, A types, Y deletes, X capitals, + OK, B Cancel (design-menu-ux G4)") {
     Page p = UsablePage();
     OnSystem(p, 1000);
     Open(p, 1000);
@@ -1396,47 +927,64 @@ TEST_CASE("pause tab: typing with the pad: the list's rows are the keys, every b
     REQUIRE(p.Shown());
     p.StartTyping(0);
     CHECK(p.Typing() == 0);
-    CHECK(p.TypingKey() == static_cast<int>(TypeKey::kLetter));
-    CHECK(p.TypingLetter() == 'a');
+    CHECK(p.TypingKey() == 1);                  // (the first letter row, the q row under the number row: QWERTY)
+    CHECK(p.TypingLetter() == 'q');
+    CHECK_FALSE(p.TypingCaps());
     CHECK(p.OnPad(kPadA, 1032) == 0);           // (the A that opened it, coming again: a click taps A just after)
     CHECK(p.Field(0).text().empty());
     p.OnPad(0, 1048);
-    CHECK(p.OnPad(kPadA, 1432) == 0);           // (A on Letter: its letter in, a room name's a)
-    CHECK(p.Field(0).text() == "a");
+    CHECK(p.OnPad(kPadA, 1432) == 0);           // (A: the letter picked in, a room name's q)
+    CHECK(p.Field(0).text() == "q");
     CHECK(p.OnPad(0, 1448) == 0);
-    CHECK(p.OnPad(kPadRight, 1464) == 0);       // (Right on Letter: the next letter; none reaches System)
-    CHECK(p.TypingLetter() == 'b');
+    CHECK(p.OnPad(kPadRight, 1464) == 0);       // (Right: the next letter in the row; none reaches System)
+    CHECK(p.TypingLetter() == 'w');
     CHECK(p.OnPad(kPadRight | kPadA, 1480) == 0);
-    CHECK(p.Field(0).text() == "ab");
+    CHECK(p.Field(0).text() == "qw");
     p.OnPad(0, 1485);
-    p.OnPad(kPadLeft, 1486);                    // (Left: back, round the letters)
+    p.OnPad(kPadLeft, 1486);                    // (Left: back, round the row's letters)
     p.OnPad(0, 1487);
     p.OnPad(kPadLeft, 1488);
-    CHECK(p.TypingLetter() == '_');             // (before the first: the last, a room name's _)
+    CHECK(p.TypingLetter() == 'p');             // (before q: the row's last, q w e r t y u i o p)
+    p.OnPad(0, 1489);
+    p.OnPad(kPadDown, 1490);                    // (Down: the next row, the letter's place kept, the row's last when shorter)
+    CHECK(p.TypingKey() == 2);
+    CHECK(p.TypingLetter() == 'l');
+    p.OnPad(0, 1491);
+    p.OnPad(kPadDown, 1492);
+    CHECK(p.TypingKey() == 3);
+    CHECK(p.TypingLetter() == ':');             // (z x c v b n m . : - _: a room name's signs after m)
+    CHECK(p.TypingRows().rows.size() == 4u);
+    p.OnPad(0, 1493);
+    p.OnPad(kPadDown, 1494);                    // (a fresh Down on the last row: round to the first, 1..0)
+    CHECK(p.TypingKey() == 0);
+    CHECK(p.TypingLetter() == '9');
     // Held: again and again after a moment (the screens updating meanwhile, as in a game).
-    p.OnPad(0, 1490);
+    p.OnPad(0, 1499);
     OnSystem(p, 1500);
     p.OnPad(kPadDown, 1500);
-    CHECK(p.TypingKey() == static_cast<int>(TypeKey::kDelete));
+    CHECK(p.TypingKey() == 1);
     OnSystem(p, 1650);
     p.OnPad(kPadDown, 1650);
     OnSystem(p, 1800);
     p.OnPad(kPadDown, 1800);
     OnSystem(p, 1950);
     p.OnPad(kPadDown, 1950);   // (held over 400 ms: a step)
-    CHECK(p.TypingKey() == static_cast<int>(TypeKey::kOk));
+    CHECK(p.TypingKey() == 2);
     CHECK(p.OnPad(0, 2060) == 0);
     CHECK(p.OnPad(kPadY, 2070) == 0);            // (Y: a letter off)
-    CHECK(p.Field(0).text() == "a");
+    CHECK(p.Field(0).text() == "q");
     p.OnPad(0, 2071);
-    p.OnPad(kPadUp, 2072);                       // (up: Delete; A deletes the letter before the cursor)
+    p.OnPad(kPadX, 2072);                        // (X: a room name takes no capitals, nothing)
+    CHECK_FALSE(p.TypingCaps());
     p.OnPad(0, 2073);
-    p.OnPad(kPadA, 2074);
-    CHECK(p.Field(0).text().empty());
+    p.OnPad(kPadA, 2074);                        // (a s d f g h j k [l])
+    CHECK(p.Field(0).text() == "ql");
     p.OnPad(0, 2075);
-    p.PressKey(static_cast<int>(TypeKey::kLetter));   // (the mouse's click on Letter)
-    p.PressKey(static_cast<int>(TypeKey::kLetter));
-    CHECK(p.Field(0).text() == "__");
+    p.PressKey(0);                               // (the mouse's click on the 1..0 row: its letter in)
+    CHECK(p.TypingKey() == 0);
+    CHECK(p.Field(0).text() == "ql9");
+    p.PressKey(9);                               // (no such row: nothing)
+    CHECK(p.Field(0).text() == "ql9");
     CHECK(p.Typing() == 0);
     p.OnPad(0, 2080);
     p.OnPad(kPadPlus, 2090);                     // (+: OK)
@@ -1445,31 +993,35 @@ TEST_CASE("pause tab: typing with the pad: the list's rows are the keys, every b
     CHECK(p.TakeTyped() == -1);                  // (once)
     CHECK(p.Shown());
     CHECK_FALSE(p.TakeBack());
+    CHECK(p.TypingRows().rows.empty());
     p.OnPad(0, 2100);
     // B is Cancel: the field as it was.
     p.StartTyping(2);
+    p.PressKey(1);
+    CHECK(p.Field(2).text() == "Q");
     p.OnPad(kPadB, 2110);
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == -1);
+    CHECK(p.Field(2).text().empty());
     p.OnPad(0, 2120);
-    // The keys Cancel and OK, and up from Letter round to Cancel.
+    // A password starts in capitals (a host's codes are), X switches them.
     p.StartTyping(2);
-    CHECK(p.TypingLetter() == 'A');              // (a password's letters: a host's own come first)
-    p.PressKey(static_cast<int>(TypeKey::kLetter));
-    p.PressKey(static_cast<int>(TypeKey::kCancel));
-    CHECK(p.Typing() == -1);
-    CHECK(p.Field(2).text().empty());            // (Cancel: as it was)
-    p.StartTyping(2);
-    p.OnPad(kPadUp, 2130);
-    CHECK(p.TypingKey() == static_cast<int>(TypeKey::kCancel));
+    CHECK(p.TypingCaps());
+    CHECK(p.TypingLetter() == 'Q');
+    p.OnPad(kPadX, 2130);
+    CHECK_FALSE(p.TypingCaps());
+    CHECK(p.TypingLetter() == 'q');
     p.OnPad(0, 2140);
-    p.PressKey(static_cast<int>(TypeKey::kLetter));
-    p.PressKey(static_cast<int>(TypeKey::kOk));
+    p.PressKey(2);
+    p.OnPad(kPadX, 2150);
+    p.PressKey(2);
+    p.OnPad(0, 2160);
+    p.OnPad(kPadPlus, 2170);
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == 2);
-    CHECK(p.Field(2).text() == "A");
-    p.PressKey(static_cast<int>(TypeKey::kLetter));   // (not typing: nothing)
-    CHECK(p.Field(2).text() == "A");
+    CHECK(p.Field(2).text() == "aA");
+    p.PressKey(0);                               // (not typing: nothing)
+    CHECK(p.Field(2).text() == "aA");
     // The PC keyboard: its characters and keys while typing, none otherwise; Esc puts the field back.
     CHECK_FALSE(p.Char('x'));
     p.StartTyping(1);
@@ -1478,8 +1030,10 @@ TEST_CASE("pause tab: typing with the pad: the list's rows are the keys, every b
     CHECK(p.Key(0x25, false));                   // (Left)
     CHECK(p.Char('a'));
     CHECK(p.Field(1).text() == "aP");
-    CHECK(p.Key(0x28, false));                   // (Down: the key picked)
-    CHECK(p.TypingKey() == static_cast<int>(TypeKey::kDelete));
+    CHECK(p.Key(0x28, false));                   // (Down: the letter row picked)
+    CHECK(p.TypingKey() == 2);
+    CHECK(p.Key(0x26, false));                   // (Up)
+    CHECK(p.TypingKey() == 1);
     CHECK(p.Key(0x0d, false));                   // (Enter: OK)
     CHECK(p.Typing() == -1);
     CHECK(p.TakeTyped() == 1);
@@ -1490,60 +1044,81 @@ TEST_CASE("pause tab: typing with the pad: the list's rows are the keys, every b
     CHECK(p.Field(1).text() == "aP");
 }
 
-TEST_CASE("pause tab: the typing keys on the list's rows: the field on the header, then Letter, Delete, OK, Cancel") {
+TEST_CASE("pause tab: the typing list: the field on the header, then the letter rows, the picked letter in brackets") {
     TextField pw(TextField::Kind::kPassword);
     for (const char c : std::string("Hunter2")) pw.Type(static_cast<unsigned char>(c));
-    const std::vector<ListLine> l = TypingLines(2, pw, 'Q');
+    const CoopMenuNav::KeyRows k = CoopMenuNav::MakeKeyRows(pw.Letters());
+    const std::vector<ListLine> l = TypingLines(2, pw, k, 1, 2, true);
     REQUIRE(l.size() == static_cast<std::size_t>(kListRows));
     CHECK(l[0].name == "New join password");
     CHECK(l[0].value == pw.Shown(true, kListValueChars));
     CHECK(l[0].value.find("Hunter") == std::string::npos);   // (a password: stars)
+    CHECK(l[0].value.find('*') != std::string::npos);
     CHECK_FALSE(l[0].arrows);
-    CHECK(l[1].name == "Letter");
-    CHECK(l[1].value == "Q");
-    CHECK(l[1].arrows);                          // (between the row's own arrows: Left and Right change it)
-    CHECK(l[2].name == "Delete");
-    CHECK(l[3].name == "OK");
-    CHECK(l[4].name == "Cancel");
-    for (int i = 2; i < kListRows; ++i) CHECK_FALSE(l[static_cast<std::size_t>(i)].arrows);
-    CHECK(l[5].name.empty());                    // (the rest not shown)
-    CHECK(l[6].name.empty());
+    REQUIRE(k.rows.size() == 5u);
+    CHECK(l[1].name == "1 2 3 4 5 6 7 8 9 0");   // (QWERTY: the number row, then the letter rows)
+    CHECK(l[2].name == "Q W [E] R T Y U I O P");
+    CHECK(l[3].name == "A S D F G H J K L");
+    CHECK(l[4].name == "Z X C V B N M ! # $ %");
+    CHECK(l[5].name == "& * + - . = ? @ _");
+    CHECK(l[6].name.empty());                    // (no sixth row: a password's keys fit five)
+    CHECK_FALSE(l[6].own_name);
+    for (int i = 1; i <= static_cast<int>(k.rows.size()); ++i) {
+        const ListLine& r = l[static_cast<std::size_t>(i)];
+        CHECK(r.own_name);
+        CHECK_FALSE(r.arrows);
+        CHECK(r.value.empty());
+        CHECK(r.name.size() <= kRowChars);
+    }
+    const std::vector<ListLine> small = KeyLines(k, 0, 0, false);
+    CHECK(small[0].name.empty());                // (co-op's menu puts its row there)
+    CHECK(small[1].name == "[1] 2 3 4 5 6 7 8 9 0");
     CHECK(std::string(TypingTitle(0)) == "Room name");
     CHECK(std::string(TypingTitle(1)) == "Join password");
 }
 
-TEST_CASE("pause tab: typing ends when the page goes, and the Join view's rows say the fields") {
-    Page p = UsablePage();
-    OnSystem(p, 1000);
-    Open(p, 1000);
-    p.OnPad(0, 1016);
-    p.StartTyping(0);
-    p.OnScreen(Pages(0xa000, kSystemPage, kSystemPage, 3), 1100);   // (the menu closes)
-    CHECK(p.Typing() == -1);
-    Session s;
-    CHECK(ActionFor(View::kJoin, 1, s) == RowAction::kTypeRoom);
-    CHECK(ActionFor(View::kJoin, 2, s) == RowAction::kTypePassword);
-    CHECK(ActionFor(View::kJoin, 3, s) == RowAction::kNone);         // (no room name yet, no last game)
-    s.room_ready = s.rejoin = true;
-    CHECK(ActionFor(View::kJoin, 3, s) == RowAction::kJoinRoom);     // (a room name typed: that room, not the last game)
-    s.in_one = true;
-    CHECK(ActionFor(View::kJoin, 1, s) == RowAction::kConfirmLeave);  // (nobody joins from inside a session: Leave)
-    CHECK(ActionFor(View::kJoin, 2, s) == RowAction::kNone);
-    SessionView v;
-    auto rows = RowTexts(View::kJoin, v);
-    CHECK(rows[1] == "Room or IP: A to type");
-    CHECK(rows[2] == "Password: A to type");
-    CHECK(rows[3].empty());
-    v.room_field = "fore[s]t";
-    v.typing = 0;
-    v.room_ready = true;
-    rows = RowTexts(View::kJoin, v);
-    CHECK(rows[1] == "Room or IP: fore[s]t");
-    CHECK(rows[3] == "Join room: no relay set");
-    v.relay_set = true;
-    CHECK(RowTexts(View::kJoin, v)[3] == "Join this room");    v.typing = -1;
-    v.room_field = "127.0.0.1:27510";
-    CHECK(RowTexts(View::kJoin, v)[1] == "To: 127.0.0.1:27510");   // (typed: a short label, the address whole)
+TEST_CASE("pause tab: pad typing reaches every letter of each field kind, and only letters the field takes (G4)") {
+    const auto reach = [](const CoopMenuNav::KeyRows& k, const std::string& letters, const TextField* f) {
+        CHECK(k.rows.size() <= static_cast<std::size_t>(kListRows - 1));   // (under the field's own row)
+        CHECK(k.rows.size() <= static_cast<std::size_t>(CoopMenuNav::kKeyRowsMost));
+        std::string reached;
+        for (int r = 0; r < static_cast<int>(k.rows.size()); ++r) {
+            for (std::size_t c = 0; c < k.rows[static_cast<std::size_t>(r)].size(); ++c) {
+                for (const bool caps : {false, true}) {
+                    const char ch = CoopMenuNav::KeyAt(k, r, c, caps);
+                    if (f != nullptr) CHECK_MESSAGE(f->Allowed(ch), "not the field's: " << ch);
+                    reached.push_back(ch);
+                    CHECK(CoopMenuNav::KeyRowText(k, r, static_cast<int>(c), caps).size() <= kRowChars);
+                }
+            }
+        }
+        for (const char ch : letters) CHECK_MESSAGE(reached.find(ch) != std::string::npos, "not reached: '" << ch << "'");
+    };
+    for (const TextField::Kind kind :
+         {TextField::Kind::kRoom, TextField::Kind::kPassword, TextField::Kind::kPort, TextField::Kind::kAddress}) {
+        const TextField f(kind);
+        reach(CoopMenuNav::MakeKeyRows(f.Letters()), f.Letters(), &f);
+    }
+    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters()).rows.size() == 1u);   // (1..0 only)
+    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters()).rows[0] == "1234567890");
+    CHECK(CoopMenuNav::KeyRowsHome(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPort).Letters())) == 0);
+    // QWERTY rows per field kind: the number row, the three letter rows, the signs after m while the row fits.
+    const CoopMenuNav::KeyRows room = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kRoom).Letters());
+    CHECK(room.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm.:-_"});
+    CHECK(CoopMenuNav::KeyRowsHome(room) == 1);
+    const CoopMenuNav::KeyRows address = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kAddress).Letters());
+    CHECK(address.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm.-:"});
+    const CoopMenuNav::KeyRows pass = CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPassword).Letters());
+    CHECK(pass.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm!#$%", "&*+-.=?@_"});
+    CHECK_FALSE(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kRoom).Letters()).caps);
+    CHECK(CoopMenuNav::MakeKeyRows(TextField(TextField::Kind::kPassword).Letters()).caps);
+    // Co-op's menu's own rows (a name, the relay): every letter it offers, the space on its own row.
+    const CoopMenuNav::KeyRows menu = CoopMenuNav::MakeKeyRows(kMenuTypingLetters);
+    reach(menu, std::string(kMenuTypingLetters), nullptr);
+    CHECK(menu.caps);
+    CHECK(CoopMenuNav::KeyRowText(menu, static_cast<int>(menu.rows.size()) - 1, 0, false) == "[Space]");
+    CHECK(menu.rows == std::vector<std::string>{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_.:", " "});
+    CHECK(CoopMenuNav::KeyRowsHome(menu) == 1);
 }
 
 TEST_CASE("pause tab: the focused row is the System button's number under it, by its name") {
@@ -1561,133 +1136,23 @@ TEST_CASE("pause tab: the kit's release shows on the page's details, solo and in
     SessionView solo;
     solo.version = "Squadala! v0.11.6";
     CHECK(RowTexts(solo)[kRowSettings] == "Co-op settings");
-    CHECK(ActionFor(kRowSettings, solo.s) == RowAction::kViewMenu);
     const auto last = [](const std::vector<ListLine>& d) {
         for (auto it = d.rbegin(); it != d.rend(); ++it) {
             if (!it->name.empty()) return *it;
         }
         return ListLine{};
     };
-    CHECK(last(DetailLines(View::kMain, solo)).name == "Release");
-    CHECK(last(DetailLines(View::kMain, solo)).value == "v0.11.6");
+    CHECK(last(DetailLines(solo)).name == "Release");
+    CHECK(last(DetailLines(solo)).value == "v0.11.6");
     SessionView guest = solo;
     guest.s.in_one = true;
     guest.players = 2;
-    CHECK(RowTexts(View::kJoin, guest)[kJoinRowLeave] == "Leave the game");   // in a session the Join view leaves
-    CHECK(last(DetailLines(View::kSession, guest)).value == "v0.11.6");
+    CHECK(last(DetailLines(guest)).value == "v0.11.6");
     SessionView dev;                                  // a developer's build (no kit): no release line
-    for (const ListLine& l : DetailLines(View::kMain, dev)) CHECK(l.name != "Release");
+    for (const ListLine& l : DetailLines(dev)) CHECK(l.name != "Release");
 }
 
-TEST_CASE("pause tab: the game browser: the rows choose the list, search, filter and order, the cells hold its games") {
-    Session s;
-    CHECK(ActionFor(View::kLan, 0, s) == RowAction::kBrowseList);
-    CHECK(ActionFor(View::kLan, 1, s) == RowAction::kTypeSearch);
-    CHECK(ActionFor(View::kLan, 2, s) == RowAction::kBrowseFilter);
-    CHECK(ActionFor(View::kLan, 3, s) == RowAction::kBrowseSort);
-    CHECK(ActionFor(View::kLan, kRows - 1, s) == RowAction::kBack);
-    s.in_one = true;    // (nobody joins from inside a session)
-    CHECK(ActionFor(View::kLan, 0, s) == RowAction::kNone);
-    for (RowAction a : {RowAction::kBrowseList, RowAction::kBrowseFilter, RowAction::kBrowseSort, RowAction::kBrowseRefresh,
-                        RowAction::kTypeSearch, RowAction::kTypeRoomName}) {
-        CHECK(std::string(ActionWords(a)).size() > 3);
-    }
-
-    SessionView v;
-    auto rows = RowTexts(View::kLan, v);
-    CHECK(rows[0] == "This network (0)");
-    CHECK(rows[1] == "Search: A to type");
-    CHECK(rows[2] == "Show: All games");
-    CHECK(rows[3] == "Sort: Most players");
-    CHECK(rows[kRows - 1] == "Back");
-    auto lines = ListLines(v);
-    REQUIRE(lines.size() == static_cast<std::size_t>(kListRows));
-    CHECK(lines[0].name == "This network");      // (one page: no page marks)
-    CHECK_FALSE(lines[0].paged);
-    CHECK(lines[0].value == "Refresh");          // (its box asks the list again)
-    CHECK(lines[0].act == RowAction::kBrowseRefresh);
-    CHECK(lines[1].name == "Looking for games...");
-    CHECK(lines[1].value.empty());
-    CHECK(lines[2].name.empty());
-    v.lan_rows = {"Mido's game (1/4)", "Saria's game (full)"};
-    v.lan_list = {{"Mido's game", "1/4"}, {"Saria's game: kokiri", "Full"}};
-    v.s.lan_listed = 2;
-    lines = ListLines(v);
-    CHECK(lines[1].name == "Mido's game");
-    CHECK(lines[1].value == "1/4");
-    CHECK(lines[2].name == "Saria's game: kokiri");
-    CHECK(lines[2].value == "Full");
-    CHECK(lines[3].name.empty());
-    CHECK(RowTexts(View::kLan, v)[0] == "This network (2)");
-    v.s.online = true;   // (the relay's list: why there are none, in the first game row)
-    v.online_state = "No relay set";
-    rows = RowTexts(View::kLan, v);
-    CHECK(rows[0] == "Public games (0)");
-    CHECK(ListLines(v)[0].name == "Public games");
-    CHECK(ListLines(v)[1].name == "No relay set: A to type one");   // (typed on the keyboard, saved)
-    CHECK(ListLines(v)[1].act == RowAction::kTypeRelay);
-    v.relay_set = true;   // (a relay that lists nothing: why, as it says)
-    CHECK(ListLines(v)[1].name == "No relay set");
-    CHECK(ListLines(v)[1].act == RowAction::kNone);
-    v.browse_all_out = true;   // (rooms heard, none kept by the search or the filter)
-    CHECK(ListLines(v)[1].name == "None match the search or Show");
-    v.browse_all_out = false;
-    v.search = "kok";
-    v.s.browse_filter = 1, v.s.browse_sort = 2;
-    rows = RowTexts(View::kLan, v);
-    CHECK(rows[1] == "Search: kok");
-    CHECK(rows[2] == "Show: Open games");
-    CHECK(rows[3] == "Sort: Name");
-    v.search.clear();
-    v.relay_set = false;
-    v.online_state.clear();
-    v.online_rows.assign(10, "kokiri (1/4)");
-    v.online_list.assign(10, ListLine{"kokiri (Saria)", "1/4"});
-    v.online_list[7] = ListLine{"a room with a very long name indeed (Saria)", "Other version"};
-    v.s.online_listed = 10;
-    rows = RowTexts(View::kLan, v);
-    CHECK(rows[0] == "Public games (10)");
-    lines = ListLines(v);
-    // (more than a page: the heading says so, and is marked paged: the module shows the game's ZL and ZR icons
-    // beside it, never letters in its words: row 264)
-    CHECK(lines[0].name == "Public games  Page 1/2");
-    CHECK(lines[0].paged);
-    CHECK(lines[0].name.size() <= kListNameChars);
-    for (std::size_t i = 1; i < lines.size(); ++i) CHECK_FALSE(lines[i].paged);
-    CHECK(lines[2].name == "kokiri (Saria)");
-    v.s.cell_page = 1;   // (the second page: the 7th to 10th rooms)
-    lines = ListLines(v);
-    CHECK(lines[0].name == "Public games  Page 2/2");
-    CHECK(lines[0].paged);
-    CHECK(lines[1].name == "kokiri (Saria)");
-    CHECK(lines[2].name == "a room with a very long nam...");   // (cut to kListNameChars)
-    CHECK(lines[2].name.size() <= kListNameChars);
-    CHECK(lines[2].value == "Other version");
-    CHECK(lines[4].name == "kokiri (Saria)");
-    CHECK(lines[5].name.empty());
-    CHECK(CellIndex(v.s, 3) == 9);
-    CHECK(CellIndex(v.s, 4) == -1);
-    for (const std::string& r : RowTexts(View::kLan, v)) CHECK(r.size() <= kRowChars);
-    CHECK(ListValue(2, 4, true) == "2/4");
-    CHECK(ListValue(4, 4, true) == "Full");
-    CHECK(ListValue(1, 4, false) == "Other version");
-    CHECK(ListValue(3, 0, true) == "3");
-    // A room: the name its host listed it under, with the room name after it when that is another.
-    CHECK(ListName("forest-gang", "forest-gang") == "forest-gang");
-    CHECK(ListName("Forest-Gang", "forest-gang") == "Forest-Gang");   // (the same room name in another case)
-    CHECK(ListName("", "forest-gang") == "forest-gang");
-    CHECK(ListName("Saria's forest", "forest-gang") == "Saria's forest (forest-gang)");
-}
-
-TEST_CASE("pause tab: the browser's list: up and down among its games, Left to the rows, the row under the mouse") {
-    CHECK(CellMove(0, 0, 1, 6) == 1);
-    CHECK(CellMove(5, 0, 1, 6) == 5);              // (the bottom)
-    CHECK(CellMove(2, 0, -1, 6) == 1);
-    CHECK(CellMove(0, 0, -1, 6) == 0);             // (the top)
-    CHECK(CellMove(1, 0, 1, 2) == 1);              // (only two games: none below)
-    CHECK(CellMove(3, -1, 0, 6) == kRowsCell);     // (Left: back to the rows)
-    CHECK(CellMove(3, 1, 0, 6) == 3);              // (Right: one column, nothing to the right)
-    CHECK(CellMove(-1, 0, 1, 6) == kRowsCell);
+TEST_CASE("pause tab: the list's line under the mouse (CellAt)") {
     std::array<RowBox, kCells> boxes{};
     boxes[0] = RowBox{true, -400, 180, 1480, 320};
     boxes[1] = RowBox{true, -400, 8, 1480, 148};
@@ -1696,92 +1161,6 @@ TEST_CASE("pause tab: the browser's list: up and down among its games, Left to t
     CHECK(CellAt(boxes, 900, 165) == -1);          // (between them)
     boxes[1].shown = false;
     CHECK(CellAt(boxes, 900, 80) == -1);
-}
-
-TEST_CASE("pause tab: a game on this network: Join this game, its password typed first if it asks one, Back to the list") {
-    Session s;
-    CHECK(BackOf(View::kLanGame) == View::kLan);
-    CHECK(ActionFor(View::kLanGame, 0, s) == RowAction::kNone);   // (the game itself)
-    CHECK(ActionFor(View::kLanGame, 1, s) == RowAction::kTypePassword);
-    CHECK(ActionFor(View::kLanGame, 2, s) == RowAction::kJoinLanGame);   // (no password: the same network's way in)
-    CHECK(ActionFor(View::kLanGame, kRows - 1, s) == RowAction::kBack);
-    s.lan_password = true;
-    CHECK(ActionFor(View::kLanGame, 2, s) == RowAction::kJoinLanGame);
-    s.in_one = true;   // (nobody joins from inside a session)
-    CHECK(ActionFor(View::kLanGame, 1, s) == RowAction::kNone);
-    CHECK(ActionFor(View::kLanGame, 2, s) == RowAction::kNone);
-    SessionView v;
-    v.lan_game = "Mido's game (1/4)";
-    auto rows = RowTexts(View::kLanGame, v);
-    CHECK(rows[0] == "Mido's game (1/4)");
-    CHECK(rows[1] == "Password: if it asks");
-    CHECK(rows[2] == "Join this game");
-    CHECK(rows[kRows - 1] == "Back");
-    v.password_field = "kokiri";
-    v.s.lan_password = true;
-    rows = RowTexts(View::kLanGame, v);
-    CHECK(rows[1] == "Password: kokiri");
-    CHECK(rows[2] == "Join this game");
-    v.s.in_one = true;
-    rows = RowTexts(View::kLanGame, v);
-    CHECK(rows[1] == "In a session already");
-    CHECK(rows[2].empty());
-}
-
-TEST_CASE("pause tab: the Session view says why the page's Host or Join did not start, on the details list") {
-    const auto text = [](const std::vector<ListLine>& d) {
-        std::string all;
-        for (std::size_t i = 1; i < d.size(); ++i) all += d[i].name + " ";
-        return all;
-    };
-    SessionView v;
-    v.says = "Type the join password the host sent you (every session has one).";
-    auto rows = RowTexts(View::kSession, v);
-    CHECK(rows[0] == "Could not start");
-    CHECK(rows[kRows - 1] == "Back");
-    auto d = DetailLines(View::kSession, v);
-    CHECK(d[0].name == "Could not start");
-    CHECK(d[1].name.rfind("Type the join", 0) == 0);
-    CHECK(text(d).find("password") != std::string::npos);
-    // (co-op's longest notes fit whole: a run cut this one at "th...")
-    v.says = "Your clipboard is empty: copy your friend's answer code first, then press this again.";
-    d = DetailLines(View::kSession, v);
-    CHECK(text(d).find("...") == std::string::npos);
-    CHECK(text(d).find("again.") != std::string::npos);
-    v.says.clear();   // (nothing said: the view's own lines)
-    rows = RowTexts(View::kSession, v);
-    CHECK(rows[0] == "Not in a session");
-}
-
-TEST_CASE("pause tab: a guest the host's game turned away: the rows say so and why, and to Leave, then join again") {
-    SessionView v;
-    v.s.in_one = true;   // (co-op is still on until Leave, as co-op's menu says)
-    v.turned_away = "the host took you out of the game";
-    CHECK(RowTexts(v)[kRowJoin] == "Turned away");
-    CHECK(ActionFor(kRowJoin, v.s) == RowAction::kViewJoin);
-    CHECK(RowTexts(View::kJoin, v)[0] == "Turned away: why");
-    CHECK(ActionFor(View::kJoin, 0, v.s) == RowAction::kViewSession);
-    CHECK(ActionFor(View::kJoin, kJoinRowLeave, v.s) == RowAction::kConfirmLeave);
-    CHECK(RowTexts(View::kSession, v)[0] == "Turned away");
-    // (why, and to Leave, then join again: on the details list)
-    const auto text = [](const std::vector<ListLine>& d) {
-        std::string all;
-        for (std::size_t i = 1; i < d.size(); ++i) all += d[i].name + " ";
-        return all;
-    };
-    std::vector<ListLine> d = DetailLines(View::kSession, v);
-    CHECK(d[0].name == "Turned away");
-    CHECK(text(d).find("took you out") != std::string::npos);
-    CHECK(text(d).find("then join again") != std::string::npos);
-    v.banned = true;
-    d = DetailLines(View::kSession, v);
-    CHECK(text(d).find("join again") == std::string::npos);   // (a ban: joining again cannot work)
-    CHECK(RowTexts(View::kJoin, v)[0] == "Turned away: why");      // (0.11.9: the Join view leaves it)
-    CHECK(RowTexts(View::kJoin, v)[kJoinRowLeave] == "Leave the game");
-    CHECK(RowTexts(View::kLanGame, v)[1] == "Turned away: Leave first");
-    for (const View w : {View::kMain, View::kSession, View::kJoin, View::kLanGame}) {
-        for (const std::string& r : RowTexts(w, v)) CHECK(r.size() <= kRowChars);
-    }
 }
 
 TEST_CASE("pause tab: a stall of the whole game keeps the page, screens that stop while the pad goes on do not") {
@@ -2159,11 +1538,12 @@ TEST_CASE("pause tab (tabs-overhaul-01110): each - tab of ours keeps its cursor'
     CHECK(p.MinusRow() == 0);
     p.OnPad(kPadDown, now + 26), p.OnPad(0, now + 28);
     CHECK(p.MinusRow() == 1);
-    // Back to Multiplayer: its row 2 again; then Lobby: its row 1.
+    // Back to Multiplayer: its first button (design-menu-ux 3.2, G3a: the tree opens on button 1 and remembers nothing
+    // else); then Lobby: its row 1, as before.
     p.OnPad(kPadL, now + 30), p.OnPad(0, now + 32);
     REQUIRE(p.MinusTab() == 0);
     p.SetMinusRows(0b1111);
-    CHECK(p.MinusRow() == 2);
+    CHECK(p.MinusRow() == 0);
     p.OnPad(kPadR, now + 34), p.OnPad(0, now + 36);
     p.SetMinusRows(0b111);
     CHECK(p.MinusRow() == 1);
@@ -2491,183 +1871,6 @@ TEST_CASE("pause tab: the port and relay fields take what each can hold") {
     for (char c : std::string("Relay.Example.org:27530 x")) relay.Type(static_cast<unsigned char>(c));
     CHECK(relay.text() == "relay.example.org:27530x");   // (lower case, no spaces)
     CHECK(relay.Shown(false, 40) == "relay.example.org:27530x");   // (shown as it is, not as a password)
-}
-
-TEST_CASE("pause tab: the online list's search keeps the rooms with its letters in their name or their host's") {
-    CHECK(RoomMatches("kokiri", "Saria", ""));
-    CHECK(RoomMatches("kokiri", "Saria", "kok"));
-    CHECK(RoomMatches("Kokiri", "Saria", "kok"));      // (any case)
-    CHECK(RoomMatches("forest", "Saria", "sar"));      // (the host's name too)
-    CHECK_FALSE(RoomMatches("forest", "Saria", "fire"));
-}
-
-TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the list") {
-    using CoopPauseMenu::Row;
-    using CoopPauseMenu::RowKind;
-    // The view: co-op's menu's pages and Back; each row's A shows its page on the list. Local co-op's row only while
-    // its page shows (its home is the Multiplayer tab's row: one home).
-    SessionView v;
-    v.menu_tab = kTabSettings;
-    CHECK(RowTexts(View::kMenu, v) ==
-          std::vector<std::string>{"Customize Link", "Co-op settings", "Commands", "", "Back"});
-    v.menu_tab = kTabLocal;
-    CHECK(RowTexts(View::kMenu, v) ==
-          std::vector<std::string>{"Customize Link", "Co-op settings", "Commands", "Local co-op", "Back"});
-    CHECK(kMenuTabNames[kTabSettings] == std::string("Co-op settings"));
-    CHECK(kMenuTabNames[kTabCustomize] == std::string("Customize Link"));
-    CHECK(kMenuTabNames[kTabLocal] == std::string("Local co-op"));
-    CHECK(std::string(ActionWords(RowAction::kViewHostSettings)).size() > 3);
-    for (int r = 0; r < kMenuTabs; ++r) CHECK(ActionFor(View::kMenu, r, v.s) == RowAction::kMenuTab);
-    CHECK(ActionFor(View::kMenu, kRows - 1, v.s) == RowAction::kBack);
-    CHECK(BackOf(View::kMenu) == View::kMain);
-    CHECK(MenuTabPage(0) == CoopPauseMenu::Page::kCustomize);
-    CHECK(MenuTabPage(1) == CoopPauseMenu::Page::kSettings);
-    CHECK(MenuTabPage(2) == CoopPauseMenu::Page::kCommands);
-    CHECK(MenuTabPage(3) == CoopPauseMenu::Page::kLocal);
-    CHECK(std::string(ActionWords(RowAction::kViewMenu)).size() > 3);
-    CHECK(std::string(ActionWords(RowAction::kMenuTab)).size() > 3);
-
-    // A row's value box: a choice between its arrows (only the ways it can go), a switch, an action's value.
-    Row choice{"Kokiri Tunic", "Red", RowKind::kChoice};
-    choice.left = choice.right = true;
-    CHECK(MenuValue(choice, false) == "< Red >");
-    choice.left = false;
-    CHECK(MenuValue(choice, false) == "Red >");
-    Row toggle{"Voice", "", RowKind::kToggle};
-    toggle.on = true;
-    CHECK(MenuValue(toggle, false) == "On");
-    toggle.on = false;
-    CHECK(MenuValue(toggle, false) == "Off");
-    CHECK(MenuValue(Row{"Your name", "Link", RowKind::kAction}, false) == "Link");
-    CHECK(MenuValue(Row{"Your name", "Lin", RowKind::kAction}, true) == "Lin_");   // (typed into)
-    CHECK(MenuValue(Row{"Tunic", "", RowKind::kHeading}, false).empty());
-
-    // The list: the header (the page, and which part of its rows with more than the list holds), then its rows.
-    CoopPauseMenu::View m;
-    m.rows.push_back(Row{"Tunic", "", RowKind::kHeading});
-    for (int i = 0; i < 12; ++i) {
-        Row r{"Part " + std::to_string(i), "Default", RowKind::kChoice};
-        r.right = true;
-        m.rows.push_back(r);
-    }
-    m.selected = 1;
-    MenuList ml = MenuLines(m, 0, 0, false);
-    REQUIRE(ml.lines.size() == static_cast<std::size_t>(kMenuMost) + 1);   // (the eighth line empty: six a page)
-    CHECK(ml.lines[kMenuMost].name.empty());
-    CHECK(ml.lines[0].name == "Customize Link  < 1 of 3 >");
-    CHECK(ml.lines[1].name == "Tunic");
-    CHECK(ml.rows[0] == -1);
-    CHECK(ml.rows[1] == 0);
-    CHECK_FALSE(ml.selectable[1]);   // (a heading)
-    CHECK(ml.lines[2].name == "Part 0");
-    CHECK(ml.lines[2].value == "Default >");
-    CHECK(ml.selectable[2]);
-    CHECK(ml.picked == -1);   // (the rows have the pad: nothing picked)
-    // The list has the pad: the selected row is picked, and the list scrolls to keep it in view.
-    ml = MenuLines(m, 0, 0, true);
-    CHECK(ml.picked == 1);   // (the second line: the heading first)
-    m.selected = 10;
-    ml = MenuLines(m, 0, 0, true);
-    CHECK(ml.top == 10 - kCells + 1);
-    CHECK(ml.rows[static_cast<std::size_t>(ml.picked) + 1] == 10);
-    CHECK(ml.lines[0].name == "Customize Link  < 2 of 3 >");
-    m.selected = 12;   // (the last: the last page)
-    ml = MenuLines(m, 0, 0, true);
-    CHECK(ml.lines[0].name == "Customize Link  < 3 of 3 >");
-    CHECK(ml.rows[static_cast<std::size_t>(ml.picked) + 1] == 12);
-    // The rows have the pad: `top` as the mouse's header click left it, kept within the rows.
-    ml = MenuLines(m, 1, 100, false);
-    CHECK(ml.top == 13 - kCells);
-    CHECK(ml.lines[0].name.rfind("Co-op settings", 0) == 0);
-    // A short page: no "of", every row, the lines past it empty.
-    CoopPauseMenu::View small;
-    small.rows = {Row{"Open the chat", "T", RowKind::kAction}, Row{"/teleport name", "", RowKind::kNote}};
-    small.selected = 0;
-    ml = MenuLines(small, 2, 0, true);
-    CHECK(ml.lines[0].name == "Commands");
-    CHECK(ml.lines[2].name == "/teleport name");
-    CHECK(ml.lines[2].value.empty());
-    CHECK_FALSE(ml.selectable[2]);   // (a note)
-    CHECK(ml.lines[3].name.empty());
-    CHECK(ml.rows[3] == -1);
-
-    // Seven a page (the pack's eighth list row): the eighth line holds a row, the header counts pages of seven.
-    m.selected = 1;
-    ml = MenuLines(m, 0, 0, true, kMenuMost);
-    CHECK(ml.lines[0].name == "Customize Link  < 1 of 2 >");
-    CHECK(ml.rows[kMenuMost] == kMenuMost - 1);
-    CHECK_FALSE(ml.lines[kMenuMost].name.empty());
-    m.selected = 12;
-    ml = MenuLines(m, 0, 0, true, kMenuMost);
-    CHECK(ml.top == 13 - kMenuMost);
-    CHECK(ml.lines[0].name == "Customize Link  < 2 of 2 >");
-
-    // A choice cut with its arrows shows its value alone ("< By player n..." was cut on the page); row 357: a menu
-    // value's budget is kMenuValueChars, so "By player number" keeps its arrows now, a value too long for them does not.
-    Row look{"Link's look", "By player number", RowKind::kChoice};
-    look.left = look.right = true;
-    CHECK(MenuValue(look, false) == "< By player number >");
-    Row longer{"Link's look", std::string(kMenuValueChars - 1, 'y'), RowKind::kChoice};
-    longer.left = longer.right = true;
-    CHECK(MenuValue(longer, false) == std::string(kMenuValueChars - 1, 'y'));
-
-    // Row 339b (2e): a choice that goes both ways shows its value between the Options row's own arrows, not typed;
-    // at an end, too wide for the space between the arrows, or typed into: the typed form as before.
-    {
-        CoopPauseMenu::View c;
-        Row both{"Kokiri Tunic", "Red", RowKind::kChoice};
-        both.left = both.right = true;
-        Row end{"Goron Tunic", "Red", RowKind::kChoice};
-        end.right = true;
-        Row wide{"Link's look", std::string(kArrowValueChars + 1, 'w'), RowKind::kChoice};   // (wider than kArrowValueChars)
-        wide.left = wide.right = true;
-        Row fixed{"Hearts", "3", RowKind::kChoice};   // (fixed by the host: neither way)
-        Row sw{"Voice", "", RowKind::kToggle};
-        c.rows = {both, end, wide, fixed, sw};
-        MenuList al = MenuLines(c, 0, 0, false, kMenuMost);
-        CHECK(al.lines[1].value == "Red");
-        CHECK(al.lines[1].arrows);
-        CHECK(al.lines[2].value == "Red >");
-        CHECK_FALSE(al.lines[2].arrows);
-        CHECK(al.lines[3].value == std::string(kArrowValueChars + 1, 'w'));
-        CHECK_FALSE(al.lines[3].arrows);
-        CHECK(al.lines[4].value == "3");
-        CHECK_FALSE(al.lines[4].arrows);
-        CHECK_FALSE(al.lines[5].arrows);
-        CHECK_FALSE(al.lines[0].arrows);   // (the heading)
-        Row edge{"Part", std::string(kArrowValueChars, 'x'), RowKind::kChoice};
-        edge.left = edge.right = true;
-        CHECK(ArrowsFit(edge, false));
-        CHECK_FALSE(ArrowsFit(edge, true));   // (typed into: the typed field)
-        edge.value += "x";
-        CHECK_FALSE(ArrowsFit(edge, false));
-        Row empty{"Part", "", RowKind::kChoice};
-        empty.left = empty.right = true;
-        CHECK_FALSE(ArrowsFit(empty, false));
-        // No arrows in the row (an older pack): typed back as before; a line without arrows untouched.
-        ListLine l = al.lines[1];
-        TypedArrows(&l);
-        CHECK(l.value == "< Red >");
-        CHECK_FALSE(l.arrows);
-        ListLine full{"Part", std::string(kMenuValueChars - 3, 'x')};
-        full.arrows = true;
-        TypedArrows(&full);
-        CHECK(full.value == std::string(kMenuValueChars - 3, 'x'));   // (with "< " and " >" past the budget: the value alone)
-        CHECK_FALSE(full.arrows);
-        ListLine plain = al.lines[2];
-        TypedArrows(&plain);
-        CHECK(plain.value == "Red >");
-    }
-
-    // The heading a row is under (Link turns his back for a shield's part).
-    CHECK(MenuHeadingOf(m, 5) == "Tunic");
-    CoopPauseMenu::View parts;
-    parts.rows = {Row{"Tunic", "", RowKind::kHeading}, Row{"Kokiri Tunic", "", RowKind::kChoice},
-                  Row{"Hylian Shield", "", RowKind::kHeading}, Row{"Frame", "", RowKind::kChoice}};
-    CHECK(MenuHeadingOf(parts, 1) == "Tunic");
-    CHECK(MenuHeadingOf(parts, 3) == "Hylian Shield");
-    CHECK(MenuHeadingOf(parts, -1).empty());
-    CHECK(MenuHeadingOf(CoopPauseMenu::View{}, 0).empty());
 }
 
 TEST_CASE("census (the - menu research): screens first seen, state changes, gone, and the menu's categories") {
@@ -3234,48 +2437,10 @@ Page MinusPageOn(std::uint64_t now) {
     return p;
 }
 
-TEST_CASE("pause tab (0.11.9): a view on the - page: B steps back a view, on the tab's own rows B is the game's") {
-    std::uint64_t now = 1000;
-    Page p = MinusPageOn(now);
-    REQUIRE(p.MinusTab() == 0);
-    p.SetMinusRows(0b11111);
-    // The tab's own rows: B is the game's (the menu closes).
-    CHECK(p.OnPad(kPadB, now + 10) == kPadB);
-    CHECK_FALSE(p.TakeMinusBack());
-    p.OnPad(0, now + 12);
-    // A view shows (the module's): B is ours, once, with the game's cancel sound, kept from the game until let go.
-    p.SetMinusInView(true);
-    CHECK(p.OnPad(kPadB, now + 14) == 0);
-    CHECK(p.TakeMinusBack());
-    CHECK_FALSE(p.TakeMinusBack());
-    CHECK(std::string(p.TakeStripSound()) == std::string(CoopMenuNav::kSoundBack));
-    CHECK(p.OnPad(kPadB, now + 16) == 0);   // (held: still ours)
-    p.OnPad(0, now + 18);
-    // The view's rows take A as the tab's did (the module acts on the view's row).
-    p.OnPad(kPadDown, now + 20), p.OnPad(0, now + 22);
-    CHECK(p.OnPad(kPadA, now + 24) == 0);
-    CHECK(p.TakeMinusDecide() == 1);
-    p.OnPad(0, now + 26);
-    // R: the next tab, the view gone with it (MinusTabChanged: the module's view back to the tab's rows).
-    p.OnPad(kPadR, now + 28), p.OnPad(0, now + 30);
-    CHECK(p.MinusTab() == 1);
-    CHECK(p.MinusTabChanged());
-    CHECK_FALSE(p.MinusTabChanged());
-    CHECK(p.OnPad(kPadB, now + 32) == kPadB);   // (no view on the new tab: the game's B)
-    CHECK_FALSE(p.TakeMinusBack());
-    p.OnPad(0, now + 34);
-    // The - menu closes: the tab and its view with it.
-    p.SetMinusInView(true);
-    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode, 3), now + 40);
-    CHECK(p.MinusTab() == -1);
-    CHECK(p.MinusTabChanged());
-}
-
 TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down among the lines picked, A, Left or B back") {
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
-    p.SetMinusRows(0b111);
-    p.SetMinusInView(true);
+    p.SetMinusRows(0b111);   // (G3b: the tab's own rows, the only rows there are: no views)
     // No line to pick: Right does nothing.
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     CHECK_FALSE(p.MinusInList());
@@ -3303,10 +2468,9 @@ TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down amo
     // The line picked gone (a game left the list): the nearest before it.
     p.SetMinusLines(0b00110, false);
     CHECK(p.MinusLine() == 2);
-    // B: back to the rows, not a view back and not the game's.
+    // B: back to the rows, not the game's.
     CHECK(p.OnPad(kPadB, now + 34) == 0);
     CHECK_FALSE(p.MinusInList());
-    CHECK_FALSE(p.TakeMinusBack());
     p.OnPad(0, now + 36);
     // Left too.
     p.OnPad(kPadRight, now + 38), p.OnPad(0, now + 40);
@@ -3318,13 +2482,17 @@ TEST_CASE("pause tab (0.11.9): the - page's list: Right into it, up and down amo
     REQUIRE(p.MinusInList());
     p.SetMinusLines(0, false);
     CHECK_FALSE(p.MinusInList());
+    // B on the rows: the game's (the menu closes; G3b: no view to step back out of).
+    p.OnPad(0, now + 50);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 52);
+    CHECK((p.OnPad(kPadB, now + 54) & kPadB) != 0);
+    CHECK_FALSE(p.MinusInList());
 }
 
 TEST_CASE("pause tab (0.11.9): co-op's menu's page on the - page's list: the pad's moves are its own events") {
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b1111);
-    p.SetMinusInView(true);
     p.SetMinusLines(0b110, true);   // (Co-op settings: its rows on the list, its own selection)
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     REQUIRE(p.MinusInList());
@@ -3345,7 +2513,11 @@ TEST_CASE("pause tab (0.11.9): co-op's menu's page on the - page's list: the pad
     CHECK(p.OnPad(kPadB, now + 30) == 0);
     CHECK(p.TakeMinusListBack());
     CHECK_FALSE(p.MinusInList());
-    CHECK_FALSE(p.TakeMinusBack());
+    // B again, on the rows now: the game's (the menu closes), not the menu's Back a second time.
+    p.OnPad(0, now + 32);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 34);
+    CHECK((p.OnPad(kPadB, now + 36) & kPadB) != 0);
+    CHECK_FALSE(p.TakeMinusListBack());
 }
 
 TEST_CASE("pause tab (0.11.9): the Mods tab's page is its list: B is its Back on a mod's page, else the game's") {
@@ -3380,7 +2552,6 @@ TEST_CASE("pause tab (0.11.9): a field typed into on the - page: every button is
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b11);
-    p.SetMinusInView(true);
     p.Field(0).Clear();
     p.StartTyping(0);
     REQUIRE(p.Typing() == 0);
@@ -3388,166 +2559,14 @@ TEST_CASE("pause tab (0.11.9): a field typed into on the - page: every button is
     p.OnPad(0, now + 500);   // (past the start's moment)
     CHECK(p.OnPad(kPadB, now + 510) == 0);
     p.OnPad(0, now + 512);
-    CHECK(p.Typing() == -1);
-    CHECK_FALSE(p.TakeMinusBack());   // (that B was the field's Cancel, not a view back)
+    CHECK(p.Typing() == -1);   // (that B was the field's Cancel only: not the game's, the menu stays)
+    // The next B, no field typed into: the game's (the menu closes).
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 514);
+    CHECK((p.OnPad(kPadB, now + 516) & kPadB) != 0);
     // Without the - page or our page: no typing starts.
     Page q = UsablePage();
     q.StartTyping(0);
     CHECK(q.Typing() == -1);
-}
-
-TEST_CASE("pause tab (0.11.9): the - menu's Lobby and Multiplayer pages: every row opens something, none empty-handed") {
-    SessionView idle;
-    CHECK(RowTexts(MinusPage::kLobby, idle) == std::vector<std::string>{"Find a game", "Host a game", "Join a game", "", ""});
-    CHECK(RowTexts(MinusPage::kMultiplayer, idle) ==
-          std::vector<std::string>{"Players", "Co-op settings", "Local co-op", "Host a game", "Join a game"});
-    // (row 338: not in a game, Host and Join on the Multiplayer tab too, where F1 lands in free play)
-    Session s;
-    CHECK(ActionFor(MinusPage::kLobby, 0, s) == RowAction::kViewLan);
-    CHECK(ActionFor(MinusPage::kLobby, 1, s) == RowAction::kViewHost);
-    CHECK(ActionFor(MinusPage::kLobby, 2, s) == RowAction::kViewJoin);
-    CHECK(ActionFor(MinusPage::kLobby, 3, s) == RowAction::kNone);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 0, s) == RowAction::kViewPlayers);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 1, s) == RowAction::kViewMenu);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 2, s) == RowAction::kViewLocal);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, s) == RowAction::kViewHost);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, s) == RowAction::kViewJoin);
-    // Hosting: the Multiplayer page has your game (Let in, Stop there); a guest: your session (Leave there).
-    SessionView host;
-    host.s.hosting = host.s.in_one = true;
-    host.asking = {"Saria"};
-    CHECK(RowTexts(MinusPage::kMultiplayer, host)[3] == "Your game: Saria asks");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, host.s) == RowAction::kViewHost);
-    SessionView guest;
-    guest.s.in_one = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, guest)[3] == "Your game");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, guest.s) == RowAction::kViewJoin);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, host.s) == RowAction::kNone);    // (row 338: in one, no second row)
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, guest.s) == RowAction::kNone);
-    // Row 338: a join waiting on the host, a failed co-op, co-op from the game's start: row 3 and 4 say what they open.
-    SessionView waiting;
-    waiting.s.wait_host = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, waiting)[4] == "Copy answer code");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, waiting.s) == RowAction::kCopyAnswer);
-    SessionView failed;
-    failed.s.failed = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, failed)[3] == "Co-op failed: why");
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, failed.s) == RowAction::kViewSession);
-    SessionView launcher;
-    launcher.s.by_launcher = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, launcher)[4].empty());
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, launcher.s) == RowAction::kViewJoin);
-    SessionView starting;   // (hosting, the server still coming: Starting to host... on row 3 only)
-    starting.s.hosting = true;
-    starting.connecting = true;
-    CHECK(RowTexts(MinusPage::kMultiplayer, starting)[4].empty());
-    CHECK(ActionFor(MinusPage::kMultiplayer, 4, starting.s) == RowAction::kNone);
-    // Every row with words opens something; every row without opens nothing.
-    for (const SessionView& v : {idle, host, guest, waiting, failed, launcher, starting}) {
-        for (MinusPage p : {MinusPage::kLobby, MinusPage::kMultiplayer}) {
-            const auto rows = RowTexts(p, v);
-            for (int r = 0; r < kRows; ++r) {
-                CHECK(rows[static_cast<std::size_t>(r)].empty() == (ActionFor(p, r, v.s) == RowAction::kNone));
-            }
-        }
-    }
-    CHECK(std::string(ActionWords(RowAction::kViewLocal)).size() > 3);
-    CHECK(RowTexts(MinusPage::kMods, idle) == std::vector<std::string>(kRows));
-}
-
-TEST_CASE("pause tab: co-op that came with the game: short rows, and the Lobby's Host and Join views say why") {
-    // (menu-parity-0119, a lane shot: "Started with the game" ran past both edges of its button; the right half
-    // of the Host and Join views was empty)
-    SessionView v;
-    v.s.by_launcher = true;
-    for (const View view : {View::kHost, View::kJoin, View::kSession, View::kPassword, View::kLan}) {
-        for (const std::string& row : RowTexts(view, v)) {
-            CHECK(row != "Started with the game");
-            CHECK(row.size() <= kRowChars);
-        }
-    }
-    for (const View view : {View::kHost, View::kJoin}) {
-        const auto d = DetailLines(view, v);
-        CHECK(d[0].name == "Started with the game");
-        CHECK(d[1].name == "Restart the game to change it");
-    }
-    CHECK(DetailLines(View::kHost, SessionView{})[0].name == "Not in a session");   // (row 339b: the status card)
-}
-
-TEST_CASE("pause tab (row 339b, 2b): the Host and Join views show the status card on the right") {
-    // Not in a session: the Host view's card has the host's settings (room name, the public list), the Join view's
-    // the join settings (the relay a room name joins through, auto-rejoin); both the release last.
-    SessionView idle;
-    idle.version = "Squadala! v0.13.0";
-    idle.room_name = "kokiri";
-    const std::vector<ListLine> h = DetailLines(View::kHost, idle);
-    REQUIRE(h.size() == static_cast<std::size_t>(kListRows));
-    CHECK(h[0].name == "Not in a session");
-    CHECK(h[1].name == "Room name");
-    CHECK(h[1].value == "kokiri");
-    CHECK(h[1].act == RowAction::kTypeRoomName);
-    CHECK(h[2].name == "List my room");
-    CHECK(h[2].act == RowAction::kListRoom);
-    CHECK(h[3].name == "Release");
-    CHECK(h[4].name.empty());
-    std::vector<ListLine> j = DetailLines(View::kJoin, idle);
-    REQUIRE(j.size() == static_cast<std::size_t>(kListRows));
-    CHECK(j[0].name == "Not in a session");
-    CHECK(j[1].name == "Relay");
-    CHECK(j[1].value == "None");
-    CHECK(j[1].act == RowAction::kNone);   // (a value to read)
-    CHECK(j[2].name == "Auto-rejoin");
-    CHECK(j[2].value == "Off");
-    CHECK(j[2].act == RowAction::kAutoRejoin);
-    CHECK(j[3].name == "Release");
-    for (const ListLine& l : j) CHECK(l.name != "Room name");   // (the host's, not the Join view's)
-    idle.relay_set = true;
-    idle.s.auto_rejoin = true;
-    j = DetailLines(View::kJoin, idle);
-    CHECK(j[1].value == "On");
-    CHECK(j[2].value == "On");
-    // The main view keeps all three settings.
-    const std::vector<ListLine> m = DetailLines(View::kMain, idle);
-    CHECK(m[1].name == "Room name");
-    CHECK(m[2].name == "List my room");
-    CHECK(m[3].name == "Auto-rejoin");
-    // Hosting: the Host view's card is the session's (state, room to copy, players, password, port), as the main
-    // view's; the key-item page stays the main and Session views' only (no ZL / ZR heading here).
-    SessionView host;
-    host.s.hosting = true, host.s.in_one = true, host.s.code = true;
-    host.room = "forest-gang";
-    host.players = 2;
-    host.port = 27510;
-    host.port_open = true;
-    host.tally_ok = true;
-    const std::vector<ListLine> hh = DetailLines(View::kHost, host);
-    CHECK(hh[0].name == "Hosting");
-    CHECK(hh[0].value == "Online");
-    CHECK_FALSE(hh[0].paged);
-    CHECK(hh[1].name == "Room");
-    CHECK(hh[1].value == "forest-gang");
-    CHECK(hh[1].act == RowAction::kCopyCode);
-    CHECK(hh[2].name == "Players in");
-    CHECK(hh[2].value == "2");
-    CHECK(DetailLines(View::kMain, host)[0].paged);   // (the main view: two pages with a game loaded)
-    // A failed join: the Join view's card says why (not only co-op's log), the settings left off.
-    SessionView failed;
-    failed.s.failed = true;
-    failed.why = "The host did not answer";
-    j = DetailLines(View::kJoin, failed);
-    CHECK(j[0].name == "Co-op failed");
-    CHECK(j[1].name == "The host did not answer");
-    CHECK(j[1].value.empty());
-    // Solo: nothing on either card starts or stops co-op (no Host, Join or Leave action).
-    for (const View w : {View::kHost, View::kJoin}) {
-        for (const ListLine& l : DetailLines(w, SessionView{})) {
-            CHECK(l.act != RowAction::kHost);
-            CHECK(l.act != RowAction::kJoinPaste);
-            CHECK(l.act != RowAction::kConfirmLeave);
-        }
-    }
-    // The card shows behind them (the list's panel, 2a): lines are there.
-    CHECK(ListCardShown(DetailLines(View::kJoin, SessionView{}), false, false));
 }
 
 TEST_CASE("pause tab (tabs-overhaul-01110 step 2): native mode leaves the Map's R / ZR and L from Multiplayer to the game's sequence") {
@@ -3826,51 +2845,7 @@ TEST_CASE("pause tab: the frames given back to the game after the list show only
     for (int r = 0; r < kRows; ++r) CHECK(GivenBackShown(true, r, now.row));
 }
 
-TEST_CASE("pause tab: the Players view's list is the session's chat, paged with ZL and ZR (row 282)") {
-    SessionView out;   // (not in a session: nothing on the list)
-    out.chat = {"Saria: hi"};
-    for (const ListLine& l : DetailLines(View::kPlayers, out)) CHECK(l.name.empty());
-    SessionView pv;
-    pv.s.in_one = true;
-    std::vector<ListLine> d = DetailLines(View::kPlayers, pv);
-    REQUIRE(d.size() == static_cast<std::size_t>(kListRows));
-    CHECK(d[0].name == "Chat");
-    CHECK_FALSE(d[0].paged);
-    CHECK(d[0].act == RowAction::kNone);
-    CHECK(d[1].name == "No chat yet");
-    // One page: the heading alone, the lines as said (never looked up: a player called "Back" stays "Back").
-    pv.chat = {"Saria: hello", "Mido joined", "Back: Back"};
-    d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat");
-    CHECK(d[1].name == "Saria: hello");
-    CHECK(d[2].name == "Mido joined");
-    CHECK(d[3].name == "Back: Back");
-    CHECK(d[4].name.empty());
-    CHECK(d[1].own_name);
-    CHECK(d[1].value.empty());   // (no value box: the line has the whole row)
-    // Fifteen lines: three pages, on the newest; its heading pages (the game's ZL and ZR beside it) and its A goes older.
-    pv.chat.clear();
-    for (int i = 0; i < 15; ++i) pv.chat.push_back("P" + std::to_string(i) + ": line " + std::to_string(i));
-    d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat  Page 3/3");
-    CHECK(d[0].paged);
-    CHECK(d[0].act == RowAction::kChatPage);
-    CHECK(d[1].name == "P12: line 12");
-    CHECK(d[3].name == "P14: line 14");
-    CHECK(d[4].name.empty());
-    pv.s.chat_page = 0;
-    d = DetailLines(View::kPlayers, pv);
-    CHECK(d[0].name == "Chat  Page 1/3");
-    CHECK(d[1].name == "P0: line 0");
-    CHECK(d[6].name == "P5: line 5");
-    // A long line: on over the next rows, each within the row.
-    pv.s.chat_page = -1;
-    pv.chat = {"Saria: " + std::string(30, 'a') + " " + std::string(30, 'b') + " " + std::string(30, 'c')};
-    d = DetailLines(View::kPlayers, pv);
-    CHECK(d[1].name == "Saria: " + std::string(30, 'a'));
-    CHECK(d[2].name == "  " + std::string(30, 'b'));
-    CHECK(d[3].name == "  " + std::string(30, 'c'));
-    for (const ListLine& l : d) CHECK(l.name.size() <= kListLineChars);
+TEST_CASE("pause tab: the chat page row has its help and its log words") {
     CHECK(std::string(RowHelp(RowAction::kChatPage)).size() > 3);
     CHECK(std::string(ActionWords(RowAction::kChatPage)).size() > 3);
 }
@@ -3878,18 +2853,18 @@ TEST_CASE("pause tab: the Players view's list is the session's chat, paged with 
 TEST_CASE("row 223: the details list's second page is the key items, only with a game loaded") {
     SessionView v;
     // no game: the one page, no page line, no key items
-    CHECK(DetailLines(View::kMain, v)[0].name == "Not in a session");
-    CHECK_FALSE(DetailLines(View::kMain, v)[0].paged);
+    CHECK(DetailLines(v)[0].name == "Not in a session");
+    CHECK_FALSE(DetailLines(v)[0].paged);
     v.tally_ok = true;
     v.tally.groups[static_cast<std::size_t>(coop::host::TallyGroup::songs)] = {8, 13};
     v.tally.groups[static_cast<std::size_t>(coop::host::TallyGroup::medallions)] = {0, 6};
     // page 1: the session's lines, the heading says there are two pages
-    auto d = DetailLines(View::kMain, v);
+    auto d = DetailLines(v);
     CHECK(d[0].name.ends_with("Page 1/2"));
     CHECK(d[0].paged);
     // page 2: the tally, 4 lines that fit the list
     v.detail_page = 1;
-    d = DetailLines(View::kMain, v);
+    d = DetailLines(v);
     CHECK(d[0].name == "Not in a session  Page 2/2");   // (row 370: co-op's state on both pages)
     CHECK(d[0].paged);
     CHECK(d[0].state);
@@ -3901,24 +2876,21 @@ TEST_CASE("row 223: the details list's second page is the key items, only with a
     CHECK(d.size() == static_cast<std::size_t>(kListRows));
     // the page wraps (ZR from the last is the first)
     v.detail_page = 2;
-    CHECK(DetailLines(View::kMain, v)[0].name.ends_with("Page 1/2"));
+    CHECK(DetailLines(v)[0].name.ends_with("Page 1/2"));
     // other views have no key items page
     v.detail_page = 1;
-    CHECK_FALSE(DetailLines(View::kLan, v)[0].paged);
 }
 
 TEST_CASE("row 223: DetailPages is the details list's page rule (DetailLines and the play-test state)") {
     SessionView v;
     v.detail_page = 1;
-    CHECK(DetailPages(View::kMain, v).pages == 1);   // (no game: one page, shown as page 0)
-    CHECK(DetailPages(View::kMain, v).page == 0);
+    CHECK(DetailPages(v).pages == 1);   // (no game: one page, shown as page 0)
+    CHECK(DetailPages(v).page == 0);
     v.tally_ok = true;
-    CHECK(DetailPages(View::kSession, v).pages == 2);
-    CHECK(DetailPages(View::kSession, v).page == 1);
+    CHECK(DetailPages(v).pages == 2);
+    CHECK(DetailPages(v).page == 1);
     v.detail_page = 2;   // (wraps round)
-    CHECK(DetailPages(View::kMain, v).page == 0);
-    CHECK(DetailPages(View::kLan, v).pages == 0);
-    CHECK(DetailPages(View::kPassword, v).pages == 0);
+    CHECK(DetailPages(v).page == 0);
 }
 
 TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs too (row 297)") {
@@ -3939,135 +2911,6 @@ TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs t
     CHECK_FALSE(MenuKeysOn(true, none, 0, true, true));
 }
 
-TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a view (row 339b)") {
-    const auto words = [](int tab, View view) {
-        const PageTitleWords t = PageTitle(tab, view);
-        return std::string(t.tab ? t.tab : "-") + "|" + (t.view ? t.view : "");
-    };
-    CHECK(words(0, View::kMain) == "Multiplayer|");
-    CHECK(words(1, View::kMain) == "Lobby|");
-    CHECK(words(2, View::kMain) == "Mods|");
-    CHECK(words(2, View::kJoin) == "Mods|");   // (the Mods tab has no views)
-    CHECK(words(0, View::kJoin) == "Multiplayer|Join");
-    CHECK(words(0, View::kHost) == "Multiplayer|Host a game");
-    CHECK(words(0, View::kLan) == "Multiplayer|Find a game");
-    CHECK(words(0, View::kLanGame) == "Multiplayer|Find a game");
-    CHECK(words(0, View::kMenu) == "Multiplayer|Co-op settings");
-    CHECK(words(1, View::kPlayers) == "Lobby|Players");
-    CHECK(words(1, View::kLetIn) == "Lobby|Players");
-    CHECK(words(0, View::kPlayerHost) == "Multiplayer|Players");
-    CHECK(words(0, View::kSession) == "Multiplayer|Session");
-    CHECK(words(0, View::kPassword) == "Multiplayer|Password");
-    CHECK(words(0, View::kChat) == "Multiplayer|Chat");   // (row 340: the Chat view has its word, -Wswitch)
-    CHECK(words(-1, View::kMain) == "-|");
-    CHECK(words(kMinusTabs, View::kMain) == "-|");
-    // (every view has its word: none falls through to the tab's name alone but the main view)
-    for (int v = 0; v <= static_cast<int>(View::kChat); ++v) {
-        if (static_cast<View>(v) != View::kMain) CHECK(PageTitle(0, static_cast<View>(v)).view != nullptr);
-    }
-}
-
-TEST_CASE("pause tab: no heading above the list, only a row (name and value box) at its foot, never a banner (rows 365, 370)") {
-    SessionView v;   // (this network, one page: "This network" with its Refresh box, a line to pick at the foot)
-    v.lan_list = {{"Mido's game", "1/4"}};
-    v.s.lan_listed = 1;
-    std::vector<ListLine> lines = ListLines(v);
-    REQUIRE_FALSE(lines[0].name.empty());
-    const ListLine refresh = BottomHeading(lines[0], false);
-    CHECK(refresh.name == lines[0].name);
-    CHECK_FALSE(refresh.value.empty());   // ("Refresh": B #196, the player still sees how to ask again)
-    CHECK(refresh.act == RowAction::kBrowseRefresh);
-    // (more games than a page: the page and the ZL / ZR keys at the foot, the Refresh box kept)
-    for (int i = 0; i < 3 * kCells; ++i) v.lan_list.push_back({"Game " + std::to_string(i), "1/4"});
-    v.s.lan_listed = static_cast<int>(v.lan_list.size());
-    lines = ListLines(v);
-    REQUIRE(lines[0].paged);
-    const ListLine foot = BottomHeading(lines[0], false);
-    CHECK(foot.name == lines[0].name);
-    CHECK(foot.paged);
-    CHECK(foot.value == lines[0].value);
-    CHECK(foot.act == RowAction::kBrowseRefresh);
-    // (row 370: a line of words alone, no value box, is the banner: never shown, whatever it says. The chat's pages:
-    // a row, "Chat" | "Page 3/3", nothing to pick; a plain title, co-op's menu's count: gone (the ZL / ZR keys still
-    // show while the list pages: the module)
-    ListLine chat{"Chat  Page 3/3", ""};
-    chat.paged = true, chat.act = RowAction::kChatPage, chat.name_tail = "  Page 3/3";
-    CHECK(BottomHeading(chat, false).name == "Chat");
-    CHECK(BottomHeading(chat, false).value == "Page 3/3");
-    CHECK(BottomHeading(chat, false).act == RowAction::kNone);
-    ListLine one_page{"Chat", ""};   // (one page: nothing)
-    CHECK(BottomHeading(one_page, false).name.empty());
-    CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
-    ListLine counted{"Motion  < 2 of 5 >", ""};   // (no count in name_tail: nothing to show as a value)
-    counted.counted = true;
-    CHECK(BottomHeading(counted, false).name.empty());
-    counted.name_tail = "  < 2 of 5 >";   // (as MenuLines makes it: "Motion" | "< 2 of 5 >", B #197)
-    CHECK(BottomHeading(counted, false).name == "Motion");
-    CHECK(BottomHeading(counted, false).value == "< 2 of 5 >");
-    CHECK_FALSE(BottomHeading(counted, false).paged);
-    ListLine mods{"Mods", ""};   // (the Mods tab's heading replaced by "Mods": its count kept as the value)
-    mods.counted = true, mods.name_tail = "  < 1 of 2 >";
-    CHECK(BottomHeading(mods, false).name == "Mods");
-    CHECK(BottomHeading(mods, false).value == "< 1 of 2 >");
-    ListLine paged{"In a session  Page 1/2", ""};   // (a page line that is no state: gone too)
-    paged.paged = true;
-    CHECK(BottomHeading(paged, false).name.empty());
-    // (the Multiplayer page's details: co-op's state is kept at the foot as a row, "Co-op" | the state, or "Hosting" |
-    // who can reach it; on both of the details' pages, the page after the name)
-    const auto state = [](const SessionView& sv) { return BottomHeading(DetailLines(View::kMain, sv)[0], false); };
-    const auto row = [&](const SessionView& sv, const std::string& name, const std::string& value) {
-        const ListLine l = state(sv);
-        CHECK(l.name == name);
-        CHECK(l.value == value);
-        CHECK(l.act == RowAction::kNone);
-    };
-    SessionView d;
-    d.s.in_one = true;
-    row(d, "Co-op", "In a session");
-    SessionView solo;   // (solo: no session)
-    row(solo, "Co-op", "Not in a session");
-    SessionView connecting;
-    connecting.connecting = true;
-    row(connecting, "Co-op", "Connecting...");
-    SessionView waiting;
-    waiting.s.wait_host = true;
-    row(waiting, "Co-op", "Waiting for the host");
-    SessionView launcher;
-    launcher.s.by_launcher = true;
-    row(launcher, "Co-op", "Started with the game");
-    SessionView hosting;
-    hosting.s.hosting = true, hosting.s.in_one = true, hosting.port_open = true;
-    row(hosting, "Hosting", "Online");
-    SessionView turned;
-    turned.turned_away = "The host said no";
-    row(turned, "Co-op", "Turned away");
-    SessionView says;
-    says.says = "port in use";
-    row(says, "Co-op", "Could not start");
-    SessionView failed;
-    failed.s.failed = true;
-    row(failed, "Co-op", "Co-op failed");
-    // (two pages: the page after the name, on both; the state's words whole although the name's are cut)
-    SessionView two = launcher;
-    two.tally_ok = true;
-    row(two, "Co-op  Page 1/2", "Started with the game");
-    two.detail_page = 1;
-    row(two, "Co-op  Page 2/2", "Started with the game");
-    SessionView host2 = hosting;
-    host2.tally_ok = true;
-    row(host2, "Hosting  Page 1/2", "Online");
-    // (every row kept has its value box: a value)
-    for (const SessionView* sv : {&d, &solo, &connecting, &waiting, &launcher, &hosting, &turned, &says, &failed, &two}) {
-        CHECK_FALSE(state(*sv).value.empty());
-    }
-    // (a typing field: its name and what is typed, the only place that shows them; its box while nothing is typed)
-    const ListLine field = BottomHeading(ListLine{"Room name", "Mido"}, true);
-    CHECK(field.name == "Room name");
-    CHECK(field.value == "Mido");
-    CHECK_FALSE(BottomHeading(ListLine{"Room name", ""}, true).value.empty());
-    CHECK(BottomHeading(ListLine{}, true).name.empty());
-}
-
 TEST_CASE("pause tab: the - page's list: line 0 at the foot is last for the pad (row 365)") {
     CHECK(FootOrder(0) == 31);
     CHECK(FootOrder(3) == 2);
@@ -4077,8 +2920,7 @@ TEST_CASE("pause tab: the - page's list: line 0 at the foot is last for the pad 
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
     p.SetMinusRows(0b111);
-    p.SetMinusInView(true);
-    // (Find a game: the Refresh line 0 at the foot, games on lines 1 and 2): Right goes onto the top game, not Refresh
+    // (a list with a pickable foot, line 0, as a Refresh, and lines 1 and 2): Right goes onto the top game, not Refresh
     p.SetMinusLines(0b111, false);
     p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
     REQUIRE(p.MinusInList());
@@ -4145,111 +2987,46 @@ TEST_CASE("pause tab: the list's lines move up one place and the heading's pane 
     CHECK_FALSE(FootHeadingPlaces(same, all).ok);
 }
 
-TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {
-    SessionView v;
-    v.lan_list = {{"Mido's game", "1/4"}};
-    v.s.lan_listed = 1;
-    const std::vector<ListLine> lines = ListLines(v);
-    CHECK(ListCardShown(lines, false, false));
-    CHECK_FALSE(ListCardShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
-    CHECK_FALSE(ListCardShown(lines, false, true));    // (an empty list: the game's message box alone)
+TEST_CASE("pause tab (owner6): the buttons' column panel stands behind its title and help too, rows or none") {
+    CHECK(ColumnPanelShown(0b1, false, false));     // (rows: as before)
+    CHECK(ColumnPanelShown(0, true, false));        // (the Mods tab: no rows, its title in the column)
+    CHECK(ColumnPanelShown(0, false, true));        // (its help under where the rows stand)
+    CHECK(ColumnPanelShown(0, true, true));
+    CHECK_FALSE(ColumnPanelShown(0, false, false)); // (nothing in the column: no empty panel)
+}
+
+TEST_CASE("pause tab (owner6): in co-op's own menus' lists the frame goes only on a line that can be picked") {
+    const std::uint32_t pickable = 0b0110;          // (lines 1 and 2; 0 the foot heading, 3 a note)
+    CHECK(FramedLine(1, pickable, true) == 1);
+    CHECK(FramedLine(2, pickable, true) == 2);
+    CHECK(FramedLine(0, pickable, true) == -1);     // (the heading)
+    CHECK(FramedLine(3, pickable, true) == -1);     // (a note)
+    CHECK(FramedLine(5, pickable, true) == -1);     // (an empty pane)
+    CHECK(FramedLine(-1, pickable, true) == -1);
+    CHECK(FramedLine(40, ~0u, true) == -1);
+    CHECK(FramedLine(3, pickable, false) == 3);     // (the page's own lists: as the Page picks)
+    CHECK(FramedLine(-1, pickable, false) == -1);
+    // (owner6 review: the bright line is the framed one: a heading the menu reports picked is neither framed nor lit)
+    CHECK(MinusLineAlpha(0, pickable, FramedLine(0, pickable, true), true) == 0.7f);
+    CHECK(MinusLineAlpha(3, pickable, FramedLine(3, pickable, true), true) == 0.55f);
+    CHECK(MinusLineAlpha(1, pickable, FramedLine(1, pickable, true), true) == 1.0f);
+    CHECK(MinusLineAlpha(2, pickable, FramedLine(1, pickable, true), true) == 0.45f);
+}
+
+TEST_CASE("pause tab: the list's card shows while any line shows (the chat's too), not behind the note box (row 339b)") {
+    std::vector<ListLine> lines(kListRows);   // (a list with one line shown)
+    lines[1].name = "Mido's game";
+    CHECK(ListCardShown(lines, false));
+    CHECK_FALSE(ListCardShown(lines, true));    // (an empty list: the game's message box alone)
     std::vector<ListLine> none(kListRows);             // (nothing shown: no card on the bare backdrop)
-    CHECK_FALSE(ListCardShown(none, false, false));
-    CHECK_FALSE(ListCardShown({}, false, false));
+    CHECK_FALSE(ListCardShown(none, false));
+    CHECK_FALSE(ListCardShown({}, false));
     std::vector<ListLine> later(kListRows);            // (a line under an unset heading still has its card)
     later[3].name = "Saria";
-    CHECK(ListCardShown(later, false, false));
+    CHECK(ListCardShown(later, false));
     SessionView d;   // (the Session view's details)
     d.s.in_one = true, d.s.hosting = true;
-    CHECK(ListCardShown(DetailLines(View::kSession, d), false, false));
-}
-
-TEST_CASE("pause tab: Find a game in a session shows its card with one line, and its row a help (rc17 shot 365-lobby-find)") {
-    SessionView v;
-    v.s.in_one = true;
-    v.lan_list = {{"Mido's game", "1/4"}};   // (games heard before the session: never listed in it)
-    v.s.lan_listed = 1;
-    std::vector<ListLine> lines = ListLines(v);
-    REQUIRE(lines.size() == static_cast<std::size_t>(kListRows));
-    CHECK(lines[0].name.empty());             // (no Refresh: nothing to join from inside a session)
-    CHECK(lines[1].name == kFindInSessionLine);
-    CHECK(lines[1].value.empty());
-    CHECK(lines[1].act == RowAction::kNone);
-    CHECK_FALSE(lines[1].note);               // (on the card, not in the message box alone)
-    CHECK(lines[1].name.size() <= kListLineChars);
-    for (std::size_t i = 2; i < lines.size(); ++i) CHECK(lines[i].name.empty());
-    CHECK(NoteLine(lines) == -1);
-    CHECK(ListCardShown(lines, false, false));   // (the page's parchment card, as the other co-op pages)
-    v.s.in_one = false, v.s.by_launcher = true;  // (co-op that came with the game's start)
-    lines = ListLines(v);
-    CHECK(lines[1].name == kFindLauncherLine);
-    CHECK(lines[1].name.size() <= kListLineChars);
-    CHECK(ListCardShown(lines, false, false));
-    // (games heard before the session are no cells: nothing to pick, count, click or join from inside it)
-    for (const bool launcher : {false, true}) {
-        SessionView w = v;
-        w.s.in_one = !launcher, w.s.by_launcher = launcher;
-        w.online_list = {{"kokiri (Saria)", "1/4"}};
-        w.s.online_listed = 1;
-        for (const bool online : {false, true}) {
-            w.s.online = online;
-            for (int c = 0; c < kCells; ++c) CHECK(CellIndex(w.s, c) == -1);
-        }
-    }
-    v.s.by_launcher = false;                     // (out of a session: unchanged, the list and its Refresh)
-    CHECK(CellIndex(v.s, 0) == 0);
-    lines = ListLines(v);
-    CHECK(lines[0].act == RowAction::kBrowseRefresh);
-    CHECK(lines[1].name == "Mido's game");
-
-    Session s;
-    HelpAt at;
-    at.view = View::kLan, at.tab = MinusPage::kLobby, at.row = 0;
-    CHECK(MinusHelp(at, s) == RowHelp(RowAction::kBrowseList));   // (solo: the row's own help)
-    s.in_one = true;
-    CHECK(MinusHelp(at, s) == kFindInSessionHelp);
-    s.hosting = true;
-    CHECK(MinusHelp(at, s) == kFindInSessionHelp);
-    s.in_one = s.hosting = false, s.by_launcher = true;
-    CHECK(MinusHelp(at, s) == kFindLauncherHelp);
-    at.row = kRows - 1;                                           // (Back keeps its own)
-    CHECK(MinusHelp(at, s) == RowHelp(RowAction::kBack));
-}
-
-TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
-    SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
-    std::vector<ListLine> lines = ListLines(v);
-    CHECK(lines[1].note);
-    CHECK_FALSE(lines[0].note);   // (the heading and its Refresh box stay lines)
-    CHECK(NoteLine(lines) == 1);
-    v.browse_all_out = true;      // (none kept by the search or Show: said in the box too)
-    CHECK(NoteLine(ListLines(v)) == 1);
-    v.browse_all_out = false;
-    v.s.online = true;            // (no relay: A types one on that line, so it stays a line the cursor picks)
-    lines = ListLines(v);
-    CHECK(lines[1].act == RowAction::kTypeRelay);
-    CHECK_FALSE(lines[1].note);
-    CHECK(NoteLine(lines) == -1);
-    v.relay_set = true, v.online_state = "Asking the relay...";
-    CHECK(NoteLine(ListLines(v)) == 1);
-    v.s.online = false;           // (games heard: a list, no note)
-    v.lan_list = {{"Mido's game", "1/4"}};
-    v.s.lan_listed = 1;
-    lines = ListLines(v);
-    CHECK_FALSE(lines[1].note);
-    CHECK(NoteLine(lines) == -1);
-    SessionView pv;               // (the chat page's lines are chat-box-340's (B #184 03:01): never the box)
-    pv.s.in_one = true;
-    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == -1);
-    // (a note beside another shown line, or one A acts on: a line, never the box)
-    std::vector<ListLine> two(kListRows);
-    two[1].name = "Looking for games...", two[1].note = true;
-    CHECK(NoteLine(two) == 1);
-    two[2].name = "Mido's game";
-    CHECK(NoteLine(two) == -1);
-    two[2].name.clear(), two[1].act = RowAction::kBrowseRefresh;
-    CHECK(NoteLine(two) == -1);
-    CHECK(NoteLine(std::vector<ListLine>(kListRows)) == -1);   // (nothing shown: no box)
+    CHECK(ListCardShown(DetailLines(d), false));
 }
 
 TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown key of its own (row 339b safety)") {
@@ -4273,81 +3050,6 @@ TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown 
     bad[9] = std::nanf("");
     CHECK(FooterKeysClash(ours.data(), 120, 40, bad.data()));
     CHECK(kGuideCheckFrames >= 2);
-}
-
-TEST_CASE("pause tab (row 339b, 2b): a copy's confirm in the help caption, and the Let in title names who asks") {
-    Session host;
-    host.hosting = host.in_one = host.code = true;
-    HelpAt at;
-    at.view = View::kHost, at.tab = MinusPage::kLobby, at.row = 0;
-    const std::string row_help = MinusHelp(at, host);
-    CHECK(row_help == RowHelp(RowAction::kCopyCode));
-    // a copy that worked: the caption confirms it while the row says what the copy did
-    CHECK(NoteSaysCopied("Copied the room name"));
-    CHECK(NoteSaysCopied("Copied the VPN line"));
-    CHECK_FALSE(NoteSaysCopied("No clipboard here"));
-    CHECK_FALSE(NoteSaysCopied("No VPN address found"));
-    CHECK_FALSE(NoteSaysCopied(""));
-    at.copied = true;
-    CHECK(MinusHelp(at, host) == kCopiedHelp);
-    // the Session view's copy rows too (room or code, this network, VPN)
-    at.view = View::kSession;
-    for (const int r : {1, 2, 3}) {
-        at.row = r;
-        CHECK(MinusHelp(at, host) == kCopiedHelp);
-    }
-    // a row that copies nothing keeps its own help; so does the list
-    at.view = View::kHost, at.row = 1;
-    CHECK(MinusHelp(at, host) == RowHelp(RowAction::kViewLetIn));
-    at.row = kHostRowStop;
-    CHECK(MinusHelp(at, host) == RowHelp(RowAction::kConfirmLeave));
-    at.row = 0, at.list = true, at.line = RowAction::kNone;
-    CHECK(MinusHelp(at, host).empty());
-    // solo: the Host view's Start hosting row is no copy row; its help is its own (no confirm, nothing started)
-    Session idle;
-    at.list = false, at.row = 0;
-    CHECK(MinusHelp(at, idle) == RowHelp(RowAction::kHost));
-
-    SessionView v;
-    v.s = host;
-    CHECK(LetInTitle(View::kLetIn, v).empty());   // (nobody asks: the tab's and view's words)
-    v.asking = {"Saria", "Mido"};
-    CHECK(LetInTitle(View::kLetIn, v) == "Let in Saria");
-    CHECK(LetInTitle(View::kHost, v).empty());
-    CHECK(LetInTitle(View::kPlayers, v).empty());
-    v.asking = {"Ganondorf the Great King"};
-    const std::string cut = LetInTitle(View::kLetIn, v);
-    CHECK(cut.rfind("Let in Ganondorf", 0) == 0);
-    CHECK(cut.size() <= std::string("Let in ").size() + kTitleNameChars);
-    v.asking = {""};
-    CHECK(LetInTitle(View::kLetIn, v).empty());
-}
-
-TEST_CASE("pause tab (row 339b, 2b): a heart beside each Players row that names a player") {
-    using H = std::array<bool, kHeartRows>;
-    SessionView v;
-    CHECK(PlayerHearts(View::kPlayers, v) == H{});   // (nobody listed: "Not in a session", no heart)
-    v.s.in_one = true;
-    v.names = {"Link (you)", "Saria (host)"};
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
-    v.names = {"a", "b", "c"};
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, false});   // (row 3 is Chat in a session, row 340)
-    // more than three in a session (PlayerSlots 3): two a page and "More players (n/m)" on the third row, no heart
-    // there and none on the Chat row
-    v.names = {"a", "b", "c", "d", "e"};
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
-    CHECK(RowTexts(View::kPlayers, v)[static_cast<std::size_t>(PlayerSlots(v.s) - 1)].rfind("More players", 0) == 0);
-    v.s.page = 1;   // (the second page: c and d)
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
-    // every heart's row is a name RowTexts shows
-    const auto rows = RowTexts(View::kPlayers, v);
-    for (int r = 0; r < kHeartRows; ++r) {
-        if (PlayerHearts(View::kPlayers, v)[static_cast<std::size_t>(r)]) CHECK(!rows[static_cast<std::size_t>(r)].empty());
-    }
-    // other views: none (the Player, Let in, main views...)
-    for (const View other : {View::kMain, View::kPlayer, View::kPlayerHost, View::kLetIn, View::kHost, View::kJoin,
-                             View::kLan, View::kSession, View::kMenu})
-        CHECK(PlayerHearts(other, v) == H{});
 }
 
 TEST_CASE("pause tab (row 355 b): a Map pane MapType keys is not shown again once the Map is the HUD's minimap") {
@@ -4424,30 +3126,14 @@ TEST_CASE("pause tab: Auto-rejoin's row shows Trying... while a drop is tried, w
     idle.version = "Squadala! v0.13.0";
     idle.s.auto_rejoin = false;
     idle.s.rejoining = true;
-    std::vector<ListLine> d = DetailLines(View::kMain, idle);
+    std::vector<ListLine> d = DetailLines(idle);
     REQUIRE(d.size() == static_cast<std::size_t>(kListRows));
     CHECK(d[3].name == "Auto-rejoin");
     CHECK(d[3].value == "Trying...");
     idle.s.rejoining = false;
-    CHECK(DetailLines(View::kMain, idle)[3].value == "Off");
+    CHECK(DetailLines(idle)[3].value == "Off");
     idle.s.auto_rejoin = true;
-    CHECK(DetailLines(View::kMain, idle)[3].value == "On");
-}
-
-// defaults-0130 (lane 2 shot, b8c988337): the host ended the session on purpose: the Session view says so under
-// "Session ended", not "Could not start" (nothing failed); any other note keeps "Could not start".
-TEST_CASE("pause tab: the host ended the session: the Session view's row and header say Session ended") {
-    SessionView v;
-    v.says = kHostEndedSays;
-    auto rows = RowTexts(View::kSession, v);
-    CHECK(rows[0] == "Session ended");
-    CHECK(rows[kRows - 1] == "Back");
-    auto d = DetailLines(View::kSession, v);
-    CHECK(d[0].name == "Session ended");
-    CHECK(d[1].name.rfind("The host ended the session", 0) == 0);
-    v.says = "Co-op did not start.";
-    CHECK(RowTexts(View::kSession, v)[0] == "Could not start");
-    CHECK(DetailLines(View::kSession, v)[0].name == "Could not start");
+    CHECK(DetailLines(idle)[3].value == "On");
 }
 
 TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach the scale (coop_pause_tab_module FitPut)") {
@@ -4467,4 +3153,263 @@ TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach
   CHECK(kPaneTextWidth == 0x13c);
   CHECK(kPaneTextLeft == 0x134);
   CHECK(kPaneTextHeight == 0x140);
+}
+
+// --- design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---
+namespace {
+
+CoopPauseMenu::Menu TreeMenu(const CoopPauseMenu::Session& s) {
+    CoopPauseMenu::Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    return m;
+}
+
+CoopPauseMenu::Session TreeHosting(std::vector<std::string> asking = {}) {
+    CoopPauseMenu::Session s;
+    s.state = CoopPauseMenu::Session::State::kHosting;
+    s.hosting = true;
+    s.players = 1;
+    s.code = "ABCDE-FGHJK";
+    s.code_done = true;
+    s.asking = std::move(asking);
+    return s;
+}
+
+std::vector<std::string> TreeLineNames(const MenuList& ml) {
+    std::vector<std::string> out;
+    for (std::size_t k = 1; k < ml.lines.size(); ++k) out.push_back(ml.lines[k].name);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("pause tab (design-menu-ux G3a): the Multiplayer tab's buttons are the tree's first page, no Back row") {
+    const CoopPauseMenu::Menu solo = TreeMenu({});
+    TreeButtons b = TreeRows(solo.view());
+    CHECK(b.rows == std::vector<std::string>{"Host a game", "Join a game", "Local co-op", "Customize Link", "Settings"});
+    CHECK(b.menu_row == std::array<int, kRows>{0, 1, 2, 3, 4});
+    CHECK(b.note.empty());
+    for (const std::string& r : b.rows) CHECK(r.size() <= kRowChars);
+    const CoopPauseMenu::Menu host = TreeMenu(TreeHosting());
+    b = TreeRows(host.view());
+    CHECK(b.rows == std::vector<std::string>{"Your game", "Invite a friend", "Local co-op", "Customize Link", "Settings"});
+    // A note on the first page (a failed Host's why): not a button; the buttons' menu rows step over it; the help has it.
+    CoopPauseMenu::View v = solo.view();
+    CoopPauseMenu::Row note;
+    note.kind = CoopPauseMenu::RowKind::kNote;
+    note.name = "Hosting did not work.";
+    v.rows.insert(v.rows.begin(), note);
+    b = TreeRows(v);
+    CHECK(b.rows.front() == "Host a game");
+    CHECK(b.menu_row == std::array<int, kRows>{1, 2, 3, 4, 5});
+    CHECK(b.note == "Hosting did not work.");
+    // More rows than buttons: the first five; an empty page: no buttons.
+    v.rows.push_back(v.rows.back());
+    CHECK(TreeRows(v).menu_row.back() == 5);
+    b = TreeRows(CoopPauseMenu::View{});
+    CHECK(b.rows == std::vector<std::string>(kRows));
+    CHECK(b.menu_row == std::array<int, kRows>{-1, -1, -1, -1, -1});
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
+    for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, TreeHosting()}) {
+        const CoopPauseMenu::Menu m = TreeMenu(s);
+        const TreeButtons b = TreeRows(m.view());
+        for (int k = 0; k < kRows; ++k) {
+            CAPTURE(k);
+            const int row = b.menu_row[static_cast<std::size_t>(k)];
+            REQUIRE(row >= 0);
+            const CoopPauseMenu::View child = m.Child(static_cast<std::size_t>(row));
+            REQUIRE_FALSE(child.rows.empty());   // (every button opens a page: its preview is never empty)
+            const MenuList preview = MenuLines(child, -1, 0, false, kMenuMost);
+            CHECK(preview.picked == -1);   // (a preview: nothing picked until the list has the pad)
+            const bool pickable =
+                std::any_of(preview.selectable.begin(), preview.selectable.end(), [](bool on) { return on; });
+            // Local co-op off a PC that can start its games (LocalGames not offered): the page is the steps by hand, notes
+            // only (3.2: notes are never selectable), so A / Right leave the pad on the buttons (the pad test below).
+            // Every other button's page has a row to pick.
+            const bool notes_only = b.rows[static_cast<std::size_t>(k)] == "Local co-op";
+            CHECK(pickable == !notes_only);
+            // A (or Right): the menu's row decided on its first page: the same page, the cursor on its first row
+            CoopPauseMenu::Menu entered = m;
+            entered.Select(static_cast<std::size_t>(row));
+            entered.Press(CoopPauseMenu::Input::kDecide);
+            REQUIRE(entered.page() != CoopPauseMenu::Page::kMain);
+            const MenuList in = MenuLines(entered.view(), -1, 0, true, kMenuMost);
+            CHECK(TreeLineNames(in) == TreeLineNames(preview));
+            if (notes_only) {
+                CHECK(in.picked == -1);
+            } else {
+                CHECK(in.picked >= 0);
+                CHECK(in.selectable[static_cast<std::size_t>(in.picked + 1)]);
+            }
+            // B from that page: the first page again (the module gives the buttons the pad then: TreeFollow)
+            entered.Press(CoopPauseMenu::Input::kBack);
+            CHECK(entered.page() == CoopPauseMenu::Page::kMain);
+        }
+    }
+    // Hosting and somebody asks: the tab opens on button 1, Your game, whose page starts with who asks (under the cursor)
+    const CoopPauseMenu::Menu asked = TreeMenu(TreeHosting({"Saria"}));
+    const TreeButtons b = TreeRows(asked.view());
+    CHECK(b.rows[0] == "Your game");
+    const CoopPauseMenu::View yours = asked.Child(static_cast<std::size_t>(b.menu_row[0]));
+    REQUIRE_FALSE(yours.rows.empty());
+    CHECK(yours.rows[0].name == "Saria asks to join");
+    CHECK(yours.selected == 0);
+    // A PC that can start its games (LocalGames offered): Local co-op's page has rows to pick, Start the games among
+    // them, and A puts the cursor on its first pickable row
+    CoopPauseMenu::Menu offered = TreeMenu({});
+    CoopPauseMenu::LocalGames local;
+    local.offered = true;
+    offered.SetLocal(local);
+    const TreeButtons ob = TreeRows(offered.view());
+    REQUIRE(ob.rows[2] == "Local co-op");
+    const std::size_t local_row = static_cast<std::size_t>(ob.menu_row[2]);
+    const CoopPauseMenu::View lv = offered.Child(local_row);
+    CHECK(std::any_of(lv.rows.begin(), lv.rows.end(),
+                      [](const CoopPauseMenu::Row& r) { return r.name == "Start the games"; }));
+    const MenuList lp = MenuLines(lv, -1, 0, false, kMenuMost);
+    CHECK(lp.picked == -1);
+    CHECK(std::any_of(lp.selectable.begin(), lp.selectable.end(), [](bool on) { return on; }));
+    const std::vector<std::string> lnames = TreeLineNames(lp);
+    offered.Select(local_row);
+    offered.Press(CoopPauseMenu::Input::kDecide);
+    REQUIRE(offered.page() == CoopPauseMenu::Page::kLocal);
+    const MenuList lin = MenuLines(offered.view(), -1, 0, true, kMenuMost);
+    CHECK(TreeLineNames(lin) == lnames);
+    REQUIRE(lin.picked >= 0);
+    // (design-menu-ux appendix G3c: Start the games is the preview's first row and the entered page's picked row)
+    REQUIRE_FALSE(lnames.empty());
+    CHECK(lnames[0] == "Start the games");
+    CHECK(lin.lines[static_cast<std::size_t>(lin.picked + 1)].name == "Start the games");
+    CHECK(lin.selectable[static_cast<std::size_t>(lin.picked + 1)]);
+    for (int j = 0; j < lin.picked; ++j) CHECK_FALSE(lin.selectable[static_cast<std::size_t>(j + 1)]);
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): Left in the list goes to the buttons only on a row Left does not change") {
+    CoopPauseMenu::View v;
+    v.rows.resize(4);
+    v.rows[0].kind = CoopPauseMenu::RowKind::kAction;
+    v.rows[1].kind = CoopPauseMenu::RowKind::kChoice;
+    v.rows[2].kind = CoopPauseMenu::RowKind::kToggle;
+    v.rows[3].kind = CoopPauseMenu::RowKind::kNote;
+    v.selected = 0;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = 1;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (the choice's own Left)
+    v.selected = 2;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (the switch's)
+    v.selected = 3;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = -1;
+    CHECK(TreeLeftLeaves(v));
+    v.selected = 0, v.typing = true;
+    CHECK_FALSE(TreeLeftLeaves(v));   // (typing: the field's)
+    CHECK(MenuTabPage(kTabTree) == CoopPauseMenu::Page::kMain);
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): the tree's pad: Right / A in, B one page back, L / R out, button 1 on opening") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    const auto press = [&](std::uint64_t b) {
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        p.OnPad(b, now + 2), p.OnPad(0, now + 4);
+        now += 10;
+    };
+    press(kPadR);
+    REQUIRE(p.MinusTab() == 0);
+    const auto set = [&] {   // (what MinusWords sets for the tree: five buttons, co-op's menu's page on the list)
+        p.SetMinusRows(0b11111);
+        p.SetMinusLines(0b110, true);
+        p.SetMinusRawBackKeeps(true);
+    };
+    set();
+    CHECK(p.MinusRow() == 0);
+    press(kPadDown), press(kPadDown);
+    CHECK(p.MinusRow() == 2);
+    CHECK_FALSE(p.MinusInList());   // (Up / Down on the buttons: the list shows that button's page, no pad)
+    // Right: into the list; its moves are the menu's
+    press(kPadRight);
+    CHECK(p.MinusInList());
+    (void)p.TakeMinusMoves();
+    press(kPadDown), press(kPadLeft), press(kPadA);
+    CHECK(p.TakeMinusMoves() == (Page::kMinusMoveDown | Page::kMinusMoveLeft | Page::kMinusMoveA));
+    CHECK(p.MinusRow() == 2);   // (the buttons' cursor stays)
+    // B: the menu's Back, one page; the list keeps the pad until the module sees the first page (MinusLeaveList)
+    press(kPadB);
+    CHECK(p.TakeMinusListBack());
+    CHECK(p.MinusInList());
+    p.MinusLeaveList();
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.TakeMinusMoves() == 0u);
+    CHECK(p.MinusRow() == 2);
+    // A on a button: that button (the module opens its page and gives the list the pad)
+    press(kPadA);
+    CHECK(p.TakeMinusDecide() == 2);
+    // R / L from the list: another tab, on its buttons; back on Multiplayer: button 1 again (nothing remembered)
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    press(kPadR);
+    CHECK(p.MinusTab() == 1);
+    CHECK_FALSE(p.MinusInList());
+    press(kPadL);
+    CHECK(p.MinusTab() == 0);
+    set();
+    CHECK(p.MinusRow() == 0);
+    CHECK_FALSE(p.MinusInList());
+    // Without the tree's rule (Co-op settings' list): B gives the buttons the pad at once, as before
+    p.SetMinusRawBackKeeps(false);
+    press(kPadRight);
+    REQUIRE(p.MinusInList());
+    press(kPadB);
+    CHECK(p.TakeMinusListBack());
+    CHECK_FALSE(p.MinusInList());
+    // B on the buttons: the game's (the menu closes): not ours
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    CHECK((p.OnPad(kPadB, now + 2) & kPadB) != 0);
+    p.OnPad(0, now + 4);
+    now += 10;
+    // A notes-only page (Local co-op without LocalGames offered): Right does nothing, A is the button's but the list
+    // does not take the pad (MinusDecide's MinusEnterList: nothing to pick), the buttons keep it
+    p.SetMinusRawBackKeeps(true);
+    p.SetMinusLines(0, true);
+    press(kPadDown), press(kPadDown);
+    REQUIRE(p.MinusRow() == 2);
+    press(kPadRight);
+    CHECK_FALSE(p.MinusInList());
+    press(kPadA);
+    CHECK(p.TakeMinusDecide() == 2);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.MinusRow() == 2);
+}
+
+TEST_CASE("pause tab (design-menu-ux G3a): Your game's Players row shows the Lobby tab as R would") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    p.MinusShowTab(1);   // (no tab of ours shows: nothing)
+    CHECK(p.MinusTab() == -1);
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 2), p.OnPad(0, now + 4);
+    REQUIRE(p.MinusTab() == 0);
+    (void)p.TakeStripSound();
+    (void)p.MinusTabChanged();
+    p.SetMinusRows(0b11111);
+    p.SetMinusLines(0b10, true);
+    p.MinusEnterList();
+    REQUIRE(p.MinusInList());
+    p.MinusShowTab(1);
+    CHECK(p.MinusTab() == 1);
+    CHECK_FALSE(p.MinusInList());
+    CHECK(p.MinusTabChanged());   // (the module's view back to the tab's rows, then the Let in view it asked for)
+    CHECK(std::string(p.TakeStripSound()) == "mc_TabToRight");
+    const Page::Do d = p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 10);
+    CHECK(d.minus_lit == 1);
+    p.MinusShowTab(1);   // (already there: nothing)
+    CHECK(p.TakeStripSound() == nullptr);
+    p.MinusShowTab(7);   // (not a tab)
+    CHECK(p.MinusTab() == 1);
 }

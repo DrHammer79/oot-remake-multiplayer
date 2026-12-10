@@ -151,7 +151,7 @@ constexpr ItemFlag kItems[] = {
   {"PouchData.Item_Medal_Forest.StockNum", 0x692d57cb, K::int32, R::max, true},
   {"IsGet.Weapon_Range_Bow", 0x69ec28be, K::boolean, R::any, true},
   {"IsGet.Item_Token_Gold", 0x6ba394fe, K::boolean, R::any, true},
-  // Issue 171: each keeps theirs (a 0 never takes ours). By `any`, not max: OOTRR 0.9.0 parks a held child trade item
+  // Issue 171: each keeps theirs (a 0 never takes ours). By `any`, not max: OOTRR 0.9.0+ parks a held child trade item
   // at -1 (see merge_item's mirror), and max would put another game's 1 out over the item that game has out.
   {"PouchData.Item_ZeldaLetter.StockNum", 0x6be5c3b0, K::int32, R::any, true},
   {"DungeonInfo.FinalBattleField.IsGetBossKey", 0x6d0fea11, K::boolean, R::any, true},
@@ -491,7 +491,7 @@ std::uint32_t merge_item(ItemRule rule, protocol::FlagKind kind, std::uint32_t l
       // Owned once anyone owns it; an owned value is never replaced.
       return local != 0 ? local : incoming;
     case ItemRule::mirror:
-      // OOTRR 0.9.0 (open_world/trade_shuffle.rs, every seed) keeps a held trade item that is not on the trade slot
+      // OOTRR >= 0.9.0 (open_world/trade_shuffle.rs, every seed) keeps a held trade item that is not on the trade slot
       // at StockNum -1 (PARKED: a child parks the adult ones, one item of each age is out); held is any count but 0.
       // Which held item is out is each game's own (its age, its button), so a value that is held on both sides stays
       // ours; a hand over (0) and a new item (ours 0) are copied as before. Vanilla counts are only 0 and 1.
@@ -650,6 +650,10 @@ std::optional<float> dive_depth_raise(std::int32_t silver, std::int32_t gold, fl
   return want;
 }
 
+bool trade_claim_stamp_due(std::optional<std::uint32_t> step, std::optional<std::uint32_t> stamp) {
+  return step && *step == trade::kStepClaimCheck && stamp && *stamp == 0;
+}
+
 std::optional<std::size_t> trade_step_rank(std::uint32_t step) {
   const auto it = std::find(trade::kSteps.begin(), trade::kSteps.end(), step);
   if (it == trade::kSteps.end()) return std::nullopt;
@@ -665,7 +669,7 @@ std::optional<std::uint32_t> trade_step_raise(std::optional<std::uint32_t> step,
   for (const trade::Hold& h : trade::kHolds) {
     const auto n = stock(h.item);
     if (!n) return std::nullopt;  // an unread item: left alone
-    if (*n == 0) continue;  // held is any count but 0: OOTRR 0.9.0 parks one at -1 (merge_item's mirror)
+    if (*n == 0) continue;  // held is any count but 0: OOTRR >= 0.9.0 parks one at -1 (merge_item's mirror)
     const auto r = trade_step_rank(h.step);
     if (r && (!want || *r > *want)) want = r;
   }
@@ -674,7 +678,7 @@ std::optional<std::uint32_t> trade_step_raise(std::optional<std::uint32_t> step,
 }
 
 bool zelda_letter_spent(std::int32_t held, std::optional<bool> gate_open) {
-  return held != 0 && gate_open == true;  // -1: held, parked by OOTRR 0.9.0 (merge_item's mirror)
+  return held != 0 && gate_open == true;  // -1: held, parked by OOTRR >= 0.9.0 (merge_item's mirror)
 }
 
 std::optional<bool> king_zora_moved(std::uint32_t live_step) {

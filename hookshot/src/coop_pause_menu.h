@@ -25,7 +25,13 @@
 namespace CoopPauseMenu {
 
 enum class Input { kUp, kDown, kLeft, kRight, kDecide, kBack, kPaste, kErase };
-enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize, kFind };   // (kFind: the Join page's Find a game)
+enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize, kFind,
+                  // design-menu-ux 3.1 (G2b): the tree's new pages
+                  kYourGame, kInvite, kConnection, kRules, kQuestion,
+                  kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
+                  // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
+                  // out, Shared items, Difficulty
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty };   // (kFind: the Join page's Find a game)
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -45,7 +51,9 @@ inline constexpr const char* kCustomizeHelp =
     "when you close the menu.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
-// "local", "settings", "commands", "customize", "find".
+// "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
+// "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
+// "down-but-not-out", "shared-items", "difficulty" (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
 // by default; "off": none).
@@ -63,6 +71,8 @@ std::string MicWords(const std::string& chosen, const std::vector<std::string>& 
 std::string MicWords(const std::string& chosen, const std::vector<std::string>& listed, const std::string& status);
 // The most bytes one of the title's own buttons shows (CoopTitleNative::RowText cuts a longer row, "..." at its end).
 constexpr std::size_t kTitleRowBytes = 40;
+// design-longshot4-ui 0028: the Settings page's first lines while Longshot's Skip title screen is on (SetSkipTitle).
+inline constexpr const char* kSkipTitleNotes[] = {"Skip title screen is on.", "Host or Join: pause > Multiplayer."};
 // A game's name on a title row that has `rest` bytes after it ("1/4  Public", " asks for a password"), so the row's own
 // words are never the part cut: "room (host)" when it fits, else without " (host)", else the name cut, "..." at its end.
 std::string TitleGameName(const std::string& name, const std::string& host, std::size_t rest);
@@ -117,12 +127,16 @@ struct Request {
                       kDifficulty,     // kDifficulty: `text` the host's new choice (CoopDifficulty::FormatChoice)
                       kCharAges,       // kCharAges: "on", "off", "child=N" or "adult=N" (coop_char_ages.h)
                       // kLocalStart: `text` is how many games this PC runs (kLocalFewest to kLocalMost), this one
-                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones
+                      // included: this game hosts them (when it does not yet) and the launcher starts the missing ones;
+                      // "N 2,3": Place the windows' second press, confirming LocalGames::confirm (row R2)
                       kLocalStart,
                       // Seed gate (docs/seed-gate.md, SetSeedOffer): kSeedYes: the offer's Yes (build the host's seed,
                       // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
                       // (the game closes).
-                      kSeedYes, kSeedNo, kSeedOk };
+                      kSeedYes, kSeedNo, kSeedOk,
+                      kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
+                                    // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
+                      kResync };    // (G2b) a guest's Resync from host
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -145,6 +159,7 @@ struct Session {
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
+    bool no_code = false;      // hosting: this session makes no invite code at all (local co-op: this PC's games only)
     std::vector<std::string> lines;   // what it is doing or what went wrong, in plain words
     std::string password;      // the host's join password while it hosts ("" none): shown on A, never logged
     std::vector<std::string> asking;  // who asks to join this host now, oldest first (CoopLobby::Asking)
@@ -176,6 +191,8 @@ struct LocalGames {
                             // started with), with its part of the screen's shape; asks a second press
     std::string note;       // what the last start did ("" nothing yet)
     std::string problem;    // the launcher's one problem line ("" none): the Start row's help says it first
+    std::vector<int> confirm;   // row R2: the games the launcher's last answer asks to restart to fit their part
+                                // (restart=; "" none): Place the windows' next press restarts them
     bool operator==(const LocalGames&) const = default;
 };
 // The most games of one PC: a controller each and a quarter of the screen (the kit's scripts\local-coop.ps1).
@@ -218,6 +235,9 @@ struct Row {
     // the chosen one `cell`, 0 or 1; -1 none): the value's words then are cells[cell].
     std::array<std::string, 2> cells{};
     int cell = -1;
+    // design-menu-ux 3.4.1: the row's colour (coop_menu_tint.h): 0 the game's, 1-16 a player's, 17 dim, 18 gold. The v4
+    // window's `page` row field `tint` (written by G6); the native list and Longshot's v3 menu ignore it until then.
+    std::uint8_t tint = 0;
 };
 struct View {
     std::vector<Row> rows;
@@ -230,6 +250,9 @@ struct View {
     std::string change;        // the prompts' words; "": no such prompt
     std::string confirm;
     std::string back;
+    // design-menu-ux 3.4.3: open at the END of the rows and stay there while rows are added, unless the player scrolled
+    // (the chat). The v4 window's `page` field `end` (G6); the native list windows the rows itself (CoopLobbyTab).
+    bool end = false;
 };
 
 class Menu {
@@ -257,6 +280,10 @@ public:
     // A typed character (Unicode) into the field being typed into; false when
     // there is none.
     bool Char(std::uint32_t cp);
+    // The field being typed into set to this text whole (the Squadala window's text field, design-longshot4-ui row
+    // 0022): emptied, then each code point typed as Char types it (so a port keeps its digits, a room name its
+    // letters, every field its length). false when there is none.
+    bool SetTyped(const std::vector<std::uint32_t>& text);
     // The clipboard's text: the Join page's code (the whole field), or added
     // to a name being typed. Line ends and tabs become spaces. False when no
     // field takes it.
@@ -268,6 +295,7 @@ public:
     // This PC's games (the Local co-op page's rows follow them).
     void SetLocal(LocalGames local);
     const LocalGames& local() const { return local_; }
+    bool local_reshape() const { return local_reshape_; }   // row R2: Place's next press confirms local().confirm
     int local_count() const { return local_count_; }
     // The answer to the last request, shown until the next press ("Settings
     // saved.", "Copy your friend's answer code first").
@@ -290,6 +318,9 @@ public:
     // (CoopVoice::Microphones). None: this game cannot choose one for the
     // voice (an older patch 0009), so the row is not shown.
     void SetMicrophones(std::optional<std::vector<std::string>> listed);
+    // design-longshot4-ui 0028: Longshot's Skip title screen is on (CoopLongshotSettings::kSkipTitleKey): the title's
+    // Host and Join are passed by at the start, so the Settings page says where they are (kSkipTitleNotes).
+    void SetSkipTitle(bool on);
     // Row 229: what the voice's microphone gives now (CoopVoice::MicStatus): the Microphone row's words after its
     // name ("(Off in Longshot)", MicStatusWords) and one sentence after the Proximity voice chat row's help
     // (MicStatusNote); both "" when it reaches the others or is not known yet.
@@ -363,6 +394,13 @@ public:
     std::size_t selected() const { return selected_; }
     bool typing() const { return typing_; }
     const CoopTitleMenu::Options& options() const { return options_; }
+    // The settings as Show had them (the files' when it was read): Save writes only what differs from them
+    // (Options::WriteChanges), then Saved takes the saved ones as the new base.
+    const CoopTitleMenu::Options& shown() const { return shown_; }
+    void Saved() { shown_ = options_; }
+    // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
+    // Save; the base stays the one Show read.
+    void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
     const std::string& join_text() const { return join_; }
     const std::string& join_ip() const { return join_ip_; }
     const std::string& join_port() const { return join_port_; }
@@ -370,6 +408,9 @@ public:
     View view() const;
     // Co-op settings' first host row (Game): where the pause tab's Host settings row opens the page (0 elsewhere).
     std::size_t HostRulesRow() const;
+    // The page a row of this page opens, as it would show (read only: nothing changes, nothing is asked); an empty
+    // View for a row that opens no page. The native tab previews a button's page with it (design-menu-ux 3.2).
+    View Child(std::size_t row) const;
 
 private:
     enum class Act {
@@ -385,11 +426,19 @@ private:
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
         kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
-        kLocalGames, kLocalStart,
-        kSeedYes, kSeedNo, kSeedOk
+        kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
+        kSeedYes, kSeedNo, kSeedOk,
+        kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
+        kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync,
+        kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
+    // The Local page: this PC's games that run (the session's count where the launcher cannot tell them apart), and
+    // whether every one of the page's count runs (Start places the windows then; else it starts the missing ones).
+    int LocalRunning() const;
+    bool LocalAllRun() const;
     void LauncherLines(std::vector<Line>& out) const;
     void TitleListLines(std::vector<Line>& out, bool off) const;
     void TitleCodeLines(std::vector<Line>& out, bool off) const;
@@ -398,6 +447,14 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Join a game)
+    void YourGameLines(std::vector<Line>& out, bool host) const;
+    void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
+    const char* QuestionTitle() const;
+    void Ask(Act act);   // a question page (No, stay / Yes) before `act`
+    static Page SettingsGroup(Act act);   // the Settings group page a Settings row is on
+    static std::optional<Page> Opens(Act act);   // the page a row opens
+    bool PasteText(std::string_view text);
     bool Selectable(const Line& line) const;
     void Go(Page page, Act select = Act::kNone);
     void Clamp();
@@ -421,10 +478,20 @@ private:
                                    // it holds an invite code or an address line (a pad has no Ctrl+V)
     bool drop_open_paste_ = false;  // a key was typed before that clipboard came (on Linux it can come late): unused
     bool replace_typed_ = false;   // the Join field was opened with a code in it: a typed character starts a new one
-    bool confirm_leave_ = false;   // Stop hosting / Leave was pressed once: the next press does it
+    bool confirm_restart_ = false;   // row 446: Start the games restarts this game: the next press does it
+    // row R2: LocalGames::confirm stands: Place the windows' next press confirms it (kLocalStart's " 2,3"). Kept
+    // while the menu closes (the players save in the game); forgotten when the page is left with Back or its Games on
+    // this PC, Layout or Picture row changes (another plan: the kit asks again).
+    bool local_reshape_ = false;
+    Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
+    Page question_from_ = Page::kMain;   // and No goes back here
+    Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
+    bool paste_join_ = false;   // Paste code and join: the paste that comes joins at once
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
+    CoopTitleMenu::Options shown_;   // options_ as Show had them (shown())
+    bool local_placing_ = false;   // the Local page's Start was pressed while every game ran: Place the windows
     std::string name_before_;      // the name as it was when its typing began
     std::string port_text_;        // port buffer while typing Host / Join Port
     std::string join_;
@@ -438,6 +505,7 @@ private:
     void SeedOfferLines(std::vector<Line>& out) const;
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
+    bool skip_title_ = false;   // SetSkipTitle
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
     struct CharAges {   // SetCharacterAges
@@ -483,3 +551,4 @@ private:
 };
 
 }  // namespace CoopPauseMenu
+

@@ -784,6 +784,63 @@ Reviver::Out Reviver::Frame(std::uint64_t now_us, bool able, bool button, const 
     return out;
 }
 
+// --- The ring on the reviver's screen (design-interactions-smooth P4) ---
+
+void ReviveRing::Reset() {
+    *this = ReviveRing{};
+}
+
+float ReviveRing::Frame(std::uint64_t now_us, std::uint8_t target, bool holding, std::uint64_t revive_us, float told,
+                        std::uint64_t told_at_us) {
+    told = std::clamp(told, 0.0f, 1.0f);
+    if (!holding || target == 0 || revive_us == 0) {
+        Reset();
+        return told;  // let go: the downed value
+    }
+    if (!holding_ || target != target_) {
+        // The first held frame (our first DBNO_REVIVE): count on from what the downed game last told.
+        Reset();
+        holding_ = true;
+        target_ = target;
+        shown_ = told;
+        last_us_ = now_us;
+        told_at_us_ = told_at_us;
+        return shown_;
+    }
+    const std::uint64_t step = std::min(now_us > last_us_ ? now_us - last_us_ : 0, kMaxStepUs);
+    last_us_ = now_us;
+    const bool pulled = told_at_us != told_at_us_;
+    if (pulled) {
+        // A new DBNO_STATE: pull to it (no own step this frame: its value is the fresher one).
+        told_at_us_ = told_at_us;
+        if (told > shown_) {
+            shown_ = told;  // also: the downed game counts us again after a stall
+            easing_ = false;
+            stalled_ = false;
+        } else if (shown_ - told > kRingLeadMax) {
+            // It does not count our hold (another reviver, out of its reach): ease down to its value and count no
+            // further on our own until it rises again (the fallback: the downed value only).
+            easing_ = true;
+            stalled_ = true;
+            ease_from_ = shown_;
+            ease_to_ = told;
+            ease_start_us_ = now_us;
+        }
+    }
+    if (easing_) {
+        const float t = std::min(1.0f, static_cast<float>(now_us - ease_start_us_) / static_cast<float>(kRingEaseUs));
+        shown_ = ease_from_ + (ease_to_ - ease_from_) * t;
+        easing_ = t < 1.0f;
+    } else if (!stalled_ && !pulled) {
+        shown_ += static_cast<float>(step) / static_cast<float>(revive_us);  // the downed game's pace
+        // Never past the downed value by more than kRingLeadMax: a hold it does not count (no DBNO_STATE comes when
+        // its status stays the same) stalls the ring there instead of filling it to the end for nothing.
+        shown_ = std::min(shown_, told + kRingLeadMax);
+    }
+    shown_ = std::clamp(shown_, 0.0f, 1.0f);
+    return shown_;
+}
+
 // --- The pad ---
 
 Pad DownedPad(const Pad& in, bool game_crawl) {
@@ -794,6 +851,15 @@ Pad DownedPad(const Pad& in, bool game_crawl) {
     }
     out.stick[0] = in.stick[0] * kCrawlStickPercent / 100;
     out.stick[1] = in.stick[1] * kCrawlStickPercent / 100;
+    return out;
+}
+
+Pad DownedOcarinaPad(const Pad& in, std::uint32_t read) {
+    Pad out = DownedPad(in);
+    out.buttons &= ~pad::b;
+    if (read % kOcarinaPutAwayPeriod < kOcarinaPutAwayHeld) {
+        out.buttons |= pad::b;
+    }
     return out;
 }
 

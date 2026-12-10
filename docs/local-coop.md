@@ -22,6 +22,124 @@ the PC with a higher or uncapped cap and leave the others uneven. A game alone k
 Insert menu keeps showing it. `LICHII_COOP_LOCAL_PACE=off` keeps a game's own cap. A PC that cannot hold
 60 in every window still gives the windows behind uneven frames: `local_fps = 30` (coop-options.ini).
 
+## Choosing the layout
+
+Where each player's game goes is set in the kit's `coop-options.ini` (in `Squadala files`). The **setup window** writes it
+(design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
+`Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
+while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
+with a picture of the monitors and each player's box where the game will open, the monitor and the screen (full screen or window) per player,
+the picture's shape, each player's name and tunic colour (empty = keep), and the Notes and Problems of
+the plan. Enter = Start (every key saved), Esc = Start alone. New in the window: `auto` is chosen when
+nothing is saved yet. With a saved setup the start's blue line offers **L = last setup**: it starts the
+saved setup without the window when its plan has no Problems (a monitor gone, too few monitors for
+`monitors`); with a Problem the window opens with it in red. `"Start Squadala Local Co-op.bat" 3`
+(2 or 4) skips the window the same way. No window possible (no desktop): the console question as
+before. The window also writes `local_players` and `local_split`. Without any of these keys nothing
+changes: the main monitor, side by side for 2 players, quarters for 3-4.
+
+| Key | Values | What it does |
+|---|---|---|
+| `local_layout` | `tile` (default), `monitors`, `auto`, `side`, `stacked`, `quarters`, `free` | `monitors`: each game on its own monitor, full screen unless `local_full` says `window`. `auto`: `monitors` when there are enough, else shared. `side` / `stacked` / `quarters`: all on one monitor. `free`: the windows stay where the games open them (F11 in a game for full screen). |
+| `local_monitors` | e.g. `\\.\DISPLAY2, \\.\DISPLAY1` or `2, 1` | Each player's monitor, by Windows' device name or by our number (1 = leftmost, then top to bottom). `side` / `stacked` / `quarters` use player 1's. |
+| `local_full` | e.g. `window, full` | Each player's screen when alone on a monitor: `full` (full screen), `window` (fills the monitor as a window), empty = auto (full screen under `monitors` / `auto`). A player who shares a monitor is always a window. |
+| `local_share` | `side` (default), `stacked`, `quarters` | How 2+ players on one monitor share it under `monitors` / `auto`. |
+| `local_fit` | `fill` (default), `16:9` | `fill`: each picture takes its window's shape. `16:9`: the game's own picture, black bars. |
+
+- Full screen is the game's own (the Insert menu's Fullscreen row, the message `WM_APP + 7`): the
+  launcher puts the window on its monitor first, then asks; on Longshot 4 that game runs Borderless, so a
+  click on another monitor never minimises it. The start writes `window N full screen on monitor M: yes/no`.
+- A saved Fullscreen monitor in a game's Insert menu wins over the window's monitor. When a game goes full
+  screen on the wrong monitor the launcher puts it back as a window filling its monitor and says to set
+  that setting to Auto. Players 2-4 on Longshot 3 always run with it on Auto.
+- Every game still starts windowed, so several games never stack full screen on one monitor.
+- Longshot 4: a game restarted from its own settings (Output resolution, then Restart now) comes back in
+  the same session, in its place (full screen or a window on its own monitor, or its part of the shared screen), with
+  the launcher's run values (they are never saved); a setting you changed in that game is yours. A window
+  you dragged or resized by hand comes back in its launcher place.
+- The start says the plan (and writes it to `logs\local-coop.log`): Notes (the start goes on), Problems
+  (a monitor in `local_monitors` that is gone, fewer monitors than players for `monitors`). The start
+  still goes on with a Problem: the shared or other monitor it says.
+- Monitor names: "Windows: n" is the number in the device name `\\.\DISPLAYn`; it is usually, not
+  always, the number Windows Settings shows.
+- A game that moves to a monitor with another scale (DPI) is sized for that monitor's scale.
+- `local_players` (2-4, the window's count; a 0.13.x `hookshot\local-players.txt` is still read once
+  for it and no longer written).
+
+### From the game
+
+Multiplayer > Local co-op has two rows for these keys, in the pause tab and in the overlay menu:
+**Layout** (`local_layout`) and **Picture** (`local_fit`). They save to `coop-options.ini`; nothing is
+written until a row is changed, and a game writes only the row it changed (the games of a PC share the
+file). In split screen (`local_split = on`, 0.13 kits only: Longshot 4 has no split screen, so the line
+counts for nothing there) the one-monitor layouts and Picture are not offered: those belong to the game's
+own views.
+
+**Start the games** opens no window and uses the saved choice. When every game runs, the row reads
+**Place the windows** and puts each running game where the plan says. A full-screen window that the plan
+wants as a window, or on another monitor, leaves full screen first; one already right is left alone, and
+`free` moves nothing. With no saved layout, a full-screen window stays as it is.
+
+A game takes its picture's shape when it starts. On Longshot v4 kits, when a new Layout or Picture gives a
+running game another shape, **Place the windows** refits it in two presses. The first press moves what can
+move and names the games that must restart ("Everyone save, press again: restarts 2, 3."). Everyone saves,
+then the second press restarts exactly those games; they come back in the same session, in their new place
+and shape, at the title (load a save or press Continue). When game 1 must restart, all games restart with it
+("all games restart"). Each then takes its part's picture again; a picture a player chose in the game comes
+back if they choose it again. Leaving the page (Back) or changing Games on this PC, Layout or Picture drops
+the ask: the next press asks again. A game whose shape still fits is only moved.
+
+- "Placed; not refit: 2": game 2 was not started by the kit's last start, or its player chose its own full
+  screen, mode or monitor in the game. It is moved only. Close it and press **Start missing games** to refit
+  it. Game 1 listed there: restart Squadala to refit it (this happens when the launcher runs inside game 1's
+  job, where it must never close game 1). A frame cap, mouse camera or Field of view changed in a game does
+  not count: that game is still refit.
+- A game that was only moved keeps the old place in its builder: if Longshot restarts it by itself (Output
+  resolution, Restart now), it comes back there, and game 1 moves it back into its part within a few seconds.
+  Nothing is started then, and a game closed on purpose stays closed. When game 1 itself restarts that way the
+  session ends as before; one press of Place the windows puts its window back.
+- Games 2-4 restarted from game 1 run inside game 1's job when Windows does not let the launcher out of it:
+  closing game 1 closes them too, as with the games it starts.
+- On a Longshot v3 kit nothing restarts: the windows are only placed.
+
+**Each game's controller.** Game 1 reads the controller the start gave it (and the keyboard and mouse while its
+window is in front); games 2 to 4 read only their own controller, never the keyboard, also while their window is
+behind. Each player's choice is in their game's `coop-player.ini`: on Longshot v3 beside that game, on Longshot 4 in
+its profile's `squadala` folder (`profileB\squadala`), as `CoopTitleMenu::PlayerOptionsDir` reads it. 0.14.0 rc1
+read it beside the module home, which every profile shares, so games 2 to 4 found none and read every controller and
+the keyboard: one controller drove both games (fix-local-controller-fov). Its log line says the seat:
+`coop: controller 2, keyboard off`.
+
+**Field of view.** Every game keeps its player's own Field of view, as a game started alone. Before 0.14.0 the kit
+started each game at 150% (row 325); that is undone (owner, 2026-12-08).
+
+## Two monitors
+
+One monitor each: every player's game opens on its own monitor, at that monitor's size: full screen, or a window
+filling it when that player's **Screen** says **Window** (`local_full`).
+Choose it **before the games open**, in the setup window of `Start Squadala Local Co-op.bat`:
+
+1. Open the setup window (Enter on the bat; or **S** while `Start Squadala.bat` starts).
+2. Set **a game each** and the layout **One monitor each** (`local_layout = monitors`). The picture of your
+   monitors shows each player's box; pick the monitor for each player (`local_monitors`) and their **Screen**:
+   Auto or Full screen (full screen), or Window (a window filling that monitor) (`local_full`).
+3. Press **Enter**. Each game opens on its monitor. The picture's shape follows that monitor, so a full
+   screen is not a narrow band: a game takes the shape of its part of the screen when it starts, which is why the
+   choice has to be made before the games open.
+
+**Place the windows** (Multiplayer > Local co-op) moves running games onto their monitors too, but each
+picture keeps the shape it started with until that game is started again.
+
+If you pick a shared layout (side by side, top and bottom, quarters) the games share one monitor in windows.
+
+Use **Start Squadala Local Co-op** for this, not Nucleus Co-op. Nucleus Co-op is for 0.13.x kits only; on
+0.14.0 the kit's own local co-op does the same job and also has this setup window.
+
+Changing the resolution in a game (Insert menu, Output resolution, Restart now): in 0.14.0 the game comes
+back in the same session, and the run's values the kit gave it (resolution, frame rate cap, field of view,
+Skip title) outlive Longshot's own restart. They are never saved to `settings.toml`: a setting the player
+changes in game wins. A window dragged or resized by hand comes back in the place the kit gave it.
+
 ## How it is built
 
 | Part | How |
@@ -190,7 +308,7 @@ Off by default in the kit since row 439 (it was on in 0.13.0 and 0.13.1; never s
 pressed 2 said nothing happened). `local_split = on` in `coop-options.ini` turns it on
 (`tools/release/kit/scripts/local-coop.ps1` `Start-KitLocalSplit`, from `Start-KitLocalCoop`):
 a local co-op start of 2 to 4 players starts ONE game with `LICHII_COOP_LOCAL_SPLIT=<players>` (every controller, no
-session hosted, Field of view 150%), after taking away an earlier `coop-local-split.txt`, and waits up to 120 s for its
+session hosted, the player's own Field of view), after taking away an earlier `coop-local-split.txt`, and waits up to 120 s for its
 answer. `on N`: that game plays. `failed: <why>`, no answer (the module not loaded yet at the world's set-up) or the
 game closed: said once, the game is closed, and one window per player starts as before. Without the line it is skipped:
 one window per player. A solo start (1 player) never gets here.

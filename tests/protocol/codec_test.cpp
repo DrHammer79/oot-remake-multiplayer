@@ -101,6 +101,48 @@ TEST_CASE("an unknown sample component is skipped by its length") {
   CHECK(back == Message{test::full_sample()});
 }
 
+TEST_CASE("fix-twinrova-0140: a sample carries the Mirror Shield state, component 11 (no bump)") {
+  PlayerSample s = test::full_sample();
+  s.shield_state = 3;
+  Message back;
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  // An older sender: no component, nothing.
+  REQUIRE(decode(encoded_sample(test::full_sample()), back) == Error::none);
+  CHECK_FALSE(std::get<PlayerSample>(back).shield_state.has_value());
+  // A wrong length is refused.
+  Bytes b = encoded_sample(test::full_sample());
+  put_u16(b, 11);
+  put_u16(b, 2);
+  b.push_back(1);
+  b.push_back(2);
+  fix_length(b);
+  CHECK(decode(b, back) == Error::bad_length);
+}
+
+TEST_CASE("fix-twinrova-0140: an older peer skips component 11 and keeps the rest of the sample") {
+  PlayerSample s = test::full_sample();
+  s.shield_state = 3;
+  const Bytes old_bytes = encoded_sample(test::full_sample());
+  Bytes b = encoded_sample(s);
+  // The new component is one trailing record (id, length 4, u32) after everything an older build sends.
+  REQUIRE(b.size() == old_bytes.size() + 8);
+  CHECK(std::equal(old_bytes.begin() + kHeaderSize, old_bytes.end(), b.begin() + kHeaderSize));
+  Bytes tail;
+  put_u16(tail, 11);
+  put_u16(tail, 4);
+  CHECK(std::equal(tail.begin(), tail.end(), b.begin() + old_bytes.size()));
+  // An older build does not know id 11: the same record under an id it does not know is skipped by its length.
+  const std::size_t id_at = old_bytes.size();
+  Bytes probe;
+  put_u16(probe, 999);
+  b[id_at] = probe[0];
+  b[id_at + 1] = probe[1];
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{test::full_sample()});
+}
+
 TEST_CASE("an unknown message type is reported, not decoded") {
   Bytes b;
   put_u16(b, 60000);  // no type there (500 is LINK_SOUND)
@@ -1839,6 +1881,24 @@ TEST_CASE("an emote has its number, channel and layout, and only a known range o
   CHECK(encode(Emote{17, 1}, out) == Error::bad_value);
 }
 
+TEST_CASE("a name change has its number, channel and layout, and holds a name") {
+  CHECK(static_cast<int>(MessageType::player_name) == 630);
+  CHECK(channel_of(MessageType::player_name) == kChannelSession);
+  CHECK(may_send(Sender::client, MessageType::player_name));
+  CHECK(may_send(Sender::server, MessageType::player_name));
+  Message n = PlayerName{0, "Zelda"};
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(set_sender(n, 7));
+  CHECK(sender_of(n) == 7);
+  Message back;
+  REQUIRE(decode(must_encode(PlayerName{16, "Zelda"}), back) == Error::none);
+  CHECK(std::get<PlayerName>(back) == PlayerName{16, "Zelda"});
+  Bytes out;
+  CHECK(encode(PlayerName{0, ""}, out) != Error::none);
+  CHECK(encode(PlayerName{0, std::string(kMaxNicknameChars + 1, 'a')}, out) != Error::none);
+  CHECK(encode(PlayerName{17, "a"}, out) != Error::none);
+}
+
 TEST_CASE("a player's look has its number, channel and layout, each part once") {
   CHECK(static_cast<int>(MessageType::player_look) == 430);
   CHECK(channel_of(MessageType::player_look) == kChannelSession);
@@ -1921,7 +1981,14 @@ TEST_CASE("bad object groups are refused") {
   Bytes out;
   CHECK(encode(ObjectGroup{0, {}}, out) == Error::bad_value);                    // empty
   CHECK(encode(ObjectGroup{0, {{a, c, 0}, {a, a, 0}}}, out) == Error::bad_value);  // a member twice
-  CHECK(encode(ObjectGroup{0, {{a, c, 2}}}, out) == Error::bad_value);           // an unknown flag
+  CHECK(encode(ObjectGroup{0, {{a, c, 4}}}, out) == Error::bad_value);           // an unknown flag
+  Bytes own;
+  // own_owner (SH5) is a bit a protocol 20 reader refuses with its whole message: it needs protocol 21.
+  CHECK(kProtocolVersion >= 21);
+  CHECK(encode(ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}, own) == Error::none);  // SH5
+  Message own_back;  // and the bit comes back on decode
+  CHECK((decode(own, own_back) == Error::none &&
+         own_back == Message{ObjectGroup{0, {{a, c, object_group::boss | object_group::own_owner}}}}));
   CHECK(encode(ObjectGroup{17, {{a, c, 0}}}, out) == Error::bad_value);
   CHECK(encode(ObjectGroup{0, {{a, ObjectId{ObjectKind::placed, 1, 2}, 0}}}, out) ==
         Error::bad_value);  // a placed id with a maker
@@ -3208,7 +3275,7 @@ TEST_CASE("mod settings: type 491, session channel, unique keys (modloader)") {
 }
 
 TEST_CASE("mod settings: a long OOTRR settings string goes whole, all values within one packet (row 447, protocol 20)") {
-  CHECK(kProtocolVersion == 20);  // row 447's bump (MOD_SETTINGS values past 400); the next bump changes this pin
+  CHECK(kProtocolVersion >= 20);  // row 447's bump (MOD_SETTINGS values past 400); 21 keeps this layout
   // The player's string was about 700 characters (OOTRR1-AMAQABABAAD...AQD365): refused at 400 before.
   const std::string player = "OOTRR1-" + std::string(700, 'Q');
   const std::string longest = "OOTRR1-" + std::string(kMaxModSettingValueChars - 7, 'Q');
@@ -4186,4 +4253,40 @@ TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's wo
   CHECK(encode(settings, out) == Error::none);
   settings.settings[0].value += "A";
   CHECK(encode(settings, out) == Error::string_too_long);
+}
+
+TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
+  CHECK(static_cast<std::uint16_t>(MessageType::horse_hit) == 575);
+  CHECK(channel_of(MessageType::horse_hit) == kChannelOwnership);
+  HorseHit hit;
+  hit.owner = 2;
+  hit.seq = 9;
+  hit.amount = 4;
+  for (std::size_t i = 0; i < kHitRecordWords; ++i) hit.record[i] = 0x2000u + static_cast<std::uint32_t>(i);
+  hit.at = {1.0f, 2.0f, 3.0f};
+  hit.from = {0.0f, 2.0f, 2.0f};
+  const Message m = hit;
+  CHECK(check_received(m, Sender::client, kChannelOwnership) == Error::none);
+  CHECK(check_received(m, Sender::client, kChannelSession) == Error::wrong_channel);
+  Bytes b = must_encode(m);
+  CHECK(b.size() == kHeaderSize + 186);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<HorseHit>(back) == hit);
+  b[kHeaderSize + 1] = 0;  // no owner
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  HorseHit own = hit;
+  own.player_number = 2;
+  CHECK(encode(own, out) == Error::bad_value);  // nobody hits its own horse here
+  HorseHit nan = hit;
+  nan.from[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(nan, out) == Error::bad_value);
+  HorseHit less = hit;
+  less.amount = -1;
+  CHECK(encode(less, out) == Error::bad_value);
+  Message relayed = hit;
+  CHECK_FALSE(set_sender(relayed, 2));
+  CHECK(set_sender(relayed, 1));
+  CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }

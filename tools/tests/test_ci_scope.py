@@ -54,7 +54,8 @@ class Decide(unittest.TestCase):
         import re
         rel = os.path.join(cs.REPO, "tools", "release")
         named = set()
-        for name in ("make_kit_linux.sh", os.path.join("tests", "linux_longshot_kit_test.sh")):
+        for name in ("make_kit_linux.sh", os.path.join("tests", "linux_longshot_kit_test.sh"),
+                     os.path.join("tests", "linux_longshot_find_test.sh")):
             with open(os.path.join(rel, name), encoding="utf-8") as fh:
                 for m in re.finditer(r'\$repo/((?:docs/)?[A-Za-z0-9_.-]+\.(?:md|txt))', fh.read()):
                     named.add(m.group(1))

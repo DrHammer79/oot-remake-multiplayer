@@ -1518,7 +1518,7 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual([n for _, n in build.STAND_INS],
                          ["CoopShot_Seed", "CoopShot_Arrow", "CoopShot_Hook", "CoopShot_HookLong",
                           "CoopShot_Lure", "CoopShot_SinkingLure", "CoopShot_Bomb",
-                          "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow",
+                          "CoopShot_Bombchu", "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow",
                           "CoopShotTrail_Seed"])
 
     def test_field_stand_in_is_the_fields_effect_user_only(self):
@@ -1823,6 +1823,77 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(horse["ASRef"], bomb["Components"]["ASRef"])
         for k in ("AIScheduleRef", "RidableRef", "HorseRef", "PhysicsRef"):
             self.assertNotIn(k, horse)
+
+    def test_ride_hit(self):
+        # P3 (design-anim-sync-all, horse hit): CoopRide_Epona gets her target sensor chain only (no character
+        # controller, entity, matter body or attack sensor), her SensorHitRef and a Life of her own with no
+        # calculator extension (pvp_life), so our Link's blade can hit another player's horse.
+        ph = "Component/Physics/Animal_Epona_Adult.engine__component__PhysicsParam.bgyml"
+        cs = "Phive/ControllerSetParam/Epona.phive__ControllerSetParam.bgyml"
+        tgt = "Phive/RigidBodySensorParam/Horse_Tgt_0.phive__RigidBodySensorParam.bgyml"
+        atk = "Phive/RigidBodySensorParam/Horse_Atk_0.phive__RigidBodySensorParam.bgyml"
+        shape = "Phive/ShapeParam/Horse_Tgt.phive__ShapeParam.bgyml"
+        ctl = "Phive/RigidBodyControllerSensorParam/Horse_Tgt.phive__RigidBodyControllerSensorParam.bgyml"
+        ccol = "Phive/ContactCollectionSensorParam/AnimalReceipt.phive__ContactCollectionSensorParam.bgyml"
+        hitp = "Component/SensorHitParam/Horse.game__component__SensorHitParam.bgyml"
+        life = "Component/LifeParam/Animal_Horse.game__component__LifeParam.bgyml"
+        dmg = "Life/DamageParameters/Horse.game__life__DamageParameters.bgyml"
+        lp = "Life/LifeParameters/Animal_Horse.game__life__LifeParameters.bgyml"
+        work = lambda p: "Work/" + p[:-len(".bgyml")] + ".gyml"
+        src = {"Components": {"ModelInfoRef": "?Component/ModelInfo/E.engine__component__ModelInfo.bgyml",
+                              "ASRef": "?Component/ASParam/E.engine__component__ASParam.bgyml",
+                              "PhysicsRef": "?" + ph, "SensorHitRef": "?" + hitp, "LifeRef": "?" + life,
+                              "AIScheduleRef": "x", "RidableRef": "y"}}
+        members = {
+            "Actor/Animal_Epona_Adult.engine__actor__ActorParam.bgyml": byml.dumps(src),
+            ph: byml.dumps({"ControllerSetPath": work(cs)}),
+            cs: byml.dumps({
+                "PathCharacterController": "Work/Phive/CharacterControllerParam/H.phive__CharacterControllerParam.gyml",
+                "CColEntityNamePathAry": [{"Name": "Body", "FilePath": "x"}],
+                "MatterRigidBodyNamePathAry": [{"Name": "M", "FilePath": "y"}],
+                "CColSensorNamePathAry": [{"Name": "TgtContact", "FilePath": work(ccol)},
+                                          {"Name": "AtkContact", "FilePath": "z"}],
+                "ControllerSensorNamePathAry": [{"Name": "Tgt", "FilePath": work(ctl)}, {"Name": "Atk", "FilePath": "z"}],
+                "RigidBodySensorNamePathAry": [{"Name": "TgtBody", "FilePath": work(tgt)},
+                                               {"Name": "Kick", "FilePath": work(atk)}],
+                "AliasSensorList": [{"AliasSensor": "Tgt", "ControllerName": "Tgt", "RigidBodyName": "TgtBody"}],
+                "ShapeNamePathAry": [{"Name": "Body_Body", "FilePath": "b"}, {"Name": "Tgt_TgtBody", "FilePath": work(shape)},
+                                     {"Name": "Atk_Atk", "FilePath": "a"}]}),
+            tgt: byml.dumps({"LayerSensor": "Animal", "ShapeName": "Tgt_TgtBody"}),
+            atk: byml.dumps({"LayerSensor": "Animal", "ShapeName": "Atk_Atk"}),
+            shape: byml.dumps({"Radius": 1.0}), ctl: byml.dumps({"Units": []}), ccol: byml.dumps({"Mask": "AnimalReceipt"}),
+            hitp: byml.dumps({"AtHitInfoBufferSize": 8}),
+            life: byml.dumps({"DamageParameters": work(dmg), "LifeParameters": work(lp)}),
+            dmg: byml.dumps({"DamageCalculatorExtensionType": byml.UInt(2067386005), "GuardCalculatorExtensionType": byml.UInt(1)}),
+            lp: byml.dumps({"LifeGameDataSyncParam": "", "MaxLife": 220}),
+        }
+        comps = build.flatten_actor_param(members, "Animal_Epona_Adult")
+        hit = build.ride_hit(members, comps, "CoopRide_Epona")
+        pack, ap, names = build.build_stand_in(members, "Animal_Epona_Adult", "CoopRide_Epona", None, hit)
+        horse = byml.loads(ap)["Components"]
+        self.assertEqual(horse["SensorHitRef"], "?" + hitp)
+        self.assertEqual(horse["ASRef"], src["Components"]["ASRef"])
+        for k in ("AIScheduleRef", "RidableRef"):
+            self.assertNotIn(k, horse)
+        files = sarc.read(pack)
+        own_cs = byml.loads(files[build.ref_to_member(byml.loads(files[build.ref_to_member(horse["PhysicsRef"])])
+                                                      ["ControllerSetPath"])])
+        self.assertEqual(sorted(own_cs), sorted(list(build.RIDE_HIT_SENSORS) + ["ShapeNamePathAry"]))
+        self.assertEqual([e["Name"] for e in own_cs["RigidBodySensorNamePathAry"]], ["TgtBody"])
+        self.assertEqual([e["Name"] for e in own_cs["ShapeNamePathAry"]], ["Tgt_TgtBody"])
+        for p in (tgt, shape, ctl, ccol, hitp):
+            self.assertIn(p, names)
+        self.assertNotIn(atk, names)
+        own_life = byml.loads(files[build.ref_to_member(horse["LifeRef"])])
+        self.assertNotEqual(horse["LifeRef"], "?" + life)
+        own_dmg = byml.loads(files[build.ref_to_member(own_life["DamageParameters"])])
+        self.assertEqual(own_dmg["DamageCalculatorExtensionType"], byml.UInt(build.EXTENSION_NONE))
+        self.assertEqual(own_dmg["GuardCalculatorExtensionType"], byml.UInt(build.EXTENSION_NONE))
+        self.assertNotIn("LifeGameDataSyncParam", byml.loads(files[build.ref_to_member(own_life["LifeParameters"])]))
+        # A source without the target sensor: no hit files (the build logs it and keeps the model-only copy).
+        del members[tgt]
+        with self.assertRaises(build.BuildError):
+            build.ride_hit(members, comps, "CoopRide_Epona")
 
     def test_actor_param_chain(self):
         members = fake_player_pack("Adult")
@@ -4305,6 +4376,64 @@ class FullBuildTest(unittest.TestCase):
             build.build(self.romfs, os.path.join(self.dir, "mod_x"), log=lambda *_: None,
                         skins=[("Mod", mod_src)], test_skin="Other", look_copies=0)
 
+    def test_find_characters_v4_profile_mods_list(self):
+        # design-longshot4-install I6: on Longshot 4 the pack is the profile's manual mod <profile>/mods/coop-puppet
+        # (made in mods/_coop-puppet.new); the Character Select mod beside it is off when profile.json's entry says so.
+        prof = os.path.join(self.dir, "v4profile")
+        cs = os.path.join(prof, "mods", "OoT CS")
+        os.makedirs(os.path.join(cs, "romfs", "Model"))
+        doc = {"format": 1, "mod": "OoT Character Select",
+               "actor_heaps": {v: {"InstanceHeapSize": 1, "PreActorRenderInfoHeapSize": 1} for v in build.VARIANTS},
+               "characters": [{"number": 7, "name": "Made Up", "file": 5}]}
+        with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        with open(os.path.join(cs, "romfs", "Model", "Player_Child_C005.Player_Child.bfres.zs"), "wb") as f:
+            f.write(b"made up")
+        pack = os.path.join(prof, "mods", "_coop-puppet.new")
+        os.makedirs(pack)
+        self.assertEqual(build.find_characters(pack, log=lambda *_: None)["files"], {5: ["Child"]})   # no profile.json: on
+        def profile(on):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": on}]}, f)
+        profile(False)
+        self.assertTrue(build.profile_mod_off(os.path.join(prof, "mods"), "OoT CS"))
+        self.assertIsNone(build.find_characters(pack, log=lambda *_: None))
+        profile(True)
+        self.assertFalse(build.profile_mod_off(os.path.join(prof, "mods"), "oot cs"))
+        self.assertEqual(build.find_characters(pack, log=lambda *_: None)["numbers"], {5: 7})
+
+    def test_profile_mod_off_is_longshot_s_rule(self):
+        # (review CHANGES round 4: merge_tables.profile_switch, as kit-paths.ps1 Test-KitModListOff and the module's
+        # TomlRows: only the first entry with the folder's exact id, its mod.toml id else local/<folder>, switches it)
+        prof = os.path.join(self.dir, "v4rule")
+        mods = os.path.join(prof, "mods")
+        os.makedirs(os.path.join(mods, "OoT CS"))
+        os.makedirs(os.path.join(mods, "seed"))
+        with open(os.path.join(mods, "seed", "mod.toml"), "w", encoding="utf-8") as f:
+            f.write('id = "local/randomizer-ab"\n')
+        self.assertFalse(build.profile_mod_off(mods, "seed"))   # no profile.json: not a v4 profile, on
+
+        def profile(entries, **extra):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": entries, **extra}, f)
+        profile([])
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # plain, no entry, not recorded: on
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # a mod.toml id with no entry: off (mod.rs:1568)
+        profile([], mods_recorded=True)
+        self.assertTrue(build.profile_mod_off(mods, "OoT CS"))    # recorded: a plain folder with no entry is off (:1840)
+        profile([{"id": "local/seed", "path": "mods/seed", "on": True},
+                 {"id": "local/oot cs", "path": "mods/OoT CS", "on": False}])
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # a stale local/<folder> entry is not its switch
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # nor an entry in another case with its path
+        profile([{"id": "someone/old", "path": "mods/OoT CS", "on": False}])
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))   # nor a renamed mod's stale entry under another id
+        profile([{"id": "local/randomizer-ab", "on": True}, {"id": "local/randomizer-ab", "on": False}])
+        self.assertFalse(build.profile_mod_off(mods, "seed"))     # its own id: the first entry stands
+        with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+            f.write('{"mods": [{"id": 3}]}')
+        self.assertTrue(build.profile_mod_off(mods, "seed"))      # not a list: the defaults
+        self.assertFalse(build.profile_mod_off(mods, "OoT CS"))
+
     def test_find_characters_follows_models_and_mods_list(self):
         # C #58 (lane 051234): only the models there count (a UI-only Character Select gives no characters), and a mod
         # switched off in the Mods tab gives none (the game loads none of its models).
@@ -4364,6 +4493,36 @@ class FullBuildTest(unittest.TestCase):
         with open(os.path.join(mods, "coop-mods.list"), "w", encoding="utf-8") as f:
             f.write("coop-mods 1\noff OoT Character Select\n")
         self.assertTrue(build.charsel_native_wanted(pack))   # switched off: ours
+
+    def test_charsel_native_wanted_v4_profile(self):
+        # Row 530 round 2: on Longshot 4 (<profile>/mods/coop-puppet, one root) Character Select with his code switched
+        # off in profile.json wants co-op's own tab, as find_characters leaves him out and the kit's
+        # Test-KitCharselNative (Get-KitCharacterSelectSeen -Folder, Test-KitModListOff) says: one off test
+        # (build.py mod_switched_off), so the pack's "charsel_native_wanted" and the kit agree (no remake every start).
+        prof = os.path.join(self.dir, "v4native")
+        cs = os.path.join(prof, "mods", "OoT CS")
+        os.makedirs(os.path.join(cs, "exefs"))
+        with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "mod": "OoT Character Select", "characters": [{"number": 0}]}, f)
+        with open(os.path.join(cs, "exefs", "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips"), "wb") as f:
+            f.write(b"IPS32EEOF")
+        pack = os.path.join(prof, "mods", "coop-puppet")
+        os.makedirs(pack)
+        self.assertFalse(build.charsel_native_wanted(pack))   # no profile.json: on, his code: his tab
+        def profile(on):
+            with open(os.path.join(prof, "profile.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": on}]}, f)
+        profile(False)
+        self.assertTrue(build.charsel_native_wanted(pack))    # switched off in profile.json: ours
+        self.assertTrue(build.charsel_native_wanted(os.path.join(prof, "mods", "_coop-puppet.new")))  # its make folder too
+        profile(True)
+        self.assertFalse(build.charsel_native_wanted(pack))   # on again: his
+        # The same off test for both: a mod switched off is left out of find_characters and of the tab's decision.
+        roots = build.mod_roots(pack)
+        self.assertEqual(roots, [os.path.join(prof, "mods")])
+        profile(False)
+        self.assertTrue(build.mod_switched_off(roots, roots[0], "OoT CS"))
+        self.assertEqual(list(build.character_select_mods(pack)), [])
 
     def test_build_cloth(self):
         # Row 313: every puppet has a Physics of its own with Link's cloth only, sized in the table; a character of the
