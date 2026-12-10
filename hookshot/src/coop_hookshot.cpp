@@ -4241,7 +4241,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
             const auto own_form = CoopNaviPos::TheOwnForm().Get();
             if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
-                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
+                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0], held.placed, held.frame);
             } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
                                                 CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
                                                 held)) {

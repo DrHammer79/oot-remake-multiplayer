@@ -164,6 +164,8 @@ struct Held {
     std::uint8_t byte_was = 0;  // parked: the byte before the call
     std::array<std::array<float, 3>, 3> points_was{};  // parked: kSlotPoints before the call
     std::array<std::array<float, 3>, 3> points_put{};  // parked: what we stored there (our Link's)
+    bool placed = false;      // own form: the root came from the matching placement (fix-navi-form-choppy-0141)
+    std::uint32_t frame = 0;  // own form: OwnForm's publish count at the call
 };
 
 // Phase 0 (before the game's function, x0 = the slot). Stores Enemy into the affiliation byte when: nothing is held
@@ -240,30 +242,109 @@ bool EnterParked(Read&& read, Write&& write, std::uint64_t slot, const Bodies& p
 // OUR Link, during the call only, the three slot points read the FORM's root (the parked path's swap, same put-back;
 // the byte stays Player, it is our Link): the game's own Player branch then puts her beside the form. Published by
 // the forms caller (coop_enemy_forms_game.cpp, calc thread) once a frame while a form is live, cleared otherwise.
+// fix-navi-form-choppy-0141: one placement of our hidden Link by the form Anchor (coop_form_anchor.cpp Next): the place
+// written to his root (LeadPlace, kLeadM ahead of the form) and the form's root it was taken from.
+struct OwnFormPlaced {
+    std::array<float, 3> link{};
+    std::array<float, 3> form{};
+};
+inline constexpr std::size_t kOwnFormPlaced = 4;   // the last placements kept (her calls see at most a frame or two old)
+inline constexpr float kPlacedMatchM = 0.05f;      // a slot root this close to a placement IS that placement
 struct OwnFormPlace {
     std::uint32_t link_id = kNoId;
     std::array<float, 3> root{};
+    std::uint32_t frame = 0;                                // Publish count (the log's "two answers in one frame")
+    std::size_t placed_count = 0;                           // valid entries of placed
+    std::array<OwnFormPlaced, kOwnFormPlaced> placed{};
 };
+
+// fix-navi-form-choppy-0141 (owner 0140-14: "Navi animation still choppy in forms"). Her slot root is the game's own
+// copy of our hidden Link's root (refresh c_020.cpp:8912, actor+0x31c), taken on her AI thread (BaseProcExecutor) at
+// the game's moment; P2 answered it with the form root our main-thread hook published LAST, a value of another moment.
+// Link is placed kLeadM ahead of the form along its facing (fix-form-control-0140), so the two are only the same form
+// place when the publish and her refresh fall in the same order every frame; when they do not, her calls in one frame
+// get roots up to one frame of travel apart (Wolfos 9.7 m/s: 0.32 m) and she steps back and forth. The form root that
+// belongs to the slot root she holds is the one Link was placed from: a placement whose Link place matches the slot
+// root (kPlacedMatchM) gives its form root; none (Link not placed by us, e.g. the ground window) gives the published
+// root as before. Returns which one was used in *matched.
+inline std::array<float, 3> FormRootFor(const OwnFormPlace& form, const std::array<float, 3>& slot_root, bool* matched) {
+    float best = kPlacedMatchM * kPlacedMatchM;
+    const std::array<float, 3>* root = nullptr;
+    for (std::size_t i = 0; i < form.placed_count && i < form.placed.size(); ++i) {
+        const OwnFormPlaced& p = form.placed[i];
+        if (!Finite(p.link) || !Finite(p.form)) continue;
+        float d = 0;
+        for (std::size_t k = 0; k < 3; ++k) d += (p.link[k] - slot_root[k]) * (p.link[k] - slot_root[k]);
+        if (d <= best) {
+            best = d;
+            root = &p.form;
+        }
+    }
+    if (matched != nullptr) *matched = root != nullptr;
+    return root != nullptr ? *root : form.root;
+}
 class OwnForm {
 public:
     void Publish(std::uint32_t link_id, const std::array<float, 3>& root) {
         for (std::size_t i = 0; i < 3; ++i) at_[i].store(root[i], std::memory_order_relaxed);
         id_.store(link_id, std::memory_order_relaxed);
+        frame_.fetch_add(1, std::memory_order_relaxed);
         valid_.store(link_id != kNoId && Finite(root), std::memory_order_release);
     }
-    void Clear() { valid_.store(false, std::memory_order_release); }
+    // fix-navi-form-choppy-0141: the Anchor placed our Link at `link` from the form's root `form` (one writer: the
+    // forms caller's thread; seqlock per cell, readers on any thread drop a cell written meanwhile).
+    void NotePlace(const std::array<float, 3>& link, const std::array<float, 3>& form) {
+        if (!Finite(link) || !Finite(form)) return;
+        Cell& c = cells_[next_++ % cells_.size()];
+        c.seq.fetch_add(1, std::memory_order_acq_rel);  // odd: being written
+        for (std::size_t i = 0; i < 3; ++i) {
+            c.v[i].store(link[i], std::memory_order_relaxed);
+            c.v[3 + i].store(form[i], std::memory_order_relaxed);
+        }
+        c.epoch.store(epoch_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        c.seq.fetch_add(1, std::memory_order_release);  // even: done
+    }
+    // Also forgets every placement (a new form starts with none).
+    void Clear() {
+        valid_.store(false, std::memory_order_release);
+        epoch_.fetch_add(1, std::memory_order_acq_rel);
+    }
     std::optional<OwnFormPlace> Get() const {
         if (!valid_.load(std::memory_order_acquire)) return std::nullopt;
         OwnFormPlace p;
         p.link_id = id_.load(std::memory_order_relaxed);
+        p.frame = frame_.load(std::memory_order_relaxed);
         for (std::size_t i = 0; i < 3; ++i) p.root[i] = at_[i].load(std::memory_order_relaxed);
+        const std::uint32_t epoch = epoch_.load(std::memory_order_acquire);
+        for (const Cell& c : cells_) {
+            const std::uint32_t s1 = c.seq.load(std::memory_order_acquire);
+            if (s1 == 0 || (s1 & 1u) != 0) continue;
+            OwnFormPlaced e;
+            for (std::size_t i = 0; i < 3; ++i) {
+                e.link[i] = c.v[i].load(std::memory_order_relaxed);
+                e.form[i] = c.v[3 + i].load(std::memory_order_relaxed);
+            }
+            const std::uint32_t cell_epoch = c.epoch.load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (c.seq.load(std::memory_order_relaxed) != s1 || cell_epoch != epoch) continue;
+            p.placed[p.placed_count++] = e;
+        }
         return p;
     }
 
 private:
+    struct Cell {
+        std::atomic<std::uint32_t> seq{0};
+        std::atomic<std::uint32_t> epoch{0};
+        std::array<std::atomic<float>, 6> v{};
+    };
     std::array<std::atomic<float>, 3> at_{};
     std::atomic<std::uint32_t> id_{kNoId};
+    std::atomic<std::uint32_t> frame_{0};
     std::atomic<bool> valid_{false};
+    std::array<Cell, kOwnFormPlaced> cells_{};
+    std::size_t next_ = 0;  // the writer's own
+    std::atomic<std::uint32_t> epoch_{1};
 };
 inline OwnForm& TheOwnForm() {
     static OwnForm form;
@@ -298,7 +379,8 @@ bool EnterOwnForm(Read&& read, Write&& write, std::uint64_t slot, const std::opt
     for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
         if (!read(slot + kSlotPoints[i], was[i].data(), sizeof was[i])) return false;
     }
-    const auto put = PointsFor(form->root, was);
+    bool matched = false;
+    const auto put = PointsFor(FormRootFor(*form, was[0], &matched), was);  // fix-navi-form-choppy-0141
     for (std::size_t i = 0; i < kSlotPoints.size(); ++i) {
         if (!write(slot + kSlotPoints[i], put[i].data(), sizeof put[i])) {
             for (std::size_t j = 0; j < i; ++j) write(slot + kSlotPoints[j], was[j].data(), sizeof was[j]);
@@ -312,6 +394,8 @@ bool EnterOwnForm(Read&& read, Write&& write, std::uint64_t slot, const std::opt
     held.byte_was = kPlayer;
     held.points_was = was;
     held.points_put = put;
+    held.placed = matched;
+    held.frame = form->frame;
     return true;
 }
 
@@ -320,21 +404,36 @@ bool EnterOwnForm(Read&& read, Write&& write, std::uint64_t slot, const std::opt
 // the game's refresh copied it) -> what it read instead. Each float its own atomic (a mix of two calls at worst).
 class FollowSeen {
 public:
-    void Note(const std::array<float, 3>& slot_root, const std::array<float, 3>& put) {
+    // fix-navi-form-choppy-0141: `placed` (the root came from Link's matching placement) and `frame` (OwnForm's
+    // publish count at the call) for the line's "from placement" and "frames with two answers" counts.
+    void Note(const std::array<float, 3>& slot_root, const std::array<float, 3>& put, bool placed = false,
+              std::uint32_t frame = 0) {
+        float d = 0;
         for (std::size_t i = 0; i < 3; ++i) {
+            const float was_put = put_[i].load(std::memory_order_relaxed);
+            d += (was_put - put[i]) * (was_put - put[i]);
             was_[i].store(slot_root[i], std::memory_order_relaxed);
             put_[i].store(put[i], std::memory_order_relaxed);
         }
+        if (frame != 0 && last_frame_.exchange(frame, std::memory_order_relaxed) == frame && d > 1e-4f &&
+            mixed_frame_.exchange(frame, std::memory_order_relaxed) != frame) {
+            mixed_.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (placed) placed_.fetch_add(1, std::memory_order_relaxed);
         calls_.fetch_add(1, std::memory_order_release);
     }
     struct FollowSnapshot {
         std::uint32_t calls = 0;
+        std::uint32_t placed = 0;  // of calls: the root from Link's matching placement
+        std::uint32_t mixed = 0;   // frames in which her calls got two different roots
         std::array<float, 3> slot_root{};
         std::array<float, 3> put{};
     };
     FollowSnapshot Take() {
         FollowSnapshot s;
         s.calls = calls_.exchange(0, std::memory_order_acquire);
+        s.placed = placed_.exchange(0, std::memory_order_relaxed);
+        s.mixed = mixed_.exchange(0, std::memory_order_relaxed);
         for (std::size_t i = 0; i < 3; ++i) {
             s.slot_root[i] = was_[i].load(std::memory_order_relaxed);
             s.put[i] = put_[i].load(std::memory_order_relaxed);
@@ -346,6 +445,10 @@ private:
     std::array<std::atomic<float>, 3> was_{};
     std::array<std::atomic<float>, 3> put_{};
     std::atomic<std::uint32_t> calls_{0};
+    std::atomic<std::uint32_t> placed_{0};
+    std::atomic<std::uint32_t> mixed_{0};
+    std::atomic<std::uint32_t> last_frame_{0};
+    std::atomic<std::uint32_t> mixed_frame_{0};
 };
 inline FollowSeen& TheFollowSeen() {
     static FollowSeen seen;
