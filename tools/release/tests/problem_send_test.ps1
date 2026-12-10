@@ -151,6 +151,19 @@ $onlyCrash = Add-ProblemSendReport $kit 'kit: x' @($quiet, $bad) @($game) 'Testu
 $f2 = Read-ZipText $onlyCrash
 Check ($f2['crash-record-1.txt'] -match 'again near <name>') 'sessions read before: their names still mask a new crash record'
 Check ($onlyCrash -and $f2['problem-report.txt'] -match '1 crash record' -and $f2['crash-record-1.txt'] -match 'again') 'a new crash alone is sent too'
+# 0.14.1: only this kit's game's crash records (version: in the kit's version, or made after its install)
+$ctmp = Join-Path ([System.IO.Path]::GetTempPath()) ('crash-age-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $ctmp | Out-Null
+$cOld = Join-Path $ctmp 'crash-20261119T180000Z.txt'; [System.IO.File]::WriteAllText($cOld, "version: 3.0.0`r`nwhen: 2026-11-19T18:00:00Z`r`nException`r`n")
+$cNew = Join-Path $ctmp 'crash-20261210T180000Z.txt'; [System.IO.File]::WriteAllText($cNew, "version: 3.2.0`r`nException`r`n")
+$cPlain = Join-Path $ctmp 'crash-20261120T180000Z.txt'; [System.IO.File]::WriteAllText($cPlain, "Exception`r`n")
+$inst = [datetime]::SpecifyKind([datetime]'2026-12-10 00:00:00', 'Utc')
+$kv = 'kit: Squadala 0.14.1 (Longshot 3.2.0)'
+Check (-not (Test-ProblemCrashCurrent (Get-Item $cOld) $kv $inst)) 'a crash record of an older version, made before the install: not sent'
+Check (Test-ProblemCrashCurrent (Get-Item $cNew) $kv $inst) 'a record of the installed version: sent'
+Check (-not (Test-ProblemCrashCurrent (Get-Item $cPlain) '' $inst)) 'a record with no version made before the install: not sent'
+Check (Test-ProblemCrashCurrent (Get-Item $cPlain) '' $null) 'no known install time and no version: kept'
+Remove-Item -LiteralPath $ctmp -Recurse -Force
 
 # The gate
 $g = Join-Path $tmp 'gate'

@@ -17,9 +17,15 @@ param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend')][stri
 $script:ProblemLine = '(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn''t|refus\w*|not taken|gave up|' +
     'giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|' +
     '\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b'
-# Routine status lines that only contain such words (counters a second or every 10 s, notes of normal states)
+# Routine status lines that only contain such words (counters a second or every 10 s, notes of normal states; 0.14.1: the
+# traffic, relay, boss-shot, copy and end-of-session notes, a load window with the title menu up, a crash's register and
+# stack dump lines; the lock line is read apart, ProblemLockRx)
 $script:ProblemRoutine = 'coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|' +
-    'coop: flags: (by the game''s events|native)|so far; |coop: objects: list head|/s.*/s'
+    'coop: flags: (by the game''s events|native)|so far; |coop: objects: list head|/s.*/s|' +
+    'coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native:|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: ''.*'' not made: a copy enemy''s own shot|coop: save: our game''s gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player''s poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)'
+# The multiplayer tab's lock line (held or waited N ms): not a line of its own, one line with the largest N from 150 ms
+$script:ProblemLock = 'multiplayer tab: the menu''s lock (?:held|waited) (\d+) ms'
+$script:ProblemLockMin = 150
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
@@ -60,6 +66,7 @@ function Write-ProblemState([string]$Path, [hashtable]$State) {
 # Compiled once: a log is read a line at a time, and Windows PowerShell's per-line cost is most of a start's wait.
 $script:ProblemLineRx = New-Object regex $script:ProblemLine, 'Compiled'
 $script:ProblemRoutineRx = New-Object regex $script:ProblemRoutine, 'Compiled, IgnoreCase'
+$script:ProblemLockRx = New-Object regex $script:ProblemLock, 'Compiled'
 
 function Test-ProblemLine([string]$Line) {
     $script:ProblemLineRx.IsMatch($Line) -and -not $script:ProblemRoutineRx.IsMatch($Line)
@@ -166,15 +173,26 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $reader = New-Object System.IO.StreamReader($stream, (New-Object System.Text.UTF8Encoding $false), $true)
         $isProblem = $script:ProblemLineRx
         $isRoutine = $script:ProblemRoutineRx
+        $lockRx = $script:ProblemLockRx
+        $lockMax = 0; $lockLine = ''
         try {
             while ($null -ne ($line = $reader.ReadLine())) {
                 # (Test-ProblemLine, inline: a call a line is most of the time on a large log)
                 if ($line.Contains('player ') -or $line.Contains("name '")) { [void](Protect-ProblemNames $line $Names) }
+                if ($line.Contains("menu's lock")) {
+                    $lm = $lockRx.Match($line)
+                    if ($lm.Success) {
+                        $ms = [int64]$lm.Groups[1].Value
+                        if ($ms -ge $script:ProblemLockMin -and $ms -gt $lockMax) { $lockMax = $ms; $lockLine = $line.Trim() }
+                        continue
+                    }
+                }
                 if (-not $isProblem.IsMatch($line) -or $isRoutine.IsMatch($line)) { continue }
                 $t = $line.Trim()
                 if ($lines.Contains($t)) { $lines[$t]++ } elseif ($lines.Count -lt 20000) { $lines[$t] = 1 }
             }
         } finally { $reader.Dispose() }
+        if ($lockLine -and -not $lines.Contains($lockLine)) { $lines[$lockLine] = 1 }
         $events = [ordered]@{}
         foreach ($t in $lines.Keys) {
             $masked = Protect-ProblemNames (Protect-LogText $t $Mask $UserName $PcName) $Names

@@ -22,6 +22,7 @@ Files (data/logs): problem-reports.json (local reports' answer, sessions read, p
 (the queue; sent/ and held/ keep copies; result.txt the last result).
 """
 
+import calendar
 import threading
 import hashlib
 import io
@@ -53,7 +54,11 @@ PROBLEM_LINE = re.compile(
     r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b")
 PROBLEM_ROUTINE = re.compile(
     r"coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
-    r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s", re.I)
+    r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native:|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)", re.I)
+# The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
+PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
+PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
                      r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'")
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
@@ -333,10 +338,17 @@ def read_run(path, mask, user, pc, known, names=None):
     if key in known:
         return key, None
     lines = {}
+    lock_max, lock_line = 0, ""
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
             add_names(line, names)
+            lm = PROBLEM_LOCK.search(line) if "menu's lock" in line else None
+            if lm:
+                ms = int(lm.group(1))
+                if ms >= PROBLEM_LOCK_MIN and ms > lock_max:
+                    lock_max, lock_line = ms, line.strip()
+                continue
             if not is_problem(line):
                 continue
             t = line.strip()
@@ -344,6 +356,8 @@ def read_run(path, mask, user, pc, known, names=None):
                 lines[t] += 1
             elif len(lines) < 20000:
                 lines[t] = 1
+    if lock_line and lock_line not in lines:
+        lines[lock_line] = 1
     events = {}
     for t, count in lines.items():
         masked = protect_names(protect(t, mask, user, pc), names)
@@ -581,12 +595,50 @@ def set_choice(kit, on):
     return s
 
 
-def crash_records(game_dirs, known):
+def crash_current(path, version, installed):
+    """Whether a crash record was made by this kit's game: its 'version:' line is in the kit's version, or it was made
+    (its 'when:' line, else the UTC stamp in its name) at or after installed (the kit's install time, epoch seconds or
+    None). A record that says nothing of either, in a kit with no known install time, is kept."""
+    ver, when = "", None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(60), f):
+                m = re.match(r"\s*version:\s*(.+?)\s*$", line)
+                if m and not ver:
+                    ver = m.group(1)
+                m = re.match(r"\s*when:\s*(.+?)\s*$", line)
+                if m and when is None:
+                    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y%m%dT%H%M%SZ"):
+                        try:
+                            when = calendar.timegm(time.strptime(m.group(1).strip(), fmt))
+                            break
+                        except ValueError:
+                            pass
+    except OSError:
+        pass
+    if ver and version and ver.lower() in version.lower():
+        return True
+    if when is None:
+        m = re.match(r"^crash-(\d{8}T\d{6}Z)", Path(path).name)
+        if m:
+            when = calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%SZ"))
+    if installed is not None and when is not None:
+        return when >= installed
+    return not (ver and version)
+
+
+def crash_records(game_dirs, known, version="", installed=None, old=None):
     found = []
     for d in game_dirs:
         for p in (Path(d) / "bug-reports" / "pending", Path(d) / "diagnostics" / "bug-reports" / "pending"):
             found += [f for f in p.glob("crash-*.txt") if re.match(r"^crash-\d{8}T\d{6}Z", f.name) and f.name not in known]
-    return sorted(found, key=lambda f: f.name)[-3:]
+    cur = []
+    for f in found:   # (an older record, of an earlier game version, is counted in old and not sent)
+        if crash_current(f, version, installed):
+            cur.append(f)
+        elif old is not None:
+            old.append(f)
+    return sorted(cur, key=lambda f: f.name)[-3:]
 
 
 def crash_text(path, mask, user, pc, names=None):
@@ -626,7 +678,15 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         ss = read_send_state(kit.send_state)
         names = set()
         rep = new_report(logs, rs, kit.logs, version, user, pc, names)
-        crashes = crash_records(game_dirs, ss["crashes"])
+        old = []
+        try:
+            installed = (kit.kit / "VERSION.txt").stat().st_mtime
+        except OSError:
+            installed = None
+        crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
+        if old:   # (known from now on: counted in one zip's header at most, never read again)
+            ss["crashes"] = ss["crashes"] + [c.name for c in old]
+            write_send_state(kit.send_state, ss)
         if crashes:   # (masked with every player's name in the logs, also those of sessions read before)
             log_names(logs, names)
         write_report_state(kit.report_state, rs)
@@ -639,7 +699,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
             files = {"problem-report.txt": "\r\n".join([
                 f"Squadala! problem report: 0 new problem(s) from 0 session(s), {len(crashes)} crash record(s)",
                 f"Kit: {protect(version, mask, user, pc)}",
-                "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]) + "\r\n"}
+                "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]
+                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])) + "\r\n"}
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
             files[f"crash-record-{n}.txt"] = name + "\r\n" + crash_text(c, mask, user, pc, names)
