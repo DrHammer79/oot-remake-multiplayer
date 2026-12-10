@@ -147,7 +147,7 @@ class GameFilesTest(unittest.TestCase):
             return snail_uiedit.Editor(snail_layout.Layout(common[name + ".buil"]))
 
         page = snail_uiedit.Editor(snail_layout.Layout(
-            pm.with_column(pm._system_layout(common[pm.SYSTEM_LAYOUT]), common[pm.PAGES_LAYOUT], log=lambda *_: None)))
+            pm.frame_layout(common[pm.SYSTEM_LAYOUT], common[pm.PAGES_LAYOUT], common[pm.CARD_LAYOUT])))
         col = page.pane(pm.COLUMN)
         self.assertEqual((col.pos[0], col.pos[1] - col.size[1] / 2.0, col.size[0]),
                          (COLUMN_X, COLUMN_BOTTOM, pm.COLUMN_WIDTH))
