@@ -353,6 +353,10 @@ std::string g_mic_notice;   // the chosen microphone not connected at the start 
 bool g_mic_checked = false; // (whether it is there: looked once, when voice is first on with one chosen)
 std::atomic<std::uint64_t> g_mic_said{0};
 std::atomic<bool> g_mic_opened{false};
+std::atomic<int> g_render_channels{0};   // the final mix's speakers (Render), for the device line
+bool g_talk_logged = false;              // the gate as last logged (talk on / off), under g_mutex
+int g_talk_lines = 0;                    // talk on / off lines this run (at most kTalkLines: open mic talks all run)
+constexpr int kTalkLines = 200;
 SilenceWatch g_watch;            // (row 229) the open microphone's level, under g_mutex
 bool g_start_failed = false;     // mic_start said no (since the last start that worked)
 bool g_chosen_missing = false;   // the chosen microphone not listed when last looked
@@ -689,6 +693,9 @@ void Frame(const std::optional<std::array<float, 3>>& our_feet,
             } else if (g_mic_on && g_settings.test != Test::tone && g_mic_opened.exchange(true) == false) {
                 LOG_INFO(Core, "coop: voice: microphone opened ({}); closed again when not talking",
                          g_settings.mode == coop::voice::Mode::open_mic ? "open mic" : "push to talk held");
+                // (design-voice-linux probe: which microphone, into which mix; the same line on every platform)
+                LOG_INFO(Core, "coop: voice: device in={} out=game-mix({}ch) rate=48000",
+                         g_settings.mic.empty() ? std::string("Default") : g_settings.mic, g_render_channels.load());
             }
         } else if (!want && g_mic_on) {
             // Close the spurt if we were talking, then let the microphone go.
@@ -718,6 +725,12 @@ void Frame(const std::optional<std::array<float, 3>>& our_feet,
                 }
             }
         }
+        // (design-voice-linux probe) each change of our talking gate, the first kTalkLines of a run
+        if (const bool talking = e->talking(); talking != g_talk_logged && g_talk_lines < kTalkLines) {
+            g_talk_logged = talking;
+            LOG_INFO(Core, "coop: voice: talk {}{}", talking ? "on" : "off",
+                     ++g_talk_lines == kTalkLines ? " (no more talk lines this run)" : "");
+        }
     }
     if (check_mic) {   // (outside the lock: the system's list may take a moment)
         if (std::string note = MicMissingNote(now_set.mic, g_backend.mic_list()); !note.empty()) {
@@ -746,6 +759,7 @@ void Render(float* const* out, int channels, int frames) {
     if (e == nullptr) {
         return;
     }
+    g_render_channels.store(channels, std::memory_order_relaxed);
     e->render(out, channels, frames, Now());
 }
 

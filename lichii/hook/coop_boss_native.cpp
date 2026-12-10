@@ -997,7 +997,19 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         EndStartHold(*e, "its own time, the game runs its asks");
         return false;
     }
-    if (!changed && node != 0 && e->put_action && e->put_action->slot == ask_slot && e->put_action->verb == ask_verb) {
+    // fix-enemy-move-not-taken-0141: the owner's next move for this slot was answered busy last frame because this
+    // same repeat (let through below) took the slot first; it goes in again this frame, so the repeat waits (answered
+    // taken, as every other own ask of a copy) and the slot is free for it.
+    const bool held_for_owner = !changed && node != 0 && OwnerMoveWaits(*e, ask_slot);
+    if (held_for_owner) {
+        // (not Kept as skipped: the owner's next move replaces this repeat, so a hit's late moves must not bring it back)
+        ++counts_.own_repeats_held;
+        e->own_last_verb[ask_slot] = ask_verb;
+        ++counts_.copy_skipped;
+        return true;
+    }
+    if (!changed && node != 0 && e->put_action && e->put_action->slot == ask_slot &&
+        e->put_action->verb == ask_verb) {
         // Row 222: its own AI asks the owner's move on: the game runs it (see the header), with the owner's variation.
         // A start of its own (changed 1: the AI asks the move again after it ended) is skipped: only the owner's
         // starts go in, or the owner's next start would fire a second shot.
@@ -1090,6 +1102,31 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
 
 bool HoldsOwnStarts(std::string_view name) {
     return name == "Enemy_DungeonBoss_Twinrova";
+}
+
+bool Table::OwnerMoveWaits(const Entry& e, std::int32_t slot) const {
+    // (row 211: busy_asks counts the frames the front move was answered busy; Made(false) keeps it at the front)
+    if (e.busy_asks == 0 || e.due.empty()) {
+        return false;
+    }
+    const auto* a = std::get_if<BossAction>(&e.due.front().change.what);
+    return a != nullptr && a->slot == slot;
+}
+
+bool Table::OwnRunsDue(const Entry& e) const {
+    if (e.asking != Entry::Asking::due || e.due.empty() || !e.put_action) {
+        return false;
+    }
+    const Entry::Due& d = e.due.front();
+    const auto* a = std::get_if<BossAction>(&d.change.what);
+    if (a == nullptr || a->slot != e.put_action->slot || a->verb != e.put_action->verb || d.variant != e.put_variant) {
+        return false;  // (own asks are let through only for put_action in its variation: another move is not running)
+    }
+    if (!d.resync && (a->changed || (a->flags & addr::kReqStartOver) != 0)) {
+        return false;  // the owner's new start of it: asked again next frame (row 211), its repeat held (OwnerMoveWaits)
+    }
+    const auto own = e.own_moves.find(a->slot);
+    return own != e.own_moves.end() && own->second.first == a->verb && steps_ - own->second.second <= 1;
 }
 
 void Table::EndStartHold(Entry& e, const char* why) {
@@ -1286,14 +1323,34 @@ bool Table::HoldsForParts(Entry& e, bool read, std::int32_t now) {
     for (Entry::Due& d : e.due) {
         d.part_held = true;  // fix-discord-u16-b1-3 (a verb its own game reaches meanwhile: skipped)
     }
-    if (read && e.part_hold_verb && now != *e.part_hold_verb &&
-        std::any_of(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
-            const auto* brain = std::get_if<BossBrain>(&d.change.what);
-            return brain != nullptr && brain->verb == now;
-        })) {
+    const auto reached = !read || !e.part_hold_verb || now == *e.part_hold_verb
+                             ? e.due.end()
+                             : std::find_if(e.due.begin(), e.due.end(), [now](const Entry::Due& d) {
+                                   const auto* brain = std::get_if<BossBrain>(&d.change.what);
+                                   return brain != nullptr && brain->verb == now;
+                               });
+    if (reached != e.due.end()) {
         // fix-discord-u16-b1-3: its own game went on, with the part still at 0, to the brain verb its owner's went
         // to (a phase step of its fight, as Twinrova's fusion): its game is past the part, so the owner's changes go
-        // in now (that one left out as already so). Any other verb of its own keeps the hold.
+        // in now. Any other verb of its own keeps the hold.
+        // fix-boss-hold-multiverb: its game is past every held change up to that verb too (as a resync takes the
+        // owner's state now over its queue): they are dropped with it, so an earlier held verb (5 of 5, 6 with its
+        // own at 6) is not forced back and the one it is in not forced again. The first such verb: the owner's
+        // changes after it are new to its game (5, 6, 5 with its own at 5: 6 then 5 go in).
+        const auto end = std::next(reached);
+        if (e.asking == Entry::Asking::due) {
+            e.asking = Entry::Asking::none;  // (its asked change is gone: the call, if made, takes nothing out)
+        }
+        for (auto it = e.due.begin(); it != end; ++it) {
+            if (std::holds_alternative<BossBrain>(it->change.what)) {
+                if (!std::exchange(it->counted, true)) {
+                    ++counts_.brain_came;
+                }
+                ++counts_.brain_already;
+                ++counts_.part_held_already;
+            }
+        }
+        e.due.erase(e.due.begin(), end);
         e.part_hold_spent = true;
         ++counts_.part_hold_own;
         Note(e.name + ": its own game went on (brain verb " + std::to_string(*e.part_hold_verb) + " -> " +
@@ -1389,6 +1446,17 @@ std::vector<std::uint64_t> Table::Actors() const {
     out.reserve(by_bsa_.size());
     for (const auto& [bsa, e] : by_bsa_) {
         if (e.actor != 0) out.push_back(e.actor);
+    }
+    return out;
+}
+
+std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
+    std::lock_guard lock(mutex_);
+    std::vector<CopyVerb> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor != 0 && e.role == Role::copy && e.wanted && e.read_brain) {
+            out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb});
+        }
     }
     return out;
 }
@@ -1888,6 +1956,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     std::int32_t now = 0;
     const bool read = guest.Read(bsa + addr::kBsaBrainVerb, &now, sizeof now);
     if (read) {
+        e.read_brain = now;  // bsc-watch (CopyBrainVerbs): this read, kept
         SwitchOwnAsks(e, now);
     }
     if (e.start_hold && steps_ - e.start_hold->asked > kOwnStartLapseSteps) {
@@ -2187,7 +2256,14 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             e.heal_tries = 0;
             e.heal_step = steps_ + kHealSteps;
         }
-        if (e.heal_tries == kHealTries) {
+        const auto own = e.own_moves.find(e.put_action->slot);
+        if (own != e.own_moves.end() && own->second.first == e.put_action->verb &&
+            steps_ - own->second.second <= kOwnMoveSteps) {
+            // fix-enemy-move-not-taken-0141: its own AI asks this move on (own_moves: only asks that match put_action
+            // and its variation, which the game runs): the copy is in the owner's move, nothing to heal.
+            e.put_taken = true;
+            ++counts_.heal_own_runs;
+        } else if (e.heal_tries == kHealTries) {
             ++e.heal_tries;  // (said once)
             ++counts_.heal_given_up;
             Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
@@ -2282,8 +2358,18 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             Made(true);
             break;
         case Pending::action: {
-            NoteAnswer("the owner's move", result, true);
             Entry* e = Find(pending_bsa_);
+            if (e != nullptr && result == addr::kActionSlotBusy && OwnRunsDue(*e)) {
+                // fix-enemy-move-not-taken-0141: the slot was taken this frame by the copy's own AI asking this very
+                // move on (OnActionVerb lets that repeat through: the game runs it): the owner's move runs, taken.
+                ++counts_.action_busy_own_runs;
+                e->busy_asks = 0;
+                e->put_taken = true;
+                ++counts_.action_applied;
+                Made(true);
+                break;
+            }
+            NoteAnswer("the owner's move", result, true);
             if (e != nullptr && result == addr::kActionSlotBusy && e->taken_step != steps_ &&
                 e->busy_asks < kBusyAsks) {
                 // Row 211: the copy's own request took the slot this frame, not one of ours: ours next frame.
