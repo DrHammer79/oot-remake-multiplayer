@@ -2213,7 +2213,9 @@ TEST_CASE("owner5c-u8: Wolfos Jump kept during Jump:ToBehind starts over, Jump a
     CHECK(behind->variant == "ToBehind");
     d.Answer(true, 10);
     Pad j = LinkPad(0.0f);
-    j.sink = true;  // (A: jump)
+    j.sink = true;  // (A: jump; fix-owner8-form-attacks: the plain Jump needs the target, ZL held on it)
+    j.target_slot = true;
+    j.lock_at = std::array<float, 3>{0, 0, 3};
     std::optional<Move> jump;
     std::uint64_t f = 11;
     for (; f < 1000 && !jump; ++f) {
@@ -2361,7 +2363,9 @@ TEST_CASE("enemy forms actions P1: each button asks its row's Ask, verb and vari
         std::string_view variant;
     };
     for (const Want w : {Want{Driver::Button::attack, 112, ""}, Want{Driver::Button::attack2, 180, ""},
-                         Want{Driver::Button::special, 114, "Chance"}, Want{Driver::Button::jump, 13, ""},
+                         Want{Driver::Button::special, 114, "Chance"},
+                         // fix-owner8-form-attacks: A with no lock-on target: its jump attack (the Jump needs one)
+                         Want{Driver::Button::jump, 114, "Chance"},
                          Want{Driver::Button::evade, 9, ""}, Want{Driver::Button::pose, 80, ""}}) {
         CAPTURE(Driver::ButtonName(w.b));
         Driver d(k);
@@ -2515,7 +2519,9 @@ TEST_CASE("enemy forms actions P3: a NEEDS TARGET special is asked only with a t
             marked += a->needs_target ? 1 : 0;
         }
     }
-    CHECK(marked == 4);  // (Wolfos, White Wolfos ToBehind; Lizalfos Bend; Big Octo Warp)
+    // (Wolfos, White Wolfos ToBehind; Lizalfos Bend; Big Octo Warp; fix-owner8-form-attacks: the plain Jump of the
+    // Stalfos, both Wolfos, the Dinolfos and the Lizalfos)
+    CHECK(marked == 9);
 }
 
 TEST_CASE("enemy forms actions P1: L cycles the poses, a Sit-type pose is left first by its stand-up") {
@@ -2831,4 +2837,141 @@ TEST_CASE("Row 4: with no lock-on the rush aims at the nearest other player in r
     REQUIRE(m);
     REQUIRE(m->place);
     CHECK((*m->place)[0] - at[0] == doctest::Approx(-8.f));
+}
+
+// fix-owner8-form-attacks (owner 12-09: "All jumps/ jump attacks should be mapped to the jump button. jump takes
+// priority if a form has both. just set the jump attack to smth else.")
+TEST_CASE("fix-owner8-form-attacks: A is every form's jump, with no target the kind's own jump that needs none") {
+    struct Want {
+        const char* actor;
+        std::int32_t free_verb;  // A with no lock-on target
+        std::string_view free_variant;
+        std::int32_t aimed_verb;  // A with ZL on a target
+    };
+    for (const Want w : {Want{"CoopForm_Stalfos", 114, "Chance", 13}, Want{"CoopForm_Wolfos", 31, "", 13},
+                         Want{"CoopForm_Wolfos_White", 31, "", 13}, Want{"CoopForm_Dinolfos", 31, "", 13},
+                         Want{"CoopForm_MiddleBoss_Lizalfos", 31, "", 13}, Want{"CoopForm_Tektite_Blue", 13, "", 13},
+                         Want{"CoopForm_Tektite_Red", 13, "", 13}, Want{"CoopForm_MiddleBoss_BigOcto", 13, "", 13},
+                         Want{"CoopForm_TorchSlug", 112, "", 112}}) {
+        CAPTURE(w.actor);
+        {
+            Driver d(Row(w.actor));
+            const auto m = Press(d, Driver::Button::jump, 1);
+            REQUIRE(m);
+            CHECK(m->verb == w.free_verb);
+            CHECK(m->variant == w.free_variant);
+            CHECK(d.AskedButton() == Driver::Button::jump);
+            CHECK_FALSE(d.AskedNeedsTarget());
+        }
+        {
+            Driver d(Row(w.actor));
+            Pad p = LinkPad(0.0f);
+            p.sink = true;
+            p.target_slot = true;
+            p.lock_at = std::array<float, 3>{0, 0, 3};
+            const auto m = d.Step(p, 1, Slot{verb::kWait, false});
+            REQUIRE(m);
+            CHECK(m->verb == w.aimed_verb);
+            CHECK(m->variant.empty());
+            CHECK(d.AskedNeedsTarget() == (w.aimed_verb == 13 && w.free_verb != 13));
+        }
+    }
+    // Every row with a jump (13), a jump attack (114) or a step jump (31) among its asks has one on A (a hide kind's
+    // A is its hide pair, none of these).
+    for (const Kind& k : kKinds) {
+        CAPTURE(k.actor);
+        bool jumps = false;
+        for (const Ask* a : {&k.attack, &k.attack2, &k.special, &k.jump, &k.evade, &k.evade_back, &k.evade_left,
+                             &k.evade_right, &k.evade_fwd}) {
+            jumps = jumps || a->verb == 13 || a->verb == 114 || a->verb == 31;
+        }
+        if (jumps) {
+            CHECK_FALSE(k.Hides());
+            CHECK_FALSE(k.jump.Empty());
+            CHECK((!k.jump.needs_target || !k.jump_free.Empty()));  // (never a dead A without ZL)
+        }
+    }
+    // Jump wins A where a kind has both: the Stalfos' jump attack and the Wolfos' / Lizalfos' target jumps stay on ZR.
+    CHECK(Row("CoopForm_Stalfos").special == Ask{.verb = 114, .variant = "Chance", .root_only = true});
+    CHECK(Row("CoopForm_Wolfos").special.variant == "ToBehind");
+    CHECK(Row("CoopForm_MiddleBoss_Lizalfos").special.variant == "Bend");
+}
+
+// owner8 form control P1 (design-owner8-form-control-2 build step 2, review rule B1): held, the walk's place is kLeadM
+// along the head direction, never more than the kind's turn off the BODY's facing; at rest the stop is wanted every
+// frame on the kind's rest verbs; an ability is busy (no call) and still cuts in; the Wait asks are unchanged.
+TEST_CASE("form control P1: the place follows the head from the body's facing, the stop every rest frame") {
+    namespace fd = CoopFormDrive;
+    const Kind& k = Row("CoopForm_Stalfos");
+    Driver d(k);
+    constexpr float kPi = 3.14159265358979323846f;
+    // Body faces +z (yaw 0), stick straight back (yaw pi): the place is 24 deg off the facing, not behind the body.
+    Pad p = LinkPad(1.0f, kPi);
+    p.body_facing_yaw = 0.0f;
+    auto m = d.Step(p, 1, Slot{verb::kWait, false});
+    REQUIRE(m);
+    REQUIRE(m->place);
+    const float place_yaw = std::atan2((*m->place)[0], (*m->place)[2]);
+    CHECK(fd::AngleDeg(place_yaw, 0.0f) <= fd::kTurnDegPerFrame + 1e-3f);
+    CHECK(std::hypot((*m->place)[0], (*m->place)[2]) == doctest::Approx(Driver::kLeadM));
+    CHECK(d.Drive().want == fd::Want::head);
+    CHECK(fd::AngleDeg(std::atan2(d.Drive().dir[0], d.Drive().dir[2]), place_yaw) < 0.01f);
+    d.Answer(true, 1);
+    // Facing unread: today's place along the stick, no call.
+    Pad q = LinkPad(1.0f, kPi);
+    m = d.Step(q, 2, Slot{k.walk, false});
+    REQUIRE(m);
+    CHECK((*m->place)[2] == doctest::Approx(-Driver::kLeadM));
+    CHECK(d.Drive().want == fd::Want::none);
+    d.Answer(true, 2);
+    // Let go: the stop on every frame (100 of 100) while the slot holds Wait or the kind's walk; Wait asked as before.
+    int stops = 0, waits = 0;
+    for (std::uint64_t f = 3; f < 103; ++f) {
+        Pad r = LinkPad(0.0f);
+        r.body_facing_yaw = 0.0f;
+        const auto w = d.Step(r, f, Slot{f == 3 ? k.walk : verb::kWait, false});
+        stops += d.Drive().want == fd::Want::stop ? 1 : 0;
+        waits += w && w->verb == verb::kWait ? 1 : 0;
+        if (w) {
+            d.Answer(true, f);
+        }
+    }
+    CHECK(stops == 100);
+    CHECK(waits == 100);
+    // A world verb (Fall / Land) in the slot: nothing.
+    Pad r = LinkPad(0.0f);
+    r.body_facing_yaw = 0.0f;
+    d.Step(r, 200, Slot{verb::kWait, true});
+    CHECK(d.Drive().want == fd::Want::none);
+    // An ability cuts in: busy, no call while it plays.
+    Pad a = LinkPad(1.0f, 1.0f);
+    a.body_facing_yaw = 0.0f;
+    a.attack = true;
+    m = d.Step(a, 201, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == k.attack.verb);
+    CHECK(d.Drive().want == fd::Want::none);
+    d.Answer(true, 201);
+    a.attack = false;
+    d.Step(a, 202, Slot{k.attack.verb, false});
+    CHECK(d.Drive().want == fd::Want::none);
+}
+
+TEST_CASE("form control P1: hop and circle kinds are never headed, stopped at rest") {
+    namespace fd = CoopFormDrive;
+    for (const char* actor : {"CoopForm_Tektite_Red", "CoopForm_MiddleBoss_BigOcto"}) {
+        const Kind& k = Row(actor);
+        CHECK((k.hop || k.head_off));
+        Driver d(k);
+        Pad p = LinkPad(1.0f, 2.0f);
+        p.body_facing_yaw = 0.0f;
+        const auto m = d.Step(p, 1, Slot{verb::kWait, false});
+        REQUIRE(m);
+        CHECK((*m->place)[0] == doctest::Approx(Driver::kLeadM * std::sin(2.0f)));  // (today's place along the stick)
+        CHECK(d.Drive().want == fd::Want::none);
+        Driver e(k);
+        Pad r = LinkPad(0.0f);
+        e.Step(r, 1, Slot{verb::kWait, false});
+        CHECK(e.Drive().want == fd::Want::stop);
+    }
 }

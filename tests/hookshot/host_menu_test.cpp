@@ -207,6 +207,8 @@ TEST_CASE("host menu: Host makes a password, runs the server and points this gam
     CHECK(s.port >= 27510);
     CHECK(s.port < 27515);
     CHECK(nat::is_made_password(s.password));  // a new random one: nobody types it
+    CHECK(s.no_invite == 1);    // (owner8: no invite round asked, so none is coming: the menu's code row is not shown)
+    CHECK(s.invite_done == 0);  // (and no "No code could be made" either: nothing was tried)
     const Target t = *game.target();
     CHECK(t.server == "127.0.0.1");
     CHECK(t.port == s.port);
@@ -487,6 +489,7 @@ TEST_CASE("host menu: Host with an invite code, and a second game joins with onl
     REQUIRE(host.HostStart(&o) == 1);
     REQUIRE(wait_for([&] { return status_of(host).invite_done != 0; }, 5000, [&] { stun.pump(); }));
     const HosCoopStatus hs = status_of(host);
+    CHECK(hs.no_invite == 0);
     REQUIRE(hs.invite[0] != '\0');
     const nat::InviteRead read = nat::read_invite(hs.invite);
     // 127.0.0.1 is not an internet address: read, but refused for a real join.

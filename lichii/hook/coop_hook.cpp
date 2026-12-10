@@ -2611,7 +2611,7 @@ private:
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
-            CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2/G3: at-once writes, self-heal count
+            CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
             int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
@@ -2637,56 +2637,39 @@ private:
                 float v = -1.0f;
                 return magic != 0 && guest.Read(magic + lg::kMagicTimer, &v, sizeof v) ? v : -1.0f;
             };
-            // design-form-damage D1 + design-fix-496 G2/G3 (CoopLifeGauge::FormGauge): with a form on, the heart gauge
-            // found by this frame's HUD lookup gets the form's pair AT ONCE at its start and at a max change; a hit is
-            // the game's own update's (patch 0074 hands it the form's pair). When the form ends, Link's pair at once
-            // (no refill jingle from the form's lower number); Link's pair not known: the game's refresh once.
+            // design-form-damage D1 + design-fix-496 G1/G2 (CoopLifeGauge::FormGauge): with a form on, patch 0074 hands
+            // the game's own update the form's pair, which takes it in (start, max change, hit) and draws it; at the
+            // end it takes Link's back in the same way. Owner 12-09 (owner8 "when i form swap hp becomes weird"): the
+            // gauge's words are never written by hand (G3's at-once write left the form's look on Link's hearts). Only
+            // a gauge that still holds another pair after the pair stood still gets the game's own refresh asked.
             const auto form_words = [&](std::uint64_t hearts) {
                 CoopLifeGauge::GaugeWords now;
                 const bool read = hearts != 0 &&
                                   guest.Read(hearts + lg::kGaugeLife, &now.life, sizeof now.life) &&
                                   guest.Read(hearts + lg::kGaugeShownLife, &now.shown_life, sizeof now.shown_life) &&
                                   guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) &&
-                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max) &&
-                                  guest.Read(hearts + lg::kGaugeFlags, &now.flags, sizeof now.flags);
-                const auto write = [&](const CoopLifeGauge::GaugeWords& w) {
-                    guest.Write(hearts + lg::kGaugeFlags, &w.flags, sizeof w.flags);
-                    guest.Write(hearts + lg::kGaugeLife, &w.life, sizeof w.life);
-                    guest.Write(hearts + lg::kGaugeShownLife, &w.shown_life, sizeof w.shown_life);
-                    guest.Write(hearts + lg::kGaugeMax, &w.max, sizeof w.max);
-                    guest.Write(hearts + lg::kGaugeShownMax, &w.shown_max, sizeof w.shown_max);
-                };
+                                  guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max);
                 const auto pair = CoopLifeGauge::TheFormGauge().Pair();
                 if (!pair) {
                     s.form_steps.Reset();
                     if (!CoopLifeGauge::TheFormGauge().TakeEnd()) return;
                     const auto link = CoopObjects::OurLife();
-                    if (!read || !link || link->max <= 0) {
-                        CoopLifeGauge::TheRefresher().Want(SteadyMs());
-                        LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's refresh asked (Link's "
-                                       "hearts back)");
-                        return;
-                    }
-                    if (const auto w = CoopLifeGauge::AtOnceWords(now, {link->life, link->max})) write(*w);
-                    LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: Link's {} of {} back at once (was {} of "
-                                   "{}, shown {:.0f})", link->life, link->max, now.life, now.max, now.shown_life);
+                    LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's update takes Link's {} of {} "
+                                   "back in (gauge {} of {}, shown {:.0f} of {:.0f}; no write of ours)",
+                             link ? link->life : -1, link ? link->max : -1, read ? now.life : -1, read ? now.max : -1,
+                             now.shown_life, now.shown_max);
                     return;
                 }
                 if (!read) return;
-                using W = CoopLifeGauge::FormGaugeSteps::Write;
-                const W choice = s.form_steps.Decide(now, *pair);
-                if (choice == W::kNone) return;
-                write(choice == W::kAtOnce ? CoopLifeGauge::AtOnce(now, *pair) : *CoopLifeGauge::FormWords(now, *pair));
-                if (choice == W::kAtOnce) {
-                    LOG_INFO(Core, "coop: enemy form: form gauge: at once life {} max {} (was {} of {}, shown {:.0f}), "
-                                   "flags 0x{:04x} (design-fix-496 G3)", pair->life, pair->max, now.life, now.max,
-                             now.shown_life, now.flags);
-                } else if (s.form_steps.Heals() <= 2) {
-                    LOG_INFO(Core, "coop: enemy form: form gauge: self-heal: life {} max {} (gauge held {} of {})",
-                             pair->life, pair->max, now.life, now.max);
+                if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
+                CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                if (s.form_steps.Heals() <= 2) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: the gauge holds {} of {}, not the form's {} of {}: the "
+                                   "game's refresh asked (it takes the form's pair in)", now.life, now.max, pair->life,
+                             pair->max);
                 }
                 if (s.form_steps.TakeFought()) {
-                    LOG_WARNING(Core, "coop: enemy form: form gauge: STILL FOUGHT: {} writes (another intake takes "
+                    LOG_WARNING(Core, "coop: enemy form: form gauge: STILL FOUGHT: {} refreshes (another intake takes "
                                       "Link's hearts in)", s.form_steps.Heals());
                 }
             };
@@ -3063,10 +3046,17 @@ private:
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
-                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
+                    // fix-discord-u12 (player log #531): the R item choice acts on "the player" by M+0x480; whether
+                    // it names our Link as the menu opens (a 'no' here and a stuck left / right = that slot).
+                    const int id_ours = CoopPuppet::PlayerIdOurs();
+                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}{}",
                              !quick                     ? "closed"
                              : reading->menu_world_runs ? "is open: in a menu, the world runs"
-                                                        : "is open: in a menu, paused for the others");
+                                                        : "is open: in a menu, paused for the others",
+                             !quick          ? ""
+                             : id_ours == 1  ? " (player id M+0x480 ours: yes)"
+                             : id_ours == 0  ? " (player id M+0x480 ours: NO)"
+                                             : " (player id M+0x480 ours: ?)");
                     quick_switch_ = quick;
                 }
             }
