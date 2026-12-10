@@ -76,6 +76,57 @@ private:
     bool armed_ = false;   // a direction pressed while on this list: its hold repeats
 };
 
+// The left stick as one held direction for a menu (fix-owner7-stick-nav, the owner 2026-12-09: "When navigating the
+// native tabs with a control stick, there's two separate highlights, one that goes normal speed and another that goes
+// really fast ... When I use the dpad to navigate this issue doesn't occur"). Before, each pad read turned the stick
+// into directions at one line (|axis| > 20000), while the axes still reached the game, whose own menus work out the
+// stick's directions from the axes (Fritchii puts no stick bits 16-19 in the game's state: patch 0004): the game's
+// focus walked at its own stick speed under ours. Now the pages give the game no axes while they hold the pad (or the
+// d-pad bit of the direction where the game's cursor should follow), and this class gives ours one direction, as the
+// d-pad: pushed past kPushed, held until back under kLetGo (no flicker at the line, which made fresh presses), one
+// axis at a time (a diagonal is the bigger axis; the held one stays until the other leads by kSwitchBy).
+inline constexpr std::int32_t kStickPushed = 20000;    // (about 61 %: the line the pages always used)
+inline constexpr std::int32_t kStickLetGo = 12000;     // (about 37 %: held until back under this)
+inline constexpr std::int32_t kStickSwitchBy = 4000;   // (a diagonal: the other axis leads by this to take over)
+struct StickBits {
+    std::uint64_t up, down, left, right;
+};
+class StickDirs {
+public:
+    // The direction bit held now from `x`, `y` (nn::hid: y up), 0 for none.
+    std::uint64_t Bits(std::int32_t x, std::int32_t y, const StickBits& b) {
+        const std::int64_t ax = x < 0 ? -std::int64_t{x} : x, ay = y < 0 ? -std::int64_t{y} : y;
+        // (the held direction: kept while its axis stays past kLetGo the same way, and the other axis does not lead)
+        if (held_ == 'x' && ax >= kStickLetGo && (x > 0) == positive_ && !(ay >= kStickPushed && ay > ax + kStickSwitchBy)) {
+            return positive_ ? b.right : b.left;
+        }
+        if (held_ == 'y' && ay >= kStickLetGo && (y > 0) == positive_ && !(ax >= kStickPushed && ax > ay + kStickSwitchBy)) {
+            return positive_ ? b.up : b.down;
+        }
+        held_ = 0;
+        if (ax < kStickPushed && ay < kStickPushed) return 0;
+        if (ay >= ax) {
+            held_ = 'y', positive_ = y > 0;
+            return positive_ ? b.up : b.down;
+        }
+        held_ = 'x', positive_ = x > 0;
+        return positive_ ? b.right : b.left;
+    }
+
+private:
+    char held_ = 0;   // (0, 'x' or 'y')
+    bool positive_ = false;
+};
+// The d-pad bits of the stick directions in `bits` (the game's cursor follows our stick as it follows the d-pad).
+inline std::uint64_t StickAsDpad(std::uint64_t bits, const StickBits& stick, const StickBits& dpad) {
+    std::uint64_t out = 0;
+    if ((bits & stick.up) != 0) out |= dpad.up;
+    if ((bits & stick.down) != 0) out |= dpad.down;
+    if ((bits & stick.left) != 0) out |= dpad.left;
+    if ((bits & stick.right) != 0) out |= dpad.right;
+    return out;
+}
+
 // The next line from `at` that `pickable(i)` allows, going `dir` (-1 or +1) among `count` lines; `at` when there is
 // none that way. `wrap`: past the end, on round from the other end (only for a fresh press: see Presses).
 template <typename Pickable>

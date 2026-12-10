@@ -384,4 +384,50 @@ private:
 };
 NaviBody& TheNaviBody();
 
+// A player's Epona in their colours (co-op's look parts 33 to 36): the coat, the mane and tail, the saddle and the
+// eyes, on their own horse (Animal_Epona_Adult) and on the copy of it in the others' games (CoopRide_Epona, the same
+// model). The coat and the saddle are the material's own blend colour (p_model_blend_color: rgb and how much of it);
+// the mane and tail and the eyes are the params Link's hair and eyes use. As NaviBody: a part with no colour is never
+// written, a colour taken off puts the file's value back, and the game is called only when a value differs.
+struct HorseColours {
+    std::optional<std::uint32_t> coat, mane, saddle, eyes;   // 0xRRGGBB; unset: the game's own
+    bool Any() const { return coat || mane || saddle || eyes; }
+    std::optional<std::uint32_t> Of(std::size_t part) const {
+        return part == 0 ? coat : part == 1 ? mane : part == 2 ? saddle : eyes;
+    }
+    bool operator==(const HorseColours&) const = default;
+};
+enum class HorseValue { blend, hair0, hair1, eye };
+struct HorseSlot {
+    std::size_t part;   // HorseColours::Of: 0 coat, 1 mane and tail, 2 saddle, 3 eyes
+    const char* material;
+    const char* param;
+    HorseValue value;
+};
+inline constexpr std::array<HorseSlot, 7> kHorseSlots = {{
+    {0, "Mt_Body", "p_model_blend_color", HorseValue::blend},
+    {1, "Mt_Hair", "ns_param_color0", HorseValue::hair0},
+    {1, "Mt_Hair", "ns_param_color1", HorseValue::hair1},
+    {1, "Mt_DetailHair", "ns_param_color0", HorseValue::hair0},
+    {1, "Mt_DetailHair", "ns_param_color1", HorseValue::hair1},
+    {2, "Mt_Saddle", "p_model_blend_color", HorseValue::blend},
+    {3, "Mt_Eye_Inner", "ns_param_color2", HorseValue::eye},
+}};
+inline constexpr float kHorseBlend = 0.55f;   // the coat's and saddle's share of the colour; the rest is the texture
+
+class HorseLook {
+public:
+    // One frame for one horse `actor` (0: none now) with `cell` (kCellBytes of guest memory, 0: none) and its player's
+    // colours. Returns the calls made. The calc thread.
+    std::size_t Frame(const Game& game, std::uint64_t actor, std::uint64_t cell, const HorseColours& colours);
+    bool Active() const;   // a colour of ours is (or may be) on it: keep calling Frame without one
+
+private:
+    std::uint64_t unit_ = 0;
+    bool looked_up_ = false;
+    std::array<std::int16_t, kHorseSlots.size()> mat_{}, param_{};
+    std::array<std::optional<std::array<float, 4>>, kHorseSlots.size()> file_{};
+    std::array<bool, kHorseSlots.size()> set_{};
+};
+
 }  // namespace CoopCharColours

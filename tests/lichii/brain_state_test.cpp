@@ -1750,3 +1750,141 @@ TEST_CASE("boss-sync-adult1 Phase 2: a copy's sky battle is put back, a game mad
     CHECK(std::find(v.begin(), v.end(), Fly(true)) != v.end());
     CHECK(std::find(v.begin(), v.end(), Vanish(false)) != v.end());
 }
+
+// bsc-miniboss-rows (design-boss-sync-complete phase 4): the mini-boss rows docs/boss-multiplayer.md "Mini-bosses" proved.
+namespace {
+struct MiniRow {
+    const char* actor;
+    const char* key;
+    Kind kind;
+};
+constexpr MiniRow kMiniRows[] = {
+    {"Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_DarkLink_IsPlayedBerserkStartAnim", Kind::boolean},
+    {"Enemy_MiddleBoss_FlareDancer", "RideOffLife", Kind::s32},
+    {"Enemy_MiddleBoss_FlareDancer", "FlareDancer_IsAfterRideOffSetUp", Kind::boolean},
+    {"Enemy_MiddleBoss_GerudoThief", "IsRequestSpinAttack", Kind::boolean},
+    {"Enemy_MiddleBoss_GerudoThief_02", "IsRequestSpinAttack", Kind::boolean},
+    {"Enemy_MiddleBoss_GerudoThief_03", "IsRequestSpinAttack", Kind::boolean},
+    {"Enemy_MiddleBoss_GerudoThief_04", "IsRequestSpinAttack", Kind::boolean},
+    {"Enemy_MiddleBoss_IronKnuckle_Nabooru", "HasArmor", Kind::boolean},
+    {"Enemy_MiddleBoss_Lizalfos", "BasicAttackNotHitCount", Kind::s32},
+    {"Enemy_MiddleBoss_Lizalfos", "IsReceivedCoopAttackMessage", Kind::boolean},
+    {"Enemy_MiddleBoss_Lizalfos", "IsReceivedCoopStandbyMessage", Kind::boolean},
+    {"Enemy_MiddleBoss_Poe_Meg", "PoeSisters_ComboAttackNum", Kind::s32},
+    {"Enemy_MiddleBoss_Poe_Meg", "PoeMeg_IsCried", Kind::boolean},
+    {"Enemy_DeadHand", "DeadHand_LandBattleBeginningLife", Kind::s32},
+};
+constexpr std::uint64_t kMini = 0xc000000;
+constexpr std::uint64_t kMiniBoard = 0xd000000;
+
+// A mini-boss's blackboard holding its rows (s32s and bools each in row order) at `s32` / `b`, and the owner's
+// values of them as a sample.
+void MiniBoard(FakeGuest& g, std::string_view actor, std::int32_t s32, bool b) {
+    Named s32s;
+    Named bools;
+    for (const MiniRow& r : kMiniRows) {
+        if (r.actor != actor) continue;
+        (r.kind == Kind::s32 ? s32s : bools).push_back({r.key, r.kind == Kind::s32 ? s32 : std::int32_t{b}});
+    }
+    g.Blackboard(kMini, kMiniBoard, s32s, bools);
+}
+BrainState MiniState(std::string_view actor, std::int32_t s32, bool b) {
+    std::vector<BrainValue> values;
+    for (const Key& k : KeysOf(actor)) {
+        if (k.kind == Kind::s32) values.push_back({k.id, s32});
+        if (k.kind == Kind::boolean) values.push_back({k.id, std::int32_t{b}});
+    }
+    return State(std::move(values));
+}
+// Every row of `actor` as its game holds it now (s32 index / bool index in row order).
+void CheckMiniBoard(FakeGuest& g, std::string_view actor, std::int32_t s32, bool b) {
+    std::uint32_t si = 0;
+    std::uint32_t bi = 0;
+    for (const MiniRow& r : kMiniRows) {
+        if (r.actor != actor) continue;
+        CAPTURE(r.key);
+        if (r.kind == Kind::s32) {
+            CHECK(g.S32(kMiniBoard, si++) == s32);
+        } else {
+            CHECK(g.Bool(kMiniBoard, bi++) == b);
+        }
+    }
+}
+}  // namespace
+
+TEST_CASE("bsc-miniboss-rows: each proven mini-boss key is a row of its own actor, the not-proven ones are not") {
+    for (const MiniRow& r : kMiniRows) {
+        CAPTURE(r.actor);
+        CAPTURE(r.key);
+        const std::vector<Key> keys = KeysOf(r.actor);
+        const auto it = std::find_if(keys.begin(), keys.end(), [&r](const Key& k) { return k.name == r.key; });
+        REQUIRE(it != keys.end());
+        CHECK(it->kind == r.kind);
+        CHECK(it->id == KeyId(r.key));
+        // (its rows + the CCT move state, nothing else)
+        const auto rows = std::count_if(std::begin(kMiniRows), std::end(kMiniRows),
+                                        [&r](const MiniRow& o) { return std::string_view(o.actor) == r.actor; });
+        CHECK(keys.size() == static_cast<std::size_t>(rows) + 1);
+    }
+    // Not rows: Big Octo's way round and front count, Dark Link's armor, the thief's arrest (per player), Meg's
+    // appear wait; Big Octo has no row at all, the Lizalfos pair's calls are no plain Lizalfos's.
+    const auto has = [](std::string_view actor, std::string_view key) {
+        const std::vector<Key> keys = KeysOf(actor);
+        return std::any_of(keys.begin(), keys.end(), [key](const Key& k) { return k.name == key; });
+    };
+    CHECK(KeysOf("Enemy_MiddleBoss_BigOcto").size() == 1);
+    CHECK_FALSE(has("Enemy_MiddleBoss_BigOcto", "RotateFrontCount"));
+    CHECK_FALSE(has("Enemy_MiddleBoss_BigOcto", "IsLogicRotate"));
+    CHECK_FALSE(has("Enemy_MiddleBoss_DarkLink", "IsEnabledArmor"));
+    CHECK_FALSE(has("Enemy_MiddleBoss_GerudoThief", "IsRequestArrestEvent"));
+    CHECK_FALSE(has("Enemy_MiddleBoss_Poe_Meg", "PoeMeg_IsBattleDisabledUntilAppear"));
+    CHECK(KeysOf("Enemy_Lizalfos").size() == 1);
+    CHECK(KeysOf("Enemy_IronKnuckle").size() == 1);
+}
+
+TEST_CASE("bsc-miniboss-rows: a mini-boss copy's rows are put back to its owner's, a game made its owner goes on with them") {
+    for (const char* actor : {"Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_FlareDancer", "Enemy_MiddleBoss_GerudoThief",
+                              "Enemy_MiddleBoss_GerudoThief_04", "Enemy_MiddleBoss_IronKnuckle_Nabooru",
+                              "Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_Poe_Meg", "Enemy_DeadHand"}) {
+        CAPTURE(actor);
+        Table t;
+        t.SetClock(TestNow);
+        FakeGuest g;
+        MiniBoard(g, actor, 0, false);
+        Publish(t, Theirs(kMini, actor));
+        t.Receive(kMini, MiniState(actor, 3, true));
+        for (std::uint64_t i = 0; i <= kCopyBackFrames + 1; ++i) {
+            (void)Frame(t, g);
+        }
+        CheckMiniBoard(g, actor, 3, true);
+        CHECK(t.GetCounts().copy_back >= 1);
+        // The turn: the old owner's last values go in before its brain chooses again.
+        t.Receive(kMini, MiniState(actor, 5, false));
+        Publish(t, Ours(kMini, actor));
+        (void)Frame(t, g);
+        CheckMiniBoard(g, actor, 5, false);
+    }
+}
+
+TEST_CASE("bsc-miniboss-rows: the Lizalfos pair's partner call pending at a whole-pair turn goes on in the new owner's game") {
+    constexpr char kLiz[] = "Enemy_MiddleBoss_Lizalfos";
+    Table t;
+    t.SetClock(TestNow);
+    FakeGuest g;
+    MiniBoard(g, kLiz, 0, false);  // (a copy: its own AI never got the call, sent in the owner's game)
+    Publish(t, Theirs(kMini, kLiz));
+    // The owner's half got its partner's attack call and has not taken it yet; no standby call.
+    const BrainState called = State({{KeyId("BasicAttackNotHitCount"), 1}, {KeyId("IsReceivedCoopAttackMessage"), 1},
+                                     {KeyId("IsReceivedCoopStandbyMessage"), 0}});
+    t.Receive(kMini, called);
+    for (std::uint64_t i = 0; i <= kCopyBackFrames + 1; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(g.S32(kMiniBoard, 0) == 1);
+    CHECK(g.Bool(kMiniBoard, 0));        // IsReceivedCoopAttackMessage
+    CHECK_FALSE(g.Bool(kMiniBoard, 1));  // IsReceivedCoopStandbyMessage
+    // The whole pair turns to us: the call is still there for our brain to take.
+    Publish(t, Ours(kMini, kLiz));
+    (void)Frame(t, g);
+    CHECK(g.Bool(kMiniBoard, 0));
+}

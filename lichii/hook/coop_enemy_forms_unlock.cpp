@@ -308,7 +308,7 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
     s.all = all_unlocked;
     const auto before = s.book.Kinds();
     if (s.book.Read(kinds, read, all_unlocked)) {
-        lines.push_back(std::string(all_unlocked ? "unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): "
+        lines.push_back(std::string(all_unlocked ? "unlocked kinds (all forms open, no kill needed; LICHII_COOP_FORMS_ALL=0 for the kill gate): "
                                                  : "unlocked kinds (kills/needed on this save): ") +
                         Join(s.book.Kinds(), &s.book) + " (were " + Join(before) + ")");
     }
