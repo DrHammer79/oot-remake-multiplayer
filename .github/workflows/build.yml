@@ -21,6 +21,10 @@ name: Build
 # A pull request from a branch of this repo into anything but main runs nothing:
 # the push already ran it. A pull request from a fork runs the branch tier.
 # Docs-only changes skip Build; Content guard still checks them.
+# KIT SCOPE (row dev-speed-9): windows-kit runs only when a kit input changed (scope output kit: a work-branch manual
+# run's merge-base diff, a push to integrate-*'s own commits; tools/ci_scope.py KIT_NEVER_READ_*); main, tags, pull
+# requests and manual runs on main / integrate-* / release-* always run it. linux-longshot uploads the module and server
+# as artifact hookshot-linux-<code tree hash> (tools/dev/code_tree.py) for the release's Linux kit.
 # ONE RUN PER CODE TREE (design-dev-speed 3.3, row dev-speed-5): a manual run (workflow_dispatch) first looks for a
 # full-tier Build (push or manual run on main / integrate-* / release-*) that is green or still running on the same code
 # tree (tools/dev/code_tree.py: the commit's tree without doc-only files; tools/ci_dedup.py). When there is one, this
@@ -31,7 +35,7 @@ name: Build
 # python-tools (ubuntu 3.12, windows 3.12), windows, linux (clang), and linux-longshot unless every changed
 # file is one it never reads (tools/ci_scope.py LONGSHOT_NEVER_READ_*; scope output `longshot`). asan, tsan, gcc and Python 3.10 run only on integrate-*/main/
 # release-*/tag Builds (and a pull request into main); a red integrate batch gets bisected. The work-branch dispatch test:
-#   github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-')
+#   github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-')
 #   && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')
 # Scope (B #131, 2026-11-26): a manual run on a work branch whose diff vs its merge-base with the `base` input
 # (default auto = the newest origin/integrate-* by merge-base, tools/ci_scope.py auto_base) touches only python-only paths (tools/ci_scope.py SCOPED: tools/autotest, docs, *.md, ...)
@@ -43,18 +47,19 @@ name: Build
 #   github.event_name == 'workflow_dispatch'
 #   || (github.event_name == 'pull_request' && github.base_ref == 'main')
 #   || (github.event_name == 'push' && (github.ref == 'refs/heads/main'
-#       || startsWith(github.ref, 'refs/heads/integrate-')))
+#       || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')))
 # and the jobs that also run on a branch push have `!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))` (tag tier).
 
 on:
   push:
-    # Only main, integrate-* and tags (release-*: no push Build since dev-speed-5; a release branch is proven by its
+    # Only main, dev (the one integration branch, dev-speed-12; integrate-* kept for the frozen old ones) and tags (release-*: no push Build since dev-speed-5; a release branch is proven by its
     # integrate Build on the same code tree, or by a manual run, which points at that Build: ONE RUN PER CODE TREE).
     # A push to a work branch starts nothing (every work-branch push used to start a
     # full Build while the worker dispatched one on the same sha: 13 duplicate runs, 2026-11-25). A work branch gets
     # Build by workflow_dispatch (one full run on the sha logged ready); Content guard is its own workflow and still runs.
     branches:
       - main
+      - dev
       - "integrate-*"
     tags:
       - "**"
@@ -89,8 +94,8 @@ permissions:
 # cancel the second while the first still runs (0.11.4: back-to-back integration pushes left twelve merges
 # without a finished run).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   # Full or python-only (header, 'Scope'). Runs on every event; only a manual run on a work branch can come out
@@ -104,6 +109,7 @@ jobs:
     outputs:
       full: ${{ steps.dedup.outputs.run != '' && 'false' || steps.scope.outputs.full }}
       longshot: ${{ steps.dedup.outputs.run != '' && 'false' || steps.scope.outputs.longshot }}
+      kit: ${{ steps.dedup.outputs.run != '' && 'false' || steps.scope.outputs.kit }}
       same_tree: ${{ steps.dedup.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -120,7 +126,8 @@ jobs:
         if: steps.dedup.outputs.run == ''
         env:
           SCOPE_BASE: ${{ inputs.base || 'auto' }}
-        run: python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --base "$SCOPE_BASE" >> "$GITHUB_OUTPUT"
+          SCOPE_BEFORE: ${{ github.event.before }}
+        run: python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --base "$SCOPE_BASE" --before "$SCOPE_BEFORE" >> "$GITHUB_OUTPUT"
 
   # ONE RUN PER CODE TREE (header): a manual run whose code tree equals a green or running full-tier Build builds
   # nothing (scope: full=false, python-tools skipped) and this job ends with THAT run's conclusion, so this run is
@@ -153,8 +160,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        python: ${{ fromJSON(!(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["3.10", "3.12"]' || '["3.12"]') }}
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        python: ${{ fromJSON(!(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["3.10", "3.12"]' || '["3.12"]') }}
     runs-on: ${{ matrix.os == 'ubuntu-latest' && (github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED_LINUX == 'on' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/'))))) && fromJSON('["self-hosted", "linux", "x64", "squadala-wsl"]') || matrix.os }}
     name: python-tools (${{ matrix.os }}, ${{ matrix.python }})
     steps:
@@ -495,7 +502,7 @@ jobs:
   # 'on'; pull requests never. linux-longshot stays on ubuntu-22.04 (its glibc 2.35 baseline).
   windows:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    if: needs.scope.outputs.full == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-'))))
     runs-on: ${{ (github.event_name == 'push' && github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED == 'on') && fromJSON('["self-hosted", "windows", "x64", "daurosk-pc"]') || 'windows-latest' }}
     timeout-minutes: 90
     env:
@@ -588,9 +595,12 @@ jobs:
 
   # The kit's Windows tests (PowerShell, fakes only: nothing from the build above), a job of their own so they run
   # beside the windows job's build instead of after it (ci-speed-parallel: 9 min of the windows job's 27).
+  # Only when a kit input changed (scope output kit, tools/ci_scope.py KIT_NEVER_READ_*; row dev-speed-9): a push to
+  # integrate-* whose commits touch only C++ folders the kit tests never read (coop/, server/, lichii/, tests/, cmake/ ...)
+  # skips it. Such a Build is no publish proof on its own (publish.ps1 -ProofJobs): run Build by hand with full_run.
   windows-kit:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.kit == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-'))))
     runs-on: ${{ (github.event_name == 'push' && github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED == 'on') && fromJSON('["self-hosted", "windows", "x64", "daurosk-pc"]') || 'windows-latest' }}
     timeout-minutes: 60
     steps:
@@ -676,7 +686,7 @@ jobs:
   # same compile from msvc-hook.yml's own push trigger. Always GitHub's runner.
   windows-hook:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && ((github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    if: needs.scope.outputs.full == 'true' && ((github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-'))))
     uses: ./.github/workflows/msvc-hook.yml
 
   # gcc: Release, -Werror (fast tier). clang: the same with clang. asan: clang
@@ -689,7 +699,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON((github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && '["clang"]' || ((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["gcc", "clang", "asan", "tsan"]' || '["gcc"]')) }}
+        job: ${{ fromJSON((github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && '["clang"]' || ((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["gcc", "clang", "asan", "tsan"]' || '["gcc"]')) }}
     name: linux (${{ matrix.job }})
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
@@ -854,7 +864,7 @@ jobs:
   # (a release tag v*: the only Build job of a tag push).
   linux-longshot:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
     runs-on: ubuntu-22.04
     name: linux-longshot (module, kit, patched renderer)
     env:
@@ -877,6 +887,8 @@ jobs:
           test -n "$module" && test -n "$server"
           echo "MODULE=$module" >> "$GITHUB_ENV"
           echo "SERVER=$server" >> "$GITHUB_ENV"
+          # the code tree hash (tools/dev/code_tree.py) names the module artifact below (row dev-speed-9)
+          echo "CODE_TREE=$(python3 -B tools/dev/code_tree.py hash)" >> "$GITHUB_ENV"
           gcc -O2 -o "$RUNNER_TEMP/load_module" tests/hookshot/load_module.c
           "$RUNNER_TEMP/load_module" "$module"
           # (no C++ runtime needed from the system, and nothing newer than glibc 2.35)
@@ -958,6 +970,21 @@ jobs:
           [ $code -ne 0 ] && printf '%s' "$out" | grep -q 'needs your game file' || { echo "::error::expected the no-game message"; exit 1; }
           # one start file: the old name (start-oot-coop.sh, up to v0.11.3) is not in the kit
           [ ! -e "$KIT_TOP/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
+      # The Linux module and server by code tree hash (design-dev-speed 3.4, rows dev-speed-9 / -11): a release's Linux
+      # kit is made from the artifact of the Build with the candidate's code tree, not from a second build.
+      - name: Module artifact name
+        run: |
+          set -eu
+          case "$CODE_TREE" in *[!0-9a-f]*|"") echo "::error::code tree hash '$CODE_TREE' is not hex"; exit 1;; esac
+          mkdir -p "$RUNNER_TEMP/module"
+          cp "$MODULE" "$SERVER" "$RUNNER_TEMP/module/"
+          (cd "$RUNNER_TEMP/module" && sha256sum hookshot_coop.so coop_server > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: hookshot-linux-${{ env.CODE_TREE }}
+          path: ${{ runner.temp }}/module/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: oot-coop-linux
@@ -971,7 +998,7 @@ jobs:
   # that job's 32). ccache from the Actions cache as in the linux job.
   linux-longshot-tests:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
     runs-on: ubuntu-22.04
     name: linux-longshot (clipboard and kit tests)
     env:
