@@ -1261,114 +1261,6 @@ private:
         return out;
     }
 
-    // NEXT2-33 probe (read-only, to be removed): during the charge (verb 116), every kProbeEvery frames, what the
-    // charge may steer by: the aimed body, every player's shown and PvP-aim bodies, Target slots 0 to 3, and the
-    // form's place and wanted speed. Once, late in the first charge: every vec3 near the first noted foe point in the
-    // form's actor, its components and what their first words point to (where a remembered point would live).
-    static constexpr std::uint64_t kProbeEvery = 10;
-    std::string ProbeName(CoopPuppet::Guest& guest, std::uint64_t a) {
-        std::uint64_t text = 0;
-        std::array<char, 24> name{};
-        if (a == 0 || !guest.Read(a + CoopFairy::addr::kActorName, &text, sizeof text) || text == 0 ||
-            !guest.Read(text, name.data(), name.size() - 1)) {
-            return "?";
-        }
-        return std::string(name.data());
-    }
-    std::string ProbeActor(CoopPuppet::Guest& guest, std::uint64_t a) {
-        if (a == 0) return "none";
-        std::uint32_t id = 0;
-        std::array<float, 3> at{};
-        guest.Read(a + CoopPvpNative::kActorId, &id, sizeof id);
-        guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at);
-        return ProbeName(guest, a) + " " + Hex(a) + " id " + Hex(id) + " at (" + Fixed(at[0]) + ", " + Fixed(at[1]) +
-               ", " + Fixed(at[2]) + ")";
-    }
-    void ProbeRush(CoopPuppet::Guest& guest, std::uint64_t main) {
-        namespace fc = CoopFormCopies;
-        if (form_ == 0) return;
-        if (move_frames_ % kProbeEvery == 0 && probe_said_ < 400) {
-            ++probe_said_;
-            std::string l = "probe rush: f " + std::to_string(move_frames_) + " aim " + ProbeActor(guest, aim_actor_);
-            if (foe_at_) l += "; foe_at (" + Fixed((*foe_at_)[0]) + ", " + Fixed((*foe_at_)[2]) + ")";
-            const auto& director = CoopPuppet::TheDirector();
-            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-                const std::uint64_t pa = director.LivePvpAimActor(n), sa = director.LiveSeenActor(n);
-                if (pa == 0 && sa == 0) continue;
-                l += "; P" + std::to_string(n) + " pvpaim " + ProbeActor(guest, pa) + ", seen " + ProbeActor(guest, sa);
-            }
-            std::array<float, 3> at{};
-            guest.Read(form_ + CoopPuppet::addr::kActorPosition, at.data(), sizeof at);
-            const Controller ctl = ReadController(guest, form_);
-            l += "; form (" + Fixed(at[0]) + ", " + Fixed(at[1]) + ", " + Fixed(at[2]) + ") speed " +
-                 (ctl.speed ? Fixed(*ctl.speed) : std::string("unread"));
-            std::uint64_t table = 0, component = 0;
-            if (guest.Read(form_ + kActorComponents, &table, sizeof table) && table != 0 &&
-                guest.Read(table + CoopBrainState::addr::kComponentTarget, &component, sizeof component)) {
-                for (std::uint32_t n = 0; n < 4; ++n) {
-                    const auto slot = fc::AimSlotAt(component, n);
-                    if (!slot) break;
-                    std::uint32_t id = 0, flags = 0;
-                    std::uint8_t kind = 0, aff = 0;
-                    std::array<float, 3> pl{};
-                    guest.Read(slot->actor_id, &id, sizeof id);
-                    guest.Read(slot->flags, &flags, sizeof flags);
-                    guest.Read(slot->kind, &kind, sizeof kind);
-                    guest.Read(slot->affiliation, &aff, sizeof aff);
-                    guest.Read(slot->place, pl.data(), sizeof pl);
-                    l += "; s" + std::to_string(n) + " id " + Hex(id) + " kind " + std::to_string(kind) + " aff " +
-                         std::to_string(aff) + " flags " + Hex(flags) + " place (" + Fixed(pl[0]) + ", " +
-                         Fixed(pl[1]) + ", " + Fixed(pl[2]) + ")";
-                }
-            } else {
-                l += "; no Target component";
-            }
-            Say(l);
-        }
-        if (probe_scanned_ || move_frames_ != 300 || !probe_first_foe_) return;
-        probe_scanned_ = true;
-        const auto pt = *probe_first_foe_;
-        std::vector<std::pair<std::string, std::uint64_t>> places;  // (what, address) to scan
-        places.emplace_back("actor", form_);
-        std::uint64_t table = 0;
-        if (guest.Read(form_ + kActorComponents, &table, sizeof table) && table != 0 && table != ~std::uint64_t{0}) {
-            std::array<std::uint64_t, 0x80> comps{};
-            guest.Read(table, comps.data(), sizeof comps);
-            for (std::size_t i = 0; i < comps.size(); ++i) {
-                if (comps[i] != 0 && comps[i] != ~std::uint64_t{0}) places.emplace_back("c+" + Hex(i * 8), comps[i]);
-            }
-            const std::size_t level1 = places.size();
-            for (std::size_t c = 1; c < level1 && places.size() < 1024; ++c) {
-                std::array<std::uint64_t, 0x80> words{};
-                if (!guest.Read(places[c].second, words.data(), sizeof words)) continue;
-                for (std::size_t w = 0; w < words.size() && places.size() < 1024; ++w) {
-                    const std::uint64_t q = words[w];
-                    const std::uint64_t base = places[c].second;
-                    if (q > 0x10000 && (q > base ? q - base : base - q) < (std::uint64_t{1} << 32) && (q & 7) == 0) {
-                        places.emplace_back(places[c].first + "+" + Hex(w * 8) + "->", q);
-                    }
-                }
-            }
-        }
-        int hits = 0;
-        std::vector<std::uint8_t> buf(0x1400);
-        for (const auto& [what, at] : places) {
-            const std::size_t size = what == "actor" ? 0x1000 : (what.find("->") != std::string::npos ? 0x400 : 0x1400);
-            if (!guest.Read(at, buf.data(), size)) continue;
-            for (std::size_t o = 0; o + 12 <= size && hits < 40; o += 4) {
-                float v[3];
-                std::memcpy(v, buf.data() + o, sizeof v);
-                if (std::fabs(v[0] - pt[0]) < 0.5f && std::fabs(v[2] - pt[2]) < 0.5f && std::fabs(v[1] - pt[1]) < 3.0f) {
-                    ++hits;
-                    Say("probe rush scan: " + what + "+" + Hex(o) + " (" + Hex(at + o) + ") holds (" + Fixed(v[0]) +
-                        ", " + Fixed(v[1]) + ", " + Fixed(v[2]) + ")");
-                }
-            }
-        }
-        Say("probe rush scan: " + std::to_string(hits) + " vec3 near the first foe point (" + Fixed(pt[0]) + ", " +
-            Fixed(pt[1]) + ", " + Fixed(pt[2]) + ") in " + std::to_string(places.size()) + " blocks");
-    }
-
     // Row 4 (NEXT2-32): after the charge (verb 116) is taken with no lock-on, the form's Target slots 0 and 1 (the
     // Moblin's RushAttack reads slot 1) hold the nearest player's body, as the A side's Foe copy holds A's Link
     // (CoopFormCopies Aim): its place, affiliation Player, kind actor, and the slot's ActorLink set by the game's own
@@ -1487,7 +1379,6 @@ private:
             foe_actor_ = i ? bodies.actor[*i] : 0;
             if (foe_at_.has_value() != was.has_value() && foe_noted_ < 8) {
                 ++foe_noted_;
-                if (foe_at_ && !probe_first_foe_) probe_first_foe_ = foe_at_;  // (NEXT2-33 probe: the scan's point)
                 Say(foe_at_ ? "form aim: no lock-on, moves aim at the nearest player (" + Fixed((*foe_at_)[0]) + ", " +
                                   Fixed((*foe_at_)[1]) + ", " + Fixed((*foe_at_)[2]) + ")"
                             : std::string("form aim: no player in reach, moves go ahead"));
@@ -1527,7 +1418,6 @@ private:
         }
         if (driver_.Playing()) {
             rest_run_ = 0;
-            if (asked_verb_ == ef::verb::kRushAttack) ProbeRush(guest, main);  // (NEXT2-33 probe, read-only)
             p.anim_command = command;
             p.anim_frame = CoopPuppet::Director::PlayingFrame(guest, form_);
             p.anim_rest = rest_now;
@@ -1960,9 +1850,6 @@ private:
     std::size_t aim_next_ = 0;
     std::uint32_t aim_said_ = 0;
     std::uint32_t foe_noted_ = 0;
-    std::optional<std::array<float, 3>> probe_first_foe_;  // NEXT2-33 probe
-    bool probe_scanned_ = false;
-    std::uint32_t probe_said_ = 0;
     std::uint64_t bsa_ = 0;
     // owner8 form control P1 (DriveNext / DriveLines)
     fd::Out drive_out_;                         // this frame's want (Driver::Drive after Step)
