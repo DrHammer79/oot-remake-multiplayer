@@ -321,6 +321,12 @@ jobs:
         run: python tools/tests/test_ci_scope.py -v
       - name: Squadala window mod copy (squadala_ui_mod.py) tests
         run: python tools/tests/test_squadala_ui_mod.py -v
+      - name: Game-file tests runner (romfs_tests.py) tests
+        run: python tools/tests/test_romfs_tests.py -v
+      # No game files in CI (never uploaded): the tests that need them skip, and this prints how many ("ran 0, skipped N")
+      # so the skip is in the log. The offline gate (tools/dev-check.sh / .ps1) runs it with the files and fails on a skip.
+      - name: Game-file tests are counted (romfs_tests.py)
+        run: python tools/romfs_tests.py
       - name: Study tools tests (main reader, vtables, callers)
         run: python tools/game_scan/tests/test_game_scan.py -v
       - name: Game names file tests
@@ -341,9 +347,8 @@ jobs:
           clang --version | head -1
           python tools/switch_mod/build.py
           cat build/switch-proto/subsdk1.entries
-      # The kit's patch applier for Hookshot (hookshot-kit); skipped until that branch is merged.
+      # The kit's patch applier for Hookshot. No `if: hashFiles(...)` gate: a renamed test file must fail here, not skip.
       - name: Kit patch applier tests
-        if: hashFiles('tools/release/tests/test_apply_patch.py') != ''
         run: python tools/release/tests/test_apply_patch.py -v
       - name: Kit Discord status tests
         run: python tools/release/tests/test_discord_status.py -v
