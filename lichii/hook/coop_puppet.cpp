@@ -8,6 +8,7 @@
 #include "coop_emote.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
 #include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
@@ -135,6 +136,7 @@ std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on th
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
 static_assert(block::kHeadOwnerEu + 8 <= CoopPuppetSound::block::kHandle);
+static_assert(CoopPuppetSound::block::kLongEnd == block::kSize);  // design-ocarina-songs-heard: the long voices' cells end it
 namespace {
 // The head show call (#91, addr::kShowHeadArmor). LICHII_COOP_MASK_SHOW=0
 // leaves it out (a mask is then worn and not drawn, as before 0.11.6).
@@ -785,6 +787,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         // (link sound), never left waiting for a Finish that cannot come.
         if (pending_ == Pending::sound) {
             slot.sound.pending = CoopPuppetSound::State::Step::none;
+        } else if (pending_ == Pending::long_sound) {
+            slot.long_sound.pending = CoopPuppetSound::LongState::Step::none;  // asked again
         } else if (pending_ == Pending::link_sound) {
             CoopLinkSound::Dropped(slot.link_sound);
         } else if (pending_ == Pending::link_effect) {
@@ -852,6 +856,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         input_.targets.push_back(std::move(d));
     }
     if (after_lift_) FreshCopies();  // row 408: after the donors (a donor is a copy too), before anything is drawn this frame
+    // design-ocarina-songs-heard: the player's OCARINA_SOUNDs go to their own slot only (the sound is the game-wide
+    // Ocarina user's, not placed: once per player, never on a donor or a local co-op player's slot).
+    for (const auto& t : input_.targets) {
+        if (t.ocarina_sounds.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
+        for (auto& slot : slots_) {
+            if (slot.number != t.number) continue;
+            for (const auto& e : t.ocarina_sounds) CoopPuppetSound::PushLong(slot.long_sound, e);
+        }
+    }
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
             if (slot.number == t.number && !t.sounds.empty()) {
@@ -1728,6 +1741,8 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.block = result;
             slot.phase = Phase::idle;
             Say(who + ": block at " + Hex(result));
+            // design-ocarina-songs-heard: listed at once (a spare is listed when it first plays an Ocarina sound).
+            if (slot.number < kFreshBase) ListBlock(slot);
         }
         break;
     case Pending::create:
@@ -1994,6 +2009,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         break;
     }
+    case Pending::long_sound:
+        CoopPuppetSound::FinishLong(slot.long_sound, result, now_ms, who, [this](const std::string& line) { Say(line); });
+        break;
     case Pending::flame:
         CoopPuppetFlame::Finish(slot.flame, result, who, [this](const std::string& line) { Say(line); });
         break;
@@ -2175,6 +2193,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
+            // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
+            if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
             // lift-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
@@ -2261,6 +2282,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.body_move) return Move(slot, guest);
             if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
             if (auto c = Equip(slot, *t, guest, now_ms)) return c;
+            if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;  // design-ocarina-songs-heard
             // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
             // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
             // own slot, either way (NaviKeysCall).
@@ -2306,6 +2328,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             Say("our sound user " + Hex(our_user_named_) + " is '" +
                 (our_user_named_ != 0 ? CoopPuppetSound::UserName(guest, our_user_named_) : std::string()) + "'");
         }
+        // design-ocarina-songs-heard: their songs played back (stopped while hidden or far, so before the show test).
+        if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;
         if (t->show != Show::hide) {
             if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
             if (auto c = NaviKeysCall(slot, guest, now_ms)) return c;
@@ -2797,9 +2821,43 @@ std::optional<Call> Director::Dress(Slot& slot, const Target& target, Guest& gue
 // real Player's branch of Next returned before these, so a walking player (shown by their real Player since 0.13.2)
 // was heard with none of their relayed footsteps, voice or effects, and Nayru's Love carried onto it
 // (HeldEffectsSlot) never started. A name the body already plays itself is not started again (AlreadyPlaying).
+std::optional<Call> Director::OcarinaLongCall(Slot& slot, const Target* t, Guest& guest, std::uint64_t now_ms) {
+    auto& s = slot.long_sound;
+    if (!OcarinaSoundOn() || slot.number < 1 || slot.number > coop::protocol::kMaxPlayers || slot.block == 0) {
+        return std::nullopt;  // (a local co-op player's slot: its game's own Ocarina is heard there)
+    }
+    if (s.queue.empty() && !s.sounding() && s.step == CoopPuppetSound::LongState::Step::none &&
+        s.pending == CoopPuppetSound::LongState::Step::none) {
+        return std::nullopt;  // nearly every frame
+    }
+    ListBlock(slot);
+    const std::string who = "P" + std::to_string(slot.number);
+    const bool hear = t != nullptr && t->ocarina_heard;
+    const bool silence = t == nullptr || t->ocarina_silence;
+    auto c = CoopPuppetSound::NextLong(s, slot.sound, guest, input_.main_base, slot.actor, slot.block, now_ms, hear,
+                                       silence, t == nullptr ? "its copy goes" : "hidden or past 40 m",
+                                       CoopOcarinaSound::OwnOcarinaUser(), who,
+                                       [this](const std::string& line) { Say(line); });
+    if (c) pending_ = Pending::long_sound;
+    return c;
+}
+
+void Director::ListBlock(Slot& slot) {
+    if (slot.block_listed || slot.block == 0) return;
+    if (CoopPuppetSound::AddBlock(slot.block)) {
+        slot.block_listed = true;
+    } else if (!blocks_full_said_) {
+        blocks_full_said_ = true;
+        Say("P" + std::to_string(slot.number) + ": the puppet block list is full (" +
+            std::to_string(CoopPuppetSound::kBlocksMax) + "): block " + Hex(slot.block) +
+            " not listed, so an Ocarina replay from it could be sent again (said once)");
+    }
+}
+
 std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
     const std::string who = "P" + std::to_string(slot.number);
     const auto say = [this](const std::string& line) { Say(line); };
+    if (OcarinaSoundOn()) ListBlock(slot);  // design-ocarina-songs-heard: its note replays are never re-sent
     if (VoiceLines()) {
         CoopPuppetSound::LogPlaying(slot.sound, guest, slot.actor, now_ms, who, say);
     }
@@ -7475,6 +7533,11 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.lit = r.lit;
         t.ocarina = r.ocarina;
         t.effects_heard = show != Show::hide && CoopLinkSound::InHearing(position, r.position);
+        // design-ocarina-songs-heard: their songs start under the Link-sound rule, and stop when hidden or past 40 m.
+        t.ocarina_sounds = r.ocarina_sounds;
+        t.ocarina_heard = t.effects_heard;
+        t.ocarina_silence =
+            show == Show::hide || !CoopPuppetSound::Within(position, r.position, CoopPuppetSound::kLongKillDistance);
         if (t.effects_heard) {
             t.sounds = r.sounds;  // too far, or out of sight: not heard
         } else {
@@ -8313,6 +8376,7 @@ std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::optional<std::uint32_t> g_own_color;                    // ours; guarded
 std::array<CoopPuppetSound::Wanted, kNumbers> g_ocarina;  // the same; guarded (issue 152)
+std::array<std::vector<CoopPuppetSound::LongEvent>, kNumbers> g_ocarina_sounds;  // the same; guarded (OCARINA_SOUND)
 std::array<std::vector<CoopLinkSound::Sound>, kNumbers> g_sounds;  // the same; guarded (LINK_SOUND)
 CoopEmote::Holds g_emotes;                                  // guarded (EMOTE, coop_emote.h)
 std::array<std::uint32_t, kNumbers> g_emote_serials{};      // goes up with each EMOTE; guarded
@@ -8382,6 +8446,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit = {};
         g_color = {};
         g_ocarina = {};
+        g_ocarina_sounds = {};
         g_sounds = {};
         g_emotes.ClearAll();
         g_emote_serials = {};
@@ -8394,6 +8459,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit[event.player].reset();
         g_color[event.player].reset();
         g_ocarina[event.player] = {};
+        g_ocarina_sounds[event.player].clear();
         g_sounds[event.player].clear();
         g_emotes.Clear(event.player);
     } else if (event.kind == EventKind::player_equip && event.player != 0 &&
@@ -8423,6 +8489,26 @@ void OnEvent(const coop::net::Event& event) {
         std::lock_guard lock(g_anim_mutex);
         auto& w = g_ocarina[note->player_number];
         w = CoopPuppetSound::Wanted{note->note, w.serial + 1, now_ms};
+    } else if (const auto* song = std::get_if<coop::protocol::OcarinaSound>(&event.message);
+               event.kind == EventKind::message && song != nullptr) {
+        // design-ocarina-songs-heard: a player's song played back. Only another game's player (a local co-op
+        // player's is heard from this game itself), never a formed player's (their form's copy is shown).
+        const std::uint8_t n = song->player_number;
+        if (n == 0 || n > coop::protocol::kMaxPlayers || n >= g_ocarina_sounds.size()) {
+            return;
+        }
+        {
+            std::lock_guard lock(g_formed_mutex);
+            if (g_formed.contains(n)) return;
+        }
+        const auto now_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        std::lock_guard lock(g_anim_mutex);
+        auto& queue = g_ocarina_sounds[n];
+        if (queue.size() >= CoopPuppetSound::kLongQueueMax) queue.erase(queue.begin());
+        queue.push_back(CoopPuppetSound::LongEvent{song->id, song->what, now_ms});
     } else if (const auto* sound = std::get_if<coop::protocol::LinkSound>(&event.message);
                event.kind == EventKind::message && sound != nullptr) {
         if (sound->player_number == 0 || sound->player_number >= g_sounds.size()) {
@@ -8994,6 +9080,7 @@ void TakeSounds(std::vector<Remote>& remotes) {
     for (auto& r : remotes) {
         if (r.number < g_sounds.size()) {
             r.sounds = std::exchange(g_sounds[r.number], {});
+            r.ocarina_sounds = std::exchange(g_ocarina_sounds[r.number], {});
         }
     }
 }
