@@ -490,6 +490,11 @@ struct Counts {
     // so the owner's move is asked again next frame (action_busy_again), at most kBusyAsks times.
     std::uint64_t action_slot_busy = 0;
     std::uint64_t action_busy_again = 0;
+    // fix-enemy-move-not-taken-0141: a busy answer whose slot the copy's own AI took this frame by asking this same
+    // move on (the game runs it: taken, not said, not asked again); and its own repeats of the put move held one frame
+    // so the owner's next move for that slot, answered busy by such a repeat, goes in (OnActionVerb, OwnerMoveWaits).
+    std::uint64_t action_busy_own_runs = 0;
+    std::uint64_t own_repeats_held = 0;
     std::uint64_t action_refused = 0;
     // Row 222 part 2: the owner's action requests whose variation we keep to send (plain or a plug name); a copy's
     // put-ins named by the owner's variation (plain: no plug; a name: our pooled string), by its own AI's as before
@@ -523,6 +528,7 @@ struct Counts {
     std::uint64_t owner_repeat_left = 0;
     std::uint64_t heal_asks = 0;
     std::uint64_t heal_given_up = 0;
+    std::uint64_t heal_own_runs = 0;  // fix-enemy-move-not-taken-0141: no heal: its own AI asks the move on (it runs)
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1094,6 +1100,12 @@ private:
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
+    // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
+    // in again this frame, so the copy's own repeat of the put move waits.
+    bool OwnerMoveWaits(const Entry& e, std::int32_t slot) const;
+    // fix-enemy-move-not-taken-0141: the asked front move is put_action in its variation (no new start, or the state
+    // now) and the copy's own AI asked it on this frame or the last (own_moves): the game runs it.
+    bool OwnRunsDue(const Entry& e) const;
     bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until, rally_until), not the event/death
     bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
     void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
