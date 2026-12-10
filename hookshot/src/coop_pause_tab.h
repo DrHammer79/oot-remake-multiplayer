@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "coop/host/key_item_tally.hpp"
+#include "coop_tab_layout.h"
 #include "coop_chat_history.h"
 #include "coop_menu_state.h"
 #include "coop_menu_nav.h"
@@ -799,18 +800,6 @@ inline int FootOrder(int line) { return line == 0 ? 31 : line - 1; }
 inline int FootLine(int place) { return place == 31 ? 0 : place + 1; }
 inline std::uint32_t FootOrderMask(std::uint32_t lines) { return (lines >> 1) | ((lines & 1u) << 31); }
 
-// Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
-// window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
-// shows while any line of the list shows, as the System page's card does behind its picture (the chat's too, design-menu-ux
-// 3.3); not while the list's note is in the game's message box (an empty list: the box alone).
-inline bool ListCardShown(const std::vector<ListLine>& lines, bool note_boxed) {
-    if (note_boxed) return false;
-    for (const ListLine& l : lines) {
-        if (!l.name.empty()) return true;
-    }
-    return false;
-}
-
 // owner6 (2026-12-09, "the ui doesn't even fit in the background"): the buttons' column panel (P_CoopColumn_00, the
 // System page's own P_SystemBg_00) stands behind everything in that column: its rows, the page's title over them
 // (Pa_CoopTitle_00) and the help under them (Pa_CoopHelp_00). It showed with the rows alone, so on the Mods tab (no rows:
@@ -1012,31 +1001,46 @@ CoopPauseMenu::Page MenuTabPage(int tab);
 // Settings' seven a page), else six.
 inline constexpr int kMenuMost = kCells + 1;
 
-// Row 365: where the list's line panes go so the heading's pane (0) is at the foot. `ys`: each pane's own y now
-// (the pack's rows go down from the top: a larger y is higher), `have`: bit i set for each pane found. The places are
-// the found panes' y, top first; pane i (1 on) goes to place i - 1, pane 0 to the last, `head_drop` (negative) how
-// far that is below the top place. Not ok (nothing moves): panes missing between found ones, fewer than two, or two
-// at one y. The places are the same whichever pane holds which, so a second call on moved panes gives the same.
-struct ListPlaces {
-    bool ok = false;
-    std::array<float, kMenuMost + 1> y{};
-    float head_drop = 0.0f;
+// design-native-tabs-redesign P1 (the frame): the list's lines in the frame's slots, one pane each, from
+// CoopTabLayout::Look. The pack lays Pa_List_00..06 at SLOT 1..7 (coop_tab_layout_table.h); nothing is moved at run
+// time. Line 0 is the list's foot (BottomHeading: a row, or only the paging keys): when it shows it goes to FOOT
+// (Pa_List_06, slot 7's place). Lines 1.. go in order, empty ones skipped, to the slots Look gives (from slot 3 under a
+// note, slot 7 left to FOOT while the list pages or the foot shows). pane_line[p]: the line Pa_List_p shows (-1 none);
+// line_pane[l]: the pane line l shows in (-1: not shown, or cut: look.rows_cut says how many). kind[p]: its look
+// (CoopTabLayout::LookOf). `typing`: the foot is a typed field's line.
+struct FrameMap {
+    std::array<int, kMenuMost + 1> pane_line{};
+    std::array<int, kMenuMost + 1> line_pane{};
+    std::array<CoopTabLayout::Kind, kMenuMost + 1> kind{};
+    CoopTabLayout::PageOut look{};
 };
-inline ListPlaces FootHeadingPlaces(const std::array<float, kMenuMost + 1>& ys, std::uint32_t have) {
-    ListPlaces out;
-    int n = 0;
-    while (n < kMenuMost + 1 && ((have >> n) & 1u) != 0) ++n;
-    if (n < 2 || (have >> n) != 0) return out;   // (a gap: not the pack's list)
-    std::array<float, kMenuMost + 1> places = ys;
-    std::sort(places.begin(), places.begin() + n, [](float a, float b) { return a > b; });
-    for (int i = 1; i < n; ++i) {
-        if (!(places[static_cast<std::size_t>(i - 1)] > places[static_cast<std::size_t>(i)])) return out;
+inline CoopTabLayout::Kind LineKind(const ListLine& l, bool field) {
+    return CoopTabLayout::KindOf(false, field, false, l.arrows, !l.value.empty());
+}
+inline FrameMap MapLines(const std::vector<ListLine>& lines, bool note, bool paged, bool typing) {
+    FrameMap m;
+    m.pane_line.fill(-1), m.line_pane.fill(-1);
+    const auto shown = [&](std::size_t i) { return i < lines.size() && !lines[i].name.empty(); };
+    CoopTabLayout::PageIn in;
+    in.note = note, in.paged = paged, in.typed = shown(0);
+    std::vector<int> order;
+    for (std::size_t i = 1; i < lines.size() && i < m.line_pane.size(); ++i) {
+        if (!shown(i)) continue;
+        order.push_back(static_cast<int>(i));
+        in.rows.push_back({LineKind(lines[i], false), false});
     }
-    for (int i = 1; i < n; ++i) out.y[static_cast<std::size_t>(i)] = places[static_cast<std::size_t>(i - 1)];
-    out.y[0] = places[static_cast<std::size_t>(n - 1)];
-    out.head_drop = places[static_cast<std::size_t>(n - 1)] - places[0];
-    out.ok = true;
-    return out;
+    m.look = CoopTabLayout::Look(in);
+    for (std::size_t s = 0; s < m.look.slots.size(); ++s) {
+        const CoopTabLayout::SlotOut& slot = m.look.slots[s];
+        if (!slot.shown || slot.row < 0 || slot.row >= static_cast<int>(order.size())) continue;
+        const int line = order[static_cast<std::size_t>(slot.row)];
+        m.pane_line[s] = line, m.line_pane[static_cast<std::size_t>(line)] = static_cast<int>(s), m.kind[s] = slot.kind;
+    }
+    if (in.typed) {
+        constexpr std::size_t foot = CoopTabLayout::kSlots - 1;
+        m.pane_line[foot] = 0, m.line_pane[0] = static_cast<int>(foot), m.kind[foot] = LineKind(lines[0], typing);
+    }
+    return m;
 }
 // The list for co-op's menu's page: its header (the page, "< 2 of 5 >" with more rows than the list holds), then
 // `per_page` of its rows from `top` (kept so the selected row shows while the list has the pad). `lines` always
