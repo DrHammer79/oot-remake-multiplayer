@@ -297,8 +297,12 @@ A kit with `scripts/squadala-builders.json` downloads the program that list name
 and the release's `squadala-builder-*` files must be from one run of the `Squadala builder` workflow. Before the kits
 are made: `gh workflow run squadala-builder.yml --ref <branch> -f version=<x.y.z>`, then download that run's
 `squadala-builders` artifact (the list, for `make_kit_linux.sh --builders` and `make_kit_hookshot.ps1 -Builders`) and
-its `squadala-builder-windows-x64` and `squadala-builder-linux-x64` files, and put the files and the list in the release
-with the other assets. The run the tag starts later leaves a release that already has the list as it is.
+its `squadala-builder-windows-x64` and `squadala-builder-linux-x64` files. From 0.14.1 the list's url names the release
+`builders-<version>` (a prerelease, never latest, titled "files the kit downloads (not for players)"): the files and the list
+go there (coord `tools/publish.ps1` makes it before the v-tag release), and the v-tag release holds only the kits, their
+.sha256 files and Update.bat (the updaters need each kit zip's .sha256 in its own release). The run the tag starts later
+makes `builders-<version>` when it is missing and leaves one that already has the list as it is. Lists up to 0.14.0 name the
+v-tag release itself, so v0.14.0's builder files must stay there for 0.14.0 kits.
 
 ## Automatic tests
 
