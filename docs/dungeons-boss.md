@@ -1025,8 +1025,11 @@ of a late joiner) stays its own. Tests: boss_shooter_test and boss_shooter_table
 
 Item 3's hold did not bring the copy's bullets back in step: the copy's AI still fires on its own time. Twinrova's
 bullets are split shots (each game keeps its own copy boss's bullet), so a copy whose AI missed the window showed the
-attack with no bullet. `coop_boss_shots.h` makes the owner's shots known in every game. **It reads only: a copy's
-bullets are still fired by its own AI, and no bullet is woken, moved or put back by it.**
+attack with no bullet. `coop_boss_shots.h` makes the owner's shots known in every game. **It reads only: no bullet is
+woken, moved or put back by it.** The copy's bullets are woken on the owner's word by the shooter table (rows 222,
+286, `coop_boss_shooter_table.h`, patch 0045): the copy's own AI calls of prepare, shoot and sleep are refused and the
+owner's are run with the game's own functions, for every part of every listed boss. This file counts what came of it
+on her bullets.
 
 Her bullets are not made when she fires. Each is made once at room load through a create request whose handle the
 game keeps, and stays kept (actor state 3, +0x2c). Her AI fires one by waking it (state 4). In the fight there is no
@@ -1035,7 +1038,7 @@ intro, by address). What wakes one is her Shooter component (read in the game's 
 main+0x2eb1ed0, shoot main+0x2eb2a40, request sleep main+0x2eb26b0. They also move the actor's flags (+0x30), the
 actor manager's queue and the Shooter's record of the bullet. A write of the state alone leaves those three in the
 old state, so there is none. A bullet that went to sleep is in state 6, not 3. The copy's wake through the game's own
-calls comes after a run has shown what they are given.
+calls is the shooter table's (above).
 
 - Every game keeps the handles of its `Twinrova_Bullet_*` creates (CREATE_REQUEST) and reads each one's actor
   (request +0x08) at the next frames. The game's take of a made actor clears the slot, and the bullets are made in
