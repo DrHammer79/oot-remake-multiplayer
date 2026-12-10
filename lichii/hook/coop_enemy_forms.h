@@ -487,6 +487,17 @@ public:
     std::uint64_t CountFor(Button b) const;
     // The button of the last asked ability (for the caller's "form move: slot S" line); none: not a button's.
     std::optional<Button> AskedButton() const { return asked_button_; }
+    // fix-form-attack-direction-0141: where the player aims an attack, at its press (AimFor), kept while it plays;
+    // none: no aimed ability asked (locomotion, a hit, Appear, R's evade, L's pose) or nothing read to aim by. The
+    // caller sets the hidden Link (the enemy's own attack target) along it, so the move goes where the player aimed.
+    std::optional<float> AimYaw() const { return aim_yaw_; }
+    enum class AimBy : std::uint8_t { none, lock, stick, facing };
+    AimBy AimSource() const { return aim_by_; }
+    static std::string_view AimName(AimBy by);
+    // The aim of an attack pressed now: at the lock-on target (its bearing from the body); else the stick's world yaw
+    // when it is held past kStickDeadZone (and ours to read); else the body's own facing (Link's when the body's is
+    // unread). Yaw atan2(x, z), radians.
+    static std::pair<std::optional<float>, AimBy> AimFor(const Pad& pad);
     // P3: the last asked ability is a needs_target Ask (the caller writes the lock-on place into Target slot 0 first,
     // and drops the ask if that write did not land: Refused(false)).
     bool AskedNeedsTarget() const { return asked_needs_target_; }
@@ -497,7 +508,7 @@ private:
     bool Refuses(const Ask& a) const;
     std::optional<Move> Locomotion(std::int32_t want, std::optional<std::array<float, 3>> place);
     std::optional<Move> Rest(const std::optional<Slot>& slot);
-    std::array<float, 3> Ahead(const Pad& pad, float m) const;
+    std::array<float, 3> Ahead(const Pad& pad, float m, std::optional<float> yaw = std::nullopt) const;
     // The walk's place: kLeadM from the body along the stick (none: the body's place or the stick's yaw unread).
     static std::optional<std::array<float, 3>> Lead(const Pad& pad);
     const Kind* kind_;
@@ -508,6 +519,8 @@ private:
     std::int32_t last_ability_ = 0;      // the last taken ability (a repeat starts over) ...
     std::string_view last_variant_{};    // ... and its variation
     std::optional<Button> asked_button_;  // the button of the ability asked (none: locomotion, Appear, a hit)
+    std::optional<float> aim_yaw_;        // fix-form-attack-direction-0141: the aimed ability's yaw (AimYaw)
+    AimBy aim_by_ = AimBy::none;
     bool asked_needs_target_ = false;    // ... it is a needs_target Ask (P3)
     std::optional<Ask> asked_leave_;     // the asked move is a pose with this leave
     bool asked_pose_ = false;            // the asked move is L's pose (the index moves on once answered)

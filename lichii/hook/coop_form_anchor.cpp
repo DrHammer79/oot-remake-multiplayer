@@ -307,7 +307,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     if (form_rows && std::all_of(form_rows->begin(), form_rows->end(), [](float v) { return std::isfinite(v); })) {
         form_rows_ = form_rows;
     }
-    place_at_ = LeadPlace(form_at_, form_rows_);
+    const std::optional<float> aim = std::exchange(aim_set_, std::nullopt);
+    place_at_ = aim ? AimPlace(form_at_, *aim) : LeadPlace(form_at_, form_rows_);
     if (form_ != was) {
         // fix-493 R4.2: form end or swap with the window on: off, nothing eaten, NO call here (a form end leaves Link
         // on the ground state, MoveState's leave path sees Ours(); a swap's new form asks Free by MoveState's own ask).
