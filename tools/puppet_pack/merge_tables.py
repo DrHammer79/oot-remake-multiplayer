@@ -1185,9 +1185,14 @@ def pack_edit(rel, name, theirs, ours=None):
     if rel == title_menu.TITLE_ARCHIVE:
         if name != title_menu.TITLE_LAYOUT:
             return None
-        return [title_menu.add_menu(d) for d in theirs[name]]
+        # (the footer keys only when the pack's own title has them: then its KEY_LAYOUT copies, a member only the pack
+        # has, are carried into the winner's archive too)
+        keys = title_menu.has_keys((ours or [None])[0])
+        edit = (lambda d: title_menu.add_keys(title_menu.add_menu(d))) if keys else title_menu.add_menu
+        return [edit(d) for d in theirs[name]]
     if rel.startswith("Mals/") and name == title_menu.MSG_FILE:
-        return [title_menu.add_rows(d, title_menu.rows_for(rel)) for d in theirs[name]]
+        guide = (theirs.get(title_menu.GUIDE_MSG) or [None])[0]
+        return [title_menu.add_rows(d, title_menu.rows_for(rel, guide)) for d in theirs[name]]
     if rel.startswith("Mals/") and name.endswith(".msbt"):
         ours = ui_pack.load_strings(ui_pack.language_of(rel)).get(name)
         if not ours:
