@@ -59,7 +59,10 @@ namespace coop::protocol {
 // 24 (test-all-0141): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). An older game would
 // skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an older server would not keep
 // sides apart in PvP, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 24;
+// 25 (test-all-0141; issue 385, branch settime-guests): TIME_OF_DAY flag bit 1 (time_of_day::test_gate, the play-test settime's
+// clock gate). A protocol 21 game or server refuses the bit as bad_value and drops the message, so mixed versions are
+// refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 25;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -1696,6 +1699,10 @@ struct PlayerPose {
 inline constexpr std::uint32_t kSecondsPerDay = 86'400;
 namespace time_of_day {
 inline constexpr std::uint8_t jump = 1u << 0;
+// Tests only (issue 385, the play-test bridge's settime): the sender opened its game's clock gate (docs/time.md
+// "Clock gate") for a test set; a game that hears it opens its own, so its clock moves to the set time and runs.
+inline constexpr std::uint8_t test_gate = 1u << 1;
+inline constexpr std::uint8_t known = jump | test_gate;
 }  // namespace time_of_day
 
 // OCARINA_NOTE (issue 152): a note the sender's Link starts or stops on the

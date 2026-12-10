@@ -456,7 +456,7 @@ Every game shows the host's time of day ([time.md](time.md)).
 
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
-| 27 | `TIME_OF_DAY` | 0 | both | `u8` player field, `u32` seconds since midnight (below 86,400), `u8` flags (bit 0 jump; other bits refused) |
+| 27 | `TIME_OF_DAY` | 0 | both | `u8` player field, `u32` seconds since midnight (below 86,400), `u8` flags (bit 0 jump; bit 1 test gate, protocol 24: a play-test `settime` was made in the session, so each game opens its clock gate before it sets; other bits refused) |
 
 - The host sends it about once a second; a game more than two in-game minutes away from it moves its clock there.
 - A game whose clock jumped by itself (the Sun's Song, sleeping, an event) sends it with the jump bit, and every other game, the host's too, takes it at once.
@@ -947,6 +947,7 @@ id=<16 lowercase hex digits the game picks at random once per run>
 - **Protocol 22** (0.14.1, design-boss-part-targets S4): object component 32 `part_orders`, a group root's orders per part (`u8` count up to 8, each `u8` to + a component 23 body). A game skips it by its length, but a protocol 21 server keeps the decoded state, without 32, as an object's last state (late join, `HANDOVER_STATE`) and re-encodes the samples it relays, so the orders would never reach the other games; mixed versions are refused at `HELLO`. Component 33 is reserved for ocarina-songs-p1, which rides on this bump: the one step for 0.14.1.
 - **Protocol 23** (difficulty-mp, on top of 22): `DIFFICULTY`'s second byte now says whether the level is scaled with the players (it said automatic, with the level then read as normal), and the message ends with the host's Custom level (10 more bytes). `BOSS_DIFFICULTY` (481, of the block 480 to 489 kept for difficulty) is new. An older reader would take the values of a scaled Hard for a fixed one and refuses the longer message, so the version went up; mixed versions are refused at `HELLO`.
 - **Protocol 24** (Heroes vs Villains, [heroes-villains.md](heroes-villains.md)): types 580 to 585 and 588, on top of 23. An older game would skip `POSSESS_STATE` and keep showing, and fighting, an enemy a Villain has taken, and an older server would not keep sides apart in PvP, so mixed versions are refused at `HELLO`.
+- **Protocol 25** (issue 385, branch `settime-guests`, on top of 24): `TIME_OF_DAY` flag bit 1, test gate. A play-test `settime` opens the asker's clock gate (the owl flag); the bit tells every other game, and a player who joins later through the host's plain word, to open its own gate too, so every clock moves to the new time and runs. A protocol 21 game or server refuses the bit as bad_value and drops the message; mixed versions are refused at `HELLO`, reason 1. No other layout changed.
 
 ## Who gets which stream
 
