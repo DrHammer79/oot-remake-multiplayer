@@ -29,6 +29,7 @@
 #include "coop_hookshot.h"    // GameBoolNow: the minimap probe
 #include "coop_pause_files.h"
 #include "coop_pause_world.h"  // Take: the minimap probe's held holds
+#include "coop_pause_world_mode.h"  // InForce: the minimap MapIn fallback (fix-owner8-minimap-6)
 #include "coop_runtime.h"
 #include "coop_screen_panes.h"
 
@@ -420,6 +421,82 @@ std::optional<double> GameHudBottom() {
     return hold.Update(now);
 }
 
+namespace {
+// fix-owner8-minimap-6 (owner order 12-10: patch first; NOT the root cause yet): on v4 co-op with the world never
+// pausing, the HUD minimap stays held by N_InOut_00 at its own alpha 0 all session, because the game never plays the
+// minimap's MapIn (UIMapMenuScreen +0x2b0, the screen's first animation: N_InOut_00 alpha 0 -> 1 over 6 frames; the
+// game's own state setter main+0x33f55c0 stops it at a frame with main+0x2d2d90). Fallback: once per load, when
+// N_InOut_00's own alpha (+0x74) has stayed 0 for kMapInWaitMs while the HUD runs with no menu and the minimap was
+// found, stop MapIn at its last frame as the game's setter would (the minimap shown as MapIn ends); if the pane is
+// still at 0 a second later, its own alpha is set to 1. Only while "World never pauses" is in force (a session):
+// solo, co-op idle and the option off never come here. Once N_InOut_00 is above 0 in a load (the game played MapIn
+// itself) nothing is done until the next load.
+constexpr std::uint64_t kMapInAnimStopAt = 0x2d2d90;  // main+: (animation, s0 frame): stopped at that frame
+constexpr std::uint64_t kHudMapInAnim = 0x2b0;      // UIMapMenuScreen: the MapIn animation (f_71033f55c0 reads it)
+constexpr std::uint64_t kPaneOwnAlpha = 0x74;       // a pane's own alpha (float; the minimap probe's "own")
+constexpr float kMapInLastFrame = 6.0f;             // MapMenu_00.buil MapIn: 6 frames (block 0x9638: 0x40c00000)
+constexpr std::uint64_t kMapInWaitMs = 3000;
+constexpr const char* kInOutPane = "N_InOut_00";
+struct MapInFallbackState {
+    bool done = false;              // this load: the game played MapIn, or the fallback ran
+    std::uint64_t zero_since = 0;   // ms: N_InOut_00 at own alpha 0 since
+    std::uint64_t check_at = 0;     // ms: the fallback's look a second later (0: none due)
+    std::uint64_t inout = 0, inout_from = 0;   // N_InOut_00 and the HUD screen it was found in
+};
+MapInFallbackState g_mapin;   // (Frame's thread only)
+
+void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint64_t now) {
+    auto& s = g_mapin;
+    if (s.check_at != 0 && now >= s.check_at) {   // (the look after the fallback; the same pane, same HUD screen)
+        s.check_at = 0;
+        float own = -1.0f;
+        if (s.inout != 0 && s.inout_from == menu.hud_screen && CoopRuntime::Read(s.inout + kPaneOwnAlpha, &own, sizeof own) &&
+            std::isfinite(own) && own <= 0.0f) {
+            const float one = 1.0f;
+            const bool wrote = CoopRuntime::Write(s.inout + kPaneOwnAlpha, &one, sizeof one);
+            LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 still at own alpha 0 after MapIn's last frame: "
+                           "own alpha set to 1 ({})", wrote ? "written" : "not written");
+        } else {
+            LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 own alpha now {:.2f}", own);
+        }
+    }
+    if (s.done || !CoopPauseWorldMode::InForce()) return;
+    if (menu.menu_open || menu.map_page || !menu.HudRuns() || PaneNow(g_mini_root, menu) == 0) {
+        s.zero_since = 0;
+        return;
+    }
+    if (s.inout_from != menu.hud_screen) {
+        const std::uint64_t layout = Read64(menu.hud_screen + kScreenLayout);
+        s.inout = layout != 0 ? FindPane(ctx, api, layout, kInOutPane) : 0;
+        s.inout_from = menu.hud_screen;
+        s.zero_since = 0;
+    }
+    float own = -1.0f;
+    if (s.inout == 0 || !CoopRuntime::Read(s.inout + kPaneOwnAlpha, &own, sizeof own) || !std::isfinite(own)) return;
+    if (own > 0.0f) {   // (the game showed it itself: nothing to do this load)
+        s.done = true;
+        return;
+    }
+    if (s.zero_since == 0) s.zero_since = now;
+    if (now - s.zero_since < kMapInWaitMs) return;
+    s.done = true;
+    const std::uint64_t anim = Read64(menu.hud_screen + kHudMapInAnim);
+    bool stopped = false;
+    if (anim != 0) {
+        HosCoopCall k{};
+        k.function = CoopRuntime::MainBase() + kMapInAnimStopAt;
+        k.x[0] = anim;
+        k.s0 = kMapInLastFrame;
+        std::uint64_t x0 = 0;
+        stopped = api->call(ctx, &k, &x0);
+    }
+    s.check_at = now + 1000;
+    LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
+                   "{:#x}): MapIn {:#x} stopped at its last frame: {}",
+             s.inout, now - s.zero_since, menu.hud_screen, anim, stopped ? "yes" : "no");
+}
+}  // namespace
+
 void Frame(void* ctx, const HosCoopApi* api) {
     if (ctx == nullptr || !CanCall(api)) {
         return;
@@ -443,6 +520,7 @@ void Frame(void* ctx, const HosCoopApi* api) {
         g_hud_at = {}, g_panel_at = {};
         ForgetStatus();
         g_status_panes = CoopScreen::ScreenPanes{};
+        g_mapin = MapInFallbackState{};   // fix-owner8-minimap-6: looked at again after the load
         if (!load_said) {
             LOG_INFO(Core, "coop: map: {}: the panes found are forgotten, looked for again after it",
                      CoopNativeUi::SceneLoading() ? "a scene loads" : "the title is up");
@@ -479,6 +557,7 @@ void Frame(void* ctx, const HosCoopApi* api) {
         Forget(g_field, old), Forget(g_dungeon, old);
         Search(ctx, api, menu->panel_screen, "panel's");
     }
+    MapInFallback(ctx, api, *menu, now);   // fix-owner8-minimap-6
 }
 
 std::optional<Picture> Shown(bool dungeon) {
