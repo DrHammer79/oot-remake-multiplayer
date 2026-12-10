@@ -401,6 +401,12 @@ public:
     // fix-form-attack-direction-0141, before Begin (that Begin only): an aimed move plays: Link goes AimPlace along
     // 'yaw' instead of LeadPlace (none: LeadPlace, the form's facing, as before).
     void SetAim(std::optional<float> yaw) { aim_set_ = yaw; }
+    // fix-form-attack-direction-0141 round 2 (review CHANGE 2): the press frame of an aimed move. Begin ran before the
+    // move was asked (no aim yet: Link set kLeadM along the form's facing), so before that ask the caller puts Link
+    // again at AimPlace along 'yaw' (the same write and setter call as this frame's set). Only when this frame's set
+    // was made (a form on, the ground window off); none: nothing written. The call's answer is the caller's (it is
+    // not given to Answer).
+    std::optional<CoopPuppet::Call> PlaceAim(CoopPuppet::Guest& guest, float yaw);
     // fix-493 R3.3: the pad side this frame (neutral reads in a row, input seen while on, the read count); consumed
     // by the next Begin (not set: the pad side unread).
     struct GroundPad {
