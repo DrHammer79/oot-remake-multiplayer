@@ -803,6 +803,15 @@ void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out
     if (o.sent_break || broken_.contains(o.hash)) {
         return;
     }
+    // fix-rock-midair-0140 (owner 12-10: thrown rocks break in mid air): our copy of an object another game is
+    // moving broke here (the stand-in's own drop lands at once while the thrower's rock still flies). Its break is
+    // the mover's: sent here it deleted the mover's rock in the air. Our copy goes when the mover's break comes.
+    if (!o.ours && o.followed_us != 0 && now_us - o.followed_us < kQuietUs) {
+        o.sent_break = true;
+        out.notes.push_back(Line("world: %016llx %s broken here while another player moves it (%s): theirs to "
+                                 "say, not sent", o.hash, o.name, how));
+        return;
+    }
     o.sent_break = true;
     Break k;
     k.got_us = now_us;
@@ -1392,6 +1401,7 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
                 Line("world: %016llx %s moved by another player%s", o.hash, o.name, ""));
         }
         o.following = true;
+        o.followed_us = now_us;
         o.rest = o.position;
         o.rest_rotation = o.rotation;
         o.quiet_until = now_us + kQuietUs;
