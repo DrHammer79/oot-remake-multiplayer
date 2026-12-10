@@ -4221,7 +4221,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
         const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
         if (phase == 0) {
-            if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
+            // owner8 form control P2: a slot holding OUR Link while we are in a form reads the form's root (she
+            // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
+            if (CoopNaviPos::EnterOwnForm(read, write, x[0], CoopNaviPos::TheOwnForm().Get(), held)) {
+                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
+            } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
                                          CoopNaviPos::TheLinkPlace().Get(), held)) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
