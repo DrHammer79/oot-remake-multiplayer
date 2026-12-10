@@ -521,3 +521,22 @@ TEST_CASE("session: reset sends the status again on the next connected frame") {
   CHECK(a.session.sampler().last_sample().has_value());
   CHECK(a.session.with_client([](net::Client& c) { return c.state() == net::State::connected; }));
 }
+
+TEST_CASE("session: a long hold of the network lock is kept with its caller's line (row 544)") {
+  EnetLife enet;
+  coop::server::EnetServer server(any_port());
+  REQUIRE(server.start());
+  Peer a(server.port(), "Link", SessionSettings{});
+  // A short hold is not kept.
+  a.session.with_client([](net::Client&) {});
+  CHECK_FALSE(a.session.take_slow_hold().has_value());
+  // A hold past kSlowHoldMs is, with this file's name and the call's line.
+  const int line = __LINE__ + 1;
+  a.session.with_client([](net::Client&) { std::this_thread::sleep_for(std::chrono::milliseconds(Session::kSlowHoldMs + 50)); });
+  const auto slow = a.session.take_slow_hold();
+  REQUIRE(slow.has_value());
+  CHECK(slow->ms >= Session::kSlowHoldMs);
+  CHECK(slow->where == "session_test.cpp:" + std::to_string(line));
+  // Taken once.
+  CHECK_FALSE(a.session.take_slow_hold().has_value());
+}
