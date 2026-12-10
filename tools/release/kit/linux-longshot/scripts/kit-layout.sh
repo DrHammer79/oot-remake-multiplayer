@@ -157,6 +157,13 @@ kit_layout_move() {
     h=$(kit_home_of "$top")
     case $(kit_layout "$top") in old | mixed) ;; *) return 0 ;; esac
     old=$(kit_layout_version "$top")
+    # (a run that stopped after VERSION.txt went: the old version its journal named, so the rest goes to the same
+    # previous/<old>/ and Revert finds it whole)
+    if [[ -z $old && -f $h/$KIT_LAYOUT_JOURNAL ]]; then
+        while IFS=$KIT_TAB read -r e name rel; do
+            [[ $e == start && $name != old && $name =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && $name != *..* ]] && old=$name
+        done <"$h/$KIT_LAYOUT_JOURNAL"
+    fi
     old=${old:-old}
     mkdir -p -- "$h" || return 1
     declare -gA KL_OWN=() KL_OWNDIR=() KL_WIN=()

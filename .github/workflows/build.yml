@@ -752,7 +752,9 @@ jobs:
         run: ctest --test-dir build --output-on-failure -j "${CTEST_PARALLEL_LEVEL:-$(nproc)}"
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
-        run: bash tools/release/tests/linux_longshot_kit_test.sh
+        run: |
+          bash tools/release/tests/linux_longshot_kit_test.sh
+          bash tools/release/tests/linux_update_layout_test.sh
       - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
         run: |
@@ -827,16 +829,21 @@ jobs:
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
             --release "$release" --out "$RUNNER_TEMP/kit"
-          # Squadala-<tag>-linux.zip and its .sha256 only (no oot-coop-* copy from v0.11.4 on)
-          (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux.zip.sha256)
+          # Squadala-<tag>-linux.zip and its checksum only (no oot-coop-* copy from v0.11.4 on): Squadala-<tag>-linux.sha256
+          # for a clean-layout kit, Squadala-<tag>-linux.zip.sha256 for an old-layout one (the Linux bridge; design-kit-cleanup K6)
+          (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux*.sha256)
           if ls "$RUNNER_TEMP"/kit/oot-coop-* >/dev/null 2>&1; then echo "::error::the kit has an oot-coop-* asset"; exit 1; fi
           unzip -l "$RUNNER_TEMP"/kit/Squadala-*-linux.zip | tail -n +4 | head -n 60
           # every pack data file (charsel/data: the Characters tab and its code patch; coopmenu/data: CoopMenu_00), byte for byte
-          kitdir=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)
+          # (KIT: the kit's own folder, "Squadala files" in a clean kit, the top in an old one; KIT_TOP: where start-squadala.sh is)
+          kittop=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)
+          kitdir=$kittop
+          if [ -d "$kittop/Squadala files" ]; then kitdir="$kittop/Squadala files"; fi
           for f in tools/puppet_pack/*/data/*; do
             cmp -s "$f" "$kitdir/data/$f" || { echo "::error::the kit misses $f (or it differs)"; exit 1; }
           done
-          echo "KIT=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)" >> "$GITHUB_ENV"
+          echo "KIT=$kitdir" >> "$GITHUB_ENV"
+          echo "KIT_TOP=$kittop" >> "$GITHUB_ENV"
       # (a Longshot 4 kit, with a stand-in builder list: its own static zstd is built and applies a delta)
       - name: The Linux kit with a builder list carries a working zstd
         run: |
@@ -844,7 +851,9 @@ jobs:
           printf '{"platforms": {"linux-x64": {}}}\n' > "$RUNNER_TEMP/builders.json"
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
             --builders "$RUNNER_TEMP/builders.json" --out "$RUNNER_TEMP/kit4" --no-zip
-          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)/scripts/zstd
+          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)
+          if [ -d "$z/Squadala files" ]; then z="$z/Squadala files"; fi
+          z=$z/scripts/zstd
           file "$z" | grep -q 'statically linked'
           "$z" -q -f --long=31 --patch-from=hookshot/PIN-v4 THIRD_PARTY_NOTICES.md -o "$RUNNER_TEMP/d.zst"
           "$z" -q -f -d --long=31 --patch-from=hookshot/PIN-v4 "$RUNNER_TEMP/d.zst" -o "$RUNNER_TEMP/d.out"
@@ -881,18 +890,18 @@ jobs:
       - name: A first start without a game stops in plain words
         run: |
           set +e
-          out=$(bash "$KIT/start-squadala.sh" --no-update </dev/null 2>&1)
+          out=$(bash "$KIT_TOP/start-squadala.sh" --no-update </dev/null 2>&1)
           code=$?
           printf '%s\n' "$out" | tail -n 15
           [ $code -ne 0 ] && printf '%s' "$out" | grep -q 'needs your game file' || { echo "::error::expected the no-game message"; exit 1; }
           # one start file: the old name (start-oot-coop.sh, up to v0.11.3) is not in the kit
-          [ ! -e "$KIT/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
+          [ ! -e "$KIT_TOP/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: oot-coop-linux
           path: |
             ${{ runner.temp }}/kit/Squadala-*-linux.zip
-            ${{ runner.temp }}/kit/Squadala-*-linux.zip.sha256
+            ${{ runner.temp }}/kit/Squadala-*-linux*.sha256
           retention-days: 14
 
   # linux-longshot's tests on its own compiler (gcc-12, Ubuntu 22.04): the module's Linux clipboard tests and the Linux
@@ -931,6 +940,7 @@ jobs:
           cmake --build build-tests --target coop_tests --parallel "$(nproc)"
           "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
           bash tools/release/tests/linux_longshot_kit_test.sh
+          bash tools/release/tests/linux_update_layout_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
           bash tools/release/tests/linux_longshot_install_test.sh
       - name: ccache stats

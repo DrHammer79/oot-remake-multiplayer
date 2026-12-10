@@ -32,7 +32,7 @@ H='Squadala files'
 
 manifest() {   # manifest TOP [HOME-PREFIX]: MANIFEST.txt of a fake kit, top-relative, as make_kit_linux.sh writes it
     local m=${2:+$2/}MANIFEST.txt
-    (cd "$1" && { echo "# Files of a test kit. Do not edit."; { echo "$m"; find . -type f ! -path "./$m" | sed 's|^\./||'; } | LC_ALL=C sort; } >"$m.tmp" && mv "$m.tmp" "$m")
+    (cd "$1" && { echo "# Files of a test kit. Do not edit."; { echo "$m"; find . -type f ! -path "./$m" ! -path "./$m.tmp" | sed 's|^\./||'; } | LC_ALL=C sort; } >"$m.tmp" && mv "$m.tmp" "$m")
 }
 kit_data() {   # kit_data HOME TAG: the kit's own data files
     mkdir -p "$1/data/longshot" "$1/data/server"
