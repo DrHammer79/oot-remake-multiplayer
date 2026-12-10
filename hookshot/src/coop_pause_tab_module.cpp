@@ -1392,7 +1392,6 @@ void PlusFrames(void* ctx, std::uint64_t gen, bool shown) {
                  game_on.empty() ? std::string("none") : game_on, g.row, g.line, rows_sel, lines_sel);
         return;
     }
-    const std::uint64_t now = NowMs();
     const bool moved = !g_plus_frames_ours || !(c == g_plus_cursor_set);
     const bool again = moved;
     for (FocusFrame& q : g_plus_row_frames) SetFrame(ctx, q, false, again);
