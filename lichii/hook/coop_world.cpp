@@ -3,6 +3,7 @@
 #include "coop_dungeon.h"
 #include "coop_gold_mode.h"
 #include "coop_pickups.h"
+#include "coop_seen.h"
 #include "coop_show_delay.h"
 
 #include <algorithm>
@@ -492,6 +493,24 @@ std::string Line(std::string_view format, std::uint64_t hash, const std::string&
     return out;
 }
 
+// The proof line of another player's move we drew (coop_seen.h, #177 and #84): a falling floor, a boulder or a
+// pot, once per follow, when it ends (or the object leaves our walk while followed). Nothing for other objects.
+template <class Object>
+void SeenMove(const Object& o, std::uint64_t now_us, std::vector<std::string>& notes) {
+    if (o.seen_from_us == 0 || o.seen_player == 0) {
+        return;
+    }
+    const double moved = Finite(o.position) && Finite(o.seen_from) ? Distance(o.seen_from, o.position) : 0.0;
+    const int p = o.seen_player;
+    if (IsShifter(o.name) && o.name.find("FallingFloor_") != std::string::npos) {
+        notes.push_back(CoopSeen::Floor(o.name, moved, (now_us - o.seen_from_us) / 1000, p));
+    } else if (IsRoller(o.name)) {
+        notes.push_back(CoopSeen::Boulder(o.name, moved, p));
+    } else if (o.name.starts_with("Obj_Pot_")) {
+        notes.push_back(CoopSeen::Pot(o.name, "carried", p));
+    }
+}
+
 } // namespace
 
 void WorldSync::Receive(const proto::Message& message) {
@@ -510,6 +529,7 @@ void WorldSync::Reset() {
     scene_since_ = 0;
     objects_.clear();
     broken_.clear();
+    held_breaks_.clear();
     remote_.clear();
     gone_.clear();
     went_.clear();
@@ -711,6 +731,7 @@ void WorldSync::Drain(std::uint64_t now_us) {
                 Break k;
                 k.got_us = now_us;
                 k.kept = (b->flags & proto::world_break::kept) != 0;
+                k.player = b->player_number;
                 broken_.emplace(b->hash, k);
                 // Our own take of the same small key that has not gone out
                 // yet: the key is already off our walk next to our Link (or
@@ -799,8 +820,28 @@ void WorldSync::Drain(std::uint64_t now_us) {
     }
 }
 
-void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out) {
+void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out, bool held) {
     if (o.sent_break || broken_.contains(o.hash)) {
+        return;
+    }
+    // fix-rock-midair-0140 (owner 12-10: thrown rocks break in mid air): our copy of an object another game was
+    // moving live broke here (the stand-in's own drop lands at once while the thrower's rock still flies). Sent at
+    // once it deleted the mover's rock in the air. So it is held (HeldBreaks): the mover's break, or its rest place
+    // (put down whole), drops it; else it is sent once the mover stopped, so a real hit here is never lost.
+    if (!held && !o.ours && o.followed_us != 0 && now_us - o.followed_us < kQuietUs) {
+        if (!held_breaks_.contains(o.hash)) {
+            Held h;
+            h.object = o;
+            h.at_us = now_us;
+            h.how = how;
+            if (const auto r = remote_.find(o.hash); r != remote_.end()) {
+                h.place_serial = r->second.place_serial;
+            }
+            held_breaks_.emplace(o.hash, std::move(h));
+            out.notes.push_back(Line("world: %016llx %s broken here while another player moves it (%s): held "
+                                     "until the mover says", o.hash, o.name, how));
+        }
+        o.sent_break = true;
         return;
     }
     o.sent_break = true;
@@ -834,6 +875,42 @@ void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out
         if (const auto w = owed_.find(placement); placement != 0 && w != owed_.end() && w->second.made) {
             out.token_keys.push_back(placement);
         }
+    }
+}
+
+void WorldSync::HeldBreaks(std::uint64_t now_us, Out& out) {
+    for (auto it = held_breaks_.begin(); it != held_breaks_.end();) {
+        const std::uint64_t hash = it->first;
+        Held& h = it->second;
+        if (broken_.contains(hash)) {
+            out.notes.push_back(Line("world: %016llx %s: the mover's break came: ours not sent%s", hash,
+                                     h.object.name, ""));
+            it = held_breaks_.erase(it);
+            continue;
+        }
+        const auto r = remote_.find(hash);
+        if (r != remote_.end() && r->second.place && r->second.place_serial != h.place_serial) {
+            // The mover put it down whole after our copy broke: the stand-in's drop broke ours, not a hit.
+            out.notes.push_back(Line("world: %016llx %s: the mover put it down whole: ours not sent%s", hash,
+                                     h.object.name, ""));
+            it = held_breaks_.erase(it);
+            continue;
+        }
+        const bool live = r != remote_.end() && !r->second.samples.empty() && now_us - r->second.got_us < kQuietUs;
+        if (live || now_us - h.at_us < kQuietUs) {
+            ++it;
+            continue;
+        }
+        // No break and no rest place from the mover once it stopped: our break was a real one (a hit here).
+        const bool here = std::any_of(objects_.begin(), objects_.end(),
+                                      [hash](const auto& e) { return e.second.hash == hash; });
+        const std::string how = h.how + ", held: the mover sent no break";
+        LocalBreak(h.object, now_us, how.c_str(), out, true);
+        if (const auto b = broken_.find(hash); b != broken_.end() && !here) {
+            b->second.seen_go = true;
+            b->second.gone_us = now_us;
+        }
+        it = held_breaks_.erase(it);
     }
 }
 
@@ -1123,6 +1200,9 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
         out.notes.push_back(
             Line("world: %016llx %s broken by another player: a one-time holder, deleted%s", o.hash, o.name,
                  " (its item was given there)"));
+        if (b.player != 0 && o.name.starts_with("Obj_Pot_")) {
+            out.notes.push_back(CoopSeen::Pot(o.name, "broken", b.player));  // proof line (#84)
+        }
         return;
     }
     if (o.faller) {
@@ -1162,6 +1242,9 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
         o.life_written_us = now_us;
         out.notes.push_back(Line("world: %016llx %s broken by another player%s", o.hash, o.name,
                                  o.life ? "" : " (no life: deleted after a wait)"));
+        if (b.player != 0 && o.name.starts_with("Obj_Pot_")) {
+            out.notes.push_back(CoopSeen::Pot(o.name, "broken", b.player));  // proof line (#84), once per break
+        }
         return;
     }
     // Still standing. Grass does not go when its life is 0; something with
@@ -1391,7 +1474,15 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
             out.notes.push_back(
                 Line("world: %016llx %s moved by another player%s", o.hash, o.name, ""));
         }
+        if (!o.following) {
+            o.seen_from = o.position;  // (a rest place with no moves before it: drawn as a jump, 0 ms)
+            o.seen_from_us = now_us;
+            o.seen_player = r != nullptr ? r->player : 0;
+        }
         o.following = true;
+        if (remote) {
+            o.followed_us = now_us;  // live moves only: a settling copy's breaks are ours to send at once
+        }
         o.rest = o.position;
         o.rest_rotation = o.rotation;
         o.quiet_until = now_us + kQuietUs;
@@ -1399,6 +1490,8 @@ void WorldSync::Move(Object& o, std::uint8_t self, std::uint64_t now_us,
     }
     if (o.following) {
         o.following = false;
+        SeenMove(o, now_us, out.notes);
+        o.seen_from_us = 0;
         o.rest = o.position;
         o.rest_rotation = o.rotation;
         o.quiet_until = now_us + kQuietUs;
@@ -1581,6 +1674,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         scene_since_ = now_us;
         objects_.clear();
         broken_.clear();
+        held_breaks_.clear();
         twins_said_ = false;
         remote_.clear();
         gone_.clear();
@@ -1835,6 +1929,9 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
                 gone_.push_back({o, now_us});
             }
         }
+        if (o.following) {
+            SeenMove(o, now_us, out.notes);  // taken while it fell (a keyed floor's 4 s, IsFallTaken)
+        }
         it = objects_.erase(it);
     }
     SettleOwed(now_us, out);
@@ -1890,6 +1987,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         it = gone_.erase(it);
     }
     std::erase_if(went_, [now_us](const auto& w) { return now_us - w.first > 4 * kGoneHoldUs; });
+    HeldBreaks(now_us, out);
     // Keys given back for locks opened twice (Drain and the walk above).
     out.key_refunds.insert(out.key_refunds.end(), refunds_.begin(), refunds_.end());
     refunds_.clear();

@@ -202,7 +202,7 @@ TEST_CASE("boss beaten: the shared quests' steps agree with CoopQuests (the step
     for (const BeatenSet& s : CoopBossBeaten::Sets()) {
         const CoopQuests::Quest* q = CoopQuests::Find(s.quest);
         if (q == nullptr) {
-            continue;  // SageOfWater, SageOfShadow, SageOfSpirit are not shared (coop_quests.cpp)
+            continue;  // Defeat_Ganon is not shared (coop_quests.cpp)
         }
         CAPTURE(s.quest_name);
         CHECK(std::string_view(q->name) == s.quest_name);
@@ -214,7 +214,7 @@ TEST_CASE("boss beaten: the shared quests' steps agree with CoopQuests (the step
         }
         ++checked;
     }
-    CHECK(checked == 5);
+    CHECK(checked == 8);  // and SageOfWater, SageOfShadow, SageOfSpirit since fix-quests-sage-sync
 }
 
 TEST_CASE("boss beaten: record") {
@@ -482,7 +482,7 @@ TEST_CASE("boss beaten: the host's older save, a boss alive in it: the Bools its
         // Once.
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kAway).empty());
     }
-    CHECK(shared == 5);  // Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia
+    CHECK(shared == 8);  // Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova
 }
 
 TEST_CASE("boss beaten: after the host's reset Gohma's warp goes, her intro stays") {
@@ -688,7 +688,7 @@ TEST_CASE("boss beaten: the host reloads before the warp: a guest in the boss ro
         }
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kNear, death).empty());  // once
     }
-    CHECK(shared == 5);
+    CHECK(shared == 8);
 }
 
 TEST_CASE("boss beaten: row 159, a host save that kept the kill or a boss beaten again leaves the guest's room") {
@@ -732,9 +732,6 @@ std::uint16_t Bit(std::uint8_t room) {
     return static_cast<std::uint16_t>(1u << room);
 }
 
-bool OwnQuest(const BeatenSet& s) {
-    return CoopQuests::Find(s.quest) == nullptr;
-}
 
 const Write* EnumWrite(const std::vector<Write>& w, std::uint32_t quest) {
     const auto it = std::find_if(w.begin(), w.end(), [&](const Write& x) { return x.is_enum && x.hash == quest; });
@@ -743,7 +740,7 @@ const Write* EnumWrite(const std::vector<Write>& w, std::uint32_t quest) {
 
 } // namespace
 
-TEST_CASE("boss beaten: BOSS_ALIVE, a boss whose quest is each game's own: quest and Bools back (row 159)") {
+TEST_CASE("boss beaten: BOSS_ALIVE, quests not shared (LICHII_COOP_QUESTS=0): quest and Bools back (row 159)") {
     // B #38: Morpha, Bongo Bongo and Twinrova (SageOfWater, SageOfShadow, SageOfSpirit: not in the host's
     // FLAG_RESET) stayed beaten in a guest's game while the host fought them again, and their rooms make the boss,
     // the warp and the container from that quest (romfs Logic: WaterTemple_Level_Room_23, ShadowTemple_Level_Room_
@@ -754,16 +751,13 @@ TEST_CASE("boss beaten: BOSS_ALIVE, a boss whose quest is each game's own: quest
         const BeatenSet* set = CoopBossBeaten::ForRoom(room);
         REQUIRE(set != nullptr);
         CAPTURE(set->boss);
-        if (!OwnQuest(*set)) {
-            continue;
-        }
-        ++own;
+        ++own;  // every boss's quest is each game's own with the quests off
         const std::string dungeon(CoopBoss::RoomByIndex(room)->scene);
         Flags f = BeatenThenReset(*set, set->step);
         bool runs = true;
         const std::function<bool(std::uint8_t)> death = [&](std::uint8_t r) { return r == room && runs; };
         Apply a;
-        a.HostAlive(Bit(room), Bit(room), true);
+        a.HostAlive(Bit(room), Bit(room), false);
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kNear, death).empty());  // our own death may still run
         runs = false;
         const std::vector<Write> w = a.Check(dungeon, true, {}, std::ref(f), kNear, death);
@@ -781,30 +775,30 @@ TEST_CASE("boss beaten: BOSS_ALIVE, a boss whose quest is each game's own: quest
         }
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kNear, death).empty());  // once
     }
-    CHECK(own == 3);  // Morpha, Bongo Bongo, Twinrova
+    CHECK(own == 8);  // Gohma .. Twinrova (Morpha, Bongo Bongo, Twinrova also with the quests on until fix-quests-sage-sync)
 }
 
 TEST_CASE("boss beaten: BOSS_ALIVE leaves a boss alive in ours, a quest gone on past it, a boss beaten again") {
     const BeatenSet* morpha = CoopBossBeaten::ForRoom(5);
     REQUIRE(morpha != nullptr);
-    REQUIRE(OwnQuest(*morpha));
+    // SageOfWater is shared since fix-quests-sage-sync (HostReset's): BOSS_ALIVE rewinds it with the quests off.
     const std::string water(CoopBoss::RoomByIndex(5)->scene);
     {  // alive in our save too: nothing
         Flags f = Alive(*morpha);
         Apply a;
-        a.HostAlive(Bit(5), Bit(5), true);
+        a.HostAlive(Bit(5), Bit(5), false);
         CHECK(a.Check(water, true, {}, std::ref(f), kAway).empty());
     }
     {  // our quest went on past the boss (the warp, the sage): ours stays
         Flags f = BeatenThenReset(*morpha, 0x12345678u);
         Apply a;
-        a.HostAlive(Bit(5), Bit(5), true);
+        a.HostAlive(Bit(5), Bit(5), false);
         CHECK(a.Check(water, true, {}, std::ref(f), kAway).empty());
     }
     {  // beaten again since (a proven death in the record): nothing goes back
         Flags f = BeatenThenReset(*morpha, morpha->step);
         Apply a;
-        a.HostAlive(Bit(5), Bit(5), true);
+        a.HostAlive(Bit(5), Bit(5), false);
         CHECK(a.Check(water, true, std::vector<std::uint8_t>{5}, std::ref(f), kAway).empty());
     }
     {  // the host's save has it beaten (known, not alive), or never read: nothing
@@ -832,7 +826,7 @@ TEST_CASE("boss beaten: BOSS_ALIVE leaves a boss alive in ours, a quest gone on 
     {  // Reset (out of the session) drops it
         Flags f = BeatenThenReset(*morpha, morpha->step);
         Apply a;
-        a.HostAlive(Bit(5), Bit(5), true);
+        a.HostAlive(Bit(5), Bit(5), false);
         a.Reset();
         CHECK(a.Check(water, true, {}, std::ref(f), kAway).empty());
     }

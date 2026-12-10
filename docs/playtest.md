@@ -17,6 +17,7 @@ Maintainer only, like the rest of `tools/autotest`: it needs two Hookshot test c
 | `live.py shot --session DIR [A\|B]` | A screenshot of each game (a PNG path). |
 | `live.py checkpoint --session DIR TAG` | Both games write the value of every flag in the shared dungeon and story lists (the module's `dump TAG` test command, next to its commands file; `CoopDungeon::Flags` and `CoopStory::Flags`, not the live-only or autogen lists), and a screenshot of each game is taken (`checkpoints/TAG-A.png`, `TAG-B.png`); all are kept as `checkpoints/TAG.json` with each game's status. The games dump one after the other, so a flag still on its way between them can differ in one checkpoint: a real desync still differs in the next one. |
 | `live.py stop --session DIR` | Ends the session: the watchdog quits both games, kills what did not quit and the server, and lets the lane lock go. |
+| `live.py client --session DIR start\|stop [--name p3]` | A third player: `start` runs a `coop_test` client (`tools/coop_test`, built beside the session's server) that joins the session's server with the session's join password as a player of that name and sends presence; it has no game and no bridge. `stop` makes it leave, so `stop` then `start` in the middle of a fight is a leave and a join. Up to 4 at once; each needs the server up (`server start` first after a `server stop`). The session's end ends them. MCP tool `client`. |
 | `tools/autotest/desync_check.py DIR` | Compares the checkpoints in order: the first tag where the two games' shared flags differ, and which flags, with the checkpoint's shots. Exit 0 every checkpoint compared and agrees, 1 desync, 2 nothing compared (no checkpoint, or none with both games' flags), 3 incomplete (one could not be compared). A plain script, no judgment. |
 | `tools/autotest/mcp_playtest.py --session DIR` | An MCP server (stdio, standard library only) with the tools `state`, `act`, `shot`, `checkpoint` and `desync_check`, so Claude Code calls them by name. |
 
@@ -388,6 +389,19 @@ Then it asks both games to quit, kills what is still running 15 s later and the 
 `watchdog.json` in the session folder says why and what happened. Commands on an ended session are refused. A
 watchdog killed outright cannot clean up, but the lock names its pid, so the lock is stale as soon as it is gone.
 Without `--lane` the same watchdog runs (the end rules and the clean-up), with no lock.
+
+What else counts as a tester command: any request a script or a tool sends to a game of the session on its control
+pipe (`hookshot.Bridge`) or its play-test port (`playtest_client.Client`, also the raw one) restarts the idle clock
+(`tools/autotest/session_activity.py`: `start` names the session as the owner of each game's bridge in the temp
+folder, a request touches its `active` file at most every 2 s, the close removes the names). A raw bridge client no
+longer lets the watchdog quit both games. A third player (`client`) is not a game: its end alone never ends the
+session.
+
+What a session keeps for the games and the server it starts again: the boot A script's `#! switches` (both games,
+for `relaunch`) and `#! server` arguments (for `server start` after `server stop`), as well as `--env`. At the end
+of a session on a lane (not with `--no-restore`) the lane games' co-op files are put back to the known set as at a
+boot (`lane_files.py`: a `/difficulty` or menu pick, `coop-options.ini`, a kept `coop.ini` server line); what was
+there is kept in `lane-kept-close-A` / `-B` in the session folder.
 
 The lane rules still hold: one game run at a time on the lane, only in a slot the coordinator gave, no local builds
 or tests while it runs.
