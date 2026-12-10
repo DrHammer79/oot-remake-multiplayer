@@ -131,6 +131,12 @@ or 30 days, then kept in `held\`. Refused by the bot (400, 404, 405, 411, 413, 4
 result is one line in `logs\problem-send\result.txt`, and the next start shows it (`Last: Problem report sent to the
 Squadala! team (report #N): ...`). The queue: `logs\problem-send\<date>-<report id>.zip`.
 
+**The crash ask on the title.** After a crash the game's title asks the player once to send it with `/bugreport`
+(`hookshot/src/coop_problem_ask.h`). A crash record the kit has sent (the bot took the zip that held it) is listed in
+`<game>\bug-reports\coop-sent.txt`, and the title does not ask about it: the team has it already. With sending off that
+file is never written and the ask is as before. A game started again before the upload finished (about 20 s after the
+crash, longer without network) still asks.
+
 **The note (Linux kit).** After a game whose report holds a crash record (a crash or a load that never ended), and
 after a warnings-only report at most once a day, `problem_report.py after-game` starts that report's upload first (in
 its own process) and then, on a desktop, shows a small box (`zenity`, else `kdialog`): "What happened? (optional)".
@@ -144,12 +150,6 @@ first line `Squadala! problem report: player note for report <report id>`, the k
 text as `Note: ` lines of 200 characters at most; the gate checks it as any zip. Turn the box off or on:
 `bash start-squadala.sh --problem-reports note-off` (`note-on`); sending off means no box either. The setting is
 `"note"` in `logs/problem-send.json` (`"note_day"`: the last day a warnings-only report asked).
-
-**The crash ask on the title.** After a crash the game's title asks the player once to send it with `/bugreport`
-(`hookshot/src/coop_problem_ask.h`). A crash record the kit has sent (the bot took the zip that held it) is listed in
-`<game>\bug-reports\coop-sent.txt`, and the title does not ask about it: the team has it already. With sending off that
-file is never written and the ask is as before. A game started again before the upload finished (about 20 s after the
-crash, longer without network) still asks.
 
 **A load that never ends (black-01112).** Row 242's black world was a mod's model naming textures no folder had: the
 game waited for them for good and nothing said so. Now, solo and co-op, the module watches the game's own scene load
