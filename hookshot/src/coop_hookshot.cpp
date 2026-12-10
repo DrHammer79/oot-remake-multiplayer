@@ -1167,6 +1167,10 @@ void NativeTags(void* ctx) {
 void RunCalls(void* ctx) {
     BridgeGuest guest;
     HoldBodies();  // row 469
+    // fix-form-held-pack-0141 (row 576): a form swap refused because the pack is held (solo too): the chat says why.
+    if (CoopEnemyFormsGame::TakeHeldRefusal()) {
+        if (CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr) r->SayHeld();
+    }
     CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
