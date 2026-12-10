@@ -53,7 +53,8 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   a ball sent back into a copy Phantom Ganon or Ganondorf) asks the boss over at most every 8 s
   (`boss_hitter_cooldown_us`), counted from the last change that was no turn (`Object::hitter_changed_at`): with a
   turn at every attack, a count from every change refused nearly every stun.
-- The difficulty scales by the number of players (2 players: boss life 200%, damage 120%).
+- The difficulty scales by the number of players (2 players: boss life 160%, damage 105%), fixed at the boss's first hit
+  for the players then in the boss room ([protocol.md](protocol.md), `BOSS_DIFFICULTY`).
 - **A life refill (a phase change) is everyone's at once** (fix-boss-refill-hits, #150 tail): the owner's game alone
   judges the boss's life; every other game holds its copy at life 1 or more and sends its hits to the owner. When the
   owner's boss refills, each copy that has less takes the refilled life through its own Life step (never a write).

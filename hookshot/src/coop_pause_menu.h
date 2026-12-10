@@ -31,7 +31,7 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
                   // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
                   // out, Shared items, Difficulty
-                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty,
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty, kCustomDifficulty,
                   // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
                   // title, kFind is the list of one kind (Games near you or Public games: find_online_).
@@ -57,7 +57,7 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
-// "down-but-not-out", "shared-items", "difficulty", and P2's "address", "find-options" (words with '-': the test
+// "down-but-not-out", "shared-items", "difficulty", P2's "address", "find-options", and "custom-difficulty" (words with '-': the test
 // parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
@@ -81,18 +81,17 @@ inline constexpr const char* kSkipTitleNotes[] = {"Skip title screen is on.", "H
 // A game's name on a title row that has `rest` bytes after it ("1/4  Public", " asks for a password"), so the row's own
 // words are never the part cut: "room (host)" when it fits, else without " (host)", else the name cut, "..." at its end.
 std::string TitleGameName(const std::string& name, const std::string& host, std::size_t rest);
-// The Host page's Difficulty row (docs/play-online.md "Difficulty"): Automatic, Easy, Normal, Hard, Custom, in
-// that order (0-4), as the host's choice shows it, and the choice at one of them. Custom from another starts at the
-// values in force, so the sliders open where the game is.
+// The Host page's Level row (docs/play-online.md "Difficulty"): Easy, Normal, Hard, Custom, in that order (0-3),
+// as the host's choice shows it, and the choice at one of them ("Scale with players" is its own row). Custom from
+// another starts at that level's values, so the sliders open where it was.
 // (protocol types only here: coop_difficulty.h uses std::max, which a file with windows.h before this one breaks)
-constexpr int kDifficultyRows = 5;
+constexpr int kDifficultyRows = 4;   // the Level row: Easy, Normal, Hard, Custom
 // The Find a game page (Hookshot's menu, F1) lists this many games a page, under a "Page  < 2/3 >" row that Left and
 // Right (or A) turn, round (row 264, coop_list_pages.h: every game list pages; none runs on under the menu's scroll).
 // The title's own Join list pages on its buttons instead (CoopTitleNative::LookFor).
 inline constexpr int kFindPerPage = 8;
 int DifficultyIndex(const coop::protocol::DifficultyChoice& choice);
-coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now,
-                                              const coop::protocol::DifficultyValues& in_force, int index);
+coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now, int index);
 // The session's difficulty as CoopDifficulty::Get says it (its State, field for field).
 struct DifficultyState {
     bool connected = false;   // in a session, and the server has said its difficulty
@@ -431,9 +430,10 @@ private:
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
-        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kOriginal,
+        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kDamageTaken, kOriginal,
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
-        kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
+        kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
+        kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
         kLocalGames, kLocalStart, kLocalLayout, kLocalFit,
         kSeedYes, kSeedNo, kSeedOk,
@@ -537,6 +537,8 @@ private:
     coop::protocol::DifficultyChoice DifficultyShown() const;
     coop::protocol::DifficultyValues DifficultyValuesShown() const;
     void DifficultyLines(std::vector<Line>& out) const;
+    void CustomDifficultyLines(std::vector<Line>& out) const;
+    Page custom_from_ = Page::kDifficulty;   // where Custom values was opened (B goes back there)
     // Whether this player's Difficulty rows change something: the host's in the session, or the next lobby's while
     // in none (a guest's and a joining game's are read only).
     bool DifficultyEditable() const;

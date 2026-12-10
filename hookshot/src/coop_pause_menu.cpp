@@ -312,8 +312,8 @@ const std::vector<Command>& Commands() {
         // Difficulty (docs/play-online.md "Difficulty"; lichii/hook/coop_difficulty.cpp ParseCommand).
         {"/difficulty", "Says the difficulty in this game: enemies' life, the damage they deal and how many there are."},
         {"/difficulty hard",
-         "The host only: auto, easy, normal or hard, for everyone. Auto: more as more players join. The same as "
-         "Difficulty in Co-op settings while you host."},
+         "The host only: easy, normal or hard, for everyone; /difficulty scale on or off: whether it grows with the "
+         "players. The same as Difficulty in Co-op settings while you host."},
         {"/difficulty custom 150 125 200",
          "The host only: your own values in percent: life 25 to 500, damage 25 to 400, enemies 100 to 300, in steps "
          "of 25."},
@@ -352,21 +352,14 @@ std::vector<std::string> MicChoices(const std::vector<std::string>& listed, cons
 }
 
 int DifficultyIndex(const CoopDifficulty::Choice& choice) {
-    if (choice.auto_scale) {
-        return 0;
-    }
-    return 1 + std::clamp(static_cast<int>(choice.preset), 0, kDifficultyRows - 2);   // (easy 0 ... custom 3)
+    return std::clamp(static_cast<int>(choice.preset), 0, kDifficultyRows - 1);   // (easy 0 ... custom 3)
 }
 
-CoopDifficulty::Choice DifficultyAt(const CoopDifficulty::Choice& now, const CoopDifficulty::Values& in_force,
-                                    int index) {
+CoopDifficulty::Choice DifficultyAt(const CoopDifficulty::Choice& now, int index) {
     index = ((index % kDifficultyRows) + kDifficultyRows) % kDifficultyRows;
-    if (index == 0) {
-        return CoopDifficulty::WithAuto(now, true);
-    }
-    const auto preset = static_cast<CoopDifficulty::Preset>(index - 1);
+    const auto preset = static_cast<CoopDifficulty::Preset>(index);
     if (preset == CoopDifficulty::Preset::custom && DifficultyIndex(now) != index) {
-        return CoopDifficulty::WithSlider(now, in_force, CoopDifficulty::Slider::hp, 0);   // (custom: where it is now)
+        return CoopDifficulty::WithSlider(now, CoopDifficulty::Slider::hp, 0);   // (custom: from the level before)
     }
     return CoopDifficulty::WithPreset(now, preset);
 }
@@ -432,6 +425,7 @@ const char* PageWord(Page page) {
     case Page::kDifficulty: return "difficulty";
     case Page::kAddress: return "address";
     case Page::kFindOptions: return "find-options";
+    case Page::kCustomDifficulty: return "custom-difficulty";
     }
     return "unknown";
 }
@@ -823,6 +817,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
                        "Joins your last friend's game again by itself: a few seconds after the game starts, and when "
                        "the connection drops without you leaving. Off: you join again yourself."});
+        out.push_back({Choice("Damage taken", std::to_string(options_.damage_taken) + "%"), Act::kDamageTaken,
+                       "How much of an enemy's hit your own Link takes. Only yours: nobody else changes."});
         out.push_back({Choice("Password on this network", options_.same_network_open ? "Not needed" : "Needed"),
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
@@ -935,7 +931,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({PageRow("Map", options_.map_players ? "On" : "Off"), Act::kOpenSetMap, "Players and their names on the map."});
         out.push_back({PageRow("Hosting", std::to_string(options_.max_players) + " players"), Act::kOpenSetHosting,
                        "What your next game uses when you host: players, room name, port, relay, the network password."});
-        out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game and Auto-rejoin."});
+        out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game, Auto-rejoin and Damage taken."});
         break;
     case Page::kYourGame:
         YourGameLines(out, host || (session_.by_launcher && session_.hosting));
@@ -979,6 +975,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back(relay);
         break;
     }
+    case Page::kCustomDifficulty:
+        CustomDifficultyLines(out);
+        break;
     case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: {
         // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
         // the design's order; Down but not out, Shared items and Difficulty are its child pages
@@ -1012,7 +1011,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "A downed player waits for a revive instead of falling: on or off, the bleed-out time, the "
                        "revive hold and the hearts a revive gives."});
         out.push_back({PageRow("Difficulty", difficulty.empty() ? std::string() : difficulty.front().row.value),
-                       Act::kOpenDifficulty, "How tough the enemies are: Automatic, Easy, Normal, Hard or Custom."});
+                       Act::kOpenDifficulty, "How tough the enemies are: Easy, Normal, Hard or Custom, scaled with the players or not."});
         take({Act::kRace, Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
                        "What the players share: Gold Skulltulas and floor switches."});
@@ -1302,7 +1301,8 @@ bool Menu::BackLeaves() const {
     case Page::kYourGame: case Page::kInvite: case Page::kConnection: case Page::kRules: case Page::kQuestion:
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
     case Page::kSetGame:
-    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty: return true;
+    case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
+    case Page::kCustomDifficulty: return true;
     }
     return true;
 }
@@ -1419,6 +1419,7 @@ void Menu::Open(Page page) {
     case Page::kDownButNotOut: Open(Page::kRules); Decide(Act::kOpenDownButNotOut); return;
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
+    case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
     Go(Page::kMain, act);
@@ -2014,6 +2015,7 @@ bool Menu::Press(Input input) {
         case Page::kDownButNotOut: Go(Page::kRules, Act::kOpenDownButNotOut); break;
         case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
+        case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
@@ -2175,6 +2177,11 @@ void Menu::Decide(Act act) {
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
     case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
     case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
+    case Act::kDifficultyNow: break;   // (read only: the values in force)
+    case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
+        custom_from_ = page_;
+        Go(Page::kCustomDifficulty);
+        break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
@@ -2367,14 +2374,18 @@ void Menu::Decide(Act act) {
     case Act::kNgPlus:
     case Act::kSaveSet:
     case Act::kDifficulty:
+    case Act::kDifficultyScale:
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
     case Act::kDifficultyCount:
+    case Act::kDifficultyBossLife:
+    case Act::kDifficultyBossDamage:
     case Act::kCharChild:
     case Act::kCharAdult:
     case Act::kLocalLayout:
     case Act::kLocalFit:
     case Act::kLocalGames:
+    case Act::kDamageTaken:
         Change(act, 1);
         break;
     case Act::kVoice:
@@ -2546,6 +2557,10 @@ void Menu::Change(Act act, int step) {
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kDamageTaken:
+        options_.damage_taken = CoopDifficulty::DamageTakenStep(options_.damage_taken, step < 0 ? -1 : 1);
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kOriginal:
         options_.original_game = step > 0 ? true : step < 0 ? false : !options_.original_game;
         request_ = Request{Request::Kind::kSave, {}};
@@ -2611,23 +2626,30 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSaveSet, mp_saves_ ? "multiplayer" : "solo"};
         break;
     case Act::kDifficulty:
+    case Act::kDifficultyScale:
     case Act::kDifficultyLife:
     case Act::kDifficultyDamage:
-    case Act::kDifficultyCount: {   // (the host's: the server says it to everyone, the chat says it then; with no
+    case Act::kDifficultyCount:
+    case Act::kDifficultyBossLife:
+    case Act::kDifficultyBossDamage: {   // (the host's: the server says it to everyone, the chat says it then; with no
                                     // session the next lobby's, kept at once)
         if (!DifficultyEditable()) {
             break;
         }
         const CoopDifficulty::Choice now = DifficultyShown();
-        const CoopDifficulty::Values in_force = DifficultyValuesShown();
         const int way = step < 0 ? -1 : 1;
         const CoopDifficulty::Choice next =
-            act == Act::kDifficulty ? DifficultyAt(now, in_force, DifficultyIndex(now) + way)
-            : CoopDifficulty::WithSlider(now, in_force,
-                                         act == Act::kDifficultyLife     ? CoopDifficulty::Slider::hp
-                                         : act == Act::kDifficultyDamage ? CoopDifficulty::Slider::damage
-                                                                         : CoopDifficulty::Slider::count,
-                                         way);
+            act == Act::kDifficulty ? DifficultyAt(now, DifficultyIndex(now) + way)
+            : act == Act::kDifficultyScale
+                ? CoopDifficulty::WithAuto(now, step > 0 ? true : step < 0 ? false : !now.auto_scale)
+            : CoopDifficulty::WithSlider(
+                  now,
+                  act == Act::kDifficultyLife         ? CoopDifficulty::Slider::hp
+                  : act == Act::kDifficultyDamage     ? CoopDifficulty::Slider::damage
+                  : act == Act::kDifficultyBossLife   ? CoopDifficulty::Slider::boss_hp
+                  : act == Act::kDifficultyBossDamage ? CoopDifficulty::Slider::boss_damage
+                                                      : CoopDifficulty::Slider::count,
+                  way);
         if (!(next == now)) {
             difficulty_wish_ = next;
             request_ = Request{Request::Kind::kDifficulty, CoopDifficulty::FormatChoice(next)};
@@ -3028,6 +3050,7 @@ View Menu::view() const {
     case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
+    case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:   // (P2: the pause Join's two lists say which; the title's page stays Browse games)
@@ -3126,10 +3149,9 @@ void Menu::SetDifficulty(const DifficultyState& state, int players) {
     // (the host's change stays shown until the server says it, or the session is no longer the host's)
     if (difficulty_wish_) {
         const CoopDifficulty::Choice& w = *difficulty_wish_;
-        const bool said = state.choice.auto_scale == w.auto_scale &&
-                          (w.auto_scale || (state.choice.preset == w.preset &&
-                                            (w.preset != CoopDifficulty::Preset::custom ||
-                                             state.values == coop::protocol::clamp_difficulty(w.custom))));
+        const bool said = state.choice.auto_scale == w.auto_scale && state.choice.preset == w.preset &&
+                          (w.preset != CoopDifficulty::Preset::custom ||
+                           state.choice.custom == coop::protocol::clamp_difficulty(w.custom));
         // (not in a session: the next lobby's, kept by the module at once; a host's wish is kept the same way, so
         // one that the session's end overtook is said there too)
         const bool lobby_said = !state.connected && state.next == w;
@@ -3155,11 +3177,11 @@ bool Menu::DifficultyEditable() const {
     return difficulty_.connected ? difficulty_.can_edit : !InSession();
 }
 
-// The Difficulty rows: the host's choice with its arrows (and Custom's three sliders), or the guest's, read only.
+// The Difficulty rows: the host's choice with its arrows (and Custom's own page), or the guest's, read only.
 void Menu::DifficultyLines(std::vector<Line>& out) const {
-    static const char* const kNames[kDifficultyRows] = {"Automatic", "Easy", "Normal", "Hard", "Custom"};
+    static const char* const kNames[kDifficultyRows] = {"Easy", "Normal", "Hard", "Custom"};
     if (!difficulty_.connected && InSession()) {   // (joining, or a server that says none: the game as it is)
-        Row r = Choice("Difficulty", "Normal");
+        Row r = Choice("Level", "Normal");
         r.left = r.right = false;
         r.fixed = true;
         out.push_back({r, Act::kDifficulty, "This game's server does not say a difficulty: enemies as in the game."});
@@ -3175,33 +3197,67 @@ void Menu::DifficultyLines(std::vector<Line>& out) const {
         const std::string first = CoopI18n::Tr(now);
         return first + (first == now ? ". " : "。") + CoopI18n::Tr(rest);
     };
-    Row r = Choice("Difficulty", kNames[DifficultyIndex(shown)]);
+    Row r = Choice("Level", kNames[DifficultyIndex(shown)]);
+    Row scale = Choice("Scale with players", shown.auto_scale ? "On" : "Off");
+    scale.on = shown.auto_scale;
+    const char* scale_help =
+        "On: the level grows as more players join. Off: the level's own values, whoever joins or leaves.";
+    const bool guest = difficulty_.connected && !difficulty_.can_edit;
     if (!difficulty_.connected) {   // (no session: the lobby this player makes next starts with it)
         out.push_back({r, Act::kDifficulty,
                        help("For the game you host: everyone plays with it from the start, and the game lists show "
-                            "it. Automatic: more as more players join. Custom: your values on the rows below. "
-                            "Playing alone, enemies are as in the game.")});
-    } else if (!difficulty_.can_edit) {
+                            "it. Easy, Normal, Hard or Custom (your own values). Playing alone, enemies are as in "
+                            "the game.")});
+    } else if (guest) {
         r.left = r.right = false;
         r.fixed = true;
+        scale.left = scale.right = false;
+        scale.fixed = true;
+        scale_help = "Only the host can change it.";
         out.push_back({r, Act::kDifficulty, help("Only the host can change it.")});
-        return;
     } else {
         out.push_back({r, Act::kDifficulty,
                        help("For everyone in your game: enemies' life, the damage they deal and how many there are. "
-                            "Automatic: more as more players join. Custom: your own values on the rows below. Also "
-                            "/difficulty in the chat.")});
+                            "Easy, Normal, Hard or Custom (your own values). Also /difficulty in the chat.")});
     }
-    if (shown.auto_scale || shown.preset != CoopDifficulty::Preset::custom) {
-        return;
+    out.push_back({scale, Act::kDifficultyScale, scale_help});
+    const auto pair = [](std::uint16_t life, std::uint16_t damage) {
+        return std::to_string(life) + "% / " + std::to_string(damage) + "%";
+    };
+    if (difficulty_.connected) {   // (read only: what the game plays with now)
+        out.push_back({Action("In force: enemies", pair(values.hp_pct, values.damage_pct), true), Act::kDifficultyNow,
+                       help("Enemy life / damage now.")});
+        out.push_back({Action("In force: bosses", pair(values.boss_hp_pct, values.boss_damage_pct), true),
+                       Act::kDifficultyNow,
+                       "Boss life / damage now. A boss fight keeps the values it had at the boss's first hit."});
     }
-    const auto percent = [](std::uint16_t v) { return std::to_string(v) + "%"; };
-    out.push_back({Choice("Enemy life", percent(values.hp_pct)), Act::kDifficultyLife,
-                   "How much life enemies and bosses have: 25% to 500% of the game's, in steps of 25."});
-    out.push_back({Choice("Enemy damage", percent(values.damage_pct)), Act::kDifficultyDamage,
-                   "How much damage enemies and bosses deal to players: 25% to 400% of the game's, in steps of 25."});
-    out.push_back({Choice("Enemies", percent(values.count_pct)), Act::kDifficultyCount,
-                   "How many enemies: 100% is the game's, 200% one more beside each, up to 300%, in steps of 25."});
+    if (shown.preset == CoopDifficulty::Preset::custom && !guest) {
+        out.push_back({PageRow("Custom values", ""), Act::kOpenCustomDifficulty,
+                       "Your own values: enemy life, damage and number, and boss life and damage."});
+    }
+}
+
+// The Custom values page: the level's own values (before the scaling).
+void Menu::CustomDifficultyLines(std::vector<Line>& out) const {
+    const CoopDifficulty::Values level = coop::protocol::level_difficulty(DifficultyShown());
+    const auto row = [this, &out](const char* name, std::uint16_t v, Act act, const char* help) {
+        Row r = Choice(name, std::to_string(v) + "%");
+        if (!DifficultyEditable()) {
+            r.left = r.right = false;
+            r.fixed = true;
+        }
+        out.push_back({r, act, help});
+    };
+    row("Enemy life", level.hp_pct, Act::kDifficultyLife,
+        "How much life enemies have: 25% to 500% of the game's, in steps of 25.");
+    row("Enemy damage", level.damage_pct, Act::kDifficultyDamage,
+        "How much damage enemies deal to players: 25% to 400% of the game's, in steps of 25.");
+    row("Enemies", level.count_pct, Act::kDifficultyCount,
+        "How many enemies: 100% is the game's, 200% one more beside each, up to 300%, in steps of 25.");
+    row("Boss life", level.boss_hp_pct, Act::kDifficultyBossLife,
+        "How much life bosses have: 25% to 500%. It follows Enemy life while the two are the same.");
+    row("Boss damage", level.boss_damage_pct, Act::kDifficultyBossDamage,
+        "How much damage bosses deal: 25% to 400%. It follows Enemy damage while the two are the same.");
 }
 
 void Menu::SetCharacterAges(bool shown, bool on, int child, int adult,
@@ -3412,7 +3468,7 @@ Page Menu::SettingsGroup(Act act) {
         return Page::kSetMap;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
         return Page::kSetHosting;
-    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin:
+    case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kDamageTaken:
         return Page::kSetGame;
     default:   // (Proximity voice chat, Microphone, Voice mode and the voice note)
         return Page::kSetVoice;
@@ -3445,6 +3501,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenDownButNotOut: return Page::kDownButNotOut;
     case Act::kOpenSharedItems: return Page::kSharedItems;
     case Act::kOpenDifficulty: return Page::kDifficulty;
+    case Act::kOpenCustomDifficulty: return Page::kCustomDifficulty;
     default: return std::nullopt;
     }
 }
