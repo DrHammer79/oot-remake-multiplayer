@@ -23,6 +23,7 @@
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
+#include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
 
 #include <algorithm>
 #include <atomic>
@@ -951,6 +952,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_aim{};  // LivePvpAimActor(): the same (row 382)
+    std::array<CoopStatus::Body, coop::protocol::kMaxPlayers + 1> aim_kind{};  // design-enemy-status-looks P0c: its kind
     // LivePvpParkedActors(): the same (row 433): every parked _Pvp body of a player, in slot order, the first kPvpParkedMax.
     std::array<std::array<std::uint64_t, kPvpParkedMax>, coop::protocol::kMaxPlayers + 1> pvp_parked_all{};
     // (LivePvpParkedActor keeps its one body as before: a spare never takes the parked twin's or donor's place there.)
@@ -1421,6 +1423,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (NativeShown(*t)) {
                             pvp_actors[slot.number] = slot.actor;
                             pvp_aim[slot.number] = slot.actor;  // row 382: drawn here, a target
+                            aim_kind[slot.number] = CoopStatus::Body::twin;
                         } else {
                             pvp_parked[slot.number] = slot.actor;
                             park_body(slot.number, slot.actor);
@@ -1484,7 +1487,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // reverted) the pick-up fell from main 42/sub 43 to 40/0 a few frames in (owner-final3 B 72055-72071).
                         // design-form-damage D3 step 1: a formed player's hidden body is no target; their Foe is
                         // (SetFormFoes, at the end of the calc).
-                        if (t->show != Show::hide) pvp_aim[pvp_owner] = slot.actor;
+                        if (t->show != Show::hide) {
+                            pvp_aim[pvp_owner] = slot.actor;
+                            aim_kind[pvp_owner] = donor ? CoopStatus::Body::donor : CoopStatus::Body::puppet;
+                        }
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -1581,8 +1587,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     // design-form-damage D3 step 1: a formed player's live Foe (CoopFormCopiesGame, PvP on) is their shown hit body and
     // their lock-on target; the _Pvp body that held the place is parked (CopyLives holds it, the lock-on lets go of it).
     for (std::size_t n = 1; n < pvp_actors.size(); ++n) {
-        const FoeBodies::Swap swap =
-            FoeBodies::Apply(form_foe_[n].load(std::memory_order_relaxed), pvp_actors[n], pvp_parked[n], pvp_aim[n]);
+        const std::uint64_t foe = form_foe_[n].load(std::memory_order_relaxed);
+        const FoeBodies::Swap swap = FoeBodies::Apply(foe, pvp_actors[n], pvp_parked[n], pvp_aim[n]);
+        if (foe != 0) aim_kind[n] = CoopStatus::Body::foe;
         if (swap.parked != 0) park_body(static_cast<std::uint8_t>(n), swap.parked);
     }
     NoCopyFrame(live, now_ms);  // row 469
@@ -1601,6 +1608,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         std::lock_guard lock(g_aim_mutex);
         for (std::size_t n = 0; n < aim_at.size(); ++n) {
             if (aim_at[n]) g_aim_shown[n] = ShownAt{*aim_at[n], std::max<std::uint64_t>(now_ms, 1)};
+        }
+    }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {
+        // design-enemy-status-looks P0c (U4): whether each kind of shown body has a Condition component (log only;
+        // read only when a player's shown body or its kind changes).
+        static CoopStatus::Bodies bodies;  // (the main director's frame only)
+        for (std::size_t n = 1; n < pvp_aim.size(); ++n) {
+            if (const auto line = bodies.Note(guest, static_cast<std::uint8_t>(n), pvp_aim[n],
+                                              pvp_aim[n] != 0 ? aim_kind[n] : CoopStatus::Body::none)) {
+                Say(*line);
+            }
         }
     }
     for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {

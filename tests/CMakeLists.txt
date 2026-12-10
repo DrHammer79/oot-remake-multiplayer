@@ -104,6 +104,7 @@ add_executable(coop_tests
   lichii/shop_sale_test.cpp
   lichii/chests_test.cpp
   lichii/colors_test.cpp
+  lichii/status_test.cpp
   lichii/dungeon_test.cpp
   lichii/platforms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_platforms.cpp
   lichii/counters_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_counters.cpp
