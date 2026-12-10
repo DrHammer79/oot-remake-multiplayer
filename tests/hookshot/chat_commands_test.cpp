@@ -3,6 +3,7 @@
 // is on the page, and every form on the page is one the game takes (row 226: /dbno and /difficulty were missing).
 
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <fstream>
 #include <map>
