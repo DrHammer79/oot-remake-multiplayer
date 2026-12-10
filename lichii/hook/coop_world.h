@@ -757,6 +757,12 @@ public:
     void Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>& out) const;
     // This actor's place is ours to decide: the enemy sharing must not place it.
     bool Places(std::uint64_t address) const { return objects_.contains(address); }
+    // fix-rock-midair-0140: our own Link moves this actor (carried or thrown): another game's life for it is not
+    // written (its copy broke on its own: a stand-in's drop lands before our throw does).
+    bool MovesHere(std::uint64_t address) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && it->second.ours;
+    }
     // Issue 194: Poses moves this actor (a world object, or a moved block's base anchor):
     // no event's partner, so its pose goes on while our Link is in an event.
     bool Follows(std::uint64_t address) const {
@@ -853,6 +859,9 @@ private:
         std::uint64_t sent_us = 0;
         coop::protocol::Vec3 sent_position{};
         bool following = false;            // another game's moves are placed
+        // fix-rock-midair-0140: the last walk another game's live move placed it. A break our copy shows this soon
+        // after is held (HeldBreaks): the mover's own game decides it first (its rock may still fly there).
+        std::uint64_t followed_us = 0;
         bool stirred = false;              // moved since the walk before
         bool roller = false;               // IsRoller: rolls on its own
         std::uint32_t place_seen = 0;      // the rest place we last took (Remote::place_serial)
@@ -892,7 +901,18 @@ private:
     // here: the placement key is the game's to write at the pickup, and it comes
     // in through the flag list.
     void Token(const coop::protocol::WorldBreak& b);
-    void LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out);
+    // `held`: a held break (HeldBreaks) going out now: no second hold.
+    void LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out& out, bool held = false);
+    // fix-rock-midair-0140: a break of our copy while another game moved it live waits here for the mover's word.
+    struct Held {
+        Object object;
+        std::uint64_t at_us = 0;
+        std::uint32_t place_serial = 0;  // the mover's rest places when it broke (Remote::place_serial)
+        std::string how;
+    };
+    // Drops a held break when the mover's break or a new rest place came; sends it once the mover stopped.
+    void HeldBreaks(std::uint64_t now_us, Out& out);
+    std::map<std::uint64_t, Held> held_breaks_;  // by placement hash, this scene
     void MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out);
     // One small key back to our game for a lock opened twice (marks `b`),
     // only against a drop of our own key count in the last kOwnDropUs (that

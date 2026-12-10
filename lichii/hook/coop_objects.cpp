@@ -3582,6 +3582,18 @@ public:
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
+            // fix-rock-midair-0140: a world object our own Link carries or throws keeps its life here: another game's
+            // life for it (the enemy sharing's owner, whose copy broke on its own) is not written into it mid-flight.
+            std::erase_if(writes, [this](const LifeWrite& w) {
+                if (w.hurt > 0 || w.heal || w.test_kill || !world_.MovesHere(w.address)) {
+                    return false;
+                }
+                if (static std::atomic<int> said{0}; said.fetch_add(1) < 20) {
+                    LOG_INFO(Core, "coop: world: {:#x} '{}': another game's life {} not written: our Link moves it "
+                                   "(fix-rock-midair-0140)", w.address, NameOf(w.address), w.life);
+                }
+                return true;
+            });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
             for (const u64 placement : world.token_keys) {
                 CoopWorld::QueueTokenKeys(placement);
