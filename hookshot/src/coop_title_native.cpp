@@ -38,6 +38,8 @@ std::string RowText(const CoopPauseMenu::Row& r) {
         // (a value that only says the row's own word again, "Join: Join", is left off)
         if (!value.empty() && (name.empty() || r.name.rfind(r.value, 0) != 0))
             tail = name.empty() ? value : CoopI18n::Tr(": ") + value;
+        // (native-tabs P6: a row that opens a page of its own reads as the tabs' do, its arrow after it)
+        if (r.kind == RowKind::kAction && r.right) tail += " >";
         break;
     }
     return FitRow(name, tail, kTextBytes);
@@ -129,7 +131,8 @@ std::vector<int> Shown(const CoopPauseMenu::View& v, int* at) {
 
 }  // namespace
 
-Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::HelpPager* pager, std::uint64_t now_ms) {
+Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::HelpPager* pager, std::uint64_t now_ms,
+             bool icons) {
     Look l;
     buttons = std::clamp(buttons, kButtons, kMaxButtons);
     const int per_page = buttons - 1;   // (the last button: Back)
@@ -169,7 +172,8 @@ Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::H
     // empty boxes, row 264)
     // A help longer than what is left of the line: a part at a time (CoopPauseTab::HelpPager), never cut with "..."
     // and never past the screen's edges (native-ui-audit: 159 letters in one line ran off both).
-    const std::string paged = CoopListPages::Line(l.page, l.pages, true);
+    // (native-tabs P6: with the footer's ZL and ZR keys shown, the page alone)
+    const std::string paged = CoopListPages::Line(l.page, l.pages, !icons);
     const std::string lead = paged.empty() || v.help.empty() ? paged : paged + "   ";
     const std::size_t lead_letters = (CoopTextFit::Halves(lead) + 1) / 2;
     std::string help;
@@ -184,6 +188,14 @@ Look LookFor(const CoopPauseMenu::View& v, int top, int buttons, CoopPauseTab::H
     }
     l.hint = Fit(lead + help, kHintBytes);
     return l;
+}
+
+unsigned KeysFor(const Look& l, bool list, bool typing) {
+    unsigned keys = kKeyA | kKeyB;
+    if (typing) return keys;
+    if (list) keys |= kKeyY;
+    if (l.pages > 1) keys |= kKeyZL | kKeyZR;
+    return keys;
 }
 
 float ColumnRaise(float lowest, float highest, float raised, float scale) {

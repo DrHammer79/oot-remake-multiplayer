@@ -88,7 +88,8 @@ namespace {
 // through HoodTrim (C4-4: row 278's Goron and Zora hood trims when cap_trim_hoods is on).
 bool IsGear(Part p) {
     return p != Part::tunic && p != Part::cap_trim && p != Part::cap_trim_hoods && p != Part::eyes &&
-           p != Part::hair && p != Part::link_gear && p != Part::link_vest && !CoopLook::IsCharacterPart(p);
+           p != Part::hair && p != Part::link_gear && p != Part::link_vest && !CoopLook::IsCharacterPart(p) &&
+           !CoopLook::IsHorsePart(p);   // (Epona: the model's params, CoopCharColours::HorseLook)
     // (row 316: Navi's parts are gear-painted, on texture rows of their own; Name says them last, only when set)
     // (look-link-cs: Link's leather is a gear-painted part; its textures are in the owner table (Owners). vest-link:
     // the vest is the TUNIC wardrobe's, as the Cap trim (its textures are tunic textures, green.bin: TunicPainted),

@@ -162,3 +162,40 @@ TEST_CASE("menu nav: another's list read at its page's refresh, trusted only whi
     r.Fill(7, {true, true}, -1);
     CHECK_FALSE(r.Trusted(7));                       // (no line picked)
 }
+
+TEST_CASE("menu nav: the stick is one held direction, as the d-pad (fix-owner7-stick-nav)") {
+    constexpr StickBits b{1, 2, 4, 8};   // up, down, left, right
+    StickDirs s;
+    CHECK(s.Bits(0, 0, b) == 0);
+    CHECK(s.Bits(0, 19999, b) == 0);                  // (not past the line yet)
+    CHECK(s.Bits(0, 20000, b) == 1);                  // (pushed: up)
+    CHECK(s.Bits(0, 15000, b) == 1);                  // (back under the line but past let go: still held, no new press)
+    CHECK(s.Bits(0, 12000, b) == 1);
+    CHECK(s.Bits(0, 11999, b) == 0);                  // (let go)
+    CHECK(s.Bits(0, 15000, b) == 0);                  // (not pushed again until past the line)
+    CHECK(s.Bits(0, -32767, b) == 2);                 // (down)
+    CHECK(s.Bits(0, 32767, b) == 1);                  // (flicked straight to up: up)
+    // a diagonal: the bigger axis only, and the held one stays until the other leads by kStickSwitchBy
+    StickDirs d;
+    CHECK(d.Bits(25000, 24000, b) == 8);              // (right)
+    CHECK(d.Bits(25000, 27000, b) == 8);              // (up leads by 2000 only: right stays)
+    CHECK(d.Bits(25000, 29001, b) == 1);              // (up leads by more: up)
+    CHECK(d.Bits(-30000, 10000, b) == 4);             // (up let go, left pushed)
+    // the press edges the Repeat sees: a stick resting at the line makes one press, never one a read
+    StickDirs e;
+    Repeat r;
+    int presses = 0;
+    for (int i = 0; i < 100; ++i) {
+        const std::int32_t y = i % 2 == 0 ? 20500 : 19500;   // (jitter across the line)
+        if ((r.Presses(e.Bits(0, y, b), 1000 + static_cast<std::uint64_t>(i), 3) & 3) != 0) ++presses;
+    }
+    CHECK(presses == 1);                              // (100 reads in 100 ms: under the repeat delay)
+}
+
+TEST_CASE("menu nav: the stick's directions as the d-pad's for the game") {
+    constexpr StickBits stick{1u << 17, 1u << 19, 1u << 16, 1u << 18}, dpad{1u << 13, 1u << 15, 1u << 12, 1u << 14};
+    CHECK(StickAsDpad(0, stick, dpad) == 0);
+    CHECK(StickAsDpad(1u << 17, stick, dpad) == (1u << 13));
+    CHECK(StickAsDpad((1u << 19) | (1u << 18) | 1u, stick, dpad) == ((1u << 15) | (1u << 14)));
+    CHECK(StickAsDpad(1u << 13, stick, dpad) == 0);   // (the d-pad's own bits are not the stick's)
+}

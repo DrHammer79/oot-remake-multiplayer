@@ -93,6 +93,11 @@ TEST_CASE("mods tab: the list shows each mod with its switch, and Left / Right s
     CHECK(v.rows[0].name.rfind("Restart needed: ", 0) == 0);
     tab.Press(Input::kRight);
     CHECK(tab.view().rows[RowNamed(tab.view(), "Big HUD 2")].on);
+    // native-tabs P4 (D4, N10): an On/Off box flips on either side: Right turns it off, Left on again
+    tab.Press(Input::kRight);
+    CHECK_FALSE(tab.view().rows[RowNamed(tab.view(), "Big HUD 2")].on);
+    tab.Press(Input::kLeft);
+    CHECK(tab.view().rows[RowNamed(tab.view(), "Big HUD 2")].on);
     CHECK_FALSE(tab.BackTaken());  // (Hookshot's menu is answered from it: coop_menu_handoff.h)
     CHECK_FALSE(tab.Press(Input::kBack));  // the list: the menu closes
 }
@@ -104,13 +109,15 @@ TEST_CASE("mods tab: a mod's page moves it and changes each kind of setting") {
     tab.Press(Input::kDecide);  // Big HUD's page
     CHECK(tab.on_mod_page());
     auto v = tab.view();
-    CHECK(v.rows[0].kind == RowKind::kHeading);
-    CHECK(v.rows[0].name == "Big HUD");
-    CHECK(RowNamed(v, "By someone, version 2") > 0);
+    // (native-tabs P4 review 1: the mod's name is the page's title in the left column, its By line the first line of
+    // its About: neither takes a slot of the sheet)
+    CHECK(v.title == "Big HUD");
+    for (const auto& r : v.rows) CHECK(r.kind != RowKind::kHeading);
+    CHECK(RowNamed(v, "By someone, version 2") < 0);
     // owner6: a one-page About is no row (A on it did nothing): the page opens on On, the description first in its help
     CHECK(RowNamed(v, "About") < 0);
     CHECK(v.rows[v.selected].name == "On");
-    CHECK(v.help == "Bigger hearts. Off: the game leaves this mod out from its next start.");
+    CHECK(v.help == "By someone, version 2\nBigger hearts. Off: the game leaves this mod out from its next start.");
 
     // owner6 (2026-12-09): no Move up / Move down rows (they did nothing a v4 game plays by)
     CHECK(RowNamed(tab.view(), "Move up") < 0);
@@ -271,22 +278,24 @@ TEST_CASE("mods tab: the host's value is locked, and co-op has its line") {
     REQUIRE(seed > 0);
     CHECK(v.rows[seed].fixed);
     CHECK(v.rows[seed].value == "HOST");
+    tab.Select(static_cast<std::size_t>(seed));
+    CHECK(tab.view().help == "The host sets this");   // (native-tabs P4, D7: the locked row says so where it stands)
     tab.Click(static_cast<std::size_t>(seed), 0);
     CHECK_FALSE(tab.typing());
-    CHECK(tab.view().gold == "In this co-op game the host sets this.");
+    CHECK(tab.view().gold == "The host sets this");
 }
 
-TEST_CASE("mods tab: the randomizer's row is its name and a Settings button that opens its page") {
+TEST_CASE("mods tab: the randomizer's row is its own On/Off box, A opens its page (native-tabs P4, B9)") {
     Mods m;
     Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
     m.loader->Refresh();
     Tab tab({m.loader.get(), nullptr, [] { return std::string("seed AB is ready"); }});
     tab.Show();
     auto v = tab.view();
-    const int row = RowNamed(v, "OoT Remake Randomizer");  // no version, no Off / On
+    const int row = RowNamed(v, "OoT Remake Randomizer");  // no version; its switch is its own "Randomizer" setting
     REQUIRE(row >= 0);
-    CHECK(v.rows[row].kind == RowKind::kAction);
-    CHECK(v.rows[row].value == "Settings");
+    CHECK(v.rows[row].kind == RowKind::kToggle);
+    CHECK(v.rows[row].value.empty());
     CHECK_FALSE(v.rows[row].fixed);
     CHECK(RowNamed(v, "Randomizer: seed AB is ready") < 0);
     CHECK(v.rows[RowNamed(v, "Big HUD 2")].kind == RowKind::kToggle);  // the other mods keep their switch
@@ -297,11 +306,20 @@ TEST_CASE("mods tab: the randomizer's row is its name and a Settings button that
         return false;
     };
     const bool was_on = rando_on();
-    tab.Click(static_cast<std::size_t>(row), 1);  // the value's half: the button too, no switch
+    const auto switch_on = [&] { return m.loader->Value(CoopRando::kId, "on") == "1"; };
+    const bool sw_was = switch_on();
+    CHECK(v.rows[row].on == sw_was);
+    tab.Click(static_cast<std::size_t>(row), 1);  // the value's half: flips the switch, stays on the list
+    CHECK_FALSE(tab.on_mod_page());
+    CHECK(switch_on() != sw_was);
+    CHECK(rando_on() == was_on);   // (the mod itself stays on: only its switch setting)
+    tab.Select(static_cast<std::size_t>(row));
+    tab.Press(Input::kLeft);      // Left flips it back
+    CHECK(switch_on() == sw_was);
+    tab.Click(static_cast<std::size_t>(row), 0);  // the name: its page
     CHECK(tab.on_mod_page());
-    CHECK(rando_on() == was_on);
     v = tab.view();
-    CHECK(RowNamed(v, "Randomizer: seed AB is ready") > 0);
+    CHECK(RowNamed(v, "Randomizer: seed AB is ready") >= 0);   // (the page's first row: the title is the left column's)
     const int sw = RowNamed(v, "Randomizer");
     REQUIRE(sw > 0);
     CHECK(v.rows[sw].kind == RowKind::kToggle);
@@ -310,10 +328,36 @@ TEST_CASE("mods tab: the randomizer's row is its name and a Settings button that
     CHECK_FALSE(tab.on_mod_page());
     CHECK_FALSE(tab.BackTaken());
     tab.Select(static_cast<std::size_t>(row));
-    CHECK(tab.Press(Input::kRight));  // Left / Right on the button change nothing
+    CHECK(tab.Press(Input::kRight));  // Right flips it, the list stays
     CHECK_FALSE(tab.on_mod_page());
+    CHECK(switch_on() != sw_was);
     CHECK(tab.Press(Input::kDecide));  // A: its page
     CHECK(tab.on_mod_page());
+}
+
+TEST_CASE("mods tab: as a guest the randomizer's row is fixed and says the host sets it (native-tabs P4 review 2)") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    m.loader->SetHostValues(std::vector<CoopMods::SharedValue>{{CoopRando::kId, "on", "1"}});
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "OoT Remake Randomizer");
+    REQUIRE(row >= 0);
+    CHECK(v.rows[row].kind == RowKind::kToggle);
+    CHECK(v.rows[row].fixed);   // (looks locked, as the Enemy forms row and a locked setting)
+    tab.Select(static_cast<std::size_t>(row));
+    v = tab.view();
+    REQUIRE(v.selected == row);
+    CHECK(v.help == "The host sets this");
+    const std::string before = m.loader->Value(CoopRando::kId, "on");
+    tab.Press(Input::kRight);   // (no change: the host's)
+    CHECK(m.loader->Value(CoopRando::kId, "on") == before);
+    CHECK(tab.view().gold == "The host sets this");
+    CHECK(tab.Press(Input::kDecide));   // A still opens its page
+    CHECK(tab.on_mod_page());
+    CHECK(tab.view().title == "OoT Remake Randomizer");
 }
 
 // Row 447 (Deeder): a ~700-character OOTRR settings string was refused ("longer than this setting takes (400)").
@@ -327,7 +371,7 @@ TEST_CASE("mods tab: row 447 - a long OOTRR settings string is pasted whole and 
         m.loader->Refresh();
         Tab tab({m.loader.get(), nullptr, nullptr});
         tab.Show();
-        tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")), 1);
+        tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")), 0);
         REQUIRE(tab.on_mod_page());
         const int row = RowNamed(tab.view(), "Settings string");
         REQUIRE(row > 0);
@@ -580,14 +624,13 @@ TEST_CASE("mods tab: a mod's title, settings and text are its author's own words
     for (const auto& r : v.rows) CHECK(r.own_name);
     tab.Press(Input::kDecide);  // Big HUD's page
     v = tab.view();
-    bool heading = false, caption = false, text = false;
+    bool caption = false, text = false;
+    CHECK(v.title == "Big HUD");   // (its author's own name as the page's title, never looked up in the table)
     for (const auto& r : v.rows) {
-        if (r.kind == RowKind::kHeading && r.name == "Big HUD") heading = r.own_name;
         if (r.name == "Size") caption = r.own_name && r.own_value;
         if (r.name == "Label") text = r.own_name && r.own_value;
         if (r.name == "On" || r.name == "Settings") CHECK_FALSE(r.own_name);   // (the tab's own words)
     }
-    CHECK(heading);
     CHECK(caption);
     CHECK(text);
 }
@@ -615,7 +658,7 @@ TEST_CASE("mods tab (row 355 d): the row picked stays picked when the randomizer
     CHECK(tab.view().selected == sw);
     status = "seed JQT2YXCT (default) is built now";   // (the note comes, above the rows)
     v = tab.view();
-    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") > 0);
+    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") >= 0);
     const int moved = RowNamed(v, "Randomizer");
     CHECK(moved == sw + 1);
     CHECK(v.selected == moved);   // (the cursor on it, not on the row now at its old place)
@@ -664,7 +707,7 @@ TEST_CASE("mods tab (row 355 d, review): a press that brings a note above the ro
     CHECK(tab.view().selected == other);
 }
 
-TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press only (rows 472 + 473)") {
+TEST_CASE("mods tab: Reset game, the list's last row, asks first on a question page (rows 472 + 473, native-tabs P4)") {
     Mods m;
     {   // (no OnReset: no row, the list as it was)
         Tab plain({m.loader.get(), nullptr, nullptr});
@@ -685,41 +728,54 @@ TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press
     v = tab.view();
     CHECK(v.help.find("Save first.") != std::string::npos);
     CHECK(v.confirm == "Reset");
-    // First press: asks, nothing reset.
+    // A: the question page, No, stay under the cursor; nothing reset, no "Press again".
     CHECK(tab.Press(Input::kDecide));
     v = tab.view();
     CHECK(resets == 0);
-    CHECK(v.rows[2].value == "Press again to confirm");
-    CHECK(v.gold == "Press again to reset the game. Back cancels.");
-    // Back cancels the ask (and does not close the menu); the next press asks again.
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].name == "Reset the game?");
+    CHECK(v.rows[0].kind == RowKind::kHeading);
+    CHECK(v.rows[1].name == "No, stay");
+    CHECK(v.rows[2].name == "Yes");
+    CHECK(v.selected == 1);
+    CHECK(v.help.find("Save first.") != std::string::npos);
+    CHECK(v.back == "Back");
+    CHECK(tab.on_mod_page());   // (the module: B goes back, it does not close the menu)
+    for (const auto& r : v.rows) CHECK(r.name.find("Press again") == std::string::npos);
+    // B is No: back on the Reset game row, nothing reset, the menu stays.
     CHECK(tab.BackTaken());
     CHECK(tab.Press(Input::kBack));
     CHECK(resets == 0);
-    CHECK(tab.view().rows[2].value.empty());
+    v = tab.view();
+    CHECK(v.rows[v.selected].name == "Reset game");
     CHECK_FALSE(tab.BackTaken());
+    // No, stay: the same.
+    CHECK(tab.Press(Input::kDecide));
     CHECK(tab.Press(Input::kDecide));
     CHECK(resets == 0);
-    // Moving away cancels it too.
+    CHECK(tab.view().rows[tab.view().selected].name == "Reset game");
+    // Up never leaves the question for the heading; Down then A on Yes resets, once.
+    CHECK(tab.Press(Input::kDecide));
     CHECK(tab.Press(Input::kUp));
+    CHECK(tab.view().selected == 1);
     CHECK(tab.Press(Input::kDown));
-    CHECK(tab.view().rows[2].value.empty());
-    CHECK(tab.Press(Input::kDecide));
-    CHECK(resets == 0);
-    // The second press resets, once.
+    CHECK(tab.view().selected == 2);
     CHECK(tab.Press(Input::kDecide));
     CHECK(resets == 1);
-    CHECK(tab.view().rows[2].value.empty());
-    // A click: the first selects and asks, the second on it resets.
+    CHECK(tab.view().gold == "Resetting the game...");
+    CHECK(tab.view().rows[tab.view().selected].name == "Reset game");
+    // A click on the row asks; a click on Yes resets.
     tab.Click(2, 0);
     CHECK(resets == 1);
+    CHECK(tab.view().rows[0].name == "Reset the game?");
     tab.Click(2, 0);
     CHECK(resets == 2);
-    // Hiding the tab drops a first press.
+    // Hiding the tab drops the question.
     tab.Press(Input::kDecide);
     tab.Hide();
     tab.Show();
-    CHECK(tab.view().rows[2].value.empty());
-    tab.Press(Input::kDecide);
+    CHECK(tab.view().rows[2].name == "Reset game");
+    CHECK_FALSE(tab.BackTaken());
     CHECK(resets == 2);
     // A mod switched: the gold line names the reset.
     tab.Select(0);
@@ -742,6 +798,13 @@ TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no
     CHECK_FALSE(v.rows[row].on);                   // off by default
     CHECK_FALSE(v.rows[row].fixed);
     CHECK_FALSE(forms_on());
+    // native-tabs P4 (D1): its help is its whole About (it has no page with an About row), not only the first page
+    tab.Select(static_cast<std::size_t>(row));
+    for (const auto& r : m.loader->Rows()) {
+        if (r.id == CoopFormsSwitch::kId && !r.description.empty()) {
+            CHECK(tab.view().help.find(r.description) != std::string::npos);
+        }
+    }
     // A on it: on, and the tab stays on the list (no page with a second control)
     tab.Select(static_cast<std::size_t>(row));
     tab.Press(Input::kDecide);
@@ -764,7 +827,7 @@ TEST_CASE("mods tab (owner6): Enemy forms is one switch, its row on the list, no
     CHECK(v.rows[RowNamed(v, "Enemy forms")].on);
     tab.Select(static_cast<std::size_t>(RowNamed(v, "Enemy forms")));
     tab.Press(Input::kDecide);
-    CHECK(tab.view().gold == "In this co-op game the host sets this.");
+    CHECK(tab.view().gold == "The host sets this");
     m.loader->SetHostValues(std::nullopt);
     CHECK_FALSE(forms_on());   // (the player's own again)
 }
@@ -784,7 +847,7 @@ TEST_CASE("mods tab (owner6): the kit's own mods have no On row on their page, o
     tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")));
     tab.Press(Input::kDecide);
     REQUIRE(tab.on_mod_page());
-    CHECK(RowNamed(tab.view(), "On") > 0);
+    CHECK(RowNamed(tab.view(), "On") >= 0);
     CHECK(RowNamed(tab.view(), "Move down") < 0);
 }
 
@@ -912,4 +975,21 @@ TEST_CASE("mods tab (owner6 review): a fixed mod whose settings all have their o
     CHECK(PageText(v).find("Always on") != std::string::npos);
     REQUIRE(v.selected == RowNamed(v, "Tint"));
     CHECK(v.help == "Bluer still.");                               // (the setting keeps its own help)
+}
+
+TEST_CASE("mods tab (native-tabs P4): a mod's page spends no slot on a Settings heading") {
+    Mods m;
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "Big HUD 2")), 0);
+    REQUIRE(tab.on_mod_page());
+    const auto v = tab.view();
+    // (On + 5 settings: 6 rows, inside the sheet's 7 slots, so no ZL / ZR paging. The title is the left column's
+    // page title and the By line is in the About help (review 1); before P4 a Settings heading made it 9)
+    CHECK(v.rows.size() <= 7);
+    CHECK(v.rows.size() == 6);
+    CHECK(v.title == "Big HUD");
+    for (const auto& r : v.rows) CHECK_FALSE((r.kind == RowKind::kHeading && r.name == "Settings"));
+    CHECK(RowNamed(v, "On") >= 0);
+    CHECK(RowNamed(v, "Seed") > RowNamed(v, "On"));   // (the settings follow the On row)
 }

@@ -19,6 +19,7 @@
 #include "coop_event_shield.h"
 #include "coop_native_ui.h"
 #include "coop_pause_world_mode.h"
+#include "coop_log_quiet.h"
 #include "hos_coop_api.h"
 
 namespace CoopEventRun {
@@ -30,7 +31,8 @@ bool Read(std::uint64_t a, void* out, std::size_t n) {
     return g_api != nullptr && g_api->read != nullptr && g_api->read(a, out, n) != 0;
 }
 void Log(const std::string& line) {
-    if (g_api != nullptr && g_api->log != nullptr) g_api->log(line.c_str());
+    // (co-op's family: the crash report's filter skips the line, lichii/hook/coop_log_quiet.h CoopFamily)
+    if (g_api != nullptr && g_api->log != nullptr) g_api->log(CoopLogQuiet::CoopFamily(line).c_str());
 }
 std::uint64_t NowMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -131,6 +133,17 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     const bool kept = KeptNow();
     const bool member = (load || kept) ? true : IsMember(Read, x[0]);
     if (EventRunPlan(true, kind, site, member, load, kept) != Answer::refuse) return 0;
+    // Owner8 minimap: the game's system actors keep the game's pause (coop_event_run.h SystemActorName). An actor
+    // whose name cannot be read is refused as before (the walk's NPCs and enemies all have one).
+    if (std::string name; ReadActorName(Read, x[0], &name) && SystemActorName(name)) {
+        static std::mutex said_lock;
+        static std::set<std::string> said;
+        if (std::unique_lock lock(said_lock, std::try_to_lock); lock.owns_lock() && said.insert(name).second) {
+            Log("coop: event run: " + name + " keeps the game's pause (kind " + std::to_string(kind) +
+                ": a system actor; the HUD follows its event pause)");
+        }
+        return 0;
+    }
     refused = true;
     CoopEventShield::GateLive().store(true, std::memory_order_relaxed);
     CoopEventRefused::TheSet().Add(x[0]);  // phase 3: this actor is no part of the event (it follows its owner)

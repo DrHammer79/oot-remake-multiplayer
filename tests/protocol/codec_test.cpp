@@ -1759,6 +1759,61 @@ TEST_CASE("an ocarina note has its number, channel and layout") {
   CHECK(decode(bad, m) == Error::bad_value);
 }
 
+TEST_CASE("an ocarina sound has its number, channel and layout") {
+  CHECK(static_cast<int>(MessageType::ocarina_sound) == 141);
+  CHECK(channel_of(MessageType::ocarina_sound) == kChannelSession);
+  CHECK_FALSE(allowed_on_channel(MessageType::ocarina_sound, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::ocarina_sound));
+  CHECK(may_send(Sender::server, MessageType::ocarina_sound));
+  Message n = OcarinaSound{0, 32, ocarina_sound::start, 7};
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(set_sender(n, 3));
+  CHECK(sender_of(n) == 3);
+  const Bytes b = must_encode(OcarinaSound{0, 43, ocarina_sound::stop, 255});
+  REQUIRE(b.size() == kHeaderSize + 4);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<OcarinaSound>(back) == OcarinaSound{0, 43, ocarina_sound::stop, 255});
+  CHECK(decode(must_encode(OcarinaSound{0, 0, ocarina_sound::stop_all, 1}), back) == Error::none);
+  Bytes out;
+  CHECK(encode(OcarinaSound{0, 19, ocarina_sound::start, 0}, out) == Error::bad_value);   // a note: never
+  CHECK(encode(OcarinaSound{0, 64, ocarina_sound::start, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, 0, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, 4, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{0, 32, ocarina_sound::stop_all, 0}, out) == Error::bad_value);
+  CHECK(encode(OcarinaSound{17, 32, ocarina_sound::start, 0}, out) == Error::bad_value);
+  Bytes bad = must_encode(OcarinaSound{0, 32, ocarina_sound::start, 0});
+  bad[kHeaderSize + 1] = 4;  // a note number
+  Message m;
+  CHECK(decode(bad, m) == Error::bad_value);
+}
+
+TEST_CASE("an ocarina sound is skipped by a build without it (no version bump)") {
+  // A reader of protocol 21 as it was before OCARINA_SOUND: 141 was no type, so its dispatch reads the header and
+  // gives unknown_type ("skip it", codec.hpp), and the session goes on (the next message reads normally).
+  const Bytes b = must_encode(OcarinaSound{0, 32, ocarina_sound::start, 0});
+  const auto type = static_cast<std::uint16_t>(b[0] | (b[1] << 8));
+  CHECK(type == 141);
+  const auto old_decode = [](const Bytes& bytes, Message& out) {
+    if (bytes.size() < kHeaderSize) return Error::truncated;
+    const auto t = static_cast<std::uint16_t>(bytes[0] | (bytes[1] << 8));
+    if (t == 141) {
+      const auto length = static_cast<std::size_t>(bytes[2] | (bytes[3] << 8));
+      return length == bytes.size() - kHeaderSize ? Error::unknown_type : Error::truncated;
+    }
+    return decode(bytes, out);
+  };
+  Message old;
+  CHECK(old_decode(b, old) == Error::unknown_type);
+  CHECK(old_decode(must_encode(OcarinaNote{0, 4}), old) == Error::none);
+  CHECK(std::get<OcarinaNote>(old).note == 4);
+  // And this build skips a type in the Ocarina range it does not know yet (142, phase 4's bend).
+  Bytes future;
+  put_u16(future, 142);
+  put_u16(future, 0);
+  CHECK(decode_bytes(future) == Error::unknown_type);
+}
+
 TEST_CASE("a voice frame has its number, channel and layout") {
   CHECK(static_cast<int>(MessageType::voice_frame) == 420);
   CHECK(channel_of(MessageType::voice_frame) == kChannelVoice);
@@ -1879,6 +1934,24 @@ TEST_CASE("an emote has its number, channel and layout, and only a known range o
   CHECK(encode(Emote{0, 0}, out) == Error::bad_value);
   CHECK(encode(Emote{0, kMaxEmoteId + 1}, out) == Error::bad_value);
   CHECK(encode(Emote{17, 1}, out) == Error::bad_value);
+}
+
+TEST_CASE("a name change has its number, channel and layout, and holds a name") {
+  CHECK(static_cast<int>(MessageType::player_name) == 630);
+  CHECK(channel_of(MessageType::player_name) == kChannelSession);
+  CHECK(may_send(Sender::client, MessageType::player_name));
+  CHECK(may_send(Sender::server, MessageType::player_name));
+  Message n = PlayerName{0, "Zelda"};
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(set_sender(n, 7));
+  CHECK(sender_of(n) == 7);
+  Message back;
+  REQUIRE(decode(must_encode(PlayerName{16, "Zelda"}), back) == Error::none);
+  CHECK(std::get<PlayerName>(back) == PlayerName{16, "Zelda"});
+  Bytes out;
+  CHECK(encode(PlayerName{0, ""}, out) != Error::none);
+  CHECK(encode(PlayerName{0, std::string(kMaxNicknameChars + 1, 'a')}, out) != Error::none);
+  CHECK(encode(PlayerName{17, "a"}, out) != Error::none);
 }
 
 TEST_CASE("a player's look has its number, channel and layout, each part once") {
@@ -4370,4 +4443,56 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK_FALSE(set_sender(relayed, 2));
   CHECK(set_sender(relayed, 1));
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
+}
+
+TEST_CASE("object samples carry a root's orders to each of its parts, component 32 (design-boss-part-targets S4)") {
+  CHECK(static_cast<int>(ObjectComponent::part_orders) == 32);
+  // A protocol 21 server re-encodes samples without 32 (relay and kept state): it needs protocol 22.
+  CHECK(kProtocolVersion >= 22);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  BossOrder a{4, 0x70210000u, {}};
+  for (std::size_t i = 0; i < a.payload.size(); ++i) a.payload[i] = static_cast<std::uint8_t>(0x30 + i);
+  BossOrder b{2, 0x70210001u, {}};
+  s.state.orders = BossOrders{4, {a}};  // component 23 beside it
+  s.state.part_orders = BossPartOrders{{{0, BossOrders{4, {a}}}, {1, BossOrders{2, {b}}}}};
+  Message back;
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  // An older sender: none.
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.part_orders);
+  // Refused: a `to` twice, a part's orders as component 23 refuses them, more than kMaxBossPartOrders.
+  Bytes out;
+  s.state.part_orders->parts[1].to = 0;
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.part_orders->parts[1].to = 1;
+  s.state.part_orders->parts[1].orders.recent[0].seq = 3;  // above its seq
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.part_orders->parts[1].orders.recent[0].seq = 2;
+  s.state.part_orders->parts.clear();
+  for (std::size_t i = 0; i <= kMaxBossPartOrders; ++i) {
+    s.state.part_orders->parts.push_back({static_cast<std::uint8_t>(i), BossOrders{2, {b}}});
+  }
+  CHECK(encode(s, out) == Error::bad_value);
+  // The decoder refuses a `to` twice too.
+  s.state.part_orders->parts.resize(2);
+  s.state.part_orders->parts[1].to = 7;
+  s.state.orders.reset();
+  Bytes raw = must_encode(s);
+  REQUIRE(decode(raw, back) == Error::none);
+  // The second part's `to` byte: the one byte that differs from the same sample with `to` 9.
+  s.state.part_orders->parts[1].to = 9;
+  const Bytes nine = must_encode(s);
+  REQUIRE(nine.size() == raw.size());
+  std::vector<std::size_t> differ;
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] != nine[i]) differ.push_back(i);
+  }
+  REQUIRE(differ.size() == 1);
+  REQUIRE(raw[differ[0]] == 7);
+  raw[differ[0]] = 0;
+  CHECK(decode_bytes(raw) == Error::bad_value);
 }
