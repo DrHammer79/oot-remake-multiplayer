@@ -2664,11 +2664,7 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
     }
     const bool taken = g_box.Key(vk, repeat);
     if (auto text = g_box.TakeSend()) {
-        const bool ok = CoopHook::SendChat(*text);
-        g_box.Sent(ok);
-        if (!ok) {
-            LOG_INFO(Core, "coop: chat not sent (not connected, or refused); the box stays open");
-        }
+        g_box.Sent(CoopHook::SendTypedChat(*text));   // (not sent: the chat's notice says why, and the log)
     }
     return taken;
 }
