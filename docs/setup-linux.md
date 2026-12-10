@@ -17,7 +17,9 @@ playing together (same server, same version) is not yet proven. Please report wh
 
 ## Steps
 
-1. Download `Squadala-<version>-linux.zip` and unzip it to a folder of your own, such as `~/Squadala`.
+1. Download `Squadala-<version>-linux.zip` and unzip it to a folder of your own, such as `~/Squadala`. (Not the
+   `squadala-builder-...` files on the same page: the kit downloads those itself, and started by hand one is plain
+   Longshot, with no Multiplayer tab.)
 2. Open a terminal in that folder and type `bash start-squadala.sh`. (Typing `bash` first works even when the unzip
    tool dropped the file's "executable" mark.)
 3. The first time it asks for your game: drag your `.nup` into the terminal and press Enter. (It finds it by itself
@@ -90,6 +92,8 @@ The terminal says what happened and what to do. Common ones:
 | "too old (glibc ...)" | Your Linux is older than 2022: update it. |
 | "Missing on this PC: curl" | Install it (`sudo apt install curl`, `sudo dnf install curl`, `sudo pacman -S curl`). |
 | The download or build stopped | Start again: it goes on from where it stopped. |
+| The game looks like plain Longshot: no Multiplayer tab, no Host or Join | That game was not started by the kit. Start `start-squadala.sh` (or the **Squadala** entry in your menu or in Steam), not Longshot, its launcher or its Steam entry, and not a `squadala-builder-...` file from the release page (the kit says so when it finds one in Downloads, Desktop, Documents or your home folder; delete it). Co-op lives only in `~/.local/share/squadala`. |
+| "This game had no co-op" or "Co-op did not load" | The kit checks each game's log after it closes. Send `bash start-squadala.sh --logs` with a problem report. |
 | "The co-op game's files are not from one build" | A file of the built game is not the one Longshot put there (the message names it). Nothing was changed and the game is not started. `bash start-squadala.sh --rebuild` takes the wrong files out and builds the game again (5 to 60 minutes); saves and settings stay. A game without `.longshot_installed.json` (an older Longshot) is not checked. |
 | "This kit is a test kit (data/hold-game.txt)" | Only test kits have `data/hold-game.txt`; players never need it. The kit then never builds its game for other patches or another Longshot release than the game was built from. Put `data/longshot` (PIN, LINUX.txt, patches) of the build the game came from back, or delete `data/hold-game.txt` to build it again on purpose. |
 
