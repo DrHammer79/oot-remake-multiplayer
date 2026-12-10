@@ -70,16 +70,28 @@ jobs:
             sha256sum -c "$sum"
             if [ -z "$first" ]; then first=$f; else cmp -s "$first" "$f" || { echo "::error::$first and $f differ"; exit 1; }; fi
           done
+          # The optional kits (Linux). Only "the release has no such asset" may skip a download: the asset list is read
+          # first (a login or network failure fails this step), and a pattern that matches an asset must download
+          # (a failure there fails too). No `|| true`: that also hid a failed login, and the Linux kit then shipped unsigned.
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          fetch_if_listed() {
+            local args=() p n
+            for p in "$@"; do
+              while IFS= read -r n; do
+                # shellcheck disable=SC2053
+                if [[ "$n" == $p ]]; then args+=(--pattern "$p"); break; fi
+              done <<< "$assets"
+            done
+            if [ ${#args[@]} -eq 0 ]; then echo "release $TAG has no asset matching: $*"; return 0; fi
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          }
           # The Linux kit (issue 127), when the release has one: its update.sh checks it too.
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern "oot-coop-$TAG-linux-*.tar.gz" --pattern "oot-coop-$TAG-linux-*.tar.gz.sha256" || true
+          fetch_if_listed "oot-coop-$TAG-linux-*.tar.gz" "oot-coop-$TAG-linux-*.tar.gz.sha256"
           # The Longshot Linux kit (a zip: tools/release/make_kit_linux.sh), when the release has one: Squadala-<tag>-linux.zip
           # (and up to v0.11.3 the same file as oot-coop-<tag>-linux.zip). Its checksum: Squadala-<tag>-linux.zip.sha256 up to the
           # Linux bridge (old layout), Squadala-<tag>-linux.sha256 for a clean-layout kit (design-kit-cleanup K6).
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern "oot-coop-$TAG-linux.zip" --pattern "oot-coop-$TAG-linux.zip.sha256" \
-            --pattern "Squadala-$TAG-linux.zip" --pattern "Squadala-$TAG-linux.zip.sha256" \
-            --pattern "Squadala-$TAG-linux.sha256" || true
+          fetch_if_listed "oot-coop-$TAG-linux.zip" "oot-coop-$TAG-linux.zip.sha256" \
+            "Squadala-$TAG-linux.zip" "Squadala-$TAG-linux.zip.sha256" "Squadala-$TAG-linux.sha256"
           if [ -f "Squadala-$TAG-linux.zip" ] && [ -f "oot-coop-$TAG-linux.zip" ]; then
             cmp -s "oot-coop-$TAG-linux.zip" "Squadala-$TAG-linux.zip" || { echo "::error::oot-coop-$TAG-linux.zip and Squadala-$TAG-linux.zip differ"; exit 1; }
           fi
