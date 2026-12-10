@@ -1175,7 +1175,13 @@ def pack_edit(rel, name, theirs, ours=None):
         elif name == pause_menu.PAGES_LAYOUT:
             edit = pause_menu.add_page
         elif name == pause_menu.SYSTEM_LAYOUT:
-            edit = pause_menu._system_layout
+            # (P1: the same frame as the pack's own build, from the winner's pages and controller picture)
+            pages = theirs.get(pause_menu.PAGES_LAYOUT) or []
+            controllers = theirs.get(pause_menu.CARD_LAYOUT) or []
+            if not pages or not controllers:
+                raise ui_pack.UiPackError("no %s / %s to build the - page's frame from"
+                                          % (pause_menu.PAGES_LAYOUT, pause_menu.CARD_LAYOUT))
+            edit = lambda d: pause_menu.frame_layout(d, pages[0], controllers[0])
         else:
             return None
         return [edit(d) for d in theirs[name]]
