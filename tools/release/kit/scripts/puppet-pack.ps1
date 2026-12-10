@@ -372,6 +372,11 @@ if ($Squadala) {
     if (-not $pj) { Write-Host 'Squadala is not set up yet: start "Start Squadala.bat" (it makes the puppet pack too).'; exit 1 }
     if (Test-SquadalaGameRunning) { Write-Host 'Squadala is running: close the game first (it reads the pack when it starts).'; exit 1 }
     $game = if ($given) { $given } else { Get-SquadalaProfileGame $profileDir $pj }
+    if ($game -and (Test-Path -LiteralPath $game -PathType Leaf) -and -not (Test-SquadalaNupFile $game)) {
+        Write-Host (Get-SquadalaNotNupWords $game) -ForegroundColor Yellow
+        Write-Host $(if ($given) { 'Give that .nup instead.' } else { 'Start "Start Squadala.bat": it asks for your .nup and keeps it, then make the pack again.' }) -ForegroundColor Yellow
+        exit 1
+    }
     # (a stored path is checked before it is used: the start asks for a moved file and stores it, longshot-install.ps1
     # Resolve-SquadalaGame)
     if (-not $game -or -not (Test-Path -LiteralPath $game)) {
