@@ -680,6 +680,9 @@ TEST_CASE("the tracker: limiter, list entry binding, stop on leaving the list") 
     SongTracker t;
     constexpr std::uint64_t kU = 0x5000;
     CHECK_FALSE(t.Catch(4, kU, 0));   // a note: never through here
+    // The session's own Ocarina user is read before any catch (WatchedUsers names it while the session is open), so
+    // another player's replay already playing (entry 0xA) is known before ours starts.
+    CHECK(t.Watch(kU, Events{{0xA, "Ocarina_ZeldaLullaby"}}, 900).empty());
     CHECK(t.Catch(32, kU, 1000));
     CHECK_FALSE(t.Catch(32, kU, 1000 + kRepeatMs - 1));  // the same id again this soon
     // Another player's replay of the same song already plays on the game-wide user (entry 0xA): known before.
@@ -702,7 +705,7 @@ TEST_CASE("the tracker: limiter, list entry binding, stop on leaving the list") 
     CHECK(sent == kStartsPerSecond);
 }
 
-TEST_CASE("the sender: a listed emit in an open session is sent once; replays, unlisted and closed never") {
+TEST_CASE("the sender: a listed emit in an open session is sent once, replays, unlisted and closed never") {
     ResetSender();
     snd::ClearBlocks();
     constexpr std::uint64_t kU = 0x6000;
@@ -715,7 +718,9 @@ TEST_CASE("the sender: a listed emit in an open session is sent once; replays, u
     out = Step(std::string("DemoOcarina"), "s", false, 200);
     CHECK(SessionOpen());
     CHECK(out.lines == std::vector<std::string>{"ocarina heard: session open (cmd 'DemoOcarina')"});
+    CHECK(WatchedUsers().empty());                        // no note heard yet: nothing to read
     Caught("Ocarina_D", kU, false, 210);                  // a note: logged, not sent (the pad path)
+    CHECK(WatchedUsers() == std::vector<std::uint64_t>{kU});  // our Ocarina user: read before any song is caught
     Caught("System_Ocarina_D", kU + 8, false, 211);       // the score window: never
     Caught("ExampleMelody_ZeldaLullaby", kU, false, 212);
     Caught("Piccolo_D", kU, false, 213);
@@ -759,7 +764,7 @@ TEST_CASE("the sender: a listed emit in an open session is sent once; replays, u
     ResetSender();
 }
 
-TEST_CASE("the puppet blocks: a cell inside one is a replay; the edges; a cleared slot; full at 8") {
+TEST_CASE("the puppet blocks: a cell inside one is a replay, the edges, a cleared slot, full at 8") {
     snd::ClearBlocks();
     constexpr std::uint64_t kB = 0x300000000;
     CHECK_FALSE(snd::InBlock(kB));  // every slot 0: outside
@@ -903,21 +908,21 @@ TEST_CASE("long voices: three at once, stop all, the 20 s cap, hidden or far, la
     REQUIRE(c.has_value());
     CHECK(c->function == kBase + snd::addr::kKill);
     l.Finish(0, 1000 + snd::kLongLongestMs);
-    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_SunSong' stopped (no stop in 20 s)");
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_TimeSong' stopped (no stop in 20 s)");
     // Hidden or past 40 m: a sounding voice stops; a start then is not begun.
     l.Start(37, 30000);
     c = l.Next(30001, false, true);
     REQUIRE(c.has_value());
     CHECK(c->function == kBase + snd::addr::kKill);
     l.Finish(0, 30001);
-    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_TimeSong' stopped (hidden or past 40 m)");
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_StormSong' stopped (hidden or past 40 m)");
     snd::PushLong(l.s, snd::LongEvent{38, os::start, 30002});
     CHECK_FALSE(l.Next(30003, false, true).has_value());
     CHECK_FALSE(l.s.sounding());
     // Not shown or past 30 m (not heard), not far enough to stop: not started.
     snd::PushLong(l.s, snd::LongEvent{38, os::start, 30010});
     CHECK_FALSE(l.Next(30011, false, false).has_value());
-    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_StormSong' not started (not heard: hidden or past 30 m)");
+    CHECK(l.run.said.back() == "P1 ocarina sound 'Ocarina_ForestMinuet' not started (not heard: hidden or past 30 m)");
     // A start older than 1.5 s on arrival: dropped (a late joiner never hears half a song).
     snd::PushLong(l.s, snd::LongEvent{38, os::start, 40000});
     CHECK_FALSE(l.Next(40000 + snd::kStaleMs + 1).has_value());

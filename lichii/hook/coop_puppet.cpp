@@ -8,6 +8,7 @@
 #include "coop_emote.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
+#include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
 #include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
