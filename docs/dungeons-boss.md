@@ -473,8 +473,8 @@ reload brought the fight back with no container to win (#241, row 52).
 
 - **The record: proven deaths only** (review of 5d801cb9: a beaten set written on a guess would stay in an absent
   player's save for good). `CoopBossBeaten::ProvenDeath`, the same rule on the server: a `BOSS_SCENE` outro_start or
-  outro_end (a game took the boss's death event itself, by name, a copy's game only once its owner died; only that
-  game sends the end) in that boss's dungeon scene (not the boss rush); the server keeps the outro_starts and tells a
+  outro_end (a game took the boss's death event itself, by name, a copy's game only once its owner died; every
+  game whose own death event ended sends the end, bsc-scenes-ledger) in that boss's dungeon scene (not the boss rush); the server keeps the outro_starts and tells a
   joiner each as the same player's outro_end. In our own game also Sync's `beaten_here` (the walk read the boss
   gone). Never a `BOSS_ROOM` defeated:
   Sync sends it from `Died` (proven) and from `GuessedOver` (an event in the fight with the boss not read, a long
@@ -1025,8 +1025,11 @@ of a late joiner) stays its own. Tests: boss_shooter_test and boss_shooter_table
 
 Item 3's hold did not bring the copy's bullets back in step: the copy's AI still fires on its own time. Twinrova's
 bullets are split shots (each game keeps its own copy boss's bullet), so a copy whose AI missed the window showed the
-attack with no bullet. `coop_boss_shots.h` makes the owner's shots known in every game. **It reads only: a copy's
-bullets are still fired by its own AI, and no bullet is woken, moved or put back by it.**
+attack with no bullet. `coop_boss_shots.h` makes the owner's shots known in every game. **It reads only: no bullet is
+woken, moved or put back by it.** The copy's bullets are woken on the owner's word by the shooter table (rows 222,
+286, `coop_boss_shooter_table.h`, patch 0045): the copy's own AI calls of prepare, shoot and sleep are refused and the
+owner's are run with the game's own functions, for every part of every listed boss. This file counts what came of it
+on her bullets.
 
 Her bullets are not made when she fires. Each is made once at room load through a create request whose handle the
 game keeps, and stays kept (actor state 3, +0x2c). Her AI fires one by waking it (state 4). In the fight there is no
@@ -1035,7 +1038,7 @@ intro, by address). What wakes one is her Shooter component (read in the game's 
 main+0x2eb1ed0, shoot main+0x2eb2a40, request sleep main+0x2eb26b0. They also move the actor's flags (+0x30), the
 actor manager's queue and the Shooter's record of the bullet. A write of the state alone leaves those three in the
 old state, so there is none. A bullet that went to sleep is in state 6, not 3. The copy's wake through the game's own
-calls comes after a run has shown what they are given.
+calls is the shooter table's (above).
 
 - Every game keeps the handles of its `Twinrova_Bullet_*` creates (CREATE_REQUEST) and reads each one's actor
   (request +0x08) at the next frames. The game's take of a made actor clears the slot, and the bullets are made in
@@ -1412,3 +1415,50 @@ rule.
 to an unready finder), `objects_test` (row 303: the names; under her, 6 m across, ours already). In game:
 `tools/autotest/ingame/test_boss_stuck.py` (B, not her owner, looks up under her: she must leave the ceiling within the
 solo trigger's wait; then the fight, both world lists every second, the kill and her death in both).
+
+## Leftover boss keys: who writes them (boss-sync-complete phase 5, read only, 0.14.1)
+
+Read gate for phase 6 (bsc-leftover-rows). Sources: the RomFS AI dumps in coord `reports/design-boss-sync-adult2-tools/out`
+(Ganon, Ganondorf, Twinrova; the BB lists in its `scan-*.txt`), Phantom Ganon's in `design-boss-sync-adult1-tools/out`, his
+painting dumped with the same `dump.py` into `reports/bsc-leftover-read-tools/out`; code at release-0140 5aa97e49a.
+Rule: a key gets a row (`coop_brain_state.h` kKeys) only with a writer in the boss's own trees and a reader whose
+effect differs on a copy; no writer = stays per game. **Result: no row is proven, so phase 6 has nothing to build.**
+
+- **Ganon, `DungeonBossGanon_IsRequestedMiddleDemo`:** written by action.root [37] (command
+  `ChargeAttack:DoubleAttack_Demo`, on the AS trigger `QueryASGetTriggerEventFadeStart` [35]) and brain.root [37] (Leave
+  of the `BossCommon.StartEvent 'MiddleDemo'` state [38]). Read by nothing: it is in no Ganon .ainb's blackboard list
+  and no condition names it. No row.
+- **Ganon, `DungeonBossGanon_IsStartMiddleDemoStartAction`:** written by brain.root [107] (Enter) / [168] (Leave) of
+  state [106], under the `CurrentSequenceType` selector (already carried, `coop_brain_state.h`:326), and action.root [40]
+  (`ExecuteOnce=False`, inside the same demo attack). One reader: utility.root [78], and only while
+  `QueryEventMemberIsEventMemver` [52] is true (an event plays): look-IK off + whole-body animation [25]. Cosmetic,
+  inside an event, and it follows a carried key in each game. No row.
+- **Ganon, `DungeonBossGanon_CurrentEffectType`:** no `ExecuteBlackboardSet*` names it in any Ganon tree. Only
+  utility.root holds it, where the native node [58] `ExecuteDungeonBossGanonEffectTypeProc` (no parameters in the
+  dump) is the only candidate. No writer in the trees: it stays per game (his effects). No row.
+- **Ganon's middle scene:** the brain asks `'MiddleDemo'` [33], but his `DungeonBossCommonParam` names only `Die`
+  (`InsideGanonCastle_Dungeon_Boss_GetMasterSword` at 1% life; `Default` names none). That event is already shared
+  (`coop_boss_scenes.cpp`:41 "Ganon (the sword falls)"). The demo attack's body and animation come from the owner's samples.
+- **Ganondorf's `Parry` on a copy:** action.root command `Parry` [0] (`action.parry.module`). Its rally state is
+  module-local (`BlackboardType=0`: `ParrySuccessNum` [25], `CurrentRallyNum` [152], `NextParryType` [112]/[36],
+  `IsReflectedOnce` [37]) or AS-side (type 3: `ParryASPlayRate` [49]/[57]). None of these is an actor key that kKeys
+  can carry. A copy's own volley already runs: `NoteOwnRally` (`coop_boss_native.h`:643-650,
+  `coop_objects_sync.h`:776-784, enemy-sync phase 6) lets the copy's own `Parry*` / `LightBallDamage_*` run when our
+  Link sends the ball back. The "Open" note in `docs/boss-multiplayer.md` (Ganondorf, row 211) is older than that path.
+  Not seen in a game. No row.
+- **Phantom Ganon's painting (P1):** `Obj_ForestTemple_PhantomGanonPainting_A_01.root`: its state is the native
+  `SelectorPhantomGanonAppearPointActor` [12] (Appear / Disappear / BattleStartDisappear / Dummy), told by its own
+  game's Phantom Ganon (`ExecutePhantomGanonRequestAppearPointShuffle`, LandBattle actionseq [7];
+  `OneShotPhantomGanonRequestSendDisappearNotification` in his disappear, disappearbackwards and interruptsmalldamage
+  modules). Its light and sound are its own nodes: `ExecuteModelRigLightIntensity` [43], `ExecutePhantomGanonPaintingProc`,
+  XLink emit/fade, `ExecuteControlPhantomGanonRunSE` [67], AS `BrushStroke_Move`. Its keys
+  (`PhantomGanonAppearPointActor_IsTrig*`) are written by its own tree every frame from [12]. So the lit state is its own AI
+  and effects, not his AS slot 0. Nothing outside its own game writes it: per game, cosmetic (the riders are grouped,
+  "His painting show follows him" above). No row (the same as adult1 r6).
+- **Twinrova, `Twinrova_MoveDir` / `_CurrentTargetPosIndex` / `_PreTargetPosIndex`:** written (`ExecuteOnce=True`) from
+  the native `QueryTwinrovaSelectMoveTargetPos` [114] (`OutputOnlyOnEnter`) in the LandBattle actionseq ([115]/[84]/[13],
+  [131]/[130]/[129]), _Middle and _Climax (same nodes), and rushattack.module [102]/[17]. Read by run.module (MoveDir to the
+  AS-side `FlyMoveDir` [6]) and rushattack.module (`FlyMoveDir` [103], the index to `TargetPos` [19]). On a copy her
+  place is the owner's samples and a put-in names the owner's places (`coop_boss_native.h`:213-225). After a hand-over the
+  new owner's actionseq picks again when it enters. A proven effect is at most the fly lean. No row. They stay watch keys
+  (`coop_brain_state.h`:377-379), so the boss watch (phase 1) shows any drift.

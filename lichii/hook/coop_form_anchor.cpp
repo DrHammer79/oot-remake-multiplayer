@@ -307,6 +307,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     if (form_rows && std::all_of(form_rows->begin(), form_rows->end(), [](float v) { return std::isfinite(v); })) {
         form_rows_ = form_rows;
     }
+    const std::optional<float> aim = std::exchange(aim_set_, std::nullopt);
+    place_at_ = aim ? AimPlace(form_at_, *aim) : LeadPlace(form_at_, form_rows_);
     if (form_ != was) {
         // fix-493 R4.2: form end or swap with the window on: off, nothing eaten, NO call here (a form end leaves Link
         // on the ground state, MoveState's leave path sees Ours(); a swap's new form asks Free by MoveState's own ask).
@@ -328,7 +330,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         CheckSelfLock(guest, live_lock);
         std::array<float, 3> link_at{};
         if (placed_last && guest.Read(link_ + kActorPosition, link_at.data(), sizeof link_at)) {
-            const float dx = link_at[0] - form_at_[0], dz = link_at[2] - form_at_[2];
+            const float dx = link_at[0] - place_at_[0], dz = link_at[2] - place_at_[2];
             const float off = std::sqrt(dx * dx + dz * dz);
             if (std::isfinite(off)) {
                 ++gap_.frames;
@@ -480,7 +482,8 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         placed_ = true;
         // Our Link on the form's place (its actor place: its ground point, no height added), through the game's own
         // setter (as ExecuteActorForceSetMtx): he keeps the camera, the loading zones and the attention there.
-        if (guest.Write(link_ + kActorPosition, form_at_.data(), sizeof form_at_)) {
+        // fix-form-control-0140: kLeadM ahead along the form's facing (LeadPlace), so the kinds' attacks aim forward.
+        if (guest.Write(link_ + kActorPosition, place_at_.data(), sizeof place_at_)) {
             if (form_rows_) {
                 // The form's rotation rows as read (no maths of ours): Link faces as the form does, so the camera's
                 // re-centre (a ZL tap with no target) goes behind the form.
@@ -495,6 +498,21 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         }
     }
     return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Anchor::PlaceAim(CoopPuppet::Guest& guest, float yaw) {
+    if (form_ == 0 || link_ == 0 || !placed_ || !std::isfinite(yaw) || ground_.On() || ground_.Closing()) {
+        return std::nullopt;
+    }
+    place_at_ = AimPlace(form_at_, yaw);
+    if (!guest.Write(link_ + kActorPosition, place_at_.data(), sizeof place_at_)) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call c;
+    c.function = main_ + CoopPuppet::addr::kSetMatrix;
+    c.x[0] = link_;
+    c.x[1] = 0;
+    return c;
 }
 
 void Anchor::Answer(std::uint64_t result) {
@@ -531,7 +549,7 @@ GroundWindow::Do Anchor::GroundStep(CoopPuppet::Guest& guest, std::optional<std:
     }
     std::array<float, 3> at{};
     if (guest.Read(link_ + kActorPosition, at.data(), sizeof at)) {
-        const float dx = at[0] - form_at_[0], dz = at[2] - form_at_[2], dy = form_at_[1] - at[1];
+        const float dx = at[0] - place_at_[0], dz = at[2] - place_at_[2], dy = form_at_[1] - at[1];
         const float off = std::sqrt(dx * dx + dz * dz);
         if (std::isfinite(off) && std::isfinite(dy)) {
             in.drift_m = off;
@@ -620,6 +638,11 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     std::vector<std::uint64_t> entity_bodies;
     for (const auto& e : entities) {
         entity_bodies.push_back(e.body);
+    }
+    // fix-form-control-0140: his controller's own body no-hit too, as the game's no-hit node does first.
+    if (const std::uint64_t cb = ControllerBody(guest, link_); cb != 0 &&
+        std::find(entity_bodies.begin(), entity_bodies.end(), cb) == entity_bodies.end()) {
+        entity_bodies.push_back(cb);
     }
     const auto slots = NoHitSlots(guest, entity_bodies);
     if (std::none_of(slots.begin(), slots.end(), [](const Slot& s) { return !s.entity; })) {
@@ -801,6 +824,11 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
     std::vector<std::uint64_t> entity_bodies;
     for (const auto& e : entities_now) {
         entity_bodies.push_back(e.body);
+    }
+    // fix-form-control-0140: his controller body's no-hit off too (EntityHitAgain undoes only what we hold).
+    if (const std::uint64_t cb = ControllerBody(guest, link_); cb != 0 &&
+        std::find(entity_bodies.begin(), entity_bodies.end(), cb) == entity_bodies.end()) {
+        entity_bodies.push_back(cb);
     }
     const auto slots = NoHitSlots(guest, entity_bodies);
     // design-fix-492 F1: his entity bodies' no-hit off first (before his masks are given back below).
@@ -1136,6 +1164,19 @@ std::vector<EntityOff::Body> Anchor::Entities(CoopPuppet::Guest& guest, std::uin
         }
     }
     return out;
+}
+
+std::uint64_t Anchor::ControllerBody(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t table = 0, physics = 0, lists = 0, cct = 0, controller = 0, body = 0;
+    if (actor == 0 || !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + addr::kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
+        !guest.Read(physics + addr::kPhysicsBodies, &lists, sizeof lists) || lists == 0 ||
+        !guest.Read(lists + addr::kCct, &cct, sizeof cct) || cct == 0 ||
+        !guest.Read(cct + addr::kCctController, &controller, sizeof controller) || controller == 0 ||
+        !guest.Read(controller + addr::kControllerBody, &body, sizeof body)) {
+        return 0;
+    }
+    return body;
 }
 
 // The controller's move state now, read as the Free node reads it (none: a part unread or no controller).

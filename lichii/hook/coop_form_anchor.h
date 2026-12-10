@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -142,6 +143,18 @@ inline constexpr std::uint64_t kFreeEnter = 0x2791100;
 inline constexpr std::uint64_t kFreeLeave = 0x2791210;
 inline constexpr std::uint64_t kNodeActor = 0x1f0;
 inline constexpr std::uint64_t kCct = 0x10, kCctController = 0x8;
+// fix-form-control-0140: the controller's own rigid body [controller+0x20]. The game's OneshotChangeForceNoHitMode
+// (main+0x295f0d0, dump/generated/main/c_237.cpp f_710295f0d0 :42905, branch L_710295f564) makes THIS body no-hit first
+// (cct = [lists+0x10], controller = [cct+8], body = [controller+0x20], then the no-hit map and setter call at
+// 0x710295f770), before the entity and sensor lists. The Anchor did only the two lists, so Link's controller body
+// and the form's still pushed each other: the rest glide (owner 12-10 log: wanted speed 0, body 0.4-0.5 m/s, Link
+// 0.014-0.044 m off at the bearing opposite the glide on 3 of 4 DRIFT lines).
+inline constexpr std::uint64_t kControllerBody = 0x20;
+// fix-form-control-0140: our hidden Link is set this far ahead of the form along its facing (rows[2], rows[8], as
+// ef::FacingDeg), not on its exact spot. The kinds' attacks turn to their target (ExecuteASSetDirectionAngleToTarget,
+// design-form-kinds-a-tools/out/Enemy_Wolfos.txt:62/96/122), the player = our hidden Link; on the form's own spot the
+// direction to him is a few mm of push noise = "attacks aim randomly". Ahead, an attack goes where the form faces.
+inline constexpr float kLeadM = 0.35f;
 inline constexpr std::uint64_t kControllerStates = 0x48, kStateNow = 0x58;
 inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 
@@ -152,6 +165,26 @@ inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 inline constexpr std::uint64_t kActorId = 0x18;
 inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 }  // namespace addr
+
+// fix-form-control-0140: Link's place while formed: the form's place plus addr::kLeadM along its flat facing
+// (rows[2], rows[8]); no rows, or a facing too short to read: the form's place.
+inline std::array<float, 3> LeadPlace(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows) {
+    if (!rows) return at;
+    const float fx = (*rows)[2], fz = (*rows)[8];
+    const float l = std::sqrt(fx * fx + fz * fz);
+    if (!std::isfinite(l) || l < 1e-3f) return at;
+    return {at[0] + fx / l * addr::kLeadM, at[1], at[2] + fz / l * addr::kLeadM};
+}
+
+// fix-form-attack-direction-0141: Link's place while an aimed move plays: the form's place plus addr::kLeadM along
+// the aim's yaw (atan2(x, z), radians; Driver::AimYaw at the press), held fixed while the move turns and carries the
+// form. The kinds' attacks turn to (and run at) their target, our hidden Link: with him along the form's own CURRENT
+// facing (LeadPlace) the target turned with the form, every frame, so a running attack chased a point carried along
+// with it and went wherever the turn noise took it (owner 12-10: "attack in a random direction"). Not finite: 'at'.
+inline std::array<float, 3> AimPlace(const std::array<float, 3>& at, float yaw) {
+    if (!std::isfinite(yaw)) return at;
+    return {at[0] + std::sin(yaw) * addr::kLeadM, at[1], at[2] + std::cos(yaw) * addr::kLeadM};
+}
 
 // Case B check: our lock-on names our own form (the form's id read, the lock set and not none).
 inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
@@ -358,6 +391,8 @@ public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
     void Answer(std::uint64_t result);
     bool Hidden() const { return hidden_; }
+    // fix-navi-form-choppy-0141: where Begin puts our Link this frame (LeadPlace of the form's place).
+    const std::array<float, 3>& PlaceAt() const { return place_at_; }
     // Our lock-on target this frame (set in Begin while a form is on, from the live lock SetLiveLock gave): the target
     // actor's id; none when no live lock, or it names our own form or our own hidden Link (logged).
     // design-forms-control-452 P3, design-fix-493-2 phase 1.
@@ -368,6 +403,15 @@ public:
     // fix-493 R3.2: Navi's manager target id this frame (addr::kNoLock: none), read with the live lock; consumed by
     // the next Begin (not set: unread, the window does not open).
     void SetNaviTarget(std::uint32_t navi_id) { navi_set_ = navi_id; }
+    // fix-form-attack-direction-0141, before Begin (that Begin only): an aimed move plays: Link goes AimPlace along
+    // 'yaw' instead of LeadPlace (none: LeadPlace, the form's facing, as before).
+    void SetAim(std::optional<float> yaw) { aim_set_ = yaw; }
+    // fix-form-attack-direction-0141 round 2 (review CHANGE 2): the press frame of an aimed move. Begin ran before the
+    // move was asked (no aim yet: Link set kLeadM along the form's facing), so before that ask the caller puts Link
+    // again at AimPlace along 'yaw' (the same write and setter call as this frame's set). Only when this frame's set
+    // was made (a form on, the ground window off); none: nothing written. The call's answer is the caller's (it is
+    // not given to Answer).
+    std::optional<CoopPuppet::Call> PlaceAim(CoopPuppet::Guest& guest, float yaw);
     // fix-493 R3.3: the pad side this frame (neutral reads in a row, input seen while on, the read count); consumed
     // by the next Begin (not set: the pad side unread).
     struct GroundPad {
@@ -423,6 +467,8 @@ private:
     static std::vector<EntityOff::Body> Entities(CoopPuppet::Guest& guest, std::uint64_t actor);
     std::optional<std::int32_t> StateNow(CoopPuppet::Guest& guest) const;
     void CheckSelfLock(CoopPuppet::Guest& guest, std::optional<std::uint32_t> live_id);
+    // fix-form-control-0140: Link's character controller body (addr::kControllerBody), 0 when a link is unread.
+    static std::uint64_t ControllerBody(CoopPuppet::Guest& guest, std::uint64_t actor);
     void Hide(CoopPuppet::Guest& guest);
     void Show(CoopPuppet::Guest& guest);
     void Drop();
@@ -442,11 +488,13 @@ private:
     GroundWindow ground_;
     int formed_ = 0;  // frames the current form has been live
     std::optional<std::uint32_t> navi_set_, navi_;  // SetNaviTarget, and this frame's
+    std::optional<float> aim_set_;                  // SetAim (fix-form-attack-direction-0141), this Begin's only
     std::optional<GroundPad> pad_set_, pad_;         // SetGroundPad, and this frame's
     bool out_on_ = false, out_closing_ = false;      // what the pad side was last told
     std::uint64_t main_ = 0, link_ = 0, form_ = 0;
     std::array<float, 3> form_at_{};
     std::optional<std::array<float, 9>> form_rows_;
+    std::array<float, 3> place_at_{};  // fix-form-control-0140: where Link is set (LeadPlace of the form's place)
     std::uint64_t block_ = 0;  // the fake node's game block (kept: freed with the game; dropped when main_ changes)
     Pending pending_ = Pending::none;
     bool malloc_tried_ = false, placed_ = false, state_done_ = false;

@@ -58,6 +58,7 @@ add_executable(coop_tests
   lichii/puppet_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
+  lichii/background_scan_test.cpp
   lichii/player_input_test.cpp
   lichii/native_guard_test.cpp
   lichii/cloth_test.cpp
@@ -103,10 +104,12 @@ add_executable(coop_tests
   lichii/shop_sale_test.cpp
   lichii/chests_test.cpp
   lichii/colors_test.cpp
+  lichii/status_test.cpp
   lichii/dungeon_test.cpp
   lichii/platforms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_platforms.cpp
   lichii/counters_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_counters.cpp
   lichii/actor_events_test.cpp
+  lichii/mem_probe_test.cpp
   lichii/quest_test.cpp
   lichii/story_test.cpp
   lichii/carpenters_test.cpp
@@ -128,6 +131,8 @@ add_executable(coop_tests
   lichii/testinput_test.cpp
   lichii/time_test.cpp
   lichii/every_test.cpp
+  lichii/frame_top_test.cpp
+  lichii/seen_test.cpp
   lichii/digest_test.cpp
   lichii/log_quiet_test.cpp
   lichii/hud_test.cpp
@@ -155,6 +160,7 @@ add_executable(coop_tests
   lichii/boss_shooter_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter_table.cpp
   lichii/shooter_probe_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shooter_probe.cpp
   lichii/boss_scenes_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_scenes.cpp
+  lichii/boss_watch_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_watch.cpp
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp
   lichii/hv_possess_test.cpp
@@ -277,6 +283,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/native_tags_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_tags.cpp
   hookshot/map_icons_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_map_icons.cpp
   hookshot/map_shake_test.cpp
+  hookshot/mapin_fallback_test.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
@@ -332,6 +339,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/frame_cost_test.cpp
   hookshot/text_fit_test.cpp
   hookshot/list_pages_test.cpp
+  hookshot/tab_layout_test.cpp
   hookshot/chat_history_test.cpp
   hookshot/menu_nav_test.cpp
   hookshot/local_start_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_local_start.cpp
@@ -372,8 +380,13 @@ add_subdirectory(server)
 # The test tool runs a server and two clients for 3 s and loses nothing.
 add_test(NAME coop_test_two_clients COMMAND coop_test --clients 2 --seconds 3 --port 0 --report-every 0)
 
-# Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake).
-target_compile_definitions(coop_tests PRIVATE COOP_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake). No absolute path
+# is compiled in (a compile definition holding one is served from the shared sccache to other worktrees with the first
+# worktree's path, tools/dev/dev-build.ps1): coop_test_paths.cpp reads them from this file beside the program.
+target_sources(coop_tests PRIVATE coop_test_paths.cpp)
+target_include_directories(coop_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:coop_tests>/coop_test_paths.txt" CONTENT
+  "${CMAKE_CURRENT_SOURCE_DIR}\n$<TARGET_FILE:coop_sample_mod>\n${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/mod.json\n")
 # The drawn debug panels (F7, F8; hookshot/src/coop_debug_panels.h) are tested, so the tests build them in.
 target_compile_definitions(coop_tests PRIVATE COOP_DEBUG_PANELS)
 
@@ -381,6 +394,4 @@ target_compile_definitions(coop_tests PRIVATE COOP_DEBUG_PANELS)
 add_library(coop_sample_mod MODULE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/hello_mod.c)
 target_include_directories(coop_sample_mod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src)
 set_target_properties(coop_sample_mod PROPERTIES PREFIX "" OUTPUT_NAME hello_mod C_VISIBILITY_PRESET hidden)
-add_dependencies(coop_tests coop_sample_mod)
-target_compile_definitions(coop_tests PRIVATE COOP_SAMPLE_MOD="$<TARGET_FILE:coop_sample_mod>"
-  COOP_SAMPLE_MOD_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/samples/hello-mod/mod.json")
+add_dependencies(coop_tests coop_sample_mod)   # (its path: line 2 of coop_test_paths.txt, above)

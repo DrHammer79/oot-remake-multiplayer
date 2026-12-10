@@ -4233,6 +4233,92 @@ TEST_CASE("boss shots: a woken bullet counts as a shot") {
     CHECK(t.GetCounts().owner_kept == 2);
 }
 
+// #374 (check-376-374-v4): a bullet asleep after its flight (state 6) is the game's own to wake again. On every side it
+// counts as a new shot each time it wakes from 3 or from 6, and nothing is left waiting on it.
+TEST_CASE("check-376-374: a bullet woken again from asleep (6) is a new shot on the owner and on a copy, every time") {
+    for (const bs::Role role : {bs::Role::owner, bs::Role::copy}) {
+        CAPTURE(static_cast<int>(role));
+        bs::Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        const std::uint64_t ice = PutBullet(g, t, 0x7000000, kIce);
+        List(t, TwinMember(role, role == bs::Role::owner ? 1 : 2));
+        std::uint64_t now = 1000;
+        Frame(t, g, now);
+        std::uint32_t seq = 0;
+        for (int flight = 1; flight <= 4; ++flight) {
+            PutState(g, ice, bs::addr::kStateAwake);  // 3 the first time, 6 after
+            Frame(t, g, now += 1000);
+            if (role == bs::Role::copy) {
+                ++seq;
+                t.Receive(kTwinrova, Shots(seq, {{seq, kIce}}), now += 1000);
+            }
+            PutState(g, ice, bs::addr::kStateAsleep);
+            Frame(t, g, now += 1000);
+        }
+        Frame(t, g, now += bs::Table::kPairUs + 1);
+        const bs::Counts c = t.GetCounts();
+        CHECK(t.Bullets() == 1);
+        CHECK(c.lost == 0);
+        if (role == bs::Role::owner) {
+            CHECK(c.owner_kept == 4);
+            const auto shots = t.OwnerShots(kTwinrova, now - bs::Table::kPairUs);
+            REQUIRE(shots);
+            CHECK(shots->seq == 4);
+            CHECK(shots->recent.empty());  // asleep: no bullet of ours in flight
+        } else {
+            CHECK(c.own == 4);
+            CHECK(c.seen == 4);
+            CHECK(c.paired == 4);
+            CHECK(c.missing == 0);
+            CHECK(c.extra == 0);
+        }
+    }
+}
+
+TEST_CASE("check-376-374: the probe notes each state change of a bullet while she is listed, with its side") {
+    const auto probes = [](bs::Table& t) {
+        std::vector<std::string> out;
+        for (std::string& n : t.TakeNotes()) {
+            if (n.starts_with("twinrova bullet ")) {
+                out.push_back(std::move(n));
+            }
+        }
+        return out;
+    };
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    PutBullet(g, t, 0x7000000, kFire);
+    const std::uint64_t ice = PutBullet(g, t, 0x7100000, kIce);
+    // Not listed yet (her intro, or solo): read, never noted.
+    Frame(t, g, 1000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    CHECK(probes(t).empty());
+    List(t, TwinMember(bs::Role::copy, 2));
+    Frame(t, g, 3000);  // (no change since the last read: nothing)
+    CHECK(probes(t).empty());
+    PutState(g, ice, bs::addr::kStateAsleep);
+    Frame(t, g, 4000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 5000);
+    CHECK(probes(t) == std::vector<std::string>{
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=6 side=copy",
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=4 side=copy"});
+    // Made ours: the side follows. A bullet whose actor is another's now is noted gone, once.
+    List(t, TwinMember(bs::Role::owner, 1, 2));
+    PutState(g, ice, bs::addr::kStateAsleep);
+    Frame(t, g, 6000);
+    g.Write(ice + kNameOff, "Enemy_Other", 12);
+    Frame(t, g, 7000);
+    Frame(t, g, 8000);
+    CHECK(probes(t) == std::vector<std::string>{
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=6 side=owner",
+                           "twinrova bullet id=2 name=Twinrova_Bullet_IceBullet state=gone side=owner"});
+    CHECK(t.Bullets() == 1);
+}
+
 TEST_CASE("boss shots: a copy counts the owner's shots against its own AI's wakes, and writes nothing") {
     bs::Table t;
     t.SetOn(true);
@@ -5525,4 +5611,78 @@ TEST_CASE("native boss: fix-boss-hold-multiverb: an owner's chain back to the sa
     Table t;
     CHECK(HeldChainThenOwn(t, {5, 6, 5}, 5) == std::vector<std::uint32_t>{6, 5});
     CHECK(t.Totals().part_held_already == 1);
+}
+
+// fix-enemy-move-not-taken-0141 (rows 543, 548): a copy whose own AI asks the put move on (changed 0) takes the slot
+// first every frame (OnActionVerb lets that repeat through, the game runs it), so our put of the same move was answered
+// busy on every retry and every heal: "asked again 3 times, not taken" while the copy ran it.
+TEST_CASE("native boss: fix-enemy-move-not-taken: its own AI asks the owner's move on: no heal, nothing given up") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    for (int i = 0; i < Table::kBusyAsks; ++i) {  // (row 211's retries, all busy: put_action is 233, not taken)
+        REQUIRE(FramesToAsk(t, g, 2) > 0);
+        CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    }
+    int asks = 0;
+    for (std::uint64_t i = 0; i < 10 * Table::kHealSteps; ++i) {
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // its repeat: the game runs it
+        if (t.Step(g, false, 0, kMain)) {
+            ++asks;
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    CHECK(asks == 0);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().heal_own_runs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-move-not-taken: a heal answered busy by its own ask of that move is taken, not said") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    for (int i = 0; i < Table::kBusyAsks; ++i) {
+        REQUIRE(FramesToAsk(t, g, 2) > 0);
+        CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    }
+    t.TakeNotes();
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal (its AI asked nothing for 30 frames)
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // this frame its AI asks it on first
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    CHECK(t.Totals().action_busy_own_runs == 1);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_given_up == 0);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("not taken") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-move-not-taken: the owner's next move answered busy by its repeat of the old one "
+          "goes in next frame") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 40, addr::kActionTaken);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // its repeat of the put move runs
+    const BossAction next = PlainAction(41, true);
+    t.Receive(kActor, BossBsa{3, 2, next, {BossChange{3, next}}});
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 41);
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));  // its repeat of 40 took the slot this frame
+    CHECK(t.Totals().action_busy_own_runs == 0);                   // (another move: not running)
+    // Next frame its repeat of 40 waits (answered taken, the game not called), and 41 goes in.
+    CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+    CHECK(t.Totals().own_repeats_held == 1);
+    c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 41);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    // Taken: its repeats of 41 run again, nothing held.
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(41, kNode), false, false));
+    CHECK(t.Totals().own_repeats_held == 1);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
 }

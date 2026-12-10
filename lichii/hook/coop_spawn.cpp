@@ -6,6 +6,7 @@
 // emulator only (LICHII_COOP).
 
 #include "coop_spawn.h"
+#include "coop_seen.h"
 #include "coop_caller_orders.h"
 
 #include "coop_every.h"
@@ -911,8 +912,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             CoopBombShare::YieldsToLift(bomb_share_, r.actor, r.held, r.taking, r.refused, r.removed.has_value());
         if (r.animation) {
             proto::Animation a = *r.animation;
-            const std::int64_t age = std::int64_t(now_us) - std::int64_t(r.animation_at) -
-                                     (r.held ? std::int64_t(held_behind) : 0);
+            // As late as its place (issue 85): a flying hook's tip is shown `behind` late (Track::Shown above),
+            // so its chain animation is too; else the chain ran up to 600 ms ahead of the tip it hangs from.
+            // Only the hook and boomerang copies: every other shot keeps its old timing.
+            const bool chained = r.actor == "Shootable_Hook" || r.actor == "Shootable_HookLong" ||
+                                 r.actor == "Weapon_Boomerang";
+            const std::int64_t late = r.held              ? std::int64_t(held_behind)
+                                      : explode || !chained ? 0
+                                                            : std::int64_t(behind);
+            const std::int64_t age = std::int64_t(now_us) - std::int64_t(r.animation_at) - late;
             a.frame = CoopObjects::FrameAfter(a.frame, a.rate, age);
             c.animation = std::move(a);
         }
@@ -987,6 +995,27 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         c.act = explode ? Act::explode : (!r.removed || landing) ? Act::show : Act::remove;
+        // Proof line (coop_seen.h, #85): another player's boomerang or hook drawn here, once, when it goes
+        // ("drawn 0 ms": it went before a copy was made).
+        if (const std::string_view kind = r.actor == "Weapon_Boomerang"     ? "boomerang"
+                                          : r.actor == "Shootable_Hook"     ? "hook"
+                                          : r.actor == "Shootable_HookLong" ? "longshot"
+                                                                            : "";
+            !kind.empty() && !r.seen_said) {
+            if (made && r.seen_live_us == 0) {
+                r.seen_live_us = now_us;
+                r.seen_from = c.position;
+            }
+            if (r.seen_live_us != 0) {
+                r.seen_reach = std::max(r.seen_reach, Distance(r.seen_from, c.position));
+            }
+            if (c.act == Act::remove) {
+                r.seen_said = true;
+                bomb_notes_.push_back(CoopSeen::Shot(kind, r.player,
+                                                     r.seen_live_us != 0 ? (now_us - r.seen_live_us) / 1000 : 0,
+                                                     r.seen_reach));
+            }
+        }
         if (explode && r.explode_once_made && !made) {
             c.act = Act::show;  // made first; blown up once the director has it
         }
@@ -2828,7 +2857,11 @@ public:
         TheDirector().SetDoomed(sync_.Doom());
         TheDirector().SetBlowOwn(sync_.BlowOwn());
         for (const auto& note : sync_.BombNotes()) {
-            LOG_INFO(Core, "coop: bombs: {}", note);
+            if (note.starts_with("seen: ")) {
+                LOG_INFO(Core, "coop: {}", note);  // a proof line (coop_seen.h)
+            } else {
+                LOG_INFO(Core, "coop: bombs: {}", note);
+            }
         }
         for (const auto& note : sync_.OwnNotes()) {
             LOG_INFO(Core, "coop: spawn: {}", note);  // design-farore-puppet (Not proven 4)

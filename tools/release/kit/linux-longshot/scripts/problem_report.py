@@ -5,11 +5,11 @@ problem-send.ps1, in one file. Standard library only.
 The co-op module's problems from the finished game sessions (its warnings and errors, lines saying something failed,
 was refused, gave up, timed out or was lost, faults the guard caught, crashes), masked as collect-logs masks its zip
 (addresses, MAC addresses, the user and PC names, invite codes, passwords) and players' names, each problem in one
-report only. With sending on (asked at a start, No by default), the report of a game that had a problem or a crash
+report only. With sending on (asked at the first start, Yes by default), the report of a game that had a problem or a crash
 (and Longshot's new crash records, masked the same way) goes to the Squadala! report bot after the game closes, never
 to Longshot. A quiet session sends nothing.
 
-  problem_report.py at-start      start.sh: asks once (No in 20 s), then the local report or the queue (sent in the
+  problem_report.py at-start      start.sh: asks once (Yes in 20 s), then the local report or the queue (sent in the
                                   background)
   problem_report.py after-game-bg start.sh, once the game closed (a crash too): after-game in the background
   problem_report.py after-game    the report of those sessions, queued and sent
@@ -22,6 +22,7 @@ Files (data/logs): problem-reports.json (local reports' answer, sessions read, p
 (the queue; sent/ and held/ keep copies; result.txt the last result).
 """
 
+import calendar
 import threading
 import hashlib
 import io
@@ -53,12 +54,19 @@ PROBLEM_LINE = re.compile(
     r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b")
 PROBLEM_ROUTINE = re.compile(
     r"coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
-    r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s", re.I)
+    r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)", re.I)
+# The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
+PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
+PROBLEM_LOCK_MIN = 150
 NAME_AT = re.compile(r"player \d+ (?:joined|left): (?P<a>[^(]+?)(?= \(|$)|player \d+ '(?P<b>[^']+)'|"
                      r"Mods: player \d+ \((?P<c>[^)]+)\)|name '(?P<d>[^']+)'")
 FILE_EXT = re.compile(r"^(?i:exe|dll|txt|log|ini|json|zip|cpp|hpp|h|ps1|cmd|bat|pak|sav|bin|png|dds|cfg|toml|md|nup|pdb|so|sh|py)$")
 ZIPS_KEPT = 10
 SEND_ASK_SECONDS = 20
+# The question's version kept with the answer ("ask" in problem-send.json): 2 = the default-yes question (owner
+# 2026-12-08). A kit whose answer is older (none, or the default-no question's) is asked once again.
+SEND_ASK_VERSION = 2
 SEND_TIMEOUT = 15
 # The address can change without a release: docs/problem-send-address.txt on main (first line not a # comment).
 ADDRESS_LOOKUP = "https://raw.githubusercontent.com/daurosk/oot-remake-multiplayer/main/docs/problem-send-address.txt"
@@ -254,12 +262,13 @@ def read_send_state(path):
     install = str(j.get("install") or "")
     return {"send": j.get("send") if j.get("send") in ("on", "off") else "",
             "install": install if re.fullmatch(r"[0-9a-f]{32}", install) else "",
-            "asked": str(j.get("asked") or ""), "crashes": [str(c) for c in j.get("crashes") or []]}
+            "asked": str(j.get("asked") or ""), "crashes": [str(c) for c in j.get("crashes") or []],
+            "ask": j.get("ask") if isinstance(j.get("ask"), int) and not isinstance(j.get("ask"), bool) else 0}
 
 
 def write_send_state(path, state):
     _write_json(path, {"send": state["send"], "install": state["install"], "asked": state["asked"],
-                       "crashes": state["crashes"][-200:]})
+                       "ask": int(state.get("ask") or 0), "crashes": state["crashes"][-200:]})
 
 
 class Lock:
@@ -329,10 +338,17 @@ def read_run(path, mask, user, pc, known, names=None):
     if key in known:
         return key, None
     lines = {}
+    lock_max, lock_line = 0, ""
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.rstrip("\r\n")
             add_names(line, names)
+            lm = PROBLEM_LOCK.search(line) if "menu's lock" in line else None
+            if lm:
+                ms = int(lm.group(1))
+                if ms >= PROBLEM_LOCK_MIN and ms > lock_max:
+                    lock_max, lock_line = ms, line.strip()
+                continue
             if not is_problem(line):
                 continue
             t = line.strip()
@@ -340,6 +356,8 @@ def read_run(path, mask, user, pc, known, names=None):
                 lines[t] += 1
             elif len(lines) < 20000:
                 lines[t] = 1
+    if lock_line and lock_line not in lines:
+        lines[lock_line] = 1
     events = {}
     for t, count in lines.items():
         masked = protect_names(protect(t, mask, user, pc), names)
@@ -565,6 +583,7 @@ def set_choice(kit, on):
     s = read_send_state(kit.send_state)
     s["send"] = "on" if on else "off"
     s["asked"] = time.strftime("%Y-%m-%d")
+    s["ask"] = SEND_ASK_VERSION   # (an answer by hand, --problem-reports send/nosend/off, counts as one too)
     if on and not s["install"]:
         s["install"] = secrets.token_hex(16)
     write_send_state(kit.send_state, s)
@@ -576,12 +595,50 @@ def set_choice(kit, on):
     return s
 
 
-def crash_records(game_dirs, known):
+def crash_current(path, version, installed):
+    """Whether a crash record was made by this kit's game: its 'version:' line is in the kit's version, or it was made
+    (its 'when:' line, else the UTC stamp in its name) at or after installed (the kit's install time, epoch seconds or
+    None). A record that says nothing of either, in a kit with no known install time, is kept."""
+    ver, when = "", None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(60), f):
+                m = re.match(r"\s*version:\s*(.+?)\s*$", line)
+                if m and not ver:
+                    ver = m.group(1)
+                m = re.match(r"\s*when:\s*(.+?)\s*$", line)
+                if m and when is None:
+                    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y%m%dT%H%M%SZ"):
+                        try:
+                            when = calendar.timegm(time.strptime(m.group(1).strip(), fmt))
+                            break
+                        except ValueError:
+                            pass
+    except OSError:
+        pass
+    if ver and version and ver.lower() in version.lower():
+        return True
+    if when is None:
+        m = re.match(r"^crash-(\d{8}T\d{6}Z)", Path(path).name)
+        if m:
+            when = calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%SZ"))
+    if installed is not None and when is not None:
+        return when >= installed
+    return not (ver and version)
+
+
+def crash_records(game_dirs, known, version="", installed=None, old=None):
     found = []
     for d in game_dirs:
         for p in (Path(d) / "bug-reports" / "pending", Path(d) / "diagnostics" / "bug-reports" / "pending"):
             found += [f for f in p.glob("crash-*.txt") if re.match(r"^crash-\d{8}T\d{6}Z", f.name) and f.name not in known]
-    return sorted(found, key=lambda f: f.name)[-3:]
+    cur = []
+    for f in found:   # (an older record, of an earlier game version, is counted in old and not sent)
+        if crash_current(f, version, installed):
+            cur.append(f)
+        elif old is not None:
+            old.append(f)
+    return sorted(cur, key=lambda f: f.name)[-3:]
 
 
 def crash_text(path, mask, user, pc, names=None):
@@ -621,7 +678,15 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
         ss = read_send_state(kit.send_state)
         names = set()
         rep = new_report(logs, rs, kit.logs, version, user, pc, names)
-        crashes = crash_records(game_dirs, ss["crashes"])
+        old = []
+        try:
+            installed = (kit.kit / "VERSION.txt").stat().st_mtime
+        except OSError:
+            installed = None
+        crashes = crash_records(game_dirs, ss["crashes"], version, installed, old)
+        if old:   # (known from now on: counted in one zip's header at most, never read again)
+            ss["crashes"] = ss["crashes"] + [c.name for c in old]
+            write_send_state(kit.send_state, ss)
         if crashes:   # (masked with every player's name in the logs, also those of sessions read before)
             log_names(logs, names)
         write_report_state(kit.report_state, rs)
@@ -634,7 +699,8 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
             files = {"problem-report.txt": "\r\n".join([
                 f"Squadala! problem report: 0 new problem(s) from 0 session(s), {len(crashes)} crash record(s)",
                 f"Kit: {protect(version, mask, user, pc)}",
-                "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]) + "\r\n"}
+                "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]
+                + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])) + "\r\n"}
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
             files[f"crash-record-{n}.txt"] = name + "\r\n" + crash_text(c, mask, user, pc, names)
@@ -803,23 +869,24 @@ def send_queue(kit, url=None, send=upload, user="", pc=""):
     return results
 
 
-def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print):
-    """The question: y is yes; n, Enter or nothing in time is no; no terminal is no. read: tests (returns a line or None)."""
-    q = "Send automatic problem reports to the Squadala team? (y/n)"
+def ask(url, seconds=SEND_ASK_SECONDS, read=None, out=print, isatty=None):
+    """The question (owner 2026-12-08: Yes is the default): n is no; y, Enter or nothing in time is yes; no terminal (the
+    menu entry is Terminal=false) is yes. read: tests (returns a line or None); isatty: tests."""
+    q = "Send automatic problem reports to the Squadala team? (Y/n)"
     out("")
     out(q)
     out("  Masked, only after a game with a problem. Turn off any time: bash start-squadala.sh --problem-reports off")
     if read is None:
-        if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            out("  n (no terminal: no)")
-            return False
-        sys.stdout.write(f"  (press y to send, n not to; no key in {seconds} s: no) ")
+        if not (isatty() if isatty else (sys.stdin.isatty() and sys.stdout.isatty())):
+            out("  y (no terminal: yes)")
+            return True
+        sys.stdout.write(f"  (press n and Enter not to send; Enter or nothing in {seconds} s: yes) ")
         sys.stdout.flush()
         ready, _, _ = select.select([sys.stdin], [], [], seconds)
         line = sys.stdin.readline() if ready else None
     else:
         line = read(seconds)
-    yes = bool(line) and line.strip().lower() in ("y", "yes")
+    yes = not (line and line.strip().lower() in ("n", "no"))
     out("y" if yes else "n")
     return yes
 
@@ -884,9 +951,11 @@ def main(argv=None):
         send_queue(kit, user=user, pc=pc)
         return 0
     if cmd == "at-start":
-        kit.update_address(send=ss["send"])
+        # asked once per question version: never answered, or answered the default-no question, is asked again
+        to_ask = ss["ask"] < SEND_ASK_VERSION
+        kit.update_address(send="" if to_ask else ss["send"])
         url = kit.url()
-        if not ss["send"] and url:
+        if to_ask and url:
             yes = ask(url)
             ss = set_choice(kit, yes)
             print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes

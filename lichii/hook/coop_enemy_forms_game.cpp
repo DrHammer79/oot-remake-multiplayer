@@ -43,6 +43,8 @@
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"  // row 4: the Target slot helpers (fc::AimSlotAt)
 #include "coop_form_copies_game.h"
+#include "coop_form_copies.h"        // IsScreamAsk
+#include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our scream on real enemies
 #include "coop_form_grab.h"
 #include "coop_pvp_native.h"  // row 4: ActorLink::Set, the actor id
 #include "coop_hit_replay.h"  // design-form-damage D1: who hit the form (ResolveLifeAttacker)
@@ -391,6 +393,16 @@ public:
                     // it changed (never a per-frame repeat); design-form-actions-all P2: with its variation.
                     CoopFormCopiesGame::OurMoveTaken(asked_, asked_variant_);
                 }
+                if (taken && !asked_carry_) {
+                    // fix-redead-ability-effects-0141: our ReDead / Gibdo scream: the game's own sensor attack has no
+                    // taker in our game (a Player is its only one: the others' Links are frozen in their games by the
+                    // Foe copy); the real enemies it reaches are asked their own paralysis (coop_form_scream_game.h).
+                    coop::protocol::FormMove scream;
+                    scream.variant = std::string(asked_variant_);
+                    if (CoopFormCopies::IsScreamAsk(kind_->enemy, scream)) {
+                        CoopFormScream::OurScream(kind_->enemy, form_at_, form_rows_);
+                    }
+                }
                 if (asked_slot_ && result != bn::addr::kActionSlotBusy &&
                     (asks_noted_ < 12 || asks_noted_ % 50 == 0)) {
                     // design-form-actions-all P1 step 4 (N2, N3): each button's ask and the game's answer.
@@ -408,15 +420,22 @@ public:
                 } else if (taken && taken_noted_++ < 4) {
                     Say("verb " + std::to_string(asked_verb_) + " asked and taken");
                 }
-                aim_next_ = 0;
+                target_next_ = 0;
                 aim_due_ = taken && asked_verb_ == ef::verb::kRushAttack && aim_actor_ != 0;
                 if (auto c = AimNext(guest, main)) return c;
                 // (one move a frame; owner8 form control P1: then this frame's controller call, if any)
                 return DriveNext(guest, main);
             }
-            case Pending::aim:
+            case Pending::target:
                 if (auto c = AimNext(guest, main)) return c;
                 return DriveNext(guest, main);
+            case Pending::aim:
+                // fix-form-attack-direction-0141 round 2: Link is along the aim; now the held ask.
+                if (auto c = std::exchange(aim_ask_, std::nullopt)) {
+                    pending_ = Pending::move;
+                    return c;
+                }
+                return std::nullopt;
             case Pending::drive:
                 return std::nullopt;  // (the drive's call is the frame's last of this caller)
             case Pending::none:
@@ -424,6 +443,7 @@ public:
             }
         } else {
             frame_ = {};
+            aim_ask_.reset();  // (fix-form-attack-direction-0141 round 2: never a held ask into another frame)
             NewFrame(guest, main, now_ms);
         }
         if (main == 0) {
@@ -461,7 +481,12 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, anchor, move, aim, drive };
+    // (target: row 4's Target slot writes after a taken charge, AimNext)
+    enum class Pending : std::uint8_t { none, malloc, anchor, move, drive, aim, target };
+    // fix-form-attack-direction-0141 round 2: the ask held while Link is put along the aim (Pending::aim), and the
+    // "form aim: next frame" line due (the form's facing one frame after an aimed ask, against its aim).
+    std::optional<CoopPuppet::Call> aim_ask_;
+    std::optional<float> aim_next_;
     struct Frame {
         bool malloc_tried = false;
         bool move_done = false;
@@ -548,9 +573,12 @@ private:
             guest.Read(value + 8, &hearts, sizeof hearts)) {
             s.link_life.store(hearts, std::memory_order_release);
             link_life_at_ = value + 8;
+            std::uint64_t max_value = 0;  // fix-form-hp-swap-0141: his max word too (FormHearts)
+            link_max_at_ = guest.Read(life + kLifeMax, &max_value, sizeof max_value) && max_value != 0 ? max_value + 8 : 0;
         } else {
             s.link_life.store(-1, std::memory_order_release);
             link_life_at_ = 0;
+            link_max_at_ = 0;
         }
         const std::uint32_t do_action = CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone);
         s.do_action.store(do_action, std::memory_order_release);
@@ -638,6 +666,9 @@ private:
             key_ = key;
             kind_ = &ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)];
             driver_ = ef::Driver(*kind_);
+            HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
+            hearts_.Reset();
+            taken_lost_said_ = 0;
             life_.Reset();
             dying_noted_ = false;
             attackers_noted_.clear();
@@ -651,6 +682,7 @@ private:
             lock_noted_ = 0;
             started_ = false;
             slots_noted_.clear();  // (P3: the first ask of each move logs the Target slots again)
+            aims_noted_ = 0;
         }
         std::uint64_t bsa = 0;
         if (form != 0) {
@@ -719,6 +751,7 @@ private:
             // design-forms-487 P0: the form's place and facing, and our Link's offset from it as the game's physics
             // left him (read above, before Begin puts him on the form), for the DRIFT lines.
             form_facing_ = rows ? ef::FacingDeg(*rows) : std::nullopt;
+            form_rows_ = rows;  // (fix-redead-ability-effects-0141: the scream's front)
             DriftKeep(at_read ? std::optional<std::array<float, 2>>(std::array<float, 2>{
                                     link_at_[0] - form_at_[0], link_at_[2] - form_at_[2]})
                               : std::nullopt);
@@ -737,7 +770,16 @@ private:
                                   s.ground_close.load(std::memory_order_acquire),
                                   s.pad_reads.load(std::memory_order_acquire)});
         }
+        // fix-form-attack-direction-0141: an aimed move (an attack, the jump) plays: our hidden Link, the target its
+        // own attack turns and runs to, is held along the player's aim from the press, not the form's turning facing;
+        // a lock-on target's bearing is followed while it moves.
+        anchor_.SetAim(form != 0 ? AimNow() : std::nullopt);
         anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
+        if (form != 0) {
+            // fix-navi-form-choppy-0141: the place Link is set to this frame and the form root it is taken from, for
+            // the patch-0075 wrap: a Navi slot root matching it is answered with THIS form root (FormRootFor).
+            CoopNaviPos::TheOwnForm().NotePlace(anchor_.PlaceAt(), form_at_);
+        }
         PublishView(form);
         if (form == 0 && keep_hidden && anchor_.Hidden()) {
             ++kept_hidden_frames_;  // (form to form: Link kept hidden between, logged at the next form's first frame)
@@ -837,6 +879,20 @@ private:
                 read_max = max;
             }
         }
+        if (read && read_max && !hearts_.Asked()) TakeLinkHearts(guest, value + 8, max_value + 8, read, read_max);
+        if (read && read_max) {
+            if (const auto again = hearts_.Keep(read_max, life_.Life())) {
+                guest.Write(max_value + 8, &again->max, sizeof again->max);
+                guest.Write(value + 8, &again->life, sizeof again->life);
+                Say("form hearts: the form's max went back to " + std::to_string(*read_max) + ": Link's " +
+                    std::to_string(again->life) + " of " + std::to_string(again->max) + " written again");
+                read = again->life;
+                read_max = again->max;
+            } else if (hearts_.Asked() && !hearts_.Taken() && taken_lost_said_++ == 0) {
+                Say("form hearts: the form keeps the enemy's own " + std::to_string(*read) + " of " +
+                    std::to_string(*read_max));
+            }
+        }
         const std::optional<std::int32_t> verb = slot_ ? std::optional<std::int32_t>(slot_->verb) : std::nullopt;
         const auto out = life_.Step(read, read_max, form != 0 ? verb : std::nullopt, form != 0, now_ms);
         if (out.first) {
@@ -868,6 +924,70 @@ private:
         s.form_life_max.store(life_.Max(), std::memory_order_release);
         s.form_died.store(life_.Died(), std::memory_order_release);
         s.form_die_done.store(life_.Done(), std::memory_order_release);
+    }
+
+    // fix-form-hp-swap-0141 (ef::FormHearts): the form takes our Link's life and max (his own hearts, owner 12-03 "Their
+    // hp uses their native hp") into its Life's value and max words, read back. On a refusal or no Link pair the form
+    // keeps the enemy's own life (as D1 had it). `read` / `read_max` become what the form now holds.
+    void TakeLinkHearts(CoopPuppet::Guest& guest, std::uint64_t life_at, std::uint64_t max_at,
+                        std::optional<std::int32_t>& read, std::optional<std::int32_t>& read_max) {
+        std::optional<ef::FormHearts::Pair> link;
+        std::int32_t life = 0, max = 0;
+        if (link_life_at_ != 0 && link_max_at_ != 0 && guest.Read(link_life_at_, &life, sizeof life) &&
+            guest.Read(link_max_at_, &max, sizeof max)) {
+            link = ef::FormHearts::Pair{life, max};
+        }
+        const auto want = hearts_.Take(link);
+        if (!want) {
+            if (hearts_.Asked()) {
+                Say("form hearts: our Link's life not read: the form keeps the enemy's own " + std::to_string(*read) +
+                    " of " + std::to_string(*read_max));
+            }
+            return;
+        }
+        std::int32_t back_life = -1, back_max = -1;
+        const bool held = guest.Write(max_at, &want->max, sizeof want->max) &&
+                          guest.Write(life_at, &want->life, sizeof want->life) &&
+                          guest.Read(max_at, &back_max, sizeof back_max) &&
+                          guest.Read(life_at, &back_life, sizeof back_life) && back_life == want->life &&
+                          back_max == want->max;
+        hearts_.Held(held);
+        if (!held) {
+            Say("form hearts: the form's Life did not take Link's " + std::to_string(want->life) + " of " +
+                std::to_string(want->max) + " (read back " + std::to_string(back_life) + " of " +
+                std::to_string(back_max) + "): the enemy's own " + std::to_string(*read) + " of " +
+                std::to_string(*read_max) + " kept");
+            return;
+        }
+        Say("form hearts: the form takes our Link's " + std::to_string(want->life) + " of " +
+            std::to_string(want->max) + " (the enemy's own " + std::to_string(*read) + " of " +
+            std::to_string(*read_max) + " set aside): the hearts row keeps his");
+        read = want->life;
+        read_max = want->max;
+    }
+
+    // fix-form-hp-swap-0141: a form that ended without a death gives our Link his life moved by what it lost or gained
+    // (his life word, then the game's refresh: as GiveLethalLoss's solo path). A death is his lethal loss instead.
+    void HandHeartsBack(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+        if (!hearts_.Taken()) return;
+        std::int32_t life = 0, max = 0;
+        if (link_life_at_ == 0 || link_max_at_ == 0 || !guest.Read(link_life_at_, &life, sizeof life) ||
+            !guest.Read(link_max_at_, &max, sizeof max)) {
+            Say("form hearts: the form ended: our Link's life not read: no hand-back");
+            return;
+        }
+        const auto want = hearts_.Back(life_.Life(), life_.Died(), life, max);
+        if (!want) {
+            Say("form hearts: the form ended (life " + std::to_string(life_.Life().value_or(-1)) + ", taken " +
+                std::to_string(hearts_.TakenLife().value_or(-1)) + (life_.Died() ? ", died" : "") +
+                "): Link keeps his " + std::to_string(life) + " of " + std::to_string(max));
+            return;
+        }
+        guest.Write(link_life_at_, &*want, sizeof *want);
+        CoopLifeGauge::TheRefresher().Want(now_ms);
+        Say("form hearts: the form ended at " + std::to_string(life_.Life().value_or(-1)) + " (took " +
+            std::to_string(hearts_.TakenLife().value_or(-1)) + "): our Link's life " + std::to_string(life) + " -> " +
+            std::to_string(*want) + " of " + std::to_string(max));
     }
 
     static std::string ActorName(CoopPuppet::Guest& guest, std::uint64_t actor) {
@@ -1122,7 +1242,9 @@ private:
         Say("navi follow: f " + std::to_string(navi_seen_frames_ - 1) + ": navi " + navi + ", link " + v3(link_at_) +
             ", form " + v3(form_at_) + ", Link " + Fixed(flat(link_at_, form_at_)) + " m off; wrap " +
             (seen.calls == 0 ? std::string("no own-form call (no slot of hers held our Link)")
-                             : std::to_string(seen.calls) + " calls, slot root " + v3(seen.slot_root) + " -> " +
+                             : std::to_string(seen.calls) + " calls (" + std::to_string(seen.placed) +
+                                   " from Link's placement, " + std::to_string(seen.mixed) +
+                                   " frames with two answers), slot root " + v3(seen.slot_root) + " -> " +
                                    v3(seen.put)));
     }
 
@@ -1288,8 +1410,8 @@ private:
             aim_due_ = false;
             return std::nullopt;
         }
-        while (aim_next_ < fc::aim::kAimSlots.size()) {
-            const std::uint32_t n = fc::aim::kAimSlots[aim_next_++];
+        while (target_next_ < fc::aim::kAimSlots.size()) {
+            const std::uint32_t n = fc::aim::kAimSlots[target_next_++];
             const auto slot = fc::AimSlotAt(component, n);
             if (!slot) {
                 if (aim_said_ < 8) {
@@ -1323,7 +1445,7 @@ private:
             c.x[0] = slot->link;
             c.x[1] = aim_actor_;
             c.x[2] = 0;
-            pending_ = Pending::aim;
+            pending_ = Pending::target;
             return c;
         }
         aim_due_ = false;
@@ -1386,6 +1508,11 @@ private:
         }
         p.foe_at = foe_at_;
         LookLine(look, p.stick);  // owner8 form control N6
+        if (const auto aimed = std::exchange(aim_next_, std::nullopt); aimed && aims_noted_ <= 24) {
+            // fix-form-attack-direction-0141 round 2: did the form turn to the aim? Its facing one frame after the ask.
+            Say("form aim: next frame facing " + Deg(form_facing_) + ", aim " +
+                Deg(std::optional<float>(*aimed / kRadPerDeg)) + (driver_.Playing() ? "" : " (the move is not playing)"));
+        }
         if (!ef::FormMayMove(life_)) {
             // design-form-damage D1 (G1): the form is dying: nothing asked, the presses above and any PvP flinch dropped.
             s.hit.store(false, std::memory_order_release);
@@ -1607,6 +1734,13 @@ private:
             // that body (AimNext, after the ask is taken). With a place only it plays Find -> Run on the spot.
             aim_actor_ = a.verb == ef::verb::kRushAttack && !lock_at_ && foe_at_ ? foe_actor_ : 0;
             aim_id_ = CoopPvpNative::kNoLockId;  // (read at its first AimNext; later ones need the same actor)
+            // fix-form-attack-direction-0141 (one line per aimed press, the first 24 of a form): what aimed it.
+            if (driver_.AimYaw() && aims_noted_++ < 24) {
+                Say("form aim: verb " + VerbText(a.verb, move->variant) + " by " +
+                    std::string(ef::Driver::AimName(driver_.AimSource())) + ", yaw " +
+                    Deg(std::optional<float>(*driver_.AimYaw() / kRadPerDeg)) + ", facing " + Deg(form_facing_) +
+                    (lock_at_ ? ", lock-on held" : ""));
+            }
             const TargetSlot now = ReadTargetSlot(guest, form_, kAimSlot);
             const bool put = move->place && PutAimPlace(guest, now, *move->place);
             if (driver_.AskedNeedsTarget() && (!put || !lock_at_)) {
@@ -1630,6 +1764,10 @@ private:
         c.function = main + bn::addr::kRequestActionVerb;
         c.x[0] = bsa_;
         c.x[1] = block_;
+        // fix-form-attack-direction-0141 round 2 (review CHANGE 2): the frame an aimed move is asked, Link (the target
+        // its attack turns to) still stood along the form's facing (the Anchor's set ran before this Step): he is put
+        // along the aim first, then the ask follows (Pending::aim), so a kind that reads its direction only at the
+        // start turns the right way too. A carry-on re-ask already has him there (Begin, AimNow).
         // design-form-move P1 (4), fact 2: a locomotion ask is "changed" 0 as the game's own AI asks (a repeat only
         // stores the new place; another verb starts by itself, fact 4); abilities and hops stay "changed" 1.
         c.x[2] = move->changed ? 1 : 0;
@@ -1640,6 +1778,16 @@ private:
         asked_variant_ = move->variant;
         asked_slot_ = driver_.AskedButton();
         asked_ = a;
+        if (driver_.AskedButton() && driver_.AimYaw()) {
+            aim_next_ = driver_.AimYaw();  // (the "form aim: next frame" line)
+        }
+        if (!asked_loco_ && !asked_carry_ && driver_.AimYaw()) {
+            if (auto set = anchor_.PlaceAim(guest, *driver_.AimYaw())) {
+                aim_ask_ = c;
+                pending_ = Pending::aim;
+                return set;
+            }
+        }
         return c;
     }
 
@@ -1847,7 +1995,7 @@ private:
     std::uint64_t aim_actor_ = 0;                 // row 4: the charge's target body (AimNext)
     std::uint32_t aim_id_ = 0xffffffffu;          // (its actor id, kept from the first AimNext)
     bool aim_due_ = false;
-    std::size_t aim_next_ = 0;
+    std::size_t target_next_ = 0;
     std::uint32_t aim_said_ = 0;
     std::uint32_t foe_noted_ = 0;
     std::uint64_t bsa_ = 0;
@@ -1876,6 +2024,9 @@ private:
     std::set<std::string> attackers_noted_;  // N5: "form took a hit from" once per attacker
     std::uint64_t died_ms_ = 0;
     std::uint64_t link_life_at_ = 0;  // our Link's life word (this frame's read), 0 none
+    std::uint64_t link_max_at_ = 0;   // his max word (this frame's read), 0 none (fix-form-hp-swap-0141)
+    ef::FormHearts hearts_;           // fix-form-hp-swap-0141: the form carries his hearts
+    int taken_lost_said_ = 0;
     const ef::Kind* kind_ = &ef::kKinds[0];  // the current form's row (Shared::form_kind at its key)
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
@@ -1898,6 +2049,21 @@ private:
     std::optional<ef::Slot> slot_;        // the form's main action slot this frame (none: unread)
     std::array<float, 3> link_at_{};      // Link's place this frame
     std::optional<float> link_facing_;    // Link's facing yaw this frame (none: unread)
+    std::uint32_t aims_noted_ = 0;        // fix-form-attack-direction-0141: "form aim" lines this form
+    // fix-form-attack-direction-0141: the aim of the move playing now (none: no aimed move plays): the lock-on
+    // target's bearing from the form while one is held (it moves), else the driver's aim from the press.
+    std::optional<float> AimNow() const {
+        if (!driver_.Playing() || !driver_.AimYaw()) {
+            return std::nullopt;
+        }
+        if (driver_.AimSource() == ef::Driver::AimBy::lock && lock_at_) {
+            const float dx = (*lock_at_)[0] - form_at_[0], dz = (*lock_at_)[2] - form_at_[2];
+            if (std::isfinite(dx) && std::isfinite(dz) && std::hypot(dx, dz) > 1e-3f) {
+                return std::atan2(dx, dz);
+            }
+        }
+        return driver_.AimYaw();
+    }
     std::optional<std::array<float, 3>> prev_body_at_;  // the form's place last frame (body speed, log only)
     float body_speed_ = 0;                // the body's ground speed this frame (m/s, log only)
     ef::Stall stall_;                     // design-form-move N9
@@ -1948,6 +2114,7 @@ private:
     std::deque<std::optional<std::array<float, 2>>> drift_off_;  // Link - form (x, z) at each frame's start
     std::array<float, 3> drift_from_{};                          // the form's place at the run's first frame
     std::optional<float> form_facing_;                           // the form's facing this frame (degrees)
+    std::optional<std::array<float, 9>> form_rows_;              // its rotation rows this frame (the scream's front)
     int drift_ended_noted_ = 0;
     std::optional<std::uint64_t> prev_body_ms_;  // BodySpeed's last call
     bool speed_real_ = false;                    // body_speed_ was over the real time step
@@ -2068,6 +2235,13 @@ void UseCaller() {
         CoopSvc::AddCaller(CoopCallerOrders::kEnemyForms, [](CoopPuppet::Guest& guest, bool after_call,
                                                              std::uint64_t result, std::uint64_t now_ms) {
             return TheCaller().Next(guest, after_call, result, now_ms);
+        });
+        // fix-redead-ability-effects-0141 round 2: our ReDead / Gibdo form's scream on the real enemies it reaches,
+        // registered here so it runs solo too (this caller runs with no session); asks nothing without a scream.
+        CoopSvc::AddCaller(CoopCallerOrders::kFormScream, [](CoopPuppet::Guest& guest, bool after_call,
+                                                             std::uint64_t result, std::uint64_t now_ms) {
+            return CoopFormScream::Next(guest, after_call, result, now_ms,
+                                        TheShared().main_base.load(std::memory_order_acquire));
         });
         return true;
     }();

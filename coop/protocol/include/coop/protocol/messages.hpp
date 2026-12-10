@@ -51,9 +51,13 @@ namespace coop::protocol {
 // A protocol 20 server's check_group refuses the bit as bad_value and drops the whole message with every entry in it
 // (no group link, no boss fight lock, the parts do not follow), so mixed versions are refused at HELLO. HORSE_HIT
 // (575) and LIFT_PLACE's throw mark (its heading now used) came in the same release and ride on this bump.
-// 23 (22 in PR 365; 23 in this local test branch, 22 is difficulty): Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md). A protocol 21 game would skip
-// POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and a protocol 21 server would not keep
-// sides apart in PvP, so mixed versions are refused at HELLO.
+// 23 (local branch, on top of 0.14.1's 22): the difficulty change (BOSS_DIFFICULTY) and Heroes vs Villains (SIDE_PICK 580 to HV_SCORE 588, docs/heroes-villains.md).
+// A protocol 22 game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and a
+// protocol 22 server would not keep sides apart in PvP, so mixed versions are refused at HELLO.
+// 22 (0.14.1): object component 32 part_orders (design-boss-part-targets S4: a root's orders per part). A protocol 21
+// server keeps the decoded state, which has no 32, as an object's last state and re-encodes what it relays, so the
+// orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
+// are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
 inline constexpr std::uint16_t kProtocolVersion = 23;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -181,6 +185,7 @@ enum class MessageType : std::uint16_t {
   sign_cut = 80,   // 80 to 84: signs (docs/world.md, "Signs")
   flag_reset = 135,  // 135 to 139: the host's save load (docs/protocol.md, "Saves")
   ocarina_note = 140,  // 140 to 144: the other players' Ocarina (docs/protocol.md, "Ocarina")
+  ocarina_sound = 141,
   flag_origin = 150,  // 150 to 154: who made a shared change (docs/protocol.md, "Who did it")
   join_challenge = 191,  // 191 to 195: the join password (docs/protocol.md, "Join password")
   join_proof = 192,
@@ -250,6 +255,7 @@ enum class MessageType : std::uint16_t {
   side_set = 585,
   hv_score = 588,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
+  player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
 };
 
 // PLAYER_SAMPLE component ids.
@@ -487,6 +493,16 @@ struct PlayerJoined {
   std::uint8_t player_number = 1;  // 1 to 4
   std::string nickname;
   bool operator==(const PlayerJoined&) const = default;
+};
+
+// PLAYER_NAME (630): a player's new nickname in a running session. A client sends it with player 0; the
+// server checks the name as it checks HELLO's, keeps it and sends it to every player with the sender's
+// number, the sender included. A name it refuses is answered to the sender alone with the name it still has.
+// A reader that does not know the type skips it.
+struct PlayerName {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 from the server
+  std::string nickname;                      // 1 to kMaxNicknameChars
+  bool operator==(const PlayerName&) const = default;
 };
 
 enum class LeaveReason : std::uint8_t {
@@ -1139,6 +1155,9 @@ enum class ObjectComponent : std::uint16_t {
   shots = 29,   // Twinrova hand-over: the owner's boss's bullets awake now (BossShots below)
   shooter = 30,  // rows 222, 286: the calls a boss part's Shooter took on its owner's game (BossShooterCalls below)
   look = 31,     // row 344: how the owner's game draws its model now (ObjectLook below)
+  // design-boss-part-targets S4 (0.14.1): a group root's orders to each of its parts, in the root's samples
+  // (BossPartOrders below). The first id over 31: read_object_state's seen mask is 64 bits wide.
+  part_orders = 32,
 };
 
 struct ObjectLife {
@@ -1268,6 +1287,24 @@ struct BossOrders {
   std::uint32_t seq = 0;  // the newest order's seq
   std::vector<BossOrder> recent;
   bool operator==(const BossOrders&) const = default;
+};
+
+// Component 32 (design-boss-part-targets S4, 0.14.1): the orders a group root's game gave each of its parts, sent in
+// the ROOT's samples. The deciding game is the root's owner's, also for a part with a player of its own
+// (object_group::own_owner), so a part's game takes them from the root's samples, not from the part's. `to` is the
+// part's place in the root's fixed part-name list (lichii/hook/coop_objects_sync.h OrdersPartIndex), each at most
+// once, and `orders` is as component 23 (same seqs: the root owner's own count for that part). Protocol 22: a game
+// skips 32 by its length, but a protocol 21 server re-encodes the samples it relays and keeps without 32, so mixed
+// versions are refused at HELLO. Ganondorf's floor tiles never ride here (his tiles entry stays in component 23).
+inline constexpr std::size_t kMaxBossPartOrders = 8;
+struct BossPartOrder {
+  std::uint8_t to = 0;
+  BossOrders orders;
+  bool operator==(const BossPartOrder&) const = default;
+};
+struct BossPartOrders {
+  std::vector<BossPartOrder> parts;  // at most kMaxBossPartOrders, each `to` once
+  bool operator==(const BossPartOrders&) const = default;
 };
 
 // Component 24 (row 222 part 2, protocol 17: an older reader skips it by its length, but a protocol 16 server keeps
@@ -1439,6 +1476,7 @@ struct ObjectState {
   std::optional<BossShots> shots;                   // Twinrova hand-over: its owner's shots (component 29, no bump)
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
+  std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
@@ -1669,6 +1707,29 @@ struct OcarinaNote {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::uint8_t note = 0;                     // 0 to kOcarinaNotes
   bool operator==(const OcarinaNote&) const = default;
+};
+
+// OCARINA_SOUND (141, design-ocarina-songs-heard): a long Ocarina sound the
+// sender's own game started (a song played back, later the "song correct"
+// jingle), caught in the emit wrap, never guessed. `id`: the module's fixed
+// table (coop_ocarina_sound.h kOcarinaSounds), never a note: 32 to 43 the
+// twelve song playbacks, 48 to 63 kept for the jingle. `what`: 1 start, 2
+// stop (it left the sender's user), 3 stop all (id 0: the sender's session
+// closed). `seq` goes up by one per message (wraps). An older game skips
+// the type (unknown_type): nothing is heard there, nothing breaks.
+inline constexpr std::uint8_t kOcarinaSoundFirst = 32;
+inline constexpr std::uint8_t kOcarinaSoundLast = 63;
+namespace ocarina_sound {
+inline constexpr std::uint8_t start = 1;
+inline constexpr std::uint8_t stop = 2;
+inline constexpr std::uint8_t stop_all = 3;
+}  // namespace ocarina_sound
+struct OcarinaSound {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint8_t id = 0;                       // kOcarinaSoundFirst..Last; 0 with stop_all
+  std::uint8_t what = ocarina_sound::start;
+  std::uint8_t seq = 0;
+  bool operator==(const OcarinaSound&) const = default;
 };
 
 // LINK_SOUND (500, issues 131 and 152): a sound the game itself started on the
@@ -2934,8 +2995,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
-                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit,
-                             SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
+                             OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore>;
 
 MessageType type_of(const Message& message);
 

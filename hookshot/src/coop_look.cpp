@@ -46,6 +46,10 @@ const std::array<PartInfo, kParts>& Parts() {
         {Part::navi_body, "navi_body", "Navi", "Body"},
         {Part::navi_glow, "navi_glow", "Navi", "Glow"},
         {Part::navi_wings, "navi_wings", "Navi", "Wings"},
+        {Part::horse_coat, "horse_coat", "Epona", "Coat"},
+        {Part::horse_mane, "horse_mane", "Epona", "Mane and tail"},
+        {Part::horse_saddle, "horse_saddle", "Epona", "Saddle"},
+        {Part::horse_eyes, "horse_eyes", "Epona", "Eyes"},
     }};
     return kTable;
 }

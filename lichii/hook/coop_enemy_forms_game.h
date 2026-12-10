@@ -182,7 +182,8 @@ inline void PutPlug(CoopBossNative::Request& r, std::optional<std::uint64_t> plu
 // is on after it was turned off (until the frame sends us back to Link). Always false while CoopEnemyForms::kBuilt is
 // false (forms-off-0131: out of 0.13.0).
 bool SwitchOn() noexcept;
-// LICHII_COOP_FORMS_ALL as the kill gate reads it (CoopEnemyFormsUnlock::AllSwitchOn: off unless "1"/"on"; read once).
+// Every form open (CoopEnemyFormsUnlock::AllSwitchOn of LICHII_COOP_FORMS_ALL: on unless "0"/"off", the kill gate; read
+// once; fix-forms-locked-0140).
 // Always false while CoopEnemyForms::kBuilt is false.
 bool AllUnlocked() noexcept;
 

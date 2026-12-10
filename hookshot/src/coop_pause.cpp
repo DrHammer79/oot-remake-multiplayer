@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -251,8 +252,7 @@ struct Opening {
     std::string controller, keyboard;
     std::optional<std::vector<std::string>> microphones;   // (only while voice is on: none opened)
     bool skip_title = false;   // Longshot's Skip title screen is on (design-longshot4-ui 0028; off g_mutex: the game's list)
-    std::string characters;   // Character Select's list and the files this PC has (FeedCharacterAges)
-    decltype(CoopPuppetConfig::OwnCharacterFiles()) known;
+    std::shared_ptr<const CoopPuppetConfig::CharacterScan> characters;   // (the worker's last: FeedCharacterAges)
 };
 Opening GatherOpening() {
     Opening o;
@@ -264,8 +264,9 @@ Opening GatherOpening() {
     if (o.options.voice) o.microphones = CoopVoice::Microphones();
     const auto skip = CoopLongshotSettings::Find(CoopLongshotSettings::kSkipTitleKey);
     o.skip_title = skip.has_value() && skip->value != 0;
-    o.characters = CoopPuppetConfig::CharacterListText();
-    o.known = CoopPuppetConfig::OwnCharacterFiles();
+    o.characters = CoopPuppetConfig::CharactersWait();
+    // (a mod pack added since that scan: on the page as soon as the worker has it, MenuStep)
+    CoopPuppetConfig::RescanCharacters();
     return o;
 }
 const Opening* g_opening = nullptr;   // (under g_mutex, set by MenuStep for a SHOW: ShowTab reads it; null: live)
@@ -743,8 +744,8 @@ void Follow(const HosCoopStatus& st) {
         // A join the host turned away (a wrong join password, a full game, a ban): co-op stops by itself and the Join
         // rows come back with why. Kept on, the title's Join page offered only Leave the game, a tester's "janky".
         // The name in use there (another PC's player of the same name: two Nucleus PCs' "Player1"), after the
-        // client's own retries ran out: joined again as "<name> (2)", (3)... A game started by the launcher keeps its
-        // name (its server and name are the launcher's).
+        // client's own retries ran out: joined again as "<name> (2)", (3)... Not a game started by the launcher (its
+        // server is the launcher's; a new name saved in Settings goes to its client).
         if (name_taken && g_doing == "joined" && !seen.connected && !g_coop_on && g_name_tries < 8 &&
             !g_join_text.empty()) {
             ++g_name_tries;
@@ -1051,6 +1052,13 @@ void Save() {
     // (only what this menu changed: games 2 to 4 and the setup window share the kit's coop-options.ini, so a line one of
     // them wrote since this menu read it stays; audit-v4-21 finding 2)
     g_menu.options().WriteChanges(g_menu.shown(), coop, options);
+    // A new name counts at once, however co-op was started: the running client sends it and joins with it from now on.
+    const bool renamed = g_menu.options().name != g_menu.shown().name && CoopTitleMenu::NameOk(g_menu.options().name);
+    if (renamed) {
+        g_name_suffix.clear();
+        g_name_tries = 0;
+        CoopHook::SetName(g_menu.options().name);
+    }
     bool ok = WriteText(CoopIni(), coop);
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options) && ok;
@@ -1102,7 +1110,8 @@ void Save() {
         note.push_back("No co-op kit found with this game: only your name was saved (coop.ini).");
     }
     if (live && ok) {
-        note.push_back("Saved. Co-op is on: some settings count the next time you host or join.");
+        note.push_back(renamed ? "Saved. Your new name counts now."
+                               : "Saved. Co-op is on: some settings count the next time you host or join.");
     }
     if (!note.empty()) {
         g_menu.SetNote(note);
@@ -1231,10 +1240,16 @@ void Copy(const std::string& text, const char* what) {
     });
 }
 
+// The scan the Character by age rows were last filled from (g_mutex).
+std::shared_ptr<const CoopPuppetConfig::CharacterScan> g_fed_characters;
+
 // The Settings page's Character by age rows (coop_char_ages.h): the picks and the characters this PC can show.
-void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetConfig::OwnCharacterFiles())& known) {
-    const auto all = CoopCharAges::ParseCharacters(characters);
-    const auto list = CoopCharAges::Pickable(all, known);
+void FeedCharacterAges(std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan) {
+    g_fed_characters = std::move(scan);
+    static const CoopPuppetConfig::CharacterScan none;   // (the scan failed)
+    const CoopPuppetConfig::CharacterScan& found = g_fed_characters ? *g_fed_characters : none;
+    const auto all = CoopCharAges::ParseCharacters(found.list);
+    const auto list = CoopCharAges::Pickable(all, found.own);
     const auto stored = CoopCharAges::Current();
     // (his model ids, "Hylia_MN_005", by the names his picker shows after the kit's merge: numbered by the ids among his
     // whole list, not among the characters this PC can show, nor by any list's order; coop_charsel_names.h)
@@ -1252,13 +1267,13 @@ void FeedCharacterAges(const std::string& characters, const decltype(CoopPuppetC
                             std::move(rows));
 }
 
-void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharacterListText(), CoopPuppetConfig::OwnCharacterFiles()); }
+void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::CharactersWait()); }   // (no file is read here)
 
 // A page opens: the menu takes what was read (Opening) for its rows.
 void OpenRows(const Opening& o) {
     g_menu.Show(o.options);
     g_menu.SetLook(CoopLook::Shown());   // the Customize page opens on the look waiting, else the one worn
-    FeedCharacterAges(o.characters, o.known);
+    FeedCharacterAges(o.characters);
     g_menu.SetNgPlus(CoopNgPlus::Level(), CoopNgPlus::Unlocked(), CoopNgPlus::Hearts());   // (Navi) New Game+
     g_menu.SetSaveSet(o.saves);   // (Navi) the Saves row
     g_menu.SetInputRows(o.input ? o.controller : std::string(), o.input ? o.keyboard : std::string());
@@ -1987,7 +2002,8 @@ void Init(bool coop_on) {
 // public rooms are heard and handed to it, as the pause menu's browser lists them. g_mutex.
 bool g_finding = false;
 void RefreshFound(std::uint64_t now) {
-    const bool want = (g_shown || g_native) && g_menu.page() == CoopPauseMenu::Page::kFind;
+    const bool want = (g_shown || g_native) && (g_menu.page() == CoopPauseMenu::Page::kFind ||
+                                                g_menu.page() == CoopPauseMenu::Page::kFindOptions);   // (P2: its options page keeps the list fresh)
     if (!want) {
         if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
         g_finding = false;
@@ -2290,6 +2306,8 @@ static void MenuStep() {
             MultiplayerPress(e);   // (a Host, Join or Leave reads live from there on: Fresh)
         }
         g_opening = nullptr;
+        // (a newer character scan while a page shows: the rows take it)
+        if (outside && (g_shown || g_native) && CoopPuppetConfig::Characters() != g_fed_characters) FeedCharacterAges();
         if ((outside || seed_changed) && (g_shown || g_native || !events.empty() || seed_changed)) {
             RefreshSession(true);   // (also what NativeView reads: the title's rows and the - menu's page)
         }
@@ -3170,7 +3188,8 @@ bool TestMenu(const std::string& page) {
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
             {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},
             {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty},
-            {"game-modes", CoopPauseMenu::Page::kGameModes}};
+            {"game-modes", CoopPauseMenu::Page::kGameModes},
+            {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {
             if (which == word) {

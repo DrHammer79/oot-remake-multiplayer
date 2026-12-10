@@ -551,3 +551,291 @@ TEST_CASE("navi pos P2: the own-form snapshot and the follow record") {
     CHECK(s.put == kFormRoot);
     CHECK(seen.Take().calls == 0);
 }
+
+TEST_CASE("fix-navi-form-choppy-0141: her slot root is answered with the form root Link was placed from") {
+    const std::array<float, 3> place_a{-54.13f, 96.65f, 44.26f}, form_a{-54.13f, 96.65f, 43.91f};
+    const std::array<float, 3> place_b{-53.81f, 96.65f, 44.26f}, form_b{-53.81f, 96.65f, 43.91f};
+    OwnForm form;
+    form.Publish(kOwn, form_b);
+    form.NotePlace(place_a, form_a);
+    form.NotePlace(place_b, form_b);
+    const auto got = form.Get();
+    REQUIRE(got);
+    CHECK(got->placed_count == 2);
+    bool matched = false;
+    SUBCASE("a slot root on last frame's placement: last frame's form root, not the newer published one") {
+        CHECK(FormRootFor(*got, place_a, &matched) == form_a);
+        CHECK(matched);
+        CHECK(FormRootFor(*got, place_b, &matched) == form_b);
+        CHECK(matched);
+    }
+    SUBCASE("a slot root no placement made (Link moved by the game): the published root, as P2") {
+        CHECK(FormRootFor(*got, std::array<float, 3>{-50.0f, 96.65f, 44.26f}, &matched) == form_b);
+        CHECK_FALSE(matched);
+    }
+    SUBCASE("Clear forgets every placement, a new form starts with none") {
+        form.Clear();
+        CHECK_FALSE(form.Get());
+        form.Publish(kOwn, kFormRoot);
+        REQUIRE(form.Get());
+        CHECK(form.Get()->placed_count == 0);
+        CHECK(FormRootFor(*form.Get(), place_a, &matched) == kFormRoot);
+        CHECK_FALSE(matched);
+    }
+    SUBCASE("only the last kOwnFormPlaced placements are kept, a broken one is never kept") {
+        form.NotePlace({0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}, form_a);
+        for (std::size_t i = 0; i < kOwnFormPlaced; ++i) {
+            form.NotePlace({static_cast<float>(i), 0.0f, 0.0f}, {static_cast<float>(i), 1.0f, 0.0f});
+        }
+        const auto g = form.Get();
+        REQUIRE(g);
+        CHECK(g->placed_count == kOwnFormPlaced);
+        CHECK(FormRootFor(*g, place_a, &matched) == form_b);
+        CHECK_FALSE(matched);
+        CHECK(FormRootFor(*g, std::array<float, 3>{2.01f, 0.0f, 0.0f}, &matched) == std::array<float, 3>{2.0f, 1.0f, 0.0f});
+        CHECK(matched);
+    }
+    SUBCASE("the wrap's swap uses it: her slot (Link on place_a) reads form_a during the call") {
+        OwnFormFixture f;
+        f.m.Put(kSlot + addr::kSlotRoot, place_a);
+        OwnFormPlace p = *got;
+        p.link_id = kOwn;
+        REQUIRE(f.Enter(p));
+        CHECK(Root(f.m, kSlot) == form_a);
+        CHECK(f.held.placed);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, kSlot) == place_a);
+    }
+}
+
+TEST_CASE("fix-navi-form-choppy-0141: the follow record counts placement answers and frames with two answers") {
+    FollowSeen seen;
+    seen.Note(kLinkRoot, kFormRoot, true, 7);
+    seen.Note(kLinkRoot, kFormRoot, true, 7);
+    seen.Note(kLinkRoot, std::array<float, 3>{0.0f, 0.0f, 0.0f}, false, 7);  // another root, same frame
+    seen.Note(kLinkRoot, kFormRoot, true, 7);                                 // the same frame counts once
+    seen.Note(kLinkRoot, std::array<float, 3>{1.0f, 0.0f, 0.0f}, true, 8);   // a new frame: a new root is fine
+    const auto s = seen.Take();
+    CHECK(s.calls == 5);
+    CHECK(s.placed == 4);
+    CHECK(s.mixed == 1);
+    const auto t = seen.Take();
+    CHECK(t.calls == 0);
+    CHECK(t.placed == 0);
+    CHECK(t.mixed == 0);
+}
+
+TEST_CASE("fix-navi-swap-0140: another player's drawn body not held by our ZL lock waits by our Link") {
+    // P2 drawn 711 (aim) and parked twin 710; P3 drawn 900. No lock: both drawn bodies wait by our Link, after the parked.
+    const std::vector<Candidate> all{{2, 711, false}, {2, 710, true}, {3, 900, false}, {3, 900, false},
+                                     {0, 5, false},   {2, kNoId, false}};
+    CHECK(UnheldBodyIds(0, all) == std::vector<std::uint32_t>{711, 900});
+    CHECK(WaitBodyIds(0, all) == std::vector<std::uint32_t>{710, 711, 900});
+    // ZL holds P2: P2's drawn body is Enemy (HeldBodyIds) and never waits; P3's still does.
+    CHECK(UnheldBodyIds(2, all) == std::vector<std::uint32_t>{900});
+    CHECK(WaitBodyIds(2, all) == std::vector<std::uint32_t>{710, 900});
+    CHECK(HeldBodyIds(2, all) == std::vector<std::uint32_t>{711});
+    // Solo / PvP off: nothing.
+    CHECK(WaitBodyIds(0, {}).empty());
+}
+
+TEST_CASE("fix-navi-swap-0140: her own pick of a drawn body (no ZL) is measured from our Link, put back after") {
+    ParkedFixture f;
+    f.parked.Publish(WaitBodyIds(0, {{2, 711, false}}), kOwn);
+    const std::array<float, 3> body{-0.7f, 110.0f, 1.6f};
+    Slot(f.m, kSlot + 0x1000, kActorSlot, kPlayer, 711);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotRoot, body);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotRootB, body);
+    f.m.Put(kSlot + 0x1000 + addr::kSlotAttention, std::array<float, 3>{body[0], body[1] + 0.6f, body[2]});
+    REQUIRE(f.Enter(kLinkRoot, kSlot + 0x1000));
+    CHECK(Root(f.m, kSlot + 0x1000) == kLinkRoot);
+    CHECK(f.m.Byte(kSlot + 0x1000 + addr::kSlotAffiliation) == kPlayer);
+    CHECK(f.Leave());
+    CHECK(Root(f.m, kSlot + 0x1000) == body);
+}
+
+TEST_CASE("fix-navi-form-choppy-0141 round 2: a Player body in none of our lists waits by our Link, ours never") {
+    ParkedFixture f;
+    const auto rd = [&f](std::uint64_t a, void* o, std::size_t n) { return f.m.Read(a, o, n); };
+    const auto wr = [&f](std::uint64_t a, const void* i, std::size_t n) { return f.m.Write(a, i, n); };
+    const std::uint64_t slot = kSlot + 0x2000;
+    const std::array<float, 3> body{-8.2f, 97.0f, 47.9f};  // a body a character swap left, at its player's place
+    Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+    f.m.Put(slot + addr::kSlotRoot, body);
+    f.m.Put(slot + addr::kSlotRootB, body);
+    f.m.Put(slot + addr::kSlotAttention, std::array<float, 3>{body[0], body[1] + 0.6f, body[2]});
+    SUBCASE("measured from our Link during the call, put back after") {
+        REQUIRE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.held.id == 0x342);
+        CHECK(f.held.parked);
+        CHECK(Root(f.m, slot) == kLinkRoot);
+        CHECK(f.m.Byte(slot + addr::kSlotAffiliation) == kPlayer);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("our own Link, no id known (solo, PvP off), no home root, another byte, another kind: nothing") {
+        Slot(f.m, slot, kActorSlot, kPlayer, kOwn);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, kActorSlot, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kNoId, kLinkRoot, f.held));
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, std::nullopt, f.held));
+        Slot(f.m, slot, kActorSlot, kEnemy, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        Slot(f.m, slot, 1, kPlayer, 0x342);
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+        CHECK(f.m.writes == 0);
+        CHECK(Root(f.m, slot) == body);
+    }
+    SUBCASE("one slot held per thread") {
+        f.held.slot = kSlot;
+        CHECK_FALSE(EnterStray(rd, wr, slot, kOwn, kLinkRoot, f.held));
+    }
+    SUBCASE("the published id") {
+        OwnLink own;
+        CHECK(own.Get() == kNoId);
+        own.Publish(kOwn);
+        CHECK(own.Get() == kOwn);
+    }
+}
+
+TEST_CASE("fix-navi-swap-0140: in a form a parked slot is measured from the form's root, else our Link's") {
+    const std::array<float, 3> form_root{3.0f, 110.0f, 4.0f};
+    OwnFormPlace form;
+    form.link_id = kOwn;
+    form.root = form_root;
+    CHECK(HomeRoot(form, kLinkRoot) == std::optional<std::array<float, 3>>(form_root));
+    CHECK(HomeRoot(std::nullopt, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    CHECK_FALSE(HomeRoot(std::nullopt, std::nullopt));
+    OwnFormPlace bad = form;
+    bad.root = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    CHECK(HomeRoot(bad, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    bad = form;
+    bad.link_id = kNoId;
+    CHECK(HomeRoot(bad, kLinkRoot) == std::optional<std::array<float, 3>>(kLinkRoot));
+    ParkedFixture f;
+    REQUIRE(f.Enter(HomeRoot(form, kLinkRoot)));
+    CHECK(Root(f.m, kSlot) == form_root);
+    CHECK(f.Leave());
+    CHECK(Root(f.m, kSlot) == kTwinRoot);
+}
+
+TEST_CASE("fix-navi-swap-0140: the publish line names the unheld drawn bodies only when there are some") {
+    PublishLog log;
+    const auto line = log.Line(0, 0, 3, 1);
+    REQUIRE(line);
+    CHECK(line->find("; 3 parked body(ies): she waits by our Link on them (1 of them drawn") != std::string::npos);
+    CHECK_FALSE(log.Line(0, 0, 3, 1));
+    const auto two = log.Line(0, 0, 3);
+    REQUIRE(two);
+    CHECK(*two == "coop: navi pos: bodies published: none (no held lock); 3 parked body(ies): she waits by our Link on "
+                  "them");
+}
+
+// fix-navi-swap-0140-2: Navi's own pick (patch 0086) skips another player's body our ZL lock does not hold.
+namespace {
+constexpr std::uint64_t kRecv = 0x50000, kEntries = 0x51000;
+// A receiver whose lock-on list holds `ids` in order (valid[i] its record's bit 0); records at 0x60000 + 0x100 i,
+// actors at 0x70000 + 0x100 i.
+PosMemory LockOnList(const std::vector<std::uint32_t>& ids, const std::vector<bool>& valid) {
+    PosMemory m;
+    m.Put<std::uint32_t>(kRecv + pick::kLockOnCount, static_cast<std::uint32_t>(ids.size()));
+    m.Put<std::uint64_t>(kRecv + pick::kLockOnEntries, kEntries);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const std::uint64_t entry = 0x58000 + 0x10 * i, record = 0x60000 + 0x100 * i, actor = 0x70000 + 0x100 * i;
+        m.Put<std::uint64_t>(kEntries + 8 * i, entry);
+        m.Put<std::uint64_t>(entry, record);
+        m.Put<std::uint16_t>(record + pick::kRecordFlags, valid[i] ? 0x81 : 0x80);
+        m.Put<std::uint64_t>(record + pick::kRecordActor, actor);
+        m.Put<std::uint32_t>(actor + pick::kActorId, ids[i]);
+    }
+    return m;
+}
+std::vector<PickEntry> ReadList(const PosMemory& m) {
+    return ReadLockOnList([&m](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); }, kRecv);
+}
+}  // namespace
+
+TEST_CASE("navi pick: only Navi's own refill call (main+0x498074, category 1, n 0)") {
+    constexpr std::uint64_t kMain = 0x80020000;
+    CHECK(IsNaviPickCall(kMain, kMain + 0x498074, 1, 0));
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x211034, 1, 0));  // another caller (the cursor's own)
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x498074, 0, 0));  // another category
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x498074, 1, 1));  // another n
+    CHECK_FALSE(IsNaviPickCall(0, 0x498074, 1, 0));              // main unknown
+}
+
+TEST_CASE("navi pick: the lock-on list reads as the game's call does") {
+    const PosMemory m = LockOnList({kBody, 500, 600}, {true, false, true});
+    const auto list = ReadList(m);
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].valid);
+    CHECK(list[0].id == kBody);
+    CHECK_FALSE(list[1].valid);
+    CHECK(list[2].id == 600);
+    PosMemory empty;
+    CHECK(ReadList(empty).empty());                        // unreadable receiver
+    PosMemory zero = LockOnList({}, {});
+    CHECK(ReadList(zero).empty());                         // count 0
+    PosMemory broken = LockOnList({kBody, 500}, {true, true});
+    broken.bytes.erase(kEntries + 8);                      // entry 1 unreadable
+    const auto b = ReadList(broken);
+    REQUIRE(b.size() == 2);
+    CHECK_FALSE(b[1].valid);
+    CHECK(b[1].id == kNoId);
+}
+
+TEST_CASE("navi pick: another player's body at entry 0 gives way to the next valid real target") {
+    Bodies wait;
+    wait.Publish({kBody, 1330}, kOwn);  // WaitBodyIds: their drawn body (not held) and a parked one
+    const auto waits = [&wait](std::uint32_t id) { return wait.Has(id); };
+    // Body first, a parked body, an invalid enemy, then an NPC: the NPC (entry 3).
+    const PickChoice c = ChoosePick(ReadList(LockOnList({kBody, 1330, 500, 600}, {true, true, false, true})), waits);
+    CHECK(c.skip);
+    CHECK(c.index == 3);
+    CHECK(c.from_id == kBody);
+    CHECK(c.to_id == 600);
+    // Entry 0 a real target: the game's own pick.
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({600, kBody}, {true, true})), waits).skip);
+    // Entry 0 not valid: the game takes nothing, so do we.
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kBody, 600}, {false, true})), waits).skip);
+    // Only player bodies: n stays 0 (she takes the body and waits by our Link, 2454f541d).
+    const PickChoice only = ChoosePick(ReadList(LockOnList({kBody, 1330}, {true, true})), waits);
+    CHECK_FALSE(only.skip);
+    CHECK(only.from_id == kBody);
+    // Our own Link is never a waiting body (Bodies::Has), nor a body our ZL lock holds (not in WaitBodyIds).
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kOwn, 600}, {true, true})), waits).skip);
+    // Solo / PvP off: nothing published, nothing skipped.
+    Bodies none;
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kBody, 600}, {true, true})),
+                           [&none](std::uint32_t id) { return none.Has(id); })
+                    .skip);
+}
+
+TEST_CASE("navi pick: the log says a skip once, its end once, and a line in our form") {
+    PickLog log;
+    Bodies wait;
+    wait.Publish({kBody}, kOwn);
+    const auto waits = [&wait](std::uint32_t id) { return wait.Has(id); };
+    const auto list = ReadList(LockOnList({kBody, 600}, {true, true}));
+    const PickChoice c = ChoosePick(list, waits);
+    const auto first = log.Line(0, list, c, false, false);
+    REQUIRE(first);
+    CHECK(first->find("next target id 600 (entry 1 of 2)") != std::string::npos);
+    CHECK(first->find("fix-navi-swap-0140-2") != std::string::npos);
+    CHECK_FALSE(log.Line(10, list, c, false, false));  // unchanged
+    const auto game = ReadList(LockOnList({600}, {true}));
+    const auto end = log.Line(20, game, PickChoice{}, false, false);
+    REQUIRE(end);
+    CHECK(end->find("the game's own pick again") != std::string::npos);
+    CHECK_FALSE(log.Line(30, game, PickChoice{}, false, false));  // no form, no skip: silent
+    // In our form: a line, again only after a change and kFormEveryMs.
+    const auto form = log.Line(40, game, PickChoice{}, true, false);
+    REQUIRE(form);
+    CHECK(*form == "coop: navi pick: in our form: 1 lock-on targets, entry 0 id 600, her pick id 600");
+    CHECK_FALSE(log.Line(50, game, PickChoice{}, true, false));
+    const std::vector<PickEntry> none;
+    CHECK_FALSE(log.Line(60, none, PickChoice{}, true, false));  // changed, but within 1 s
+    const auto later = log.Line(1100, none, PickChoice{}, true, true);
+    REQUIRE(later);
+    CHECK(*later == "coop: navi pick: in our form: 0 lock-on targets, entry 0 id none, her pick id none (ZL lock held)");
+}
