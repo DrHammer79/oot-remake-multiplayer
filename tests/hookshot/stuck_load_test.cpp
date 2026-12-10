@@ -29,10 +29,10 @@ struct Run {
     }
 };
 
-const Sample kTitle{true, false, false};
-const Sample kLoading{false, true, false};
-const Sample kPlay{false, false, true};
-const Sample kNoLink{false, false, false};   // a cutscene without Link, a movie, the staff roll
+const Sample kTitle{true, false, false, false};
+const Sample kLoading{false, true, false, false};
+const Sample kPlay{false, false, true, false};
+const Sample kNoLink{false, false, false, false};   // a cutscene without Link, a movie, the staff roll
 
 }  // namespace
 
@@ -212,4 +212,59 @@ TEST_CASE("stuck load: a clock that goes back adds nothing") {
     CHECK(w.Frame(kLoading, 6'000) == Step::none);
     CHECK(w.Frame(kLoading, 1'000) == Step::none);
     CHECK(w.LoadMs() == 0);
+}
+
+// fix-stuck-load-0141 (rows 537-554): New Game's load plays the opening's movie (154 s) with the load flag on.
+namespace {
+const Sample kOpeningLoad{false, true, false, true};   // the game took its request for the opening this sample
+const Sample kOpeningAsked{false, false, false, true};  // the request just before the load
+}  // namespace
+
+TEST_CASE("stuck load: a new file's opening (its movie inside New Game's load) is not stuck") {
+    Run r;
+    r.For(5'000, kTitle);
+    r.For(kFrame, kOpeningLoad);
+    r.For(156'000, kLoading);   // (akira-20261201, kortez-0132: the load ended a second after the 154 s movie)
+    r.For(10'000, kPlay);
+    CHECK(r.stuck == 0);
+    CHECK(r.ended == 0);
+    CHECK(r.unclear == 0);
+}
+
+TEST_CASE("stuck load: the opening's request just before its load counts for that load") {
+    Run r;
+    r.For(5'000, kTitle);
+    r.For(kFrame, kOpeningAsked);
+    r.For(kStuckMs + 60'000, kLoading);
+    CHECK(r.stuck == 0);
+    CHECK(r.w.LimitMs() == kStuckMs + kOpeningMs);
+}
+
+TEST_CASE("stuck load: an opening's load that never ends is still stuck, after the movie's time on top") {
+    Run r;
+    r.For(5'000, kTitle);
+    r.For(kFrame, kOpeningLoad);
+    r.For(kStuckMs + kOpeningMs - 2 * kFrame, kLoading);
+    CHECK(r.stuck == 0);
+    r.For(60'000, kLoading);
+    CHECK(r.stuck == 1);
+    CHECK(r.w.Opening());
+}
+
+TEST_CASE("stuck load: once Link is in the world (or the title is up) the next load has the plain limit") {
+    Run r;
+    r.For(5'000, kTitle);
+    r.For(kFrame, kOpeningLoad);
+    r.For(30'000, kLoading);
+    r.For(10'000, kPlay);
+    CHECK_FALSE(r.w.Opening());
+    r.For(kStuckMs + 1'000, kLoading);
+    CHECK(r.stuck == 1);
+
+    Run t;
+    t.For(5'000, kTitle);
+    t.For(kFrame, kOpeningAsked);
+    t.For(5'000, kTitle);   // (back to the title before the load: a later load is no opening)
+    t.For(kStuckMs + 1'000, kLoading);
+    CHECK(t.stuck == 1);
 }

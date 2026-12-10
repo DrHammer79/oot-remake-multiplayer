@@ -588,6 +588,13 @@ char Page::TypingLetter() const {
     return CoopMenuNav::KeyAt(rows_, key_, letter_, caps_);
 }
 
+void Page::HoverKey(int row) {
+    if (typing_ < 0 || row < 0 || row >= static_cast<int>(rows_.rows.size()) || row == key_) return;
+    key_ = row;
+    CoopMenuNav::KeyRowsStep(0, 0, false, rows_, &key_, &letter_);   // (the letter's place kept within the row)
+    pages_sound_ = CoopMenuNav::kSoundMove;
+}
+
 void Page::PressKey(int row) {
     if (typing_ < 0 || row < 0 || row >= static_cast<int>(rows_.rows.size())) return;
     key_ = row;
