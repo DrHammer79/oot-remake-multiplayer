@@ -160,6 +160,7 @@
 #include "coop_platform_carry.h"
 #include "coop_room_objects.h"
 #include "coop_switch_share.h"
+#include "coop_switch_look.h"
 #include "coop_live_events.h"
 #include "coop_logic_probe.h"
 #include "coop_logic_set.h"  // row 362: kInputType
@@ -3162,6 +3163,12 @@ public:
                                       std::uint64_t now_ms) {
                                        return CoopLiftRide::TheStander().Step(guest, after_call, result, now_ms);
                                    });
+                // switch-look (row 77): another player's stay-down switch press shown on ours (its RespawnTrigger).
+                CoopSvc::AddCaller(CoopCallerOrders::kSwitchLook,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
+                                      std::uint64_t now_ms) {
+                                       return CoopSwitchLook::ThePresser().Step(guest, after_call, now_ms);
+                                   });
                 // room-objects: another player's timed switch is on: ours held on through the game's set-bool.
                 CoopSvc::AddCaller(kSwitchShareCallerOrder,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -3937,6 +3944,29 @@ public:
                 LOG_INFO(Core, "coop: {}", line);
             }
         }
+        // switch-look (row 77): our stay-down step switches whose saved press is on but which are not down here
+        // come in again pressed (coop_switch_look.h). Never in race mode (each world its own).
+        if (switch_look_on_ && world_answers_puppets) {
+            auto& presser = CoopSwitchLook::ThePresser();
+            const auto others = sync_.OthersHere(server_now_us);
+            const auto held = CoopLiftRide::Stood(look_switches_, others);
+            std::vector<coop::protocol::Vec3> us;
+            if (look_link_at_) us.push_back(*look_link_at_);
+            const auto ours = CoopLiftRide::Stood(look_switches_, us);
+            std::vector<CoopSwitchLook::Want> wants;
+            for (const auto& s : look_switches_) {
+                CoopSwitchLook::Want w;
+                w.address = s.address;
+                w.at = s.position;
+                w.held = std::find(held.begin(), held.end(), s.address) != held.end();
+                w.ours = std::find(ours.begin(), ours.end(), s.address) != ours.end();
+                wants.push_back(w);
+            }
+            presser.Want(std::move(wants), main_);
+            for (const auto& line : presser.TakeNotes()) {
+                LOG_INFO(Core, "coop: {}", line);
+            }
+        }
         // jabu-lifts (#65, #176): the lifts' logic plugs (RideOnCharacter, ...) and the Deku ladder and pillar's, as the game's set-bool sees them.
         if (logic_probe_on_) {
             std::vector<std::pair<float, const CoopWorld::GimmickProbe::Gimmick*>> near;
@@ -4298,6 +4328,9 @@ public:
     std::vector<CoopLiftRide::Lift> stand_switches_;  // ai-switches: this walk's step switches
     std::array<std::size_t, 3> stand_note_{};         // ai-switches: the footprint last said (switches, others, stood)
     bool switch_stand_on_ = true;                     // LICHII_COOP_SWITCH_STAND=0 turns it off
+    std::vector<CoopLiftRide::Lift> look_switches_;   // switch-look: this walk's step switches
+    std::optional<coop::protocol::Vec3> look_link_at_;  // switch-look: our Link's place this walk
+    bool switch_look_on_ = true;                      // LICHII_COOP_SWITCH_LOOK=0 turns it off
     bool scrubs_on_ = true;  // LICHII_COOP_SCRUBS=0 turns it off (issue 149)
     std::vector<CoopScrubs::Seen> scrubs_seen_;
     // This walk's own-game mobs (CoopStrike::OwnGameMob): not shared, so not in `seen`, but a test kill may kill them.
@@ -5605,6 +5638,8 @@ private:
         gimmicks_.clear();  // dungeon gimmicks for the probe
         ride_lifts_.clear();  // jabu-lifts (#65)
         stand_switches_.clear();  // ai-switches
+        look_switches_.clear();   // switch-look
+        look_link_at_ = our_link_ != 0 ? r.Get<std::array<float, 3>>(our_link_ + kActorPosition) : std::nullopt;
         share_switches_.clear();  // room-objects
         share_askers_.clear();    // issue 194: the room's event askers, for a load-guarded switch line
         platform_drivers_.clear();
@@ -6082,7 +6117,16 @@ private:
                 for (std::size_t i = 0; i < 3; ++i) {
                     l.position[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
                 }
-                stand_switches_.push_back(std::move(l));
+                stand_switches_.push_back(l);
+            }
+            if (switch_look_on_ && CoopLiftRide::IsStandSwitch(known.first)) {  // switch-look
+                CoopLiftRide::Lift l;
+                l.address = a;
+                l.name = known.first;
+                for (std::size_t i = 0; i < 3; ++i) {
+                    l.position[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
+                }
+                look_switches_.push_back(std::move(l));
             }
             if (((gimmick_probe_on_ || logic_probe_on_) && CoopWorld::IsGimmick(known.first)) ||
                 (logic_probe_on_ && (IsRoomAsker(known.first) || IsProbeSwitch(known.first)))) {  // the asker's trigger
@@ -8632,6 +8676,7 @@ Objects& Instance() {
         objects.move_probe_on_ = EnvFlag("LICHII_COOP_MOVE_PROBE");        // row 287: reads only
         objects.hit_probe_on_ = EnvFlag("LICHII_COOP_HIT_PROBE");          // enemy-late-kill: log only
         objects.switch_stand_on_ = EnvOnUnlessZero("LICHII_COOP_SWITCH_STAND");      // ai-switches, on unless =0
+        objects.switch_look_on_ = EnvOnUnlessZero("LICHII_COOP_SWITCH_LOOK");        // switch-look (row 77), on unless =0
         objects.lift_ride_on_ = EnvOnUnlessZero("LICHII_COOP_LIFT_RIDE");            // jabu-lifts (#65), on unless =0
         objects.puppet_carry_on_ = EnvOnUnlessZero("LICHII_COOP_PUPPET_CARRY");      // N5 lift carry, on unless =0
         {

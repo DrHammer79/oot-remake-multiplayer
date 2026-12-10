@@ -55,12 +55,13 @@ inline constexpr int kLiftHeldStill = 78; // row 419: our Link's Liftable gate (
 inline constexpr int kPvpStun = 79;       // design-pvp-nut-stun: a nut's stun of our Link, Paralyze then Wait (coop_pvp_stun_game.h)
 inline constexpr int kHookState = 80;     // fix-carry-hookshot-pull: our held Link's hook state, the game's own query (coop_objects.cpp HookStateCaller)
 inline constexpr int kFormScream = 81;    // fix-redead-ability-effects-0141: our ReDead / Gibdo form's scream stuns real enemies (coop_form_scream_game.h)
+inline constexpr int kSwitchLook = 82;     // switch-look: another player's stay-down switch press shown on ours (coop_switch_look.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
-                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream};
+                                 kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kSwitchLook};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

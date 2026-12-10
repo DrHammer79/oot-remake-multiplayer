@@ -1,0 +1,104 @@
+// Tests for switch-look (lichii/hook/coop_switch_look.cpp, sync-coverage row 77): another player's press of a
+// stay-down floor switch shows on ours.
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "coop/protocol/codec.hpp"
+#include "coop_logic_set.h"
+#include "coop_switch_look.h"
+
+using namespace CoopSwitchLook;
+
+namespace {
+
+CoopLogicProbe::Plug Plug(std::string_view name, std::uint8_t type, std::uint8_t value) {
+    CoopLogicProbe::Plug p;
+    p.key = coop::protocol::flag_hash(name) ^ 7u;
+    p.type = type;
+    p.value = value;
+    p.value_word = 0x1000 + p.key % 0x100;
+    return p;
+}
+
+// ActorLogicBootUpActorIsFirstOn (Deku Tree room D's switch): BootUp in, FirstOn and OnState out.
+std::vector<CoopLogicProbe::Plug> FirstOnSwitch(std::uint8_t boot, std::uint8_t on) {
+    return {Plug("BootUp", CoopLogicSet::kInputType, boot), Plug("RespawnTrigger", CoopLogicSet::kInputType, 0),
+            Plug("FirstOn", CoopLogicProbe::kBool, on), Plug("OnState", CoopLogicProbe::kBool, on)};
+}
+
+Sight Seen(std::uint64_t address, bool boot, bool on) {
+    Sight s;
+    s.address = address;
+    s.at = {-10.2f, 79.4f, -9.0f};
+    s.boot = boot;
+    s.on = on;
+    s.can_pulse = true;
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("switch look: plugs of a stay-down switch") {
+    const Plugs p = ReadPlugs(FirstOnSwitch(1, 0));
+    CHECK(p.boot == true);
+    CHECK(p.on == false);
+    REQUIRE(p.respawn);
+    // SteppingOn: the FirstOn input is the saved press.
+    const Plugs q = ReadPlugs({Plug("BootUp", CoopLogicSet::kInputType, 0), Plug("FirstOn", CoopLogicSet::kInputType, 1),
+                               Plug("OnState", CoopLogicProbe::kBool, 0)});
+    CHECK(q.boot == true);
+    CHECK_FALSE(q.respawn);
+    // A held switch (no FirstOn at all): not ours to touch.
+    CHECK_FALSE(ReadPlugs({Plug("BootUp", CoopLogicSet::kInputType, 1), Plug("OnState", CoopLogicProbe::kBool, 0)}).boot);
+}
+
+TEST_CASE("switch look: another player's press shows on ours once") {
+    Looker looker;
+    std::vector<std::string> notes;
+    // Before the press: flag off, switch up. Nothing.
+    CHECK(looker.Tick({Seen(0xa0, false, false)}, 1000, notes).empty());
+    // The other player's press arrives: our flag on, our switch still up. Settles first.
+    CHECK(looker.Tick({Seen(0xa0, true, false)}, 1100, notes).empty());
+    CHECK(looker.Tick({Seen(0xa0, true, false)}, 1100 + kSettleMs - 1, notes).empty());
+    const auto pulse = looker.Tick({Seen(0xa0, true, false)}, 1100 + kSettleMs, notes);
+    REQUIRE(pulse.size() == 1);
+    CHECK(pulse[0] == 0xa0);
+    CHECK(notes.size() == 1);
+    // Once per placement, even as a new actor after the respawn.
+    CHECK(looker.Tick({Seen(0xb0, true, false)}, 5000, notes).empty());
+    CHECK(looker.Tick({Seen(0xb0, true, false)}, 9000, notes).empty());
+}
+
+TEST_CASE("switch look: our own press and a switch already down are left alone") {
+    Looker looker;
+    std::vector<std::string> notes;
+    Sight ours = Seen(0xa0, true, false);
+    ours.ours = true;
+    CHECK(looker.Tick({ours}, 0, notes).empty());
+    CHECK(looker.Tick({ours}, 5000, notes).empty());
+    CHECK(looker.Tick({Seen(0xa0, true, true)}, 6000, notes).empty());
+    CHECK(looker.Tick({Seen(0xa0, true, true)}, 9000, notes).empty());
+    // The stander holds OnState while another player stands on it: still up here.
+    Sight held = Seen(0xa0, true, true);
+    held.held = true;
+    CHECK(looker.Tick({held}, 10000, notes).empty());
+    CHECK(looker.Tick({held}, 10000 + kSettleMs, notes).size() == 1);
+}
+
+TEST_CASE("switch look: a room left and loaded again starts over") {
+    Looker looker;
+    std::vector<std::string> notes;
+    CHECK(looker.Tick({Seen(0xa0, true, false)}, 0 + 1, notes).empty());
+    CHECK(looker.Tick({Seen(0xa0, true, false)}, kSettleMs + 1, notes).size() == 1);
+    CHECK(looker.Tick({}, 2000, notes).empty());
+    CHECK(looker.Tick({Seen(0xc0, true, false)}, 3000, notes).empty());
+    CHECK(looker.Tick({Seen(0xc0, true, false)}, 3000 + kSettleMs, notes).size() == 1);
+    // No RespawnTrigger to set: said, nothing pulsed.
+    Looker other;
+    Sight no = Seen(0xd0, true, false);
+    no.can_pulse = false;
+    other.Tick({no}, 1, notes);
+    CHECK(other.Tick({no}, 1 + kSettleMs, notes).empty());
+}
