@@ -73,6 +73,9 @@ public:
     // Press(kBack) would be taken: typing ends, a mod's page goes back to the list, the question is No (coop_menu_handoff.h).
     bool BackTaken() const { return src_.loader != nullptr && (typing_ || !mod_.empty() || asking_); }
     CoopPauseMenu::View view() const;
+    // native-tabs P4: the page's title for the left column: a mod's page its name ("" the list or the question page:
+    // the tab's own name)
+    std::string PageTitle() const;
 
 private:
     enum class Act { kNone, kNote, kMod, kOn, kSetting, kAbout, kReset, kNo, kYes };

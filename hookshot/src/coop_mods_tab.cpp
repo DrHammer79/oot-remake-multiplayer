@@ -265,10 +265,10 @@ std::vector<std::string> NoteLines(const std::string& text) {
 }
 
 namespace {
-// Does the text fit the help box whole (no cut, no "...")? A fifth line would show as a cut.
 // native-tabs P4 (D7): a setting the co-op host sets, on a guest's page (the same words as the guest's Game rules note)
 const char* const kHostSetsThis = "The host sets this";
 
+// Does the text fit the help box whole (no cut, no "...")? A fifth line would show as a cut.
 bool FitsHelp(const std::string& text) {
     const std::string shown = CoopPauseTab::HelpText(text, CoopPauseTab::kHelpWidth, CoopPauseTab::kHelpLines + 1);
     return std::count(shown.begin(), shown.end(), '\n') + 1 <= static_cast<std::ptrdiff_t>(CoopPauseTab::kHelpLines);
@@ -418,6 +418,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         }
         for (const CoopMods::Row& m : rows) {
             Line l;
+            bool rando_locked = false;   // (the randomizer's row bound to a host-locked "on": a guest's)
             // (the others' title, version and text are the mod author's own; the kit's own two have table lines)
             const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;
             if (m.id == CoopFormsSwitch::kId) {
@@ -466,6 +467,9 @@ std::vector<Tab::Line> Tab::Lines() const {
                     l.row = Make(m.title, "", RowKind::kToggle);
                     l.row.own_name = false;
                     l.row.on = s.value == "1";
+                    // (a guest's: the host's switch, locked; the row looks fixed and says so, as Enemy forms' row)
+                    l.row.fixed = s.locked;
+                    rando_locked = s.locked;
                     l.key = s.setting.key;
                     l.mod = m.name;
                 }
@@ -482,6 +486,7 @@ std::vector<Tab::Line> Tab::Lines() const {
             const std::vector<std::string>& about = AboutPages(AboutText(m, kit));
             l.help = about.empty() ? std::string() : about.front();
             l.own_help = true;   // (already in the player's language where it is the table's)
+            if (rando_locked) l.help = CoopI18n::Tr(kHostSetsThis);   // (A still opens its page, with its About)
             out.push_back(std::move(l));
         }
         if (restart_) {   // (rows 472 + 473: last, below every mod; pressed twice, as Longshot's Gameplay Restart)
@@ -503,19 +508,18 @@ std::vector<Tab::Line> Tab::Lines() const {
     // (only the kit's own mod, the randomizer, has its words in the table; every other mod's title, description, author,
     // note and settings are its author's own text, shown as they are: a mod called "Swords" is not 剑)
     const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;  // (Enemy forms: also the kit's own)
-    Line head;
-    head.row = Make(m.title, "", RowKind::kHeading);
-    head.row.own_name = !kit;
-    out.push_back(head);
+    // native-tabs P4 (review 1: a mod's page fits the sheet's 7 slots): the mod's name is the page's title in the left
+    // column (view(): PageTitle), not a heading row, and its By line goes first in its About (the help), not a note row.
+    std::string by;
     if (!m.author.empty()) {
         // The table's words around the author and the version, and the author's own
         // text through it too (the kit's randomizer writes a sentence there, which
         // the table has; a mod's own name is not in it and stays as it is).
-        std::string by = CoopI18n::Tr("By") + " " + (kit ? CoopI18n::Tr(m.author) : m.author);
+        // (the words around the author are in the player's language, the author's are its own)
+        by = CoopI18n::Tr("By") + " " + (kit ? CoopI18n::Tr(m.author) : m.author);
         if (!m.version.empty()) {
             by += CoopI18n::Tr(", version") + " " + m.version;
         }
-        note(std::move(by), true);   // (the words around the author are in the player's language, the author's are its own)
     }
     if (m.id == CoopRando::kId && src_.rando) {
         if (std::string r = src_.rando(); !r.empty()) note("Randomizer: " + r);
@@ -525,7 +529,8 @@ std::vector<Tab::Line> Tab::Lines() const {
     std::string about_once;
     const std::size_t about_at = out.size();   // (where the About row stands; its text as notes here when no row takes it)
     {   // About: the note, then the description, a page of the help box at a time (A or Left / Right turns the page)
-        const std::vector<std::string>& pages = AboutPages(AboutText(m, kit));
+        const std::string text = AboutText(m, kit);
+        const std::vector<std::string>& pages = AboutPages(by.empty() ? text : text.empty() ? by : by + "\n" + text);
         if (pages.size() == 1) about_once = pages.front();
         if (pages.size() > 1) {
             const std::size_t at = std::min(about_page_, pages.size() - 1);
@@ -1027,6 +1032,17 @@ bool Tab::Char(std::uint32_t cp) {
     return true;
 }
 
+std::string Tab::PageTitle() const {
+    if (src_.loader == nullptr || mod_.empty() || asking_) return {};
+    for (const CoopMods::Row& m : src_.loader->Rows()) {
+        if (m.name != mod_) continue;
+        // (the kit's own mods' names have table lines; every other mod's is its author's own, shown as it is)
+        const bool kit = m.id == CoopRando::kId || m.id == CoopFormsSwitch::kId;
+        return kit ? CoopI18n::Tr(m.title) : m.title;
+    }
+    return {};
+}
+
 CoopPauseMenu::View Tab::view() const {
     CoopPauseMenu::View v;
     const std::vector<Line> lines = Lines();
@@ -1055,7 +1071,9 @@ CoopPauseMenu::View Tab::view() const {
         v.gold = CoopI18n::Tr("Reset the game to use the changes.");
     }
     const bool on_text = !typing_ && selected < lines.size() && IsText(lines[selected]) && !lines[selected].row.fixed;
-    v.change = typing_ ? "" : CoopI18n::Tr(on_text ? "Paste" : "Switch");
+    // (the question page: Left / Right do nothing there, so no Switch prompt)
+    v.change = typing_ || asking_ ? "" : CoopI18n::Tr(on_text ? "Paste" : "Switch");
+    v.title = PageTitle();
     const bool on_reset = !typing_ && selected < lines.size() && lines[selected].act == Act::kReset;
     v.confirm = typing_ ? CoopI18n::Tr("Done")
                         : CoopI18n::Tr(on_reset ? "Reset" : mod_.empty() && !asking_ ? "Open" : "Choose");
