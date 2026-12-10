@@ -7,6 +7,7 @@
 #include "coop_mapin_fallback.h"
 
 #include <cstdint>
+#include <limits>
 
 using CoopMapInFallback::Act;
 using CoopMapInFallback::Gate;
@@ -190,3 +191,30 @@ TEST_CASE("mapin fallback: the hand-off to the HUD screen's update") {
     CHECK(h.Take(0x1000, 500 + kAskMs));            // (at the limit: still taken)
 }
 
+// fix-minimap-load-0141: nothing is forced (a load with no minimap until an entrance cutscene looks the same as one the
+// game never shows); only a never-drawn N_InOut_00 (own above 0, drawn 0) is repaired, through the game's setter.
+TEST_CASE("mapin fallback: the HUD's update is handed the pane to repair (fix-minimap-load-0141)") {
+    using CoopMapInFallback::Handoff;
+    CHECK(CoopMapInFallback::kOwnAlphaSetter == 0x2d8ac0);
+    CHECK(CoopMapInFallback::kOwnAlphaSetter != CoopMapInFallback::kNotTheHudsMapIn);
+    CHECK(CoopMapInFallback::kDirtyAlphaBit == 0x20);
+    Handoff h;
+    h.Ask(0x1000, 100, 0xabc0);
+    CHECK_FALSE(h.Take(0x2000, 110));
+    CHECK(h.Take(0x1000, 110));
+    CHECK(h.Pane() == 0xabc0);
+}
+
+TEST_CASE("mapin fallback: the repair's setter calls never show a minimap the game has not (fix-minimap-load-0141)") {
+    using CoopMapInFallback::PlanFor;
+    auto r = PlanFor(1.0f, 0.0f);   // own 1 never drawn (an old raw write): 0 then 1, the first marks it dirty
+    CHECK(r.n == 2);
+    CHECK(r.alpha[0] == 0.0f);
+    CHECK(r.alpha[1] == 1.0f);
+    CHECK(PlanFor(1.0f, 1.0f).n == 0);   // drawn: nothing
+    CHECK(PlanFor(0.4f, 0.4f).n == 0);   // the game's own fade: nothing
+    CHECK(PlanFor(0.0f, 0.0f).n == 0);   // own 0: the game has no minimap here (yet): never forced
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(PlanFor(nan, 0.0f).n == 0);
+    CHECK(PlanFor(1.0f, nan).n == 0);
+}
