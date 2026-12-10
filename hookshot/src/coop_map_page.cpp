@@ -424,15 +424,20 @@ std::optional<double> GameHudBottom() {
 namespace {
 // fix-owner8-minimap-6 (owner order 12-10: patch first; NOT the root cause yet): on v4 co-op with the world never
 // pausing, the HUD minimap stays held by N_InOut_00 at its own alpha 0 all session, because the game never plays the
-// minimap's MapIn (UIMapMenuScreen +0x2b0, the screen's first animation: N_InOut_00 alpha 0 -> 1 over 6 frames; the
-// game's own state setter main+0x33f55c0 stops it at a frame with main+0x2d2d90). Fallback: once per load, when
+// minimap's MapIn (UIMapMenuScreen +0x2b0, the screen's first animation, bound by main+0x33ded60: N_InOut_00 alpha
+// 0 -> 1 over 6 frames). The game plays it only from main+0x3287c20 (calls main+0x33dea80) once main+0x328a760 has
+// armed it, and only while no event runs ([[main+0x4e94840]+0x68] null); main+0x33f55c0 is NOT this screen (it is
+// UIPlayerStatus3DScreen, its +0x2b0 is ItemPattern; fix-owner8-minimap-7). Fallback: once per load, when
 // N_InOut_00's own alpha (+0x74) has stayed 0 for kMapInWaitMs while the HUD runs with no menu and the minimap was
 // found, stop MapIn at its last frame as the game's setter would (the minimap shown as MapIn ends); if the pane is
 // still at 0 a second later, its own alpha is set to 1. Only while "World never pauses" is in force (a session):
 // solo, co-op idle and the option off never come here. Once N_InOut_00 is above 0 in a load (the game played MapIn
 // itself) nothing is done until the next load.
 constexpr std::uint64_t kMapInAnimStopAt = 0x2d2d90;  // main+: (animation, s0 frame): stopped at that frame
-constexpr std::uint64_t kHudMapInAnim = 0x2b0;      // UIMapMenuScreen: the MapIn animation (f_71033f55c0 reads it)
+constexpr std::uint64_t kHudMapInAnim = 0x2b0;      // UIMapMenuScreen: the MapIn animation (main+0x33dea80 plays it)
+// The game's event session: an event runs while [[main + 0x4e94840] + 0x68] is set (coop_pause_tab_module.cpp
+// EventNow). main+0x3287c20 plays the armed MapIn only while it is null: logged with the fallback (cause probe).
+constexpr std::uint64_t kEventManagerPtr = 0x4e94840, kEventSessionOff = 0x68;
 constexpr std::uint64_t kPaneOwnAlpha = 0x74;       // a pane's own alpha (float; the minimap probe's "own")
 constexpr float kMapInLastFrame = 6.0f;             // MapMenu_00.buil MapIn: 6 frames (block 0x9638: 0x40c00000)
 constexpr std::uint64_t kMapInWaitMs = 3000;
@@ -491,9 +496,12 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
         stopped = api->call(ctx, &k, &x0);
     }
     s.check_at = now + 1000;
+    const std::uint64_t events = Read64(CoopRuntime::MainBase() + kEventManagerPtr);
+    const std::uint64_t session = events != 0 ? Read64(events + kEventSessionOff) : 0;
     LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
-                   "{:#x}): MapIn {:#x} stopped at its last frame: {}",
-             s.inout, now - s.zero_since, menu.hud_screen, anim, stopped ? "yes" : "no");
+                   "{:#x}): MapIn {:#x} stopped at its last frame: {}; event session {:#x} (the game plays MapIn only "
+                   "with none)",
+             s.inout, now - s.zero_since, menu.hud_screen, anim, stopped ? "yes" : "no", session);
 }
 }  // namespace
 
