@@ -213,7 +213,8 @@ public:
                              const std::function<WaitWhy(std::uint8_t)>& why = {});
     // Row 138 (4): the host loaded a save. The beaten set's Bools are each game's own, so its FLAG_RESET never sets
     // them back, while a boss's quest that is shared (`quests_shared`: CoopQuests, Get_StoneOfForest,
-    // Get_StoneOfFire, Get_StoneOfWater, SageOfForest, SageOfFire) is written to the host's step. A guest that held
+    // Get_StoneOfFire, Get_StoneOfWater, SageOfForest, SageOfFire, and since fix-quests-sage-sync SageOfWater,
+    // SageOfShadow, SageOfSpirit) is written to the host's step. A guest that held
     // the boss beaten (its own kill, D9 or this class's set) then had Gohma deleted by nothing and the blue warp
     // up, or the warp AND Gohma: the room's logic reads both live. So for each such boss, at the next Check where
     // the set would be given (in its own dungeon: out of its area, or in it once no death of ours can run there,
@@ -222,12 +223,13 @@ public:
     // raises (true) and the game holds goes back to false, and a `<quest>_IsBefore_<Step>` Bool the death clears goes
     // back to true when the quest is before that step. Left alone: the boss's intro (`..._BossIn`: a save from after
     // the intro has it), Bools the death clears with no rule for their value before (King Dodongo's BossAppear).
-    // Quests each game keeps (SageOfWater, SageOfShadow, SageOfSpirit, Defeat_Ganon) are not reset by the host: the
+    // Quests each game keeps (Defeat_Ganon) are not reset by the host: the
     // guest's boss stays as its own save has it, quest and Bools together (no mixed room). On the host its own save
     // holds the alive values: nothing to write.
     void HostReset(bool quests_shared);
     // Row 159 (B #38): the host's BOSS_ALIVE. A boss whose quest the host's FLAG_RESET does not set for us (each
-    // game's own: SageOfWater, SageOfShadow, SageOfSpirit, Defeat_Ganon; every boss when `quests_shared` is false)
+    // game's own: Defeat_Ganon; every boss when `quests_shared` is false; Morpha, Bongo Bongo and Twinrova were
+    // until fix-quests-sage-sync)
     // stayed beaten in a guest's game while the host fights it again, and its room's logic makes the boss, the warp
     // and the container from our own quest (romfs: WaterTemple_Level_Room_23, ShadowTemple_Level_Room_B3FB4F_Q,
     // SpiritTemple_Level_Room_34: Create_WarpPrefab and the boss's Delete from `<Quest>_IsAfter_<step>_Exp`), while
