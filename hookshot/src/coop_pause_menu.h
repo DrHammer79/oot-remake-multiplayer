@@ -249,6 +249,9 @@ struct View {
     int selected = -1;         // -1: the page has no row to select
     bool typing = false;       // the keyboard types into the selected row
     std::string help_title;
+    // native-tabs P4: the page's own title in the left column (the Mods tab: a mod's name on its page), already in
+    // the player's language; "" the tab's name
+    std::string title;
     std::string help;          // a paragraph
     std::string hint;          // set off under it: a code
     std::string gold;          // one short line at the foot
