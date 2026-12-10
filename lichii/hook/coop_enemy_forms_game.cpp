@@ -502,9 +502,12 @@ private:
             guest.Read(value + 8, &hearts, sizeof hearts)) {
             s.link_life.store(hearts, std::memory_order_release);
             link_life_at_ = value + 8;
+            std::uint64_t max_value = 0;  // fix-form-hp-swap-0141: his max word too (FormHearts)
+            link_max_at_ = guest.Read(life + kLifeMax, &max_value, sizeof max_value) && max_value != 0 ? max_value + 8 : 0;
         } else {
             s.link_life.store(-1, std::memory_order_release);
             link_life_at_ = 0;
+            link_max_at_ = 0;
         }
         const std::uint32_t do_action = CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone);
         s.do_action.store(do_action, std::memory_order_release);
@@ -592,6 +595,9 @@ private:
             key_ = key;
             kind_ = &ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)];
             driver_ = ef::Driver(*kind_);
+            HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
+            hearts_.Reset();
+            taken_lost_said_ = 0;
             life_.Reset();
             dying_noted_ = false;
             attackers_noted_.clear();
@@ -791,6 +797,20 @@ private:
                 read_max = max;
             }
         }
+        if (read && read_max && !hearts_.Asked()) TakeLinkHearts(guest, value + 8, max_value + 8, read, read_max);
+        if (read && read_max) {
+            if (const auto again = hearts_.Keep(read_max, life_.Life())) {
+                guest.Write(max_value + 8, &again->max, sizeof again->max);
+                guest.Write(value + 8, &again->life, sizeof again->life);
+                Say("form hearts: the form's max went back to " + std::to_string(*read_max) + ": Link's " +
+                    std::to_string(again->life) + " of " + std::to_string(again->max) + " written again");
+                read = again->life;
+                read_max = again->max;
+            } else if (hearts_.Asked() && !hearts_.Taken() && taken_lost_said_++ == 0) {
+                Say("form hearts: the form keeps the enemy's own " + std::to_string(*read) + " of " +
+                    std::to_string(*read_max));
+            }
+        }
         const std::optional<std::int32_t> verb = slot_ ? std::optional<std::int32_t>(slot_->verb) : std::nullopt;
         const auto out = life_.Step(read, read_max, form != 0 ? verb : std::nullopt, form != 0, now_ms);
         if (out.first) {
@@ -822,6 +842,70 @@ private:
         s.form_life_max.store(life_.Max(), std::memory_order_release);
         s.form_died.store(life_.Died(), std::memory_order_release);
         s.form_die_done.store(life_.Done(), std::memory_order_release);
+    }
+
+    // fix-form-hp-swap-0141 (ef::FormHearts): the form takes our Link's life and max (his own hearts, owner 12-03 "Their
+    // hp uses their native hp") into its Life's value and max words, read back. On a refusal or no Link pair the form
+    // keeps the enemy's own life (as D1 had it). `read` / `read_max` become what the form now holds.
+    void TakeLinkHearts(CoopPuppet::Guest& guest, std::uint64_t life_at, std::uint64_t max_at,
+                        std::optional<std::int32_t>& read, std::optional<std::int32_t>& read_max) {
+        std::optional<ef::FormHearts::Pair> link;
+        std::int32_t life = 0, max = 0;
+        if (link_life_at_ != 0 && link_max_at_ != 0 && guest.Read(link_life_at_, &life, sizeof life) &&
+            guest.Read(link_max_at_, &max, sizeof max)) {
+            link = ef::FormHearts::Pair{life, max};
+        }
+        const auto want = hearts_.Take(link);
+        if (!want) {
+            if (hearts_.Asked()) {
+                Say("form hearts: our Link's life not read: the form keeps the enemy's own " + std::to_string(*read) +
+                    " of " + std::to_string(*read_max));
+            }
+            return;
+        }
+        std::int32_t back_life = -1, back_max = -1;
+        const bool held = guest.Write(max_at, &want->max, sizeof want->max) &&
+                          guest.Write(life_at, &want->life, sizeof want->life) &&
+                          guest.Read(max_at, &back_max, sizeof back_max) &&
+                          guest.Read(life_at, &back_life, sizeof back_life) && back_life == want->life &&
+                          back_max == want->max;
+        hearts_.Held(held);
+        if (!held) {
+            Say("form hearts: the form's Life did not take Link's " + std::to_string(want->life) + " of " +
+                std::to_string(want->max) + " (read back " + std::to_string(back_life) + " of " +
+                std::to_string(back_max) + "): the enemy's own " + std::to_string(*read) + " of " +
+                std::to_string(*read_max) + " kept");
+            return;
+        }
+        Say("form hearts: the form takes our Link's " + std::to_string(want->life) + " of " +
+            std::to_string(want->max) + " (the enemy's own " + std::to_string(*read) + " of " +
+            std::to_string(*read_max) + " set aside): the hearts row keeps his");
+        read = want->life;
+        read_max = want->max;
+    }
+
+    // fix-form-hp-swap-0141: a form that ended without a death gives our Link his life moved by what it lost or gained
+    // (his life word, then the game's refresh: as GiveLethalLoss's solo path). A death is his lethal loss instead.
+    void HandHeartsBack(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+        if (!hearts_.Taken()) return;
+        std::int32_t life = 0, max = 0;
+        if (link_life_at_ == 0 || link_max_at_ == 0 || !guest.Read(link_life_at_, &life, sizeof life) ||
+            !guest.Read(link_max_at_, &max, sizeof max)) {
+            Say("form hearts: the form ended: our Link's life not read: no hand-back");
+            return;
+        }
+        const auto want = hearts_.Back(life_.Life(), life_.Died(), life, max);
+        if (!want) {
+            Say("form hearts: the form ended (life " + std::to_string(life_.Life().value_or(-1)) + ", taken " +
+                std::to_string(hearts_.TakenLife().value_or(-1)) + (life_.Died() ? ", died" : "") +
+                "): Link keeps his " + std::to_string(life) + " of " + std::to_string(max));
+            return;
+        }
+        guest.Write(link_life_at_, &*want, sizeof *want);
+        CoopLifeGauge::TheRefresher().Want(now_ms);
+        Say("form hearts: the form ended at " + std::to_string(life_.Life().value_or(-1)) + " (took " +
+            std::to_string(hearts_.TakenLife().value_or(-1)) + "): our Link's life " + std::to_string(life) + " -> " +
+            std::to_string(*want) + " of " + std::to_string(max));
     }
 
     static std::string ActorName(CoopPuppet::Guest& guest, std::uint64_t actor) {
@@ -1650,6 +1734,9 @@ private:
     std::set<std::string> attackers_noted_;  // N5: "form took a hit from" once per attacker
     std::uint64_t died_ms_ = 0;
     std::uint64_t link_life_at_ = 0;  // our Link's life word (this frame's read), 0 none
+    std::uint64_t link_max_at_ = 0;   // his max word (this frame's read), 0 none (fix-form-hp-swap-0141)
+    ef::FormHearts hearts_;           // fix-form-hp-swap-0141: the form carries his hearts
+    int taken_lost_said_ = 0;
     const ef::Kind* kind_ = &ef::kKinds[0];  // the current form's row (Shared::form_kind at its key)
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
