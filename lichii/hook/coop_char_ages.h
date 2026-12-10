@@ -442,7 +442,7 @@ inline std::vector<Character> ParseCharacters(std::string_view text) {
 // "number" and a "file" whose player_<child|adult>_c<NNN>.player_<child|adult>.bfres.zs is in `model_names` (the mod's
 // romfs/Model listing, lower case: CoopManifestCache::FileNames); either age is enough, as tools/puppet_pack/build.py
 // find_characters and CoopPuppetConfig's PackCharacterFiles. Nothing when the list cannot be read (unknown: a pick is
-// kept: CoopPuppetConfig::OwnCharacterFiles).
+// kept: CoopPuppetConfig::CharacterScan::own).
 template <class Names>
 inline std::map<std::uint16_t, std::uint16_t> OwnFilesOfRows(const std::vector<CharacterRow>& rows, const Names& model_names) {
     std::map<std::uint16_t, std::uint16_t> out;

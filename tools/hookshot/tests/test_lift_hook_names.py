@@ -24,8 +24,11 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 PATCHES = os.path.join(REPO, "hookshot", "patches")
 
 # What the lifted TU has besides externs the text declares: a64.h's guest memory macros (nx2/rtgen.py defines
-# A64_PTR and A64_MARK in it; the lifted loads and stores of nx2/insn.py use exactly these).
-ALLOWED = {"A64_PTR", "A64_MARK"}
+# A64_PTR and A64_MARK in it; the lifted loads and stores of nx2/insn.py use exactly these), and the functions the same
+# a64.h gives every lifted function: nx2/rtgen.py writes it from a64-kit rt/a64.h, which defines recomp_load8/16/32/64
+# (A64_INLINE, over A64_PTR) and declares a64_icall (BLR, the indirect call). Longshot's own hook texts call them too
+# (nx2/oot_patches.py: recomp_load32), and patch 0087 (Character Select's screens freed) calls a64_icall + recomp_load*.
+ALLOWED = {"A64_PTR", "A64_MARK", "recomp_load8", "recomp_load16", "recomp_load32", "recomp_load64", "a64_icall"}
 KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "defined", "_Static_assert"}
 BUILTIN = re.compile(r"__(atomic|builtin|sync)_\w+$")
 CALL = re.compile(r"(?<![\w.>])([A-Za-z_]\w*)\(")

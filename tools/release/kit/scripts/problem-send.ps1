@@ -1,9 +1,9 @@
 # Sending problem reports (docs/problem-reports.md, "Sending"): after a game closes, the masked problem report of the
 # finished sessions (problem-report.ps1: the co-op problem lines and crash lines) and Longshot's new crash records,
-# masked the same way, go to the Squadala! report bot, which files them for the team. Opt-in, asked at a start with No
-# as the default, and only when the sessions had a problem: a quiet session sends nothing. Nothing goes to Longshot.
+# masked the same way, go to the Squadala! report bot, which files them for the team. Asked at the first start with Yes
+# as the default (owner 2026-12-08; n turns it off), and only when the sessions had a problem: a quiet session sends nothing. Nothing goes to Longshot.
 #
-#   -AtStart       start.ps1, step 5b: asks once (No in 20 s), says the last result, then what problem-report.ps1
+#   -AtStart       start.ps1, step 5b: asks once (Yes in 20 s; again once when the answer is older), says the last result, then what problem-report.ps1
 #                  -AtStart does (with sending on: the new problems are queued) and sends the queue in a hidden window.
 #   -Watch <pid>   play.ps1, right after the game started: with sending on, a hidden window waits for that game to
 #                  close (a crash too), then makes the report and sends it. Returns at once.
@@ -20,8 +20,11 @@
 param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend')][string]$Turn, [switch]$AtStart,
       [int]$Watch = 0, [switch]$AfterGame, [int]$GamePid = 0, [long]$GameStart = 0, [switch]$SendPending)
 
-# How long a start waits for the answer (no key: no)
+# How long a start waits for the answer (no key: yes, owner 2026-12-08)
 $script:SendAskSeconds = 20
+# The question's version kept with the answer ('ask' in problem-send.json): 2 = the default-yes question (owner 2026-12-08).
+# A kit whose answer is older (none, or the default-no question's) is asked once again.
+$script:SendAskVersion = 2
 # An upload's whole time (connect, send, answer)
 $script:SendTimeoutMs = 15000
 # A zip not sent after this many tries (each start and each game's end tries once) or days is given up (kept locally)
@@ -124,7 +127,7 @@ function Update-ProblemSendAddress([string]$Kit, [scriptblock]$Fetch = $null, [s
 # The answer ('' = never asked, on, off), this install's random id (made when the player says yes; 32 hex digits,
 # nothing about the PC or the player), and the crash records already in a report.
 function Read-ProblemSendState([string]$Path) {
-    $s = @{ send = ''; install = ''; crashes = @(); asked = '' }
+    $s = @{ send = ''; install = ''; crashes = @(); asked = ''; ask = 0 }
     # (none yet: never asked. Not read and caught: a start's transcript logged the caught error as a TerminatingError in
     # every start-log.txt, a false lead in a player's zip; Discord 2026-12-09, fix-discord-u16)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $s }
@@ -134,6 +137,7 @@ function Read-ProblemSendState([string]$Path) {
         if ("$($j.install)" -match '^[0-9a-f]{32}$') { $s.install = "$($j.install)" }
         if ($j.crashes) { $s.crashes = @($j.crashes | ForEach-Object { "$_" }) }
         if ($j.asked) { $s.asked = "$($j.asked)" }
+        if ("$($j.ask)" -match '^\d{1,3}$') { $s.ask = [int]"$($j.ask)" }
     } catch { }
     $s
 }
@@ -141,7 +145,7 @@ function Read-ProblemSendState([string]$Path) {
 function Write-ProblemSendState([string]$Path, [hashtable]$State) {
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $json = [ordered]@{ send = $State.send; install = $State.install; asked = $State.asked
+    $json = [ordered]@{ send = $State.send; install = $State.install; asked = $State.asked; ask = [int]$State.ask
         crashes = @($State.crashes | Select-Object -Last 200) } | ConvertTo-Json -Depth 4
     $tmp = "$Path.new"
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
@@ -161,31 +165,32 @@ function Enter-ProblemSendLock([int]$Seconds = 60, [string]$Which = 'reports') {
 }
 function Exit-ProblemSendLock($Lock) { if ($Lock) { try { $Lock.ReleaseMutex() } catch { }; $Lock.Dispose() } }
 
-# The question (owner, 0.11.9): Y is yes; N, Enter or no key in $Seconds is no; no console is no. $ReadKey: tests.
+# The question (owner 2026-12-08: Yes is the default): N is no; Y, Enter or no key in $Seconds is yes; no console
+# (input redirected) is yes. $ReadKey: tests.
 function Read-ProblemSendAnswer([int]$Seconds = $script:SendAskSeconds, [scriptblock]$ReadKey = $null, [string]$Url = '') {
-    $q = 'Send automatic problem reports to the Squadala team? (y/n)'
+    $q = 'Send automatic problem reports to the Squadala team? (Y/n)'
     Write-Host ''
     Write-Host $q
     Write-Host '  Masked, only after a game with a problem. Turn off any time: scripts\problem-report.cmd off'
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
-    if ($redirected -and -not $ReadKey) { Write-Host "  n (no console: no)"; return $false }
+    if ($redirected -and -not $ReadKey) { Write-Host "  y (no console: yes)"; return $true }
     if (-not $ReadKey) { [void](Clear-KitKeysAhead) }   # (kit-paths.ps1: a local co-op digit is kept, row 302)
     $end = (Get-Date).AddSeconds($Seconds)
     $left = -1
     while ((Get-Date) -lt $end) {
         $now = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r  (press Y to send, N not to; no key in $left s: no)  " }
+        if ($now -ne $left) { $left = $now; Write-Host -NoNewline "`r  (press N not to send; Y, Enter or no key in $left s: yes)  " }
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
         if ($key) {
-            if ("$($key.Key)" -eq 'Y') { Write-Host 'y'; return $true }
-            if ("$($key.Key)" -eq 'N' -or "$($key.Key)" -eq 'Enter') { Write-Host 'n'; return $false }
+            if ("$($key.Key)" -eq 'N') { Write-Host 'n'; return $false }
+            if ("$($key.Key)" -eq 'Y' -or "$($key.Key)" -eq 'Enter') { Write-Host 'y'; return $true }
             [void](Save-KitLocalDigit $key)
         }
         Start-Sleep -Milliseconds 100
     }
-    Write-Host 'n'
-    $false
+    Write-Host 'y'
+    $true
 }
 
 # Sets the answer in both states: sending on turns the reports on too (the report is what is sent).
@@ -194,6 +199,7 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
     $s = Read-ProblemSendState $sf
     $s.send = if ($On) { 'on' } else { 'off' }
     $s.asked = (Get-Date -Format 'yyyy-MM-dd')
+    $s.ask = $script:SendAskVersion   # (an answer by hand, problem-report.cmd send/nosend/off, counts as one too)
     if ($On -and -not $s.install) { $s.install = New-ProblemSendId }
     Write-ProblemSendState $sf $s
     # (a No here also answers problem-report.ps1's older question for a player who never had it: one question a start)
@@ -206,14 +212,45 @@ function Set-ProblemSendChoice([string]$Kit, [bool]$On) {
 
 # Longshot's crash records (crash-<UTC>.txt in the game's pending folder, Get-KitCrashPendingDir, as coop_problem_ask.h reads them; not the
 # "unclean-" ones) that no report had yet, oldest first, at most 3.
-function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known) {
+function Get-ProblemCrashRecords([string[]]$GameDirs, [string[]]$Known, [string]$Version = '', $Installed = $null,
+                                 [System.Collections.ArrayList]$Old = $null) {
     $found = @()
     foreach ($d in $GameDirs) {
         $p = Get-KitCrashPendingDir $d
         $found += @(Get-ChildItem -LiteralPath $p -Filter 'crash-*.txt' -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^crash-\d{8}T\d{6}Z' -and $Known -notcontains $_.Name })
     }
-    @($found | Sort-Object Name | Select-Object -Last 3)
+    # (0.14.1: only this kit's game's records; an older one is counted in $Old, not sent)
+    $cur = @()
+    foreach ($f in $found) {
+        if (Test-ProblemCrashCurrent $f $Version $Installed) { $cur += $f } elseif ($null -ne $Old) { [void]$Old.Add($f) }
+    }
+    @($cur | Sort-Object Name | Select-Object -Last 3)
+}
+
+# Whether a crash record was made by this kit's game: its 'version:' line is the installed version ($Version, the kit's
+# VERSION.txt line, may hold it among other words), or it was made (its 'when:' line, else the UTC stamp in its name) at or
+# after $Installed (the kit's install time). A record that says nothing of either, in a kit with no known install time, is kept.
+function Test-ProblemCrashCurrent($File, [string]$Version, $Installed) {
+    $ver = ''; $when = $null
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $File.FullName -TotalCount 60 -ErrorAction Stop)) {
+            if (-not $ver -and $l -match '^\s*version:\s*(.+?)\s*$') { $ver = $Matches[1] }
+            elseif ($null -eq $when -and $l -match '^\s*when:\s*(.+?)\s*$') {
+                $t = [datetime]::MinValue
+                if ([datetime]::TryParse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture,
+                        [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { $when = $t }
+            }
+        }
+    } catch { }
+    if ($ver -and $Version -and $Version.IndexOf($ver, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    if ($null -eq $when -and $File.Name -match '^crash-(\d{8})T(\d{6})Z') {
+        $t = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { $when = $t }
+    }
+    if ($null -ne $Installed -and $null -ne $when) { return ($when -ge ([datetime]$Installed).ToUniversalTime()) }
+    -not ($ver -and $Version)
 }
 
 # A crash record, masked as a problem line is: Protect-LogText, players' names (those in $Names, from the sessions' logs,
@@ -244,7 +281,7 @@ function Get-ProblemCrashText([string]$Path, [hashtable]$Mask, [string]$UserName
 # one when only a crash is new) and the new crash records as crash-record-<n>.txt. $null when there is nothing new.
 function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, [string]$OutZip, [string]$Version = '',
                             [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME,
-                            [System.Collections.Generic.HashSet[string]]$Names = $null) {
+                            [System.Collections.Generic.HashSet[string]]$Names = $null, [int]$OldCrashes = 0) {
     if (-not $ReportZip -and @($Crashes).Count -eq 0) { return $null }
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("coop-send-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -260,6 +297,7 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             $lines = @("Squadala! problem report: 0 new problem(s) from 0 session(s), $(@($Crashes).Count) crash record(s)",
                 "Kit: $(Protect-LogText $Version $mask $UserName $PcName)",
                 'Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.', '')
+            if ($OldCrashes -gt 0) { $lines += "$OldCrashes older crash record(s) of earlier game versions were not sent." }
             [System.IO.File]::WriteAllText($report, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false))
         }
         $n = 0
@@ -451,12 +489,17 @@ function Add-ProblemSendReport([string]$Kit, [string]$Version = '', [string[]]$L
         $ss = Read-ProblemSendState $sf
         $names = New-Object 'System.Collections.Generic.HashSet[string]'
         $report = New-ProblemReport $Logs $rs (Join-Path $Kit 'logs') $Version $UserName $PcName $names
-        $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes)
+        $old = New-Object System.Collections.ArrayList
+        $installed = $null
+        try { $installed = (Get-Item -LiteralPath (Join-Path $Kit 'VERSION.txt') -ErrorAction Stop).LastWriteTimeUtc } catch { }
+        $crashes = @(Get-ProblemCrashRecords $GameDirs $ss.crashes $Version $installed $old)
         # (a crash record is masked with every player's name in the logs, also those of sessions read before)
         if ($crashes) { Get-ProblemLogNames $Logs $names }
         $out = Join-Path (Get-ProblemSendDir $Kit) ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-ProblemSendId) + '.zip')
-        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names
+        $zip = New-ProblemSendZip $(if ($report) { $report.Zip } else { '' }) $crashes $out $Version $UserName $PcName $names $old.Count
         Write-ProblemState $rf $rs
+        # (an older record is known from now on: counted in one zip's header at most, never read again)
+        if ($old.Count) { $ss.crashes = @($ss.crashes) + @($old | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss }
         if ($crashes) {
             $ss.crashes = @($ss.crashes) + @($crashes | ForEach-Object { $_.Name }); Write-ProblemSendState $sf $ss
             # (which crash records this zip holds: once the bot took it, Add-ProblemSentCrashes tells the game)
@@ -478,7 +521,12 @@ if ($MyInvocation.InvocationName -eq '.') { return }   # (dot-sourced: the funct
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'log-mask.ps1')
 . (Join-Path $PSScriptRoot 'kit-paths.ps1')
+# Dot-sourcing a script binds ITS param() block in this scope: problem-report.ps1's own -Turn and -AtStart (defaults: none)
+# replaced this script's, so -AtStart (start.ps1 5b, hookshot-build.ps1) and send/nosend/off did nothing at all from
+# 0.11.9 on: no player was ever asked and nothing was ever sent (fix-auto-reports). This script's own are kept.
+$ownTurn = $Turn; $ownAtStart = [bool]$AtStart
 . (Join-Path $PSScriptRoot 'problem-report.ps1')
+$Turn = $ownTurn; $AtStart = $ownAtStart
 $kit = if ($env:OOT_COOP_KIT) { $env:OOT_COOP_KIT } else { Split-Path -Parent $PSScriptRoot }
 $version = ''
 try { $version = (Get-Content -LiteralPath (Join-Path $kit 'VERSION.txt') -TotalCount 1 -ErrorAction Stop) } catch { }
@@ -528,10 +576,13 @@ if ($SendPending) {
 }
 
 if ($AtStart) {
-    # Only when sending is on or not answered yet (the question needs the address); with 'off' no request is made.
-    [void](Update-ProblemSendAddress $kit -Send $sendState.send)
+    # Asked once per question version: a kit that never answered, or answered the default-no question (up to 0.14.0's
+    # first builds), is asked the default-yes one. Only when sending is on or to be asked (the question needs the
+    # address); with 'off' answered to this question no request is made.
+    $toAsk = $sendState.ask -lt $script:SendAskVersion
+    [void](Update-ProblemSendAddress $kit -Send $(if ($toAsk) { '' } else { $sendState.send }))
     $url = Get-ProblemSendUrl $kit
-    if (-not $sendState.send -and $url) {
+    if ($toAsk -and $url) {
         $yes = Read-ProblemSendAnswer -Url $url
         $sendState = Set-ProblemSendChoice $kit $yes
         if ($yes) { Write-Host 'Sending is on. scripts\problem-report.cmd off turns it off.' }

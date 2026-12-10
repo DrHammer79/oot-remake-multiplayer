@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
 
 namespace Core {
@@ -197,6 +198,13 @@ void SetUnreadyBosses(std::vector<std::string> bodies);
 // The boss bodies whose death has begun in some game (player report #105): a refused hit is given to their Life
 // step after the wait (Sync::SetDying). Any thread; used by the next share.
 void SetDyingBosses(std::vector<std::string> bodies);
+// bsc-watch (design-boss-sync-complete phase 1): the newest walk's bosses (Sync::BossWatchReads) at its server time,
+// once each (nothing: no new walk since the last take; none in solo, where no walk shares). Any thread.
+struct BossWatchWalk {
+    std::uint64_t at_us = 0;
+    std::vector<CoopBossWatch::Read> reads;
+};
+std::optional<BossWatchWalk> TakeBossWatch();
 // Small keys to give back to our game (the SmallKeyNum flag of the dungeon,
 // once each): a door's lock this game opened after another player already
 // had, or at the same moment with the higher player number (docs/dungeon.md,

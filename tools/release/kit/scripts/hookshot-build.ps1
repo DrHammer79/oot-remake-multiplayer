@@ -1099,7 +1099,7 @@ if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path 
 }
 
 # Problem reports (problem-send.ps1, docs/problem-reports.md): the one-line y/n question at the first setup, when the kit
-# never answered it (Enter, no key in 20 s or no console is no; it asks again at a start). Never stops the build.
+# never answered it (Yes is the default: Enter, no key in 20 s or no console is yes; N is no). Never stops the build.
 try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -AtStart } catch { }
 
 Write-Host ''

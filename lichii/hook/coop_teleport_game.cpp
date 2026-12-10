@@ -551,13 +551,16 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         // (respawn-289: no load, no arrival event that can stay black); the map change event only when the move
         // cannot be asked.
         const auto plan = PlanEntranceRespawn(local);
+        // (row 289: a boss room runs inside its dungeon's scene, so the line says when our boss fight ran;
+        // tools/seen_check.py keys on it)
+        const char* const boss = local.fighting ? " in our boss fight" : "";
         const auto start = plan ? std::optional<std::string>(plan->start) : std::nullopt;
         bool placed = false;
         if (plan && plan->place && main_base != 0 && !local.loading_banc && !local.event && !LoadReserved(local)) {
             placed = CoopBoss::MoveLink(system, main_base,
                                         CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z});
-            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}: place move to {:.1f} {:.1f} {:.1f}: {}",
-                     plan->start, plan->scene, plan->place->x, plan->place->y, plan->place->z,
+            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}: place move to {:.1f} {:.1f} {:.1f}: {}",
+                     plan->start, plan->scene, boss, plan->place->x, plan->place->y, plan->place->z,
                      placed ? "asked" : "NOT asked (LICHII_COOP_BOSS=0?): the map change event instead");
         }
         // (row 329: nor in the gap between the game's own map change event and its load: LoadReserved)
@@ -581,7 +584,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             all.push_back(std::move(entrance));
             g.entrance_until_us = now + Glue::kEntranceOpenUs;
             respawn_moved = true;
-            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}", *start, *local.scene);
+            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}", *start, *local.scene, boss);
         }
     }
     if (want_map) {
