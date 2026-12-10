@@ -182,6 +182,10 @@ struct PicturePane {
     bool essential;              // the menu backdrop's own frozen picture (design-pause-run p1): not found = the
                                  // session falls back to 0.12.0's pause (live picture iff the world runs); any other row
                                  // not found is skipped and logged once, the others work (design section 6 fallback)
+    bool moved = false;          // also held off screen by its place (+0x6c x), not by the visible bit alone: the
+                                 // game's own layout animations key this pane's VISIBLE bit (60 02), so a hide by the
+                                 // bit alone loses the race with them; none of their animations read keys its place
+                                 // (fix-owner8-pause-live-3, design-owner8-pause-live cause 2)
 };
 // Phase 1 = 10 rows (Q2 a: fully clear, the noise / gradient darkening goes too). Phase 2 = 2 rows, the Equipment fades.
 // Phase 2's read (design C1 step 1; dump/romfs Common blarc, MenuBG_00.buil + PlusMenu_00.buil, read 2026-12-08 with
@@ -189,24 +193,32 @@ struct PicturePane {
 // - P_Equipment3DFade_00 (MenuBG_00, and PlusMenu_00 under N_3DFade_01): 3840x2160, a material with NO texture (MenuBG_00
 //   material 1 of 3, between _CapturePane_0's and DecoNoise_00's; PlusMenu_00 material 2, between _CapturePane_1's and
 //   Gradation128_00's): a plain full-screen fill over the world, drawn above the frozen picture and under the panels.
-//   MenuBG_00's two-frame IsMask animation and PlusMenu_00's page steps (CollectToEquip, ItemToEquip, ...) move it with
-//   the same curve kind as In/Out, which move alpha (design rejected d): its visible bit is ours. Hidden on EVERY page
-//   (where the game keeps it clear, hiding it changes nothing), so no page test and no race at a page change.
-// - P_3DFade_01/02 (PlusMenu_00, 1680x2000 at x -1080/+1080): draw C_3DFade_00/01's captures (_CapturePane_0/1) of the
-//   3D model; ActorFade takes them 1 -> 0 in 15 frames at a page change: the old model's fade, not a cover. Kept.
-inline constexpr std::array<PicturePane, 12> kPicturePanes{{
-    {0, "P_Capture_00", true},           // MenuBG_00: the frozen picture (MultiFilter)
-    {1, "P_CaptureBG_00", true},         // ShortCutBG_00: the frozen picture
-    {1, "P_CaptureClearBG_00", true},
-    {0, "P_Noise_00", false},            // MenuBG_00: noise/darkening over it (Q2 a)
-    {1, "P_Grad_00", false},             // ShortCutBG_00: the gradient darkening (Q2 a, design C4 new row)
-    {2, "P_Capture_00", false},          // SystemBG_00: picture + noise (P_Bg_00, the dialog's backing, kept)
-    {2, "P_Noise_00", false},
-    {3, "P_Capture_00", false},          // MessageLog_01: picture + noise
-    {3, "P_Noise_00", false},
-    {4, "P_Capture_00", false},          // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
-    {0, "P_Equipment3DFade_00", false},  // MenuBG_00: the Equipment page's plain fill (phase 2)
-    {5, "P_Equipment3DFade_00", false},  // PlusMenu_00: the same fill on the pages' own layout (phase 2)
+//   Hidden on EVERY page (where the game keeps it clear, hiding it changes nothing), so no page test.
+// Animation target codes (design-owner8-pause-live settled fact 1, MenuBG_00 / PlusMenu_00 records read byte by byte):
+//   `60 02` is a pane's VISIBLE bit (In / Out step N_InOut_00 with it inside one frame), `60 04` its alpha (ActorFade's
+//   15-frame fade). So the game's own animations DO write these rows' visible bit: MenuBG_00 IsMask sets P_Capture_00
+//   1 -> 0 and P_Equipment3DFade_00 0 -> 1; PlusMenu_00's page steps (CollectToEquip, ItemToEquip, ...) key the visible
+//   bit of P_3DFade_01/02 and P_Equipment3DFade_00. (Phase 2's "moves alpha, so the visible bit is ours" was wrong.) A
+//   row the game keys that way is `moved`: also held off screen by its place, which none of the animations read keys.
+// - P_3DFade_01/02 (PlusMenu_00, 1680x2000 at x -1080/+1080: the whole screen but a 480 middle strip): draw
+//   C_3DFade_00/01's one-shot captures of the 3D model (_CapturePane_0/1); ActorFade takes their parent 1 -> 0 in 15
+//   frames at a page change. Hidden while the world runs (cause 3): only the model's crossfade at a page change goes;
+//   the model itself is drawn by the menu's 3D pass, not by these panes.
+inline constexpr std::array<PicturePane, 14> kPicturePanes{{
+    {0, "P_Capture_00", true, true},           // MenuBG_00: the frozen picture (MultiFilter); IsMask keys its visible bit
+    {1, "P_CaptureBG_00", true, false},        // ShortCutBG_00: the frozen picture
+    {1, "P_CaptureClearBG_00", true, false},
+    {0, "P_Noise_00", false, false},           // MenuBG_00: noise/darkening over it (Q2 a)
+    {1, "P_Grad_00", false, false},            // ShortCutBG_00: the gradient darkening (Q2 a, design C4 new row)
+    {2, "P_Capture_00", false, false},         // SystemBG_00: picture + noise (P_Bg_00, the dialog's backing, kept)
+    {2, "P_Noise_00", false, false},
+    {3, "P_Capture_00", false, false},         // MessageLog_01: picture + noise
+    {3, "P_Noise_00", false, false},
+    {4, "P_Capture_00", false, false},         // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
+    {0, "P_Equipment3DFade_00", false, true},  // MenuBG_00: the Equipment page's plain fill (phase 2)
+    {5, "P_Equipment3DFade_00", false, true},  // PlusMenu_00: the same fill on the pages' own layout (phase 2)
+    {5, "P_3DFade_01", false, true},           // PlusMenu_00: the model's captures (cause 3, fix-owner8-pause-live-3)
+    {5, "P_3DFade_02", false, true},
 }};
 // bit i = kPicturePanes[i]. A 17th row needs std::uint32_t (review B4).
 using PaneSet = std::uint16_t;
@@ -253,6 +265,24 @@ constexpr ScreenSet WithScreens(MenuKind k = MenuKind::kNone) {
     }
     return s;
 }
+// The rows also held off screen by their place while hidden (PicturePane::moved).
+constexpr PaneSet MovedRows() {
+    PaneSet s = 0;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (kPicturePanes[i].moved) s = static_cast<PaneSet>(s | (1u << i));
+    }
+    return s;
+}
+// A moved row's place while held: its own x pushed this far right (the panes are at most 3840 wide on a 3840-wide
+// screen, centred: any x past 3840 draws nothing). Restored to the x it had, only while it still reads ours.
+inline constexpr float kHoldAway = 20000.0f;
+constexpr float HeldX(float own) { return own + kHoldAway; }
+// What to put back at a restore: the own x when the pane still reads our held place, else nothing (the game placed it
+// itself since: its place is left as the game made it).
+constexpr bool PutBack(float now, float held) { return now == held; }
+inline constexpr std::uint64_t kPaneOwnX = 0x6c;              // pane +: f32 its own x (coop_native_tags.h kPaneXY)
+inline constexpr std::uint64_t kPaneMovedFn = 0x152af50;      // main+: (pane): its place marked changed, matrices made
+                                                              // again (coop_pause_tab.h kPaneMoved)
 constexpr PaneSet EssentialRows() {
     PaneSet s = 0;
     for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
@@ -348,6 +378,20 @@ inline constexpr std::uint64_t kPlusManager = 0x4e7cfa8;      // main+: the glob
 inline constexpr std::uint64_t kPlusPage = 0x530;             // manager +: s32 the page (3 Equipment)
 inline constexpr std::uint64_t kPlusPouch = 0x4e8;            // manager +: -> the pouch actor's holder
 inline constexpr std::uint64_t kPouchType = 0x228;            // holder +: s32 its display type
+// The - menu (docs/game-ui.md "The page index"): manager +0x52c the current - category, +0x53c 1 while it is current
+// (the + page +0x530 keeps the last + page meanwhile). fix-owner8-pause-live-2's probe line keys pages on both.
+inline constexpr std::uint64_t kMinusPage = 0x52c;            // manager +: s32 the - menu's category (1, 2, 6)
+inline constexpr std::uint64_t kMinusOn = 0x53c;              // manager +: s32 1 while a - category is current
+inline constexpr std::uint64_t kPaneDrawAlpha = 0x78;         // pane +: f32 its alpha with its parents' (coop_pause_tab.h)
+inline constexpr std::uint64_t kProbeSettleUs = 1000000;      // a page's probe line: this long after it came
+// fix-owner8-pause-live-3, cause 1 read (capstone on dump/main.plain, 2026-12-10): the pouch display setter's tail
+// (main+0xde1f24..0xde1f5c) also writes byte +0x2e6 of the object at **(main+0x4c7e740), under its +0x2c0 mutex: the
+// type when 2 or 3, else 0. That byte is a request (0xff = none): the object's update (main+0x31bff10) moves it to
+// +0x2e7 and calls main+0xe83a30, which sets up the render view [*(main+0x4e950a8)+0x58][1] for that mode (mode 1 one
+// way, every other mode another). Read only, for the probe line: the mode each page runs the model's view in.
+inline constexpr std::uint64_t kRenderModeGot = 0x4c7e740;    // main+: -> the global holding the object
+inline constexpr std::uint64_t kRenderModeNow = 0x2e7;        // object +: u8 the mode applied
+inline constexpr std::uint64_t kRenderModeAsk = 0x2e6;        // object +: u8 the mode asked (0xff: none pending)
 
 // design-pause-live-world C5 + review B1: the screen cache. Per table screen resolve ONCE (hash -> index, the game's
 // call) and keep its INDEX, screen pointer and layout; per update only reads: mgr+kUiMgrScreens, then per resolved
