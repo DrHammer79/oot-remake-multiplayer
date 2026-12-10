@@ -16,9 +16,9 @@
 # squadala-builder/* branch, and on v* tags. A run on dev, main or integrate-* saves the builder caches (Rust
 # downloads, cargo target folders, the packager) that every later run on that branch restores; tags never restore them.
 # SCOPE (row dev-speed-9): job scope runs tools/ci_scope.py; a manual run on a work branch whose diff (vs its merge-base
-# with the newest integrate-*), or a push to squadala-builder/* whose own commits, touch no builder input
-# (ci_scope.BUILDER_INPUTS) builds nothing and says so in its summary. Tags, manual runs on main / integrate-* / release-*
-# and input full_run=true always build.
+# with the newest integrate-*) touches no builder input (ci_scope.BUILDER_INPUTS) builds nothing and says so in its
+# summary. Tags, pushes to squadala-builder/*, manual runs on main / integrate-* / release-* and input full_run=true
+# always build.
 name: Squadala builder
 
 on:
@@ -60,7 +60,6 @@ jobs:
         name: Did a builder input change?
         env:
           FULL_RUN: ${{ inputs.full_run && 'true' || 'false' }}
-          SCOPE_BEFORE: ${{ github.event.before }}
         run: |
           set -eu
           if [ "$GITHUB_REF_TYPE" = tag ] || [ "$FULL_RUN" = true ]; then
@@ -69,8 +68,7 @@ jobs:
             exit 0
           fi
           # (no summary from ci_scope.py itself: its python-only note is about Build's C++ jobs)
-          GITHUB_STEP_SUMMARY= python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" \
-            --before "$SCOPE_BEFORE" > scope.txt 2> scope.err
+          GITHUB_STEP_SUMMARY= python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" > scope.txt 2> scope.err
           cat scope.txt scope.err
           sed 's/^scope: /builder scope: /' scope.err >> "$GITHUB_STEP_SUMMARY"
           grep '^builder=' scope.txt >> "$GITHUB_OUTPUT"
