@@ -254,6 +254,32 @@ void Rides::Forget(std::uint8_t number) {
     rides_.erase(number);
 }
 
+std::uint8_t Rides::FlagsOf(std::uint8_t number, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    const auto it = rides_.find(number);
+    if (it == rides_.end() || it->second.at_us == 0 || now_us >= it->second.at_us + kStaleUs) {
+        return 0;
+    }
+    return it->second.message.flags;
+}
+
+std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live) {
+    // Ride keys: kKeyBit | number << 32 | mount (Plan); the other copy kinds have other bits of 58-63 set.
+    constexpr unsigned kKindShift = 58;
+    std::vector<CoopPose::CopyTarget> out;
+    for (const auto& [key, actor] : live) {
+        if ((key >> kKindShift) != (Rides::kKeyBit >> kKindShift) || actor == 0) {
+            continue;
+        }
+        const auto number = static_cast<std::uint8_t>((key >> 32) & 0xff);
+        if (number < 1 || number > proto::kMaxPlayers) {
+            continue;
+        }
+        out.push_back(CoopPose::CopyTarget{number, actor, key & 0xffffffffull});
+    }
+    return out;
+}
+
 std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene, bool local_event,
                                          const std::vector<CoopPuppet::Remote>& remotes,
                                          std::uint32_t live_puppets, std::uint64_t now_us) {
@@ -365,6 +391,7 @@ std::vector<std::string> Rides::Changes() {
 #include "core/memory.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop_horse_hit.h"
 
 namespace CoopRide {
 namespace {
@@ -458,6 +485,7 @@ public:
                 drawing_ = false;
             }
             rider_.Reset();
+            SetSource(0);
             return;
         }
         main_ = main_base;
@@ -524,6 +552,12 @@ public:
                 logged_none_ = false;
             }
         }
+        // anim-sync-all P1: the horse we send PLAYER_RIDE for is a pose source too (every bone: her gears, head,
+        // tail, saddle), so the others' copy of her moves as she does here.
+        SetSource((rider_.Riding() || rider_.Free()) ? rider_.Horse() : 0);
+        // anim-sync-all P3 (coop_horse_hit.h): our hits on their horses go out; theirs on ours are replayed on her.
+        CoopHorseHitGame::Frame(session, (rider_.Riding() || rider_.Free()) ? rider_.Horse() : 0,
+                                [this, now_us](std::uint8_t n) { return rides_.FlagsOf(n, now_us); });
         // Theirs: a horse under each riding puppet.
         if (!CoopPuppet::LivePuppets() && !drawing_) {
             return;
@@ -548,6 +582,8 @@ public:
         }
         if (const auto* r = std::get_if<proto::PlayerRide>(&event.message)) {
             rides_.Receive(*r, now_us);
+        } else if (const auto* h = std::get_if<proto::HorseHit>(&event.message)) {
+            CoopHorseHitGame::Receive(*h);  // anim-sync-all P3
         }
     }
 
@@ -605,7 +641,21 @@ private:
         names_ = std::move(names);
     }
 
+    // anim-sync-all P1: our horse as CoopPose's horse source (0 none), set when it changes.
+    void SetSource(u64 horse) {
+        if (horse == source_) {
+            return;
+        }
+        source_ = horse;
+        CoopPose::SetSources(CoopPose::SourceKind::horse,
+                             horse != 0 ? std::vector<std::uint64_t>{horse} : std::vector<std::uint64_t>{});
+        LOG_INFO(Core, "coop: ride: our Epona's pose {}",
+                 horse != 0 ? fmt::format("is sent with ours (actor {:#x})", horse)
+                            : std::string("is no longer sent"));
+    }
+
     u64 main_ = 0;
+    u64 source_ = 0;
     Rider rider_;
     Rides rides_;
     bool drawing_ = false;

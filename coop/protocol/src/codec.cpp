@@ -378,6 +378,16 @@ Error encode_body(const PlayerJoined& m, Writer& w) {
   return Error::none;
 }
 
+// PLAYER_NAME: u8 player, nickname (1 to kMaxNicknameChars).
+Error encode_body(const PlayerName& m, Writer& w) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(check_string(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  w.u8(m.player_number);
+  w.str(m.nickname);
+  return Error::none;
+}
+
 Error encode_body(const PlayerLeft& m, Writer& w) {
   if (!valid_player(m.player_number)) return Error::bad_value;
   w.u8(m.player_number);
@@ -536,6 +546,7 @@ Error encode_body(const PlayerSample& m, Writer& w) {
       });
     }
   }
+  if (m.shield_state) component(SampleComponent::shield_state, [&] { w.u32(*m.shield_state); });
   return Error::none;
 }
 
@@ -1203,7 +1214,7 @@ Error check_group(const ObjectGroup& m) {
   for (const ObjectGroupEntry& e : m.entries) {
     COOP_TRY(check_object_id(e.member));
     COOP_TRY(check_object_id(e.root));
-    if (e.flags & ~object_group::boss) return Error::bad_value;
+    if (e.flags & ~(object_group::boss | object_group::own_owner)) return Error::bad_value;
     members.push_back(e.member);
   }
   std::sort(members.begin(), members.end());
@@ -1450,6 +1461,14 @@ Error decode_body(Reader& r, RejoinClaim& m) { return read_array(r, m.token); }
 Error decode_body(Reader& r, PlayerJoined& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player(m.player_number)) return Error::bad_value;
+  COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
+  if (m.nickname.empty()) return Error::bad_value;
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerName& m) {
+  COOP_READ(r.u8(m.player_number));
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
   if (m.nickname.empty()) return Error::bad_value;
   return Error::none;
@@ -1720,6 +1739,9 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       m.as_vars->move = move;
       return Error::none;
     }
+    case SampleComponent::shield_state:
+      COOP_READ(c.u32(m.shield_state.emplace()));
+      return Error::none;
   }
   known = false;
   return Error::none;
@@ -3749,6 +3771,39 @@ Error decode_body(Reader& r, PvpResult& m) {
 }
 
 // PVP_NATIVE: u8 player, u8 on (0 or 1).
+// HORSE_HIT: u8 player, u8 owner (1 to 16, not the player), u32 seq, s32 amount (0 or more), 38 x u32 record,
+// 3 x f32 at, 3 x f32 from (finite).
+bool valid_horse_hit(const HorseHit& m) {
+  return valid_player_or_self(m.player_number) && valid_player(m.owner) && m.owner != m.player_number &&
+         m.amount >= 0 && all_finite(m.at) && all_finite(m.from);
+}
+
+Error encode_body(const HorseHit& m, Writer& w) {
+  if (!valid_horse_hit(m)) return Error::bad_value;
+  w.u8(m.player_number);
+  w.u8(m.owner);
+  w.u32(m.seq);
+  w.u32(static_cast<std::uint32_t>(m.amount));
+  for (std::uint32_t v : m.record) w.u32(v);
+  for (float f : m.at) w.f32(f);
+  for (float f : m.from) w.f32(f);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HorseHit& m) {
+  m = HorseHit{};
+  std::uint32_t amount = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.owner));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u32(amount));
+  for (std::uint32_t& v : m.record) COOP_READ(r.u32(v));
+  for (float& f : m.at) COOP_READ(r.f32(f));
+  for (float& f : m.from) COOP_READ(r.f32(f));
+  m.amount = static_cast<std::int32_t>(amount);
+  return valid_horse_hit(m) ? Error::none : Error::bad_value;
+}
+
 Error encode_body(const PvpNative& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   w.u8(m.player_number);
@@ -4293,6 +4348,8 @@ MessageType type_of(const Message& message) {
       MessageType::navi_sample, MessageType::navi_state,
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
+      MessageType::horse_hit,
+      MessageType::player_name,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4352,6 +4409,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::pvp_strike:
     case MessageType::pvp_result:
     case MessageType::pvp_native:
+    case MessageType::horse_hit:
       return kChannelOwnership;
     default:
       return kChannelSession;
@@ -4368,6 +4426,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::welcome:
     case MessageType::refused:
     case MessageType::player_joined:
+    case MessageType::player_name:
     case MessageType::player_left:
     case MessageType::ping:
     case MessageType::pong:
@@ -4464,6 +4523,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::pvp_strike:
     case MessageType::pvp_result:
     case MessageType::pvp_native:
+    case MessageType::horse_hit:
       return channel == kChannelOwnership;
     case MessageType::test_payload:
       return channel == kChannelSession || channel == kChannelPlayerSamples;
@@ -4575,6 +4635,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_form:
     case MessageType::form_moves:
     case MessageType::kill_credit:
+    case MessageType::horse_hit:
+    case MessageType::player_name:
       return true;
   }
   return false;
@@ -4624,7 +4686,8 @@ auto* player_field(M& message) {
                       std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace> ||
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
                       std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
-                      std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit>) {
+                      std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> ||
+                      std::is_same_v<T, HorseHit> || std::is_same_v<T, PlayerName>) {
           field = &m.player_number;
         }
       },
@@ -4670,6 +4733,8 @@ bool set_sender(Message& message, std::uint8_t player) {
   // Nor strike itself (PvP on real bodies).
   if (const auto* s = std::get_if<PvpStrike>(&message); s && s->victim == player) return false;
   if (const auto* s = std::get_if<PvpResult>(&message); s && s->attacker == player) return false;
+  // Nor hits its own horse here (its own game does).
+  if (const auto* h = std::get_if<HorseHit>(&message); h && h->owner == player) return false;
   *field = player;
   return true;
 }
@@ -4794,9 +4859,11 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::boss_heart: return decode_as<BossHeart>(body, out);
     case MessageType::boss_alive: return decode_as<BossAlive>(body, out);
     case MessageType::emote: return decode_as<Emote>(body, out);
+    case MessageType::player_name: return decode_as<PlayerName>(body, out);
     case MessageType::player_form: return decode_as<PlayerForm>(body, out);
     case MessageType::form_moves: return decode_as<FormMoves>(body, out);
     case MessageType::kill_credit: return decode_as<KillCredit>(body, out);
+    case MessageType::horse_hit: return decode_as<HorseHit>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);

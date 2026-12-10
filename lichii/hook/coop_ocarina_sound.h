@@ -33,6 +33,9 @@ namespace CoopOcarinaSound {
 // main + 0xe7c570), in that order; OCARINA_NOTE's note is the index plus one.
 inline constexpr std::size_t kNoteCount = 19;
 const char* NoteName(std::uint8_t note);  // 1..19: "D" for Ocarina_D; else ""
+// Our own pad's buttons this frame (Hookshot: HosCoopApi::pad_buttons; the emulator: Player1/Handheld's
+// GetNpadButtons().raw; 0 when none is read). The same bits as CoopEnemyFormsGame::pad (ZL bit 8).
+std::uint64_t OwnPadButtons(Core::System& system);
 std::string AssetName(std::uint8_t note); // "Ocarina_D"; "" for no note
 
 // The emulator's NpadButton bits (hid_core/hid_types.h), as CoopTestInput.

@@ -140,9 +140,11 @@ constexpr MenuGate GateFor(MenuKind k, bool tail) {
 // Our Link's input held off (both input-off wraps: kWrapInputOff and the Player's pad read main+0x574ab0) while the
 // world runs under a game menu, EXCEPT under the ocarina's notes: the notes are played with the Player's pad, so a cut
 // there would make every song unplayable in a session (0.13.0 kept input on under the notes; carry-rca-rc13 CHANGES on
-// pause-run-p1c, design-pause-run-v2 phase 1a).
-constexpr bool InputOff(bool world_runs, MenuKind k) {
-    return world_runs && k != MenuKind::kOcarina;
+// pause-run-p1c, design-pause-run-v2 phase 1a). design-pause-live-world C2: also while we hold a row hidden over the
+// live world (`picture_live`: a sharp dialog with no menu kind, SystemBG_00 / MessageLog_01 / EnemyInfo_00), so Link
+// never walks under a dialog we made sharp; one source (OurInputOff).
+constexpr bool InputOff(bool world_runs, MenuKind k, bool picture_live = false) {
+    return (world_runs || picture_live) && k != MenuKind::kOcarina;
 }
 // The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
 // (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable
@@ -154,50 +156,176 @@ constexpr bool OcarinaShows(std::uint64_t vtable_offset, int state) {
     return vtable_offset == kOcarinaVtable && (state == 1 || state == 2);
 }
 
-// The pane table: the backdrop's capture picture panes, each with its screen (by the MurmurHash3 of its name, as
-// SeqOneShotCloseScreen finds it, docs/pause-world.md "Phase 0 reading" 2). Read from romfs UI/Layout2Archive (design
-// section 2: MenuBG_00.buil, ShortCutBG_00.buil). The capture panes (C_*), P_Noise_00, P_Grad_00 and every menu pane are
-// never touched; P_Noise_00 / P_Grad_00 stay as the darkening (owner question 1 answer a; answer b = add them here).
-struct BackdropPane {
-    const char* screen;          // the backdrop screen's name
-    std::uint32_t screen_hash;   // MurmurHash3 x86_32 seed 0 of `screen` (docs/game-ui.md:118-121, :113-117)
-    const char* pane;            // the picture pane showing `_CapturePane_*` through the blur material
-    MenuKind kind;               // the menu whose backdrop it is
+// design-pause-live-world phase 1 (reports/design-pause-live-world.md, Round 2): the blur is a property of SCREENS, not of
+// menus. Every layout whose `_CapturePane_` picture is drawn under a MultiFilter material blurs, whoever opens it (romfs
+// UI/Layout2Archive Common blarc scan, design section 2). One table of those screens and of the panes that darken or
+// freeze the world on them; the picture follows the world per SCREEN (PicturePlan). The capture source panes (C_*) and
+// every panel's own art (P_Bg_00, P_MenuBg_00, P_Black_00, ...) are never touched (design C4).
+struct PictureScreen {
+    const char* name;            // the screen's name
+    std::uint32_t hash;          // MurmurHash3 x86_32 seed 0 of `name` (docs/game-ui.md:113-121), as SeqOneShotCloseScreen
+    MenuKind backdrop_of;        // the menu kind whose open sequence shows it (kNone: opened with no menu kind)
+    MenuKind with = MenuKind::kNone;   // a menu's own screen (design-pause-live-world phase 2): its rows count only by its
+                                       // own open state and only while that menu kind is in front; never a lone line
 };
-inline constexpr std::array<BackdropPane, 3> kBackdropPanes{{
-    {"MenuBG_00", 0xf5b7168bu, "P_Capture_00", MenuKind::kMenu},
-    {"ShortCutBG_00", 0xc5a49707u, "P_CaptureBG_00", MenuKind::kQuick},
-    {"ShortCutBG_00", 0xc5a49707u, "P_CaptureClearBG_00", MenuKind::kQuick},
+inline constexpr std::array<PictureScreen, 6> kPictureScreens{{
+    {"MenuBG_00", 0xf5b7168bu, MenuKind::kMenu, MenuKind::kNone},        // + and - menus (PlusMinusPauseCapture)
+    {"ShortCutBG_00", 0xc5a49707u, MenuKind::kQuick, MenuKind::kNone},   // R item choice and the ocarina's notes
+    {"SystemBG_00", 0x41d368beu, MenuKind::kNone, MenuKind::kNone},      // System page dialogs (title, reset, ...)
+    {"MessageLog_01", 0x8f87396du, MenuKind::kNone, MenuKind::kNone},    // the message log (Event.module)
+    {"EnemyInfo_00", 0x94d1edb3u, MenuKind::kNone, MenuKind::kNone},     // enemy info (OnLoadBancParam; not Resident)
+    {"PlusMenu_00", 0xc0a4dec4u, MenuKind::kNone, MenuKind::kMenu},   // the + menu's pages (Resident; docs/game-ui.md:118)
 }};
-using PaneSet = std::uint8_t;   // bit i = kBackdropPanes[i]
-static_assert(kBackdropPanes.size() <= 8, "PaneSet is 8 bits");
+struct PicturePane {
+    std::uint8_t screen;         // index in kPictureScreens
+    const char* pane;            // the pane hidden while the world runs behind it
+    bool essential;              // the menu backdrop's own frozen picture (design-pause-run p1): not found = the
+                                 // session falls back to 0.12.0's pause (live picture iff the world runs); any other row
+                                 // not found is skipped and logged once, the others work (design section 6 fallback)
+    bool moved = false;          // also held off screen by its place (+0x6c x), not by the visible bit alone: the
+                                 // game's own layout animations key this pane's VISIBLE bit (60 02), so a hide by the
+                                 // bit alone loses the race with them; none of their animations read keys its place
+                                 // (fix-owner8-pause-live-3, design-owner8-pause-live cause 2)
+};
+// Phase 1 = 10 rows (Q2 a: fully clear, the noise / gradient darkening goes too). Phase 2 = 2 rows, the Equipment fades.
+// Phase 2's read (design C1 step 1; dump/romfs Common blarc, MenuBG_00.buil + PlusMenu_00.buil, read 2026-12-08 with
+// tools/puppet_pack ui_pack + byte reads of the pane / material / animation records; no game bytes kept):
+// - P_Equipment3DFade_00 (MenuBG_00, and PlusMenu_00 under N_3DFade_01): 3840x2160, a material with NO texture (MenuBG_00
+//   material 1 of 3, between _CapturePane_0's and DecoNoise_00's; PlusMenu_00 material 2, between _CapturePane_1's and
+//   Gradation128_00's): a plain full-screen fill over the world, drawn above the frozen picture and under the panels.
+//   Hidden on EVERY page (where the game keeps it clear, hiding it changes nothing), so no page test.
+// Animation target codes (design-owner8-pause-live settled fact 1, MenuBG_00 / PlusMenu_00 records read byte by byte):
+//   `60 02` is a pane's VISIBLE bit (In / Out step N_InOut_00 with it inside one frame), `60 04` its alpha (ActorFade's
+//   15-frame fade). So the game's own animations DO write these rows' visible bit: MenuBG_00 IsMask sets P_Capture_00
+//   1 -> 0 and P_Equipment3DFade_00 0 -> 1; PlusMenu_00's page steps (CollectToEquip, ItemToEquip, ...) key the visible
+//   bit of P_3DFade_01/02 and P_Equipment3DFade_00. (Phase 2's "moves alpha, so the visible bit is ours" was wrong.) A
+//   row the game keys that way is `moved`: also held off screen by its place, which none of the animations read keys.
+// - P_3DFade_01/02 (PlusMenu_00, 1680x2000 at x -1080/+1080: the whole screen but a 480 middle strip): draw
+//   C_3DFade_00/01's one-shot captures of the 3D model (_CapturePane_0/1); ActorFade takes their parent 1 -> 0 in 15
+//   frames at a page change. Hidden while the world runs (cause 3): only the model's crossfade at a page change goes;
+//   the model itself is drawn by the menu's 3D pass, not by these panes.
+inline constexpr std::array<PicturePane, 14> kPicturePanes{{
+    {0, "P_Capture_00", true, true},           // MenuBG_00: the frozen picture (MultiFilter); IsMask keys its visible bit
+    {1, "P_CaptureBG_00", true, false},        // ShortCutBG_00: the frozen picture
+    {1, "P_CaptureClearBG_00", true, false},
+    {0, "P_Noise_00", false, false},           // MenuBG_00: noise/darkening over it (Q2 a)
+    {1, "P_Grad_00", false, false},            // ShortCutBG_00: the gradient darkening (Q2 a, design C4 new row)
+    {2, "P_Capture_00", false, false},         // SystemBG_00: picture + noise (P_Bg_00, the dialog's backing, kept)
+    {2, "P_Noise_00", false, false},
+    {3, "P_Capture_00", false, false},         // MessageLog_01: picture + noise
+    {3, "P_Noise_00", false, false},
+    {4, "P_Capture_00", false, false},         // EnemyInfo_00: the picture's right part (W_Base_00 frame kept)
+    {0, "P_Equipment3DFade_00", false, true},  // MenuBG_00: the Equipment page's plain fill (phase 2)
+    {5, "P_Equipment3DFade_00", false, true},  // PlusMenu_00: the same fill on the pages' own layout (phase 2)
+    {5, "P_3DFade_01", false, true},           // PlusMenu_00: the model's captures (cause 3, fix-owner8-pause-live-3)
+    {5, "P_3DFade_02", false, true},
+}};
+// bit i = kPicturePanes[i]. A 17th row needs std::uint32_t (review B4).
+using PaneSet = std::uint16_t;
+static_assert(kPicturePanes.size() <= 16, "PaneSet is 16 bits: a 17th row needs std::uint32_t");
+static_assert(kPictureScreens.size() <= 8, "screen masks are 8 bits");
+using ScreenSet = std::uint8_t;   // bit s = kPictureScreens[s]
 // The backdrop a menu kind's open sequence shows: the ocarina takes the R item choice's (ShortCutBG_00).
 constexpr MenuKind BackdropOf(MenuKind k) {
     return k == MenuKind::kOcarina ? MenuKind::kQuick : k;
 }
-constexpr PaneSet PanesOf(MenuKind k) {
-    k = BackdropOf(k);
+constexpr PaneSet RowsOf(ScreenSet screens) {
     PaneSet s = 0;
-    for (std::size_t i = 0; i < kBackdropPanes.size(); ++i) {
-        if (kBackdropPanes[i].kind == k) s = static_cast<PaneSet>(s | (1u << i));
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if ((screens >> kPicturePanes[i].screen) & 1u) s = static_cast<PaneSet>(s | (1u << i));
+    }
+    return s;
+}
+constexpr ScreenSet ScreensOf(PaneSet rows) {
+    ScreenSet s = 0;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if ((rows >> i) & 1u) s = static_cast<ScreenSet>(s | (1u << kPicturePanes[i].screen));
+    }
+    return s;
+}
+// The screens a menu kind's open sequence shows (counted open while that kind is in front, as design-pause-run p1 did
+// with no open test: its backdrop is Resident and its own state is not what the gate reads).
+constexpr ScreenSet BackdropScreens(MenuKind k) {
+    k = BackdropOf(k);
+    ScreenSet s = 0;
+    if (k != MenuKind::kMenu && k != MenuKind::kQuick) return 0;
+    for (std::size_t i = 0; i < kPictureScreens.size(); ++i) {
+        if (kPictureScreens[i].backdrop_of == k) s = static_cast<ScreenSet>(s | (1u << i));
+    }
+    return s;
+}
+// The screens that come with a menu kind (`with`): all of them (k = kNone), or those of the kind in front.
+constexpr ScreenSet WithScreens(MenuKind k = MenuKind::kNone) {
+    k = BackdropOf(k);
+    ScreenSet s = 0;
+    for (std::size_t i = 0; i < kPictureScreens.size(); ++i) {
+        if (kPictureScreens[i].with != MenuKind::kNone && (k == MenuKind::kNone || kPictureScreens[i].with == k)) {
+            s = static_cast<ScreenSet>(s | (1u << i));
+        }
+    }
+    return s;
+}
+// The rows also held off screen by their place while hidden (PicturePane::moved).
+constexpr PaneSet MovedRows() {
+    PaneSet s = 0;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (kPicturePanes[i].moved) s = static_cast<PaneSet>(s | (1u << i));
+    }
+    return s;
+}
+// A moved row's place while held: its own x pushed this far right (the panes are at most 3840 wide on a 3840-wide
+// screen, centred: any x past 3840 draws nothing). Restored to the x it had, only while it still reads ours.
+inline constexpr float kHoldAway = 20000.0f;
+constexpr float HeldX(float own) { return own + kHoldAway; }
+// What to put back at a restore: the own x when the pane still reads our held place, else nothing (the game placed it
+// itself since: its place is left as the game made it).
+constexpr bool PutBack(float now, float held) { return now == held; }
+inline constexpr std::uint64_t kPaneOwnX = 0x6c;              // pane +: f32 its own x (coop_native_tags.h kPaneXY)
+inline constexpr std::uint64_t kPaneMovedFn = 0x152af50;      // main+: (pane): its place marked changed, matrices made
+                                                              // again (coop_pause_tab.h kPaneMoved)
+constexpr PaneSet EssentialRows() {
+    PaneSet s = 0;
+    for (std::size_t i = 0; i < kPicturePanes.size(); ++i) {
+        if (kPicturePanes[i].essential) s = static_cast<PaneSet>(s | (1u << i));
     }
     return s;
 }
 
-// One screen update's picture: `layer_on` = make the layer visible (only when its flag reads hidden), `hide` = panes to
-// hide now, `restore` = panes we hid that are shown again now. `hidden_now` = the panes we hold hidden. `keep_capture`:
-// the page in front keeps the game's picture (owner question 3 answer a, for the + menu's Equipment page should its 3D
-// Link not share the screen with the live world; no page asks it yet). Invariant: live picture iff the world runs.
-struct Backdrop {
-    bool layer_on = false;
+// One screen update's picture. Inputs: `world_runs` (WorldRuns: a menu kind in front, its hold let go, nothing else
+// holds the world), `kind` the menu kind in front, `world_free` (in force, not failed, no hold held after our release:
+// WorldFree), `layer_reads` the menu layer's +0x88 bit 0 as READ (0, 1, -1 unknown; never written for a screen with no
+// menu kind: design C2), `open` the rows whose screen reads open (+0x1a6 1/2), `hidden_now` the rows we hold hidden,
+// `keep_capture` the page in front keeps the game's picture (Q3 a, phase 2; no page asks it yet).
+// Rule: with a menu kind (+/-, R, ocarina) whose world runs: the layer on, every row of an open screen and of the
+// menu's own backdrop hidden. With no menu kind (or forms): a row of an open screen is hidden only while the world is
+// free and the menu layer READS visible (only the menus' and the load check's sequences hide it). Everything else
+// shows: restore = what we hold and no longer want (every drop of the world restores every row the same update).
+struct PictureIn {
+    bool world_runs = false;
+    MenuKind kind = MenuKind::kNone;
+    bool world_free = false;
+    int layer_reads = -1;
+    PaneSet open = 0;
+    PaneSet hidden_now = 0;
+    bool keep_capture = false;
+};
+struct PictureOut {
+    bool layer_on = false;   // make the menu layer visible (only when its flag reads hidden)
     PaneSet hide = 0;
     PaneSet restore = 0;
 };
-constexpr Backdrop BackdropPlan(bool world_runs, MenuKind kind, PaneSet hidden_now, bool keep_capture = false) {
-    const MenuKind b = BackdropOf(kind);
-    const bool live = world_runs && !keep_capture && (b == MenuKind::kMenu || b == MenuKind::kQuick);
-    const PaneSet want = live ? PanesOf(kind) : PaneSet{0};
-    return Backdrop{live, static_cast<PaneSet>(want & ~hidden_now), static_cast<PaneSet>(hidden_now & ~want)};
+constexpr PictureOut PicturePlan(const PictureIn& in) {
+    const bool menu_front = BackdropScreens(in.kind) != 0;
+    const bool layer_on = in.world_runs && menu_front && !in.keep_capture;
+    // (a menu's own screen counts only while its kind is in front: PlusMenu_00 under the + menu, phase 2)
+    const PaneSet loose = static_cast<PaneSet>(in.open & ~RowsOf(WithScreens()));
+    PaneSet want = 0;
+    if (layer_on) {
+        want = static_cast<PaneSet>(loose | (in.open & RowsOf(WithScreens(in.kind))) | RowsOf(BackdropScreens(in.kind)));
+    } else if (!menu_front && !in.keep_capture && in.world_free && in.layer_reads == 1) {
+        want = loose;
+    }
+    return PictureOut{layer_on, static_cast<PaneSet>(want & ~in.hidden_now), static_cast<PaneSet>(in.hidden_now & ~want)};
 }
 
 // The layer the menus hide: SeqOneShotSetLayerVisible's run (main+0x32e4ea0) re-read 2026-12-03 for phase 1 with
@@ -243,6 +371,67 @@ inline constexpr std::uint64_t kUiMgrScreens = 0x10;          // mgr +: -> scree
 inline constexpr std::uint64_t kBackdropLayout = 0x28;        // screen +: its layout
 inline constexpr std::uint64_t kFindPaneFn = 0x76e2b0;        // main+: (layout, "name") -> pane or 0 (coop_map_page.h)
 inline constexpr std::uint64_t kSetPaneVisible = 0x20aea0;    // main+: (pane, 0/1): pane +0xa8 bit 0 (coop_pause_tab.h)
+inline constexpr std::uint64_t kPaneFlags = 0xa8;               // pane +: u8, bit 0 visible (kSetPaneVisible's write)
+// The + menu's page for the per-open line (design C1, phase 2's read): coop_pause_tab.h kMenuManager / kManagerPage;
+// the pouch actor's display type at (manager +0x4e8) +0x228 (docs/game-ui.md:564-568).
+inline constexpr std::uint64_t kPlusManager = 0x4e7cfa8;      // main+: the global holding the menu manager
+inline constexpr std::uint64_t kPlusPage = 0x530;             // manager +: s32 the page (3 Equipment)
+inline constexpr std::uint64_t kPlusPouch = 0x4e8;            // manager +: -> the pouch actor's holder
+inline constexpr std::uint64_t kPouchType = 0x228;            // holder +: s32 its display type
+// The - menu (docs/game-ui.md "The page index"): manager +0x52c the current - category, +0x53c 1 while it is current
+// (the + page +0x530 keeps the last + page meanwhile). fix-owner8-pause-live-2's probe line keys pages on both.
+inline constexpr std::uint64_t kMinusPage = 0x52c;            // manager +: s32 the - menu's category (1, 2, 6)
+inline constexpr std::uint64_t kMinusOn = 0x53c;              // manager +: s32 1 while a - category is current
+inline constexpr std::uint64_t kPaneDrawAlpha = 0x78;         // pane +: f32 its alpha with its parents' (coop_pause_tab.h)
+inline constexpr std::uint64_t kProbeSettleUs = 1000000;      // a page's probe line: this long after it came
+// fix-owner8-pause-live-3, cause 1 read (capstone on dump/main.plain, 2026-12-10): the pouch display setter's tail
+// (main+0xde1f24..0xde1f5c) also writes byte +0x2e6 of the object at **(main+0x4c7e740), under its +0x2c0 mutex: the
+// type when 2 or 3, else 0. That byte is a request (0xff = none): the object's update (main+0x31bff10) moves it to
+// +0x2e7 and calls main+0xe83a30, which sets up the render view [*(main+0x4e950a8)+0x58][1] for that mode (mode 1 one
+// way, every other mode another). Read only, for the probe line: the mode each page runs the model's view in.
+inline constexpr std::uint64_t kRenderModeGot = 0x4c7e740;    // main+: -> the global holding the object
+inline constexpr std::uint64_t kRenderModeNow = 0x2e7;        // object +: u8 the mode applied
+inline constexpr std::uint64_t kRenderModeAsk = 0x2e6;        // object +: u8 the mode asked (0xff: none pending)
+
+// design-pause-live-world C5 + review B1: the screen cache. Per table screen resolve ONCE (hash -> index, the game's
+// call) and keep its INDEX, screen pointer and layout; per update only reads: mgr+kUiMgrScreens, then per resolved
+// screen its slot screens[at] (compared with the cached pointer: a non-Resident screen can be freed and re-made outside a
+// load), +0x28 layout (compared), +0x1a6 state. No game call per update. A slot whose pointer changed, or a read that
+// failed, drops the screen (re-resolved later; nothing is called on the old one); a layout that changed drops its
+// panes (found again by name on the next hide). A screen not found is tried again after kResolveRetryUs. The whole
+// cache goes at kIdle (session end) and when the manager differs.
+inline constexpr std::uint64_t kResolveRetryUs = 1000000;
+struct ScreenSlot {
+    std::int32_t at = -1;          // the index (-1: not resolved)
+    std::uint64_t screen = 0;      // screens[at] when resolved
+    std::uint64_t layout = 0;      // its +0x28 when last read
+    std::uint64_t retry_us = 0;    // not resolved before this (a lookup failed)
+    bool said_missing = false;     // "not found" logged (once a session)
+};
+struct ScreenCache {
+    std::uint64_t mgr = 0;
+    std::array<ScreenSlot, kPictureScreens.size()> slots{};
+    std::array<std::uint64_t, kPicturePanes.size()> panes{};        // a row's pane as found ...
+    std::array<std::uint64_t, kPicturePanes.size()> pane_layout{};  // ... on this layout
+};
+// The game's side of the cache: reads, the hash -> index lookup (-1: none) and the pane by name (0: none).
+struct ScreenGame {
+    ReadFn read;
+    std::function<std::int32_t(std::uint64_t mgr, std::uint32_t hash)> index_of;
+    std::function<std::uint64_t(std::uint64_t layout, const char* pane)> find_pane;
+};
+struct ScreensNow {
+    bool ok = false;           // the manager and its screen array read
+    ScreenSet valid = 0;       // screens resolved and read this update (layout known)
+    PaneSet open = 0;          // rows whose screen reads 1 opening / 2 open
+    ScreenSet missing = 0;     // screens whose lookup failed for the first time this session (log once)
+    ScreenSet dropped = 0;     // screens whose slot pointer changed or a read failed this update
+};
+// One update: `may_resolve` = the screens a lookup (game call) may be made for now.
+ScreensNow ReadScreens(ScreenCache& c, const ScreenGame& g, std::uint64_t mgr, std::uint64_t now_us,
+                       ScreenSet may_resolve);
+// Row `row`'s pane on its screen's layout (valid this update): the cached one, else found by name (cached). 0: none.
+std::uint64_t PaneOf(ScreenCache& c, const ScreenGame& g, std::size_t row);
 
 // Every hold (held or not) as one log line each, for the probe's first look: which keys exist.
 std::vector<std::string> AllHoldLines(const ReadFn& read, std::uint64_t main_base);
@@ -255,7 +444,8 @@ std::string StateJson();
 // screen update (OnScreen, the game's thread). false: N is not a number.
 bool TestRelease(const std::string& index);
 // Every menu screen's update (hos_coop_game_screen), the game's thread: a pending test release, and, while the host's
-// "World runs in menus" is in force, the menu's own holds let go, then the picture (BackdropPlan) follows WorldRuns.
+// "World runs in menus" is in force, the menu's own holds let go, then the picture (PicturePlan) follows the world per
+// open screen (design-pause-live-world).
 // `kind_now`: which game menu is in front (row 199's test, and the quick-switch item menu), kNone when none; asked
 // inside the turn. Row 462: one turn at a time (the calls come on several of the game's threads at once): a call while
 // another thread has the turn, or nested in one on the same thread, skips (the next screen update is the retry).

@@ -38,11 +38,13 @@
 #include "coop_look_share.h"
 #include "coop_look_tunic.h"
 #include "coop_pause_files.h"
+#include "coop_profile_mods.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
 #include "coop_runtime.h"
 #include "coop_settings.h"
 #include "coop_title.h"
+#include "coop_host_sym.h"
 #include "hos_coop_texture.h"
 
 #ifdef _WIN32
@@ -75,14 +77,7 @@ constexpr auto kStep = std::chrono::milliseconds(20);
 class GameTextures final : public CoopLookTunic::Textures {
 public:
     GameTextures() {
-#ifdef _WIN32
-        HMODULE exe = GetModuleHandleW(nullptr);
-        const auto look = [exe](const char* name) {
-            return exe != nullptr ? reinterpret_cast<void*>(GetProcAddress(exe, name)) : nullptr;
-        };
-#else
-        const auto look = [](const char* name) { return dlsym(RTLD_DEFAULT, name); };
-#endif
+        const auto look = [](const char* name) { return CoopHostSym::Find(name); };   // (host_sym, then the exe)
         list_ = reinterpret_cast<hos_coop_textures_fn>(look("hos_coop_textures"));
         override_ = reinterpret_cast<hos_coop_texture_override_fn>(look("hos_coop_texture_override"));
         if (list_ == nullptr || override_ == nullptr) {
@@ -127,9 +122,10 @@ private:
     hos_coop_texture_override_fn override_ = nullptr;
 };
 
-// The puppet pack where Build-Hookshot-Coop.bat puts it (hookshot-build.ps1).
+// The puppet pack where the kit puts it: v3 Build-Hookshot-Coop.bat (hookshot-build.ps1) beside the game, Longshot 4
+// the profile's mods folder (CoopProfileMods::PackDir, design-v4-kit-mods P2).
 fs::path LookDir() {
-    return CoopRuntime::GameDir() / "mods" / "contents" / "0400486024DEC000" / "coop-puppet" / "coop_look";
+    return CoopProfileMods::PackDir(CoopRuntime::GameDir()) / "coop_look";
 }
 
 std::optional<std::vector<std::uint8_t>> ReadFile(const fs::path& p) {
@@ -746,6 +742,18 @@ void AgreeStartTunic() {
         own.clear();
         tile = ReadFile(pack / "romfs" / "Tex" / "Angin_Tile_A_Alb.bntx.zs");
     }
+    // owner5c symptom 2: where your own Link's tunic texels come from. With no own tile in the pack's romfs the kit's
+    // start never put green's own files in (kit-paths.ps1 Set-KitSelfTunic; the Longshot 4 start did not run it): a
+    // mod's Link model (Character Select's) then names the game's shared tunic, the wardrobe never finds your texels
+    // ("no tunic texture of your Link"), and only the others see your colour.
+    if (tile) {
+        LOG_INFO(Core, "coop: look: tunic texels from coop_look/green.bin; your own tile in the pack: {}",
+                 own.empty() ? "Angin_Tile_A_Alb (an older pack's)" : "Angin_Tile_S_Alb");
+    } else {
+        LOG_WARNING(Core, "coop: look: no own tunic tile in the puppet pack's romfs/Tex (the kit's start puts it in: "
+                          "Set-KitSelfTunic): your Link's tunic keeps the game's or a mod model's colours, the others "
+                          "see yours");
+    }
     const std::string start = PackStartTunic(
         tile, [&](const std::string& c) { return ReadFile(pack / "coop_self" / (c + "." + own + "bntx.zs")); },
         hint);
@@ -757,7 +765,7 @@ void AgreeStartTunic() {
     // An older pack (no green.bin): the files should be the chosen colour's, as before. Under Nucleus a start in
     // other files is the way it always goes (NucleusWrote; row 194): said as what happens, not as a fault.
     std::vector<std::string> errors;
-    const fs::path ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const fs::path ini = CoopFiles::CoopIni();
     const auto chosen = CoopHook::LoadSettings(ini, errors).color;
     std::error_code no_file;
     const bool painted = fs::exists(LookDir() / "green.bin", no_file);
@@ -797,7 +805,7 @@ void StartModule() {
     if (g_wardrobe) {
         return;
     }
-    const auto ini = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop.ini";
+    const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;   // (said by the module's own start)
     // The parts but the tunic: from the file the pause menu saves them to (CoopTitle::LookFile). Row 198 (0.11.9):
     // read from a kit's coop-options.ini only, a game with its coop-options.ini beside longshot.exe (the owner's

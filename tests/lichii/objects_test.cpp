@@ -20,6 +20,7 @@
 #include "coop_actor_events.h"
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
+#include "coop_enemy_shots.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
@@ -36,6 +37,7 @@ using CoopObjects::IsLateEncounter;
 using CoopObjects::kEncounterNearM;
 using CoopObjects::kEncounterWaitUs;
 using CoopObjects::kEncounterStaleUs;
+using CoopObjects::kPartDyingUs;
 
 namespace {
 
@@ -842,6 +844,33 @@ TEST_CASE("objects: order-puzzle scrubs are each game's own (issue 149)") {
     // The lone scrubs stay shared enemies.
     CHECK(CoopObjects::IsShared("Enemy_Scrub_Deku"));
     CHECK_FALSE(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku"));
+}
+
+TEST_CASE("objects: Barinade's beam is each game's own, no part and not shared (G-Ba8, boss-sync-child P3)") {
+    // Old code: a kAny part of Barinade (her owner's copy in every other game); dropped from the row only, it was
+    // still shared as a lone boss group (its Enemy_DungeonBoss_ name) owned by the first game to list it.
+    constexpr const char* kBeam = "Enemy_DungeonBoss_Barinade_Beam";
+    CHECK(CoopObjects::PartOf(kBeam) == nullptr);
+    CHECK_FALSE(CoopObjects::IsBossPart(kBeam));
+    CHECK_FALSE(CoopObjects::IsShared(kBeam));
+    CHECK(CoopEnemyShots::IsLastingBeam(kBeam));
+    CHECK_FALSE(CoopEnemyShots::IsEnemyShot(kBeam));
+    // Every lasting beam stays out of the objects sync (the related cases: none other is named Enemy_ today).
+    for (const char* beam : {"BeamosBeam", "DungeonBossVolvagia_FireBreath", "Bubble_Green_Bullet_Aura"}) {
+        CAPTURE(beam);
+        CHECK(CoopEnemyShots::IsLastingBeam(beam));
+        CHECK_FALSE(CoopObjects::IsShared(beam));
+    }
+    // Her other parts stay kAny boss parts, still shared.
+    for (const char* part : {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
+                             "Enemy_DungeonBoss_Barinade_Jellyfish"}) {
+        CAPTURE(part);
+        REQUIRE(CoopObjects::PartOf(part) != nullptr);
+        CHECK(CoopObjects::IsBossPart(part));
+        CHECK(CoopObjects::IsShared(part));
+    }
+    CHECK_FALSE(CoopEnemyShots::IsLastingBeam("Enemy_Beamos"));
+    CHECK(CoopObjects::IsShared("Enemy_Beamos"));
 }
 
 TEST_CASE("objects: Business Scrubs are each game's own shop (GitHub 253)") {
@@ -8200,7 +8229,8 @@ TEST_CASE("objects: a copy boss whose death has begun gets its owner's refused k
 
 TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other actors are each game's own") {
     // From the game's Pack/Actor (fable-g2-bosses): Ganondorf has no part actors; Volvagia's appear sign, breath,
-    // breath field and cutscene actor are not enemies, so never shared and never owned.
+    // breath field and cutscene actor are not enemies, so never shared and never owned. Boss props receive their own
+    // game's boss messages: each game's own (design r6), so Phantom Ganon's painting is own too.
     using CoopObjects::IsBoss;
     using CoopObjects::IsShared;
     using CoopObjects::PartOf;
@@ -8211,10 +8241,12 @@ TEST_CASE("objects: Ganondorf and Volvagia are single bosses, Volvagia's other a
     }
     CHECK_FALSE(IsBoss("Enemy_DungeonBoss_Ganondorf_Dictionary"));
     for (const char* own : {"Dm_Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_Appear_Sign",
-                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField"}) {
+                            "DungeonBossVolvagia_FireBreath", "DungeonBossVolvagia_FireBreathField",
+                            "Obj_ForestTemple_PhantomGanonPainting_A_01"}) {
         CHECK_FALSE(IsShared(own));
         CHECK(PartOf(own) == nullptr);
     }
+    CHECK(IsShared("Enemy_GhostPicturePerformer_PhantomGanon"));  // the riders stay shared (r6)
 }
 
 TEST_CASE("objects: the test stun makes our boss copy say a stun to its owner, never for our own boss") {
@@ -8524,6 +8556,74 @@ TEST_CASE("objects: row 149: IsBoss is the real bosses only, their parts are IsB
     const std::vector<std::string_view> gohma{"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Larva"};
     const std::vector<Vec3> far{Vec3{0, 0, 0}, Vec3{500, 0, 0}};
     CHECK_FALSE(BossPartRoot("Enemy_Gohma_Larva", far[1], gohma, far));
+}
+
+TEST_CASE("objects: SH5: an own_owner boss part takes no root's owner in the native boss sync (BossPartRoot)") {
+    // review-fix-boss-sync-adult1-p1 CHANGES 1: game i owns tentacle i (server part_owner); its native boss entry must
+    // say i, not Morpha's owner, or game i runs its own tentacle as a copy while game 1 runs it as owner.
+    using coop::protocol::Vec3;
+    using CoopObjects::GroupPart;
+    using CoopObjects::PartOwnerRoot;
+    const std::vector<std::string_view> names{"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"};
+    const std::vector<Vec3> places{Vec3{0, 0, 0}, Vec3{5, 0, 0}};
+    GroupPart rule;
+    rule.roots = {"Enemy_DungeonBoss_Morpha"};
+    rule.boss = true;
+    CHECK(PartOwnerRoot(rule, places[1], names, places) == 0u);  // a plain boss part: its root's owner (row 149)
+    rule.own_owner = true;
+    CHECK_FALSE(PartOwnerRoot(rule, places[1], names, places));  // own_owner: none, the server's owner holds
+    // BossPartRoot is PartOwnerRoot of the part's own rule: every real boss part row agrees.
+    for (const std::string_view part : {"Enemy_DungeonBoss_Morpha_Tentacle", "Enemy_DungeonBoss_Dodongo_Attention_RollingCenter",
+                                        "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_Kotake"}) {
+        INFO(part);
+        REQUIRE(CoopObjects::IsBossPart(part));
+        const GroupPart* own = CoopObjects::PartOf(part);
+        REQUIRE(own != nullptr);
+        const std::vector<std::string_view> walk{own->roots.front(), part};
+        CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places) ==
+              PartOwnerRoot(*own, places[1], walk, places));
+        CHECK(CoopObjects::BossPartRoot(part, places[1], walk, places).has_value() == !own->own_owner);
+    }
+}
+
+TEST_CASE("objects: Phase 4: Morpha's tentacle is an own_owner boss part, her Attention actors follow her") {
+    // design-boss-sync-adult1 Phase 4 (SH5): the tentacle's group entry carries own_owner, so the server gives it a
+    // player of its own; the Attention actors stay plain boss parts with Morpha's owner.
+    using CoopObjects::GroupInput;
+    using CoopObjects::GroupPart;
+    using CoopObjects::GroupsOf;
+    const GroupPart* tentacle = CoopObjects::PartOf("Enemy_DungeonBoss_Morpha_Tentacle");
+    REQUIRE(tentacle != nullptr);
+    CHECK(tentacle->boss);
+    CHECK(tentacle->own_owner);
+    REQUIRE(tentacle->roots.size() == 1);
+    CHECK(tentacle->roots[0] == "Enemy_DungeonBoss_Morpha");
+    for (const char* part : {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}) {
+        CAPTURE(part);
+        const GroupPart* rule = CoopObjects::PartOf(part);
+        REQUIRE(rule != nullptr);
+        CHECK(rule->boss);
+        CHECK_FALSE(rule->own_owner);
+    }
+    const proto::ObjectId morpha{proto::ObjectKind::placed, 0, 1};
+    const proto::ObjectId attention{proto::ObjectKind::placed, 0, 2};
+    const proto::ObjectId t1{proto::ObjectKind::placed, 0, 3};
+    const proto::ObjectId t2{proto::ObjectKind::placed, 0, 4};
+    const std::vector<GroupInput> walk{{morpha, "Enemy_DungeonBoss_Morpha", {0, 0, 0}},
+                                       {attention, "Enemy_DungeonBoss_Morpha_Attention", {1, 0, 0}},
+                                       {t1, "Enemy_DungeonBoss_Morpha_Tentacle", {30, 0, 0}},
+                                       {t2, "Enemy_DungeonBoss_Morpha_Tentacle", {-30, 0, 0}}};
+    const auto groups = GroupsOf(walk);
+    std::map<proto::ObjectId, proto::ObjectGroupEntry> by_member;
+    for (const auto& e : groups) by_member[e.member] = e;
+    REQUIRE(by_member.contains(attention));
+    CHECK(by_member[attention].root == morpha);
+    CHECK(by_member[attention].flags == proto::object_group::boss);
+    for (const auto& t : {t1, t2}) {
+        REQUIRE(by_member.contains(t));
+        CHECK(by_member[t].root == morpha);  // still in Morpha's group (fight lock, finish, hits on a part move the root)
+        CHECK(by_member[t].flags == (proto::object_group::boss | proto::object_group::own_owner));
+    }
 }
 
 TEST_CASE("objects: row 149: a boss part never linked sends no boss lock of its own, a root still does") {
@@ -9782,6 +9882,30 @@ TEST_CASE("objects: a boss part another game killed that our copy refused dies b
     CHECK(copy.Removes() == std::vector<std::uint64_t>{0x200});
 }
 
+TEST_CASE("objects: a boss whose part is dying here is named until the part is gone (fix-discord-u16-b1)") {
+    // run cf386d5d: our last phase-2 jellyfish was read at life 0 here and Barinade's copy took her owner's Phase3
+    // 5 lines later; her Unstick then ran over the jellyfish the game deleted meanwhile (a null ModelBind).
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    Sync copy;
+    const auto walk = [&](std::int32_t boss_life, std::int32_t jelly_life, std::int32_t other_life) {
+        return std::vector<Seen>{Enemy(0x100, 0x11, boss_life, 0.0f, kBoss), Enemy(0x200, 0x12, jelly_life, 1.0f, kJelly),
+                                 Enemy(0x300, 0x13, other_life, 2.0f, kJelly)};
+    };
+    Tick(copy, 0, walk(20, 1, 1));
+    CHECK(copy.BossesWithPartsDying().empty());
+    Tick(copy, 100 * kMs, walk(20, 0, 1));
+    CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+    Tick(copy, 200 * kMs, walk(20, 0, 0));  // (two dying: the boss once)
+    CHECK(copy.BossesWithPartsDying() == std::vector<std::uint64_t>{0x100});
+    // Its own death deleted them: off the walk, the boss is not named any more.
+    Tick(copy, 300 * kMs, {Enemy(0x100, 0x11, 20, 0.0f, kBoss)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    // A boss body at life 0 is no part: not named for itself.
+    Tick(copy, 400 * kMs, {Enemy(0x100, 0x11, 0, 0.0f, kBoss)});
+    CHECK(copy.BossesWithPartsDying().empty());
+}
+
 TEST_CASE("objects: a boss part's refused kill with no boss of it here still goes after the grace (rows 257/258)") {
     const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
     Sync copy;
@@ -10872,4 +10996,35 @@ TEST_CASE("kill credit 2b: an endless or coming-back kind killed by P is the las
         CHECK(All<proto::KillCredit>(Tick(sync, 40 * kMs, {})).empty());
         CHECK(self_credits == 0);
     }
+}
+
+TEST_CASE("objects: fix-discord-u16-b1-3: only a part that died here names its boss, for kPartDyingUs at most") {
+    // Review note 1: parts at life 0 as a step of the fight (Meg's dummies, Gohma's eggs from their start; a part
+    // left at 0 for long) held the boss's copy up to 5 s.
+    const std::string kMeg = "Enemy_MiddleBoss_Poe_Meg";
+    const std::string kDummy = "Enemy_MiddleBoss_Poe_Meg_Dummy";
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    Sync copy;
+    // At 0 from its first read here: never a death of ours.
+    Tick(copy, 0, {Enemy(0x100, 0x11, 20, 0.0f, kMeg), Enemy(0x200, 0x12, 0, 1.0f, kDummy)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    Tick(copy, 100 * kMs, {Enemy(0x100, 0x11, 20, 0.0f, kMeg), Enemy(0x200, 0x12, 0, 1.0f, kDummy)});
+    CHECK(copy.BossesWithPartsDying().empty());
+    // Alive, then 0 here: named, until kPartDyingUs after its first 0.
+    Sync b;
+    const auto walk = [&](std::int32_t jelly_life) {
+        return std::vector<Seen>{Enemy(0x300, 0x21, 20, 0.0f, kBoss), Enemy(0x400, 0x22, jelly_life, 1.0f, kJelly)};
+    };
+    Tick(b, 0, walk(1));
+    Tick(b, 100 * kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
+    Tick(b, 100 * kMs + kPartDyingUs - kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
+    Tick(b, 100 * kMs + kPartDyingUs, walk(0));
+    CHECK(b.BossesWithPartsDying().empty());
+    // Alive again, then 0 again: a new death, named again.
+    Tick(b, 4000 * kMs, walk(1));
+    Tick(b, 4100 * kMs, walk(0));
+    CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
 }

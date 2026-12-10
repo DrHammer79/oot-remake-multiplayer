@@ -20,6 +20,17 @@ alignas(64) std::uint64_t g_seats[kSeatSlots] = {};
 
 std::atomic_ref<std::uint64_t> Seat(std::size_t i) { return std::atomic_ref<std::uint64_t>(g_seats[i]); }
 
+// Row 521 seat case: the seat Links' rigid bodies (hos_coop_seat_bodies), kSeatBodySlots words per seat.
+alignas(64) std::uint64_t g_seat_bodies[kSeatSlots * kSeatBodySlots] = {};
+
+std::atomic_ref<std::uint64_t> SeatBody(std::size_t i) { return std::atomic_ref<std::uint64_t>(g_seat_bodies[i]); }
+
+void ClearSeatBodies(std::size_t seat) {
+    for (std::size_t j = 0; j < kSeatBodySlots; ++j) {
+        SeatBody(seat * kSeatBodySlots + j).store(0, std::memory_order_relaxed);
+    }
+}
+
 // Row 353: each listed copy's starter key (a 0 unit = none).
 std::atomic<std::uint64_t> g_units[kSlots] = {};
 std::atomic<std::uint32_t> g_ids[kSlots] = {};
@@ -50,6 +61,7 @@ bool Set(std::uint8_t number, std::uint64_t table, std::uint64_t local_table) {
 void Clear(std::uint8_t number) {
     if (IsSeatNumber(number)) {
         Seat(static_cast<std::size_t>(number - kSeatFirst)).store(0, std::memory_order_relaxed);
+        ClearSeatBodies(static_cast<std::size_t>(number - kSeatFirst));
         return;
     }
     if (number < 1 || number > kSlots) return;
@@ -70,11 +82,37 @@ bool SetSeat(std::uint8_t number, std::uint64_t table, std::uint64_t local_table
     if (!IsSeatNumber(number)) return false;
     const bool listed = table != 0 && table != local_table;
     Seat(static_cast<std::size_t>(number - kSeatFirst)).store(listed ? table : 0, std::memory_order_relaxed);
+    if (!listed) ClearSeatBodies(static_cast<std::size_t>(number - kSeatFirst));
     return listed;
 }
 
 void ClearSeats() {
-    for (std::size_t i = 0; i < kSeatSlots; ++i) Seat(i).store(0, std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kSeatSlots; ++i) {
+        Seat(i).store(0, std::memory_order_relaxed);
+        ClearSeatBodies(i);
+    }
+}
+
+std::size_t SetSeatBodies(std::uint8_t number, const std::vector<std::uint64_t>& bodies) {
+    if (!IsSeatNumber(number)) return 0;
+    const std::size_t seat = static_cast<std::size_t>(number - kSeatFirst);
+    const std::size_t n = bodies.size() < kSeatBodySlots ? bodies.size() : kSeatBodySlots;
+    for (std::size_t j = 0; j < kSeatBodySlots; ++j) {
+        SeatBody(seat * kSeatBodySlots + j).store(j < n ? bodies[j] : 0, std::memory_order_relaxed);
+    }
+    return n;
+}
+
+bool IsSeatBody(std::uint64_t body) {
+    if (body == 0) return false;
+    for (std::size_t i = 0; i < kSeatSlots * kSeatBodySlots; ++i) {
+        if (SeatBody(i).load(std::memory_order_relaxed) == body) return true;
+    }
+    return false;
+}
+
+const std::uint64_t* SeatBodyWords() {
+    return g_seat_bodies;
 }
 
 bool IsSeat(std::uint64_t table) {

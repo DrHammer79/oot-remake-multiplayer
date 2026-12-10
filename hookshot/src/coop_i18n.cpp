@@ -15,6 +15,7 @@
 // gpu/vk/vk_ui.h passes every string it draws through i18n::tr(). The lines
 // this table does not know stay English.
 #include "coop_i18n.h"
+#include "coop_game_setting.h"
 
 #include <algorithm>
 #include <atomic>
@@ -182,6 +183,7 @@ constexpr Entry kzh_Hans[] = {
      "这个游戏旁边没找到联机套件：只保存了你的名字（coop.ini）。"},
     {"Saved. Co-op is on: some settings count the next time you host or join.",
      "已保存。本局联机在跑：部分设置下次开房/加入时才生效。"},
+    {"Saved. Your new name counts now.", "已保存。新名字现在就生效。"},
     {"Link wears it when this menu closes.", "关闭此菜单后林克就会换上。"},
 
     // ---- Lines built around a code, a name or a number -------------------
@@ -433,10 +435,6 @@ constexpr Entry kzh_Hans[] = {
     {"This mod is gone from the folder.", "这个模组已从文件夹里消失。"},
     {"Randomizer", "随机模式"},
     {"Off: the game leaves this mod out from its next start.", "关闭：游戏下次启动时不会加载这个模组。"},
-    {"Move up", "上移"},
-    {"Up: it wins a file it shares with the mods under it.", "上移：与下面模组共用的文件，以它为准。"},
-    {"Move down", "下移"},
-    {"Down: the mods above it win a file they share.", "下移：共用的文件以它上面的模组为准。"},
     {"(empty)", "（空）"},
     {"In this co-op game the host sets this.", "联机时由房主设置。"},
     {"Counts after a restart.", "重启后生效。"},
@@ -600,6 +598,13 @@ constexpr Entry kzh_Hans[] = {
     {"Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared. A new seed needs a restart of the game, never a game build.",
      "打乱宝箱、迷宫道具和奖励（OOTRR）。联机共用房主的种子，拾取共享；换种子重启即可。"},
     
+    {"Enemy forms", "敌人形态"},
+    {"the co-op mod", "联机模组"},
+    {"Always on: use its own On setting.", "常开：请用它自己的开关。"},
+    {"Experimental. Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
+     "实验性。扮演你打败过的敌人：按住左摇杆（键盘：Ctrl）选一个。默认关闭。联机时以房主的开关为准。"},
+    {"Experimental. On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's.",
+     "实验性。开启：按住左摇杆变成你打败过的敌人。联机时以房主的开关为准。"},
     {"By {}", "作者：{}"},
     {", version {}", "，版本 {}"},
     {"The order of the mods changed: it counts from the next start.", "模组顺序已改变：下次启动生效。"},
@@ -672,6 +677,9 @@ constexpr Entry kzh_Hans[] = {
     {"reconnected as player {}", "已重新连上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 离开了"},
+    {"that name is in use here or not allowed: you are still {}", "这个名字这里有人在用，或者不允许：你还叫 {}"},
+    {"you are now called {}", "你现在叫 {}"},
+    {"{} is now called {}", "{} 现在叫 {}"},
     {"server {}", "服务器：{}"},
     {"and {} more", "还有 {} 个"},
     {"teleport: next to {}", "传送：已经到 {} 身边"},
@@ -1630,6 +1638,7 @@ constexpr Entry kzh_Hant[] = {
      "這個遊戲旁邊沒找到連線套件：只儲存了你的名字（coop.ini）。"},
     {"Saved. Co-op is on: some settings count the next time you host or join.",
      "已儲存。本局連線在跑：部分設定下次開房/加入時才生效。"},
+    {"Saved. Your new name counts now.", "已儲存。新名字現在就生效。"},
     {"Link wears it when this menu closes.", "關閉此選單後林克就會換上。"},
 
     {"No {} yet.", "還沒有{}。"},
@@ -1870,10 +1879,6 @@ constexpr Entry kzh_Hant[] = {
     {"This mod is gone from the folder.", "這個模組已從資料夾裡消失。"},
     {"Randomizer", "隨機模式"},
     {"Off: the game leaves this mod out from its next start.", "關閉：遊戲下次啟動時不會載入這個模組。"},
-    {"Move up", "上移"},
-    {"Up: it wins a file it shares with the mods under it.", "上移：與下面模組共用的檔案，以它為準。"},
-    {"Move down", "下移"},
-    {"Down: the mods above it win a file they share.", "下移：共用的檔案以它上面的模組為準。"},
     {"(empty)", "（空）"},
     {"In this co-op game the host sets this.", "連線時由房主設定。"},
     {"Counts after a restart.", "重新啟動後生效。"},
@@ -2037,6 +2042,13 @@ constexpr Entry kzh_Hant[] = {
     {"Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared. A new seed needs a restart of the game, never a game build.",
      "打亂寶箱、迷宮道具和獎勵（OOTRR）。連線共用房主的種子，拾取共享；換種子重啟即可。"},
     
+    {"Enemy forms", "敵人形態"},
+    {"the co-op mod", "連線模組"},
+    {"Always on: use its own On setting.", "常開：請用它自己的開關。"},
+    {"Experimental. Play as the enemies you beat: hold the left stick in (keyboard: Ctrl) to pick one. Off by default. In co-op the host's switch is everyone's.",
+     "實驗性。扮演你打敗過的敵人：按住左搖桿（鍵盤：Ctrl）選一個。預設關閉。連線時以房主的開關為準。"},
+    {"Experimental. On: hold the left stick in to turn into an enemy you have beaten. In co-op the host's switch is everyone's.",
+     "實驗性。開啟：按住左搖桿變成你打敗過的敵人。連線時以房主的開關為準。"},
     {"By {}", "作者：{}"},
     {", version {}", "，版本 {}"},
     {"The order of the mods changed: it counts from the next start.", "模組順序已改變：下次啟動生效。"},
@@ -2108,6 +2120,9 @@ constexpr Entry kzh_Hant[] = {
     {"reconnected as player {}", "已重新連上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 離開了"},
+    {"that name is in use here or not allowed: you are still {}", "這個名稱這裡有人在用，或者不允許：你還叫 {}"},
+    {"you are now called {}", "你現在叫 {}"},
+    {"{} is now called {}", "{} 現在叫 {}"},
     {"server {}", "伺服器：{}"},
     {"and {} more", "還有 {} 個"},
     {"teleport: next to {}", "傳送：已經到 {} 身邊"},
@@ -2941,7 +2956,8 @@ std::string Trim(std::string s) {
 
 // The game's folder: the exe's, or the one above it when the exe is in a
 // "bin" folder beside image.bin (Longshot's game_module_path, vk_paths.h).
-// Longshot keeps language.txt and longshot_options.ini there.
+// Longshot v3 keeps language.txt and longshot_options.ini there; v4 has
+// neither (its settings are the game's: CoopGameSetting, read first).
 std::string GameFolder() {
 #ifdef _WIN32
     char exe[MAX_PATH] = {};
@@ -2967,7 +2983,9 @@ std::string GameFolder() {
 }
 
 // The game's language, which the Menu language row's Auto follows: HOS_LANGUAGE
-// when the game was started with it, else language.txt's first line that is
+// when the game was started with it, else on v4 the game's game_language line
+// (a language code: longshot-game settings_now.rs line(), row_code; none when
+// the player chose none), else (v3) language.txt's first line that is
 // not a comment (a UTF-8 mark at its start skipped), else English: the game
 // and Longshot's Auto run in en-US then and never ask the system, so the tabs
 // match them (longshot-src host/nn_applet.c, gpu/vk/vk_menu_i18n.h
@@ -2976,6 +2994,9 @@ std::string GameFolder() {
 std::string ReadLanguage() {
     if (const char* env = std::getenv("HOS_LANGUAGE"); env != nullptr && *env != '\0') {
         return Trim(env);
+    }
+    if (const auto v4 = CoopGameSetting::Line("game_language"); v4 && !Trim(*v4).empty()) {
+        return Trim(*v4);
     }
     const std::string folder = GameFolder();
     if (!folder.empty()) {
@@ -2996,7 +3017,9 @@ std::string ReadLanguage() {
     return "en";
 }
 
-// longshot_options.ini as it was last read: Longshot's menu writes it on
+// The Menu language row: on v4 the game's menu_language line, asked at each
+// look (the run's value, never settings.toml: design-longshot4-install A3
+// (4)); on v3 longshot_options.ini as it was last read: Longshot's menu writes it on
 // every change of a row, so a change of Menu language shows here within a
 // moment (its write time is looked at a few times a second, the file read
 // only when that changed).
@@ -3017,6 +3040,13 @@ int MenuLanguageNow() {
     }
     ini.checked = now;
     ini.seen = true;
+    if (const auto line = CoopGameSetting::Fn()) {
+        const auto text = CoopGameSetting::LineWith(line, "menu_language");
+        if (!text) {
+            return ini.value = 0;   // (no line: Auto, the game's default)
+        }
+        return ini.value = MenuLanguageAfterRead(ini.value, "menu_language=" + *text + "\n", nullptr);
+    }
     const std::string folder = GameFolder();
     if (folder.empty()) {
         return ini.value = 0;
@@ -3326,6 +3356,10 @@ constexpr Shape kShapes[] = {
     // The chat's own notices with a number or a note (lichii/hook/coop_hook.cpp:
     // "joined as player 2", "server <refusal>"). They are counted lines, not
     // names, so they come after the name forms.
+    // A new name (lichii/hook/coop_hook.cpp).
+    {"that name is in use here or not allowed: you are still ", "",
+     "that name is in use here or not allowed: you are still {}", false},
+    {"you are now called ", "", "you are now called {}", false},
     {"joined as player ", "", "joined as player {}", false},
     {"reconnected as player ", "", "reconnected as player {}", false},
     // The note after "server " is the refusal line (it starts "refused: "), and
@@ -3884,6 +3918,8 @@ std::string FillAll(const char* text, const std::string_view* parts, int count) 
 }
 
 constexpr SplitShape kSplitShapes[] = {
+    // another player's new name (coop_hook.cpp)
+    {{"", " is now called ", ""}, 0, 3, "{} is now called {}", 0},
     // the host's difficulty notice (coop_difficulty.cpp Describe): numbers, plus the preset or the player count
     {{"Difficulty: Automatic (", " players): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 0, 7, "Difficulty: Automatic ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
     {{"Difficulty: Automatic (", " player): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 0, 7, "Difficulty: Automatic ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},

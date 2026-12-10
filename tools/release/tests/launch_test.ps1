@@ -113,6 +113,10 @@ try {
     [System.IO.File]::WriteAllText($opt, "auto_update = ask`r`nLICHII_COOP_PUPPET=1`r`n# EDEN_NX2_GPL=1`r`nEDEN_NX2_GPL = 1`r`nEDEN_OTHER=1`r`n")
     $o = Read-KitOptions $opt 6>$null
     Check ((($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',') -eq 'LICHII_COOP_PUPPET=1,EDEN_NX2_GPL=1') "coop-options.ini passes EDEN_NX2_* lines, not other EDEN_ ones [$(($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',')]"
+    # (coop-log-quiet: the owner's test kits write every log line with 'HOS_LOG_ALL = 1'; no other HOS_ line is passed)
+    [System.IO.File]::WriteAllText($opt, "HOS_LOG_ALL = 1`r`nHOS_LOG_SYNC=1`r`n")
+    $o = Read-KitOptions $opt 6>$null
+    Check ((($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',') -eq 'HOS_LOG_ALL=1') "coop-options.ini passes HOS_LOG_ALL, not other HOS_ lines [$(($o.Keys | ForEach-Object { "$_=$($o[$_])" }) -join ',')]"
     # server_allow / server_bind (net-security): read for the server, never set for the emulator.
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`nserver_allow = 25.1.2.3, 26.0.0.0/8 `r`nserver_bind=25.1.2.3`r`nLICHII_COOP_PUPPET=1`r`n")
     $said = Read-KitOptions $opt 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }
@@ -1278,6 +1282,24 @@ try {
         $csSaid = @(& { [void](Read-KitCharacterSelectToggle 'no' 1 { $null }) } 6>&1 | ForEach-Object { "$_" }) -join ' '
         Check ($csSaid -like '*not downloaded*press N or Y within 1 s*no key: the game starts without them*') "Character Select toggle: off, says which key downloads them and what no key does [$csSaid]"
         Check (-not (Read-KitCharacterSelectToggle 'yes' 1 { $null })) 'Character Select toggle: no key, no change'
+        # owner5b 1 (fix-owner5b-u3): the last game picked an NPC character and showed Link: no key downloads them
+        Check (Read-KitCharacterSelectAnswer 1 { $null } 2) 'owner5b 1: the question, the last game wanted one: no key is yes'
+        Check (-not (Read-KitCharacterSelectAnswer 5 { [pscustomobject]@{ Key = 'N' } } 2)) 'owner5b 1: the question, the last game wanted one: N is still no'
+        Check (Read-KitCharacterSelectToggle 'no' 1 { $null } 2) 'owner5b 1: off, the last game wanted one: no key downloads them'
+        Check (-not (Read-KitCharacterSelectToggle 'no' 2 { [pscustomobject]@{ Key = 'N' } } 2)) 'owner5b 1: off, the last game wanted one: N starts without them'
+        Check (-not (Read-KitCharacterSelectToggle 'yes' 1 { $null } 2)) 'owner5b 1: on: a note changes nothing'
+        $wantHome = Join-Path $env:TEMP "oot-owner5b-wanted-$PID"
+        $wantA = Join-Path $wantHome 'profile\mods'; $wantB = Join-Path $wantHome 'profileB\mods'
+        [void](New-Item -ItemType Directory -Force -Path $wantA, $wantB)
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 0) 'owner5b 1: no note, nothing wanted'
+        [System.IO.File]::WriteAllText((Join-Path $wantB 'coop-charsel-wanted.txt'), "coop-charsel-wanted 1`npick 2`n")
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 2) 'owner5b 1: the note of a local co-op profile beside it is read (P2 picked 2)'
+        [System.IO.File]::WriteAllText((Join-Path $wantB 'coop-charsel-wanted.txt'), "something else`npick 2`n")
+        Check ((Get-KitCharacterSelectWanted $wantA) -eq 0) 'owner5b 1: a note with another head is not one'
+        [System.IO.File]::WriteAllText((Join-Path $wantA 'coop-charsel-wanted.txt'), "coop-charsel-wanted 1`npick 7`n")
+        Clear-KitCharacterSelectWanted $wantA
+        Check (-not (Test-Path -LiteralPath (Join-Path $wantA 'coop-charsel-wanted.txt')) -and -not (Test-Path -LiteralPath (Join-Path $wantB 'coop-charsel-wanted.txt'))) 'owner5b 1: once asked, the notes go'
+        Remove-Item -LiteralPath $wantHome -Recurse -Force -ErrorAction SilentlyContinue
         Check (-not (Read-KitCharacterSelectToggle 'yes' 2 { [pscustomobject]@{ Key = 'Enter' } })) 'Character Select toggle: another key goes on at once, no change'
         Check ((Read-KitOptions (Join-Path $ck 'coop-options.ini')).Count -eq 0) 'Character Select: coop-options.ini''s character_select is no game switch (not passed, not "skipped")'
         $csIps = Join-Path $csDir 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips'
@@ -1357,15 +1379,17 @@ try {
         [System.IO.File]::WriteAllBytes($csOwnStamp, $csOwnKept)
         $csMake = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\make_kit_hookshot.ps1')
         foreach ($csBat in 'Uninstall Character Select.bat', 'Reinstall Character Select.bat') {
-            $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
+            $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\Tools\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
             Check ($csCode.Count -eq 1 -and $csCode[0] -like '*scripts\character-select.ps1*' -and $csCode[0] -like '*Start Squadala.bat*' -and $csMake.Contains("'$csBat'")) "$($csBat): one command line (an update may replace it while it runs), runs the start, in the kit"
         }
-        # "Start Squadala Local Co-op.bat" (0.13.0): one line too, its own zip check, the count asked once (2 after 10 s)
-        # or given as its first argument, handed to Read-KitLocalPlayers by OOT_COOP_LOCAL_PLAYERS, then the same start.
+        # "Start Squadala Local Co-op.bat" (0.13.0; phase 2 of design-local-coop-layouts): one line too, its own zip check,
+        # no argument: OOT_COOP_LOCAL_SETUP=1 (Read-KitLocalPlayers opens the setup window), or the count as its first
+        # argument handed to Read-KitLocalPlayers by OOT_COOP_LOCAL_PLAYERS, then the same start.
         $lcCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\kit\Start Squadala Local Co-op.bat') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
-        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0scripts\start.ps1" (*' -and
-               $lcCode[0] -like '*choice /c 234 /t 10 /d 2 *' -and ([regex]::Matches($lcCode[0], 'call "%~dp0Start Squadala\.bat"')).Count -eq 4 -and
-               ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_PLAYERS=[234]"')).Count -eq 7 -and $lcCode[0] -notmatch 'start\.ps1" %\*') 'Start Squadala Local Co-op.bat: one line, zip check, asks 2/3/4 once (or its argument), then Start Squadala.bat, in the kit'
+        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0Squadala files\scripts\start.ps1" (*' -and
+               $lcCode[0] -notmatch 'choice ' -and ([regex]::Matches($lcCode[0], 'call "%~dp0Start Squadala\.bat"')).Count -eq 4 -and
+               ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_PLAYERS=[234]"')).Count -eq 3 -and ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_SETUP=1"')).Count -eq 1 -and
+               $lcCode[0] -notmatch 'start\.ps1" %\*') 'Start Squadala Local Co-op.bat: one line, zip check, the setup window (or its argument 2/3/4), then Start Squadala.bat, in the kit'
         Write-File (Join-Path $ck 'coop-options.ini') "character_select = no`n"
         Set-KitCharacterSelectChoice $ck 'no'
         Check ((Get-Content -LiteralPath (Join-Path $csDir $csUiFiles[0]) -Raw) -match 'v2' -and -not (Test-Path -LiteralPath $csPrev)) 'Character Select: confirmed: the linked files stay whole when the kept copy goes'
@@ -1425,6 +1449,44 @@ try {
             Check ($r4 -eq 'out' -and -not (Test-Path -LiteralPath $nDst)) "Characters tab: the pack left it out: ours out [$r4]"
             Remove-Item -LiteralPath $nJson -Force
         }
+        # Row 530: the tab the pack was made for against the one wanted now (Get-PuppetPackHint makes it again). His
+        # default part alone keeps the characters key '' both ways, so only this tells a pack made before he came.
+        Check ((Get-KitPackNativeTab ('{"charsel_native": ["RSDB/UIScreen.Product.111.rstbl.byml.zs"]}' | ConvertFrom-Json)) -eq 'own') 'row 530: a pack from before row 530 with the tab''s files: own'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": []}' | ConvertFrom-Json)) -eq '') 'row 530: a pack from before row 530 without them says nothing (a tab that could not be made)'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": [], "charsel_native_wanted": true}' | ConvertFrom-Json)) -eq 'own') 'row 530: wanted, could not be made: own (no remake loop)'
+        Check ((Get-KitPackNativeTab ('{"charsel_native": [], "charsel_native_wanted": false}' | ConvertFrom-Json)) -eq 'his') 'row 530: made for his tab'
+        Check ((Get-KitWantedNativeTab $pm) -eq 'own') 'row 530: his default part without code: ours wanted'
+        Write-File $csExefs 'his'
+        Check ((Get-KitWantedNativeTab $pm) -eq 'his') 'row 530: his default part with his code: his wanted'
+        Check ((Get-KitWantedNativeTab (Join-Path $ck 'loose\coop_puppet.json')) -eq '') 'row 530: a pack outside mods: nothing to compare'
+        $tabJson = Join-Path $nMod 'coop_puppet.json'
+        if (-not (Test-Path -LiteralPath $tabJson)) {
+            $noTool = Join-Path $ck 'no-tool'
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": ["RSDB/UIScreen.Product.111.rstbl.byml.zs"]}'
+            Check ((Get-PuppetPackHint $tabJson $noTool) -match "with co-op's own Characters tab while Character Select's own is in mods now") "row 530: a pack made before he came: made again [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": false}'
+            Check ($null -eq (Get-PuppetPackHint $tabJson $noTool)) "row 530: a pack made for his tab: nothing said [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Remove-Item -LiteralPath $csExefs -Force
+            Check ((Get-PuppetPackHint $tabJson $noTool) -match "for Character Select's Characters tab, which is not in mods any more") "row 530: his code gone: made again with ours [$(Get-PuppetPackHint $tabJson $noTool)]"
+            Write-File $tabJson '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": true}'
+            Check ($null -eq (Get-PuppetPackHint $tabJson $noTool)) 'row 530: ours wanted but not made (this game): nothing said, no loop'
+            Remove-Item -LiteralPath $tabJson -Force
+        } else { Remove-Item -LiteralPath $csExefs -Force }
+        # Row 530 round 2: Longshot 4's profile layout, his mod with his code switched OFF in profile.json: the pack tool
+        # wants ours there (build.py mod_switched_off, the off test find_characters uses), so a pack made there says
+        # 'own' and the kit says 'own' too: nothing said, no remake at every start.
+        $v4 = Join-Path $ck 'v4-530'
+        $v4Cs = Join-Path $v4 'mods\OoT CS'
+        Write-File (Join-Path $v4Cs 'characters.json') '{"format": 1, "mod": "OoT Character Select", "characters": [{"number": 0}]}'
+        Write-File (Join-Path $v4Cs 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips') 'his'
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": false}]}'
+        $v4Json = Join-Path $v4 'mods\coop-puppet\coop_puppet.json'
+        Write-File $v4Json '{"sound": true, "tunics_off": true, "charsel_native": [], "charsel_native_wanted": true}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'own') "row 530: Longshot 4, his code switched off in profile.json: ours wanted [$(Get-KitWantedNativeTab $v4Json)]"
+        Check ($null -eq (Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))) "row 530: Longshot 4, a pack made with him off: nothing said, no remake loop [$(Get-PuppetPackHint $v4Json (Join-Path $ck 'no-tool'))]"
+        Write-File (Join-Path $v4 'profile.json') '{"v": 1, "mods": [{"id": "local/OoT CS", "path": "mods/OoT CS", "on": true}]}'
+        Check ((Get-KitWantedNativeTab $v4Json) -eq 'his') 'row 530: Longshot 4, switched on again: his wanted'
+        Remove-Item -LiteralPath $v4 -Recurse -Force
         Remove-Item -LiteralPath $nDst -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $nk -Recurse -Force
         if ($hadCode) { Write-File $csExefs 'his' }
@@ -1674,7 +1736,8 @@ if ($args[0] -eq 'generate') {
     [System.IO.File]::WriteAllText($args[5], $(if ($env:FAKE_GEN_SPOILER) { $env:FAKE_GEN_SPOILER } else { 'chests' }))
     exit 0
 }
-# build <seed file> <romfs> <load dir> <name> --host hookshot
+# build <seed file> <romfs> <load dir> <name> --host hookshot (FAKE_BUILD_ARGS: written down there)
+if ($env:FAKE_BUILD_ARGS) { Add-Content -LiteralPath $env:FAKE_BUILD_ARGS -Value ($args -join '|') }
 $out = Join-Path $args[3] $args[4]
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'romfs\System\Resource') | Out-Null
 Set-Content -LiteralPath (Join-Path $out 'romfs\System\Resource\T.rsizetable.zs') -Value 'new'
@@ -1688,6 +1751,22 @@ exit 0
     Check ((Get-Content -Raw -LiteralPath (Join-Path $ab 'spoiler.txt')) -eq 'chests' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'settings.txt')).Trim() -eq 'OOTRR1-XZLA' -and
            (Get-Content -Raw -LiteralPath (Join-Path $ab 'coop-rando.txt')).Trim() -eq 'default') 'rando seeds: built again, spoiler.txt, settings.txt and the preset kept'
+    # Longshot 4 (design-v4-kit-mods P3): the seeds in the profile's mods beside the pack (mods\coop-puppet), built again in
+    # their own folder with the given OOTRR, from the profile's game file (a v4 build leaves no romfs; OOTRR reads the .nup)
+    $v4h = Join-Path $hk 'v4-home'; $v4m = Join-Path $v4h 'profile\mods'; $v4nup = Join-Path $hk 'v4 game.nup'
+    Write-File $v4nup 'nup'
+    Write-File (Join-Path $v4m "coop-puppet\$rst") 'pack'
+    Write-File (Join-Path $v4m "randomizer-AB\$rst") 'seed'
+    Write-File (Join-Path $v4m 'randomizer-AB\coop-seed.txt') "AB`n"
+    Write-File (Join-Path $v4m 'randomizer-AB\coop-rando.txt') "default`n"
+    Write-File (Join-Path $v4m 'oot-remake-randomizer\randomizer-AB.ootrr') '{}'
+    (Get-Item (Join-Path $v4m "randomizer-AB\$rst")).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-1)
+    Check ((@(Get-KitStaleRandoSeeds $v4h $v4m) -join ',') -eq 'randomizer-AB') 'rando seeds v4: a seed older than the pack in profile\mods is stale'
+    $env:FAKE_BUILD_ARGS = Join-Path $hk 'v4-build-args.txt'
+    try { $lines = @(Update-KitRandoSeeds $v4h $fake $v4m $v4nup) } finally { $env:FAKE_BUILD_ARGS = '' }
+    $ba = @((Get-Content -LiteralPath (Join-Path $hk 'v4-build-args.txt') -TotalCount 1) -split '\|')
+    Check ($lines.Count -eq 1 -and $lines[0] -match 'built again' -and (Get-Content -Raw -LiteralPath (Join-Path $v4m "randomizer-AB\$rst")).Trim() -eq 'new' -and
+           $ba[2] -eq $v4nup -and $ba[3] -eq (Join-Path $v4m 'oot-remake-randomizer\_seed-build') -and $ba[4] -eq 'randomizer-AB') "rando seeds v4: built again in profile\mods from the .nup [$($ba -join ' ')] [$($lines -join ' | ')]"
     # Row 474: a host's tab seed copied by hand (coop-rando.txt, settings.txt, spoiler.txt; no seed file in this PC's
     # control folder), older than the pack. Made again from its settings string + word only when proven the same world.
     $cpName = 'randomizer-N8B-full_open-e0f7'
@@ -1916,7 +1995,7 @@ exit 0
         Check ($dn -contains '1.dmp' -and $dn -contains '1.outcome.txt' -and $dn.Count -eq 3) "crash files -WithDumps: a dump's .outcome.txt with it [$($dn -join ', ')]"
         Check (@(Get-KitGameCrashFiles '').Count -eq 0 -and @(Get-KitGameCrashFiles (Join-Path $lf 'gone')).Count -eq 0) 'crash files: no folder, none'
         $cl = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
-        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 3) 'collect-logs: crash files from the game, each Nucleus instance and each local-players\playerN'
+        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 4) 'collect-logs: crash files from the game, each Nucleus instance, each local-players\playerN and each v4 game folder'
     } finally {
         Remove-Item -LiteralPath $lf -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1949,6 +2028,27 @@ exit 0
         Check ($cl508 -match 'Get-Process lichii, coop_server, longshot') 'row 508: collect-logs notes a running (maybe hidden) longshot'
         Check ($cl508.Contains("Id = 1123, 1124") -and $cl508.Contains("Id = 1000, 1001, 1002") -and $cl508 -match '-MaxEvents \$Max' -and $cl508 -match 'Protect-LogText \$text \$mask') 'row 508: collect-logs notes Defender blocks and the game''s Application crashes, bounded and masked'
         Check ($cl508.Contains("Join-Path `$root 'debug-log.txt'") -and $cl508.Contains("'nucleus\debug-log.txt'") -and $cl508.Contains("'C:\NucleusApp'")) 'row 508 F8: collect-logs zips Nucleus''s own debug-log.txt (from the instances'' root or its usual folders)'
+        # (review of fix-508-nucleus: the handler's Context.Log lines are in Nucleus's app.log, not debug-log.txt: zipped bounded)
+        Check ($cl508.Contains('Get-KitNucleusAppLog $nucDirs') -and $cl508.Contains("'nucleus\app.log'") -and $cl508 -match 'Protect-LogText \$nucApp\.Text \$mask' -and $cl508.Contains('Get-KitNucleusErrorFiles $nucDirs')) 'row 508: collect-logs zips Nucleus''s app.log (masked) and its error files'
+        $na = Join-Path ([System.IO.Path]::GetTempPath()) "coop-nucleus-applog-$PID"
+        try {
+            $naRoot = Join-Path $na 'NucleusApp'; $naDir = Join-Path $naRoot 'content'
+            New-Item -ItemType Directory -Force -Path $naDir | Out-Null
+            $naLines = @('first line') + @(1..400 | ForEach-Object { "filler $_" }) + @('OoT Co-op: player 1: Game.Play reached (x): C:\i1') + @(1..400 | ForEach-Object { "more $_" }) + @('ERROR - Access is denied | Stacktrace: at StartGameUtil.SymlinkGame') + @(1..50 | ForEach-Object { "tail $_" })
+            [System.IO.File]::WriteAllText((Join-Path $naDir 'app.log'), (($naLines -join "`r`n") + "`r`n"))
+            Set-Content -LiteralPath (Join-Path $naDir '07122026_101112.log') -Value 'x'
+            Set-Content -LiteralPath (Join-Path $naDir 'other.log') -Value 'x'
+            $nd = @(Get-KitNucleusLogDirs @($naRoot, (Join-Path $na 'missing')))
+            Check ($nd -contains $naDir -and -not ($nd -match 'missing')) "Nucleus logs: <root>\content found, a missing root left out ($($nd -join ', '))"
+            $a = Get-KitNucleusAppLog @($naDir) 6KB 20
+            $at = if ($a) { $a.Text } else { '' }
+            Check ($at -match 'Game\.Play reached' -and $at -match 'ERROR - Access is denied' -and $at -match 'tail 50' -and $at -notmatch 'tail 30\b' -and $at -notmatch 'first line' -and $at -match '\.\.\.' -and $at -match 'of its last 6144 bytes') "Nucleus app.log: our lines + errors + the last lines, from its end only ($($at.Length) chars)"
+            $a = Get-KitNucleusAppLog @($naDir) 2MB 1000
+            Check ($a.Text -match 'first line' -and $a.Text -notmatch 'of its last') 'Nucleus app.log: a small log whole'
+            Check ($null -eq (Get-KitNucleusAppLog @((Join-Path $na 'missing'))) -and $null -eq (Get-KitNucleusAppLog @())) 'Nucleus app.log: none: $null, no throw'
+            $ef = @(Get-KitNucleusErrorFiles @($naDir))
+            Check ($ef.Count -eq 1 -and $ef[0].Name -eq '07122026_101112.log') "Nucleus error files: only DDMMYYYY_HHMMSS.log ($(@($ef | ForEach-Object Name) -join ', '))"
+        } finally { Remove-Item -LiteralPath $na -Recurse -Force -ErrorAction SilentlyContinue }
         Check ($cl508.Contains('AppCompatFlags\Layers') -and $cl508 -match 'compatibility \(\$hive\): \$\(Protect-LogText') 'row 508 F8: collect-logs notes a compatibility mark (run as administrator) on longshot or Nucleus, masked'
     } finally {
         [void](Suspend-KitStartLog)
@@ -2044,9 +2144,13 @@ exit 0
 # --- "Start Squadala.bat" (start.ps1, start-checks.ps1): the one entry point of the Hookshot-only kit and each
 # thing that could go wrong before the game starts. play.ps1 is a stub here: it writes what it was given.
 . (Join-Path $kitSrc 'scripts\start-checks.ps1')
-# (a short name: the kits made under it are checked against start-checks.ps1's 80-letter limit, and the TEMP of GitHub's
-# runners, C:\Users\runneradmin\AppData\Local\Temp\, is 40 letters already; "oot-start-test-<8>\kits\O'Brien's kit" made 82)
-$sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+# (a short base on the system drive, never under TEMP: the kits made under it are checked against start-checks.ps1's
+# 80-letter limit, and a TEMP is as long as the user's name (GitHub's runners: C:\Users\runneradmin\AppData\Local\Temp\,
+# 40 letters), so a kit there passed on one PC and was 'long' on another. The limit cases below are made to the letter.
+# A system drive that refuses a folder: TEMP, and the limit cases say so if it is too long for them.)
+$sk = Join-Path "$env:SystemDrive\" ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+try { New-Item -ItemType Directory -Force -Path $sk -ErrorAction Stop | Out-Null }
+catch { $sk = Join-Path ([System.IO.Path]::GetTempPath()) ('ost-' + [Guid]::NewGuid().ToString('N').Substring(0, 6)) }
 try {
     # Still in the zip: Windows' temp copy of an open zip, a folder named like the zip, anywhere under TEMP.
     Check (Test-KitInZip 'C:\Users\x\AppData\Local\Temp\Temp1_oot-coop-v1.zip\oot-coop-v1' '') 'in zip: Temp1_<zip> folder'
@@ -2059,6 +2163,8 @@ try {
     Check ((Get-KitPathProblem "C:\Spiele\Zelda $([char]0x00DC)berall" @()) -eq 'unicode') 'path: a letter outside ASCII'
     Check ((Get-KitPathProblem "C:\Users\x\$([char]0x5C71)$([char]0x7530)\oot-coop" @()) -eq 'unicode') 'path: a user folder in Japanese'
     Check ((Get-KitPathProblem ('C:\' + ('a' * 90)) @()) -eq 'long') 'path: too long'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 77)) @()) -eq '') 'path: 80 letters is the limit, still fine'
+    Check ((Get-KitPathProblem ('C:\' + ('a' * 78)) @()) -eq 'long') 'path: 81 letters is too long'
     Check ((Get-KitPathProblem 'C:\My Games\OoT Co-op' @()) -eq '') 'path: spaces are fine'
     foreach ($p in 'onedrive', 'unicode', 'long', 'readonly') { Check ([bool](Get-KitPathProblemText $p)) "path: '$p' has a plain-words text" }
     # The folder a kit is copied to: free, else the next name.
@@ -2123,13 +2229,18 @@ try {
         Check (-not $threw -and $n -eq '' -and $c -eq '') "row 505: a kit on a gone drive has no name and no game file to take (no throw) [$threw]"
     }
 
-    # Whole starts of a Hookshot-only kit, with a stub play.ps1.
+    # Whole starts of a Hookshot-only kit, with a stub play.ps1. A clean kit (design-kit-cleanup K2): $Dir is its home,
+    # "<top>\Squadala files"; the top holds Start Squadala.bat and Tools\ (TopOf).
+    function TopOf([string]$Dir) { if ((Split-Path -Leaf $Dir) -eq 'Squadala files') { Split-Path -Parent $Dir } else { $Dir } }
     function New-StartKit([string]$Dir) {
-        Copy-KitFile (Join-Path $kitSrc 'Start Squadala.bat') (Join-Path $Dir 'Start Squadala.bat')
-        foreach ($f in 'start.ps1', 'start-checks.ps1', 'kit-paths.ps1', 'windows-checks.ps1') { Copy-KitFile (Join-Path $kitSrc "scripts\$f") (Join-Path $Dir "scripts\$f") }
+        Copy-KitFile (Join-Path $kitSrc 'Start Squadala.bat') (Join-Path (TopOf $Dir) 'Start Squadala.bat')
+        New-Item -ItemType Directory -Force -Path (Join-Path (TopOf $Dir) 'Tools') | Out-Null
+        foreach ($f in 'start.ps1', 'start-checks.ps1', 'kit-paths.ps1', 'windows-checks.ps1', 'kit-layout.ps1') { Copy-KitFile (Join-Path $kitSrc "scripts\$f") (Join-Path $Dir "scripts\$f") }
         Write-File "$Dir\scripts\play.ps1" ("param([string]`$Mode, [switch]`$Hookshot, [switch]`$NoUpdate)`r`n" +
             "[System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent `$PSScriptRoot) 'played.txt'), `"`$Mode `$Hookshot `$NoUpdate `$env:OOT_COOP_KIT`")`r`n" +
-            "if (`$env:OOT_TEST_PLAY_MS) { Start-Sleep -Milliseconds ([int]`$env:OOT_TEST_PLAY_MS) }`r`nexit 0`r`n")
+            # (OOT_TEST_PLAY_GATE: the game "runs" until the test makes that file, so a start holds the kit's start lock for as long as
+            # the test needs it, never for a fixed time; the 120 s cap only ends a broken test)
+            "if (`$env:OOT_TEST_PLAY_GATE) { `$until = (Get-Date).AddSeconds(120); while (-not (Test-Path -LiteralPath `$env:OOT_TEST_PLAY_GATE) -and (Get-Date) -lt `$until) { Start-Sleep -Milliseconds 50 } }`r`nexit 0`r`n")
         foreach ($d in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') { Write-File "$Dir\hookshot\$d" 'x' }
         Write-File "$Dir\VERSION.txt" "kit: oot-coop-v2`r`n"
         Write-File "$Dir\MANIFEST.txt" "# Files`r`nMANIFEST.txt`r`nVERSION.txt`r`nscripts\start.ps1`r`nhookshot\vcruntime140.dll`r`n"
@@ -2149,30 +2260,46 @@ try {
         $in = Join-Path $sk 'answer.txt'
         [System.IO.File]::WriteAllText($in, "$Answer`r`n")
         Set-StartEnv $true
-        try { $o = (cmd /c "call `"$Kit\$Bat`" -NoUpdate < `"$in`"" 2>&1) -join '|'; $c = $LASTEXITCODE }
+        try { $o = (cmd /c "call `"$(TopOf $Kit)\$Bat`" -NoUpdate < `"$in`"" 2>&1) -join '|'; $c = $LASTEXITCODE }
         finally { Set-StartEnv $false }
         return @($c, $o)
     }
-    $k = Join-Path $sk 'kits\OoT Co-op'
+    $k = Join-Path $sk 'kits\OoT Co-op\Squadala files'
     New-StartKit $k
     $r = Start-Kit $k
     Check ($r[0] -eq 0 -and (Read-File "$k\played.txt") -eq "choose True True $k") "start: a good kit hands over to play.ps1 choose -Hookshot with the kit named [$($r[1])] [$(Read-File "$k\played.txt")]"
     # (kit-friction review) a ' in the kit's path: the Windows checks get the folder from a variable, never in their code
-    $ka = Join-Path $sk "kits\O'Brien's kit"
+    $ka = Join-Path $sk "kits\O'Brien's kit\Squadala files"
     New-StartKit $ka
     $r = Start-Kit $ka
     Check ($r[0] -eq 0 -and (Read-File "$ka\played.txt") -eq "choose True True $ka" -and (Test-Path -LiteralPath "$ka\logs\windows-checks.txt") -and $r[1] -notmatch 'Unexpected token') "start: a kit path with an apostrophe starts, the Windows checks ran [$($r[1])]"
-    Remove-Item -LiteralPath $ka -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (TopOf $ka) -Recurse -Force -ErrorAction SilentlyContinue
+    # The 80-letter limit on both sides, measured on the TOP the player picked (as up to 0.13.x; the home is 15 deeper):
+    # a top of exactly 80 starts with no copy offer, 81 is 'long' (answer no: no copy, says where to move it).
+    $lim = Join-Path $sk 'lim'
+    $pad = 80 - $lim.Length - 1
+    if ($pad -lt 1) { Check $false "start: the test base $sk is too long for the 80-letter limit cases" } else {
+        $t80 = Join-Path $lim ('k' * $pad); $k80 = Join-Path $t80 'Squadala files'
+        New-StartKit $k80
+        $r = Start-Kit $k80
+        Check ($t80.Length -eq 80 -and $r[0] -eq 0 -and (Read-File "$k80\played.txt") -eq "choose True True $k80" -and $r[1] -notmatch 'too long') "start: a top of exactly 80 letters (home $($k80.Length)) starts, no copy offer [$($r[1])]"
+        Remove-Item -LiteralPath $t80 -Recurse -Force -ErrorAction SilentlyContinue
+        $t81 = Join-Path $lim ('k' * ($pad + 1)); $k81 = Join-Path $t81 'Squadala files'
+        New-StartKit $k81
+        $r = Start-Kit $k81 'n'
+        Check ($t81.Length -eq 81 -and $r[0] -ne 0 -and $r[1] -match 'too long for the game build' -and $r[1] -match 'Move this kit folder' -and -not (Test-Path -LiteralPath "$k81\played.txt")) "start: a top of 81 letters is too long, answer no: no copy, says where to move it [$($r[1])]"
+        Remove-Item -LiteralPath $lim -Recurse -Force -ErrorAction SilentlyContinue
+    }
     # A desktop shortcut to another kit is moved to the kit started last; its name up to v0.11.2 ("Play OoT Co-op",
     # to "Start OoT Co-op.bat") becomes "Play Squadala".
     $sh = New-Object -ComObject WScript.Shell
     $l = $sh.CreateShortcut("$sk\desk\Play OoT Co-op.lnk"); $l.TargetPath = "$old\Start OoT Co-op.bat"; $l.Save()
     [void](Start-Kit $k)
     Check (-not (Test-Path -LiteralPath "$sk\desk\Play OoT Co-op.lnk") -and (Test-Path -LiteralPath "$sk\desk\Play Squadala.lnk")) 'start: the old desktop shortcut "Play OoT Co-op" is now "Play Squadala"'
-    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$k\Start Squadala.bat") 'start: the desktop shortcut follows the kit started last'
+    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$(TopOf $k)\Start Squadala.bat") 'start: the desktop shortcut follows the kit started last (the top of a clean kit)'
     $l = $sh.CreateShortcut("$sk\desk\Play Squadala.lnk"); $l.TargetPath = "$old\Start Squadala.bat"; $l.Save()
     [void](Start-Kit $k)
-    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$k\Start Squadala.bat") 'start: "Play Squadala" follows the kit started last too'
+    Check ($sh.CreateShortcut("$sk\desk\Play Squadala.lnk").TargetPath -ieq "$(TopOf $k)\Start Squadala.bat") 'start: "Play Squadala" follows the kit started last too'
     Remove-Item -LiteralPath "$sk\desk\Play Squadala.lnk" -Force
     # Started from inside the zip (only the .bat unpacked to a temp folder): the .bat itself says so.
     $z = Join-Path $sk 'Temp1_oot-coop.zip'
@@ -2180,7 +2307,7 @@ try {
     $r = Start-Kit $z
     Check ($r[0] -ne 0 -and $r[1] -match 'still inside its zip' -and $r[1] -match 'Extract All') "start: only the .bat (from an open zip): says unzip first [$($r[1])]"
     # The whole kit run from Windows' temp copy of the zip.
-    $zk = Join-Path $tmpFor 'Temp1_oot-coop.zip\oot-coop'
+    $zk = Join-Path $tmpFor 'Temp1_oot-coop.zip\oot-coop\Squadala files'
     New-StartKit $zk
     $r = Start-Kit $zk
     Check ($r[0] -ne 0 -and $r[1] -match 'still inside its zip' -and -not (Test-Path "$zk\played.txt")) "start: the kit in TEMP: says unzip first, no game [$($r[1])]"
@@ -2195,21 +2322,37 @@ try {
     $r = Start-Kit $k
     Check ($r[0] -ne 0 -and $r[1] -match 'antivirus' -and $r[1] -match 'longshot\.exe' -and $r[1] -match 'not built again') "start: the game's exe quarantined: says so [$($r[1])]"
     Remove-Item -LiteralPath "$k\hookshot\game" -Recurse
-    # A second double-click while the first start is busy.
+    # A second double-click while the first start is busy. The first start holds the lock until the test opens the gate
+    # (OOT_TEST_PLAY_GATE), not for a fixed time: a slow PC or CI runner once let the first start end before the second
+    # reached its lock, and the second then started (a flaky FAIL, not a launcher bug).
     Remove-Item -LiteralPath "$k\played.txt" -ErrorAction SilentlyContinue
-    $env:OOT_TEST_PLAY_MS = '6000'
+    $gate = Join-Path $sk 'play-gate.txt'
+    Remove-Item -LiteralPath $gate -ErrorAction SilentlyContinue
+    $env:OOT_TEST_PLAY_GATE = $gate
     Set-StartEnv $true
     try { $first = Start-Process -FilePath $ps -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$k\scripts\start.ps1`"", '-NoUpdate') }
-    finally { Set-StartEnv $false }
+    finally { Set-StartEnv $false; Remove-Item env:OOT_TEST_PLAY_GATE }
+    [void]$first.Handle   # (kept now, so ExitCode is there after the process ends)
     try {
-        for ($i = 0; $i -lt 100 -and -not (Test-Path "$k\played.txt"); $i++) { Start-Sleep -Milliseconds 100 }
-        $r = Start-Kit $k
-        Check ($r[0] -ne 0 -and $r[1] -match 'already starting in another window') "start: a double start is refused while the first runs [$($r[1])]"
-    } finally { $first.WaitForExit(15000) | Out-Null; Remove-Item env:OOT_TEST_PLAY_MS }
+        # (played.txt: the first start is in play.ps1, so it holds the lock; it holds it until the gate opens)
+        $until = (Get-Date).AddSeconds(60)
+        while (-not (Test-Path -LiteralPath "$k\played.txt") -and -not $first.HasExited -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+        $firstIn = (Test-Path -LiteralPath "$k\played.txt") -and -not $first.HasExited
+        Check $firstIn 'start: the first start reached the game and holds the start lock'
+        if ($firstIn) {
+            $r = Start-Kit $k
+            Check ($r[0] -ne 0 -and $r[1] -match 'already starting in another window') "start: a double start is refused while the first runs [$($r[1])]"
+        }
+    } finally {
+        Write-File $gate 'open'
+        $ended = $first.WaitForExit(60000)
+        if (-not $ended) { try { $first.Kill() } catch { } }
+    }
+    Check ($ended -and $first.ExitCode -eq 0) 'start: the first start ends normally once its game ends'
     $r = Start-Kit $k
     Check ($r[0] -eq 0) "start: after the first window ends, a start works again [$($r[1])]"
     # A folder the build cannot use (letters outside ASCII), no game yet: asked once; no -> what to do, no game.
-    $uk = Join-Path $sk "kits\Zelda $([char]0x00DC)ber"
+    $uk = Join-Path $sk "kits\Zelda $([char]0x00DC)ber\Squadala files"
     New-StartKit $uk
     $r = Start-Kit $uk 'n'
     Check ($r[0] -ne 0 -and $r[1] -match 'letters the game build cannot handle' -and $r[1] -match 'yourself' -and -not (Test-Path "$uk\played.txt")) "start: a unicode path, answer no: says where to move it [$($r[1])]"
@@ -2224,7 +2367,7 @@ try {
 $startLine = @(Get-Content (Join-Path $kitSrc 'Start Squadala.bat') | Where-Object { $_ -and $_ -notmatch '^(@echo off|rem )' })
 Check ($startLine.Count -eq 1 -and $startLine[0] -match 'scripts\\start\.ps1" %\*' -and $startLine[0] -match '& exit /b 0$') 'Start Squadala.bat: start.ps1, one line'
 Check (-not (Test-Path -LiteralPath (Join-Path $kitSrc 'Start OoT Co-op.bat'))) 'one start file: no Start OoT Co-op.bat (its old name, up to v0.11.3) in the kit'
-Check (@(Get-Content (Join-Path $kitSrc 'README.txt')).Count -le 10) 'README.txt: ten lines at most'
+Check (@(Get-Content (Join-Path $kitSrc 'Tools\README.txt')).Count -le 10) 'README.txt: ten lines at most'
 # --- hs-missing: Host-/Join-Hookshot.bat with no co-op Hookshot game say why in plain words and offer the build ---
 $hm = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-hs-missing-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 try {
@@ -2810,6 +2953,55 @@ try {
     Check ((Sync-KitOriginalMods $om $false) -eq '' -and (Read-File $omList) -ceq "coop-mods 1`noff some-mod`n") 'original sync: off, a player''s own list, no kept file -> untouched'
 } finally {
     Remove-Item -LiteralPath $om -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Original game on Longshot v4 (design-longshot4-p4 2.9 P-B): Sync-KitOriginalProfile, the profile.json twins of the
+# cases above. Every other byte of the file kept; ours never switched; the saved ids back on at OFF.
+$op = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-original-profile-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    $opProfile = Join-Path $op 'profile'
+    $opHome = Join-Path $op 'squadala'
+    New-Item -ItemType Directory -Force -Path $opProfile | Out-Null
+    $opFile = Join-Path $opProfile 'profile.json'
+    $opSaved = Join-Path $opHome 'coop-original.txt'
+    $opText = "{ ""v"": 1, ""name"": ""Main"",`n  ""mods"": [ { ""id"": ""local/coop-puppet"", ""path"": ""mods/coop-puppet"", ""on"": true },`n" +
+        "    { ""id"": ""local/grass"", ""path"": ""mods/grass"" , ""granted"": { ""on"": true } },`n" +
+        "    { ""id"": ""owner/code"", ""version"": ""1.0.0"", ""hash"": ""abcd"", ""on"": true },`n" +
+        "    { ""id"": ""system/graphics"", ""on"": true },`n" +
+        "    { ""id"": ""local/off"", ""path"": ""mods/off"", ""on"": false } ],`n  ""other"": [1, 2] }`n"
+    Write-File $opFile $opText
+    Check ((Sync-KitOriginalProfile $opProfile $opHome $false) -eq '') 'original profile: off with nothing saved -> nothing'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $true
+    $after = Read-File $opFile
+    $wantOn = $opText.Replace("""local/grass"", ""path""", """local/grass"", ""on"": false, ""path""").Replace("""abcd"", ""on"": true", """abcd"", ""on"": false")
+    Check ($l -ne '' -and $after -ceq $wantOn) "original profile: on -> every mod but ours off, code and downloaded too, other bytes kept [$l]"
+    Check ((Read-File $opSaved) -ceq "# Original game: the mods that were on when it was switched on (Squadala puts them back)`nlocal/grass`nowner/code`n") 'original profile: on -> the on ids saved (ours left out)'
+    Check (-not (Test-Path ($opFile + '.bak'))) 'original profile: no .bak left after a write'
+    Check ((Sync-KitOriginalProfile $opProfile $opHome $true) -eq '' -and (Read-File $opSaved).Contains('local/grass')) 'original profile: on again -> nothing, the saved list kept'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $false
+    $wantOff = $opText.Replace("""local/grass"", ""path""", """local/grass"", ""on"": true, ""path""")
+    Check ($l -ne '' -and (Read-File $opFile) -ceq $wantOff -and -not (Test-Path $opSaved)) "original profile: off -> the saved ids back on, the file removed [$l]"
+    # a saved id no longer in the list: left out, the rest back
+    Write-File $opFile $opText
+    [void](Sync-KitOriginalProfile $opProfile $opHome $true)
+    Add-Content -LiteralPath $opSaved -Value 'local/gone' -Encoding ASCII
+    [void](Sync-KitOriginalProfile $opProfile $opHome $false)
+    Check (-not (Test-Path $opSaved) -and (Read-File $opFile).Contains("""abcd"", ""on"": true")) 'original profile: a saved id no longer installed is left out'
+    # the edit lock held (Longshot editing the list): nothing written, the next start tries again
+    $held = [System.IO.File]::Open((Join-Path $opProfile '.longshot-edit.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+    try {
+        $held.Lock(0, [long]::MaxValue)
+        $script:KitProfileLockWaitMs = 200
+        $before = Read-File $opFile
+        $l = Sync-KitOriginalProfile $opProfile $opHome $true
+        Check ($l -match 'being changed' -and (Read-File $opFile) -ceq $before -and -not (Test-Path $opSaved)) "original profile: lock held -> nothing written [$l]"
+    } finally { $held.Dispose(); $script:KitProfileLockWaitMs = 2000 }
+    # not a list: nothing written
+    Write-File $opFile '{"mods": [{"id": 3}]}'
+    $l = Sync-KitOriginalProfile $opProfile $opHome $true
+    Check ($l -match 'cannot be read' -and (Read-File $opFile) -ceq '{"mods": [{"id": 3}]}') "original profile: not a list -> untouched [$l]"
+} finally {
+    Remove-Item -LiteralPath $op -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # --- Row 505, the whole class: kit-paths.ps1's Join-Path (a function over the cmdlet) never asks for the drive.

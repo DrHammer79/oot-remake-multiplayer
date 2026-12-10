@@ -1717,12 +1717,59 @@ class MergeGameDataTest(unittest.TestCase):
         self.assertEqual(meta["SaveDataSize"], [byml.UInt(62), byml.UInt(9)])
         self.assertEqual(meta["SaveDirectory"], ["slot_%02d/progress.sav", "option.sav"])
 
-    def test_one_value_both_add_alike_is_refused(self):
-        # Each grew its layout for it (Character Select +8, the seed +16 for 900 and 901): summed, the list would get
-        # 124 where its values need 116, so the save's sizes and offsets would not match it.
+    def test_an_adder_whose_values_another_adds_alike_is_merged_once(self):
+        # Row 530 (was refused, PR #345's review): Character Select adds 900 (+8); the seed adds 900 alike and 901
+        # (+16). Character Select adds nothing the seed does not, so the seed's layout already has its room: 116, not
+        # the summed 124 (the save's sizes and offsets would not match that).
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
+                         ("Int", {"Hash": byml.UInt(901), "DefaultValue": 1}))
+        self.merge()
+        self.assertEqual(self.served(self.HAND), ({("Bool", 1): False, ("Bool", 2): True, ("Int", 3): 5,
+                                                   ("Int", 900): 0, ("Int", 901): 1}, 116))
+        self.assertIn(f"{self.CS} adds only values {self.HAND} adds alike: once", self.lines[-1])
+        self.assertEqual(read(os.path.join(self.mods, self.CS, "romfs", "GameData", GD)), self.cs_raw)
+
+    def test_two_adders_of_the_same_values_alike_give_one_room_in_either_order(self):
+        # Row 530: the co-op pack made before Character Select came (its own Characters tab: his values) beside his
+        # mod. "both add the Bool value 467009114: the save layout would get its room twice" -> his values missing.
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}))
+        self.merge()
+        want = ({("Bool", 1): False, ("Bool", 2): True, ("Int", 3): 5, ("Int", 900): 0}, 108)
+        self.assertEqual(self.served(self.HAND), want)
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {self.CS}\non {self.HAND}\n")   # the first row wins
+        self.merge()
+        self.assertEqual(self.served(self.CS), want)
+
+    def test_a_third_adder_alike_beside_character_select_and_a_seed_is_merged_once(self):
+        # Row 530 + 519: Character Select, a pack with his values (alike) and an OOTRR seed with its own: the seed's
+        # values and his, the room of each once.
+        twin = self.game_list()
+        twin["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        twin["MetaData"]["AllDataSaveSize"] = 108
+        self.put(os.path.join(self.mods, self.CS + " pack", "romfs", "GameData", GD), twin)
+        self.seed_adding(("Bool", {"Hash": byml.UInt(950), "DefaultValue": True}))
+        self.merge()
+        self.assertEqual(self.served(self.HAND), ({("Bool", 1): False, ("Bool", 2): True, ("Bool", 950): True,
+                                                   ("Int", 3): 5, ("Int", 900): 0}, 116))
+
+    def test_adders_that_share_a_value_and_each_add_their_own_are_still_refused(self):
+        # How much room the shared one took in each cannot be told from the layouts alone.
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        cs["Data"]["Int"].append({"Hash": byml.UInt(905), "DefaultValue": 0})
+        cs["MetaData"]["AllDataSaveSize"] = 116
+        self.cs_raw = self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
         self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
                          ("Int", {"Hash": byml.UInt(901), "DefaultValue": 1}))
         self.assert_refused("both add the Int value 900: the save layout would get its room twice")
+
+    def test_an_adder_alike_but_with_more_room_than_the_other_is_still_refused(self):
+        self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
+                         meta=dict(self.game_list()["MetaData"], AllDataSaveSize=104))
+        # (the seed grew 4 for 900, Character Select 8: neither covers the other's room)
+        self.assertEqual(self.merge(), {})
+        self.assertIn("room twice", self.lines[-1])
 
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
@@ -1873,7 +1920,8 @@ class OneTimeKeysTest(unittest.TestCase):
             0x15: ("Shop_Bottle", (25, None)),            # a shop row kept by a seed: no holder
             0x16: ("Enemy_Skulltula_Gold", (24, None)),
             0x17: ("Obj_DekuNut", (24, None)),
-            0x18: ("Obj_GerudoValley_Heart_Piece", (24, 3))}   # an ExtraByte: not saved once
+            0x18: ("Obj_GerudoValley_Heart_Piece", (24, 3)),   # an ExtraByte: not saved once
+            0x19: ("Obj_Heart_Container_Boss", (24, None))}     # a boss's heart container (rows 514/515)
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="one_time_keys_test_")
@@ -1909,13 +1957,68 @@ class OneTimeKeysTest(unittest.TestCase):
 
     def listed(self):
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
-        self.assertEqual(text[0], "coop-one-time-keys 2")
+        self.assertEqual(text[0], "coop-one-time-keys 4")
         return (text[2], [int(l[7:], 16) for l in text if l.startswith("pickup ")],
                 [int(l[7:], 16) for l in text if l.startswith("holder ")])
 
     def test_the_games_own_placed_pickups_that_stay_taken(self):
         self.assertEqual(self.run_it(), 0)
-        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
+
+    def test_heart_pieces_and_containers_are_named_for_the_heart_check(self):
+        """Rows 514/515: the host's save check counts the taken heart pieces and containers from these lines."""
+        self.assertEqual(self.run_it(), 0)
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        self.assertEqual([l for l in text if l.startswith("heart ")],
+                         ["heart 0000000000000019 container", "heart 0000000000000010 piece"])
+        self.assertIn("1 heart pieces (0 in chests, 0 rewards), 1 heart containers; 0 heart map anchors", self.lines[0])
+        # A list an older kit wrote (head 2 or 3: no heart lines, no chest/reward lines) is written again.
+        for old in ("coop-one-time-keys 2", "coop-one-time-keys 3"):
+            with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join([old] + text[1:]))
+            self.run_it()
+            self.assertNotIn("listed already", self.lines[0])
+            self.assertEqual(read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")[0],
+                             "coop-one-time-keys 4")
+
+    def test_heart_map_anchors_name_chest_and_reward_pieces(self):
+        """Design-fix-heart-restore phase 2: the game's heart piece map anchors (HeartPieceAnchor) give every piece:
+        a reward's Bool, a chest's opened Bool (the GameData Struct 0xce0c4dfe, issue 87), or the placed piece; one
+        anchor is one piece, also when a Child and an Adult file both have it."""
+        reward, chest_open = "MiniGame_Fishing_GetHeartPiece", 0x689cebe8
+        data = self.rows({})
+        data["Data"]["Bool"].append({"Hash": byml.UInt(mt.autogen_flags.murmur3(reward)), "DefaultValue": False})
+        data["Data"]["Struct"] = [{"Hash": byml.UInt(mt.CHEST_OPENED), "DefaultValue": [
+            {"Hash": byml.UInt(mt.autogen_flags.murmur3(str(0x12))), "Value": byml.UInt(chest_open)}]}]
+        self.put(os.path.join(self.romfs, "GameData", GD), data)
+
+        def anchor(h, path=None, to=()):
+            a = {"Gyaml": mt.HEART_ANCHOR, "Hash": byml.UInt64(h),
+                 "Links": [{"Dst": byml.UInt64(d), "Gyaml": "Reference", "Name": "Reference", "Src": byml.UInt64(h)}
+                           for d in to]}
+            if path:
+                a["Dynamic"] = {mt.HEART_ANCHOR_FLAG: path, "MapIconHeartPieceAnchorType": 2}
+            return a
+        for age in ("Child", "Adult"):   # (the same anchors in both ages' files: counted once)
+            self.put(os.path.join(self.romfs, "Banc", "Market", f"Market_{age}_Static.bcett.byml.zs"),
+                     {"Actors": [anchor(0x30, reward), anchor(0x31, to=(0x12,)), anchor(0x32, to=(0x77, 0x10)),
+                                 anchor(0x33, "NoSuchFlag_IsGetHeartPiece"), anchor(0x34, to=(0x11,))]})
+        self.assertEqual(self.run_it(), 0)
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        self.assertEqual([l for l in text if l.startswith("heart ")],
+                         [f"heart {chest_open:08x} chest", "heart 0000000000000019 container",
+                          "heart 0000000000000010 piece", f"heart {mt.autogen_flags.murmur3(reward):08x} reward"])
+        # 0x33: its Bool is not in the list; 0x34: it Links a rupee the game resets (no piece, no chest).
+        self.assertIn("3 heart pieces (1 in chests, 1 rewards), 1 heart containers; 2 heart map anchors not matched",
+                      self.lines[0])
+
+    def test_heart_kind(self):
+        self.assertEqual(mt.heart_kind("Obj_Heart_Piece"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_Heart_Piece_Digging_Hole"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_GerudoValley_Heart_Piece"), "piece")
+        self.assertEqual(mt.heart_kind("Obj_Heart_Container"), "container")
+        self.assertIsNone(mt.heart_kind("Obj_Heart"))
+        self.assertIsNone(mt.heart_kind("Obj_Heart_InWater"))
 
     def test_a_seeds_kept_pots_are_holders_and_its_swapped_pickups_keep_their_key(self):
         seed = os.path.join(self.mods, self.SEED, "romfs")
@@ -1925,7 +2028,7 @@ class OneTimeKeysTest(unittest.TestCase):
                  {"Actors": [{"Gyaml": "Obj_Hookshot", "Hash": byml.UInt64(0x10)}]})
         self.run_it()
         self.assertEqual(self.listed(), (f"served {self.SEED}/romfs/GameData/{GD} {mt.fnv64_bytes(raw)}",
-                                         [0x10, 0x16, 0x17], [0x13, 0x14]))
+                                         [0x10, 0x16, 0x17, 0x19], [0x13, 0x14]))
         self.assertIn("2 one-time holders", self.lines[0])
         before = read(os.path.join(self.mods, mt.ONE_TIME_FILE))
         self.run_it()
@@ -1934,7 +2037,7 @@ class OneTimeKeysTest(unittest.TestCase):
         # Another seed (its pots no longer kept): listed again, without holders.
         self.put(os.path.join(seed, "GameData", GD), self.rows(set()))
         self.run_it()
-        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17, 0x19], []))
         mt.undo(self.mods, say=self.lines.append)
         self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
 
@@ -1976,7 +2079,7 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.run_it(), 0)
         self.assertNotIn("listed already", self.lines[0])
         self.assertEqual(self.twin_lines(), (sorted([p13, p20]), [f13]))
-        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))   # (no pick is a pickup or a holder)
+        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17, 0x19], []))   # (no pick is a pickup or a holder)
         self.assertIn("2 gold-twin pickups, 1 gold-twin flags", self.lines[0])
         self.assertIn("1 new saved-once rows", self.lines[0])   # 0x99: neither a pick nor a placement
         # The game's own list: no twin lines.
@@ -1990,7 +2093,7 @@ class OneTimeKeysTest(unittest.TestCase):
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8") as f:
             f.write(f"coop-mods 1\noff {self.SEED}\n")
         self.run_it()
-        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17], []))
+        self.assertEqual(self.listed(), ("served - -", [0x10, 0x16, 0x17, 0x19], []))
 
     def test_without_the_games_files_an_old_list_goes(self):
         self.run_it()
@@ -3730,6 +3833,230 @@ class MergeTexturesUnderContentsTest(MergeTexturesTest):
     """The same, both mods under contents/<title id>/ (player report 259)."""
     CS = "contents/0400486024DEC000/OoT Character Select"
     SEED = "contents/0400486024DEC000/zz_OOTRR-test"
+
+
+class ProfileOrderTest(unittest.TestCase):
+    """--profile (Longshot v4, design-longshot4-p4 2.9 P-B): order and switches from <profile>/profile.json."""
+
+    setUp = MergeTablesTest.setUp
+    path = MergeTablesTest.path
+    put_table = MergeTablesTest.put_table
+    table = MergeTablesTest.table
+
+    def tearDown(self):
+        mt._profile["dir"] = None
+        mt._profile["store"] = set()
+        os.environ.pop(mt.STORE_ENV, None)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write_profile(self, mods, **extra):
+        import json
+        with open(os.path.join(self.dir, mt.PROFILE_LIST), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"v": 1, "name": "test", "mods": mods, **extra}, f)
+
+    def order(self):
+        mt._profile["dir"] = self.dir
+        return [n for n, _ in mt.load_order(self.mods)]
+
+    def test_the_list_s_order_then_unnamed_folders_by_name_off_ones_left_out(self):
+        for m in ("a", "b", "c", "d"):
+            self.put_table(m, {1: 1})
+        self.put_table("e", {1: 1})
+        with open(self.path("e", "mod.toml"), "w") as f:   # (a manifest mod the list does not name: off)
+            f.write('id = "local/e-mod"\n')
+        self.write_profile([{"id": "local/c", "path": "mods/c"}, {"id": "local/b", "path": "mods/b", "on": False},
+                            {"id": "local/a", "path": "mods/a", "on": True}, {"id": "local/a", "path": "mods/a",
+                                                                               "on": False}])
+        self.assertEqual(self.order(), ["c", "a", "d"])   # (the last one's file wins: lower in the list wins)
+        self.write_profile([{"id": "local/c", "path": "mods/c"}], mods_recorded=True)
+        self.assertEqual(self.order(), ["c"])             # (recorded: a folder it does not name was copied in since)
+
+    def test_a_folder_is_switched_by_its_exact_id_only(self):
+        # (review CHANGES round 4: Longshot v4 loader/mod.rs read_state, the module's FromList + TomlRows, kit-paths.ps1
+        # Test-KitModListOff: only the first entry with the folder's exact id switches it; a mod.toml folder with no
+        # such entry is off (:1568), a plain one off once the list is recorded (:1840))
+        for m in ("plain", "seed", "case", "empty"):
+            self.put_table(m, {1: 1})
+        with open(self.path("seed", "mod.toml"), "w") as f:
+            f.write('name = "Seed"\nid = "local/randomizer-ab"\n')
+        open(self.path("empty", "mod.toml"), "w").close()   # (no id Longshot takes: its romfs is an emulator mod's)
+        self.assertEqual(mt.mod_id(self.mods, "seed"), "local/randomizer-ab")
+        self.assertEqual(mt.mod_id(self.mods, "empty"), "local/empty")
+        # a stale local/<folder> entry (with its path, on) is not the seed's switch; another case is not a plain one's
+        self.write_profile([{"id": "local/seed", "path": "mods/seed", "on": True},
+                            {"id": "local/Case", "path": "mods/case", "on": False}])
+        self.assertEqual(self.order(), ["case", "empty", "plain"])
+        # the seed's own id (no path needed) switches it; the list's order first
+        self.write_profile([{"id": "local/randomizer-ab"}, {"id": "local/plain", "on": False}])
+        self.assertEqual(self.order(), ["seed", "case", "empty"])
+        # an id twice: its first entry; "mods_recorded" with any value: a folder the list does not name is off
+        self.write_profile([{"id": "local/randomizer-ab", "on": False}, {"id": "local/randomizer-ab"},
+                            {"id": "local/plain", "path": "mods/plain"}], mods_recorded=1)
+        self.assertEqual(self.order(), ["plain"])
+        # a renamed mod's stale entry (another id, this folder's path, off) is not the plain folder's switch: on, not recorded
+        self.write_profile([{"id": "someone/old", "path": "mods/plain", "on": False}])
+        self.assertEqual(self.order(), ["case", "empty", "plain"])
+
+    def test_a_file_that_is_not_a_list_reads_as_none(self):
+        self.put_table("b", {1: 1})
+        self.put_table("a", {1: 1})
+        with open(os.path.join(self.dir, mt.PROFILE_LIST), "w", encoding="utf-8") as f:
+            f.write('{"mods": [{"id": 3}]}')
+        self.assertEqual(self.order(), ["a", "b"])   # (as v4: emulator mods on, by the folders' names)
+
+    def test_the_merge_runs_on_the_profile_s_mods(self):
+        self.put_table("low", {1: 100})
+        self.put_table("high", {2: 5})
+        self.put_table("off", {3: 7})
+        self.write_profile([{"id": "local/low", "path": "mods/low"}, {"id": "local/off", "path": "mods/off", "on": False},
+                            {"id": "local/high", "path": "mods/high"}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertEqual(self.table("high").by_crc, {1: 100, 2: 5})   # (the winner gets the other's rows; off: none)
+
+    def test_a_downloaded_mod_that_wins_a_shared_table_is_not_merged(self):
+        store = os.path.join(self.dir, "store")
+        os.environ[mt.STORE_ENV] = store
+        pin = os.path.join(store, "@pin", "owner/x".encode().hex(), "1.0.0".encode().hex(), "abcd")
+        self.put_table("mine", {1: 100})
+        theirs = self.put_table("../store/@pin/" + "owner/x".encode().hex() + "/" + "1.0.0".encode().hex() + "/abcd",
+                                {2: 5})
+        theirs = os.path.normpath(theirs)
+        self.assertTrue(theirs.startswith(pin))
+        before = open(theirs, "rb").read()
+        self.write_profile([{"id": "local/mine", "path": "mods/mine"},
+                            {"id": "owner/x", "version": "1.0.0", "hash": "ABCD"}])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 1)
+        self.assertIn("owner/x is a downloaded mod and wins it: not merged; move a mod from your mods folder below it",
+                      out.getvalue())
+        self.assertEqual(open(theirs, "rb").read(), before)
+        self.assertEqual(self.table("mine").by_crc, {1: 100})
+        # (below a mod of the folder it does not win: merged as any)
+        self.write_profile([{"id": "owner/x", "version": "1.0.0", "hash": "ABCD"},
+                            {"id": "local/mine", "path": "mods/mine"}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mt.main(["--profile", self.dir, "--romfs", self.romfs]), 0)
+        self.assertEqual(self.table("mine").by_crc, {1: 100, 2: 5})
+
+    def test_one_of_mods_or_profile(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            mt.main([])
+
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class ProfileGameNupTest(unittest.TestCase):
+    """fix-native-tabs-cs (owner, 0.14.0-rc1): on Longshot 4 the game is the profile's .nup (profile.json "game") and
+    the pack is <profile>/mods/coop-puppet. The module's start merge ran without the game's files and took the pack for
+    a plain mod, so Character Select's menu archives won whole: co-op's - menu tabs gone, its pages black."""
+
+    CS = "OoT Character Select"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="merge_tables_nup_")
+        self.home = os.path.join(self.dir, "Squadala")
+        self.profile = os.path.join(self.home, "profile")
+        self.mods = os.path.join(self.profile, "mods")
+        self.pack = os.path.join(self.mods, "coop-puppet")
+        self.cs = os.path.join(self.mods, self.CS)
+        self.game = {"A.msbt": b"game A", "Hdr.msbt": b"game header", "X.msbt": b"game X"}
+        self.nup = os.path.join(self.dir, "OoT.nup")
+        self.write_nup({MALS: MergeMembersTest.archive(self.game)})
+        MergeMembersTest.put(os.path.join(self.pack, "romfs", *MALS.split("/")), MergeMembersTest.archive(
+            dict(self.game, **{"A.msbt": b"pack A", "Coop.msbt": b"pack only"})))
+        MergeMembersTest.put(os.path.join(self.pack, "coop_puppet.json"), b'{"pause_menu": ["%s"]}' % MALS.encode())
+        MergeMembersTest.put(os.path.join(self.cs, "romfs", *MALS.split("/")), MergeMembersTest.archive(
+            dict(self.game, **{"Hdr.msbt": b"his header", "Char.msbt": b"his only"})))
+        self.write_profile(self.nup)
+
+    def tearDown(self):
+        mt._profile["dir"] = None
+        mt._profile["store"] = set()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write_nup(self, files):
+        from puppet_pack import nup
+        nup.write_nup(self.nup, [(0x0100000000010000, 0, nup.KIND_BASE,
+                                  {k: (v, nup.CODEC_RAW) for k, v in files.items()})])
+
+    def write_profile(self, game):
+        import json
+        with open(os.path.join(self.profile, mt.PROFILE_LIST), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"v": 1, "name": "Squadala", "game": game, "mods_recorded": 1,
+                       "mods": [{"id": "local/coop-puppet", "path": "mods/coop-puppet", "on": True},
+                                {"id": "local/" + self.CS, "path": "mods/" + self.CS, "on": True}]}, f)
+
+    def run_main(self, *more):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mt.main(["--profile", self.profile, "--in-game", *more])
+        return out.getvalue()
+
+    def served(self):
+        raw = read(os.path.join(self.cs, "romfs", *MALS.split("/")))
+        return sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+
+    def test_the_profile_s_nup_is_the_game_s_romfs(self):
+        said = self.run_main()
+        got = self.served()
+        self.assertEqual(got["A.msbt"], b"pack A")         # (the pack's change, told from the game's in the .nup)
+        self.assertEqual(got["Coop.msbt"], b"pack only")
+        self.assertEqual(got["Char.msbt"], b"his only")
+        self.assertEqual(got["Hdr.msbt"], b"his header")
+        self.assertIn("Game files: 1 of the game's files taken out of OoT.nup", said)
+        self.assertIn("merged in the puppet pack's members", said)   # (mods/coop-puppet is the pack on v4)
+        self.assertNotIn("without the game's own copy", said)
+        copies = os.listdir(os.path.join(self.home, mt.GAME_FILES_DIR))
+        self.assertEqual(len(copies), 1)                  # (beside the profiles: one copy for every player's profile)
+        # The next start: the copy kept, nothing taken out again.
+        self.assertNotIn("Game files:", self.run_main())
+        # A new .nup (another size): taken out again, the old copy gone.
+        self.write_nup({MALS: MergeMembersTest.archive(dict(self.game, **{"X.msbt": b"game X, update 2"}))})
+        self.assertIn("Game files: 1 of the game's files taken out", self.run_main())
+        self.assertEqual(len(os.listdir(os.path.join(self.home, mt.GAME_FILES_DIR))), 1)
+        self.assertNotEqual(os.listdir(os.path.join(self.home, mt.GAME_FILES_DIR)), copies)
+
+    def test_a_given_romfs_folder_stays_and_a_given_nup_is_read(self):
+        folder = os.path.join(self.dir, "romfs")
+        MergeMembersTest.put(os.path.join(folder, *MALS.split("/")), MergeMembersTest.archive(self.game))
+        said = self.run_main("--romfs", folder)
+        self.assertNotIn("Game files:", said)
+        self.assertEqual(self.served()["A.msbt"], b"pack A")
+        mt._profile["dir"] = None
+        self.assertEqual(mt.game_romfs(folder, self.home), folder)
+        self.assertTrue(mt.game_romfs(self.nup, self.home, say=lambda line: None).endswith(os.path.join("coop-game-files",
+                        os.listdir(os.path.join(self.home, mt.GAME_FILES_DIR))[0], "romfs")))
+
+    def test_a_game_that_cannot_be_read_merges_as_before_and_says_so(self):
+        with open(self.nup, "wb") as f:
+            f.write(b"not a nup")
+        said = self.run_main()
+        self.assertIn("Game files: ", said)
+        self.assertIn("merged without the game's own files", said)
+        self.assertIn("without the game's own copy (--romfs)", said)   # (the steps say what they skipped)
+        self.write_profile("")
+        self.assertNotIn("Game files:", self.run_main())
+
+    def test_the_pack_is_mods_coop_puppet_with_a_profile_only(self):
+        mt._profile["dir"] = self.profile
+        self.assertTrue(mt.is_pack("coop-puppet"))
+        self.assertFalse(mt.is_pack(PACK))
+        self.assertEqual(mt.pack_dir(), "coop-puppet")
+        mt._profile["dir"] = None
+        self.assertTrue(mt.is_pack(PACK))
+        self.assertTrue(mt.is_pack(PACK.replace("/", "\\").upper()))
+        self.assertFalse(mt.is_pack("coop-puppet"))
+
+    def test_the_mark_names_the_v4_pack_s_table(self):
+        # (the module's MergedByKit reads <winner>/coop-merged.txt: on v4 write_mark looked for the pack's table under
+        # contents/... and wrote none, so the puppets' check found no kit merge)
+        table = rstb.Rstb(by_crc={1: 5}).dumps()
+        for d in (self.pack, self.cs):
+            MergeMembersTest.put(os.path.join(d, "romfs", "System", "Resource", NAME), table)
+        mt._profile["dir"] = self.profile
+        self.assertIsNotNone(mt.write_mark(self.mods, self.cs, NAME))
+        self.assertIn("pack ", read(os.path.join(self.cs, mt.MARK)).decode())
 
 
 if __name__ == "__main__":

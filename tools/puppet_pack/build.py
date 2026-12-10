@@ -39,6 +39,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
+from . import merge_tables  # noqa: E402
 from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
@@ -180,7 +181,7 @@ PACK_SIZE_MARGIN = 0x1000
 # (`IsPrepareVisibleOff`), so in the player logs every seed copy was made and none was seen.
 # A stand-in is the shootable's model only, with the shared default components the puppet uses:
 # no physics, sensor, attack, AI, effects or sound. It is drawn wherever the hook puts it and can
-# hit nothing (the hook's CoopSpawn::StandIn has the same names; CoopShot_Bomb is in HeldStandIn). A romfs without the source pack
+# hit nothing (the hook's CoopSpawn::StandIn has the same names; CoopShot_Bomb and CoopShot_Bombchu are in HeldStandIn). A romfs without the source pack
 # (the tests' made-up one) gets no stand-in.
 STAND_INS = (
     ("Shootable_DekuSeed", "CoopShot_Seed"),
@@ -194,6 +195,10 @@ STAND_INS = (
     # its physics body's fall between the hook's places and dropped out of the puppet's hands; the
     # stand-in has no body. It keeps the bomb's animations, so its fuse can blink.
     ("Item_Bomb", "CoopShot_Bomb"),
+    # fix-owner5c-u6 (owner5c: "bombchu is invisible in puppets hands"): the bombchu the same way. The game's own
+    # Item_Bombchu fell through the hands (no Lifter holds a copy one), so fix-owner5b-u4 made none while held; the
+    # stand-in (no body) is drawn there. It keeps the bombchu's animations (LiftableExplodeObject_Bombchu).
+    ("Item_Bombchu", "CoopShot_Bombchu"),
     # Issue 85: another player's thrown boomerang. The game's own one made here homed on this
     # game's enemies and hit them.
     ("Weapon_Boomerang", "CoopShot_Boomerang"),
@@ -230,6 +235,7 @@ STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "Re
 # length is its animation set's ChainExtend, issue 85).
 STAND_IN_EXTRA_COMPONENTS = {
     "CoopShot_Bomb": ("ASRef", "ASInfoRef", "AnimationRef"),
+    "CoopShot_Bombchu": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShot_Hook": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShot_HookLong": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopRide_Epona": ("ASRef", "ASInfoRef", "AnimationRef"),
@@ -237,6 +243,19 @@ STAND_IN_EXTRA_COMPONENTS = {
     "CoopShotFx_Arrow": STAND_IN_XLINK_COMPONENTS,
     "CoopShotTrail_Seed": STAND_IN_XLINK_COMPONENTS,
 }
+# P3 (design-anim-sync-all, horse hit): another player's Epona, CoopRide_Epona, is also hit like their own one.
+# Without a sensor or Life our Link's blade passed through her and the owner's Epona was never told. She gets her
+# own hit pieces from Animal_Epona_Adult's pack (2026-12-08): a body that is her target sensor chain only (the
+# ControllerSet's TgtContact collection on AnimalReceipt, the Tgt controller sensor tracking Spine_1, the TgtBody
+# sensor on the Animal layer, its shape Tgt_TgtBody and the Tgt alias), as the game's sensor-only actors have it
+# (AtHitPerceiveAreaActor, AirWall_EnemyPerceptionSight: no character controller, entity or matter body), so she
+# never falls, pushes or stands in anyone's way; her SensorHitRef (Horse) as it is; and a LifeRef of her own cut as
+# the _Pvp copies' (pvp_life: calculator extensions None, so no Horse-only helper reads a horse part the copy does not
+# have; no save sync). The hook holds that Life up and sends the hit to the owner (lichii/hook/coop_horse_hit.h).
+RIDE_HIT = ("CoopRide_Epona",)
+RIDE_HIT_SENSORS = {"CColSensorNamePathAry": ("TgtContact",), "ControllerSensorNamePathAry": ("Tgt",),
+                    "RigidBodySensorNamePathAry": ("TgtBody",), "AliasSensorList": ("Tgt",)}
+RIDE_HIT_KEEP = ("InitializerName",)
 # ActorInfo fields of the shootable that a model-only actor must not take over.
 STAND_IN_DROP_INFO = ("ActorName", "ELinkUserName", "SLinkUserName")
 # Issue 198: stand-ins that also play one effect of the shootable's ELink user, through an AI root
@@ -359,39 +378,17 @@ def write_link_projects(romfs, out_romfs, dicts, table, log=print):
 
 def charsel_native_wanted(mod_dir):
     """Whether the pack makes co-op's own Characters tab (charsel_ui.py): not when the Character Select mod is in the
-    mods (its characters.json, where find_characters looks, switched on; with its NPC models or only its default
-    part) with a code patch of its own (exefs/*.ips or *.pchtxt): his files and his code are then the tab's. The kit
-    decides the same for the code patch it puts in before the game's build (kit-paths.ps1 Test-KitCharselNative), so
-    the game and the pack agree."""
-    here = os.path.abspath(mod_dir)
-    roots = [os.path.dirname(here)]
-    if os.path.basename(os.path.dirname(os.path.dirname(here))).lower() == "contents":
-        roots.append(os.path.dirname(os.path.dirname(os.path.dirname(here))))
-    for root in roots:
+    mods (character_select_mods: its characters.json, where find_characters looks, switched on; with its NPC models or
+    only its default part) with a code patch of its own (exefs/*.ips or *.pchtxt): his files and his code are then the
+    tab's. The kit decides the same for the code patch it puts in before the game's build (kit-paths.ps1
+    Test-KitCharselNative), so the game and the pack agree."""
+    for root, name, _doc in character_select_mods(mod_dir):
         try:
-            names = sorted(os.listdir(root))
+            code = os.listdir(os.path.join(root, name, "exefs"))
         except OSError:
-            continue
-        for name in names:
-            path = os.path.join(root, name, CHARACTERS_FILE)
-            if name.startswith(("-", "_", ".")) or not os.path.isfile(path):
-                continue
-            try:
-                with open(path, encoding="utf-8") as f:
-                    doc = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(doc, dict) or doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
-                continue
-            if len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
-                                                         if root == roots[0] else name)):
-                continue
-            try:
-                code = os.listdir(os.path.join(root, name, "exefs"))
-            except OSError:
-                code = []
-            if any(n.lower().endswith((".ips", ".pchtxt")) for n in code):
-                return False
+            code = []
+        if any(n.lower().endswith((".ips", ".pchtxt")) for n in code):
+            return False
     return True
 
 
@@ -447,6 +444,19 @@ def character_param_entry(game_entry, old, new):
     return game_entry + ((max(0, len(new) - len(old)) + 0x1F) & ~0x1F)
 
 
+def profile_mod_off(mods_root, name):
+    """Longshot 4 (design-longshot4-install I6): the pack is a profile's manual mod (<profile>/mods/coop-puppet) and the
+    profile's profile.json "mods" list switches the others (v4 profiles.md "mods") by Longshot's rule
+    (merge_tables.profile_switch): only the first entry with the folder's exact id (its mod.toml id, else local/<name>)
+    switches it; no such entry: a mod.toml folder is off, a plain one off once the list is recorded. No profile.json:
+    on (not a v4 profile). kit-paths.ps1 Test-KitModListOff says the same for the kit."""
+    profile = os.path.dirname(os.path.abspath(mods_root))
+    if not os.path.isfile(os.path.join(profile, "profile.json")):
+        return False
+    entries, recorded = merge_tables.read_profile(profile)
+    return not merge_tables.profile_switch(entries, recorded, mods_root, name)
+
+
 def mod_list_off(mods_root, name):
     """The Mods tab's list (mods/coop-mods.list, "coop-mods 1") names `name` (its path under mods with '/') off: the
     first row for it, letters without case (as Longshot reads it). No list or no row: on (C #58: a mod switched off
@@ -470,15 +480,32 @@ def mod_list_off(mods_root, name):
     return default_off
 
 
-def find_characters(mod_dir, log=print):
-    """The Character Select mod among the mods the pack is made into: {"mod": its folder, "files":
-    {file number: [variants it has a model for]}, "heaps": {variant: {field: bytes}}, "numbers": {file:
-    stored number}, "colours": {"offset", "head"} or None}, or None. Looked for beside the pack (an emulator's load/<title id>) and in the mods
-    folder of a `contents/<title id>/<pack>` layout. A list that cannot be read is said and left out."""
+def mod_roots(mod_dir):
+    """The mods folders the pack at `mod_dir` is made beside: its parent (an emulator's load/<title id>, or Longshot 4's
+    <profile>/mods), and the mods folder of a `contents/<title id>/<pack>` layout."""
     here = os.path.abspath(mod_dir)
     roots = [os.path.dirname(here)]
     if os.path.basename(os.path.dirname(os.path.dirname(here))).lower() == "contents":
         roots.append(os.path.dirname(os.path.dirname(os.path.dirname(here))))
+    return roots
+
+
+def mod_switched_off(roots, root, name):
+    """Whether the mod folder `name` in `root` (one of mod_roots) is switched off: the Mods tab's list in the
+    `contents/<title id>/<pack>` layout (mod_list_off), the profile's profile.json for Longshot 4's <profile>/mods
+    (profile_mod_off). The one off test of the pack tool, so find_characters and charsel_native_wanted cannot drift
+    (row 530 round 2: charsel_native_wanted asked only the Mods tab)."""
+    if len(roots) > 1:
+        return mod_list_off(roots[1], f"contents/{os.path.basename(root)}/{name}" if root == roots[0] else name)
+    return os.path.basename(root).lower() == "mods" and profile_mod_off(root, name)
+
+
+def character_select_mods(mod_dir, log=None):
+    """(root, folder name, characters.json) of each Character Select mod (a characters.json of CHARACTERS_FORMAT for
+    CHARACTERS_MOD, its folder not starting with '-', '_' or '.') in mod_roots(mod_dir) that is switched on
+    (mod_switched_off), in order. `log`, when given, hears of the ones switched off and of a characters.json that
+    cannot be read."""
+    roots = mod_roots(mod_dir)
     for root in roots:
         try:
             names = sorted(os.listdir(root))
@@ -491,39 +518,54 @@ def find_characters(mod_dir, log=print):
             try:
                 with open(path, encoding="utf-8") as f:
                     doc = json.load(f)
-                if doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
-                    continue
-                if len(roots) > 1 and mod_list_off(roots[1], (f"contents/{os.path.basename(root)}/{name}"
-                                                             if root == roots[0] else name)):
-                    log(f"characters: {name} is switched off in the Mods tab: no character puppets from it")
-                    continue
-                files, numbers, names = {}, {}, {}
-                for row in doc["characters"]:
-                    if row.get("picker") and "number" in row and "name" in row:
-                        names[int(row["number"])] = str(row["name"])
-                    if "file" not in row:
-                        continue
-                    n = int(row["file"])
-                    have = [v for v in VARIANTS if os.path.isfile(os.path.join(
-                        root, name, "romfs", "Model", f"{character_project(v, n)}.Player_{v}.bfres.zs"))]
-                    if have:
-                        files[n], numbers[n] = have, int(row["number"])
-                heaps = {v: {k: int(doc["actor_heaps"][v][k]) for k in CHARACTER_HEAPS} for v in VARIANTS}
-                # The mod's colour routine for a puppet (optional): main's offset and its first 16 bytes, which
-                # the hook checks before it calls it (docs/puppet.md).
-                colours = None
-                if isinstance(doc.get("puppet_colours"), dict):
-                    c = doc["puppet_colours"]
-                    offset, head = int(c["offset"]), str(c["head"]).lower()
-                    if not 0 < offset < 1 << 32 or len(head) != 32 or any(ch not in "0123456789abcdef" for ch in head):
-                        raise ValueError("puppet_colours: offset and 32 hex digits of head wanted")
-                    colours = {"offset": offset, "head": head}
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                log(f"characters: {path} could not be read ({e}): no character puppets")
+            except (OSError, ValueError) as e:
+                if log:
+                    log(f"characters: {path} could not be read ({e}): no character puppets")
                 continue
-            if files:
-                return {"mod": name, "dir": os.path.join(root, name), "files": files, "heaps": heaps,
-                        "numbers": numbers, "names": names, "colours": colours}
+            if not isinstance(doc, dict) or doc.get("mod") != CHARACTERS_MOD or doc.get("format") != CHARACTERS_FORMAT:
+                continue
+            if mod_switched_off(roots, root, name):
+                if log:
+                    log(f"characters: {name} is switched off in the Mods tab: no character puppets from it")
+                continue
+            yield root, name, doc
+
+
+def find_characters(mod_dir, log=print):
+    """The Character Select mod among the mods the pack is made into: {"mod": its folder, "files":
+    {file number: [variants it has a model for]}, "heaps": {variant: {field: bytes}}, "numbers": {file:
+    stored number}, "colours": {"offset", "head"} or None}, or None. Looked for beside the pack (an emulator's load/<title id>) and in the mods
+    folder of a `contents/<title id>/<pack>` layout. A list that cannot be read is said and left out."""
+    for root, name, doc in character_select_mods(mod_dir, log):
+        path = os.path.join(root, name, CHARACTERS_FILE)
+        try:
+            files, numbers, names = {}, {}, {}
+            for row in doc["characters"]:
+                if row.get("picker") and "number" in row and "name" in row:
+                    names[int(row["number"])] = str(row["name"])
+                if "file" not in row:
+                    continue
+                n = int(row["file"])
+                have = [v for v in VARIANTS if os.path.isfile(os.path.join(
+                    root, name, "romfs", "Model", f"{character_project(v, n)}.Player_{v}.bfres.zs"))]
+                if have:
+                    files[n], numbers[n] = have, int(row["number"])
+            heaps = {v: {k: int(doc["actor_heaps"][v][k]) for k in CHARACTER_HEAPS} for v in VARIANTS}
+            # The mod's colour routine for a puppet (optional): main's offset and its first 16 bytes, which
+            # the hook checks before it calls it (docs/puppet.md).
+            colours = None
+            if isinstance(doc.get("puppet_colours"), dict):
+                c = doc["puppet_colours"]
+                offset, head = int(c["offset"]), str(c["head"]).lower()
+                if not 0 < offset < 1 << 32 or len(head) != 32 or any(ch not in "0123456789abcdef" for ch in head):
+                    raise ValueError("puppet_colours: offset and 32 hex digits of head wanted")
+                colours = {"offset": offset, "head": head}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log(f"characters: {path} could not be read ({e}): no character puppets")
+            continue
+        if files:
+            return {"mod": name, "dir": os.path.join(root, name), "files": files, "heaps": heaps,
+                    "numbers": numbers, "names": names, "colours": colours}
     return None
 
 
@@ -1891,13 +1933,59 @@ def make_stand_in_param(components, extra=()):
     return {"Components": comps}
 
 
-def build_stand_in(members, source, name, template=None):
+def ride_hit(members, components, name):
+    """A RIDE_HIT stand-in's own hit files: {member path: (bytes, the member it is cut from)}: its PhysicsParam and
+    ControllerSet (the source's target sensor chain only, RIDE_HIT_SENSORS) and its LifeParam (pvp_life). The
+    source's merged ActorParam components `components`."""
+    for key in ("SensorHitRef", "LifeRef"):
+        if ref_to_member(components.get(key)) not in members:
+            raise BuildError(f"{name}: its source's ActorParam has no {key} in the pack")
+    src = ref_to_member(components.get("PhysicsRef"))
+    if not src or src not in members:
+        raise BuildError(f"{name}: its source's ActorParam has no PhysicsRef in the pack")
+    cs_src = ref_to_member(_merged_chain(members, src).get("ControllerSetPath"))
+    if not cs_src or cs_src not in members:
+        raise BuildError(f"{name}: its source's physics param {src} has no ControllerSet in the pack")
+    cs = _merged_chain(members, cs_src)
+    own_cs = {k: cs[k] for k in RIDE_HIT_KEEP if k in cs}
+    for key, names in RIDE_HIT_SENSORS.items():
+        field = "AliasSensor" if key == "AliasSensorList" else "Name"
+        keep = [e for e in cs.get(key) or () if isinstance(e, dict) and e.get(field) in names]
+        if len(keep) != len(names):
+            raise BuildError(f"{name}: the ControllerSet {cs_src} has no {'/'.join(names)} in {key}")
+        own_cs[key] = keep
+    shapes = set()
+    for e in own_cs["RigidBodySensorNamePathAry"]:
+        s_src = ref_to_member(e.get("FilePath"))
+        if s_src not in members:
+            raise BuildError(f"{name}: {e.get('FilePath')} is not in the pack")
+        shapes.add(_merged_chain(members, s_src).get("ShapeName"))
+    own_cs["ShapeNamePathAry"] = [e for e in cs.get("ShapeNamePathAry") or ()
+                                  if isinstance(e, dict) and e.get("Name") in shapes]
+    if len(own_cs["ShapeNamePathAry"]) != len(shapes):
+        raise BuildError(f"{name}: the ControllerSet {cs_src} has no shape {'/'.join(sorted(map(str, shapes)))}")
+    phys_path, cs_path = body_paths(name)[:2]
+    own = {phys_path: (byml.dumps({"ControllerSetPath": _work_ref(cs_path)}), src),
+           cs_path: (byml.dumps(own_cs), cs_src)}
+    own.update(pvp_life(members, ref_to_member(components["LifeRef"]), name))
+    return own
+
+
+def build_stand_in(members, source, name, template=None, hit=None):
     """Returns (pack bytes, actor param bytes, member list) for one stand-in. With the impacts' AI
     `template`, a stand-in in STAND_IN_EFFECTS also gets its ELink user and an AI root that plays
-    its effect key once."""
-    doc = make_stand_in_param(flatten_actor_param(members, source),
-                              STAND_IN_EXTRA_COMPONENTS.get(name, ()))
+    its effect key once. `hit`: a RIDE_HIT stand-in's own hit files (ride_hit), so it can be hit."""
+    components = flatten_actor_param(members, source)
+    doc = make_stand_in_param(components, STAND_IN_EXTRA_COMPONENTS.get(name, ()))
     files = collect_members(members, doc)
+    if hit:
+        for path, (data, _) in hit.items():
+            files[path] = data
+            files.update(collect_members(members, byml.loads(data)))
+        files.update(collect_members(members, {"SensorHitRef": components["SensorHitRef"]}))
+        doc["Components"]["PhysicsRef"] = "?" + body_paths(name)[0]
+        doc["Components"]["SensorHitRef"] = components["SensorHitRef"]
+        doc["Components"]["LifeRef"] = "?" + pvp_life_path(ref_to_member(components["LifeRef"]), name)
     effect = STAND_IN_EFFECTS.get(name) if template is not None else None
     if effect:
         extra, comps = effect_files(template, name, effect[0], None, effect[1])
@@ -3709,7 +3797,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             log(f"{name}: no {source} in this romfs, left out")
             continue
         members = sarc.read(dicts.decompress(read(src)))
-        pack, ap, names = build_stand_in(members, source, name, fx_template)
+        hit = None
+        if name in RIDE_HIT:  # P3: her target sensor and a Life of her own (ride_hit)
+            try:
+                hit = ride_hit(members, flatten_actor_param(members, source), name)
+            except (BuildError, byml.BymlError) as e:
+                log(f"{name}: no hit sensor or Life ({e}): another player's horse cannot be hit")
+        pack, ap, names = build_stand_in(members, source, name, fx_template, hit)
         effect = name in STAND_IN_EFFECTS and fx_template is not None
         dst_rel = f"Pack/Actor/{name}.pack.zs"
         write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
@@ -3723,9 +3817,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             for path, data in effect_files(template, name, STAND_IN_EFFECTS[name][0], None,
                                            STAND_IN_EFFECTS[name][1])[0].items():
                 table.add_new(path, effect_entry(table, path, data, impact_members))
+        for path, (data, h_src) in (hit or {}).items():  # sized as the files they are cut from (chain_entry)
+            table.add_new(path, chain_entry(table, chain_paths(members, h_src), data, members))
         shots.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                       "param_size": ap_size, "members": names,
                       "effect": STAND_IN_EFFECTS[name][1] if effect else None})
+        if hit:
+            shots[-1]["hit"] = sorted(hit)
         log(f"{name}: {len(names)} files, {len(pack)} bytes -> {dst_rel}")
 
     for name, source in FIELD_STAND_INS:  # row 343 (listed with the shots: the hook's StandInsIn reads them there)
@@ -4041,6 +4139,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "form_swap": form_swap,   # (row 342: the form swap screen CoopFormSwap_00 made: form_swap_ui.py)
         "form_icons": icon_files,   # (row 342: the forms' pictures UI/Tex/Icon/CoopForm_<X>.bntx.zs: form_icons.py)
         "charsel_native": charsel_files,   # (co-op's own Characters tab: its files; [] with Character Select's own)
+        # (row 530: whether the tab was wanted, charsel_native_wanted: the kit makes the pack again when that changes,
+        # kit-paths.ps1 Get-PuppetPackHint. [] above is also a tab that could not be made, so the list cannot tell.)
+        "charsel_native_wanted": bool(charsel_native),
         "menu_keys": list(ui_pack.MENU_KEYS),   # (the lists above kept aside together: merge_tables, the kit's start)
         "source_sha256": {rel(romfs, p): hashlib.sha256(read(p)).hexdigest()
                           for p in (ai_path, gai_path, rs_path)},

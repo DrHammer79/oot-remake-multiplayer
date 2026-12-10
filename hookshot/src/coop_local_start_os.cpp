@@ -47,18 +47,44 @@ bool PortFreeHere(std::uint16_t port) {   // (WSAStartup done)
     return ok;
 }
 
+// Whether a builder holds the v4 profile's lock now (<profile>\.longshot.lock: build-core's ProfileLock takes it with
+// a whole-file lock until the builder ends). Only reads, as the kit's Test-KitV4ProfileHeld: no lock file, not held.
+bool ProfileHeld(const std::filesystem::path& profile) {
+    const HANDLE f = CreateFileW((profile / ".longshot.lock").c_str(), GENERIC_READ,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    OVERLAPPED at{};
+    bool held = false;
+    if (LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, MAXDWORD, &at)) {
+        UnlockFileEx(f, 0, MAXDWORD, MAXDWORD, &at);
+    } else {
+        held = GetLastError() == ERROR_LOCK_VIOLATION;
+    }
+    CloseHandle(f);
+    return held;
+}
+
 }  // namespace
 
-bool Offered(const std::optional<std::filesystem::path>& kit, const std::filesystem::path& game_dir) {
-    if (!kit || PlayerOf(game_dir) != 1) return false;
+bool Offered(const std::optional<std::filesystem::path>& kit, const std::filesystem::path& game_dir, const char* profile) {
+    if (!kit || ThisPlayer(game_dir, profile) != 1) return false;
+    const bool v4 = profile != nullptr && *profile != 0;
     std::error_code ec;
-    if (std::filesystem::exists(game_dir / "coop-player.ini", ec)) return false;   // (a Nucleus Co-op instance)
+    const std::filesystem::path own = v4 ? std::filesystem::path(profile) / "squadala" : game_dir;
+    if (std::filesystem::exists(own / "coop-player.ini", ec)) return false;   // (a Nucleus Co-op instance)
     return std::filesystem::is_regular_file(*kit / "scripts" / kScript, ec) &&
            std::filesystem::is_regular_file(*kit / "scripts" / "local-coop.ps1", ec);
 }
 
-std::vector<int> RunningPlayers(const std::filesystem::path& game_dir) {
+std::vector<int> RunningPlayers(const std::filesystem::path& game_dir, const char* profile) {
     std::vector<int> out;
+    if (profile != nullptr && *profile != 0) {   // (v4: the players are profiles of one program and game folder)
+        for (int p = 2; p <= 9; ++p) {
+            if (ProfileHeld(ProfileOf(std::filesystem::path(profile), p))) out.push_back(p);
+        }
+        return out;
+    }
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return out;
     PROCESSENTRY32W e{};
@@ -127,7 +153,7 @@ bool Launch(const std::string& command_line, const std::string& in_job_line) {
                                    CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, nullptr,
                                    nullptr, &si, &pi);
     if (!ok) {   // (a job that does not allow breaking away: started inside it)
-        if (!in_job_line.empty()) cmd = Wide(in_job_line);   // (row 446: no restart from inside the job)
+        if (!in_job_line.empty()) cmd = Wide(in_job_line);   // (row R2: -KeepHost, game 1 never closed from inside the job)
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
                             nullptr, nullptr, &si, &pi)) {
             return false;
@@ -140,10 +166,10 @@ bool Launch(const std::string& command_line, const std::string& in_job_line) {
 
 #else
 
-bool Offered(const std::optional<std::filesystem::path>&, const std::filesystem::path&) {
+bool Offered(const std::optional<std::filesystem::path>&, const std::filesystem::path&, const char*) {
     return false;
 }
-std::vector<int> RunningPlayers(const std::filesystem::path&) {
+std::vector<int> RunningPlayers(const std::filesystem::path&, const char*) {
     return {};
 }
 std::uint16_t FreePort() {

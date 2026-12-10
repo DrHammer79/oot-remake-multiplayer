@@ -142,8 +142,29 @@ float YawDegrees(const Rows& rows) {
     return static_cast<float>(std::atan2(rows[2], rows[8]) * 180.0 / 3.14159265358979323846);
 }
 
+FoeMiss FoeMissWhy(std::optional<std::int32_t> life_before, bool guard_on) {
+    if (life_before && *life_before <= 0) {
+        return FoeMiss::downed;
+    }
+    return guard_on ? FoeMiss::guard : FoeMiss::no_damage;
+}
+
 std::optional<proto::PvpHurt> HurtOf(const FoeHit& h) {
-    if (h.player == 0 || h.player > proto::kMaxPlayers || h.amount <= 0) {
+    if (h.player == 0 || h.player > proto::kMaxPlayers) {
+        return std::nullopt;
+    }
+    if (h.miss) {
+        if (*h.miss != FoeMiss::guard) {
+            return std::nullopt;
+        }
+        proto::PvpHurt guarded;
+        guarded.attacker = h.player;
+        guarded.amount = 0;
+        guarded.life = std::clamp<std::int32_t>(h.life_after.value_or(0), 0, proto::kMaxPvpLife);
+        guarded.flags = proto::pvp_hurt::guarded;
+        return guarded;
+    }
+    if (h.amount <= 0) {
         return std::nullopt;
     }
     proto::PvpHurt hurt;
@@ -154,12 +175,42 @@ std::optional<proto::PvpHurt> HurtOf(const FoeHit& h) {
     return hurt;
 }
 
+HitStatus HitStatusOf(std::string_view enemy, std::int32_t verb) {
+    constexpr std::int32_t kBasicAttack = 112;  // (the breath of the Freezard and the Dodongo)
+    if (enemy == "Enemy_Wolfos_White" || (enemy == "Enemy_Freezard" && verb == kBasicAttack)) {
+        return HitStatus::frozen;
+    }
+    if (enemy == "Enemy_TorchSlug" || (enemy == "Enemy_Dodongo" && verb == kBasicAttack)) {
+        return HitStatus::burning;
+    }
+    return HitStatus::none;
+}
+
+std::string_view HitStatusName(HitStatus s) {
+    switch (s) {
+    case HitStatus::none: return "none";
+    case HitStatus::frozen: return "frozen";
+    case HitStatus::burning: return "burning";
+    }
+    return "?";
+}
+
 std::string FoeHitLine(const FoeHit& h, std::string_view kind) {
     char strength[16];
     std::snprintf(strength, sizeof strength, "%#x", h.strength);
     return "form foe: P" + std::to_string(h.player) + "'s " + (kind.empty() ? std::string("form") : std::string(kind)) +
            " hit our " + (h.on_form ? "form" : "Link") + ": " + std::to_string(h.amount) + " quarters, strength " +
            strength + ", life " + (h.life_after ? std::to_string(*h.life_after) : std::string("not read"));
+}
+
+std::string FoeMissLine(const FoeHit& h, std::string_view kind) {
+    const char* why = !h.miss                         ? "no damage"
+                      : *h.miss == FoeMiss::downed    ? "downed"
+                      : *h.miss == FoeMiss::guard     ? "guard"
+                                                      : "no damage";
+    return "form foe: P" + std::to_string(h.player) + "'s " + (kind.empty() ? std::string("form") : std::string(kind)) +
+           " touched our " + (h.on_form ? "form" : "Link") + ": sum " + std::to_string(std::min(h.amount, 0)) + " (" +
+           why + ")";
 }
 
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
@@ -426,6 +477,47 @@ float GapBoundM(float native_mps) {
 
 bool RepeatsEachFrame(std::int32_t verb, const Loco& kind, std::string_view variant) {
     return variant.empty() && !kind.hop && verb != 0 && (verb == kind.walk || verb == kind.run);
+}
+
+bool IsScreamAsk(std::string_view enemy, const proto::FormMove& move) {
+    const bool screamer = (enemy.starts_with("Enemy_ReDead") || enemy.starts_with("Enemy_Gibdo")) &&
+                          enemy.find("_Dictionary") == std::string_view::npos;
+    return screamer && move.variant == kScreamVariant;
+}
+
+ScreamReach ScreamReaches(const Place& copy, const std::optional<Rows>& rows, const Place& link) {
+    const float dx = link[0] - copy[0], dy = link[1] - copy[1], dz = link[2] - copy[2];
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+        return ScreamReach::unknown;
+    }
+    const float flat = std::sqrt(dx * dx + dz * dz);
+    if (flat > kScreamReachM) {
+        return ScreamReach::far;
+    }
+    if (std::fabs(dy) > kScreamHighM) {
+        return ScreamReach::other_floor;
+    }
+    if (!RowsUsable(rows) || flat < 0.01f) {
+        return ScreamReach::in;
+    }
+    const float fx = (*rows)[2], fz = (*rows)[8];
+    const float fl = std::sqrt(fx * fx + fz * fz);
+    if (!(fl > 1e-4f)) {
+        return ScreamReach::in;
+    }
+    const float cosine = (fx * dx + fz * dz) / (fl * flat);
+    return cosine >= std::cos(kScreamAngleDeg * 3.14159265f / 180.0f) ? ScreamReach::in : ScreamReach::behind;
+}
+
+std::string_view ScreamReachName(ScreamReach r) {
+    switch (r) {
+    case ScreamReach::in: return "in its reach";
+    case ScreamReach::far: return "too far (over 5.5 m)";
+    case ScreamReach::other_floor: return "on another floor (over 2.5 m up or down)";
+    case ScreamReach::behind: return "outside its front (over 45 degrees)";
+    case ScreamReach::unknown: return "place unknown";
+    }
+    return "?";
 }
 
 Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m) {

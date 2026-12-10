@@ -340,6 +340,48 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(pm.with_column(out, pages, log=said.append), out)
         self.assertEqual(len(said), 1)
 
+    def test_owner8_the_lists_card_a_plain_copy_of_the_system_pages_card_picture_round_the_rows(self):
+        # owner8: the card was the System page's, drawn through its capture (PaSystemController_00's C_Base_00 /
+        # P_Base_00), which the menus' fit on a window narrower than 16:9 does not scale as the rows: add_card copies
+        # its picture P_BG_00 (with its textures) into the System layout, the root's first child, hidden, at card_rect
+        from puppet_pack import snail_layout, snail_uiedit, zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        said = []
+        base = pm.with_column(pm._system_layout(common[pm.SYSTEM_LAYOUT]), common[pm.PAGES_LAYOUT], log=said.append)
+        out = pm.with_card(base, common[pm.CARD_LAYOUT], log=said.append)
+        self.assertEqual(said, [])
+        ed = snail_uiedit.Editor(snail_layout.Layout(out))
+        self.assertTrue(ed.validate())
+        self.assertEqual(ed.names()[:3], ["RootPane", pm.CARD, pm.COLUMN])
+        v = ed.pane(pm.CARD)
+        self.assertFalse(v.visible)
+        x, y, w, h = pm.card_rect()
+        self.assertEqual((v.pos, v.size, v.scale), ((x, y), (w, h), (1.0, 1.0)))
+        src = snail_uiedit.Editor(snail_layout.Layout(common[pm.CARD_LAYOUT]))
+        texs = lambda e, name: sorted(t.ptr[0x8].text for q in e.clone(name, name + "_t").passes
+                                      for t in q.ptr[0x0].items if t is not None and 0x8 in t.ptr)
+        self.assertEqual(texs(ed, pm.CARD), texs(src, pm.CARD_SOURCE))
+        self.assertNotIn("_CapturePane_2", texs(ed, pm.CARD))
+        colour = lambda e, name: [snail_uiedit.palette(e.lay)[i]
+                                  for i in e.dict_items(0x40)[e.pane(name).material][1].get("<6I", 0x18)]
+        self.assertEqual(colour(ed, pm.CARD), colour(src, pm.CARD_SOURCE))
+        alpha = lambda e, name: bytes(e.lay.root.ptr[0x1E8].items[e.pane(name).alpha_index].buf[:20])
+        self.assertEqual(alpha(ed, pm.CARD), alpha(src, pm.CARD_SOURCE))
+        # (every pane the base had keeps its colours: the palette only grew at its end)
+        old = snail_uiedit.Editor(snail_layout.Layout(base))
+        for name in old.names():
+            if old.pane(name).material != 0xFFFF:
+                self.assertEqual(colour(ed, name), colour(old, name), name)
+        self.assertEqual(snail_layout.build(snail_layout.Layout(out)), out)
+        self.assertEqual(ui_pack.part_layouts(out), ui_pack.part_layouts(base))
+        with self.assertRaises(pm.PauseMenuError):   # (once only)
+            pm.add_card(out, common[pm.CARD_LAYOUT])
+        # the module shows this pane and, with it found, never the captured card
+        src_cpp = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src",
+                                    "coop_pause_tab_module.cpp"), encoding="utf-8").read()
+        self.assertIn('PaneIn(ctx, part, "%s")' % pm.CARD, src_cpp)
+
     def test_real_files(self):
         from puppet_pack import zs
         dicts = zs.Dicts.from_romfs(GAME)

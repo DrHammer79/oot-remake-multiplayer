@@ -806,15 +806,75 @@ TEST_CASE("rando: a guest restarted on the host's seed is not told to restart ag
     CHECK(rando.TakeLines() == std::vector<std::string>{SwitchLine(false)});
 }
 
+TEST_CASE("rando: Longshot 4's game file (the profile's .nup) is the game, before any romfs (design-v4-kit-mods-p2b)") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
+    World w;
+    const fs::path nup = w.base / "profile" / "OoT 1.1.1.NUP";
+    Put(nup, "package");
+    CHECK(FindGame("", w.base, nup) == nup);                       // v4: the .nup, though <game>\romfs is there (B2)
+    CHECK(FindGame("", w.base / "a" / "b", nup) == nup);           // v4: no romfs at all
+    CHECK_FALSE(FindGame("", w.base / "a" / "b", w.base / "gone.nup"));   // the profile's file is missing
+    CHECK(FindGame("", w.base, w.base / "gone.nup") == w.game);    // (missing: the old places still count)
+    CHECK(FindGame("", w.base, {}) == w.game);                     // v3: no game file, romfs as before
+    // A named place: a game folder, or a .nup/.nx file; anything else is said, not passed over.
+    CHECK(FindGame(CoopMods::ToUtf8(nup), w.base / "a" / "b") == nup);
+    const fs::path nx = w.base / "game.nx";
+    Put(nx, "package");
+    CHECK(FindGame(CoopMods::ToUtf8(nx), w.base, nup) == nx);       // the setting comes before the profile's file
+    const fs::path txt = w.base / "game.txt";
+    Put(txt, "text");
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(txt), w.base, nup));
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(w.base / "missing.nup"), w.base, nup));
+    CHECK(BuildArgs("s.ootrr", nup, "C:/mods", "randomizer-ab")[2] == CoopMods::ToUtf8(nup));   // verbatim to ootrr build
+
+    // The whole build on v4: no romfs, the .nup goes to ootrr build.
+    std::error_code ec;
+    fs::remove_all(w.game, ec);
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando::Hooks hooks = w.Hooks();
+    hooks.game_file = nup;
+    Rando rando(loader, hooks);
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.ootrr)));
+    REQUIRE(loader.Set(kFolder, "seed", "NUP1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    CHECK(w.runs[1].find(L"OoT 1.1.1.NUP") != std::wstring::npos);
+    CHECK(On(loader, "randomizer-NUP1"));
+}
+
+TEST_CASE("rando: Longshot 4 with no game file says where the .nup comes from") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;
+    World w;
+    std::error_code ec;
+    fs::remove_all(w.game, ec);
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando::Hooks hooks = w.Hooks();
+    hooks.squadala_home = w.base / "squadala";
+    hooks.game_file = w.base / "gone.nup";
+    Rando rando(loader, hooks);
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.ootrr)));
+    REQUIRE(loader.Set(kFolder, "seed", "NUP2"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    CHECK(rando.Status().find("your game file (the .nup in Squadala's profile) is not there") != std::string::npos);
+    CHECK(w.runs.empty());   // found before OOTRR runs at all
+    CHECK_FALSE(On(loader, "randomizer-NUP2"));
+}
+
 TEST_CASE("rando: the kit's own OOTRR and game files are found with no setting") {
     if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
     World w;
     Put(w.base / "tools" / "ootrr" / OotrrName(), "MZ");  // where the kit's build puts it (hookshot\OOTRR.txt)
     CHECK(FindOotrr("", w.base, w.mods) == w.base / "tools" / "ootrr" / OotrrName());
-    CHECK(FindGameFolder("", w.base) == w.game);  // <game>\romfs, unpacked by the kit's build
-    CHECK(FindGameFolder("", w.base / "bin") == w.game);  // the program in <game>/bin
-    CHECK_FALSE(FindGameFolder("", w.base / "a" / "b"));
-    CHECK_FALSE(FindGameFolder(CoopMods::ToUtf8(w.base / "elsewhere"), w.base));  // a wrong setting is not passed over
+    CHECK(FindGame("", w.base) == w.game);  // <game>\romfs, unpacked by the kit's build
+    CHECK(FindGame("", w.base / "bin") == w.game);  // the program in <game>/bin
+    CHECK_FALSE(FindGame("", w.base / "a" / "b"));
+    CHECK_FALSE(FindGame(CoopMods::ToUtf8(w.base / "elsewhere"), w.base));  // a wrong setting is not passed over
     CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
     loader.Start();
     Rando rando(loader, w.Hooks());
@@ -825,6 +885,79 @@ TEST_CASE("rando: the kit's own OOTRR and game files are found with no setting")
     REQUIRE(w.runs.size() == 2);
     CHECK(w.runs[1].find(L"romfs") != std::wstring::npos);  // the kit's game files, passed to ootrr build
     CHECK(On(loader, "randomizer-KIT1"));
+}
+
+namespace {
+// LONGSHOT_PROFILE for one test (put back after)
+struct ProfileEnvR {
+    std::string before;
+    bool had = false;
+    explicit ProfileEnvR(const char* value) {
+        if (const char* b = std::getenv(CoopProfileMods::kProfileEnv)) {
+            had = true;
+            before = b;
+        }
+        Set(value);
+    }
+    ~ProfileEnvR() { Set(had ? before.c_str() : nullptr); }
+    static void Set(const char* value) {
+#ifdef _WIN32
+        _putenv_s(CoopProfileMods::kProfileEnv, value != nullptr ? value : "");
+#else
+        if (value != nullptr) setenv(CoopProfileMods::kProfileEnv, value, 1); else unsetenv(CoopProfileMods::kProfileEnv);
+#endif
+    }
+};
+}  // namespace
+
+TEST_CASE("rando: Longshot 4 finds OOTRR in Squadala home's tools/ootrr after the game folder's (design-v4-kit-mods P2)") {
+    World w;
+    const fs::path sq = w.base / "Squadala";
+    // v3 (no Squadala home): the game folder's, else the control folder's; Squadala home is not looked at.
+    Put(sq / "tools" / "ootrr" / OotrrName(), "MZ");
+    CHECK_FALSE(FindOotrr("", w.base, w.mods));
+    // v4: Squadala home's
+    CHECK(FindOotrr("", w.base, w.mods, sq) == sq / "tools" / "ootrr" / OotrrName());
+    // before the control folder's
+    Put(w.mods / kFolder / OotrrName(), "MZ");
+    CHECK(FindOotrr("", w.base, w.mods, sq) == sq / "tools" / "ootrr" / OotrrName());
+    // after the game folder's
+    Put(w.base / "tools" / "ootrr" / OotrrName(), "MZ");
+    CHECK(FindOotrr("", w.base, w.mods, sq) == w.base / "tools" / "ootrr" / OotrrName());
+    // a setting still wins and is not passed over
+    CHECK_FALSE(FindOotrr(CoopMods::ToUtf8(w.base / "nowhere.exe"), w.base, w.mods, sq));
+    // v4 missing text: the v4 start's status file and words (no Update.bat)
+    std::string text = OotrrMissingText(w.base, sq);
+    CHECK(text.find("in Squadala's folder") != std::string::npos);
+    CHECK(text.find("Start Squadala.bat") != std::string::npos);
+    CHECK(text.find("Update.bat") == std::string::npos);
+    Put(sq / "tools" / kOotrrStatusFile, "failed v0.7.3: the download failed\n");
+    CHECK(OotrrMissingText(w.base, sq).find("the kit's last setup failed v0.7.3: the download failed") != std::string::npos);
+    CHECK(OotrrMissingText(w.base).find("beside the game") != std::string::npos);   // (v3 unchanged)
+}
+
+TEST_CASE("rando: Longshot 4 reads the puppet pack from <profile>/mods/coop-puppet, v3 from contents/... (P2)") {
+    World w;
+    const fs::path rsdb = fs::path("romfs") / "RSDB" / "ActorInfo.Product.rstbl.byml.zs";
+    Put(w.mods / "coop-puppet" / rsdb, "game rows + CoopPuppet rows");
+    {
+        ProfileEnvR v3(nullptr);
+        CHECK(PackActorTables(w.mods).empty());   // (v3: the pack is under contents/0400486024DEC000)
+    }
+    {
+        ProfileEnvR v4(CoopMods::ToUtf8(w.base).c_str());
+        CHECK(PackActorTables(w.mods) == std::vector<std::string>{"ActorInfo.Product.rstbl.byml.zs"});
+        // the pack's own row is not "another mod's" table: the v4 row name "coop-puppet" is the pack
+        // (v4 always reads the list: the game's indexing order is given; the pack is a row of its own there)
+        const std::vector<CoopMods::Row> rows;
+        const std::vector<std::string> indexed{"coop-puppet"};
+        CHECK_FALSE(OutsideActorRows(w.mods, rows, &indexed));
+        Put(w.mods / "other" / rsdb, "other rows");
+        const std::vector<std::string> both{"coop-puppet", "other"};
+        const auto outside = OutsideActorRows(w.mods, rows, &both);
+        REQUIRE(outside);
+        CHECK(outside->first == "other");
+    }
 }
 
 TEST_CASE("rando: a missing OOTRR names the kit's last setup failure and Update.bat") {

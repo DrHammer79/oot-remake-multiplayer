@@ -219,10 +219,10 @@ std::string SeedSettings(std::string_view seed_file_text);
 bool SeedShops(std::string_view seed_file_text);
 // Whether a seed file (.ootrr, JSON) places Silver Rupees as items ("Silver Rupee (<room>)": OOTRR's
 // shuffle_silver_rupees, on in a pasted settings string). OOTRR 0.8.2 makes such a seed but cannot build it ("chest ...
-// Silver Rupee not found in the scenes"; 0.9.0 has the same check, slice/silver.rs), so the build is not tried and
+// Silver Rupee not found in the scenes"; 0.9.0 and 0.9.1 too, slice/silver.rs), so the build is not tried and
 // SilverRupeesLine says what to change.
 bool SeedSilverRupees(std::string_view seed_file_text);
-// Whether a seed file (.ootrr, JSON) shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle, on in full_open):
+// Whether a seed file (.ootrr, JSON) shuffles the adult trade items (OOTRR 0.9.0+ adult_trade_shuffle, on in full_open):
 // a "placements" value is an adult trade item after the Pocket Egg ("Pocket Cucco" ... "Claim Check"), which only that
 // setting puts in the pool (with it off the trade chain is the game's and no trade spot or item is listed). OOTRR then
 // settles the trade quest's step itself (open_world/trade_shuffle.rs settle: the item that is out, else the earliest
@@ -312,7 +312,7 @@ std::optional<std::string> OutsideSizeTable(const std::filesystem::path& mods_ro
 // hand; left as it was). No rule line reads as "merged" (an older kit); any other rule is not trusted. `rule`, when
 // given, gets it.
 inline constexpr const char* kMergedFile = "coop-merged.txt";
-inline constexpr const char* kPackFolder = "contents/0400486024DEC000/coop-puppet";
+inline constexpr const char* kPackFolder = CoopProfileMods::kPackV3;   // (v3's row name; the code uses PackName())
 std::string Fnv64Hex(std::string_view bytes);
 bool MergedByKit(const std::filesystem::path& mods_root, std::string_view mod, std::string* rule = nullptr);
 // The RSDB tables the puppet pack adds rows to (ActorInfo, GameActorInfo: CoopPuppet_*, ...), file names in its
@@ -371,20 +371,27 @@ int RunProgram(const std::filesystem::path& program, const std::vector<std::stri
 
 // OOTRR's program name on this system: ootrr.exe (Windows) or ootrr.
 const char* OotrrName();
-// Where OOTRR is: the "ootrr" setting when set, else <game>\tools\ootrr (where the kit puts it, hookshot\OOTRR.txt)
-// or <mods>\oot-remake-randomizer.
-// Where the game's extracted files are: the "game_folder" setting when set, else OOT_ROMFS, else <game>\romfs (the
-// files the kit's build unpacked: OOTRR only reads them). A folder counts when it has Pack and System.
+// Where OOTRR is: the "ootrr" setting when set, else <game>\tools\ootrr (where the v3 kit puts it, hookshot\OOTRR.txt),
+// else <squadala_home>\tools\ootrr (Longshot 4: the v4 start's place, design-v4-kit-mods P2/P3; empty on v3), else
+// <mods>\oot-remake-randomizer.
+// Where the game is for ootrr build (a folder or a file; design-v4-kit-mods-p2b): the "game_folder" setting when set,
+// else OOT_ROMFS (a named place is that place or none: never passed over), else Longshot 4's game file (game_file: the
+// .nup of Squadala's profile, profile.json "game"; empty on v3), else <game>\romfs or <game>\..\romfs (the files the
+// v3 kit's build unpacked). A folder counts when it has Pack and System; a named file when it ends .nup or .nx (any
+// case); game_file when it is an existing file (OOTRR checks the package itself and says "game: <why>"). OOTRR only reads.
 std::optional<std::filesystem::path> FindOotrr(const std::string& setting, const std::filesystem::path& game_dir,
-                                               const std::filesystem::path& mods_root);
-std::optional<std::filesystem::path> FindGameFolder(const std::string& setting, const std::filesystem::path& game_dir);
-// The kit's last OOTRR setup result, beside the game: <game>\tools\ootrr-setup.txt ("ok <release>" or
+                                               const std::filesystem::path& mods_root,
+                                               const std::filesystem::path& squadala_home = {});
+std::optional<std::filesystem::path> FindGame(const std::string& setting, const std::filesystem::path& game_dir,
+                                              const std::filesystem::path& game_file = {});
+// The kit's last OOTRR setup result, beside the game: <game>\tools\ootrr-setup.txt (v4: <squadala_home>\tools\, "ok <release>" or
 // "failed <release>: <why>", kit-paths.ps1 Install-KitOotrr / build.sh).
 inline constexpr const char* kOotrrStatusFile = "ootrr-setup.txt";
 // What the tab and the chat say when the kit's OOTRR is not beside the game: why the kit's last setup failed when it
 // wrote that down (a player who never saw the start window's line, Velvet 2026-11-19), and what to do: close the game,
 // run Update.bat (it repairs the game's co-op parts), or start the kit.
-std::string OotrrMissingText(const std::filesystem::path& game_dir);
+// Longshot 4 (`squadala_home` set): the status file and the words are the v4 start's (Start Squadala sets it up).
+std::string OotrrMissingText(const std::filesystem::path& game_dir, const std::filesystem::path& squadala_home = {});
 
 // What to do about a failed `ootrr build`, from its output: game files of another version than 1.1.1 (OOTRR says
 // "the game folder has no ...") say so plainly; anything else is empty (the caller gives the exit code).
@@ -470,6 +477,12 @@ public:
         // Row 288: whose Characters tab code this game holds (its exefs_patches.txt; coop_pause_tab.h
         // SnailCodeBuiltIn / CharselCodeBuiltIn). Asked once, at Start. Empty: none.
         std::function<CharactersCode()> characters_code;
+        // Longshot 4: Squadala home (two folders above the module home <version>\squadala), where the v4 start keeps
+        // OOTRR (tools\ootrr) and its setup result. Empty: v3 (the game folder's tools\ootrr).
+        std::filesystem::path squadala_home;
+        // Longshot 4 only: the game file of Squadala's profile (profile.json "game", the player's .nup), which ootrr build
+        // reads in place (FindGame). Empty: v3 (<game>\romfs).
+        std::filesystem::path game_file;
     };
     Rando(CoopMods::Loader& loader, Hooks hooks);
     ~Rando();  // waits for a build that runs
@@ -527,6 +540,7 @@ public:
 private:
     Want Wanted(bool* seed_locked) const;
     void Check();                         // settings -> Plan -> act (a setting's thread)
+    std::string switch_said_;             // Switch: the last plan it acted on and said (under mutex_), said once
     void Switch(const Plan& plan);        // the list's switches for a plan that builds nothing
     void Work(Plan plan, Want want);      // the worker: builds until the settings stop changing
     void Build(const Plan& plan, const Want& want);

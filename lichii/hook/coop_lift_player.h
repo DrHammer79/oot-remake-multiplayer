@@ -16,12 +16,12 @@
 //   Link's own lifter picks it up, carries it and throws or sets it down with the game's Ruto set (Player AS:
 //   Lift_Ready_Ruto, Lift_Up_Ruto, Pose_Ruto / _Run / _Caution, Lift_Put_Ruto, Lift_Throw_Ruto).
 // - The carried Link's pose: Ruto's own carried pose (her clip Act_LiftRest_Wait). While lifted, the lifted game
-//   sends kCarriedPose ("Eaten") as its Link's animation (CarriedAnimation), so every copy of it plays that
-//   command. On a young copy built with --puppet-liftable, "Eaten" plays Ruto's clip retargeted on Link's skeleton
-//   (the copy's own AS root, tools/puppet_pack/asb_carry.py); where that AS could not be made, the copy plays
-//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen is held in the same
-//   "Eaten" on its slot 0 while carried (lift-anim-0131, coop_carried_pose.h: its own action AI's Fall / Slide are
-//   skipped, as the downed lying pose); solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
+//   sent kCarriedPose ("Eaten") as its Link's animation, so every copy of it played that command (on a young copy
+//   built with --puppet-liftable, Ruto's clip retargeted on Link's skeleton: tools/puppet_pack/asb_carry.py).
+//   design-carry-free-actions P2/P3: no more. Held in the hands our Link stays in the game's own Wait (HeldVerb) and
+//   uses its items, sword and shield; its samples carry what it really plays, and every game knows it is carried by
+//   the lift state (CoopPuppet::PlayerLifted). Older builds still send "Eaten" (ShownCommand shows it as the stand).
+//   Solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
 // - The lifter's game sees the lift on the copy: the game raised it kRiseM over the place the director drew
 //   it, within kReachM of our Link, kRiseFrames frames running, while our own Link's main animation slot plays a
 //   lift (OurLinkLifts: a copy raised by anything else, a rising platform under a --puppet-body copy, a step, our
@@ -52,6 +52,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -101,9 +103,60 @@ inline constexpr std::int32_t kJumpAttack = 114;
 // Row 461 (design-fix-460-461): main: PreAbyss (coop_dbno_body.h:199 verb::kPreAbyss), the game's void-out reaction
 // (AI node ExecutePlayerReactionPreAbyss: it asks the DmF_SY_FallDown event within 180 timer units).
 inline constexpr std::int32_t kPreAbyss = 156;
+// design-carry-free-actions P1 (owner 12-07: "let them do free actions like shooting their slingshot or boomerang or any
+// equipment while being carried, they just can't move"): the main-slot verbs a held Link's own AI may ask (romfs
+// Player_Base AI/Player.scheduler.*; dump/main.plain ActionVerb enum at 0x3eea566, empty entries skipped).
+inline constexpr std::int32_t kHookshotShoot = 5;
+inline constexpr std::int32_t kCrouch = 12;     // the shield (R / ZR)
+inline constexpr std::int32_t kLand = 32;
+inline constexpr std::int32_t kWait = 40;
+inline constexpr std::int32_t kLockOnWait = 65;
+inline constexpr std::int32_t kLockOnMove = 66;
+inline constexpr std::int32_t kBasicAttack = 112;
+inline constexpr std::int32_t kChargeAttack = 119;
+inline constexpr std::int32_t kRangedAttack = 121;  // slingshot, boomerang, nut, first-person aim
+inline constexpr std::int32_t kPlayMusic = 235;
+inline constexpr std::int32_t kUseItem = 238;
 }  // namespace verb
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
+
+// fix-carry-hookshot-pull (design-carry-free-actions N6, option b): the hook's state, read with the game's own query.
+// The pull is inside HookshotShoot 5 (romfs Player_Base/Child AI/Player.action.hookshotshoot.module.ainb): node 19
+// QueryEquipmentUserTryGetHookshotHookState gives State, and the S32 selector node 4 runs case 3 as ExecutePlayerClimb
+// (ClimbType 3, MainActionStatus 148): Link is pulled to where the hook bit. Read from the game's code (build
+// e0f3ccfaf50065ae; reports/main.flat, the same text words as dump/main.plain): the query's getName main+0x29f3250 sits
+// in vtable main+0x4a81fa0 at the place QueryEquipmentUserIsEquipStateDrawnAny's has 0x29f20c0; slot 34 of that
+// vtable (QueryEquipmentUserIsEquipStateDrawnAny's calc 0x29f1f90) is main+0x29f3180: EquipmentUser = main+0x7f7690
+// ([[actor+0x270]+0x200]), then main+0x2e00b00(EquipmentUser, s32* state) answers bool (w0 bit 0) and writes the state
+// (byte +0xde of the hook's record, found by the equipped hookshot's name).
+namespace hook_state {
+inline constexpr std::uint64_t kTryGet = 0x2e00b00;          // main+: bool (EquipmentUser*, s32* out)
+inline constexpr std::uint64_t kActorComponents = 0x270;     // actor+: the component table (main+0x7f7690)
+inline constexpr std::uint64_t kComponentEquipmentUser = 0x200;  // table+: EquipmentUser (main+0x7f7698)
+inline constexpr std::int32_t kDone = 0;       // node 4 case 0: the shot is over (result success)
+inline constexpr std::int32_t kFlying = 2;     // case 2: the hook out, the aim/shoot animations
+inline constexpr std::int32_t kPull = 3;       // case 3: bit a target: ExecutePlayerClimb pulls Link to it
+inline constexpr std::int32_t kHitThing = 4;   // case 4: hit a thing (QueryHookshotIsHitEntity: drawn to Link)
+}  // namespace hook_state
+// Read the hook state this frame: only while carried (in the hands, not thrown) and our Link's main verb is the shot.
+inline constexpr bool HookStateWanted(bool carried, std::optional<std::int32_t> main_verb) {
+    return carried && main_verb.has_value() && *main_verb == verb::kHookshotShoot;
+}
+// Our hookshot pulls our Link now: its own verb is the shot and the hook bit a target (state 3).
+inline constexpr bool HookPulls(std::optional<std::int32_t> main_verb, std::optional<std::int32_t> state) {
+    return main_verb.has_value() && *main_verb == verb::kHookshotShoot && state.has_value() &&
+           *state == hook_state::kPull;
+}
+inline const char* HookStateText(std::int32_t state) {
+    switch (state) {
+    case hook_state::kDone: return "the shot is over";
+    case hook_state::kFlying: return "the hook flies";
+    case hook_state::kPull: return "the hook bit a target: the game pulls our Link to it (the carry is freed)";
+    case hook_state::kHitThing: return "the hook hit a thing (drawn to our Link; the carry stays)";
+    default: return "other (the game's failure branch)";
+    }
+}
 
 // What our Link's own lift is doing, from its action verbs.
 enum class OurLift : std::uint8_t {
@@ -213,15 +266,11 @@ inline bool OurLinkLifts(const std::optional<std::string_view>& animation) {
     return has("lift") || has("carry") || has("pose_ruto");  // Pose_Ruto: Link's own carry of Ruto
 }
 
-// The carried Link's pose on every copy (see the top): the AS command "Eaten" from frame 0 at rate 1 (the director
-// sets the frame once and plays on at the rate, so the loop runs, not frame 0 held). On a young copy's own carry
-// AS its clips are Ruto's Act_LiftRest_Wait; else Link's own Eaten_F / Eaten_B (Player_Child_01_Animation).
-// UNKNOWN in game: that it plays so (docs/native-puppets.md, phase 3 probes, UNKNOWN 7).
+// The carried mark older builds send as a carried Link's animation (see the top). design-carry-free-actions P3: this
+// build never sends it (the P2 rule SendsCarriedMark and CarriedAnimation are gone): held, thrown or landed, our
+// Link's samples carry what it really plays, and every game knows a carried player by the lift state
+// (CoopPuppet::PlayerLifted). Kept only so an older build's mark is shown as the game's stand (ShownCommand).
 inline constexpr std::string_view kCarriedPose = "Eaten";
-inline constexpr float kCarriedRate = 1.0f;  // played on (looped)
-inline proto::Animation CarriedAnimation() {
-    return proto::Animation{std::string(kCarriedPose), 0.0f, kCarriedRate};
-}
 
 // The input-off answer at `now_us` for the stamp the lift's frame left (0: off).
 inline bool InputOffFresh(std::uint64_t stamp_us, std::uint64_t now_us) {
@@ -424,6 +473,35 @@ inline Vec3 ThrowVector(const Vec3& game, const Vec3& measured) {
     const float heading = std::sqrt(measured[0] * measured[0] + measured[2] * measured[2]);
     if (flat < kThrowVectorMinFlat || heading < kThrowHeadingMinSpeed) return game;
     return Vec3{measured[0] / heading * flat, game[1], measured[2] / heading * flat};
+}
+// interactions-smooth P5 (design 6, Phase 5): the throw's ORIGIN. The carrier's game throws its copy of us from ITS
+// Link's hands at the let-go (the mark's place, LIFT_PLACE.position = the Lifter's release_). Our Link is thrown from
+// OUR copy of the carrier's hands, and that copy is drawn D (CoopShowDelay::Us) behind the carrier's game while the
+// mark comes L after the let-go: our Link starts where the carrier was D - L before its throw (LAN: ~95 ms; online
+// ~90-200 ms). Walking (1.4-3 m/s) that is 0.1-0.3 m, running (~6 m/s) 0.5-1.2 m: both copies fly the same game
+// throw, so ours lands that far from where the carrier's screen shows it (the 'thrown copy eased X m' of P1).
+// The flight time is the game's (its up part is kept), so the flat distance flown is linear in the flat part:
+// throw-fable's thrown children flew 5.6-7.2 m (mid 6.4 m) from the set-up's flat 120 units (throw-dist-fable, all
+// 4 throws: flat 120.0, up 170.0). The gap is added to the flat part as gap / kThrowMetresPerFlatUnit: the same
+// flight, its landing moved by the gap. Under kThrowOriginMinM: noise (nothing). Over kThrowOriginMaxM: no walk
+// drift (a lag spike, a teleport): nothing, logged.
+inline constexpr float kThrowMetresPerFlatUnit = 6.4f / 120.0f;  // metres flown per flat game unit (throw-fable)
+inline constexpr float kThrowOriginMinM = 0.1f;
+inline constexpr float kThrowOriginMaxM = 2.0f;
+// The flat gap (y 0) from our Link's place at the throw to the carrier's hands at its let-go, when it is a walk drift.
+inline std::optional<Vec3> ThrowOriginGap(const Vec3& from, const Vec3& ours) {
+    const Vec3 gap{from[0] - ours[0], 0.0f, from[2] - ours[2]};
+    if (!std::isfinite(gap[0]) || !std::isfinite(gap[2])) return std::nullopt;
+    const float m = std::sqrt(gap[0] * gap[0] + gap[2] * gap[2]);
+    if (m < kThrowOriginMinM || m > kThrowOriginMaxM) return std::nullopt;
+    return gap;
+}
+// The throw vector (game units) whose landing is moved by the flat gap (metres); up kept. A vector with no flat part
+// (kThrowVectorMinFlat: the set-up wrote no forward throw) or not finite: kept.
+inline Vec3 ThrowVectorFrom(const Vec3& thrown, const Vec3& gap) {
+    if (!std::isfinite(thrown[0]) || !std::isfinite(thrown[1]) || !std::isfinite(thrown[2])) return thrown;
+    if (std::sqrt(thrown[0] * thrown[0] + thrown[2] * thrown[2]) < kThrowVectorMinFlat) return thrown;
+    return Vec3{thrown[0] + gap[0] / kThrowMetresPerFlatUnit, thrown[1], thrown[2] + gap[2] / kThrowMetresPerFlatUnit};
 }
 // The angle (degrees, 0..180) between the flat parts of two vectors; 0 when either has none.
 inline float FlatAngleDeg(const Vec3& a, const Vec3& b) {
@@ -812,9 +890,15 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // Only a THROW is a throw: main verb 46 seen at any frame of this lift from the hold on, up to the landed place, with no
 // Put 49, sub LiftDrop 26, pick or carry seen after it (row 507 B, design-fix-507 3B: the latch threw_; last verb wins).
 // A set-down (Put 49) and a drop by a hit (sub LiftDrop 26) stay the game's own place, as before.
-// carry-fable S3: the throw's velocity is measured over at least this long after the let-go (two 60 fps frames).
+// interactions-smooth P1: the throw mark goes on the FIRST frame the latch threw_ is set with the let-go known (the
+// let-go frame or later), its velocity our Link's flat facing x kMarkSpeed (the thrown game's ThrowVector takes only its
+// heading; the game's own throw sizes stay), sent on kMarkRepeat frames (the same lift) so one lost packet loses no throw.
+inline constexpr float kMarkSpeed = 2.0f;  // m/s: over kThrowHeadingMinSpeed, inside ThrowVelocityUsable
+inline constexpr int kMarkRepeat = 4;
+// Our facing not read on the mark frame only: the old carry-fable S3 measure (the copy's move over at least this long
+// after the let-go, two 60 fps frames) names the heading for that throw.
 inline constexpr std::uint64_t kThrowMeasureUs = 30'000;
-// carry-smooth-0121 (a), the director's ThrowLeft only (Director: our Link's main verb said Throw on the copy's let-go
+// carry-smooth-0121 (a), the director's ReleaseLeft only (Director: our Link's main verb said Throw on the copy's let-go
 // frame or this soon before it). The Lifter's throw no longer has a time window (row 507 B: the latch threw_).
 inline constexpr std::uint64_t kThrowLeftUs = 300'000;
 
@@ -895,8 +979,12 @@ public:
         std::uint8_t skipped = 0;
         const char* skip_why = nullptr;
         // lift-throw-0131-2 / row 419: our Link threw it this frame (out.place is the throw's flying place: the
-        // hands, no velocity: the thrown game's own throw flies it).
+        // hands; its velocity is the mark: our facing's heading, interactions-smooth P1).
         bool thrown = false;
+        // interactions-smooth P1: out.place is a repeat of the throw mark (2nd to kMarkRepeat-th), not a new throw.
+        bool repeat = false;
+        // interactions-smooth P1: the mark's heading is the copy's measured move (our facing was not read).
+        bool measured = false;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -910,12 +998,24 @@ public:
         throwing_ = throwing;
         throw_same_read_ = same_read;
     }
+    // interactions-smooth P1: our Link's flat facing this frame (FlatFacing of its rotation; nothing: not read).
+    void SetOurFacing(std::optional<Vec3> facing) { our_facing_ = facing; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
 
     Out Frame(const Vec3& our_link, const std::vector<CopyView>& copies, std::uint64_t now_us) {
         Out out;
+        // interactions-smooth P1: the throw mark again (same place, same lift) while no new lift started.
+        std::optional<proto::LiftPlace> repeat;
+        if (mark_left_ > 0) {
+            if (state_ == State::idle && mark_ && SameLift(mark_->lift, lift_)) {
+                repeat = mark_;
+                --mark_left_;
+            } else {
+                mark_left_ = 0;
+            }
+        }
         const CopyView* mine = nullptr;
         for (const auto& c : copies) {
             if (c.number == who_ && who_ != 0) mine = &c;
@@ -959,6 +1059,15 @@ public:
             // frame of a refused press.
             return c == nullptr || !c->game || (Distance(*c->game, c->drawn) < kMovedM / 2 && !LiftGoesOn());
         });
+        if (repeat) {
+            if (!out.place && !out.ask && state_ == State::idle && SameLift(repeat->lift, lift_)) {
+                out.place = repeat;
+                out.thrown = true;
+                out.repeat = true;
+            } else {
+                mark_left_ = 0;  // a new ask or lift: its own places now
+            }
+        }
         return out;
     }
 
@@ -1142,24 +1251,32 @@ private:
                 return;
             }
         }
-        // lift-throw-0131-2 / row 419: a throw (its verb at the let-go or just after): one flying place, the hands.
-        // carry-fable S3: with the velocity our game's own throw gave the copy, MEASURED (its place now less the
-        // hands, over the time since the let-go, at least kThrowMeasureUs: the let-go frame itself has no move yet).
-        // The thrown game's Link gets off its seat and is given that velocity once; its own fall flies it and ends
-        // the lift at its own landing. Until then the places stay plain flying ones (still held there).
-        // Our lift is over: the copy follows the thrown player's own samples again.
+        // lift-throw-0131-2 / row 419: a throw: the flying place at the hands with a velocity (the mark). The thrown
+        // game's Lifter throws its Link by the game's own throw; the velocity names only the heading (ThrowVector).
+        // interactions-smooth P1: sent on the FIRST frame with the let-go known (release_) and the latch set (the
+        // let-go frame, or later when 46 is read late: row 507 B), no 30 ms wait: velocity = our facing x kMarkSpeed.
+        // Our facing not read: the old measure (the copy's move since the let-go, at least kThrowMeasureUs).
+        // Until the latch, the places stay plain flying ones (still held there). Our lift is over: the copy
+        // follows the thrown player's own samples again; the mark is repeated on the next kMarkRepeat-1 frames.
         if (release_ && threw_) {  // row 507 B R2: the latch, up to the landed place (Drop clears it)
-            const std::uint64_t dt = now_us - release_us_;
-            if (dt < kThrowMeasureUs) {
-                out.place = Place(proto::LiftPhase::flying, at);
-                last_ = at;
-                return;
-            }
-            const float s = static_cast<float>(dt) / 1e6f;
             out.place = Place(proto::LiftPhase::flying, *release_);
-            out.place->velocity = Vec3{(at[0] - (*release_)[0]) / s, (at[1] - (*release_)[1]) / s,
-                                       (at[2] - (*release_)[2]) / s};
+            if (our_facing_) {
+                out.place->velocity = Vec3{(*our_facing_)[0] * kMarkSpeed, 0.0f, (*our_facing_)[2] * kMarkSpeed};
+            } else {
+                const std::uint64_t dt = now_us - release_us_;
+                if (dt < kThrowMeasureUs) {
+                    out.place = Place(proto::LiftPhase::flying, at);
+                    last_ = at;
+                    return;
+                }
+                const float s = static_cast<float>(dt) / 1e6f;
+                out.place->velocity = Vec3{(at[0] - (*release_)[0]) / s, (at[1] - (*release_)[1]) / s,
+                                           (at[2] - (*release_)[2]) / s};
+                out.measured = true;
+            }
             out.thrown = true;
+            mark_ = out.place;
+            mark_left_ = kMarkRepeat - 1;
             Drop();
             return;
         }
@@ -1231,6 +1348,9 @@ private:
     bool threw_ = false;               // row 507 B: the throw latch (Carry R1)
     std::optional<Vec3> release_;      // the let-go: the hands' place ...
     std::uint64_t release_us_ = 0;     // ... and when
+    std::optional<Vec3> our_facing_;   // interactions-smooth P1 (SetOurFacing)
+    std::optional<proto::LiftPlace> mark_;  // interactions-smooth P1: the last throw mark ...
+    int mark_left_ = 0;                     // ... and how many repeats are still owed
     std::uint64_t lost_us_ = 0;        // row 402: since when the carried copy is missing (0: it is not)
 };
 
@@ -1272,8 +1392,9 @@ public:
     // is allowed while our Link picks up and for kRiseFrames, then the yield is undone.
     bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
                std::optional<OurLift> lift, std::optional<OurLift> before, bool anim_lifts, bool held,
-               bool nearest, std::optional<HeldBy> game_held = std::nullopt) {
+               bool nearest, std::optional<HeldBy> game_held = std::nullopt, bool known_no = false) {
         yielding_ = false;
+        known_no_ = false;
         const bool lifting = lift ? *lift != OurLift::none : anim_lifts;  // our Link's lift goes on
         const bool starts = lift ? Lifts(*lift) : anim_lifts;            // it may take something now
         if (held) {
@@ -1312,6 +1433,13 @@ public:
             frames_ = -1;
             return false;
         }
+        // interactions-smooth P3 (KnownRefusal): `known_no`: its player's game is KNOWN to refuse this lift now. A yield
+        // never STARTS then: the copy is placed again (no rise, no ask; the game's Lifter lets go by LetGoFirst). A
+        // yield already running is never cut by it (the lift's own rules end it).
+        if (frames_ < 0 && known_no) {
+            known_no_ = true;
+            return false;
+        }
         if (frames_ < 0 && !taken) {
             if (lift && !starts) return false;  // moved while our Link does not take anything: not our lift
             // Round 6: not this lift's thing: our Link already carried something the frame before (a pot), the
@@ -1348,6 +1476,8 @@ public:
     }
     bool Yielding() const { return yielding_; }
     bool Confirmed() const { return confirmed_; }  // round 7: the game's Lifter held THIS copy in this yield
+    // interactions-smooth P3: this frame a yield would have been tried but its player's game is known to refuse.
+    bool KnownNo() const { return known_no_; }
 
 private:
     int frames_ = -1;  // frames left to the game since the move began; -1 none
@@ -1356,7 +1486,46 @@ private:
     bool relift_ = false;  // carry-hold-rc13: spent, and our Link's lift was over since: a new take is a new lift
     bool was_held_ = false;
     bool yielding_ = false;
+    bool known_no_ = false;
 };
+
+// interactions-smooth P3 (design-interactions-smooth Phase 3, r2 C4): what the lifter's game already KNOWS of one
+// player whose young copy our Link's lift may take. Only a KNOWN value refuses; anything not known yet (a join, first
+// samples, a game that never answered) is today's path: asked, and put back on a refusal.
+inline constexpr std::uint64_t kKnownNotSharingUs = 5'000'000;  // a not_sharing answer counts this long (LIFT_SHARE's period)
+struct KnownOfCopy {
+    std::optional<bool> young;           // its presence's age: true child, false adult; nothing: not known
+    std::optional<std::uint8_t> status;  // its presence's PLAYER_STATUS flags; nothing: not known
+    bool dbno_out = false;               // its DBNO state is out or watching (downed is liftable, row 317)
+    bool dbno_downed = false;            // its DBNO state is downed (its dead bit is that down then, not a death)
+    std::optional<float> distance;       // its presence place to our Link's feet, both in one place; nothing: not known
+    bool other_place = false;            // its presence is known in another place than ours
+    std::uint64_t not_sharing_us = 0;    // when its game (or the server for it) last answered not_sharing; 0: never
+};
+// The refusal Victim::Ask (or the server) would give, in Victim::Ask's order, from known values only; none: ask.
+inline proto::LiftRefusal KnownRefusal(const KnownOfCopy& k, std::uint64_t now_us) {
+    if (k.young.has_value() && !*k.young) return proto::LiftRefusal::not_young;
+    if (k.not_sharing_us != 0 && now_us >= k.not_sharing_us && now_us - k.not_sharing_us < kKnownNotSharingUs) {
+        return proto::LiftRefusal::not_sharing;
+    }
+    if (k.dbno_out) return proto::LiftRefusal::down;
+    if (k.status) {
+        if ((*k.status & proto::status::dead) != 0 && !k.dbno_downed) return proto::LiftRefusal::down;
+        if ((*k.status & (proto::status::away & ~proto::status::dead)) != 0) return proto::LiftRefusal::event;
+    }
+    if (k.other_place || (k.distance && *k.distance > kFarM)) return proto::LiftRefusal::too_far;
+    return proto::LiftRefusal::none;
+}
+inline const char* KnownRefusalText(proto::LiftRefusal r) {
+    switch (r) {
+    case proto::LiftRefusal::not_young: return "an adult by its presence";
+    case proto::LiftRefusal::not_sharing: return "its game answered: cannot be carried";
+    case proto::LiftRefusal::down: return "down by its DBNO state or status";
+    case proto::LiftRefusal::event: return "in an event, a load, a menu or paused by its status";
+    case proto::LiftRefusal::too_far: return "too far by its presence";
+    default: return "known to refuse";
+    }
+}
 
 // carry-edge-0121 (Race mode, docs/world.md): LIFT_ASK / LIFT_ANSWER / LIFT_PLACE / LIFT_SHARE are race_private (a racer
 // sends none and drops those that come), so in a race nobody is asked and nobody can be lifted: the lift glue runs as
@@ -1370,18 +1539,25 @@ inline bool LiftsShared(bool connected, bool race) { return connected && !race; 
 // >= CoopShowDelay::kFloorUs). Placed from that frame on (the director's setter is the game's teleport) the copy was
 // pulled out of the game's own throw back into the hands, held there, then flown again on the samples' arc. So the
 // game's own throw keeps it: it stays left to the game (no place, turn or setter of ours, as while held) while the game
-// flies it, and is handed back to the samples once the game has it at rest (landed: kRestFrames frames moving less than
-// kRestM) and the samples are within kThrowHandM of it (they land on the same spot later), so the hand-over eases at
-// most that far, never back toward the hands. Guards: the game never flew it (at rest within kMovedM of the let-go:
-// handed back at once, as before this window); the samples land elsewhere (a wall on one screen): kThrowRestWaitMs
-// after the rest; any case: kThrowLeftMaxMs; the place not read: at once.
+// flies it, and is handed back once the game has it at rest (landed: kRestFrames frames moving less than kRestM).
+// interactions-smooth P1 (ReleaseLeft, was ThrowLeft; owner 2026-12-07: "throwing a player is still a bit laggy"): it
+// never waits on samples that keep moving (before: up to kThrowRestWaitMs 600 ms sitting, then a jump). Once the copy
+// rests it is handed back on the FIRST of: (a) the samples within kThrowHandM (caught_up: as before); (b) the samples
+// at rest (kRestFrames under kRestM) out of the hands (> kMovedM from the let-go place); (c) the samples' flight over:
+// out of the hands and their up/down speed (Target::velocity) under kLandVy for kLandFrames (no velocity: skipped);
+// (d) kHandBackWaitMs after the copy's rest. (b)-(d) EASE (the director eases the copy from the game's place to the
+// samples over kHandEaseMs; ReleaseEases), never a teleport. Guards: the game never flew it (at rest within kMovedM of
+// the let-go: handed back at once); kThrowLeftMaxMs; the place not read: at once.
 inline constexpr float kThrowHandM = 0.35f;                 // samples this near the landed copy: handed back
-inline constexpr std::uint64_t kThrowRestWaitMs = 600;      // landed, samples elsewhere: handed back after this
+inline constexpr float kLandVy = 0.5f;                      // m/s: the samples' up/down speed under it ...
+inline constexpr int kLandFrames = 4;                       // ... this many frames running: their flight is over
+inline constexpr std::uint64_t kHandBackWaitMs = 600;       // landed, samples elsewhere: handed back after this
+inline constexpr std::uint64_t kHandEaseMs = 200;           // (b)-(d): the hand-back eases over this
 inline constexpr std::uint64_t kThrowLeftMaxMs = 3000;      // a thrown copy is left to the game at most this long
 
-class ThrowLeft {
+class ReleaseLeft {
 public:
-    enum class End { none, caught_up, not_flown, rest_wait, cap, not_read };
+    enum class End { none, caught_up, not_flown, samples_rest, samples_landed, wait, cap, not_read };
 
     // The frame our Link's Lifter let go of this copy by a throw; `game`: where the game had it.
     void Start(const std::optional<Vec3>& game, std::uint64_t now_ms) {
@@ -1397,13 +1573,23 @@ public:
     }
 
     // One director frame. `game`: where the game has the copy (before any write of ours); `target`: where its player's
-    // samples put it now. True: still left to the game this frame. False: handed back (Ended() says why, once).
-    bool Frame(const std::optional<Vec3>& game, const Vec3& target, std::uint64_t now_ms) {
+    // samples put it now, `velocity` their speed (Target::velocity; nothing: not known). True: still left to the game
+    // this frame. False: handed back (Ended() says why, once; ReleaseEases(Ended()): eased, not set).
+    bool Frame(const std::optional<Vec3>& game, const Vec3& target, const std::optional<Vec3>& velocity,
+               std::uint64_t now_ms) {
         if (!active_) return false;
         if (!game) return Stop(End::not_read);
         flown_ = std::max(flown_, Distance(*game, from_));
         still_ = Distance(*game, last_) < kRestM ? still_ + 1 : 0;
         last_ = *game;
+        // The samples: out of the hands, at rest, or with their flight over.
+        const bool out = Distance(target, from_) > kMovedM;
+        samples_still_ = samples_seen_ && Distance(target, samples_last_) < kRestM ? samples_still_ + 1 : 0;
+        samples_seen_ = true;
+        samples_last_ = target;
+        samples_low_ = velocity && std::isfinite((*velocity)[1]) && std::fabs((*velocity)[1]) < kLandVy
+                           ? samples_low_ + 1
+                           : 0;
         if (now_ms - std::min(now_ms, since_ms_) >= kThrowLeftMaxMs) return Stop(End::cap);
         if (still_ < kRestFrames) {
             rest_ms_ = 0;
@@ -1411,15 +1597,17 @@ public:
         }
         if (flown_ < kMovedM) return Stop(End::not_flown);
         if (Distance(target, *game) <= kThrowHandM) return Stop(End::caught_up);
+        if (out && samples_still_ >= kRestFrames) return Stop(End::samples_rest);
+        if (out && samples_low_ >= kLandFrames) return Stop(End::samples_landed);
         if (rest_ms_ == 0) rest_ms_ = std::max<std::uint64_t>(now_ms, 1);
-        if (now_ms - std::min(now_ms, rest_ms_) >= kThrowRestWaitMs) return Stop(End::rest_wait);
+        if (now_ms - std::min(now_ms, rest_ms_) >= kHandBackWaitMs) return Stop(End::wait);
         return true;
     }
 
     bool Active() const { return active_; }
     End Ended() const { return ended_; }
     float Flown() const { return flown_; }
-    void Reset() { *this = ThrowLeft{}; }
+    void Reset() { *this = ReleaseLeft{}; }
 
 private:
     bool Stop(End why) {
@@ -1434,18 +1622,31 @@ private:
     Vec3 last_{};
     float flown_ = 0.0f;
     int still_ = 0;
+    // A flag and a value, not std::optional<Vec3>: g++ 13 -O2 reads Reset()'s copy of an empty optional's array as a
+    // use of uninitialized memory (-Werror=uninitialized, fix-v4-17-red); every byte here is set.
+    bool samples_seen_ = false;
+    Vec3 samples_last_{};
+    int samples_still_ = 0;
+    int samples_low_ = 0;
     std::uint64_t since_ms_ = 0;
     std::uint64_t rest_ms_ = 0;
 };
 
-inline const char* ThrowLeftText(ThrowLeft::End e) {
+// interactions-smooth P1: a hand-back the director eases (kHandEaseMs from the game's place), not sets.
+inline bool ReleaseEases(ReleaseLeft::End e) {
+    return e == ReleaseLeft::End::samples_rest || e == ReleaseLeft::End::samples_landed || e == ReleaseLeft::End::wait;
+}
+
+inline const char* ReleaseLeftText(ReleaseLeft::End e) {
     switch (e) {
-    case ThrowLeft::End::caught_up: return "landed and its samples caught up";
-    case ThrowLeft::End::not_flown: return "the game did not fly it";
-    case ThrowLeft::End::rest_wait: return "landed, its samples elsewhere";
-    case ThrowLeft::End::cap: return "the time cap";
-    case ThrowLeft::End::not_read: return "its place not read";
-    case ThrowLeft::End::none: break;
+    case ReleaseLeft::End::caught_up: return "landed and its samples caught up";
+    case ReleaseLeft::End::not_flown: return "the game did not fly it";
+    case ReleaseLeft::End::samples_rest: return "rest";
+    case ReleaseLeft::End::samples_landed: return "landed";
+    case ReleaseLeft::End::wait: return "wait";
+    case ReleaseLeft::End::cap: return "the time cap";
+    case ReleaseLeft::End::not_read: return "its place not read";
+    case ReleaseLeft::End::none: break;
     }
     return "-";
 }
@@ -1620,6 +1821,9 @@ struct Local {
     // carry-form (owner 12-04: "the carry prompt should go away when you're a form"): our player is an enemy form
     // (CoopEnemyFormsGame::OurFormOn): never lifted (busy).
     bool formed = false;
+    // fix-carry-hookshot-pull (design-carry-free-actions N6 b): our Link's hook state as the game's own query gives it
+    // (hook_state::kTryGet), read only while carried with HookshotShoot as the main verb; not read: none.
+    std::optional<std::int32_t> hook_state;
 };
 
 // Row 511 G1 (design-fix-511 E4): what this game has of ONE asking carrier, as the puppet director last saw it
@@ -1681,6 +1885,7 @@ public:
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
         bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
+        bool hooked = false;                       // fix-carry-hookshot-pull: freed, our hookshot bit (HookPulls)
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
         bool flying = false;
@@ -1689,6 +1894,9 @@ public:
         // jump attack out of Fall); the sticks stay off with `input_off` (the throw is not steered).
         bool buttons = false;
         bool attacking = false;  // flying in the game's own JumpAttack (its landing ends the flight)
+        // interactions-smooth P3 (design N3): the first frame of this lift the carrier copy's Lifter holds our Link:
+        // the time since our yes (the ask's arrival). Said once a lift.
+        std::optional<std::uint64_t> held_after_us;
     };
 
     // A LIFT_ASK; `lifter_at` is the lifter's Link as presence has it in our place, either era (unset: not known, or
@@ -1707,7 +1915,7 @@ public:
         } else if (by_ != 0 && by_ != m.player_number && !thrown_) {
             a.refusal = proto::LiftRefusal::busy;  // in another player's hands (thrown: out of them, may be caught)
         } else if (by_ == 0 && free_us_ != 0 && now_us >= free_us_ && now_us - free_us_ < kFreeGraceUs) {
-            a.refusal = proto::LiftRefusal::busy;  // just struggled free: not caught again at once
+            a.refusal = proto::LiftRefusal::busy;  // just struggled (or hooked) free: not caught again at once
         } else if (local.lifting) {
             a.refusal = proto::LiftRefusal::busy;
         } else if (local.down) {
@@ -1722,6 +1930,8 @@ public:
             lift_ = m.lift;
             place_us_ = now_us;
             hold_us_ = now_us;
+            ask_us_ = now_us;      // interactions-smooth P3: the ask -> hold time (Step::held_after_us)
+            held_said_ = false;
             landed_ = false;
             meter_ = 0.0f;
             meter_us_ = now_us;
@@ -1739,6 +1949,7 @@ public:
             got_off_ = false;
             out_us_ = 0;
             throw_velocity_ = Vec3{};
+            throw_from_.reset();
         }
         return a;
     }
@@ -1751,15 +1962,17 @@ public:
         // none; a late one is not taken).
         if (thrown_) return;
         if (m.phase == proto::LiftPhase::flying && m.velocity) {
-            // Row 419: the carrier threw (a throw's place carries the velocity field, as a mark only: its value is
-            // never used): the carrier copy's Lifter throws our Link by the game's own throw. A flying place without
-            // it is a set-down on its way to its landed place: still held until then.
+            // Row 419: the carrier threw (a throw's place carries the velocity field as the mark; its value names only
+            // the heading, ThrowVector: the carrier's facing x kMarkSpeed, interactions-smooth P1): the carrier copy's
+            // Lifter throws our Link by the game's own throw. A repeat of the mark returns above (thrown_). A flying
+            // place without it is a set-down on its way to its landed place: still held until then.
             thrown_ = true;
             fell_ = false;
             ResetLanding();
             thrown_us_ = now_us;
             held_at_throw_ = held_last_;
-            throw_velocity_ = *m.velocity;  // carry-fable S3: the carrier game's measured velocity (given once)
+            throw_velocity_ = *m.velocity;  // the mark's velocity: its heading only (ThrowVector)
+            throw_from_ = m.position;       // interactions-smooth P5: the carrier's hands at its let-go
             return;
         }
         place_us_ = now_us;
@@ -1842,6 +2055,10 @@ public:
         }
         held_last_ = local.lifter_holds.value_or(true);
         if (held_last_) hold_us_ = now_us;
+        if (!held_said_ && local.lifter_holds.value_or(false)) {
+            held_said_ = true;  // interactions-smooth P3 (N3): known held, once a lift
+            s.held_after_us = now_us >= ask_us_ ? now_us - ask_us_ : 0;
+        }
         proto::LiftRefusal why = proto::LiftRefusal::none;
         if (!local.young) {
             why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
@@ -1856,6 +2073,12 @@ public:
             why = proto::LiftRefusal::freed;  // struggled free
             s.struggled = true;
             free_us_ = now_us;
+        } else if (HookPulls(local.main_verb, local.hook_state)) {
+            // fix-carry-hookshot-pull: our hookshot bit a target; the game pulls our Link to it (inside HookshotShoot).
+            // Freed as a struggle (the carrier is told, the same regrab guard), so the pull is not held in the hands.
+            why = proto::LiftRefusal::freed;
+            s.hooked = true;
+            free_us_ = now_us;
         }
         if (why != proto::LiftRefusal::none) {
             s.freed = proto::LiftAnswer{proto::kPlayerSelf, by_, why, lift_};
@@ -1868,12 +2091,14 @@ public:
 
     std::uint8_t By() const { return by_; }
     std::uint16_t Lift() const { return by_ == 0 ? 0 : lift_; }
-    // Lifted now (asked yes, not ended), not thrown: our Link's samples carry CarriedAnimation.
+    // Lifted now (asked yes, not ended), not thrown (in the hands: HeldFree's "carried").
     bool Carried() const { return by_ != 0 && !thrown_; }
     // lift-throw-0131-2: thrown, flying now.
     bool Thrown() const { return by_ != 0 && thrown_; }
     // carry-fable S3: the velocity of the throw (the carrier game's measure), while thrown.
     std::optional<Vec3> ThrowVelocity() const { return Thrown() ? std::optional<Vec3>(throw_velocity_) : std::nullopt; }
+    // interactions-smooth P5: where the carrier's game let go of its copy of us (the mark's place), while thrown.
+    std::optional<Vec3> ThrowFrom() const { return Thrown() ? throw_from_ : std::nullopt; }
     // carry-fable S2: the director's word that our Link is off the seat after a throw (CoopPuppet::OurLinkGotOff).
     void SetGotOff(bool off) { got_off_ = off && by_ != 0 && thrown_; }
     // Row 460: the director's read of our thrown Link's Liftable state (CoopPuppet::OurLinkThrownState).
@@ -1893,6 +2118,7 @@ private:
         got_off_ = false;
         out_us_ = 0;
         throw_velocity_ = Vec3{};
+        throw_from_.reset();
     }
     void ResetLanding() {
         thrown_state_ = ThrownState::unseen;
@@ -1908,6 +2134,8 @@ private:
     std::uint16_t lift_ = 0;  // lift-model: the number of the lift we took
     std::uint64_t place_us_ = 0;
     std::uint64_t hold_us_ = 0;    // carry-edge-0121: the yes, or the last frame the carrier copy's Lifter held us
+    std::uint64_t ask_us_ = 0;     // interactions-smooth P3: this lift's yes
+    bool held_said_ = true;        // interactions-smooth P3: Step::held_after_us given in this lift
     bool landed_ = false;
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;
@@ -1924,6 +2152,7 @@ private:
     bool got_off_ = false;         // carry-fable S2: off the seat since the throw (SetGotOff)
     std::uint64_t out_us_ = 0;     // carry-walk-fable: thrown, since when out of the carrier's hands (0: not, not known)
     Vec3 throw_velocity_{};        // carry-fable S3: the throw's measured velocity (Place)
+    std::optional<Vec3> throw_from_;  // interactions-smooth P5: the mark's place (Place)
 };
 
 // lift-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
@@ -2020,10 +2249,66 @@ private:
     std::vector<Carry> carries_;
 };
 
+// interactions-smooth P2 (design-interactions-smooth r3; owner 2026-12-07: "all multiplayer interactions need to be
+// smoother"): the lifter's game sends its set-down's LANDED place on the frame it lets go, so the place reaches us
+// after the latency L while our copy of the lifter is drawn D (CoopShowDelay::Us, the shown pose's age) behind its
+// game, L < D: taken at once, our Link (or a third game's copy of the lifted) left the copy's hands D - L before the
+// copy shows the let-go, a small drop from hand height mid-lowering. One pending landed per lifter, held until the
+// copy SHOWS the let-go. Two clock domains, kept apart: the mark and the shown time are SERVER time (mark: the server
+// time of the lifter's newest buffered sample when the landed came, the let-go frame +-1; shown: server now - D, the
+// time Collect draws the copy at); the cap is STEADY time (arrival + D, D clamped to kMaxShowUs, the presence
+// show-delay cap), for no samples or stopped samples. Due at whichever comes first. A landed whose let-go is already
+// shown (the late rest landed) is due at once: one rule. Fallback: every place due at once (the r2 behaviour).
+class ShownLetGo {
+public:
+    // coop/presence ShowDelay::kMaxUs: D is the shown pose's age, which grows when the lifter's samples stall.
+    static constexpr std::uint64_t kMaxShowUs = 600'000;
+    static_assert(kMaxShowUs < kPlaceWaitUs, "a held landed must be due before the lift ends for want of a place");
+
+    struct Due {
+        proto::LiftPlace place;
+        std::uint64_t held_us = 0;  // steady time it waited
+        bool by_mark = false;       // the copy showed the let-go (false: the cap)
+    };
+
+    // A landed place of this lifter arrived (steady now_us); a newer one replaces the pending one.
+    void Hold(const proto::LiftPlace& place, std::optional<std::uint64_t> mark_server_us, std::uint64_t now_us,
+              std::uint64_t show_delay_us) {
+        place_ = place;
+        mark_us_ = mark_server_us;
+        at_us_ = now_us;
+        cap_us_ = now_us + (std::min)(show_delay_us, kMaxShowUs);
+    }
+
+    // Each frame: the held place once the copy shows the let-go (shown_server_us: server now - D; none: not known)
+    // or the cap passed (now_us: steady). It is handed out once.
+    std::optional<Due> Take(std::optional<std::uint64_t> shown_server_us, std::uint64_t now_us) {
+        if (!place_) return std::nullopt;
+        const bool by_mark = mark_us_ && shown_server_us && *shown_server_us >= *mark_us_;
+        if (!by_mark && now_us < cap_us_) return std::nullopt;
+        Due d{*place_, now_us > at_us_ ? now_us - at_us_ : 0, by_mark};
+        Clear();
+        return d;
+    }
+
+    bool Pending() const { return place_.has_value(); }
+    void Clear() {
+        place_.reset();
+        mark_us_.reset();
+        at_us_ = cap_us_ = 0;
+    }
+
+private:
+    std::optional<proto::LiftPlace> place_;
+    std::optional<std::uint64_t> mark_us_;
+    std::uint64_t at_us_ = 0;
+    std::uint64_t cap_us_ = 0;
+};
+
 // lift-anim-0131 (owner 2026-12-01: "get the native hold animation in too ... built like how the game holds Ruto").
 // How a lift is SHOWN on our screen, from what this game knows of every lift in it:
 // - `carried`, bit n: player n is carried now (held or thrown, until landed): its copy plays the AS command its
-//   samples name (CarriedAnimation: Ruto's carried pose on a _Carry twin, Link's own Eaten on a plain copy), never
+//   samples name (design-carry-free-actions P3: what the carried Link really plays; an older build's Eaten), never
 //   its bones. Cause (owner-final2, rc 6ed24e5e6): the full-body pose copy (coop_pose) wins over the AS commands,
 //   and the carried player's own Link, put on the lifter's places, plays Fall / Slide ('carried: our own Link plays
 //   ...'), so every copy of him flailed in those bones and the carried pose was never played. Our own copy held by
@@ -2091,6 +2376,105 @@ inline bool HeldGravityWanted(bool carried, bool lifter_holds) { return carried 
 // hands (thrown, set down, dropped) the game's PreAbyss runs as before.
 inline bool HeldSkipsVerb(bool held_in_hands, std::int32_t main_verb) {
     return held_in_hands && main_verb == verb::kPreAbyss;
+}
+
+// design-carry-free-actions P1: free actions in the hands. While the carrier's Lifter holds our Link (HeldFree), our
+// Link's own main-slot move/air asks on the action-verb wrap (coop_hookshot.cpp, wrap 5) become the game's own Wait, so
+// the held Link stays in Wait, whose own children start every item, attack and the shield (Player.scheduler.wait:
+// BasicAttack, RangedAttack, UseItem, Crouch, HookshotShoot, PlayMusic, ...). The game's Fall scheduler has no item
+// child, which is why a held Link (gravity 0, main verb Fall) could use nothing. The pad site lets the buttons and the
+// camera stick through and zeroes only the move stick; the struggle reads the move stick's four directions only.
+// kHeldMoveVerbs (design section 3.1): each moves Link, grabs a ledge/wall, rides, or is an air/slope/water state.
+inline constexpr std::array<std::int32_t, 28> kHeldMoveVerbs{
+    1,                   // Walk
+    4, 8, 10, 13,        // Run, SideStep, BackFlip, Jump (SideStep/BackFlip/Jump are A while targeting)
+    18,                  // WaterDive (-> Wait: the Lifter keeps us out of the water)
+    24, 28,              // Ride, GetOff
+    25, 29, 68, 70, 71,  // CliffHold, CliffHoldJump, Clamber, Climb, ClimbLadder
+    32,                  // Land (-> Wait: the grounded state we want; Land only replays a landing)
+    33, 34, 35, 36, 82,  // Fall, SlippingDown, Slide, SlideLand, AnimalGlide (held: gravity 0 at the hold point)
+    84,                  // Swim (-> Wait)
+    66,                  // LockOnMove (taken under LockOnWait 65 / Wait 40: the lock-on stays, never walks)
+    99, 105, 114, 118,   // Rolling, OpenDoor, JumpAttack, DodgeAttack (thrown: HeldFree is false, JumpAttack passes)
+    175, 234, 253,       // GrabPushPull, Crawl, StepOn
+};
+inline constexpr bool HeldMoveVerb(std::int32_t v) {
+    for (const std::int32_t m : kHeldMoveVerbs) {
+        if (m == v) return true;
+    }
+    return false;
+}
+enum class HeldAsk : std::uint8_t {
+    pass,     // not a move verb: the game's own ask goes on (items, attacks, shield, Wait, throw/put, damage, ...)
+    taken,    // a move verb while the main verb is already Wait (LockOnMove: also LockOnWait): answered as taken
+    to_wait,  // a move verb otherwise: the request is rewritten in place to Wait (RequestToWait) and let through
+};
+// asked: the main-slot request's verb; main_now: our Link's main-slot verb before it (ActionVerbAt(bsa, 0)).
+inline constexpr HeldAsk HeldVerb(std::int32_t asked, std::int32_t main_now) {
+    if (!HeldMoveVerb(asked)) return HeldAsk::pass;
+    if (main_now == verb::kWait) return HeldAsk::taken;
+    if (asked == verb::kLockOnMove && main_now == verb::kLockOnWait) return HeldAsk::taken;
+    return HeldAsk::to_wait;
+}
+// The action request's words the rewrite touches (CoopBossNative::addr; coop_hookshot.cpp static_asserts they agree).
+namespace held_request {
+inline constexpr std::size_t kSize = 0x60;
+inline constexpr std::size_t kPlaces = 0x00;   // 3 x Vec3; the first float NaN: no place
+inline constexpr std::size_t kHasPlug = 0x40;  // byte 1: the plug pointer at 0x38 names the places
+inline constexpr std::size_t kVerb = 0x4c;     // s32
+inline constexpr std::size_t kFlags = 0x50;    // u16
+inline constexpr std::uint16_t kStartOver = 0x100;
+}  // namespace held_request
+// The request rewritten to the game's own Wait: verb 40, no plug, no start-over, no place (the rest as the game made it:
+// slot, kinds, asking node).
+template <std::size_t N>
+inline void RequestToWait(std::array<std::uint8_t, N>& r) {
+    static_assert(N >= held_request::kSize);
+    namespace q = held_request;
+    const std::int32_t wait = verb::kWait;
+    std::memcpy(r.data() + q::kVerb, &wait, sizeof wait);
+    r[q::kHasPlug] = 0;
+    std::uint16_t flags = 0;
+    std::memcpy(&flags, r.data() + q::kFlags, sizeof flags);
+    flags = static_cast<std::uint16_t>(flags & ~q::kStartOver);
+    std::memcpy(r.data() + q::kFlags, &flags, sizeof flags);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(r.data() + q::kPlaces, &nan, sizeof nan);
+}
+// HeldFree's rule (CoopLiftPlayerGame::HeldFree, plus the hookshot sites' menu term): held in the hands (input off by
+// the lift, carried, not thrown/flying, the buttons not handed back for a throw's jump attack), not down, and no game
+// menu over a running world (that menu still zeroes everything: CoopPauseWorld::OurInputOff). Always on: the kill
+// switch LICHII_COOP_CARRY_FREE=0 of P1-P2 is removed (design-carry-free-actions P3).
+inline constexpr bool HeldFreeRule(bool input_off, bool flight_buttons, bool carried, bool flying, bool down,
+                                   bool menu_off) {
+    return input_off && !flight_buttons && carried && !flying && !down && !menu_off;
+}
+// The first-person aim fallback (design N5; LICHII_COOP_CARRY_FREE_AIMSTICK=1, off by default): the move stick passes
+// while our Link aims (RangedAttack 121, HookshotShoot 5). Its place stays pinned (Lifter + gravity 0, moves denied).
+inline constexpr bool AimStickPass(bool aimstick_on, bool held_free, std::int32_t main_now) {
+    return aimstick_on && held_free && (main_now == verb::kRangedAttack || main_now == verb::kHookshotShoot);
+}
+// What the pad site zeroes for our Link while its input is off (true = zeroed).
+struct HeldPad {
+    bool buttons = true;
+    bool move_stick = true;    // s0/s1
+    bool camera_stick = true;  // s12/s11
+    bool operator==(const HeldPad&) const = default;
+};
+inline constexpr HeldPad PadWhileOff(bool menu_off, bool flight_buttons, bool held_free, bool aim_pass) {
+    if (menu_off) return HeldPad{true, true, true};  // a game menu over a running world: the pad works the menu
+    if (held_free) return HeldPad{false, !aim_pass, false};
+    // throw-fable-2: thrown and out of the hands, the buttons reach it (the game's own jump attack out of Fall)
+    return HeldPad{!flight_buttons, true, true};
+}
+// Break free (Victim::Struggle): the pad bits that count as struggle presses (hos_coop_pad's bits, coop_pause_tab.h:
+// A 0, B 1, X 2, Y 3, stick left 16, up 17, right 18, down 19; coop_hookshot.cpp static_asserts them). Held free: the
+// move stick only (the buttons are the items now), and none while the aim fallback lets the stick aim (review B1).
+inline constexpr std::uint64_t kStruggleFaceBits = 0xfull;
+inline constexpr std::uint64_t kStruggleStickBits = 0xfull << 16;
+inline constexpr std::uint64_t StruggleMask(bool held_free, bool aim_pass) {
+    if (!held_free) return kStruggleFaceBits | kStruggleStickBits;
+    return aim_pass ? 0 : kStruggleStickBits;
 }
 class HeldGravity {
 public:

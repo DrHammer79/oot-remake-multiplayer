@@ -3,8 +3,10 @@
 // Host and Join in plain words, the addresses for a home network or VPN, and the host's save loaded after a join.
 #include <doctest/doctest.h>
 
+#include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 #include <variant>
 
 #include "coop_title_menu.h"
@@ -1050,7 +1052,7 @@ TEST_CASE("title menu: auto_rejoin is off unless coop-options.ini turns it on, a
     CHECK_FALSE(Options::Read(coop, options).auto_rejoin);
 }
 
-TEST_CASE("title menu: Start, Multiplayer, Options on the game's three, Multiplayer shows Host, Join, Co-op Settings, Back") {
+TEST_CASE("title menu: Start, Multiplayer, Options on the game's three, Multiplayer shows Host, Join, Local co-op, Settings") {
     using CoopTitleMenu::MenuFor;
     using CoopTitleMenu::RowOf;
     using CoopTitleMenu::TitleDo;
@@ -1073,33 +1075,99 @@ TEST_CASE("title menu: Start, Multiplayer, Options on the game's three, Multipla
     CHECK(std::string(l.rows[1].label) == "0105");
     CHECK(l.rows[1].action == TitleDo::kGame);
     CHECK(l.rows[2].action == TitleDo::kMultiplayer);
-    // The submenu: the game's fourth slot shown, all four the module's, the cursor on Join (first).
+    // The submenu: the game's fourth slot shown, all four the module's, the cursor on Host (first). No Back row: B
+    // alone goes back.
     for (const bool any : {true, false}) {
         for (const bool one : {true, false}) {
             l = MenuFor(any, true, one);
             CHECK(l.btn_num_frame == 4);
-            CHECK(l.count == 4);
+            REQUIRE(l.count == 4);
             CHECK(l.focus == 0);
-            CHECK(l.rows[0].action == TitleDo::kJoin);
-            CHECK(l.rows[1].action == TitleDo::kHost);
-            CHECK(l.rows[2].action == TitleDo::kSettings);
-            CHECK(l.rows[3].action == TitleDo::kBack);
+            const TitleDo actions[] = {TitleDo::kHost, TitleDo::kJoin, TitleDo::kLocal, TitleDo::kSettings};
+            const char* words[] = {"Host", "Join", "Local co-op", "Settings"};
+            for (int i = 0; i < 4; ++i) {
+                CHECK(l.rows[static_cast<std::size_t>(i)].action == actions[i]);
+                CHECK(RowOf(l, actions[i]) == i);
+                REQUIRE(l.rows[static_cast<std::size_t>(i)].words != nullptr);
+                CHECK(std::string(l.rows[static_cast<std::size_t>(i)].words) == words[i]);
+                CHECK(std::string(words[i]).size() <= 24);
+            }
+            CHECK(RowOf(l, TitleDo::kBack) == -1);
+            // The title's own rows keep the pack's labels, and B and a page's return find them.
+            const auto top = MenuFor(any, false, one);
+            CHECK(RowOf(top, TitleDo::kMultiplayer) >= 0);
+            for (std::size_t i = 0; i < top.count; ++i) CHECK(top.rows[i].words == nullptr);
         }
     }
-    // Every label a row uses is one of the pack's, or the game's own Continue (0001) and New Game (0000).
+    // Every label a row uses is one of the pack's, or the game's own Continue (0001) and New Game (0000). Only a row
+    // with live words may have none.
     for (const bool any : {true, false}) {
         for (const bool sub : {true, false}) {
             for (const bool one : {true, false}) {
-                const auto look = MenuFor(any, sub, one);
-                for (std::size_t i = 0; i < look.count; ++i) {
-                    bool known = std::string(look.rows[i].label) == "0000" || std::string(look.rows[i].label) == "0001";
-                    for (const auto& [label, text] : CoopTitleMenu::kMenuLabels) known = known || std::string(label) == look.rows[i].label;
-                    CHECK(known);
+                for (const bool live : {true, false}) {
+                    const auto look = MenuFor(any, sub, one, live);
+                    for (std::size_t i = 0; i < look.count; ++i) {
+                        if (look.rows[i].label == nullptr) {
+                            CHECK(look.rows[i].words != nullptr);
+                            continue;
+                        }
+                        const std::string label = look.rows[i].label;
+                        bool known = label == "0000" || label == "0001";
+                        for (const auto& [id, text] : CoopTitleMenu::kMenuLabels) known = known || label == id;
+                        CHECK(known);
+                    }
                 }
-                CHECK((sub ? RowOf(look, TitleDo::kBack) : RowOf(look, TitleDo::kMultiplayer)) >= 0);
             }
         }
     }
+}
+
+TEST_CASE("title menu: Multiplayer's words go on as live texts, a pack without them keeps today's rows") {
+    using CoopTitleMenu::MenuFor;
+    using CoopTitleMenu::PutRowTexts;
+    using CoopTitleMenu::TitleDo;
+    std::vector<std::string> put;
+    const auto pack = [&](std::size_t i, const char* label) {
+        put.push_back(std::to_string(i) + " pack " + label);
+        return true;
+    };
+    using CoopTitleMenu::LiveText;
+    const auto live = [&](std::size_t i, const char* words) {
+        put.push_back(std::to_string(i) + " live " + words);
+        return LiveText::kSet;
+    };
+    auto r = PutRowTexts(MenuFor(true, true, false), live, pack);
+    CHECK(r.set == 4);
+    CHECK_FALSE(r.no_live);
+    CHECK(put == std::vector<std::string>{"0 live Host", "1 live Join", "2 live Local co-op", "3 live Settings"});
+    // A live text refused (no placeholder in the pack): said at once, nothing more put; the caller takes the pack's rows.
+    put.clear();
+    r = PutRowTexts(MenuFor(true, true, false), [](std::size_t, const char*) { return LiveText::kMissing; }, pack);
+    CHECK(r.no_live);
+    CHECK_FALSE(r.failed);
+    CHECK(put.empty());
+    // A live text that failed this time only (no scratch memory yet, a game call refused): not an older pack. The live
+    // rows stay (no_live false), the other rows still go on, and the caller tries again.
+    r = PutRowTexts(MenuFor(true, true, false),
+                    [&](std::size_t i, const char* words) {
+                        if (i == 1) return LiveText::kFailed;
+                        put.push_back(std::to_string(i) + " live " + words);
+                        return LiveText::kSet;
+                    },
+                    pack);
+    CHECK_FALSE(r.no_live);
+    CHECK(r.failed);
+    CHECK(r.set == 3);
+    CHECK(put == std::vector<std::string>{"0 live Host", "2 live Local co-op", "3 live Settings"});
+    put.clear();
+    const auto old = MenuFor(true, true, false, false);
+    r = PutRowTexts(old, live, pack);
+    CHECK_FALSE(r.no_live);
+    CHECK(put == std::vector<std::string>{"0 pack 0101", "1 pack 0100", "2 pack 0102", "3 pack 0106"});
+    CHECK(old.rows[0].action == TitleDo::kJoin);
+    CHECK(old.rows[1].action == TitleDo::kHost);
+    CHECK(old.rows[2].action == TitleDo::kSettings);
+    CHECK(old.rows[3].action == TitleDo::kBack);
 }
 
 TEST_CASE("title menu: without a save screen mod, New Game stays reachable (playing alone)") {
@@ -1441,20 +1509,52 @@ TEST_CASE("title menu: a player's own settings over the shared kit's, and back i
     CHECK(IniGet(again, "color") == "blue");
 }
 
-TEST_CASE("title menu: Multiplayer's Join, Host and Back hints say where local co-op is (row 439)") {
+TEST_CASE("title menu: fix-local-controller-fov: a Longshot 4 game's coop-player.ini is its profile's, not the module home's") {
+    // (owner 0.14.0 rc1, 2026-12-08: "my controller is controlling both instances". Game 2's log: "coop: controller
+    // auto, keyboard focus" while profileB\squadala\coop-player.ini said LICHII_COOP_PAD=2, LICHII_COOP_KEYBOARD=off:
+    // the module looked beside the module home, which every profile's game shares, and found no player file.)
+    const std::filesystem::path home = std::filesystem::path("C:/Squadala/longshot-4.1.0") / "squadala";
+    const std::filesystem::path prof_b = std::filesystem::path("C:/Squadala") / "profileB";
+    CHECK(PlayerOptionsDir(home, prof_b) == prof_b / "squadala");   // (local-coop.ps1 Write-KitLocalPlayer's $Inst)
+    CHECK(PlayerOptionsDir(home, std::filesystem::path("C:/Squadala") / "profile") ==
+          std::filesystem::path("C:/Squadala") / "profile" / "squadala");   // (game 1: none there, the kit's file alone)
+    // v3 (no LONGSHOT_PROFILE): beside the game, local-players\playerN or a Nucleus instance, as before.
+    const std::filesystem::path v3 = std::filesystem::path("C:/kit/hookshot/game/local-players") / "player2";
+    CHECK(PlayerOptionsDir(v3, std::filesystem::path()) == v3);
+}
+
+TEST_CASE("title menu: each of Multiplayer's rows has a hint that fits the title's line") {
     using namespace CoopTitleMenu;
-    // (Multiplayer's four rows have no room for a Local co-op row, and Minus does nothing on the pack's title: a player
-    // looking there for it found only Join and Host)
-    for (TitleDo d : {TitleDo::kJoin, TitleDo::kHost, TitleDo::kBack}) {
-        REQUIRE(MenuHint(d) != nullptr);
-        REQUIRE(MenuHintMore(d) != nullptr);
-        CHECK(std::string(MenuHintMore(d)).find("Local co-op") != std::string::npos);
-        // The whole line on the title's hint pane: within its live text's 160 (title_menu.py LIVE), and no longer than
-        // the Multiplayer page's Host help line (135).
-        const std::size_t whole = std::string(MenuHint(d)).size() + 1 + std::string(MenuHintMore(d)).size();
-        CHECK(whole <= 135);
+    for (const bool live : {true, false}) {
+        const auto sub = MenuFor(true, true, false, live);
+        for (std::size_t i = 0; i < sub.count; ++i) {
+            REQUIRE(MenuHint(sub.rows[i].action) != nullptr);
+            // (within the hint pane's live text, and no longer than the Multiplayer page's Host help line, 135)
+            CHECK(std::string(MenuHint(sub.rows[i].action)).size() <= 135);
+        }
     }
-    CHECK(MenuHintMore(TitleDo::kSettings) == nullptr);
-    CHECK(MenuHintMore(TitleDo::kGame) == nullptr);
-    CHECK(MenuHintMore(TitleDo::kMultiplayer) == nullptr);
+}
+
+TEST_CASE("title menu: fix-local-same-world-2: a local co-op seat joins player 1's game on this PC") {
+    // (the kit's coop.ini for player 2, local-coop.ps1 Write-KitLocalPlayer)
+    const std::string ini = "# Local co-op\nserver = 127.0.0.1\nport = 27560\nname = Player 2\npassword = abc123\n";
+    const auto line = LocalSeatJoinLine(ini);
+    REQUIRE(line.has_value());
+    CHECK(*line == "127.0.0.1:27560 abc123");
+    const auto t = ReadJoin(*line, CodeResult{});
+    const auto* a = std::get_if<JoinAddress>(&t);
+    REQUIRE(a != nullptr);
+    CHECK(a->server == "127.0.0.1:27560");
+    CHECK(a->password == "abc123");
+    // (the server line commented out by an older build's Join, or a player 1 file: nothing, the typed text is used)
+    CHECK_FALSE(LocalSeatJoinLine("# server = 127.0.0.1\nport = 27560\n").has_value());
+    CHECK(LocalSeatJoinLine("server = 127.0.0.1:27561\nport = 27560\n") == std::optional<std::string>("127.0.0.1:27561"));
+
+    HostView v;
+    v.state = HOS_COOP_FAILED;
+    CHECK(PlainStatus(v).front() == "Your friend could not be reached.");
+    v.local_seat = true;
+    const auto s = PlainStatus(v);
+    REQUIRE(!s.empty());
+    CHECK(s.front() == "Player 1's game on this PC could not be reached.");
 }

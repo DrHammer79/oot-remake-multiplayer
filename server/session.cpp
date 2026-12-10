@@ -784,6 +784,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.race_dropped;
     return;
   }
+  if (const auto* ride = std::get_if<PlayerRide>(&message)) {
+    // anim-sync-all P3: whose horse is out (HORSE_HIT); relayed as before below.
+    c.ride_us = now_us;
+    c.ride_flags = ride->flags;
+  }
   if (std::holds_alternative<LocalJoin>(message) || std::holds_alternative<LocalLeave>(message) ||
       std::holds_alternative<LocalSample>(message) || std::holds_alternative<LocalMessage>(message)) {
     on_local(id, c, message, now_us);
@@ -916,6 +921,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_pvp_strike(id, c, message, now_us);
     return;
   }
+  if (std::holds_alternative<HorseHit>(message)) {
+    on_horse_hit(id, c, message, now_us);
+    return;
+  }
   if (std::holds_alternative<PvpResult>(message)) {
     on_pvp_result(id, c, message, now_us);
     return;
@@ -932,6 +941,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     if (scene != c.scene) return;  // late, from the scene it left
     send_to_scene(scene, id, channel, message);
     ++stats_.relayed;
+    return;
+  }
+  if (const auto* name = std::get_if<PlayerName>(&message)) {
+    on_player_name(id, c, name->nickname);
     return;
   }
   if (const auto* lobby = std::get_if<LobbyAction>(&message)) {
@@ -1460,6 +1473,40 @@ void Session::on_pvp_strike(ConnectionId id, Connection& c, Message& message,
   pending.push_back({c.number, m.seq, now_us});
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_strikes_relayed;
+  ++stats_.relayed;
+}
+
+namespace {
+// anim-sync-all P3: at most this many horse hits a second from one hitter, and a PLAYER_RIDE older than this is no
+// horse out (the rider's game sends one at least every 150 ms while she is out; CoopRide::Rides::kStaleUs).
+constexpr std::size_t kHorseHitsPerSecond = 10;
+constexpr std::uint64_t kHorseRideFreshUs = 1'000'000;
+}  // namespace
+
+// A horse hit goes to the horse's player only, in the hitter's scene, while that player's PLAYER_RIDE is fresh
+// (its horse is out). A ridden horse can throw its rider, so a hit on one passes only while PvP is on (Q1); a free
+// horse always. The owner's game decides what the hit does.
+void Session::on_horse_hit(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
+  const auto target = connection_of(std::get<HorseHit>(message).owner);
+  const auto it = target ? connections_.find(*target) : connections_.end();
+  const bool out = it != connections_.end() && it->second.ride_us != 0 &&
+                   now_us - it->second.ride_us < kHorseRideFreshUs &&
+                   (it->second.ride_flags & (kRideRiding | kRideFree)) != 0;
+  const bool ridden = out && (it->second.ride_flags & kRideRiding) != 0;
+  if (!out || *target == id || c.scene.empty() || it->second.scene != c.scene || (ridden && !pvp_) ||
+      !set_sender(message, c.number)) {
+    ++stats_.horse_hits_dropped;
+    return;
+  }
+  auto& times = c.horse_hit_times;
+  while (!times.empty() && now_us - times.front() >= kPvpSecondUs) times.pop_front();
+  if (times.size() >= kHorseHitsPerSecond) {
+    ++stats_.horse_hits_flood;
+    return;
+  }
+  times.push_back(now_us);
+  send(*target, kChannelOwnership, message);
+  ++stats_.horse_hits_relayed;
   ++stats_.relayed;
 }
 
@@ -2426,6 +2473,8 @@ void Session::on_object_group(ConnectionId id, Connection& c, const ObjectGroup&
     }
     ++stats_.group_links;
     member.boss = (e.flags & object_group::boss) != 0;
+    // (set from every entry: a re-link without the bit clears it; a root of its own has no part owner)
+    member.own_owner = top != e.member && (e.flags & object_group::own_owner) != 0;
     const std::uint32_t before = group_of(member);
     if (top == e.member) {
       unlink(e.member, member);
@@ -2448,8 +2497,11 @@ void Session::on_object_group(ConnectionId id, Connection& c, const ObjectGroup&
       // Row 149: a member first listed a moment ago (a boss part each game
       // makes as its boss moves) takes its root's owner now, with no ask:
       // its root's owner runs it from its first frame (CoopObjects'
-      // BossPartRoot), and that game has its own of it.
-      if (config_.part_fresh_us != 0 && member.first_at != 0 && now_us - member.first_at <= config_.part_fresh_us &&
+      // BossPartRoot), and that game has its own of it. SH5: never an
+      // own_owner part (its game is part_owner's pick, and BossPartRoot
+      // gives it no root): a fresh tentacle is not moved to the root's
+      // owner and back again.
+      if (config_.part_fresh_us != 0 && !member.own_owner && member.first_at != 0 && now_us - member.first_at <= config_.part_fresh_us &&
           root.owner && member.owner && *member.owner != *root.owner && !member.ask && !member.removed &&
           !member.projectile && has_loaded(*root.owner, member)) {
         std::uint8_t old_owner = 0;
@@ -2602,6 +2654,53 @@ std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId ow
     return other;
   }
   return std::nullopt;
+}
+
+std::optional<ConnectionId> Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
+  if (!o.root) return std::nullopt;
+  const auto r = objects_.find(*o.root);
+  if (r == objects_.end()) return std::nullopt;
+  const Object& root = r->second;
+  // This root's own parts per player; a part already asked counts for the player it goes to, so one pass does not
+  // send two parts to the same empty-handed player.
+  std::map<ConnectionId, std::size_t> held;
+  for (const ObjectId& id : root.members) {
+    const auto m = objects_.find(id);
+    if (m == objects_.end() || !m->second.own_owner || m->second.removed) continue;
+    if (m->second.ask) {
+      ++held[m->second.ask->to];
+    } else if (m->second.owner) {
+      ++held[*m->second.owner];
+    }
+  }
+  const auto holds = [&held](ConnectionId id) {
+    const auto it = held.find(id);
+    return it == held.end() ? std::size_t{0} : it->second;
+  };
+  const auto fit = [&](ConnectionId id) {
+    const auto it = connections_.find(id);
+    return it != connections_.end() && !unfit_owner(it->second, now_us) && !unfit_fight_owner(it->second, now_us) &&
+           has_loaded(id, o) && !root.unready.contains(id);
+  };
+  std::optional<ConnectionId> best;
+  std::uint8_t best_number = 0;
+  for (ConnectionId id : o.present) {
+    if (!fit(id)) continue;
+    const auto it = connections_.find(id);
+    if (id == owner || busy(it->second)) continue;
+    const std::uint8_t number = it->second.number;
+    if (!best || holds(id) < holds(*best) || (holds(id) == holds(*best) && number < best_number)) {
+      best = id;
+      best_number = number;
+    }
+  }
+  if (fit(owner)) {
+    // Kept while fit, unless it holds 2+ of them while a fit player holds none.
+    if (!(holds(owner) >= 2 && best && holds(*best) == 0)) return owner;
+    return best;
+  }
+  if (best) return best;
+  return root.owner;
 }
 
 bool Session::unfit_fight_owner(const Connection& c, std::uint64_t now_us) const {
@@ -3368,6 +3467,28 @@ void Session::run_ownership(std::uint64_t now_us) {
       continue;
     }
 
+    // SH5 (design-boss-sync-adult1): a boss part with a player of its own (Morpha's tentacles). In its dying boss's
+    // finish it goes to that boss's game, as the follow rule below sends every part (keeps_finish lets exactly this
+    // ask through); a grab or slam in progress stays on its player; else part_owner. It never reaches the rules
+    // below (follow, unfit, unready, pre-battle, orders, turns, grab, near, chase): a root's turn, stun or hit moves
+    // the root only, never its parts.
+    if (o.root && o.own_owner) {
+      if (auto r = objects_.find(*o.root); r != objects_.end() && boss_finishing(r->second)) {
+        if (r->second.owner && r->second.owner != o.owner && !r->second.ask && has_loaded(*r->second.owner, o)) {
+          ask_handover(oid, o, *r->second.owner, now_us, "a part goes to its dying boss's game (row 215)");
+        }
+        continue;
+      }
+      if (mid_attack(o, now_us)) {
+        o.candidate.reset();
+        continue;
+      }
+      if (auto want = part_owner(o, owner, now_us); want && *want != owner) {
+        ask_handover(oid, o, *want, now_us, "a boss part to its own player (SH5)");
+      }
+      continue;
+    }
+
     // A group member goes where its root is, fight or not.
     if (o.root) {
       auto r = objects_.find(*o.root);
@@ -3964,6 +4085,7 @@ std::string rate_limited_text(const Stats& stats, std::size_t most) {
       case MessageType::navi_sample: return "NAVI_SAMPLE";
       case MessageType::navi_state: return "NAVI_STATE";
       case MessageType::player_ride: return "PLAYER_RIDE";
+      case MessageType::horse_hit: return "HORSE_HIT";
       case MessageType::lift_place: return "LIFT_PLACE";
       case MessageType::form_moves: return "FORM_MOVES";
       case MessageType::local_sample: return "LOCAL_SAMPLE";
@@ -4454,6 +4576,40 @@ bool Session::same_game(ConnectionId a, ConnectionId b) const {
     return it != connections_.end() && it->second.parent ? *it->second.parent : x;
   };
   return game(a) == game(b);
+}
+
+// PLAYER_NAME: a new nickname in a running session, held to HELLO's rules (not blank, nothing hidden, nobody
+// else's, not banned). Taken, it goes to everyone; refused, the sender alone hears the name it still has.
+void Session::on_player_name(ConnectionId id, Connection& c, const std::string& nickname) {
+  if (nickname == c.nickname) {
+    send(id, kChannelSession, PlayerName{c.number, c.nickname});
+    return;
+  }
+  const auto holder = holder_of(nickname);
+  if (blank_name(nickname) || hidden_characters(nickname) || (holder && *holder != id) ||
+      lobby_banned(lobby_id(nickname, c.player_key, c.parent, c.seat), nickname, std::nullopt)) {
+    log("player " + std::to_string(c.number) + " (" + c.nickname + ") keeps its name: the new one is not allowed or in use");
+    send(id, kChannelSession, PlayerName{c.number, c.nickname});
+    return;
+  }
+  // The Lobby knows a player without a key by name (and its split-screen players by it too): their mutes go along.
+  std::vector<std::pair<ConnectionId, std::string>> known;
+  for (const auto& [other, oc] : connections_) {
+    if (oc.state == State::joined && same_game(other, id)) known.emplace_back(other, lobby_id(oc));
+  }
+  log("player " + std::to_string(c.number) + " is now " + nickname + " (was " + c.nickname + ")");
+  c.nickname = nickname;
+  for (const auto& [other, before] : known) {
+    const auto mute = lobby_mutes_.find(before);
+    const std::string after = lobby_id(connections_.at(other));
+    if (mute == lobby_mutes_.end() || after == before) continue;
+    const std::uint8_t bits = mute->second;
+    lobby_mutes_.erase(mute);
+    lobby_mutes_[after] |= bits;
+  }
+  const PlayerName changed{c.number, c.nickname};
+  send_to_others(id, kChannelSession, changed);
+  send(id, kChannelSession, changed);
 }
 
 std::optional<ConnectionId> Session::holder_of(const std::string& nickname) const {

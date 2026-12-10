@@ -34,6 +34,7 @@ add_executable(coop_tests
   voice/engine_test.cpp
   host/reader_test.cpp
   host/sampler_test.cpp
+  host/mirror_shield_test.cpp
   host/as_vars_test.cpp
   host/flags_test.cpp
   host/flag_watcher_test.cpp
@@ -57,10 +58,12 @@ add_executable(coop_tests
   lichii/puppet_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
+  lichii/background_scan_test.cpp
   lichii/player_input_test.cpp
   lichii/native_guard_test.cpp
   lichii/cloth_test.cpp
   lichii/callers_test.cpp
+  lichii/time_stamper_test.cpp
   lichii/hit_replay_test.cpp
   lichii/fairy_test.cpp
   lichii/navi_state_test.cpp
@@ -69,6 +72,7 @@ add_executable(coop_tests
   lichii/navi_probe_test.cpp
   lichii/map_refresh_test.cpp
   lichii/life_gauge_test.cpp
+  lichii/magic_record_test.cpp
   lichii/rooms_test.cpp
   lichii/objects_test.cpp
   lichii/objects_world_test.cpp
@@ -82,6 +86,7 @@ add_executable(coop_tests
   lichii/npc_anim_test.cpp
   lichii/spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_spawn.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shot_reflect.cpp
   lichii/ride_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ride.cpp
+  lichii/horse_hit_test.cpp
   lichii/projectiles_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_projectiles.cpp
   lichii/shot_reflect_test.cpp
   lichii/enemy_shots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_shots.cpp
@@ -125,6 +130,7 @@ add_executable(coop_tests
   lichii/time_test.cpp
   lichii/every_test.cpp
   lichii/digest_test.cpp
+  lichii/log_quiet_test.cpp
   lichii/hud_test.cpp
   lichii/fresh_test.cpp
   lichii/game_build_test.cpp
@@ -141,6 +147,7 @@ add_executable(coop_tests
   lichii/form_copies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_copies.cpp
   lichii/form_grab_test.cpp
   lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
+  lichii/form_drive_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_drive.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shots.cpp
   lichii/form_anchor_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_anchor.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_forms.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_char_colours.cpp
   lichii/boss_orders_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_orders.cpp
@@ -173,6 +180,7 @@ add_executable(coop_tests
   lichii/scrubs_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scrubs.cpp
   lichii/cheat_items_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_items.cpp
   lichii/cheat_give_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_give.cpp
+  lichii/heart_restore_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_heart_restore.cpp
   # These hook files have no emulator code, so they are tested on their own.
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_beaten.cpp
@@ -260,10 +268,12 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/hud_dim_test.cpp
   hookshot/talk_marks_test.cpp
   hookshot/discord_activity_test.cpp
+  hookshot/discord_rpc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_discord_rpc.cpp
   hookshot/skip_title_test.cpp
   hookshot/native_tags_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_tags.cpp
   hookshot/map_icons_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_map_icons.cpp
   hookshot/map_shake_test.cpp
+  hookshot/mapin_fallback_test.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
@@ -274,6 +284,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/png_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_png.cpp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
   hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
+  hookshot/host_sym_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_host_sym.cpp
   hookshot/party_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_party_hud.cpp
   hookshot/window_brand_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_window_brand.cpp
   hookshot/local_pace_test.cpp
@@ -305,6 +316,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/look_steer_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_look_view.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_look_tunic.cpp
   hookshot/texture_override_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_texture.c
+  hookshot/camera_turn_rules_test.cpp
   hookshot/lobby_tab_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lobby_tab.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_room_list_text.cpp
   hookshot/pause_tab_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_tab.cpp
@@ -321,6 +333,14 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/menu_nav_test.cpp
   hookshot/local_start_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_local_start.cpp
   hookshot/menu_handoff_test.cpp
+  hookshot/ui_ipc_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_codec.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_ipc_os.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_restart_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods_edits.cpp
+  hookshot/profile_mods_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_profile_mods.cpp
+  hookshot/mods_v4_test.cpp
+  hookshot/start_merge_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge_os.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge_module.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp
@@ -334,6 +354,10 @@ target_include_directories(coop_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../hoo
 if(NOT WIN32)   # the module's Linux clipboard (wl-copy, xclip, xsel), tried with stand-in tools
   target_sources(coop_tests PRIVATE hookshot/clipboard_posix_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_clipboard_posix.cpp)
+  target_link_libraries(coop_tests PRIVATE ${CMAKE_DL_LIBS})   # (coop_host_sym.cpp's dlsym, as the module's)
+endif()
+if(WIN32)   # the Squadala window's pipe DACL (coop_ui_ipc_os.cpp)
+  target_link_libraries(coop_tests PRIVATE advapi32)
 endif()
 target_link_libraries(coop_tests PRIVATE coop coop_presence coop_host coop_overlay coop_voice monocypher doctest::doctest coop_warnings)
 # The session tests run the real server in process.

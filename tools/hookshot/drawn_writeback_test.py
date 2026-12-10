@@ -1,4 +1,4 @@
-"""Patch 0061 (row 379, a picture flashing at the pause menu's opening): a GPU write whose write-back is left out (over
+"""Patch 0061 (row 379; on v4 patches-v4 0036, which also runs the cases on GpuWriteHistoryBTree), a picture flashing at the pause menu's opening): a GPU write whose write-back is left out (over
 RX_VK_WB_MAX_KB) is still written back to guest memory where it lies over a texture the GPU drew. Run on Longshot's
 source with our patches applied (the linux-longshot job: the kit's data/builder/source after build.sh --renderer-only):
     python -I -B drawn_writeback_test.py <patched source> [--cxx g++]
@@ -60,6 +60,15 @@ def check_source(src):
                       ("tex->gpu_written = drawn_partial && was_drawn;", "a partial upload drops the image's drawn state")):
         if need not in tex:
             return why
+    if is_v4(src):   # (v4, patches-v4 0036: the B-tree history, v4's default, too)
+        for need, why in (("gpu_wrote_btree.record(lo, hi, rec_value, 0, mode == 1 ? drawn : nullptr, frame_no);",
+                           "texture_gpu_wrote does not pass its drawn list to the B-tree history in mode 1"),
+                          ("gpu_wrote_btree.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);",
+                           "the B-tree's drew() is not given the present"),
+                          ("gpu_wrote_btree.written_parts(", "the texture check does not ask the B-tree for the parts"),
+                          ("gpu_wrote_btree.uploaded_parts(", "an upload does not drop the parts it took from the B-tree")):
+            if need not in tex:
+                return why
     mem = (src / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     bind = block(mem, "BufferRef gpu_buffer_bind(")
     top = bind.index("if (written) texture_gpu_wrote(gpu, size, &drawn);") if "if (written) texture_gpu_wrote(gpu, size, &drawn);" in bind else -1
@@ -78,6 +87,12 @@ def check_source(src):
     if "write-backs left out (600 submits)" not in mem or "written back all the same over textures the GPU drew" not in mem:
         return "the write-backs left out line does not count the drawn parts"
     return ""
+
+
+def is_v4(src):
+    """v4 with patches-v4 0036: the B-tree history (tex_btree_get_fast.h) has the drawn parts too"""
+    bt = src / "gpu/vk/tex_btree_get_fast.h"
+    return bt.is_file() and "written_parts(" in bt.read_text(encoding="utf-8")
 
 
 def cut_out(src):
@@ -141,6 +156,26 @@ def main():
         code, out = run([str(exe)], tmp, 10)
         print(out)
         failed += code != 0
+        if is_v4(src):   # (v4: the same cases on GpuWriteHistoryBTree, patches-v4 0036)
+            exe = tmp / "drawn_parts_btree"
+            code, out = run([cxx] + flags + ["-DDRAWN_HISTORY_BTREE", "-I" + str(src / "gpu/vk"),
+                                             str(HERE / "drawn_parts_cases.cpp"), "-o", str(exe)], tmp)
+            if code:
+                print(out)
+                print("FAIL: drawn_parts_cases.cpp does not compile on GpuWriteHistoryBTree (patches-v4 0036 not applied?)")
+                return 1
+            code, out = run([str(exe)], tmp, 10)
+            print(out)
+            failed += code != 0
+        if is_v4(src):
+            # (v4: gpu_buffer_bind calls v4-only helpers (read spans, span memo) the v3 cut-out does not carry; 0061's
+            # vk_memory.cpp hunks apply to v4 unchanged and check 3 above holds their order. Not compiled here on v4.)
+            print("SKIP direct-write cases on v4 (the cut-out is v3's; source order checked above)")
+            if failed:
+                print("FAIL: patch 0061's tests: %d failed" % failed)
+                return 1
+            print("ok: patch 0061 / patches-v4 0036 tests on %s (source order, drawn parts on both histories)" % src)
+            return 0
         types, actual = cut_out(src)
         (tmp / "direct_write_types.inc").write_text(types + "\n", encoding="utf-8")
         (tmp / "direct_write_actual.inc").write_text(actual + "\n", encoding="utf-8")

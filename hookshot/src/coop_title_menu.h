@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,6 +45,13 @@ std::string IniUnset(std::string_view text, std::string_view key);
 // <game>\local-players\playerN, Nucleus Co-op's instances): coop-player.ini
 // beside that game's longshot.exe holds them, the kit's coop-options.ini the
 // rest, so a setting changed in the kit reaches every game.
+// PlayerOptionsDir: the folder of that coop-player.ini. v3: the game's folder
+// (game_dir). Longshot 4 (profile, LONGSHOT_PROFILE, set): the profile's own
+// <profile>\squadala, where the kit writes it (local-coop.ps1
+// Write-KitLocalPlayer), as every profile's game shares one game folder, the
+// module home. (Read beside the module home, player 2's pad 2 and keyboard off
+// were never seen: game 2 read every controller and the keyboard.)
+std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, const std::filesystem::path& profile);
 // Whether `key` is one of them: the controller, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // The kit's text with the player's lines over it: each player key as
@@ -98,6 +106,11 @@ struct Options {
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
+    std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
+    std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
+    bool local_split = false;      // local_split = on (one game, the game's own views); read only. Longshot 3 only: on
+                                   // Longshot 4 it is off whatever the line says (Read's longshot4; local-coop.ps1
+                                   // Get-KitLocalSetupPlan -V4 starts no split screen there)
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
@@ -136,12 +149,19 @@ struct Options {
     // (the time), so each call can offer another.
     static std::string RandomRoomName(std::uint64_t seed);
     // From the two files' texts (a missing file: "").
-    static Options Read(std::string_view coop_ini, std::string_view options_ini);
+    // `longshot4`: this game is a Longshot 4 game (LONGSHOT_PROFILE set): local_split = on does not count there, as the
+    // launcher has it (one owner of that rule: the launcher starts no split screen on Longshot 4, so neither do the rows).
+    static Options Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4 = false);
     // The in-game Host's router forward (HosCoopHostOptions::upnp): coop-options.ini upnp = no counts there too, as
     // Host.bat has it (defaults-0130: it asked the router whatever the line said); never for the autotest's host.
     bool HostAsksRouter(bool test) const { return upnp && !test; }
     // The two files with these settings in them.
     void Write(std::string& coop_ini, std::string& options_ini) const;
+    // Write, but in options_ini only the lines where these settings differ from `base` (the settings as this menu read
+    // them: the rows it changed since). Games 2 to 4 of a PC and the setup window share coop-options.ini: a line another
+    // of them wrote since this menu read the file stays (a stale copy never writes over a newer value). coop_ini (this
+    // game's own) as Write.
+    void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
     // launcher sets them from coop-options.ini (name, "" = not set), so they
     // count for this run when co-op has not started yet.
@@ -227,8 +247,13 @@ struct HostView {
     bool in_session = true;
     std::string refused;
     bool banned = false;    // refused by the host's ban: joining again cannot work
+    bool local_seat = false;   // a guest that is player 2-9 of a local co-op session on this PC (CoopLocalStart::LocalSeat)
 };
 std::vector<std::string> PlainStatus(const HostView& v);
+// A local co-op seat's join line (player 2-9 of this PC's session: the kit's coop.ini, local-coop.ps1
+// Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
+// Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.
+std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini);
 // The HOS_COOP_* state the menus show: a join told to connect is still joining until the session took it in, so
 // the Multiplayer tab and the Lobby tab agree.
 int ShownState(int state, bool host, bool in_session);
@@ -509,8 +534,10 @@ std::uint64_t RequestsLayout(Read64&& read64, std::uint64_t screen) {
 }
 
 // The title's own menu (a pack whose Title_00 has the hidden marker pane kMenuMarker, tools/puppet_pack/title_menu.py):
-// three rows on the game's own buttons, Start, Multiplayer and Options; Multiplayer turns them into Host, Join, Co-op
-// Settings and Back, the game's hidden fourth slot shown (BtnNum's frame 4). With a save-screen mod's file select,
+// three rows on the game's own buttons, Start, Multiplayer and Options; Multiplayer turns them into Host, Join, Local
+// co-op and Settings (no Back row: B goes back; the words are live texts, so no pack rebuild),
+// the game's hidden fourth slot shown (BtnNum's frame 4).
+// With a save-screen mod's file select,
 // Continue and New Game led to the same place, so one Start row stands for both (one_start): the game's first button,
 // Continue with a save, New Game without. Without such a mod (one_start false: no running code mod whose mod.json says
 // "file_select": true, CoopModsRuntime::FileSelectRuns; another menu-screen mod does not count) and with a save the rows are Continue, New Game, Multiplayer and Options, the fourth
@@ -526,12 +553,14 @@ enum class TitleDo {
     kHost,
     kJoin,
     kSettings,
-    kBack,         // the three rows again (also B in the submenu)
+    kBack,         // the title's rows again: B in the submenu; a row only in a pack without the live texts
+    kLocal,
 };
 struct TitleMenuRow {
     const char* label = nullptr;   // LayoutMsg/Title_00 (the pack's 0100..0106)
     TitleDo action = TitleDo::kGame;
     int decide = -1;               // kDecide: which of the game's buttons
+    const char* words = nullptr;   // English, set as the button's live text (Coop_Live_T<row>) in the label's place
 };
 struct TitleMenuLook {
     float btn_num_frame = 3;   // the game's buttons shown (BtnNum's frame)
@@ -539,7 +568,38 @@ struct TitleMenuLook {
     std::size_t count = 0;
     int focus = -1;            // where the cursor goes when this look comes in (-1: where it is)
 };
-TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start);
+// `live`: the pack takes live texts. Without them Multiplayer keeps the pack's labels: Join, Host, Co-op Settings, Back.
+TitleMenuLook MenuFor(bool any_save, bool multiplayer, bool one_start, bool live = true);
+// A live text's outcome (SetLiveText): set; kMissing: the pack has no placeholder for it (an older pack, or a Hookshot
+// without patch 0004's scratch), which stays so for this title; kFailed: a call failed this time only (no scratch
+// memory yet, a game call or a write refused), so the caller tries again at its next step.
+enum class LiveText { kSet, kMissing, kFailed };
+// Puts the look's texts on its buttons: live(row, words) for a row with words, else pack(row, label). A live text the
+// pack lacks stops it (no_live): the caller takes MenuFor's look without them. A failed one only (failed): the other
+// rows still go on and the caller tries again.
+struct RowTexts {
+    int set = 0;
+    bool no_live = false;
+    bool failed = false;
+};
+template <class Live, class Pack>
+RowTexts PutRowTexts(const TitleMenuLook& look, Live&& live, Pack&& pack) {
+    RowTexts r;
+    for (std::size_t i = 0; i < look.count; ++i) {
+        const TitleMenuRow& row = look.rows[i];
+        if (row.words == nullptr) {
+            r.set += pack(i, row.label) ? 1 : 0;
+        } else if (const LiveText t = live(i, row.words); t == LiveText::kSet) {
+            ++r.set;
+        } else if (t == LiveText::kFailed) {
+            r.failed = true;
+        } else {
+            r.no_live = true;
+            break;
+        }
+    }
+    return r;
+}
 // Whether an A on that row is the player's own choice on the title (the game's press, or Options decided in its
 // place): it drops a guest's pending switch to the host's save. The module's rows (Multiplayer, Host, Join, Co-op
 // Settings, Back) and no row are not.
@@ -550,10 +610,6 @@ inline bool PlayersOwn(const TitleMenuRow* row) {
 int RowOf(const TitleMenuLook& look, TitleDo action);
 // The line under Multiplayer's rows for the focused one (the title's hint line, Coop_Live_Hint); nullptr: none.
 const char* MenuHint(TitleDo action);
-// Row 439: the sentence after MenuHint's on Join, Host and Back: where local co-op is (Multiplayer's four rows have no room
-// for it, and Minus does nothing on the pack's title). nullptr: none (Settings, the title's own rows).
-inline constexpr const char* kLocalWayHint = "2-4 players on this PC: in the game, - menu, Local co-op.";
-const char* MenuHintMore(TitleDo action);
 // The pack's labels: 0100 Host, 0101 Join, 0102 Co-op Settings (the older packs' rows too), 0103 Start,
 // 0104 Multiplayer, 0105 Options, 0106 Back. (Continue and New Game rows use the game's own 0001 and 0000.)
 inline constexpr std::array<std::pair<const char*, const char*>, 7> kMenuLabels{{{"0100", "Host"},

@@ -16,20 +16,31 @@ std::string Lower(std::string s) {
     return s;
 }
 
-std::vector<int> Numbers(std::string_view text) {
+std::vector<int> Numbers(std::string_view text, int lowest = 2) {
     std::vector<int> out;
     std::size_t at = 0;
     while (at <= text.size()) {
         const std::size_t comma = std::min(text.find(',', at), text.size());
         const std::string_view part = CoopTitleMenu::Trim(text.substr(at, comma - at));
         int n = 0;
-        if (!part.empty() && std::from_chars(part.data(), part.data() + part.size(), n).ec == std::errc{} && n >= 2 &&
+        if (!part.empty() && std::from_chars(part.data(), part.data() + part.size(), n).ec == std::errc{} && n >= lowest &&
             n <= 9) {
             out.push_back(n);
         }
         at = comma + 1;
     }
     return out;
+}
+
+// "2, 3, 4" (row R2's lines: shorter than List's "and", so four players fit a list line)
+std::string Commas(const std::vector<int>& players) {
+    std::string out;
+    for (std::size_t i = 0; i < players.size(); ++i) out += (i == 0 ? "" : ", ") + std::to_string(players[i]);
+    return out;
+}
+
+bool Has(const std::vector<int>& players, int p) {
+    return std::find(players.begin(), players.end(), p) != players.end();
 }
 
 std::string List(const std::vector<int>& players) {
@@ -80,6 +91,25 @@ int PlayerOf(const std::filesystem::path& game_dir) {
     return d >= '2' && d <= '9' ? d - '0' : 1;
 }
 
+int ThisPlayer(const std::filesystem::path& game_dir, const char* profile) {
+    if (profile == nullptr || *profile == 0) return PlayerOf(game_dir);
+    const int p = PlayerOfProfile(profile);
+    return p >= 2 ? p : 1;
+}
+
+std::filesystem::path ProfileOf(const std::filesystem::path& profile, int player) {
+    std::filesystem::path dir = profile;
+    if (!dir.empty() && !dir.has_filename()) dir = dir.parent_path();   // (a trailing slash)
+    std::string leaf = "profile";
+    if (player >= 2 && player <= 9) leaf += static_cast<char>('A' + player - 1);
+    return dir.parent_path() / leaf;
+}
+
+std::filesystem::path PlayerCoopIni(const std::filesystem::path& game_dir, const char* profile, int player) {
+    if (profile != nullptr && *profile != 0) return ProfileOf(std::filesystem::path(profile), player) / "squadala" / "coop.ini";
+    return game_dir / "local-players" / ("player" + std::to_string(player)) / "coop.ini";
+}
+
 std::optional<Session> SessionOf(std::string_view coop_ini) {
     std::string server(CoopTitleMenu::Trim(CoopTitleMenu::IniGet(coop_ini, "server").value_or("")));
     std::optional<std::uint16_t> port;
@@ -116,16 +146,80 @@ std::optional<Result> ParseResult(std::string_view text) {
     r.started = Numbers(*started);
     r.running = Numbers(CoopTitleMenu::IniGet(text, "running").value_or(""));
     r.failed = Numbers(CoopTitleMenu::IniGet(text, "failed").value_or(""));
+    r.restart = Numbers(CoopTitleMenu::IniGet(text, "restart").value_or(""), 1);
+    r.restarted = Numbers(CoopTitleMenu::IniGet(text, "restarted").value_or(""), 1);
+    r.lost = Numbers(CoopTitleMenu::IniGet(text, "lost").value_or(""), 1);
+    r.notrefit = Numbers(CoopTitleMenu::IniGet(text, "notrefit").value_or(""), 1);
     r.problem = std::string(CoopTitleMenu::Trim(CoopTitleMenu::IniGet(text, "problem").value_or("")));
     return r;
 }
 
 std::string ResultNote(const Result& r) {
     // (a native list line holds 46 letters: the most important first, the problem line in the page's help)
+    if (!r.lost.empty()) return "Did not come back: player " + Commas(r.lost) + ".";
     if (!r.failed.empty()) return "Did not start: player " + List(r.failed) + ".";
+    if (!r.restart.empty()) {
+        // (every player loses what they did since their last save: the ask names them all)
+        return Has(r.restart, 1) ? std::string("Everyone save, press again: all games restart.")
+                                 : "Everyone save, press again: restarts " + Commas(r.restart) + ".";
+    }
+    if (!r.restarted.empty()) {
+        return r.started.empty() ? "Restarted to fit: player " + Commas(r.restarted) + "."
+                                 : "Restarted " + Commas(r.restarted) + "; started " + Commas(r.started) +
+                                       ". They join soon.";
+    }
     if (!r.started.empty()) return "Started: player " + List(r.started) + ". They join soon.";
-    if (!r.running.empty()) return "Every game runs already.";
+    if (!r.notrefit.empty()) return "Placed; not refit: " + Commas(r.notrefit) + " (see help).";
+    if (!r.running.empty()) return "Windows placed.";
     return r.problem.empty() ? std::string("No game was started.") : std::string("Not started: see Start's help.");
+}
+
+std::string ResultHelp(const Result& r) {
+    std::string out;
+    const auto add = [&out](const std::string& s) { out += (out.empty() ? "" : " ") + s; };
+    if (Has(r.restart, 1)) {
+        add("When all games restart, each takes its part's picture again; a picture a player chose in the game comes "
+            "back if they choose it again.");
+    }
+    if (Has(r.notrefit, 1)) add("Restart Squadala to refit game 1.");
+    std::vector<int> others;
+    for (const int p : r.notrefit) {
+        if (p != 1) others.push_back(p);
+    }
+    if (!others.empty()) {
+        const bool one = others.size() == 1;
+        add(std::string(one ? "Game " : "Games ") + List(others) +
+            (one ? " was not started by this Place or its player chose its own picture: close it"
+                 : " were not started by this Place or their players chose their own picture: close one") +
+            " and press Start missing games to refit it.");
+    }
+    return out;
+}
+
+Ask ParseAsk(std::string_view text) {
+    Ask a;
+    text = CoopTitleMenu::Trim(text);
+    const std::size_t space = std::min(text.find(' '), text.size());
+    std::from_chars(text.data(), text.data() + space, a.games);
+    if (space < text.size()) a.reshape = Numbers(text.substr(space + 1), 1);
+    return a;
+}
+
+bool AutoPlace::Step(std::uint64_t now_ms, int joined, bool allowed) {
+    if (!seen_ || !allowed) {   // (the first count, or one the launcher's own order may still change: the new lowest)
+        seen_ = true;
+        lowest_ = last_ = joined;
+        since_ms_ = now_ms;
+        return false;
+    }
+    if (joined != last_) {
+        last_ = joined;
+        since_ms_ = now_ms;
+    }
+    lowest_ = std::min(lowest_, joined);
+    if (joined <= lowest_ || now_ms - since_ms_ < kSettleMs) return false;
+    lowest_ = joined;   // (one order a rise: the next needs a drop and a rise again)
+    return true;
 }
 
 std::string NewPassword(std::uint64_t seed) {
@@ -146,7 +240,7 @@ bool RestartWanted(const char* aspect, const char* local_host) {
 
 std::string CommandLine(const std::filesystem::path& kit, const std::filesystem::path& exe, int players,
                         const Session& session, std::uint32_t host_pid, const std::filesystem::path& result,
-                        bool restart) {
+                        const LineFlags& flags) {
     const std::filesystem::path script = kit / "scripts" / kScript;
     std::string out = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ";
     out += Quoted(Utf8(script));
@@ -157,7 +251,28 @@ std::string CommandLine(const std::filesystem::path& kit, const std::filesystem:
     out += " -Password " + Quoted(session.password);
     out += " -HostPid " + std::to_string(host_pid);
     out += " -Result " + Quoted(Utf8(result));
-    if (restart && host_pid != 0) out += " -Restart";
+    if (flags.place_only) {
+        out += " -PlaceOnly";   // (nothing started or restarted: -Restart and -Reshape never with it)
+    } else {
+        if (flags.restart && host_pid != 0) out += " -Restart";
+        if (!flags.reshape.empty()) {
+            std::string list;
+            for (const int p : flags.reshape) list += (list.empty() ? "" : ",") + std::to_string(p);
+            out += " -Reshape " + Quoted(list);
+        }
+    }
+    if (flags.keep_host) out += " -KeepHost";
+    return out;
+}
+
+LauncherLines Lines(const std::filesystem::path& kit, const std::filesystem::path& exe, int players,
+                    const Session& session, std::uint32_t host_pid, const std::filesystem::path& result,
+                    LineFlags flags) {
+    LauncherLines out;
+    flags.keep_host = false;
+    out.line = CommandLine(kit, exe, players, session, host_pid, result, flags);
+    flags.keep_host = true;
+    out.in_job = CommandLine(kit, exe, players, session, host_pid, result, flags);
     return out;
 }
 

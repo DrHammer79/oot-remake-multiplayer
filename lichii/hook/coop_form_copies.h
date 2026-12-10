@@ -179,6 +179,26 @@ bool RepeatsEachFrame(std::int32_t verb, const Loco& kind, std::string_view vari
 // caller reads Link's facing); rows unusable or with no flat forward: `at`.
 Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m);
 
+// fix-owner5c-u9 (owner5c 8c): the ReDead / Gibdo scream of a formed player's Foe copy. The scream is the game's own
+// sensor attack (Redead.action.sleepparalysis: ExecuteSensorHitSetupAttack) on the AI's TARGET (row 230,
+// coop_objects_sync.h IsScreamer: an AI targets only its own game's Link). A copy is asked with no AI node
+// (kCopyNode): it has no target, so its scream plays and freezes nobody. Our game gives our Link the scream's own hit
+// instead (row 230's path, CoopObjects::HurtOurLinkNative, no life: the Player's own SleepParalysis reaction) when
+// our Link stands in the scream's reach. A scream ask: the kind's enemy is a screamer and the move is its variant
+// Paralysis (coop_enemy_forms_kinds.h special: Walk 1 + "Paralysis").
+inline constexpr std::string_view kScreamVariant = "Paralysis";
+bool IsScreamAsk(std::string_view enemy, const proto::FormMove& move);
+// RedeadParam ParalysisEnableDistMax 5.5 m and ParalysisEnableAngleDiff 45 degrees, one floor 2.5 m: the numbers of
+// coop_objects_sync.h kScreamReachM / kScreamAngleDeg / kScreamHighM (checked equal in coop_form_copies_game.cpp).
+inline constexpr float kScreamReachM = 5.5f;
+inline constexpr float kScreamHighM = 2.5f;
+inline constexpr float kScreamAngleDeg = 45.0f;
+enum class ScreamReach : std::uint8_t { in, far, other_floor, behind, unknown };
+// Whether our Link at `link` is in the scream of a copy at `copy` facing along `rows` (its forward (rows[2],
+// rows[8]), as LeadPlace; rows unusable: the distance only, as row 230's InScreamReach with no facing).
+ScreamReach ScreamReaches(const Place& copy, const std::optional<Rows>& rows, const Place& link);
+std::string_view ScreamReachName(ScreamReach r);
+
 // KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
 // `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
@@ -188,18 +208,39 @@ std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t 
 // the game's own hit, counted by our game from its copy of that enemy's AttackParam (no number of ours). The amount is
 // what the Life step took, `life_after` our Link's (or our form's) life after it, `strength` the record's strength word
 // (the reaction bytes, for the owner check against design-form-damage-appendix "Numbers").
+// design-owner5c-u10: why a Foe's touch took nothing (sum <= 0): our Link (or form) was already down (life 0), its guard
+// was on, or the game gave no damage (its invincible frames after a hit).
+enum class FoeMiss : std::uint8_t { downed, guard, no_damage };
+FoeMiss FoeMissWhy(std::optional<std::int32_t> life_before, bool guard_on);
 struct FoeHit {
     std::uint8_t player = 0;  // the formed player whose Foe it is
     std::int32_t amount = 0;
     std::optional<std::int32_t> life_after;
     std::uint32_t strength = 0;
     bool on_form = false;
+    std::optional<FoeMiss> miss;  // design-owner5c-u10: the touch took nothing, and why
+    std::int32_t verb = 0;  // fix-owner8-form-attacks: the move its Foe copy was asked last at the hit (0: unknown)
 };
+// fix-owner8-form-attacks (owner 12-09: "Ice attacks dont freeze"): the state a Foe copy's hit that took life puts on our
+// Link, from the enemy's own AttackParam DamageElements (its romfs pack, GameBalance/AttackParam; the element names are
+// murmur3 hashes: Frozen 2817341698, Fire 1305706849, SleepParalysis 3077636742, Bomb 3237216321):
+// - Enemy_Wolfos_White: both attacks Frozen (its claws); Enemy_Freezard: its breath (BasicAttack 112, the attack
+//   'フリザドの氷ブレス') Frozen, its body's touch none;
+// - Enemy_TorchSlug: both attacks Fire; Enemy_Dodongo: its breath (BasicAttack 112) Fire, its bite Bomb and its tail
+//   none;
+// - Enemy_ReDead / Enemy_Gibdo: the scream SleepParalysis (no life: asked at the scream, Caller::Scream), the grab none;
+// - Bomb (Dodongo, Baby Dodongo bites) and every other kind: plain damage, no state.
+enum class HitStatus : std::uint8_t { none, frozen, burning };
+HitStatus HitStatusOf(std::string_view enemy, std::int32_t verb);
+std::string_view HitStatusName(HitStatus s);
 // The PVP_HURT it sends (attacker = that player; died at life 0: a form's last life downs our Link, D1): none for a
-// hit that took nothing or names no player.
+// hit that took nothing or names no player, except a guarded touch (design-owner5c-u10): amount 0, flags guarded, so
+// the attacker's game knows its swing was guarded.
 std::optional<proto::PvpHurt> HurtOf(const FoeHit& h);
 // "form foe: P2's Enemy_IronKnuckle hit our Link: 12 quarters, strength 0x..., life 4" (`kind` empty: not known).
 std::string FoeHitLine(const FoeHit& h, std::string_view kind);
+// design-owner5c-u10 L3: "form foe: P2's Enemy_Lizalfos touched our Link: sum 0 (guard)".
+std::string FoeMissLine(const FoeHit& h, std::string_view kind);
 
 // The form's game: what to send.
 class Sender {

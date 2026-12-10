@@ -36,6 +36,7 @@
 #include "coop_ocarina.h"
 #include "coop_follow.h"
 #include "coop_lift_player.h"
+#include "coop_magic_record.h"  // owner5c U1: every real Player's magic record mirrors into PlayerStatus.MP
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
 #include "coop_link_sound.h"
@@ -44,6 +45,9 @@
 
 namespace coop::protocol {
 struct Equipment;
+}
+namespace coop::presence {
+class Presence;
 }
 namespace coop::host {
 class Session;
@@ -159,7 +163,7 @@ inline constexpr std::int32_t kMaxAsSlots = 8;  // slots synced from slot 0
 inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // Looks G3 (review-looks-0130): the equip call writes OUR save in one place. For boots (kind 9) its
 // f_7101013f20, after the piece is made, gets the global GameData manager's `PlayerStatus` struct (0x060890b0)
-// member 0x8fc90019, the saved Bool 0x68a52a09 (GameDataList: default true, SaveFileIndex 0), and sets it to
+// member 0x8fc90019, the saved Bool 0x68a50809 (GameDataList: default true, SaveFileIndex 0), and sets it to
 // true when it is false: whoever wears the boots, a puppet too. Its only reader is the armor take-off's
 // f_71002147a0 (via kUnequipArmor), which then switches the belt materials Mt_Belt_C / Mt_Belt_A. No other kind,
 // and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
@@ -170,7 +174,10 @@ inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // is queued, and the saved copy (+0x17, the byte the save takes: docs/flags.md "Functions") and the save-file mask
 // are never touched. Their boots are worn whatever our flag is.
 inline constexpr std::uint32_t kBootsKind = 9;
-inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
+// Row 529: 0.13.0-0.13.7 had 0x68a52a09 here, a hash in NO GameDataList (base game, OoT Character Select, every
+// Randomizer seed), so BootsLiveByte never found it and no co-op copy wore boots. Checked against the lists
+// themselves: PlayerStatus (0x060890b0) member 0x8fc90019 names Bool 0x68a50809 in each of them.
+inline constexpr std::uint32_t kBootsWriteFlag = 0x68a50809;
 inline constexpr std::uint64_t kActorParts = 0x270;
 // [parts + 0x50]: the actor's physics (0: no body). The engine's setter main+0xc6fd60 tests it to choose between the
 // body and the pending transform (kActorPositionRequest).
@@ -594,12 +601,13 @@ struct HealTargetView {
 // Link's value is not readable (or ~0). `theirs`: the actors whose value may be taken back (another player's: copies,
 // parked PvP Players, local co-op seat Links; never our Link), read at the same `id_field`; `gone_ids`: their values
 // seen during this co-op session that may be gone now (a deleted copy's value left in the slot names no actor);
-// `take_none`: ~0 is taken back too (only once a copy was made in this co-op session: HealSession::copy_seen; never
-// solo). Any other value (an actor that is none of these) is left.
+// `take_none`: ~0 is taken back too (never solo; M+0x468: once a copy was made in this co-op session,
+// HealSession::copy_seen; M+0x480: copy_seen or a co-op session now, PlayerIdTakesNone). Any other value (an actor that is none of these) is left.
 inline std::optional<HealTargetView> ReadOnePlayerSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                        std::uint64_t slot, std::uint64_t id_field,
                                                        const std::vector<std::uint64_t>& theirs,
-                                                       const std::set<std::uint32_t>& gone_ids, bool take_none) {
+                                                       const std::set<std::uint32_t>& gone_ids, bool take_none,
+                                                       bool take_other = false) {
     HealTargetView v;
     v.slot = slot;
     std::uint64_t cell = 0;
@@ -625,7 +633,8 @@ inline std::optional<HealTargetView> ReadOnePlayerSlot(Guest& guest, std::uint64
         }
         if (v.kind == HealTargetKind::other && gone_ids.count(v.cur) != 0) v.kind = HealTargetKind::copy;
     }
-    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none);
+    v.take = v.kind == HealTargetKind::copy || (v.kind == HealTargetKind::none && take_none) ||
+             (v.kind == HealTargetKind::other && take_other);
     return v;
 }
 // Row 504 / 527 (reports/design-fix-527.md 3a): the heal target M+0x468 against our Link's life receiver
@@ -642,13 +651,26 @@ inline std::optional<HealTargetView> ReadHealTarget(Guest& guest, std::uint64_t 
 }
 // Row 522 (reports/design-fix-522.md 4b): the game's player id M+0x480 against our Link's actor id [link+0x18].
 // `theirs`: every actor of another player (as the heal keeper's list); their +0x18 is the actor id the setup writes.
+// fix-dpad-shortcuts: in a co-op session (take_none) ANY other id is taken back too, not only a listed one. The only
+// writer of M+0x480 is a Player's setup (main+0x2e6e86c, no condition), so while our Link lives another id is always a
+// wrong one; a copy whose setup ran before the Director listed it (a create request still in flight, a Pvp/carry
+// Player, a copy dropped before it was bound) left "the player" on that id until our next reload (player log #530:
+// 0xdbb 'names none of the other players' actors: left' for ~4000 lines): D-pad shortcuts, equip and triggers dead.
+// Solo (take_none false) is untouched. M+0x468 keeps the listed-only rule (its setup write is conditional). Inside our
+// own event an unlisted id is left until the event ends (PlayerIdThroughEvent).
 inline std::optional<HealTargetView> ReadPlayerIdSlot(Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                                       const std::vector<std::uint64_t>& theirs,
                                                       const std::set<std::uint32_t>& gone_ids = {},
                                                       bool take_none = false) {
     return ReadOnePlayerSlot(guest, main_base, link, addr::kMgrPlayerId, addr::kActorLinkId, theirs, gone_ids,
-                             take_none);
+                             take_none, take_none);
 }
+// fix-v4-17-audit-risks (audit-v4-17-crash-risks finding 1): an UNLISTED id (kind other) is taken back only outside
+// our own event. In our event a Player of the event itself (an age swap at the Master Sword, an event's own Player,
+// a new Link set up while the old one still reads state 4) may be the one the event's nodes ask for by M+0x480;
+// taking it back there is the #346 deadlock for an actor we do not know. A listed copy's or a gone copy's id is still
+// taken back through the event (#346); an unlisted one waits for the event's end (fix-dpad-shortcuts' case: outside).
+inline bool PlayerIdThroughEvent(const HealTargetView& v) { return v.kind != HealTargetKind::other; }
 // Row 504 round 2 (review-504 s6 row504-far): what the heal keeper remembers for the whole co-op session (not one
 // Link's life: a far player's copy is deleted, often before our Link changes scene). Cleared when the co-op session
 // ends (not connected and no local seats) with no copy left; solo / co-op idle never set copy_seen.
@@ -657,13 +679,15 @@ struct HealSession {
     std::set<std::uint32_t> gone_ids;
     std::deque<std::uint32_t> order;
     bool copy_seen = false;   // a copy (slot, parked PvP Player or local seat actor) was seen in this session
+    bool coop = false;        // fix-discord-u12: this frame's `coop` (connected, or local seats asked for)
     // One calc frame: `coop`, a co-op session is connected or local seats are asked for; `any_copy`, a copy actor
     // exists now; `ids`, the readable ids of this frame's copies.
-    void Frame(bool coop, bool any_copy, const std::vector<std::uint32_t>& ids) {
-        if (!coop && !any_copy) {
+    void Frame(bool coop_now, bool any_copy, const std::vector<std::uint32_t>& ids) {
+        if (!coop_now && !any_copy) {
             End();
             return;
         }
+        coop = coop_now;
         copy_seen = copy_seen || any_copy;
         for (const std::uint32_t id : ids) {
             if (id == 0xffffffffu || !gone_ids.insert(id).second) continue;
@@ -676,20 +700,39 @@ struct HealSession {
     }
     void End() { *this = HealSession{}; }
 };
+// fix-discord-u12 (player log #531, 0.13.7: M+0x480 = 0xffffffff from line 254685 to 316708 and 319971 to 331272, our
+// Link 0x63b7 alive the whole time and never put back; 5 of the 22 quick-switch menu openings fall there, and the R item
+// choice, the D-pad shortcuts and equip act on "the player" by M+0x480). The ~0 writer is main+0xb2ed28 (and
+// 0xb2ed40 for M+0x468) in 0xb2ed00, called only at +0x240 of the teardown virtual 0xb2efc0 of an actor with a player
+// part, M = [main+0x4e78e28] (design-fix-522's scan read M only through the GOT main+0x4c7e0d0 and missed this direct
+// cell): a copy of another player deleted at a load (far player, other scene) takes "the player" with it, and our
+// Link, kept over the load, runs no setup to write its id again. patches-v4 0038 (coop.playerIdClear) skips that call
+// for another player's Player; this keeper stays the second line (v3, a copy not yet listed, an unknown writer). ~0 while our Link lives in a co-op session is that teardown's, so
+// M+0x480 takes ~0 back whenever the session is on (connected or local seats), not only once a copy was seen in it
+// (HealSession::copy_seen, cleared by any frame that is neither connected nor with a copy). Solo: never. M+0x468 keeps
+// copy_seen (its own setup writes it only when ~0; review-504 s6's "connected, no copy yet: left").
+inline bool PlayerIdTakesNone(const HealSession& s) { return s.copy_seen || s.coop; }
 // As EquipGuard (row 499 C1): a write only on the kFrames-th calc frame in a row with the same Link, the same copy's
 // id (or ~0, HealTargetView::take) in M+0x468, the same known scene and no local event of ours (loading zone, door, warp).
+// `through_event` (#346, M+0x480 only): our own event does not stop the count. The game's event nodes ask "is this
+// actor THE player" by M+0x480 (main+0x28d1904), so a copy's id there during our cutscene (the Deku Tree's Emerald
+// after the blue warp, an item get) is never matched and the event waits for good; waiting for the event's end was a
+// deadlock. Safe there: every Player's setup stores M+0x480 with no condition (main+0x2e6e86c), so a write during a
+// load is replaced by our next Link's own store. M+0x468 keeps the event gate: our setup writes it only when it is ~0
+// (main+0x2e6e854), so an id written there during a load would stay.
 struct HealGuard {
     static constexpr std::uint32_t kFrames = 3;
     std::uint64_t link = 0;
     std::uint32_t cur = 0;
     std::string scene;
     std::uint32_t frames = 0;
-    bool Step(std::uint64_t link_now, const HealTargetView& v, const std::string& scene_now, bool local_event) {
+    bool Step(std::uint64_t link_now, const HealTargetView& v, const std::string& scene_now, bool local_event,
+              bool through_event = false) {
         const bool same = link_now == link && v.cur == cur && scene_now == scene;
         link = link_now;
         cur = v.cur;
         scene = scene_now;
-        if (link_now == 0 || scene_now.empty() || local_event || !v.take) {
+        if (link_now == 0 || scene_now.empty() || (local_event && !through_event) || !v.take) {
             frames = 0;
             return false;
         }
@@ -747,8 +790,8 @@ struct Anim {
 
 // Whether a sample's frame follows its player's animation, given the sample before it (same slot). A playing pose
 // (rate above 0) whose frame stands still from one sample to the next (same command, the same frame) is sent at a
-// fixed frame: the sender does not follow the frame (the carried pose of a lifted player, coop_lift_player.h
-// CarriedAnimation, sends frame 0 at rate 1). The copy then plays on at the rate, and its frame is not set back to
+// fixed frame: the sender does not follow the frame (an older build's carried pose of a lifted player, "Eaten",
+// sent at frame 0 rate 1; this build sends none since design-carry-free-actions P3). The copy then plays on at the rate, and its frame is not set back to
 // the sample's (which would snap the loop back to frame 0 on every sample). A real player's playing animation
 // moves on between samples, so its frame is followed as before; a new command or the first sample is followed.
 inline bool FrameFollowed(const std::string& before_name, float before_frame, const Anim& now) {
@@ -991,6 +1034,9 @@ public:
         std::vector<std::uint64_t> stray_players;
         Show shown = Show::show;  // design-forms-pvp-hit: Slot::shown (poses) and Slot::seen (drawn), for tests
         Show seen = Show::show;
+        // owner8 boomerang stun: their AS command now (its target's), "" none. What the body SHOWS while the pose copy
+        // moves it (anim_name is cleared then) or the game runs it (a real Player): CoopColors::ShownAnim reads it first.
+        std::string their_anim;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
@@ -1326,7 +1372,7 @@ private:
         CoopSnap::Meter meter;              // issue 194: its place read back, snaps logged
         bool meter_skip = false;            // the next read is still the parked spot
         Show shown = Show::show;            // the last `show` acted on
-        // the last show acted on for the "P n show -> hide" line, meter_skip, throw_left
+        // the last show acted on for the "P n show -> hide" line, meter_skip, release_left
         Show seen = Show::show;
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
@@ -1460,10 +1506,12 @@ private:
         // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
+        // interactions-smooth P3: the last 'its game is known to refuse' reason said (LiftYield::KnownNo); none: not said.
+        coop::protocol::LiftRefusal lift_known_no_said = coop::protocol::LiftRefusal::none;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
-        // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and its samples
-        // catch up (CoopLiftPlayer::ThrowLeft), not put back into the hands by the late samples.
-        CoopLiftPlayer::ThrowLeft throw_left;
+        // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
+        // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
+        CoopLiftPlayer::ReleaseLeft release_left;
         // lift-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
         // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
         CoopLiftPlayer::LetGo let_go;
@@ -1497,10 +1545,9 @@ private:
         bool throw_fly_moved = false;         // the move is taken (the block holds its direction)
         std::uint64_t throw_fly_work = 0;     // our Link's work the mover was last given for
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
-        // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
+        // player carries us (SeatRideCall).
         CoopLiftPlayer::SeatRide seat_ride;
         bool seat_said = false;
-        bool seat_velocity_owed = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1558,6 +1605,8 @@ private:
         CoopLinkSound::Player link_sound;   // the player's own sounds on it (issues 131, 152)
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
+        CoopLinkSound::NayruFeed nayru;  // fix-owner6-nayru: its body's 'Nayru time left' feed (HeardCall)
+        CoopLinkSound::NayruTimer nayru_timer;  // fix-owner6-nayru-3: its real Player body's Nayru timer (HeardCall)
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
         CoopLinkSound::NaviRed navi_red;  // row 316: their Navi's red (Status_Red), on their fairy
@@ -1618,7 +1667,7 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop, carrier_pose, throw_kind
+        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
@@ -1660,6 +1709,10 @@ private:
     // every kDressAgainMs while any is set (a model that was not loaded yet). Never when the bytes at its
     // place are not the ones the pack names (another build of the mod, or its code is not in the game).
     std::optional<Call> Dress(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
+    // Row 510: a player's relayed sounds / effects on the body shown for them (a puppet or their shown real Player),
+    // and their Navi's keys on their fairy (their own slot only).
+    std::optional<Call> HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms);
+    std::optional<Call> NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms);
     static constexpr std::uint64_t kDressAgainMs = 3000;
     std::optional<Call> Hold(Slot& slot, const Target& target, Guest& guest,
                              std::uint64_t now_ms);
@@ -1687,6 +1740,13 @@ private:
     // Row 522 (reports/design-fix-522.md 4b): once per calc frame, after KeepOurHealTarget: the game's player id
     // M+0x480 taken back for our Link from another player's actor (copy, parked PvP Player, seat Link) or a gone one.
     void KeepOurPlayerId(Guest& guest, std::uint64_t now_ms);
+    // owner5c U1 (coop_magic_record.h): once per calc frame, after KeepOurPlayerId: every other player's real Player
+    // (copy, PvP twin, parked PvP Player) keeps its magic record equal to our Link's, and a local co-op seat's change is
+    // the shared value; the game mirrors each Player's record into PlayerStatus.MP, so a copy's own record made our
+    // magic bar bounce. Puppets and donors are searched once and kept the same when one has a record (r2, related
+    // case). Our own record is read every frame and its changes said (r2: P2's solo no-drop), nothing written
+    // when no other player's actor is there.
+    void KeepCopiesMagic(Guest& guest, std::uint64_t now_ms);
     // The actors of other players the one-player-slot keepers take back from (never our Link): `player` = a real
     // Player (its setup writes M+0x468 / M+0x480).
     struct TheirActor {
@@ -1858,6 +1918,8 @@ private:
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
     int calls_ = 0;  // this frame
     bool own_asked_ = false;      // OwnState asked this frame
+    bool our_nayru_asked_ = false;  // fix-owner6-nayru-4: OurNayruNext asked this frame
+    CoopLinkSound::OurNayru our_nayru_;  // fix-owner6-nayru-4: our Link's Nayru timer across remakes
     std::size_t own_next_ = 0;    // the CoopPuppetOwn::kSlots index asked next
     std::size_t own_index_ = 0;   // the one a Pending::own_state call asks
     std::size_t first_slot_ = 0;  // where this frame's Step starts (round robin)
@@ -1890,6 +1952,18 @@ private:
     std::uint32_t equip_fixes_ = 0;       // row 499: re-registrations not yet said
     HealGuard heal_guard_;                // row 504: no write while loading or on a moving value
     std::uint64_t heal_link_said_ = 0;    // row 527: the Link whose 'our Link's receiver' line was said
+    struct MagicHome {
+        std::uint64_t at = 0;        // the record value's address (0: not found)
+        std::uint64_t tried_ms = 0;  // when it was last looked for
+    };
+    std::map<std::uint64_t, MagicHome> magic_homes_;   // owner5c U1: actor -> its magic record (KeepCopiesMagic)
+    std::set<std::uint64_t> magic_said_;               // owner5c U1: actors whose record line was said
+    CoopMagicRecord::Agreed magic_agreed_;             // owner5c U1: the value all records hold
+    std::uint64_t magic_missing_said_ = 0;             // owner5c U1: the Link whose "not found" line was said
+    std::uint64_t magic_said_ms_ = 0;                  // owner5c U1: the last write line (rate limit)
+    std::uint32_t magic_unsaid_ = 0;                   // owner5c U1: writes not yet said
+    CoopMagicRecord::RecordWatch magic_watch_;         // fix-owner5c-u1-r2: our Link's own record's changes
+    std::uint64_t magic_watched_ = 0;                  // fix-owner5c-u1-r2: the Link magic_watch_ reads
     std::uint64_t equip_view_link_ = 0;   // row 522 C2: the Link and eu of the last readable equip view
     std::uint64_t equip_view_eu_ = 0;
     HealGuard id_guard_;                  // row 522: as heal_guard_, for M+0x480
@@ -1899,6 +1973,7 @@ private:
     std::uint64_t id_said_ms_ = 0;        // row 522: the last 'player id slot' line (rate limit)
     std::uint32_t id_unsaid_ = 0;
     std::uint32_t id_left_said_ = 0xffffffffu;   // row 522: the last "none of these: left" value said
+    std::uint32_t id_kept_said_ = 0;      // fix-discord-u12: the last M+0x480 value whose "not put back: why" was said
     std::uint64_t wear_read_ms_ = 0;      // row 522 4e: the last read of our Link's armor links
     std::string wear_said_;               // row 522 4e: links|EquipArmor|EquipBoot last said
     HealSession heal_session_;            // row 504 round 2: gone copy ids + copy seen, for the whole co-op session
@@ -1944,7 +2019,7 @@ struct Remote {
     // live in their exact colour; none: the copy nearest their colour, as before.
     std::optional<std::string> tunic_copy;
     CoopPuppetSound::Wanted ocarina;                 // as Target::ocarina
-    std::vector<CoopLinkSound::Sound> sounds;        // received since the last Collect
+    std::vector<CoopLinkSound::Sound> sounds;        // received since the last TakeSounds (Publish); Collect: none
     // The item copy painted in the player's gear colours
     // (CoopLookShare::CopyOf): their puppet wears it.
     std::optional<std::size_t> look_copy;
@@ -2307,6 +2382,11 @@ std::uint8_t GameHolds();
 // their real Player, for the whole carry. Any thread.
 void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted);
 std::uint32_t ThirdLifters();
+// design-carry-free-actions P2: player `player` is carried now, by the lift state (not by the animation its samples
+// name: a carried player held free sends what it really plays, and a Like Like's own 'Eaten' is no carry): our Link
+// lifts them (GameHolds), another carries them in our scene (SetThirdCarries lifted), or the lift glue shows them as
+// carried (CoopPose::AsShown). 0: false. Any thread.
+bool PlayerLifted(std::uint8_t player);
 // lift-anim-0131 (CoopLiftPlayer::ShownOfLifts .our_carrier): the player carrying our Link, 0 none (set each frame by
 // the lift glue). The planner shows them by their look donor for the whole carry, never their real Player: the donor
 // takes their bones, the game's own Ruto carry their Link plays. Any thread.
@@ -2322,6 +2402,9 @@ void SetOurCarry(OurCarry carry);
 // carry-fable S3: the velocity of the throw of our Link (the carrier game's measure, LIFT_PLACE), set by the lift
 // glue while thrown; given once to our Link's controller when it is off the seat (Director::SeatRideCall). Any thread.
 void SetOurThrowVelocity(const std::array<float, 3>& velocity);
+// interactions-smooth P5: the carrier game's let-go place of the throw (the mark's place) while thrown; nothing
+// otherwise. Read with the throw vector (Throw::note, third_hold::ThrowVectorFrom). Any thread.
+void SetOurThrowFrom(const std::optional<std::array<float, 3>>& from);
 // carry-fable S2: thrown, our Link is off the seat now (the game's get-off done). Any thread.
 bool OurLinkGotOff();
 // Row 460 (design-fix-460-461): thrown, our Link's Liftable state as the director reads it in the thrown-fly block:
@@ -2340,6 +2423,14 @@ bool OurLinkLifterHeld();
 // whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
 // the director's frame of that slot; none once it is deleted or the director stops. Any thread.
 CoopLiftPlayer::CarrierHere CarrierHere(std::uint8_t player);
+// interactions-smooth P3 (CoopLiftPlayer::KnownRefusal): what player `player`'s game is KNOWN to answer to a lift of
+// it now (none: not known, or a yes); set each frame by the lift glue, read by the director before it leaves that
+// player's copy to our Link's lift (LiftYield). Any thread.
+void SetLiftKnownNo(std::uint8_t player, coop::protocol::LiftRefusal why);
+coop::protocol::LiftRefusal LiftKnownNo(std::uint8_t player);
+// interactions-smooth P3 (design N3): director frames our carrier's real Player waited (not CarrierReady: parked or
+// just put back) while it was to take our Link in this carry; 0 when it took it at once. Any thread.
+std::uint32_t OurCarrierWaitFrames();
 // Row 461 (design-fix-460-461): our Link is in another player's hands now: OurCarry::held and the carrier copy's
 // Lifter holds it. False when thrown, freed, set down, not connected. Any thread.
 bool OurLinkHeldInHands();
@@ -2399,6 +2490,9 @@ std::uint32_t NativeAllowed();
 // the puppet's _Pvp copy. Set once by CoopPuppetConfig::Configure. Any thread.
 void SetNativePvpCopies(bool on);
 bool NativePvpCopies();
+// fix-discord-u12: the game's player id M+0x480 names our Link (1), another or none (0), not read yet / no Link (-1):
+// the main Director's last KeepOurPlayerId frame. Any thread (the quick-switch menu's status line says it).
+int PlayerIdOurs();
 void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
 void NativeFailed(std::uint8_t number, const std::string& why);
 // Row 11 looks: player `number`'s real Player cannot wear their look (CoopNativeLook::Result::why: another body
@@ -2444,8 +2538,17 @@ std::vector<Director::DressView> DressTargets();
 // Every remote player presence shows at `server_now_us`, with scene, status,
 // age, newest animation and gear: what Publish plans from. CoopFairy plans
 // from the same list, so a Navi hides when its puppet does. Null session or
-// zero time: none.
+// zero time: none. It only reads (poses, animations, gear, looks): any number of callers a frame (the
+// lift / ride / form / fairy / dbno / pvp glue) see the same list. The received sounds are not in it: TakeSounds.
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us);
+// Collect from a presence the caller holds (its lock taken); the same list.
+std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us);
+// Publish only (the one owner of the hand-out): moves each remote's received sounds (LINK_SOUND / LINK_EFFECT, kept
+// since the last call) into its Remote::sounds, so each is played once on its puppet. A player with no pose this
+// frame keeps its queue.
+void TakeSounds(std::vector<Remote>& remotes);
+// The receive path (OnEvent; any thread): one received sound or effect for player `number` (1..kMaxPlayers).
+void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound);
 
 // The present thread: fills `input`'s camera, drawn_since_ms and settle_ms
 // from the renderer's camera (coop_camera.h), so a create waits until the

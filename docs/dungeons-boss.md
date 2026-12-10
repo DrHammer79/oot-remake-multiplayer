@@ -750,6 +750,32 @@ Not proven in a game yet: the probe run (two games, hs-twinrova-native) must sho
 `N owner's put in, M own skipped` in the copy's, and both games' sisters in the same attack through a forced
 hand-over.
 
+## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
+
+Phase 1 of Twinrova moves on when her battle manager (Enemy_KotakeKoumeBattleManager) sees the Mirror Shield of the
+actor it targets charge and fire: its AI query QueryKotakeKoumeGetBattleTargetMirrorShieldState (calc main+0x2a455e0)
+asks main+0x3062350, which reads the target's EquipmentUser slot 4 (the shield) and returns the shield's state
+(`[[[shield+0x270]+0x3c8]+0x31c]`, 0 with no shield). With one manager for every game (above), that manager is the boss
+owner's, and it reads the shield of the actor it targets in the owner's game: the owner's own Link, or another player's
+copy, whose shield never charged (the beam hit that player's real shield, in their game). The first blast's hit is
+replayed (row 178), but the state after it never came: the sisters circled in their runprovoke
+(`Move_Attack_Charge`, "25 s with no hit: stuck") until the room was left (player log 20261209-060645, report #532).
+
+- Each player sends their Link's shield state in PLAYER_SAMPLE component 11 (`shield_state`, u32; no protocol bump,
+  older builds skip it), read by the same chain (coop/host/mirror_shield.hpp, PlayerReader); a change sends a sample.
+- main+0x3062350 has one caller, the query. It runs in wrap 13 (HOS_COOP_WRAP_BOSS_SHIELD; v3 patch 0083, patches-v4
+  0037 site coop.wrap.bossShield). Phase 0 finds the target (the link x0 points at); phase 1, when the target is
+  another player's copy (CoopNativeGuard::CopyOf), answers that player's carried state (lichii/hook/coop_boss_shield.h);
+  a player who sent none (an older build) keeps the game's answer. Our own Link and every other actor keep the game's.
+- Log: `coop: bosses: Twinrova's Mirror Shield query wrapped` at the start; one line per change of target or answer,
+  `Mirror Shield query: target P<n>'s copy, answered <s>` or, for our own Link, the game's state beside the module's
+  own read of the same chain (they must agree: the proof that what each player sends is what the game reads).
+- Related: the stage-2 shield blast reads the same query. Tests: mirror_shield_test (the chain over fake memory),
+  codec_test (component 11), module_test (patches, wrap 13, the answer).
+
+Not proven in a game yet: two games, Spirit Temple boss room with a Mirror Shield; the copy player reflects a beam into
+a sister and the fight goes on to the next phase.
+
 ## Variations: the owner's attack variation reaches every copy (row 222 part 2, Twinrova's fire/ice)
 
 A boss move asked "by plug" carries a short name the game adds to the action's command (main+0xbe070 builds
@@ -1182,13 +1208,14 @@ perception ids):
 |---|---|
 | King Dodongo | `CurrentTargetCornerNum`, `IsReverse`, `IsAfterRollingSpawn` |
 | Volvagia | `BattleState`, `ContinuousGroundActionNum`, `HoldingAppearHoleIndex`, `ForceSkyAttackType`, `IsTurnLeft`, `IsActFirstSkyAttack`, `IsInfinitySkyAttack`, `IsAppearFromCenter`, `IsOnceAppearSign`, `IsActFallRockOnce` |
-| Gohma | `EggIndex`, `GroundModeEnterLife`, `IsForceLandBattle`, `IsForceClimb`, `IsForceCeilingBattle`, `IsClimbFromOutside`, `IsJumpOffImmediately` |
-| Phantom Ganon | `Ganondorf_Common_ShootLioghtBallIndex`, `_CurrentDarknessAuraType`, `_IsCompletedFirstRally`, `_IsFirstAttackSecondHalfBattle`, `_IsDoFirstAttackAfterForceSpecialAttack`, `_IsForceSpecialAttack`, `DamageCountInLandBattle` |
+| Gohma | `EggIndex`, `GroundModeEnterLife`, `IsForceLandBattle`, `IsForceClimb`, `IsForceCeilingBattle`, `IsClimbFromOutside`, `IsJumpOffImmediately`, `IsStartSpawnEgg`, `IsLeaveMove`, `IsFinishClimb` (all `DungeonBossGohma_`) |
+| Phantom Ganon | `Ganondorf_Common_ShootLioghtBallIndex`, `_CurrentDarknessAuraType`, `_IsCompletedFirstRally`, `_IsFirstAttackSecondHalfBattle`, `_IsDoFirstAttackAfterForceSpecialAttack`, `_IsForceSpecialAttack`, `DamageCountInLandBattle`, `IsFlyingBattleEnv`, `IsEstablishDisappear` (the sky or ground battle he is in, his ground fight's vanish; design-boss-sync-adult1 P6) |
 | Ganondorf | the same `Ganondorf_Common_` keys, his own `ShootLioghtBallIndex`, `FinalPhaseAttackActionNum`, `UseForceSpecialAttack`, `IsFinalPhaseStart`, `IsUnlockedBasicAttack` |
 | Morpha | `CheapCount`, `NextTentacleAttack`, `NowTentacleAttack`, `IsHalfPhase`, `IsHalfPhaseStart`, `IsHalfPhaseStartExecuted`, `IsFirstAttackExeced`, `IsSlamCleared`, `IsSpinCleared` |
-| Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait` |
+| Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait`, `LeftHandState`, `RightHandState` (the order each hand got last; design-boss-sync-adult2 P1) |
+| Twinrova | `Twinrova_SameElementBulletContinuityNum`, `Twinrova_PrevElement` (her element streak: shots of one element in a row and the last element; design-boss-sync-adult2 P2) |
 | Ganon | `CurrentSequenceType`, `FinalRushCurrentHitNum`, `LifeAtChanceWaitStart`, the three weak points' life and broken flags, `IsForbidChargeAttack`, `CanRushAttack` |
-| Barinade | `CurrentFormType`, `CurrentJellyfishActionType`, `RemainArmCount`, `IsBeamAttackAfterChanceTime`, `IsKnockBackAfterChanceTime` |
+| Barinade | `CurrentFormType`, `CurrentJellyfishActionType`, `IsBeamAttackAfterChanceTime`, `IsKnockBackAfterChanceTime` (not `RemainArmCount`: no AI writer, the game's own arm code counts it in every game) |
 
 Twinrova's battle state is already carried as her manager's orders (row 222). The component is generic (sync step
 S2): a value names its key by the Murmur3 hash of the blackboard key's name, with its type, so any actor's keys can be
@@ -1249,14 +1276,27 @@ next samples (50 ms apart) bring the same change first, so there is no tug of wa
 and the roll target place (the copy's body follows the owner's motion), a key either side did not read, a key the
 game refuses (locked: asked again only when the owner's values change), and anything while the copy runs its own
 changes (`Member::runs_own`, from `CoopBossNative::Table::CopiesRunningOwn`). A copy still sends nothing; made ours,
-the hand-over's plan goes on as before. Log, once per boss: `<boss>: blackboard: a copy: its own AI's write of key
-0x... put back to its owner's value`; counts `copy_back`, `copy_refused`.
+the hand-over's plan goes on as before. Log, once per boss and key: `<boss>: blackboard: a copy: its own AI's write of
+key <name> (0x...) put back to its owner's value` (a refused key: `... left alone: a locked key`); a watched key
+(`kCopyWatchKeys`: Volvagia's `HoldingAppearHoleIndex`) every time, numbered, with `own <a> -> owner's <b> (frame <f>)`
+and a `(lag: cancels #n ...)` or `(catch-up: ...)` tag; when the boss is no longer listed (or a new game), one line per
+key: `<boss>: copy key <name> (0x...): N put back[, L lag pairs, C catch-ups, U uncancelled], M refused` (design
+boss-sync-adult1 r7-r9). Counts `copy_back`, `copy_refused`, `per_key`.
 
 **Every case with the same cause.** Every boss with carried keys (the table above: King Dodongo, Volvagia, Gohma,
 Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),
 late join and reconnect (no put-back until the owner's values came), every hand-over (the role change drops a copy's
 put-back). Twinrova's sisters carry no blackboard keys: their battle state is the manager's orders (row 222).
 Solo or co-op idle: no boss is listed, nothing is read or written.
+
+**Fight line (design-boss-sync-adult2 P0).** Every 2 s (`kFightLineUs`) each walked boss with a carried key or a
+watched key in its blackboard logs one line, owner and copy alike: `coop: bosses: fight: <actor> <owner|copy>
+p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>...`. `rows` are its carried keys as its
+game holds them now, `watch` the keys of `kWatchKeys` (read only, never sent or put back: Bongo Bongo's weak point and
+model, his hands' action state, Twinrova's moves and utility keys, Ganondorf's floor requests, Ganon's
+middle demo), `back` how often each row was put back on this copy since it was first walked. Diff two players' logs
+with `tools/boss_keys_diff.py <log A> <log B>`: keys that differ and each row's put-back rate; a row put back more
+than once a second in a fight leaves the carried keys. Tested in `brain_state_test.cpp` (design-boss-sync-adult2).
 
 **Tests.** `brain_state_test` (boss-copy-sync cases: the plan's kinds and frames; the copy's writes go back through the
 setters, again after its own AI moves them, not when the owner's own change comes; nothing before the owner's values,

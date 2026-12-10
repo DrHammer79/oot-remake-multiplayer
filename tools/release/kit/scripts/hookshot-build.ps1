@@ -11,6 +11,8 @@
 #   Build-Hookshot-Coop.bat -Jobs <n>               at most n compilers at once
 #   Build-Hookshot-Coop.bat -CheckOnly              get the tools and check your game files; build nothing
 #   Build-Hookshot-Coop.bat -PackOnly               only make the puppet pack again (make-puppet-pack.cmd)
+#   (A Longshot 4 kit: -Dlss/-NoDlss, -Fsr4/-NoFsr4, -Xess/-NoXess go to scripts\upscalers-v4.ps1, Longshot 4's own
+#   builder and Squadala's profile; the lines below are the 0.13 kit's.)
 #   Build-Hookshot-Coop.bat -Dlss                   with NVIDIA DLSS ("NVIDIA DLSS.bat"): asks you to accept NVIDIA's
 #                                                   license once, then every build of this kit fetches NVIDIA's DLSS
 #                                                   SDK and builds with it (hookshot\dlss.txt remembers the choice)
@@ -87,7 +89,37 @@ $hs = Join-Path $kit 'hookshot'
 . (Join-Path $PSScriptRoot 'console-mode.ps1')   # (Read-KitPath: the questions for a path, pasted, dragged or typed)
 Set-KitTls   # (kit-mirror: Tls12 added to what Windows enables, and Tls13 where .NET has it; was Tls12 alone)
 [void](Update-KitNucleusHandler $kit)   # (every build and every Update.bat: Nucleus's copy of the handler is the kit's)
+# A Longshot 4 kit (design-v4-dlss P1): NVIDIA DLSS.bat / AMD FSR 4.bat / Intel XeSS.bat (and their -No...) build Squadala's
+# game with that upscaler through Longshot 4's own builder (--upscaler + --accept-licenses, kept in player 1's Squadala
+# profile.json; scripts\upscalers-v4.ps1). The 0.13 path below (make_game.py, hookshot\dlss.txt) is for kits without
+# Longshot 4 only. -Repair keeps its own v4 answer below.
+$upscalerSwitches = @(
+    @{ Name = 'dlss'; On = $Dlss; Off = $NoDlss }, @{ Name = 'fsr4'; On = $Fsr4; Off = $NoFsr4 }, @{ Name = 'xess'; On = $Xess; Off = $NoXess }
+) | Where-Object { $_.On -or $_.Off }
+if (-not $Repair -and ($upscalerSwitches -or $DlssSdk)) {
+    foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f)) { . (Join-Path $PSScriptRoot $f) } }
+    $v4Source = if (Get-Command Get-SquadalaProgramSource -ErrorAction SilentlyContinue) { Get-SquadalaProgramSource $kit } else { $null }
+    if ($v4Source) {
+        if ($DlssSdk) {
+            Write-Host '-DlssSdk is not used on Longshot 4: its builder downloads NVIDIA''s files itself. Run "NVIDIA DLSS.bat" without it.' -ForegroundColor Yellow
+            exit 1
+        }
+        . (Join-Path $PSScriptRoot 'upscalers-v4.ps1')
+        $upscalerCode = 0
+        foreach ($s in $upscalerSwitches) {
+            $c = @(Set-SquadalaUpscaler $kit $s.Name -Off:([bool]$s.Off))[-1]
+            if ($c) { $upscalerCode = [int]$c }
+        }
+        exit $upscalerCode
+    }
+}
 if ($Repair) {
+    # A Longshot 4 kit (0.14.0 on: longshot4\ or scripts\squadala-builders.json): no 0.13 game to repair; an older
+    # kit's Update.bat runs this after it put such a kit in. Its start puts the co-op files in (longshot-install.ps1).
+    if ((Test-Path -LiteralPath (Join-Path $kit 'longshot4\squadala-program.json')) -or (Test-Path -LiteralPath (Join-Path $kit 'scripts\squadala-builders.json'))) {
+        Write-Host 'Start Squadala.bat sets Squadala up on Longshot 4 when it starts next (your saves are copied over once).'
+        exit 0
+    }
     # Velvet (2026-11-19): Update.bat updated the kit, but the game's tools\ootrr stayed broken until a start the player
     # never watched. Now Update.bat repairs the game's co-op parts itself (the module step below, seconds) while the game
     # is closed; what needs a game build stays with the next start ("Start Squadala.bat"), which asks first.
@@ -251,7 +283,7 @@ if (-not $CheckOnly -and -not $PackOnly) {
     if ($held) { Fail $held }
     $bad = if (Test-KitGameUnfinished $Out) { @() } else { @(Get-KitGameBuildMismatch $Out) }
     if ($bad.Count -and -not $Rebuild) {
-        if (Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')) { Fail (Get-KitGameMixedText $bad 'Start Squadala.bat asks whether to build the game again, and does it on yes') }
+        if (Test-Path -LiteralPath (Join-Path (Get-KitTop $kit) 'Start Squadala.bat')) { Fail (Get-KitGameMixedText $bad 'Start Squadala.bat asks whether to build the game again, and does it on yes') }
         Fail (Get-KitGameMixedText $bad)
     }
     if ($bad.Count) {
@@ -1047,7 +1079,7 @@ if ($lsImage) {
 # A desktop shortcut to the kit's one start file, "Start Squadala.bat", once, for the kit's own game (not for a game
 # hs.py builds elsewhere). "Play Squadala" (its name up to v0.11.2, "Play OoT Co-op", counts as there: start.ps1
 # renames it; update.ps1 Update-KitStartLinks points every older shortcut at "Start Squadala.bat").
-$launcher = Join-Path $kit 'Start Squadala.bat'
+$launcher = Join-Path (Get-KitTop $kit) 'Start Squadala.bat'
 if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path -LiteralPath $launcher) -and
     -not $env:OOT_COOP_NO_SHORTCUT) {
     try {
@@ -1057,7 +1089,7 @@ if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path 
             $shell = New-Object -ComObject WScript.Shell
             $s = $shell.CreateShortcut($link)
             $s.TargetPath = $launcher
-            $s.WorkingDirectory = $kit
+            $s.WorkingDirectory = Split-Path -Parent $launcher
             $s.IconLocation = "$exe,0"
             $s.Description = 'OoT co-op on Hookshot: host or join, updates itself'
             $s.Save()
@@ -1067,11 +1099,11 @@ if (-not $PSBoundParameters.ContainsKey('Out') -and -not $Tools -and (Test-Path 
 }
 
 # Problem reports (problem-send.ps1, docs/problem-reports.md): the one-line y/n question at the first setup, when the kit
-# never answered it (Enter, no key in 20 s or no console is no; it asks again at a start). Never stops the build.
+# never answered it (Yes is the default: Enter, no key in 20 s or no console is yes; N is no). Never stops the build.
 try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -AtStart } catch { }
 
 Write-Host ''
-if (Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')) {
+if (Test-Path -LiteralPath $launcher) {
     Write-Host 'Done. The game is ready: "Start Squadala.bat" (or the desktop shortcut) starts it; Host and Join are in the game.' -ForegroundColor Green
     Write-Host "  The game: $exe. Its log (longshot_log.txt in the game's logs folder) says 'coop: module loaded'."
     exit 0

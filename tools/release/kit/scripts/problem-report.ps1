@@ -234,8 +234,9 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
     @{ Zip = $zip; Count = $new.Count }
 }
 
-# The game's finished sessions' logs, where collect-logs looks (Get-KitLogGameExes, Get-KitHookshotLogDirs): the running
-# session's own longshot_log.txt is left for next time (it is still being written).
+# The game's finished sessions' logs, where collect-logs looks (Get-KitLogGameExes, Get-KitHookshotLogDirs; on v4 each
+# profile's run logs, Get-KitV4LogFiles: the game folder's log is rotated by every game started in it, the run log is
+# one game's whole output): the running session's own log is left for next time (it is still being written).
 function Get-ProblemLogs([string]$Kit) {
     $files = @()
     foreach ($exe in @(Get-KitLogGameExes $Kit)) {
@@ -243,9 +244,11 @@ function Get-ProblemLogs([string]$Kit) {
             $files += @(Get-KitHookshotLogFiles $dir | ForEach-Object { $_.File })
         }
     }
-    $files += @(Get-ChildItem (Join-Path $Kit 'logs') -Filter 'longshot_log*.txt' -File -ErrorAction SilentlyContinue)
-    $running = @(Get-Process longshot, hookshot -ErrorAction SilentlyContinue).Count -gt 0
-    @($files | Where-Object { -not ($running -and $_.Name -match '^(longshot|hookshot)_log\.txt$') } |
+    $files += @(Get-KitCopiedGameLogs (Join-Path $Kit 'logs'))
+    $v4 = Get-KitV4Install
+    if ($v4) { $files += @(Get-KitV4Layouts $v4 | ForEach-Object { Get-KitV4LogFiles $_ } | Where-Object { $_.Sub -eq 'run' } | ForEach-Object { $_.File }) }
+    $running = @(Get-Process longshot, hookshot, longshot-game -ErrorAction SilentlyContinue).Count -gt 0
+    @($files | Where-Object { -not ($running -and $_.Name -match '^((longshot|hookshot)_log\.txt|squadala-run\.log)$') } |
         Sort-Object LastWriteTime | ForEach-Object { $_.FullName } | Select-Object -Unique)
 }
 

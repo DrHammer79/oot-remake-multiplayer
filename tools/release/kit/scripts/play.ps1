@@ -18,7 +18,9 @@ param(
     [string]$Port = '',
     [switch]$NoUpdate,
     [switch]$Hookshot,
-    [int]$RestartOf = 0
+    [int]$RestartOf = 0,
+    # (Start Squadala.bat -Repair: the Longshot 4 install's program written again and its game folder checked)
+    [switch]$Repair
 )
 $ErrorActionPreference = 'Stop'
 # The marker the co-op module looks for: a game started without it (its own start file by hand) says in the chat to use
@@ -61,7 +63,7 @@ if ($Hookshot) {
 }
 if (-not $Hookshot -and -not (Test-Path $exe)) { Write-Host "Not found: $exe"; exit 1 }
 # A Hookshot-only kit (make_kit_hookshot.ps1) has one launcher and no Build-Hookshot-Coop.bat or Host/Join .bat files.
-$hsOnly = Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')
+$hsOnly = Test-Path -LiteralPath (Join-Path (Get-KitTop $kit) 'Start Squadala.bat')
 $hsRetry = if ($hsOnly) { 'Start "Start Squadala.bat" again' } else { 'Run Build-Hookshot-Coop.bat' }
 if ($hsOnly) { $script:KitPackRemake = 'Start "Start Squadala.bat" again: it makes the pack again.' }
 
@@ -179,6 +181,21 @@ if (-not $NoUpdate -and (Test-Path $updater)) {
                 Wait-AnyKey 60
             }
         }
+    }
+}
+
+# 0.14.0 (design-longshot4-install I1, I4): a kit carrying Squadala's Longshot 4 program goes onto the player's own
+# Longshot (longshot-install.ps1: own version folder + profile, built on their cache), after the update check above, so
+# a 0.14 kit updates as every kit does, and a 0.13 kit updated to 0.14 by its own start (its updater runs this new
+# play.ps1 -NoUpdate) goes onto Longshot 4 too, never into the 0.13 game build below.
+if ($Hookshot) {
+    foreach ($f in 'longshot-find.ps1', 'longshot-install.ps1') { if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f)) { . (Join-Path $PSScriptRoot $f) } }
+    $v4 = if (Get-Command Get-SquadalaProgramSource -ErrorAction SilentlyContinue) { Get-SquadalaProgramSource $kit } else { $null }
+    if ($v4) {
+        $code = 1
+        # (local co-op asked as the 0.13 start does below: never in the autotest's kit mode, never at a restart from the game's menu)
+        try { $code = Invoke-SquadalaV4Start $kit $v4 -Repair:$Repair -AskLocal:(-not $env:OOT_COOP_TEST_KIT -and $RestartOf -le 0) -Restart:($RestartOf -gt 0) } catch { Write-Host "Squadala could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
+        exit $code
     }
 }
 
@@ -683,9 +700,9 @@ if ($Hookshot) {
         if (-not $games) { exit 1 }
         foreach ($g in $games) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $g.Id } catch { } }
         if ($games.Count -eq 1) {   # (split screen: one game for every player, local-coop.ps1 Start-KitLocalSplit)
-            Write-Host "Game started. Its log (longshot_log.txt in the game's logs folder) says 'local co-op: split screen: ...'."
+            Write-Host "Game started. Its log ($(Get-KitGameLogName) in the game's logs folder) says 'local co-op: split screen: ...'."
         } else {
-            Write-Host "Games started. Each one's log: longshot_log.txt in its logs folder (game 2 to $localPlayers`: $(Join-Path (Split-Path -Parent $exe) 'local-players')); collect-logs.cmd takes them all."
+            Write-Host "Games started. Each one's log: $(Get-KitGameLogName) in its logs folder (game 2 to $localPlayers`: $(Join-Path (Split-Path -Parent $exe) 'local-players')); collect-logs.cmd takes them all."
         }
         # (row 508: a game closed right after its start: the red lines above stay on the screen; a good start closes at once)
         if (@($script:KitLocalClosed).Count) {
@@ -694,9 +711,13 @@ if ($Hookshot) {
         }
         exit 0
     }
+    if ($Mode -in 'host', 'join', 'change') {   # (a session from this start: Longshot v4's Skip title screen waits, 0028)
+        . (Join-Path $PSScriptRoot 'local-coop.ps1')
+        Set-KitSessionLists
+    }
     $game = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
     if ($game) { try { & (Join-Path $PSScriptRoot 'problem-send.ps1') -Watch $game.Id } catch { } }   # (sending on: after it closes)
-    Write-Host "Game started. Its log (longshot_log.txt in the game's logs folder) says 'coop: module loaded', then 'coop: connected'."
+    Write-Host "Game started. Its log ($(Get-KitGameLogName) in the game's logs folder) says 'coop: module loaded', then 'coop: connected'."
     exit 0
 }
 # AMD cards: shader libraries off unless the player chose (kit-paths.ps1, issue 118).

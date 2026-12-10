@@ -63,6 +63,7 @@
 #include "coop_gold_mode.h"
 #include "coop_boss_beaten.h"
 #include "coop_frame_clock.h"
+#include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
 #include "coop_boss_scenes.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
@@ -86,6 +87,7 @@
 #include "coop_hud_hearts.h"
 #include "coop_hud.h"  // the HUD's hearts (PLAYER_LIFE), docs/overlay.md
 #include "coop_cheats.h"
+#include "coop_cheat_give.h"
 #include "coop_link_life.h"
 #include "coop_chests.h"
 #include "coop_flags.h"
@@ -93,7 +95,7 @@
 #include "coop_flag_native.h"
 #include "coop_map_page.h"  // patch 0018's menu state: PLAYER_STATUS in_menu/paused (Read)
 #include "coop_pause_world.h"  // row 299: the world runs under the menu (CoopPauseWorld::WorldRuns)
-#include "coop_pause_files.h"   // CoopFiles::CoopIni: the game folder (StuckLoadFrame's record)
+#include "coop_pause_files.h"   // CoopFiles::BugReports: the bug-reports folder (StuckLoadFrame's record)
 #include "coop_problem_ask.h"   // the stuck load's record, asked about on the next title
 #include "coop_stuck_load.h"    // black-01112: a load that never ends
 #endif
@@ -101,6 +103,7 @@
 #include "coop_game_build.h"
 #include "coop_game_scan.h"
 #include "coop_pickups.h"
+#include "coop_heart_restore.h"
 #include "coop_fairy.h"
 #include "coop_difficulty.h"
 #include "coop_ngplus.h"
@@ -152,6 +155,7 @@
 #include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
+#include "coop_background_scan.h"
 #include "coop_boundary.h"
 #include "coop_world.h"
 #include "coop_char_ages.h"
@@ -558,7 +562,8 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle) {
 
 // G1 (coop/host/event_owner.hpp): whose the running event is, logged on each change (with what
 // decided it). Once a frame, from the session's frame or the frame without one (only one runs).
-coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::optional<std::string_view>& anim) {
+coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::optional<std::string_view>& anim,
+                                     bool* free_play = nullptr) {
     static std::uint64_t cursor = 0;
     static int said = -1;
     static int said_by = -1;
@@ -566,7 +571,7 @@ coop::host::EventWhose ClassifyEvent(bool running, bool link_bound, const std::o
         if (r.taken) CoopEventOwner::GameAsked(r.name);
     }
     coop::host::EventOwnerTracker::By by{};
-    const auto whose = CoopEventOwner::Classify(running, link_bound, anim, &by);
+    const auto whose = CoopEventOwner::Classify(running, link_bound, anim, &by, free_play);
     const int now = running ? static_cast<int>(whose) : -1;
     if (now != said || (now >= 0 && static_cast<int>(by) != said_by)) {
         if (now >= 0) {
@@ -588,7 +593,7 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
     if (reading.scene) CoopEventOwner::Scene(*reading.scene);
     reading.event_whose = ClassifyEvent(
         reading.event_running.value_or(false), reading.link_bound,
-        coop::host::name_of(reading.animation));
+        coop::host::name_of(reading.animation), &reading.free_play);
 }
 
 class Coop {
@@ -631,6 +636,11 @@ public:
         }
         coop::host::SessionSettings session;
         session.game_frame_age_us = [] { return CoopFrameClock::PresentAgeUs(); };  // jitter-b
+        // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
+        session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
+        CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
+                 session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").
         session.sampler.color = settings_.color;
         CoopPuppet::SetOwnColor(settings_.color);
@@ -693,6 +703,8 @@ public:
         // one-time pots too), shared from the start: the host's snapshot then carries one taken before a save +
         // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime). Row 471: + gold twins.
         CoopPickups::SetOneTime({});
+        one_time_.reset();
+        heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
         if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
             std::string note;
             if (const auto list = CoopPickups::LoadOneTime(file, note)) {
@@ -712,6 +724,7 @@ public:
                     session_->share_pickup_named(coop::protocol::FlagKey(flag, std::uint16_t{0}));
                 }
                 CoopPickups::SetOneTime(*list);
+                one_time_ = *list;  // rows 514/515: its heart lines, for the host's save check
                 LOG_INFO(Core,
                          "coop: flags: {} one-time pickups, {} one-time holders, {} gold-twin pickups and {} "
                          "gold-twin flags shared from {}",
@@ -1080,7 +1093,8 @@ public:
                     // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
                     // reads in the live list, outside events, menus and loads, while our Link is an adult.
                     FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
-                                    reading && reading->age == coop::protocol::Age::adult);
+                                    reading && reading->age == coop::protocol::Age::adult,
+                                    reading ? reading->scene : std::nullopt);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -1417,6 +1431,7 @@ public:
                                "goes back into our game, nothing of it is reset (row 360)");
             }
             CoopTime::SaveLoaded(report.server_now_us);  // issue 159
+            if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
             race_loaded_ = CoopSave::PlaysRaceSave() ? CoopGoldMode::RaceId() : std::string();
@@ -1864,6 +1879,18 @@ public:
                      view.scene, at.has_value(), beaten, read_flag, near_boss, [&](std::uint8_t room) {
                          // an event runs (or is unread): it may be the death; else what the Director knows
                          return !reading || reading->event_running.value_or(true) || CoopBoss::DeathMayRun(room);
+                     },
+                     CoopEvery::NowUs(),
+                     [&](std::uint8_t room) {
+                         // U14: the hold's name; only an event playing in our game ends by itself
+                         if (!reading || !reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"our game's event state unread", false};
+                         }
+                         if (*reading->event_running) {
+                             return CoopBossBeaten::WaitWhy{"an event playing in our game", true};
+                         }
+                         const char* hold = CoopBoss::DeathHold(room);
+                         return CoopBossBeaten::WaitWhy{hold != nullptr ? hold : "nothing now", false};
                      })) {
                 const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
                 const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(w.room);
@@ -1908,6 +1935,18 @@ public:
             }
         }
         if (game_store) {  // issue 88: what the session left in MaxLife (docs/items.md)
+            {  // owner5b U5 (symptom 7): our own magic, read only; each change and any bounce said (coop_life_gauge.h)
+                static CoopLifeGauge::MagicWatch magic_watch;  // the session frame's thread only
+                const auto mp = game_store->read(coop::protocol::FlagKey{CoopLifeGauge::kMP, 0});
+                const auto mp_max = game_store->read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
+                if (mp && mp_max && mp->kind == coop::protocol::FlagKind::int32 &&
+                    mp_max->kind == coop::protocol::FlagKind::int32) {
+                    if (const auto line = magic_watch.See(static_cast<std::int32_t>(mp->value),
+                                                          static_cast<std::int32_t>(mp_max->value), SteadyMs())) {
+                        LOG_INFO(Core, "coop: {}", *line);
+                    }
+                }
+            }
             const auto max_life = game_store->read(coop::protocol::FlagKey{0xfbe01da1u, 0});
             {  // row 238: the HUD gauges' refresh waits (a little) until MaxLife and our Link's own max agree
                 const auto link = CoopObjects::OurLife();
@@ -1955,6 +1994,20 @@ public:
                 const bool ok = game_store->write(set);
                 LOG_INFO(Core, "coop: boss: our maximum life {} -> {} (the boss's one heart container){}",
                          static_cast<std::int32_t>(max_life->value), *to, ok ? "" : ": the write failed");
+            }
+            // Rows 514/515/520/522/527 (design-fix-heart-restore): hearts a 0.13.3-0.13.6 co-op save lost, given back
+            // once at the host's own save load. Host only; after the load window, with our Link present and not in an
+            // event, and MaxLife neither held lower nor capped (a boss-area cap never puts the restore back).
+            if (session_ && report.hosting && heart_check_.Armed() && known && report.window_for == 0 &&
+                !report.holding && CoopObjects::OurLife() && !OurLinkInEvent(reading) &&
+                !session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0}) && !CoopBoss::MaxLifeCap()) {
+                const auto seeds = CoopModShare::HelloSeeds();
+                CoopLinkLife::GameLinkLife link(system, base_);  // (MaxLife: our Link's component first)
+                CoopCheatGive::LinkBackedFlags hearts(*game_store, &link);
+                auto out = heart_check_.Frame(hearts, seeds ? std::optional<bool>(!seeds->empty()) : std::nullopt,
+                                              one_time_ ? &*one_time_ : nullptr);
+                if (!out.log.empty()) LOG_INFO(Core, "coop: {}", out.log);
+                if (!out.chat.empty()) chat_.Add(std::move(out.chat), true);
             }
         }
         // Issue 144: changes from the others to actors near our Link wait while
@@ -2079,18 +2132,16 @@ public:
             // Our own pick: PickGuardFrame (every frame of the module, co-op on or off, the title too). Here: its chat
             // line in a session, and the others' picks.
             static CoopCharSlots::Others other_slots;
-            static std::map<std::uint16_t, std::uint16_t> slot_files;
-            static std::uint32_t slot_tick = 0;
             if (g_pick_said.exchange(false)) chat_.Add(CoopCharSlots::MissingLine(true), true);
             if (g_stuck_said.exchange(false)) {   // black-01112 (StuckLoadFrame)
                 chat_.Add("The game has been loading for 2 minutes. If the screen stays black, close the game and "
                           "send /bugreport on Discord with the zip of collect-logs.cmd.",
                           true);
             }
-            if (view.game && report.connected) {
-                if (slot_tick++ % 600 == 0) slot_files = CoopPuppetConfig::CharacterFiles();   // (the pack's, every 10 s)
+            // (the pack's files, as PickGuardFrame's worker last found them)
+            if (const auto scan = CoopPuppetConfig::Characters(); scan && view.game && report.connected) {
                 for (std::uint8_t n = 1; n < CoopCharSlots::Others::kNumbers; ++n) {
-                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), slot_files)) {
+                    if (other_slots.Tell(n, CoopLookShare::CharacterOf(n), scan->pack)) {
                         chat_.Add(CoopCharSlots::MissingLine(false, "Player " + std::to_string(n)), true);
                     }
                 }
@@ -2141,7 +2192,7 @@ public:
                         });
         // Row 342 kill gate (coop_enemy_forms_unlock.h): the form kinds killed on this save, from the game's own
         // DefeatedEnemyNum.<kind> counters; another game's kills for us (KILL_CREDIT) are added to them here. The
-        // owner's playtest kit (LICHII_COOP_FORMS_ALL=1) has every kind unlocked from the start. forms-off-0131: none of
+        // forms on have every kind unlocked from the start (fix-forms-locked-0140; LICHII_COOP_FORMS_ALL=0: the kill gate). forms-off-0131: none of
         // it runs while CoopEnemyForms::kBuilt is false (SwitchOn and AllUnlocked are false; 0.13.0 has no forms).
         {
             std::vector<std::string_view> kinds;
@@ -2409,6 +2460,14 @@ public:
         session_->with_client([&](coop::net::Client& c) { c.set_join_password(password); });
     }
 
+    // The player's new nickname, saved while co-op is on (coop_hook.h). Any thread.
+    void SetName(const std::string& name) {
+        const bool ok = session_->with_client([&](coop::net::Client& c) { return c.set_nickname(name); });
+        if (!ok) {
+            LOG_WARNING(Core, "coop: the new name cannot be sent; this session keeps the old one");
+        }
+    }
+
     // Chat and the player list (coop_hook.h). Any thread.
     bool SendChat(const std::string& text) {
         if (CoopTeleport::OnChat(text, *session_)) {
@@ -2506,7 +2565,8 @@ public:
                          [](const PlayerRow& a, const PlayerRow& b) { return a.self && !b.self; });
         if (!on) {
             // The client drops the room on a lost connection; still show ourselves.
-            PlayerRow self{0, settings_.name, true};
+            const std::string own_name = session_->with_client([](coop::net::Client& c) { return c.nickname(); });
+            PlayerRow self{0, own_name, true};
             self.state = net.name_retry ? "name in use, asking again"
                          : welcomed_once_ && net.state != coop::net::State::refused
                              ? "reconnecting"
@@ -2530,14 +2590,15 @@ private:
             return;
         }
         coop::host::GameFlags::on_int_written([](std::uint32_t hash, std::int32_t) {
-            if (CoopLifeGauge::Shown(hash)) CoopLifeGauge::TheRefresher().Want(SteadyMs());
+            if (CoopLifeGauge::Shown(hash)) CoopLifeGauge::TheRefresher().Want(SteadyMs(), hash);
         });
         struct Step {
             CoopLifeGauge::Runner runner;
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
-            CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2/G3: at-once writes, self-heal count
+            CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
+            int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
@@ -2562,10 +2623,11 @@ private:
                 float v = -1.0f;
                 return magic != 0 && guest.Read(magic + lg::kMagicTimer, &v, sizeof v) ? v : -1.0f;
             };
-            // design-form-damage D1 + design-fix-496 G2/G3 (CoopLifeGauge::FormGauge): with a form on, the heart gauge
-            // found by this frame's HUD lookup gets the form's pair AT ONCE at its start and at a max change; a hit is
-            // the game's own update's (patch 0074 hands it the form's pair). When the form ends, Link's pair at once
-            // (no refill jingle from the form's lower number); Link's pair not known: the game's refresh once.
+            // design-form-damage D1 + design-fix-496 G1/G2 (CoopLifeGauge::FormGauge): with a form on, patch 0074 hands
+            // the game's own update the form's pair, which takes it in (start, max change, hit) and draws it; at the
+            // end it takes Link's back in the same way. Owner 12-09 (owner8 "when i form swap hp becomes weird"): the
+            // gauge's words are never written by hand (G3's at-once write left the form's look on Link's hearts). Only
+            // a gauge that still holds another pair after the pair stood still gets the game's own refresh asked.
             const auto form_words = [&](std::uint64_t hearts) {
                 CoopLifeGauge::GaugeWords now;
                 const bool read = hearts != 0 &&
@@ -2573,45 +2635,48 @@ private:
                                   guest.Read(hearts + lg::kGaugeShownLife, &now.shown_life, sizeof now.shown_life) &&
                                   guest.Read(hearts + lg::kGaugeMax, &now.max, sizeof now.max) &&
                                   guest.Read(hearts + lg::kGaugeShownMax, &now.shown_max, sizeof now.shown_max) &&
-                                  guest.Read(hearts + lg::kGaugeFlags, &now.flags, sizeof now.flags);
-                const auto write = [&](const CoopLifeGauge::GaugeWords& w) {
-                    guest.Write(hearts + lg::kGaugeFlags, &w.flags, sizeof w.flags);
-                    guest.Write(hearts + lg::kGaugeLife, &w.life, sizeof w.life);
-                    guest.Write(hearts + lg::kGaugeShownLife, &w.shown_life, sizeof w.shown_life);
-                    guest.Write(hearts + lg::kGaugeMax, &w.max, sizeof w.max);
-                    guest.Write(hearts + lg::kGaugeShownMax, &w.shown_max, sizeof w.shown_max);
-                };
+                                  guest.Read(hearts + lg::kGaugeContainerTimer, &now.container_timer,
+                                             sizeof now.container_timer);
                 const auto pair = CoopLifeGauge::TheFormGauge().Pair();
+                // fix-form-hp-0140: containers the game's update cannot change by itself (a form that ended or started
+                // below full life) get the game's own refresh (FormGaugeSteps::Containers).
+                const auto stuck_refresh = [&] {
+                    CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                    if (s.form_steps.Heals() <= 4) {
+                        LOG_INFO(Core, "coop: enemy form: form gauge: the containers are stuck (gauge {} of {}, shown "
+                                       "{:.0f} of {:.0f}, {}): the game's refresh asked",
+                                 now.life, now.max, now.shown_life, now.shown_max, pair ? "a form on" : "after a form");
+                    }
+                };
                 if (!pair) {
-                    s.form_steps.Reset();
-                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) return;
-                    const auto link = CoopObjects::OurLife();
-                    if (!read || !link || link->max <= 0) {
-                        CoopLifeGauge::TheRefresher().Want(SteadyMs());
-                        LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's refresh asked (Link's "
-                                       "hearts back)");
+                    if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
+                        if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
+                            stuck_refresh();
+                        }
                         return;
                     }
-                    if (const auto w = CoopLifeGauge::AtOnceWords(now, {link->life, link->max})) write(*w);
-                    LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: Link's {} of {} back at once (was {} of "
-                                   "{}, shown {:.0f})", link->life, link->max, now.life, now.max, now.shown_life);
+                    s.form_steps.StartEndWatch();
+                    const auto link = CoopObjects::OurLife();
+                    LOG_INFO(Core, "coop: enemy form: form gauge: the form ended: the game's update takes Link's {} of {} "
+                                   "back in (gauge {} of {}, shown {:.0f} of {:.0f}; no write of ours)",
+                             link ? link->life : -1, link ? link->max : -1, read ? now.life : -1, read ? now.max : -1,
+                             now.shown_life, now.shown_max);
                     return;
                 }
                 if (!read) return;
-                using W = CoopLifeGauge::FormGaugeSteps::Write;
-                const W choice = s.form_steps.Decide(now, *pair);
-                if (choice == W::kNone) return;
-                write(choice == W::kAtOnce ? CoopLifeGauge::AtOnce(now, *pair) : *CoopLifeGauge::FormWords(now, *pair));
-                if (choice == W::kAtOnce) {
-                    LOG_INFO(Core, "coop: enemy form: form gauge: at once life {} max {} (was {} of {}, shown {:.0f}), "
-                                   "flags 0x{:04x} (design-fix-496 G3)", pair->life, pair->max, now.life, now.max,
-                             now.shown_life, now.flags);
-                } else if (s.form_steps.Heals() <= 2) {
-                    LOG_INFO(Core, "coop: enemy form: form gauge: self-heal: life {} max {} (gauge held {} of {})",
-                             pair->life, pair->max, now.life, now.max);
+                if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
+                if (CoopLifeGauge::Holds(now, *pair)) {
+                    stuck_refresh();
+                    return;
+                }
+                CoopLifeGauge::TheRefresher().Want(SteadyMs());
+                if (s.form_steps.Heals() <= 2) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: the gauge holds {} of {}, not the form's {} of {}: the "
+                                   "game's refresh asked (it takes the form's pair in)", now.life, now.max, pair->life,
+                             pair->max);
                 }
                 if (s.form_steps.TakeFought()) {
-                    LOG_WARNING(Core, "coop: enemy form: form gauge: STILL FOUGHT: {} writes (another intake takes "
+                    LOG_WARNING(Core, "coop: enemy form: form gauge: STILL FOUGHT: {} refreshes (another intake takes "
                                       "Link's hearts in)", s.form_steps.Heals());
                 }
             };
@@ -2619,12 +2684,23 @@ private:
             bool form_find_back = false;
             if (!after_call) {
                 const bool idle = r.Idle();
-                next = r.Frame(base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs()),
-                               base_ != 0 && CoopLifeGauge::TheRefresher().InPlay());
+                const bool due = base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs());
+                // owner5b U5: the magic gauge's half only for a co-op write of MP / MPMax (coop_life_gauge.h)
+                const std::uint32_t magic_why = due ? CoopLifeGauge::TheRefresher().DueMagic() : 0u;
+                next = r.Frame(due, base_ != 0 && CoopLifeGauge::TheRefresher().InPlay(), magic_why != 0);
+                if (magic_why != 0) {
+                    ++s.magic_asks;
+                    LOG_INFO(Core, "coop: life gauge: magic start asked ({} written by co-op; {} so far)",
+                             magic_why == CoopLifeGauge::kMP ? "MP" : "MPMax", s.magic_asks);
+                } else if (due) {
+                    LOG_INFO(Core, "coop: life gauge: refresh asked for hearts only (no magic flag written): the "
+                                   "magic gauge is left alone");
+                }
                 if (idle) s.max_before = -1;
                 s.form_find = false;
                 if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
-                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending())) {
+                    (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending() ||
+                     s.form_steps.Watching())) {
                     s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
                     next = Call::kFind;
                 }
@@ -2657,9 +2733,9 @@ private:
             switch (r.TakeEvent()) {
             case Event::kStarted:
                 s.state_start = magic_state(r.Magic());
-                LOG_INFO(Core, "coop: life gauge: started: HUD max {}, magic state 0x{:02x} timer {:.0f}",
+                LOG_INFO(Core, "coop: life gauge: started: HUD max {}, magic state 0x{:02x} timer {:.0f} ({})",
                          s32_at(r.Hearts() + lg::kGaugeMax), s.state_start < 0 ? 0 : s.state_start,
-                         magic_timer(r.Magic()));
+                         magic_timer(r.Magic()), r.UsesMagic() ? "with the magic half" : "hearts only");
                 break;
             case Event::kEnded: {
                 const std::uint64_t hearts = r.Hearts();
@@ -2952,7 +3028,7 @@ private:
             reading->equipment->drawn =
                 CoopPuppetOwn::TheDrawn().Apply(*reading->equipment->drawn, CoopPuppetOwn::NowMs());
         }
-        // Native puppets phase 3: lifted, our Link's copies play the carried pose (off: unchanged).
+        // Native puppets phase 3: lifted, what our Link plays is logged (design-carry-free-actions P3: sent unchanged).
         CoopLiftPlayerGame::CarriedPose(reading);
         if (reading) {
             view.position = reading->position;
@@ -2978,8 +3054,17 @@ private:
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
-                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
-                             quick ? "is open: in a menu, paused for the others" : "closed");
+                    // fix-discord-u12 (player log #531): the R item choice acts on "the player" by M+0x480; whether
+                    // it names our Link as the menu opens (a 'no' here and a stuck left / right = that slot).
+                    const int id_ours = CoopPuppet::PlayerIdOurs();
+                    LOG_INFO(Core, "coop: status: the quick-switch item menu {}{}",
+                             !quick                     ? "closed"
+                             : reading->menu_world_runs ? "is open: in a menu, the world runs"
+                                                        : "is open: in a menu, paused for the others",
+                             !quick          ? ""
+                             : id_ours == 1  ? " (player id M+0x480 ours: yes)"
+                             : id_ours == 0  ? " (player id M+0x480 ours: NO)"
+                                             : " (player id M+0x480 ours: ?)");
                     quick_switch_ = quick;
                 }
             }
@@ -3003,7 +3088,7 @@ private:
                              reading->world_still ? "stands still with no menu named" : "runs again",
                              reading->animation ? reading->animation->name : std::string(),
                              reading->animation ? reading->animation->frame : 0.0f,
-                             reading->world_still ? "paused for the others (the quick-switch menu or a stall)"
+                             reading->world_still ? "standing still for the others (a stall)"
                                                   : "playing");
                 }
             }
@@ -3153,7 +3238,8 @@ private:
             if (name_retries != name_retries_logged_) {
                 name_retries_logged_ = name_retries;
                 LOG_INFO(Core, "coop: name {} is in use on the server; asking again (retry {})",
-                         settings_.name, name_retries - name_retries_base_);
+                         session_->with_client([](coop::net::Client& c) { return c.nickname(); }),
+                         name_retries - name_retries_base_);
             }
             if (!name_retrying) name_retries_base_ = name_retries;
             // Issue 143: the server PINGs every 250 ms. Seconds without a
@@ -3231,6 +3317,14 @@ private:
         case EventKind::player_left:
             LOG_INFO(Core, "coop: player {} '{}' left", event.player, event.nickname);
             break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                LOG_INFO(Core, "coop: the server kept our name '{}': the new one is in use or not allowed",
+                         event.nickname);
+            } else if (event.text != event.nickname) {
+                LOG_INFO(Core, "coop: player {} '{}' is now '{}'", event.player, event.text, event.nickname);
+            }
+            break;
         default:
             break;
         }
@@ -3282,6 +3376,15 @@ private:
             break;
         case EventKind::player_left:
             chat_.Add(name(event.player, event.nickname) + " left", true);
+            break;
+        case EventKind::player_renamed:
+            if (event.rename_refused) {
+                chat_.Add("that name is in use here or not allowed: you are still " + event.nickname, true);
+            } else if (event.text != event.nickname) {
+                chat_.Add((event.player == client.player_number() ? std::string("you are") : event.text + " is") +
+                              " now called " + event.nickname,
+                          true);
+            }
             break;
         default:
             break;
@@ -3391,6 +3494,8 @@ private:
     std::string_view boss_shut_in_name_;  // issue 148: CoopBoss::ShutInFlag, and its hash
     std::uint32_t boss_shut_in_hash_ = 0;
     bool pickups_ = false;  // one-time pickups are shared (coop_pickups.h)
+    std::optional<CoopPickups::OneTime> one_time_;  // the session's one-time list (rows 514/515: its heart lines)
+    CoopHeartRestore::Check heart_check_;  // rows 514/515: the host's heart check at its own save load
     std::uint64_t doubled_since_ms_ = 0;  // issue 195: a reopened chest's take-back is armed
     bool doubled_event_seen_ = false;     // its get scene (our Link's event) began
     static constexpr std::uint64_t kDoubledNoEventMs = 1000;
@@ -3682,7 +3787,7 @@ private:
                          !reading->in_menu.value_or(false);   // (row 299: a menu with the world running sends none)
         here.now_us = now_us;
         // Row 176: who is in our scene now, so a held start whose starter is still here outlasts kHoldUs.
-        // Read from presence directly (CoopPuppet::Collect would take the puppets' sounds).
+        // Read from presence directly (only the scene is needed here).
         if (shared_joiner_.Waiting() != 0 && !here.scene.empty()) {
             session_->with_presence([&](coop::presence::Presence& p) {
                 for (const std::uint8_t n : p.players()) {
@@ -3845,7 +3950,35 @@ private:
             for (auto& w : CoopQuests::LiveWants(value)) wants.push_back(std::move(w));
         }
         if (auto w = FollowTradeItem(memory)) wants.push_back(std::move(*w));
+        StampClaimWait(memory);
         challenges_.Want(std::move(wants));
+    }
+
+    // U15 (holy, 2026-12-08: "no matter how many times you play the Sun's Song or time passes he keeps telling you
+    // to wait 3 days"): Biggoron's sword wait starts at the stamp his Claim Check scene writes with our clock
+    // (GameData UInt GetSwordBigGoron_ElapsedTime), and his 72-hour check is false while it is 0. A game whose
+    // Step11 came with another player's Claim Check (FollowTradeItem; a seed's trade shuffle or an older save the
+    // same) never played that scene, so its wait never ended. Such a game gets the stamp the scene would have
+    // written, from the game's own clock (CoopTime::WantDayTimeStamp), once, outside events; then the wait runs
+    // on its own clock as in a game that played the scene. A stamp already there is never touched.
+    void StampClaimWait(EmulatorMemory& memory) {
+        namespace trade = coop::host::trade;
+        coop::host::GameFlags flags(memory);
+        const auto step = flags.get_enum(trade::kQuest);
+        if (!coop::host::trade_claim_stamp_due(step, flags.get_uint(trade::kClaimStamp))) {
+            (void)CoopTime::TakeDayTimeStamp();  // a stamp asked before the game's own scene wrote one: dropped
+            return;
+        }
+        if (const auto stamp = CoopTime::TakeDayTimeStamp(); stamp && *stamp != 0) {
+            if (coop::host::GameFlags::set_uint(memory, trade::kClaimStamp, *stamp)) {
+                LOG_INFO(Core,
+                         "coop: items: Biggoron's Claim Check wait had no start here (Step11 from another game's "
+                         "Claim Check): stamped {} (the clock's minutes); the sword is ready 72 in-game hours on (U15)",
+                         *stamp);
+            }
+            return;
+        }
+        CoopTime::WantDayTimeStamp(base_);
     }
 
     // Row 117 (docs/items.md, "Every item the game takes away"): the adult
@@ -3859,7 +3992,7 @@ private:
     // sets its step itself). Returns the manager's want for this quest.
     std::optional<CoopQuest::StepWant> FollowTradeItem(EmulatorMemory& memory) {
         namespace trade = coop::host::trade;
-        // A seed that shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle): every hand in runs at any
+        // A seed that shuffles the adult trade items (OOTRR >= 0.9.0 adult_trade_shuffle): every hand in runs at any
         // step and OOTRR's own settle sets the step from the item that is out (else the earliest held), which
         // several held items at once make lower than the furthest one: raising it would undo each settle.
         if (CoopShopSale::SeedTradeShuffle()) return std::nullopt;
@@ -3985,22 +4118,28 @@ private:
         }
     }
     bool ocarina_mend_failed_logged_ = false;
+    std::string horse_probe_scene_;  // U14: the area the horse manager was last read in
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
 
     // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
     // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
-    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult) {
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult, const std::optional<std::string>& scene) {
         auto& asker = CoopHorseCall::TheAsker();
         for (const auto& line : asker.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
-        if (!asker.Waiting()) {
+        // U14: once per area load, one line on whether Epona's Song finds her here (CoopHorseCall::Asker::Probe).
+        if (scene && *scene != horse_probe_scene_) {
+            horse_probe_scene_ = *scene;
+            asker.Probe(*scene);
+        }
+        if (!asker.Waiting() && !asker.Probing()) {
             return;
         }
-        coop::host::GameFlags flags(memory);
-        const bool owned = CoopQuests::CheckEpona([&](std::uint32_t i) {
-                               return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
-                           }).state == CoopQuests::EponaHorse::owned;
+        if (!adult) {
+            asker.Frame(false, false);  // a child: nothing read (review C2: no list reads per frame)
+            return;
+        }
         std::uint8_t status = 0;
         if (session_) {
             session_->with_client([&](coop::net::Client& c) {
@@ -4011,7 +4150,18 @@ private:
         const bool busy = in_event || menu_world_runs_ ||
                           (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
                                      coop::protocol::status::loading)) != 0;
-        asker.Frame(owned, adult && !busy && CoopObjects::OurLinkActor().has_value());
+        if (busy || !CoopObjects::OurLinkActor().has_value()) {
+            asker.Frame(false, false);  // not ready: the live list is read only on ready frames
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        const CoopQuests::EponaHorse state = CoopQuests::CheckEpona([&](std::uint32_t i) {
+                                                 return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
+                                             }).state;
+        asker.Frame(state == CoopQuests::EponaHorse::owned, true,
+                    state == CoopQuests::EponaHorse::full     ? "is full (10 other horses, no Epona)"
+                    : state == CoopQuests::EponaHorse::unread ? "could not be read"
+                                                              : "has no Epona");
     }
 
     // Issue 58 (docs/items.md, "The letters"). Zelda's Letter: once the
@@ -4138,9 +4288,17 @@ void Stop(bool quiet) {
     }
 }
 
+void StopWorkers();   // (below)
+
 struct AtExit {
     ~AtExit() {
         Stop(true);
+#ifndef COOP_HOOKSHOT
+        // A program ended without Shutdown (Lichii and Linux run the static destructors on a normal exit): the workers
+        // stop before more of them go. Never on Longshot: it ends with ExitProcess, which kills the workers first, maybe
+        // with a lock of theirs held (hookshot/src/coop_exit_thread.h).
+        StopWorkers();
+#endif
     }
 } g_at_exit;
 
@@ -4455,12 +4613,18 @@ CoopCharAges::Picks& CharAges() {   // (with g_char_ages_mutex)
     }();
     return picks;
 }
-void SaveCharAges(const CoopCharAges::Stored& s) {
-    std::ofstream(CharAgesFile(), std::ios::trunc) << CoopCharAges::Format(s);
+CoopBackgroundScan::WriteLater& CharAgesWrites() {
+    // Never destroyed, as CoopPuppetConfig's character scan: Shutdown stops it (StopWorkers).
+    static auto* file = new CoopBackgroundScan::WriteLater(CharAgesFile(), [](const char* what) {
+        LOG_WARNING(Core, "coop: characters: coop-character-ages.txt not saved: {}", what);
+    });
+    return *file;
 }
+// (with g_char_ages_mutex, so the writes keep the changes' order; the file is written on a worker)
+void SaveCharAges(const CoopCharAges::Stored& s) { CharAgesWrites().Write(CoopCharAges::Format(s)); }
 
 // What the game thread's wraps read (AtSaveLoaded): a copy of the picks and of the installed models, so a wrap never
-// waits on g_char_ages_mutex (held over a file write) nor reads a file.
+// waits on g_char_ages_mutex nor reads a file.
 struct CharAgesView {
     CoopCharAges::Stored stored;
     std::optional<std::map<std::uint16_t, std::uint16_t>> files;
@@ -4541,7 +4705,7 @@ void CharAgesFrame(EmulatorMemory& memory, std::optional<std::int32_t> pick,
     CoopCharAges::Step step;
     CoopCharAges::Stored stored;
     static bool published = false;
-    {   // (the file is written under the lock too: the menu's SetOn and SetPick write it from another thread)
+    {   // (the save is asked under the lock too: the menu's SetOn and SetPick ask from another thread)
         std::lock_guard lock(g_char_ages_mutex);
         step = CharAges().Frame(in, files);
         stored = CharAges().stored();
@@ -4642,9 +4806,9 @@ void PickGuardFrame(Core::System& system) {
     static const std::uint32_t pick_hash = coop::host::flag_hash("CharacterMenu_SelectedCharacter");
     static const bool save_fix_set = [] {
         CoopSave::SetSaveFix([](std::vector<std::uint8_t>& progress) -> std::string {
-            const auto files = CoopPuppetConfig::OwnCharacterFiles();
-            if (!files) return {};   // (Character Select's list unreadable: a pick is kept)
-            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *files);
+            const auto scan = CoopPuppetConfig::CharactersWait();
+            if (!scan || !scan->own) return {};   // (Character Select's list unreadable: a pick is kept)
+            const auto fix = CoopCharSlots::FixSavePick(progress.data(), progress.size(), pick_hash, *scan->own);
             if (!fix.changed) return {};
             return fmt::format("Character Select pick {} has no model here (NPC characters not downloaded): stored "
                                "as Link in the save, so the world loads",
@@ -4686,18 +4850,23 @@ void PickGuardFrame(Core::System& system) {
         EmulatorMemory memory(system.ApplicationMemory(), base);
         OwnCharacterFrame(memory, coop::host::GameFlags(memory).get_int(pick_hash));
     }
-    if (tick++ % 600 == 0) {   // (Character Select's own model files, every 10 s; row 519 3.2: not the pack's map)
-        files = CoopPuppetConfig::OwnCharacterFiles();
+    // Character Select's own model files (row 519 3.2: not the pack's map), scanned again every 10 s on a worker: the
+    // present thread never waits for the disk (a hitch every 10 s on a hard disk or an SD card).
+    if (tick++ % 600 == 0) {
+        CoopPuppetConfig::RescanCharacters();
+        CharAgesWrites().Retry();   // (a failed save of the picks, tried again)
+    }
+    static std::shared_ptr<const CoopPuppetConfig::CharacterScan> scan;
+    if (auto latest = CoopPuppetConfig::Characters(); latest != scan) {
+        scan = std::move(latest);
+        files = scan->own;
         PublishCharFiles(files);
         static bool said_maps = false;   // (once per run: picks use the mod's files, puppets the pack's)
-        if (files && !said_maps && CoopPuppetConfig::HasPack()) {
-            const auto pack = CoopPuppetConfig::CharacterFiles();
-            if (pack != *files) {
-                said_maps = true;
-                LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the "
-                               "mod's, puppets the pack's",
-                         files->size(), pack.size());
-            }
+        if (files && !said_maps && scan->has_pack && scan->pack != *files) {
+            said_maps = true;
+            LOG_INFO(Core, "coop: characters: Character Select has {} models, the puppet pack {}: picks use the mod's, "
+                           "puppets the pack's",
+                     files->size(), scan->pack.size());
         }
     }
     EmulatorMemory memory(system.ApplicationMemory(), base);
@@ -4712,6 +4881,7 @@ void PickGuardFrame(Core::System& system) {
                        "characters not downloaded): back to {}{}",
                  pick.value_or(0), *step.set, CoopSave::TitleUp() ? " (on the title, before a load)" : "");
         g_pick_said = true;
+        CoopPuppetConfig::NoteWantedPick(pick.value_or(0));   // (owner5b 1: the kit's next start downloads them)
     }
     if (!step.set) CharAgesFrame(memory, pick, files);
 }
@@ -4726,7 +4896,7 @@ void StuckLoadFrame(Core::System& system) {
     static Kernel::KProcess* seen = nullptr;
     static u64 base = 0;
     static std::uint32_t tick = 0;
-    static std::string record;   // the record this run made (taken back when the load ends after all)
+    static CoopProblemAsk::StuckRecord record;   // the record this run made (taken back when the load ends after all)
     auto* process = system.ApplicationProcess();
     if (process == nullptr || system.GetApplicationProcessProgramID() != kOcarinaProgramId ||
         CoopGameBuild::Find(Hex(system.GetApplicationProcessBuildID(), 8)) == nullptr) {
@@ -4748,23 +4918,21 @@ void StuckLoadFrame(Core::System& system) {
         const std::int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(
                                        std::chrono::system_clock::now().time_since_epoch())
                                        .count();
-        record = CoopProblemAsk::StuckName(now_s);
         const std::string line =
             fmt::format("a scene load (the game's Sequence_IsLoadingBanc) has run {} s and not ended: the game waits "
                         "for something that does not come (row 242: a mod's file naming a file no folder has). "
                         "Longshot's 'fs: ... not found' lines above name the missing files",
                         watch.LoadMs() / 1000);
-        const bool kept = CoopProblemAsk::WriteStuck(CoopFiles::CoopIni().parent_path(), record, line + "\n");
+        const bool kept = record.Write(CoopFiles::BugReports(), CoopProblemAsk::StuckName(now_s), line + "\n");
         LOG_WARNING(Core, "coop: stuck load: {}; {}", line,
-                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record + ")"
+                    kept ? "the next title asks for /bugreport (bug-reports\\coop-stuck\\" + record.name() + ")"
                          : std::string("its record could not be written"));
         if (Get() != nullptr) g_stuck_said = true;   // (a session's chat; solo: the log and the next title)
         break;
     }
     case CoopStuckLoad::Step::ended:
         LOG_INFO(Core, "coop: stuck load: it ended after all (Link is in the world): its record goes");
-        if (!record.empty()) CoopProblemAsk::RemoveStuck(CoopFiles::CoopIni().parent_path(), record);
-        record.clear();
+        record.Take();   // (from the folder it was written to: CoopProblemAsk::StuckRecord)
         break;
     case CoopStuckLoad::Step::unclear:
         LOG_INFO(Core, "coop: stuck load: no Link for {} s, with no scene load and no title (a cutscene, a movie or "
@@ -4859,8 +5027,18 @@ void OnFrameBody(Core::System& system) {
 }
 }  // namespace
 
+namespace {
+// The disk workers (the character scan, the picks' file) stopped and joined, a pick still waiting written: from
+// Shutdown (Lichii's window close, Longshot's co-op stop), while every thread is alive and before any static goes.
+void StopWorkers() {
+    CoopPuppetConfig::StopCharacterScans();
+    CharAgesWrites().Stop();
+}
+}  // namespace
+
 void Shutdown() {
     Stop(false);
+    StopWorkers();
 }
 
 std::string OwnRelease() {
@@ -4907,6 +5085,13 @@ void SetJoinPassword(const std::string& password) {
     if (g_coop) {
         g_coop->SetJoinPassword(password);
         LOG_INFO(Core, "coop: this game's own reconnect uses the new join password");   // (never the password)
+    }
+}
+
+void SetName(const std::string& name) {
+    std::lock_guard lock(g_mutex);
+    if (g_coop) {
+        g_coop->SetName(name);
     }
 }
 

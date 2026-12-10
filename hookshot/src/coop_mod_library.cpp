@@ -490,6 +490,67 @@ Manifest PlainManifest(std::string_view folder_name) {
     return m;
 }
 
+namespace {
+
+std::string_view TrimToml(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+    return s;
+}
+
+// A TOML basic ("...", only \" and \\ escaped) or literal ('...') string at the start of v: its text, or nothing.
+std::optional<std::string> TomlString(std::string_view v) {
+    if (v.empty() || (v.front() != '"' && v.front() != '\'')) return std::nullopt;
+    const char quote = v.front();
+    std::string out;
+    for (std::size_t i = 1; i < v.size(); ++i) {
+        const char c = v[i];
+        if (c == quote) return out;
+        if (quote == '"' && c == '\\') {
+            if (++i >= v.size() || (v[i] != '"' && v[i] != '\\')) return std::nullopt;
+            out.push_back(v[i]);
+            continue;
+        }
+        out.push_back(c);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+TomlManifest ReadTomlManifest(std::string_view text) {
+    TomlManifest m;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string_view::npos) end = text.size();
+        const std::string_view line = TrimToml(text.substr(at, end - at));
+        at = end + 1;
+        if (!line.empty() && line.front() == '[') break;   // (a table: the top-level keys are over)
+        const std::size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view key = TrimToml(line.substr(0, eq));
+        std::string* to = key == "id" ? &m.id : key == "name" ? &m.name : key == "version" ? &m.version : nullptr;
+        if (to == nullptr || !to->empty()) continue;   // (the first one stands)
+        if (auto s = TomlString(TrimToml(line.substr(eq + 1)))) *to = std::move(*s);
+    }
+    return m;
+}
+
+bool TomlIdOk(std::string_view id) {
+    const std::size_t slash = id.find('/');
+    if (id.size() > kMaxManifestId || slash == std::string_view::npos || slash == 0 || slash + 1 >= id.size() ||
+        id.find('/', slash + 1) != std::string_view::npos) {
+        return false;
+    }
+    for (const char c : id) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '/')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::optional<Manifest> ParseManifest(std::string_view text, std::string_view folder_name, std::string* problem) {
     std::string why;
     const auto fail = [&]() -> std::optional<Manifest> {
@@ -615,6 +676,17 @@ void Found(const fs::path& dir, const std::string& name, bool off, std::vector<M
             mod.manifest = std::move(*manifest);
         } else {
             mod.problem = why;
+        }
+    }
+    // Longshot 4's mod.toml (OOTRR >= 0.9.1's seeds have only that): the row id Longshot gives the folder, and the
+    // version the Mods tab shows when there is no mod.json (row 519: a seed's version, not "0").
+    if (fs::is_regular_file(dir / kTomlManifestFile, ec)) {
+        if (const auto text = ReadFile(dir / kTomlManifestFile, kMaxManifestBytes)) {
+            const TomlManifest toml = ReadTomlManifest(*text);
+            if (TomlIdOk(toml.id)) mod.toml_id = toml.id;
+            if (!mod.has_manifest && !toml.version.empty() && toml.version.size() <= 32) {
+                mod.manifest.version = toml.version;
+            }
         }
     }
     if (!mod.manifest.code.empty()) {
@@ -818,6 +890,12 @@ bool Save(const fs::path& mods_root, const State& state, const std::vector<Mod>&
     if (!WriteFileSafely(mods_root / HOS_COOP_MODS_LIST_FILE, ListText(state, mods), problem)) {
         return false;
     }
+    return SaveSettings(mods_root, state, problem);
+}
+
+bool SaveSettings(const fs::path& mods_root, const State& state, std::string* problem) {
+    std::error_code ec;
+    fs::create_directories(mods_root, ec);
     Value all;
     all.kind = Value::Kind::Object;
     for (const auto& [id, values] : state.settings) {

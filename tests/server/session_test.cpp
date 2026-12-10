@@ -5299,6 +5299,20 @@ TEST_CASE("join password: a wrong protocol version is refused before any challen
   CHECK(refused->reason == RefuseReason::wrong_protocol_version);
 }
 
+TEST_CASE("a 0.13.x game (protocol 20) is refused at HELLO: it cannot read OBJECT_GROUP own_owner") {
+  // A protocol 20 reader drops every OBJECT_GROUP holding object_group::own_owner (check_group), so a 0.14.0 server
+  // and a 0.13.x game must never share a session.
+  Harness h;
+  h.connect(1);
+  Hello old = hello_from("Link");
+  old.protocol_version = 20;
+  h.receive(1, old, kChannelSession);
+  auto refused = only_message_to<Refused>(h, 1);
+  REQUIRE(refused);
+  CHECK(refused->reason == RefuseReason::wrong_protocol_version);
+  CHECK(h.session.player_count() == 0);
+}
+
 TEST_CASE("join password: the checks after it still run (a name taken is refused)") {
   Harness h(with_password("hunter2"));
   JoinNonce nonce = challenge_for(h, 1, "Link");
@@ -7120,6 +7134,36 @@ TEST_CASE("lobby: a muted player stays muted after leaving and coming back, join
   CHECK(all_to<LobbyMutes>(h, 4) == std::vector<LobbyMutes>{muted});
 }
 
+TEST_CASE("a new name goes to everyone, a refused one only back to its sender, and a mute goes along") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, LobbyAction{LobbyActionKind::mute_chat, 2}, kChannelSession);
+  h.clear();
+  h.receive(2, PlayerName{0, "Sheik"}, kChannelSession);
+  const std::vector<PlayerName> now{PlayerName{2, "Sheik"}};
+  CHECK(all_to<PlayerName>(h, 1) == now);
+  CHECK(all_to<PlayerName>(h, 2) == now);
+  CHECK(all_to<PlayerName>(h, 3) == now);
+  // Another player's name, and a blank one: the sender alone hears the name it keeps.
+  for (const char* bad : {"link", "   "}) {
+    h.clear();
+    h.receive(2, PlayerName{0, bad}, kChannelSession);
+    CHECK(all_to<PlayerName>(h, 2) == now);
+    CHECK(h.to(1).empty());
+    CHECK(h.to(3).empty());
+  }
+  // The player has no key, so the Lobby knows it by name: still muted under the new one.
+  h.clear();
+  h.receive(2, Chat{0, "hi"}, kChannelSession);
+  CHECK(h.to(1).empty());
+  // A player who joins later gets the new name.
+  const Welcome w = h.join(4, "Impa");
+  CHECK(std::count_if(w.players.begin(), w.players.end(),
+                      [](const PlayerInfo& p) { return p.number == 2 && p.nickname == "Sheik"; }) == 1);
+}
+
 TEST_CASE("lobby: a player muted in voice is not relayed, the others are") {
   ObjectHarness h;
   h.receive(1, sample_at("KokiriForest", {0, 0, 0}), kChannelPlayerSamples);
@@ -8887,6 +8931,25 @@ TEST_CASE("row 149: a boss part first listed by another game takes its root's ow
   CHECK(told.back().owner == 1);
 }
 
+TEST_CASE("SH5: a fresh own_owner part keeps its own player at the link (no move to its root's owner)") {
+  // review-fix-boss-sync-adult1-p1 CHANGES 1, the server side of BossPartRoot: row 149's fresh-part rule would move a
+  // tentacle player 2 listed first to Morpha's owner (player 1), and part_owner would pick it back: two hand-overs.
+  OwnerHarness h;
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.receive(2, present_in("Field", {placed(7), placed(8)}), kChannelOwnership);
+  h.receive(1, present_in("Field", {placed(7), placed(8)}), kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 0));
+  h.clear();
+  h.receive(1, ObjectGroup{0, {{placed(8), placed(7), object_group::boss | object_group::own_owner}}},
+            kChannelOwnership);
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 0));
+  CHECK(h.session.stats().parts_to_root == 0);
+  // (the link's own announce may tell it again; it never says the root's owner)
+  for (const ObjectOwner& told : messages_to<ObjectOwner>(h, 2)) {
+    if (told.id == placed(8)) CHECK(told.owner == 2);
+  }
+}
+
 TEST_CASE("row 149: an older part, or one whose root's owner does not have it, goes by the hand-over ask as before") {
   {
     OwnerHarness h;
@@ -9809,4 +9872,198 @@ TEST_CASE("a late player gets a placed object's merged keyed values with its spa
   CHECK(spawns[0].state.plugs ==
         KeyedValues{true, {{7, 1, std::int32_t{0}}, {7, 2, std::uint64_t{99}}}});
   CHECK(spawns[0].state.position == Vec3{1, 0, 0});
+}
+
+// design-boss-sync-adult1 SH5: boss parts with object_group::own_owner (Morpha's tentacles) get players of their own.
+namespace {
+constexpr std::uint8_t kOwnPart = object_group::boss | object_group::own_owner;
+
+// Players 1, 2 and 3 with boss 7 (player 1's) and its parts 8, 9 and 10 loaded; the parts carry `part_flags`.
+struct PartHarness : OwnerHarness {
+  explicit PartHarness(std::uint8_t part_flags = kOwnPart, SessionConfig config = quiet_config())
+      : OwnerHarness(std::move(config)) {
+    join(3, "Saria");
+    for (ConnectionId id : {1, 2, 3}) {
+      receive(id, present_in("Field", {placed(7), placed(8), placed(9), placed(10)}), kChannelOwnership);
+    }
+    receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}, {placed(8), placed(7), part_flags},
+                               {placed(9), placed(7), part_flags}, {placed(10), placed(7), part_flags}}},
+            kChannelOwnership);
+    receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);  // the fight
+    clear();
+  }
+  // The owner's game lets part `id` go (its HANDOVER_STATE answer).
+  void answer(ConnectionId from, const ObjectId& id, std::uint16_t epoch) {
+    receive(from, HandoverState{0, id, epoch, state_at(0, 3)}, kChannelOwnership);
+  }
+};
+}  // namespace
+
+TEST_CASE("SH5: own_owner parts spread over the players, keep them, and never follow the root's owner") {
+  PartHarness h;
+  REQUIRE(h.session.object_owner(placed(8)) == owned(1, 0));
+  REQUIRE(h.session.object_owner(placed(10)) == owned(1, 0));
+  h.run(250'000);
+  // One pass: one part to each empty-handed player (an asked part counts for the player it goes to).
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(8), 0, 2}, {placed(9), 0, 3}});
+  h.answer(1, placed(8), 0);
+  h.answer(1, placed(9), 0);
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 1));
+  CHECK(h.session.object_owner(placed(9)) == owned(3, 1));
+  CHECK(h.session.object_owner(placed(10)) == owned(1, 0));
+  // One each: kept. The root stays player 1's; its parts do not follow it back (the old group-follow rule would).
+  h.clear();
+  h.run(10 * kSecond);
+  CHECK(h.asks() == 0);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+
+  // A re-link without the bit (an older hook) clears it: the parts follow the root's owner again.
+  h.receive(1, ObjectGroup{0, {{placed(8), placed(7), object_group::boss}, {placed(9), placed(7), object_group::boss}}},
+            kChannelOwnership);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(messages_to<HandoverAsk>(h, 3) == std::vector<HandoverAsk>{{placed(9), 1, 1}});
+}
+
+TEST_CASE("SH5: a stun on a part hands the root only, every part keeps its player") {
+  PartHarness h;
+  h.run(250'000);
+  h.answer(1, placed(8), 0);
+  h.answer(1, placed(9), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  REQUIRE(h.session.object_owner(placed(9)) == owned(3, 1));
+  h.clear();
+  h.receive(2, Damage{0, placed(9), 1, 0, 0, {}, {}}, kChannelOwnership);  // player 2 stuns its copy of 3's tentacle
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});  // the root (root_id)
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 11)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.clear();
+  h.run(10 * kSecond);
+  // No part follows the root to player 2 (the group-follow rule would move 9 and 10).
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(messages_to<HandoverAsk>(h, 3).empty());
+  CHECK(h.session.object_owner(placed(8)) == owned(2, 1));
+  CHECK(h.session.object_owner(placed(9)) == owned(3, 1));
+  CHECK(h.session.object_owner(placed(10)) == owned(1, 0));
+}
+
+TEST_CASE("SH5: without the bit (an older hook) parts follow the root's owner as before") {
+  PartHarness h(object_group::boss);
+  h.run(5 * kSecond);
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(8)) == owned(1, 0));
+  CHECK(h.session.object_owner(placed(9)) == owned(1, 0));
+}
+
+TEST_CASE("SH5: an unfit part owner's part is picked again, and a part in its attack is held") {
+  PartHarness h;
+  h.run(250'000);
+  h.answer(1, placed(8), 0);
+  h.answer(1, placed(9), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  h.clear();
+  // Player 2 paused past fight_owner_paused_us: its part goes to the fit player holding the fewest (1 and 3 hold one
+  // each: the lower number).
+  h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  h.run(2 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+
+  // A part whose owner's game says it attacks (a grab) stays on that player while the attack runs.
+  PartHarness held;
+  held.receive(1, ObjectSample{0, placed(8), 0, attack_state(3, true)}, kChannelObjectSamples);
+  held.run(250'000);
+  CHECK(messages_to<HandoverAsk>(held, 1) == std::vector<HandoverAsk>{{placed(9), 0, 2}, {placed(10), 0, 3}});
+}
+
+TEST_CASE("SH5 r5: at the root's finish every own part goes to the dying boss's game and is not picked again") {
+  PartHarness h;
+  h.run(250'000);
+  h.answer(1, placed(8), 0);
+  h.answer(1, placed(9), 0);
+  REQUIRE(h.session.object_owner(placed(8)) == owned(2, 1));
+  h.clear();
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 0)}, kChannelObjectSamples);  // the root at life 0
+  h.run(250'000);
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(8), 1, 1}});
+  CHECK(messages_to<HandoverAsk>(h, 3) == std::vector<HandoverAsk>{{placed(9), 1, 1}});
+  h.answer(2, placed(8), 1);
+  h.answer(3, placed(9), 1);
+  CHECK(h.session.object_owner(placed(8)) == owned(1, 2));
+  CHECK(h.session.object_owner(placed(9)) == owned(1, 2));
+  h.clear();
+  h.run(10 * kSecond);  // player 1 holds all three, 2 and 3 none: part_owner would spread them, the finish keeps them
+  CHECK(h.asks() == 0);
+}
+
+namespace {
+HorseHit horse_hit_on(std::uint8_t owner, std::uint32_t seq) {
+  HorseHit m;
+  m.owner = owner;
+  m.seq = seq;
+  m.amount = 4;
+  m.at = {1, 2, 3};
+  m.from = {0, 2, 2};
+  return m;
+}
+PlayerRide ride_flags(std::uint8_t flags) {
+  PlayerRide r;
+  r.flags = flags;
+  r.horse = flags != 0 ? "Animal_Epona_Adult" : "";
+  return r;
+}
+}  // namespace
+
+TEST_CASE("horse hits: to the horse's player only, while her ride is fresh, in the hitter's scene") {
+  Harness h;
+  pvp_three(h, false);
+  // No PLAYER_RIDE from 2 yet: no horse out.
+  h.receive(1, horse_hit_on(2, 1), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().horse_hits_dropped == 1);
+  h.receive(2, ride_flags(kRideFree), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 2), kChannelOwnership);
+  HorseHit want = horse_hit_on(2, 2);
+  want.player_number = 1;
+  CHECK(only_message_to<HorseHit>(h, 2) == want);
+  CHECK(h.to(1).empty());
+  CHECK(h.to(3).empty());
+  CHECK(h.session.stats().horse_hits_relayed == 1);
+  // Stale ride, off, another scene: dropped.
+  h.now += 2'000'000;
+  h.receive(1, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 3), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(2, ride_flags(0), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 4), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(2, ride_flags(kRideFree), kChannelPlayerSamples);
+  h.receive(2, sample_at("Kakariko", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 5), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  CHECK(h.session.stats().horse_hits_dropped == 4);
+}
+
+TEST_CASE("horse hits: a ridden horse only while PvP is on, at most 10 a second from one hitter") {
+  Harness h;
+  pvp_three(h, false);
+  h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, horse_hit_on(2, 1), kChannelOwnership);
+  CHECK(h.to(2).empty());
+  h.receive(1, PvpMode{0, true}, kChannelSession);
+  h.receive(2, ride_flags(kRideRiding), kChannelPlayerSamples);
+  h.clear();
+  for (std::uint32_t i = 0; i < 12; ++i) h.receive(1, horse_hit_on(2, 2 + i), kChannelOwnership);
+  CHECK(messages_to<HorseHit>(h, 2).size() == 10);
+  CHECK(h.session.stats().horse_hits_flood == 2);
 }

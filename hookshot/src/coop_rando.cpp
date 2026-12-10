@@ -178,7 +178,7 @@ std::string ManifestText(const std::vector<std::string>& offered) {
      "help_zh-Hant": "選填：OOTRR 官網的設定字串（OOTRR1-...），取代上面的設定。連線時所有人用房主的。"},
     {"key": "game_folder", "name": "Game folder", "type": "text", "max_length": 260,
      "name_zh-Hans": "游戏文件夹", "name_zh-Hant": "遊戲資料夾",
-     "help": "Only for other game files (1.1.1, with Pack, Banc, Event and System). Empty: the kit's own (romfs beside the game).",
+     "help": "Only for other game files (1.1.1, with Pack, Banc, Event and System), or a .nup/.nx file. Empty: the kit's own (romfs beside the game; on Longshot 4 your profile's game file).",
      "help_zh-Hans": "只在用别的游戏文件时填（1.1.1，含 Pack、Banc、Event 和 System）。留空：用工具包自带的（游戏旁边的 romfs）。",
      "help_zh-Hant": "只在用別的遊戲檔案時填（1.1.1，含 Pack、Banc、Event 和 System）。留空：用工具包自帶的（遊戲旁邊的 romfs）。"},
     {"key": "ootrr", "name": "OOTRR program", "type": "text", "max_length": 260,
@@ -923,7 +923,7 @@ bool MergedByKit(const fs::path& mods_root, std::string_view mod, std::string* r
     if (table.find_first_of("/\\") != std::string::npos || table == "." || table == "..") return false;
     const fs::path in_mod = folder / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
     const fs::path in_pack =
-        mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
+        mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "System" / "Resource" / CoopMods::FromUtf8(table);
     std::error_code ec;
     if (!fs::is_regular_file(in_mod, ec) || !fs::is_regular_file(in_pack, ec)) return false;
     if (Fnv64Hex(ReadAll(in_mod)) != table_hash || Fnv64Hex(ReadAll(in_pack)) != pack_hash) return false;
@@ -978,7 +978,7 @@ std::optional<std::string> OutsideSizeTable(const fs::path& mods_root, const std
     std::error_code pec;
     const bool our_seed = IsSeedFolder(winner) &&
                           fs::is_regular_file(mods_root / CoopMods::FromUtf8(winner) / kPresetFile, pec);
-    if (winner.empty() || CoopMods::NameSame(Slashed(winner), kPackFolder) || our_seed ||
+    if (winner.empty() || CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName()) || our_seed ||
         CoopMods::NameSame(winner, kFolder)) {
         return std::nullopt;
     }
@@ -992,7 +992,7 @@ std::optional<std::string> OutsideSizeTable(const fs::path& mods_root, const std
 std::vector<std::string> PackActorTables(const fs::path& mods_root) {
     std::vector<std::string> out;
     std::error_code ec;
-    for (fs::directory_iterator files(mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "RSDB", ec), last;
+    for (fs::directory_iterator files(mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "RSDB", ec), last;
          !ec && files != last; files.increment(ec)) {
         const std::string file = CoopMods::ToUtf8(files->path().filename());
         const std::string_view tail = ".rstbl.byml.zs";
@@ -1016,7 +1016,7 @@ bool RowsMergedByKit(const fs::path& mods_root, std::string_view mod, std::strin
         if (key != "table" || name != table || table_hash.size() != 16 || pack_hash.size() != 16) continue;
         const fs::path in_mod = folder / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
         const fs::path in_pack =
-            mods_root / CoopMods::FromUtf8(kPackFolder) / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
+            mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName()) / "romfs" / "RSDB" / CoopMods::FromUtf8(name);
         std::error_code ec;
         if (!fs::is_regular_file(in_mod, ec) || !fs::is_regular_file(in_pack, ec)) return false;
         return Fnv64Hex(ReadAll(in_mod)) == table_hash && Fnv64Hex(ReadAll(in_pack)) == pack_hash;
@@ -1033,7 +1033,7 @@ std::optional<std::pair<std::string, std::string>> OutsideActorRows(const fs::pa
             return fs::is_regular_file(
                 mods_root / CoopMods::FromUtf8(Slashed(name)) / "romfs" / "RSDB" / CoopMods::FromUtf8(table), ec);
         });
-        if (winner.empty() || CoopMods::NameSame(Slashed(winner), kPackFolder)) continue;
+        if (winner.empty() || CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName())) continue;
         if (RowsMergedByKit(mods_root, winner, table)) continue;
         return std::make_pair(winner, table);
     }
@@ -1065,7 +1065,7 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     if (code == CharactersCode::none) return std::nullopt;
     const auto folder_of = [&](const std::string& name) { return mods_root / CoopMods::FromUtf8(Slashed(name)); };
     const auto own = [&](const std::string& name) {   // (the mod whose code makes the page)
-        return code == CharactersCode::pack ? CoopMods::NameSame(Slashed(name), kPackFolder)
+        return code == CharactersCode::pack ? CoopMods::NameSame(Slashed(name), CoopProfileMods::PackName())
                                             : IsCharacterSelectMod(folder_of(name));
     };
     const std::string winner =
@@ -1074,7 +1074,7 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     // The page's mod has no copy among the mods the game reads: its screens are not in the game either, no page.
     const bool there =
         code == CharactersCode::pack
-            ? !LayoutArchive(mods_root / CoopMods::FromUtf8(kPackFolder)).empty()
+            ? !LayoutArchive(mods_root / CoopMods::FromUtf8(CoopProfileMods::PackName())).empty()
             : !WinnerOf(rows, indexed, [&](const std::string& name) {
                    return own(name) && !LayoutArchive(folder_of(name)).empty();
                }).empty();
@@ -1225,42 +1225,60 @@ const char* OotrrName() {
 #endif
 }
 
-std::optional<fs::path> FindOotrr(const std::string& setting, const fs::path& game_dir, const fs::path& mods_root) {
+std::optional<fs::path> FindOotrr(const std::string& setting, const fs::path& game_dir, const fs::path& mods_root,
+                                 const fs::path& squadala_home) {
     std::error_code ec;
     if (!setting.empty()) {
         const fs::path p = CoopMods::FromUtf8(setting);
         return fs::is_regular_file(p, ec) ? std::optional<fs::path>(p) : std::nullopt;
     }
-    for (const fs::path& p : {game_dir / "tools" / "ootrr" / OotrrName(), mods_root / kFolder / OotrrName()}) {
+    std::vector<fs::path> places{game_dir / "tools" / "ootrr" / OotrrName()};
+    if (!squadala_home.empty()) places.push_back(squadala_home / "tools" / "ootrr" / OotrrName());
+    places.push_back(mods_root / kFolder / OotrrName());
+    for (const fs::path& p : places) {
         if (fs::is_regular_file(p, ec)) return p;
     }
     return std::nullopt;
 }
 
-std::string OotrrMissingText(const fs::path& game_dir) {
+std::string OotrrMissingText(const fs::path& game_dir, const fs::path& squadala_home) {
+    const bool v4 = !squadala_home.empty();
     std::string why;
     {
-        std::ifstream in(game_dir / "tools" / kOotrrStatusFile, std::ios::binary);
+        std::ifstream in((v4 ? squadala_home : game_dir) / "tools" / kOotrrStatusFile, std::ios::binary);
         std::getline(in, why);
     }
     while (!why.empty() && (why.back() == '\r' || why.back() == '\n' || why.back() == ' ')) why.pop_back();
-    const std::string fix = "close the game and run Update.bat in the kit folder (it sets the randomizer up again), "
-                            "or start the game with \"Start Squadala.bat\"";
+    const std::string fix = v4 ? "close the game and start it with \"Start Squadala.bat\" (it sets the randomizer up "
+                                 "again)"
+                               : "close the game and run Update.bat in the kit folder (it sets the randomizer up again), "
+                                 "or start the game with \"Start Squadala.bat\"";
     if (why.rfind("failed ", 0) == 0) {
         // (the kit's own words, e.g. "failed v0.7.3: ootrr.exe was removed right after it was unpacked (an antivirus
         // took it)"; cut so a damaged file cannot flood the tab)
         return "OOTRR (the randomizer the kit brings) is missing: the kit's last setup " + why.substr(0, 300) + ". " + fix;
     }
-    return "OOTRR (the randomizer the kit brings) is not in tools/ootrr beside the game: " + fix;
+    return std::string("OOTRR (the randomizer the kit brings) is not in tools/ootrr ") +
+           (v4 ? "in Squadala's folder: " : "beside the game: ") + fix;
 }
 
-std::optional<fs::path> FindGameFolder(const std::string& setting, const fs::path& game_dir) {
+std::optional<fs::path> FindGame(const std::string& setting, const fs::path& game_dir, const fs::path& game_file) {
     const auto game_files = [](const fs::path& p) {
         std::error_code ec;
         for (const char* part : {"Pack", "System"}) {
             if (!fs::is_directory(p / part, ec)) return false;
         }
         return true;
+    };
+    const auto is_file = [](const fs::path& p) {
+        std::error_code ec;
+        return fs::is_regular_file(p, ec);
+    };
+    // A game package OOTRR reads in place (game_input::check: a folder, a .nup or a .nx).
+    const auto package = [&](const fs::path& p) {
+        std::string ext = CoopMods::ToUtf8(p.extension());
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return (ext == ".nup" || ext == ".nx") && is_file(p);
     };
     std::string where = setting;
     if (where.empty()) {
@@ -1270,7 +1288,12 @@ std::optional<fs::path> FindGameFolder(const std::string& setting, const fs::pat
     if (!where.empty()) {
         // Named: that folder or none (a wrong setting is said, not passed over for another folder).
         const fs::path p = CoopMods::FromUtf8(where);
-        return game_files(p) ? std::optional<fs::path>(p) : std::nullopt;
+        return game_files(p) || package(p) ? std::optional<fs::path>(p) : std::nullopt;
+    }
+    // Longshot 4: the game Longshot itself builds from (the profile's .nup) comes before any romfs near the build
+    // (review-design-v4-kit-mods-p2b B2). v3: no game file, so the order below is v3's own.
+    if (!game_file.empty()) {
+        if (is_file(game_file)) return game_file;
     }
     // The kit's own: Longshot's build unpacks the player's game beside the program (<game>\romfs).
     // (a builder's bin\ layout has the program one folder down: <game>\bin\longshot.exe, <game>\romfs)
@@ -2094,10 +2117,34 @@ void Rando::Switch(const Plan& plan) {
         std::error_code ec;
         fs::remove(host_on, ec);
     }
-    for (const std::string& name : plan.off) loader_.SetOn(name, false);
+    // AskOn, not the page's SetOn: on Longshot 4 a game the kit starts has no Squadala window to make the switch, so it
+    // is made at the next start (Loader::AskOn); the rows show it at once, so the next Check plans nothing more.
+    std::string failed;
+    for (const std::string& name : plan.off) {
+        std::string problem;
+        if (!loader_.AskOn(name, false, &problem)) failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+    }
     for (const std::string& name : plan.on) {
-        loader_.SetOn(name, true);
-        loader_.Move(name, -100000);  // first row: its size table wins
+        std::string problem;
+        if (!loader_.AskOn(name, true, &problem)) {
+            failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+            continue;
+        }
+        loader_.Move(name, -100000);  // first row: its size table wins (v4: the window's; the start's merge otherwise)
+    }
+    {
+        // Said once per plan: a plan the rows cannot take in (a switch refused, a move with no window) comes back at
+        // every Check, and its lines must not (rc1: one line 352k times).
+        std::string key = plan.why + "\n" + failed;
+        for (const std::string& n : plan.on) key += "\n+" + n;
+        for (const std::string& n : plan.off) key += "\n-" + n;
+        const std::lock_guard lock(mutex_);
+        if (key == switch_said_) return;
+        switch_said_ = std::move(key);
+    }
+    if (!failed.empty()) {
+        Say(plan.why + ": not switched (" + failed + ")");
+        return;
     }
     // Row 359: switched back to the seed this run plays (it was indexed at the start): nothing to restart for. The
     // "is ready" note and restart line of the seed taken back are not true any more.
@@ -2328,21 +2375,24 @@ void Rando::Build(const Plan& plan, const Want& want) {
         if (s.setting.key == "ootrr") ootrr_setting = s.value;
         if (s.setting.key == "game_folder") game_setting = s.value;
     }
-    const auto ootrr = FindOotrr(ootrr_setting, hooks_.game_dir, root);
+    const auto ootrr = FindOotrr(ootrr_setting, hooks_.game_dir, root, hooks_.squadala_home);
     if (!ootrr) {
         return fail(ootrr_setting.empty()
-                        ? OotrrMissingText(hooks_.game_dir)
+                        ? OotrrMissingText(hooks_.game_dir, hooks_.squadala_home)
                         : "OOTRR not found at \"" + ootrr_setting + "\" (the OOTRR program setting): empty it to use "
                                                                     "the kit's own",
                     "OOTRR not found");
     }
-    const auto game = FindGameFolder(game_setting, hooks_.game_dir);
+    const auto game = FindGame(game_setting, hooks_.game_dir, hooks_.game_file);
     if (!game) {
-        return fail(game_setting.empty()
-                        ? std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
-                                      "build the kit's game again (Build-Hookshot-Coop)")
-                        : "no game files (Pack and System) in \"" + game_setting +
-                              "\" (the Game folder setting): empty it to use the kit's own",
+        return fail(!game_setting.empty()
+                        ? "no game files (Pack and System, or a .nup/.nx file) in \"" + game_setting +
+                              "\" (the Game folder setting): empty it to use the kit's own"
+                    : !hooks_.squadala_home.empty()
+                        ? std::string("your game file (the .nup in Squadala's profile) is not there: start the game with "
+                                      "\"Start Squadala.bat\" and drag your .nup into its window")
+                        : std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
+                                      "build the kit's game again (Build-Hookshot-Coop)"),
                     "game files not found");
     }
     bool in_use = false;

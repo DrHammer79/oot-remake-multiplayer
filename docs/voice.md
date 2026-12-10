@@ -8,7 +8,7 @@ Players hear each other talk as if their Links were speaking: the voice comes fr
 
 ## For players
 
-| Setting | `coop-options.ini` | Default |
+| Setting | `Squadala files\coop-options.ini` | Default |
 |---|---|---|
 | Voice chat and its mode | `LICHII_COOP_VOICE` = `off`; `open` (open mic: sends when you speak, what turning it on in the game writes); `ptt` (push to talk; an older file's `on`, `1` or `yes` still means push to talk, so nobody gets a live microphone they did not ask for) | none: off (row 401) |
 | Push-to-talk key | `LICHII_COOP_VOICE_KEY` = a letter or digit, or a Windows key code (`0x14`) | `V` |

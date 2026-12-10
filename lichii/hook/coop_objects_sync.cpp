@@ -274,6 +274,10 @@ bool IsShared(std::string_view name) {
     // Enemy shots (Enemy_MoblinClub_ShockWave is named like an enemy)
     // stay with the spawn sync: the game whose enemy fired one sends it.
     if (CoopEnemyShots::IsEnemyShot(name)) return false;
+    // G-Ba8 (boss-sync-child P3): a lasting beam is each game's own, made and aimed by that game's copy of its maker.
+    // Shared (a boss part by its Enemy_DungeonBoss_ name, or a lone boss group without its part row), a copy game's
+    // beam took the owner's place and verbs: it aimed at the owner's Link and hurt no one there.
+    if (CoopEnemyShots::IsLastingBeam(name)) return false;
     if (name.starts_with("Npc_")) {
         // Each player's own: Navi (the fairy sync has her), the equipment
         // a player or NPC holds, and invisible helpers.
@@ -399,11 +403,11 @@ const std::vector<PartRule>& PartRules() {
         std::vector<PartRule> r;
         auto boss = [&r](std::string_view root, std::initializer_list<std::string_view> parts,
                          float reach) {
-            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, true}});
+            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, true, false}});
         };
         auto enemy = [&r](std::string_view root, std::initializer_list<std::string_view> parts,
                           float reach) {
-            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, false}});
+            for (std::string_view p : parts) r.push_back({p, GroupPart{{root}, reach, false, false}});
         };
         // Bosses.
         boss("Enemy_DungeonBoss_Gohma",
@@ -414,9 +418,10 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"},
              kAny);
         boss("Enemy_DungeonBoss_Dodongo", {"Enemy_BabyDodongo"}, kSummoned);
+        // Not her beam (G-Ba8, boss-sync-child P3): a lasting beam is no part (CoopEnemyShots::IsLastingBeam).
         boss("Enemy_DungeonBoss_Barinade",
              {"Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Attention",
-              "Enemy_DungeonBoss_Barinade_Beam", "Enemy_DungeonBoss_Barinade_Jellyfish"},
+              "Enemy_DungeonBoss_Barinade_Jellyfish"},
              kAny);
         // His painting show (the rider in each painting, the real one and the imitation) is his fight: with its own
         // owner, a copy game's real and fake riders came from another game than the boss (row 114).
@@ -426,9 +431,13 @@ const std::vector<PartRule>& PartRules() {
               "Enemy_GhostPicturePerformer_PhantomGanonHorse_Imitation"},
              kAny);
         boss("Enemy_DungeonBoss_Morpha",
-             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin",
-              "Enemy_DungeonBoss_Morpha_Tentacle"},
-             kAny);
+             {"Enemy_DungeonBoss_Morpha_Attention", "Enemy_DungeonBoss_Morpha_Attention_Spin"}, kAny);
+        // design-boss-sync-adult1 Phase 4: each tentacle has a player of its own (SH5 own_owner, the server's
+        // part_owner), not Morpha's owner: its target search, swarm draw and grab (PredationEatDamage, Ridable) are
+        // real only in the game that runs it, so with every tentacle in Morpha's owner's game only that player was
+        // ever grabbed. Morpha's copy in game i still sends tentacle i the owner's attack (carried keys, M1).
+        // An older server ignores the bit: the tentacles follow Morpha's owner as before.
+        r.push_back({"Enemy_DungeonBoss_Morpha_Tentacle", GroupPart{{"Enemy_DungeonBoss_Morpha"}, kAny, true, true}});
         boss("Enemy_DungeonBoss_BongoBongo",
              {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"},
              kAny);
@@ -441,7 +450,7 @@ const std::vector<PartRule>& PartRules() {
         for (std::string_view w : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume"}) {
             r.push_back({w, GroupPart{{"Enemy_KotakeKoumeBattleManager",
                                        "Enemy_DungeonBoss_Twinrova"},
-                                      kAny, true}});
+                                      kAny, true, false}});
         }
         boss("Enemy_KotakeKoumeBattleManager", {"Enemy_DungeonBoss_Twinrova"}, kAny);
         // Mini-bosses.
@@ -463,14 +472,14 @@ const std::vector<PartRule>& PartRules() {
         enemy("Enemy_Anubis", {"Enemy_Anubis_MagicField"}, 20.0f);
         enemy("Enemy_FlockGuayManager", {"Enemy_Guay_Flock"}, 60.0f);
         r.push_back({"Enemy_Peahat_Larva",
-                     GroupPart{{"Enemy_Peahat_AircraftCarrier", "Enemy_Peahat"}, 30.0f, false}});
+                     GroupPart{{"Enemy_Peahat_AircraftCarrier", "Enemy_Peahat"}, 30.0f, false, false}});
         // Row 172: a brood from the enemy's own ActorHolder (Pack/Actor ActorHolderParam, every Enemy_ pack read
         // 2026-11-20). The Floormaster's Littles split from it and grow it back (SplitsAtZero), so one owner runs
         // the whole brood and a hand-over moves it together; the Lens of Truth Floormaster holds both kinds. The
         // Big Leever calls up its Leevers (MaxActors 5). The Bari's Biri come at its real death (each game's own
         // Bari dies by the shared kill and makes its own, matched by order): no root left to follow.
         r.push_back({"Enemy_Floormaster_Little",
-                     GroupPart{{"Enemy_Floormaster", "Enemy_Floormaster_Truth"}, 30.0f, false}});
+                     GroupPart{{"Enemy_Floormaster", "Enemy_Floormaster_Truth"}, 30.0f, false, false}});
         enemy("Enemy_Floormaster_Truth", {"Enemy_Floormaster_Little_Truth"}, 30.0f);
         enemy("Enemy_Leever_Big", {"Enemy_Leever"}, 30.0f);
         return r;
@@ -743,8 +752,16 @@ bool IsBoss(std::string_view name) {
 std::optional<std::size_t> BossPartRoot(std::string_view part, const proto::Vec3& at,
                                         const std::vector<std::string_view>& names,
                                         const std::vector<proto::Vec3>& places) {
-    if (!IsBossPart(part) || names.size() != places.size()) return std::nullopt;
-    const GroupPart* rule = PartOf(part);
+    if (!IsBossPart(part)) return std::nullopt;
+    return PartOwnerRoot(*PartOf(part), at, names, places);
+}
+
+std::optional<std::size_t> PartOwnerRoot(const GroupPart& part, const proto::Vec3& at,
+                                         const std::vector<std::string_view>& names,
+                                         const std::vector<proto::Vec3>& places) {
+    // SH5: an own_owner part's owner is its own (the server's part_owner), never its root's.
+    if (part.own_owner || names.size() != places.size()) return std::nullopt;
+    const GroupPart* rule = &part;
     for (const std::string_view root : rule->roots) {
         std::optional<std::size_t> best;
         float best_d2 = 0.0f;
@@ -852,9 +869,10 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
             }
         }
         if (root != nullptr) {
-            out.push_back({m.id, root->id, part->boss || IsBossOrPart(m.name)
-                                               ? proto::object_group::boss
-                                               : std::uint8_t{0}});
+            const std::uint8_t flags =
+                static_cast<std::uint8_t>((part->boss || IsBossOrPart(m.name) ? proto::object_group::boss : 0u) |
+                                          (part->own_owner ? proto::object_group::own_owner : 0u));
+            out.push_back({m.id, root->id, flags});
         } else if (linked.contains(m.id) || IsBoss(m.name)) {
             // Linked before, its root gone or out of reach: once, on its own
             // again. A part never linked here sends nothing, so it cannot
@@ -1793,6 +1811,26 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
         }
     }
     return nullptr;
+}
+
+std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, o] : objects_) {
+        // (on this walk only: a part the game deleted stays in objects_ for its grace time, off the walk)
+        // fix-discord-u16-b1-3: a death here only (read alive, then 0), and only kPartDyingUs from it.
+        if (!IsBossPart(o.name) || !o.life || *o.life > 0 || !ZeroIsDeath(o) || !ticked_ ||
+            o.seen_at != last_tick_us_ || o.walk_zero_at == 0 || last_tick_us_ - o.walk_zero_at >= kPartDyingUs) {
+            continue;
+        }
+        const GroupPart* part = PartOf(o.name);
+        for (const auto& [boss_address, boss] : objects_) {
+            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+                std::find(out.begin(), out.end(), boss_address) == out.end()) {
+                out.push_back(boss_address);
+            }
+        }
+    }
+    return out;
 }
 
 bool Sync::GoesWithoutDeath(std::uint64_t address, std::uint64_t now_us) {
@@ -2962,6 +3000,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (life->life > 0) {
                 o.killed_at = 0;  // alive again: a later kill is a new one
             }
+            if (life->life > 0) {
+                o.walk_alive = true;  // fix-discord-u16-b1-3
+                o.walk_zero_at = 0;
+            } else if (o.walk_alive && o.walk_zero_at == 0) {
+                o.walk_zero_at = std::max<std::uint64_t>(now_us, 1);
+            }
             if (o.kill_given_until != 0) {
                 const auto own = owners_.find(o.id);
                 if (now_us >= o.kill_given_until || own == owners_.end() || own->second.player != self) {
@@ -3190,6 +3234,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (s->life) {
             o.life = s->life->life;
             o.max = s->life->max;
+            o.walk_alive = s->life->life > 0;  // fix-discord-u16-b1-3 (first seen at 0: no death of ours)
         }
         if (const auto bound = bound_.find(s->address); bound != bound_.end()) {
             // A copy the director made of a decided or announced one.
@@ -3665,6 +3710,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     std::to_string(hit.took) + " quarters): not a scream, not shared");
             } else {
                 o.strike_out = proto::ObjectStrike{++o.strike_seq, hit.kind};
+                scream_kind_ = hit.kind;  // fix-owner5c-u9 (ScreamKindSeen)
                 o.strike_show_until = now_us + kHitShowUs;
                 o.sent_once = false;  // at once, not at the next sample
                 notes_.emplace_back("scream: our " + o.name + " froze our Link ('" + anim + "', " +
@@ -4845,6 +4891,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.strike && sample->state.strike->seq != o->strike_seq_in) {
                 // Row 230: the owner's Link was frozen by this one's scream: ours too when it stands in its reach.
                 o->strike_seq_in = sample->state.strike->seq;
+                if (IsScreamer(o->name)) {
+                    scream_kind_ = sample->state.strike->kind;  // fix-owner5c-u9 (ScreamKindSeen)
+                }
                 const proto::Vec3 at =
                     sample->state.position && Finite(*sample->state.position) ? *sample->state.position : o->position;
                 const std::optional<proto::Quat> facing = sample->state.rotation;

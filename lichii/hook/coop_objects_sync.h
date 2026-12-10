@@ -594,6 +594,10 @@ inline constexpr std::uint64_t kEncounterWaitUs = 1'500'000;
 bool IsRunTimeSpawn(std::string_view name);
 inline constexpr float kSpawnTwinReachM = 20.0f;
 inline constexpr std::uint64_t kSpawnTwinUs = 5'000'000;
+// fix-discord-u16-b1-3: a boss part's own death here names its boss (BossesWithPartsDying) for this long at most
+// from its first life-0 read on our walk: Barinade's jellyfish is gone ~2 s after it; a part left at 0 longer is a
+// step of its fight (Kotake/Koume at the fusion), not a death in the way of the next phase.
+inline constexpr std::uint64_t kPartDyingUs = 3'000'000;
 // Player report 200 (Gerudo Fortress): an encounter is the game's whose logic made it. A copy of it in another game
 // stands for the owner's enemy; its death there runs that game's own consequences of an encounter that game never
 // began. The jail guard (Enemy_MiddleBoss_GerudoThief*) is the case: the cell's logic
@@ -710,6 +714,9 @@ struct GroupPart {
     std::vector<std::string_view> roots;
     float reach = 0.0f;
     bool boss = false;
+    // SH5 (design-boss-sync-adult1): its group entry carries object_group::own_owner, so the server gives the part a
+    // player of its own (part_owner) instead of its root's owner.
+    bool own_owner = false;
 };
 // The rule for a part, or null when `name` is no part.
 const GroupPart* PartOf(std::string_view name);
@@ -724,7 +731,8 @@ bool IsBoss(std::string_view name);
 // A part of a boss (PartRules' boss parts: the Attention actors, King Dodongo's roll centre, Barinade's arms
 // and jellyfish, Morpha's tentacle, Bongo Bongo's hands, Gohma's eggs, Twinrova's witches, ...) that is no
 // group's root. It follows its root: the native boss sync gives it its root's owner from the first frame
-// (BossPartRoot), the server's group link its root's owner and fight.
+// (BossPartRoot), the server's group link its root's owner and fight; an own_owner part (SH5) keeps the server's
+// owner of the part in both (only the fight lock is its root's).
 bool IsBossPart(std::string_view name);
 // A boss or one of its parts named as one (what IsBoss was before row 149): the rules every boss actor shares
 // (its life, its hits, its slots and animations, its own native boss sync entry).
@@ -774,12 +782,18 @@ std::optional<bool> AttackWithRally(const Seen& s, const std::vector<std::string
 // and no return ever stunned him (0 own stuns, 0 hits by our shots). Each such copy then runs its own reaction
 // (CoopBossNative::Table::NoteOwnHit, by shot), as for our seed in Gohma's eye; its stun hands him to us.
 std::vector<std::uint64_t> RallyReturnedTo(const std::vector<Seen>& seen, const std::vector<std::string_view>& makers);
-// Row 149: the root a boss part follows in a walk (PartOf's roots in order, the nearest in reach; on a tie the
-// the first in the walk), as GroupsOf picks it; nothing for no boss part or no root in the walk. `names` and `places`
+// Row 149: the root whose owner a boss part takes in a walk (PartOf's roots in order, the nearest in reach; on a tie
+// the first in the walk), as GroupsOf picks it; nothing for no boss part, no root in the walk, or an own_owner part
+// (SH5: the server gives it a player of its own, part_owner, so the native boss sync takes the server's owner of the
+// part, not its root's: else game i would run its tentacle as a copy of the root owner's). `names` and `places`
 // are the walk's, one per actor.
 std::optional<std::size_t> BossPartRoot(std::string_view part, const coop::protocol::Vec3& at,
                                         const std::vector<std::string_view>& names,
                                         const std::vector<coop::protocol::Vec3>& places);
+// BossPartRoot for a part of rule `rule` (nothing when rule.own_owner).
+std::optional<std::size_t> PartOwnerRoot(const GroupPart& rule, const coop::protocol::Vec3& at,
+                                         const std::vector<std::string_view>& names,
+                                         const std::vector<coop::protocol::Vec3>& places);
 // A plain enemy whose copy takes its owner's brain and action verbs as a boss's does (CoopBossNative,
 // Boss::plain; fable-g4-enemies): every Enemy_ that is no boss, except the ones each game runs of its own
 // (IsOwnPuzzle: the scrub puzzles and shops), an enemy's shot (CoopEnemyShots: made by the shooter's game) and
@@ -1187,6 +1201,11 @@ public:
         std::array<std::uint32_t, coop::protocol::kStrikeKindWords> kind{};
     };
     std::vector<LinkStrike> TakeLinkStrikes() { return std::exchange(strikes_, {}); }
+    // fix-owner5c-u9: the kind words of the newest real scream seen here (our own screamer's on our Link, or another
+    // game's shared one), for a formed player's Foe copy's scream (CoopFormCopiesGame::LearnScreamKind).
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> ScreamKindSeen() const {
+        return scream_kind_;
+    }
 
     // Issue 200 (npc-anim). Present thread, before Tick: whether our Link is
     // in an event (a cutscene or a talk, PlayerReading::event_running). While
@@ -1592,6 +1611,10 @@ public:
     // The owner of the copy at `address` said it died: its life 0 in the owner's samples, or its
     // ObjectRemove dead (one boss death for everyone: the copy's Life step lets it die then).
     bool OwnerSaysDead(std::uint64_t address) const;
+    // fix-discord-u16-b1: the bosses (their actor addresses) one of whose parts (IsBossPart) is dying in our game:
+    // read at life 0 here and on our walk this tick (its own death not over: the game has not deleted it yet). Each once.
+    // fix-discord-u16-b1-3: only a part our walk read alive and then at 0 (a death here), for kPartDyingUs from that.
+    std::vector<std::uint64_t> BossesWithPartsDying() const;
     // Report 200: the copy at `address` (a director's copy of another player's late encounter) is to die now, and
     // it is one that never dies by its own death here (CopyGoesWithoutDeath): it goes so from now on (deleted
     // with the dead ones, never given its killing life, left out of the boss sync; its kill stays remembered for an
@@ -1800,6 +1823,11 @@ private:
         bool received_seed = false;
         // Our own hit took its life to 0 here (the DAMAGE resend's mark).
         std::uint64_t killed_at = 0;
+        // fix-discord-u16-b1-3 (BossesWithPartsDying): read alive (life > 0) on our walk once, and when our walk
+        // then first read it at life 0 (0: not since it was last alive). A part that is at 0 from its start here
+        // (Meg's dummies, Gohma's eggs) never died here.
+        bool walk_alive = false;
+        std::uint64_t walk_zero_at = 0;
         // Issue 133: resends of a DAMAGE for a copy we killed here, and when
         // its owner said it died (OBJECT_REMOVE dead; 0 = not said).
         int resent = 0;
@@ -2019,6 +2047,7 @@ private:
     };
     std::vector<LinkHit> link_hits_;
     std::vector<LinkStrike> strikes_;
+    std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> scream_kind_;  // (ScreamKindSeen)
     bool in_event_ = false;  // issue 200: SetEvent
     std::uint64_t event_end_ = 0;  // when the last event here ended (SetEvent)
     bool event_ours_ = false;  // G1: our Link is in it (SetEvent's ours)

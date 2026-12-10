@@ -500,13 +500,20 @@ function coopServersRunning() {
 
 // Row 508 F7: what the player reads when Windows refuses one of THIS script's own steps (a file or a junction in the
 // instance folder, the instance's game exe). Nucleus's own links of the game (Game.SymlinkGame/SymlinkExe/
-// SymlinkFolders) are made BEFORE Game.Play runs: a refusal there is Nucleus's own "failed setting up the handler"
-// message, which this text cannot replace (the README says the same four steps for it).
+// SymlinkFolders) are made BEFORE Game.Play runs: Nucleus starts its utils\StartGame.exe as administrator for them
+// (StartGameUtil.SymlinkGame, Process.Start with "runas", not caught), on a first start and whenever an instance
+// folder is missing or empty. An antivirus that blocks StartGame.exe (it also injects DLLs, so antiviruses flag it)
+// makes that Process.Start throw Win32Exception "Access is denied" even for an administrator: Nucleus's own "failed
+// setting up the handler" message, which this text cannot replace (the README says the same steps for it). Game.Play's
+// first log line ("Game.Play reached") tells the two apart in Nucleus's app.log (Context.Log goes to Nucleus's LogManager:
+// %APPDATA%\Nucleus Coop\app.log, not debug-log.txt; collect-logs.cmd zips it as nucleus\app.log).
 var coopDeniedText = "Windows refused a link or the game's start (Access is denied). Nucleus needs one of these: " +
-    "1. run NucleusCoop.exe as administrator, 2. Windows Security > Ransomware protection: allow NucleusCoop.exe " +
-    "and longshot.exe, or turn Controlled folder access off, 3. keep the kit and Nucleus on the same NTFS drive, " +
-    "4. delete C:\\NucleusApp\\content\\OoTCoopLongshot and press Play again. Or use the kit's own Local co-op " +
-    "instead: Start Squadala Local Co-op.bat (no Nucleus needed).";
+    "1. your antivirus may block Nucleus's helper utils\\StartGame.exe (it makes the links): restore it from the " +
+    "antivirus's quarantine (Windows Security > Protection history) and add the Nucleus folder and the kit folder " +
+    "to its exclusions, 2. run NucleusCoop.exe as administrator, 3. Windows Security > Ransomware protection: allow " +
+    "NucleusCoop.exe and longshot.exe, or turn Controlled folder access off, 4. keep the kit and Nucleus on the same " +
+    "NTFS drive, 5. delete C:\\NucleusApp\\content\\OoTCoopLongshot and press Play again. Or use the kit's own " +
+    "Local co-op instead: Start Squadala Local Co-op.bat (no Nucleus needed).";
 
 // Row 508 F7: before any link or start, this player's instance folder takes a file and a junction, and its game exe
 // is there. '' when all is well, else what failed (for Nucleus's log).
@@ -651,7 +658,7 @@ function coopLinkMissing(game, inst) {
 }
 
 // Notes this player's instance folder in nucleus-players\instances.txt beside the game ("<player>=<folder>", one line
-// per player, the newest start wins), so scripts\collect-logs.cmd finds every game's log (the instances are in
+// per player, the newest start wins), so collect-logs.cmd finds every game's log (the instances are in
 // Nucleus's own folder, not in the kit).
 function coopNoteInstance(mine, player, inst) {
     var path = coopPath(mine, "instances.txt"), lines = coopRead(path).split(/\r?\n/), out = [];
@@ -668,6 +675,8 @@ Game.Play = function () {
     var player = Context.PlayerID + 1;                  // 1 to 4
     var game = String(Context.RootInstallFolder);       // the game folder Nucleus was given
     var inst = String(System.IO.Path.GetDirectoryName(Context.ExePath));   // this player's instance folder
+    // (row 508: Nucleus's own link step is done when this runs; no such line in Nucleus's app.log = it failed before)
+    Context.Log("OoT Co-op: player " + player + ": Game.Play reached (Nucleus's links of the game are made): " + inst);
     // Row 508 F7: a refusal in this script's own steps (N1: Windows Security, N5: a compatibility mark) is said in
     // plain steps, not as a bare Win32Exception.
     var refused = coopPreflight(inst, game, String(Context.ExePath));
