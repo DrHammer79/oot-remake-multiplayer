@@ -260,6 +260,25 @@ class RealGit(unittest.TestCase):
         self.assertEqual(out, "full=false\nlongshot=false\nkit=false\nbuilder=false")
         self.assertIn("(base dev auto)", err)
 
+    def test_auto_base_same_second_picks_the_later_commit(self):
+        # Commits made in the same second (fast CI runners): dev's merge-base descends from integrate-0120's, so dev
+        # wins the tie, though "integrate-0120" sorts after "dev".
+        ct = subprocess.run(["git", "show", "-s", "--format=%ct", "HEAD"], cwd=self.repo, capture_output=True,
+                            text=True, check=True).stdout.strip()
+        old = {k: os.environ.get(k) for k in ("GIT_COMMITTER_DATE", "GIT_AUTHOR_DATE")}
+        os.environ["GIT_COMMITTER_DATE"] = os.environ["GIT_AUTHOR_DATE"] = "@%s +0000" % ct
+        try:
+            self.commit("hookshot/src/later.cpp")
+            run(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/dev")
+            self.commit("tools/autotest/x.py")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(cs.auto_base(), "dev")
+
     def test_auto_base_none_is_full(self):
         run(self.repo, "git", "push", "-q", "origin", ":refs/heads/integrate-0120")
         self.commit("tools/autotest/x.py")
