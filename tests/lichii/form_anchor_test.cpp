@@ -1383,3 +1383,15 @@ TEST_CASE("form anchor: fix-form-control-0140, LeadPlace") {
     // A facing too short to read: the form's place.
     CHECK(LeadPlace(at, std::array<float, 9>{}) == at);
 }
+
+TEST_CASE("form anchor: fix-form-attack-direction-0141, AimPlace") {
+    const std::array<float, 3> at{1, 2, 3};
+    const auto p = AimPlace(at, 0.0f);  // yaw 0: +z
+    CHECK(p[0] == doctest::Approx(1.0f));
+    CHECK(p[1] == doctest::Approx(2.0f));
+    CHECK(p[2] == doctest::Approx(3.0f + addr::kLeadM));
+    const auto q = AimPlace(at, 1.5707964f);  // +x
+    CHECK(q[0] == doctest::Approx(1.0f + addr::kLeadM));
+    CHECK(q[2] == doctest::Approx(3.0f));
+    CHECK(AimPlace(at, std::nan("")) == at);
+}
