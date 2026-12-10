@@ -496,7 +496,10 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     in.in_force = true;
     in.now = now;
     in.hud_up = !menu.menu_open && !menu.map_page && menu.HudRuns() && PaneNow(g_mini_root, menu) != 0;
-    if (in.hud_up && s.inout_from != menu.hud_screen) {
+    // review CHANGE 1: the game runs main+0x33dea80 only on a UIMapMenuScreen (main+0x3287c20 casts first); patch 0018
+    // knows the HUD by its address alone, so another class made there (#340) is never looked in nor called.
+    in.hud_class = in.hud_up && Read64(menu.hud_screen) == CoopRuntime::MainBase() + kHudVtable;
+    if (in.hud_up && in.hud_class && s.inout_from != menu.hud_screen) {
         const std::uint64_t layout = Read64(menu.hud_screen + kScreenLayout);
         s.inout = layout != 0 ? FindPane(ctx, api, layout, kInOutPane) : 0;
         s.inout_from = menu.hud_screen;
@@ -510,6 +513,7 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     in.event_runs = session != 0;
     const std::uint64_t zero_since = s.gate.ZeroSince();
     if (s.gate.Step(in) != CoopMapInFallback::Act::play) return;
+    if (Read64(menu.hud_screen) != CoopRuntime::MainBase() + kHudVtable) return;   // (checked again just before the call)
     HosCoopCall k{};
     k.function = CoopRuntime::MainBase() + CoopMapInFallback::kPlayMapIn;
     k.x[0] = menu.hud_screen;
@@ -517,7 +521,7 @@ void MapInFallback(void* ctx, const HosCoopApi* api, const Menu& menu, std::uint
     const bool played = api->call(ctx, &k, &x0);
     s.check_at = now + CoopMapInFallback::kLookMs;
     LOG_INFO(Core, "coop: map: minimap MapIn fallback: N_InOut_00 {:#x} at own alpha 0 for {} ms after the load (HUD screen "
-                   "{:#x}), no event running: the game's MapIn routine main+{:#x} run: {} (guess: the game never armed "
+                   "{:#x}), no event running for 1 s: the game's MapIn routine main+{:#x} run: {} (guess: the game never armed "
                    "MapIn on this load; fix-minimap-save-0140)",
              s.inout, now - zero_since, menu.hud_screen, CoopMapInFallback::kPlayMapIn, played ? "yes" : "no");
 }

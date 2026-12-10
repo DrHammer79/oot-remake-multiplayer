@@ -20,10 +20,13 @@ namespace CoopMapInFallback {
 constexpr std::uint64_t kPlayMapIn = 0x33dea80;   // main+: UIMapMenuScreen's MapIn play (x0 = the screen)
 constexpr std::uint64_t kWaitMs = 3000;           // N_InOut_00 at own alpha 0 this long after the load
 constexpr std::uint64_t kLookMs = 1000;           // the look after the play
+constexpr std::uint64_t kEventGraceMs = 1000;     // no event this long after one before the play (review CHANGE 2)
 
 struct Input {
     bool in_force = false;     // "World never pauses" in force (a session): else nothing (solo, co-op idle, option off)
     bool hud_up = false;       // the HUD runs, no menu, no map page, the minimap was found
+    bool hud_class = false;    // the HUD screen's vtable is UIMapMenuScreen's (main+kHudVtable): the game casts it
+                               // before main+0x33dea80; patch 0018 knows a screen by its address alone (#340)
     bool readable = false;     // N_InOut_00's own alpha was read (finite)
     float own = 0.0f;          // N_InOut_00's own alpha
     bool event_runs = false;   // the game's event session is set: the game would not play MapIn now
@@ -37,7 +40,7 @@ public:
     // Once per frame. Act::play at most once per load (Reset at each load / new HUD screen).
     Act Step(const Input& in) {
         if (done_ || !in.in_force) return Act::none;
-        if (!in.hud_up) {
+        if (!in.hud_up || !in.hud_class) {   // (another class at the HUD's address: not our screen)
             zero_since_ = 0;
             return Act::none;
         }
@@ -47,8 +50,15 @@ public:
             return Act::none;
         }
         if (zero_since_ == 0) zero_since_ = in.now;
+        if (in.event_runs) {   // (as the game: MapIn waits for the event's end)
+            event_seen_ = true;
+            event_last_ = in.now;
+            return Act::none;
+        }
         if (in.now - zero_since_ < kWaitMs) return Act::none;
-        if (in.event_runs) return Act::none;   // (as the game: MapIn waits for the event's end)
+        // After an event the game's own arming may play MapIn a few frames later (an entrance cutscene on a load):
+        // wait kEventGraceMs with no event, so MapIn is not played twice (a restarted fade, a second vtable+0x28(2)).
+        if (event_seen_ && in.now - event_last_ < kEventGraceMs) return Act::none;
         done_ = true;
         return Act::play;
     }
@@ -60,6 +70,8 @@ public:
 private:
     bool done_ = false;
     std::uint64_t zero_since_ = 0;
+    bool event_seen_ = false;
+    std::uint64_t event_last_ = 0;   // ms: the last frame an event ran
 };
 
 }  // namespace CoopMapInFallback

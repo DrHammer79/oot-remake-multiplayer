@@ -17,6 +17,7 @@ Input Hidden(std::uint64_t now) {
     Input in;
     in.in_force = true;
     in.hud_up = true;
+    in.hud_class = true;
     in.readable = true;
     in.own = 0.0f;
     in.now = now;
@@ -94,4 +95,70 @@ TEST_CASE("mapin fallback: an unreadable pane does nothing") {
     in.now = 9000;
     CHECK(g.Step(in) == Act::none);
     CHECK_FALSE(g.Done());
+}
+
+TEST_CASE("mapin fallback: another class at the HUD screen's address is never called (#340, review CHANGE 1)") {
+    Gate g;
+    for (std::uint64_t t = 0; t < 20000; t += 100) {
+        Input in = Hidden(t);
+        in.hud_class = false;
+        CHECK(g.Step(in) == Act::none);
+    }
+    CHECK_FALSE(g.Done());
+    // the HUD's class again: its own 3 s from there
+    CHECK(g.Step(Hidden(20000)) == Act::none);
+    CHECK(g.Step(Hidden(22999)) == Act::none);
+    CHECK(g.Step(Hidden(23000)) == Act::play);
+    // the class goes wrong just at the mark: no play, the wait starts again
+    Gate h;
+    CHECK(h.Step(Hidden(1000)) == Act::none);
+    Input other = Hidden(4000);
+    other.hud_class = false;
+    CHECK(h.Step(other) == Act::none);
+    CHECK_FALSE(h.Done());
+    CHECK(h.Step(Hidden(4100)) == Act::none);
+    CHECK(h.Step(Hidden(7100)) == Act::play);
+}
+
+TEST_CASE("mapin fallback: after a long event, 1 s with no event before the play (no double MapIn, review CHANGE 2)") {
+    CHECK(CoopMapInFallback::kEventGraceMs == 1000);
+    Gate g;
+    Input in = Hidden(1000);
+    in.event_runs = true;   // an entrance cutscene from the start of the load, longer than the 3 s wait
+    for (std::uint64_t t = 1000; t <= 8000; t += 100) {
+        in.now = t;
+        CHECK(g.Step(in) == Act::none);
+    }
+    // the event ends at 8100: the game's own arming may play MapIn now; the fallback waits
+    CHECK(g.Step(Hidden(8100)) == Act::none);
+    CHECK(g.Step(Hidden(8500)) == Act::none);
+    CHECK(g.Step(Hidden(8999)) == Act::none);
+    CHECK(g.Step(Hidden(9000)) == Act::play);
+    // the game played MapIn itself in the grace: nothing
+    Gate h;
+    Input e = Hidden(1000);
+    e.event_runs = true;
+    e.now = 5000;
+    CHECK(h.Step(e) == Act::none);
+    CHECK(h.Step(Hidden(5100)) == Act::none);
+    Input shown = Hidden(5200);
+    shown.own = 0.3f;
+    CHECK(h.Step(shown) == Act::none);
+    CHECK(h.Done());
+    CHECK(h.Step(Hidden(9000)) == Act::none);
+    // a short event inside the wait also holds the play 1 s past its end
+    Gate k;
+    CHECK(k.Step(Hidden(1000)) == Act::none);
+    Input s = Hidden(3800);
+    s.event_runs = true;
+    CHECK(k.Step(s) == Act::none);
+    CHECK(k.Step(Hidden(4000)) == Act::none);
+    CHECK(k.Step(Hidden(4799)) == Act::none);
+    CHECK(k.Step(Hidden(4800)) == Act::play);
+}
+
+TEST_CASE("mapin fallback: no event at all plays at the 3 s mark (no grace)") {
+    Gate g;
+    CHECK(g.Step(Hidden(1000)) == Act::none);
+    CHECK(g.Step(Hidden(4000)) == Act::play);
 }
