@@ -2817,3 +2817,11 @@ TEST_CASE("Row 4 probe: a slot line is logged on a shape change, not on a moved 
     CHECK(ef::ProbeText(a) ==
           "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; s2 unread; s3 unread");
 }
+
+TEST_CASE("row 4 probe 2: a line on a new or changed shape, else one every so often") {
+    namespace ef = CoopEnemyForms;
+    CHECK(ef::ProbeLineDue(false, true, 0, 120));
+    CHECK(ef::ProbeLineDue(true, false, 1, 120));
+    CHECK_FALSE(ef::ProbeLineDue(true, true, 119, 120));
+    CHECK(ef::ProbeLineDue(true, true, 120, 120));
+}

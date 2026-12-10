@@ -1034,5 +1034,10 @@ constexpr bool SameShape(const SlotsSeen& a, const SlotsSeen& b) {
 }
 // "s0 kind 2 aff 3 id 0x1a2 flags 0x3 place (1.00, 2.00, 3.00); s1 unread; ..."
 std::string ProbeText(const SlotsSeen& slots);
+// Row 4 probe 2: a line when the slots first show or change shape, else one every `every` frames (the places and the
+// actor's chase show over time).
+constexpr bool ProbeLineDue(bool have, bool same_shape, std::uint64_t since, std::uint64_t every) {
+    return !have || !same_shape || since >= every;
+}
 
 }  // namespace CoopEnemyForms
