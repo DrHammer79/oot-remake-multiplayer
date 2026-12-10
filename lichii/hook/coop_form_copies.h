@@ -73,6 +73,15 @@ inline bool HasBsa(std::string_view actor) { return actor != kSpiritActor; }
 // forms and are drawn as copies, whatever the switch: with it off, which is the default, the Villain's Link stayed
 // drawn under the fairy).
 inline constexpr bool CopiesOn(bool forms_switch, bool hv_on) { return forms_switch || hv_on; }
+// R6 (2026-12-09): the players whose tag and map mark count their copy as live. A player in HideLinkOf (`formed`) has
+// their Link copy hidden, so it is not in CoopPuppet::LivePuppets (`live`), yet they are shown here as their form's copy
+// (an enemy, or a Villain's spirit fairy): without this their name tag was dropped as "no live copy" (row 352).
+inline std::uint32_t TagLiveMask(std::uint32_t live, const std::set<std::uint8_t>& formed) {
+    for (const std::uint8_t n : formed) {
+        if (n < 32) live |= 1u << n;
+    }
+    return live;
+}
 bool IsFoeActor(std::string_view actor);
 // The copy actors the installed pack has, from its manifest (coop_puppet.json "forms": tools/puppet_pack/build.py
 // lists each form's copy beside it, and its Foe from phase A3p): only the copies of kinds the hook knows

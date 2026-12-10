@@ -1100,3 +1100,12 @@ TEST_CASE("form copies R4 2026-12-09: an off never cuts a lost copy's hold, and 
     REQUIRE(v.Plan(kField, kPack, 3600).size() == 1);
     CHECK(v.HideLinkOf() == std::set<std::uint8_t>{3});
 }
+
+TEST_CASE("R6: a formed player's tag counts their form's copy as live") {
+    using CoopFormCopies::TagLiveMask;
+    // Player 2's Link copy is hidden (their spirit fairy is shown): not in LivePuppets, but their tag stays.
+    CHECK(TagLiveMask(0u, {2}) == (1u << 2));
+    CHECK(TagLiveMask(1u << 3, {2}) == ((1u << 2) | (1u << 3)));
+    CHECK(TagLiveMask(1u << 3, {}) == (1u << 3));
+    CHECK(TagLiveMask(0u, {40}) == 0u);   // past the mask: nothing
+}

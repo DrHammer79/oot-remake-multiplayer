@@ -26,6 +26,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_caller_orders.h"
+#include "coop_char_colours.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_enemy_forms_unlock.h"
@@ -579,6 +580,19 @@ private:
                 if (actor != 0) {
                     Say("player " + std::to_string(t.player) + "'s copy is live (actor " + Hex(actor) + ", BSA " +
                         Hex(bsa) + ")");
+                    if (!t.bsa) {
+                        // R6 (2026-12-09): the spirit's fairy was listed at the Villain's place yet not seen. Her
+                        // actor's two visible bits (the ones a parked puppet has cleared, Director::kNativeHideBits):
+                        // said once, and set when the game left them clear (her AI, which may show her, is taken out).
+                        constexpr std::uint32_t kShow = CoopPuppet::Director::kNativeHideBits;
+                        std::uint32_t flags = 0;
+                        const bool read = guest.Read(actor + CoopCharColours::kActorFlags, &flags, sizeof flags);
+                        const bool set = read && (flags & kShow) != kShow &&
+                                         guest.Fetch32(actor + CoopCharColours::kActorFlags, kShow, 0, nullptr);
+                        Say("spirit fairy P" + std::to_string(t.player) + ": visible bits " +
+                            (read ? Hex(flags & kShow) : std::string("unread")) + " of " + Hex(kShow) +
+                            (set ? ", set" : ""));
+                    }
                 }
             }
             st.actor = actor;
