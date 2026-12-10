@@ -201,6 +201,7 @@
 #include "hos_coop_kill_count.h"
 #include "coop_kill_gate.h"
 #include "hos_coop_navi_pos.h"
+#include "hos_coop_navi_pick.h"
 #include "coop_navi_pos.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
@@ -3263,6 +3264,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_NAVI_POS)
                          ? "wrapped (another player's body counts as an enemy there: she flies over their head)"
                          : "not wrapped in this hookshot.exe (patch 0075): she waits beside another player's face");
+            LOG_INFO(Core, "coop: navi pick: Navi's own pick {}",
+                     WrapIn(HOS_COOP_WRAP_NAVI_PICK)
+                         ? "wrapped (another player's body our ZL lock does not hold: she goes on to the next target)"
+                         : "not wrapped in this hookshot.exe (patch 0086): she waits by our Link on another player's body");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -4232,17 +4237,22 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (phase == 0) {
             // owner8 form control P2: a slot holding OUR Link while we are in a form reads the form's root (she
             // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
-            if (CoopNaviPos::EnterOwnForm(read, write, x[0], CoopNaviPos::TheOwnForm().Get(), held)) {
+            // fix-navi-swap-0140: a parked slot, and one on another player's drawn body our ZL lock does not hold (in
+            // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
+            const auto own_form = CoopNaviPos::TheOwnForm().Get();
+            if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
                 CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
             } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
-                                         CoopNaviPos::TheLinkPlace().Get(), held)) {
+                                                CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
+                                                held)) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     const auto& p = held.points_was;
-                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: "
-                             "measured from our Link (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player or not held by "
+                             "our ZL lock: measured from our Link{} (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
                              "mode-8 root ({:.1f} {:.1f} {:.1f}), attention ({:.1f} {:.1f} {:.1f}) -> ours", held.id,
-                             p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2]);
+                             own_form ? " (our form's root)" : "", p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0],
+                             p[2][1], p[2][2]);
                 }
             } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};
@@ -4253,6 +4263,37 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         } else if (phase == 1) {
             CoopNaviPos::Leave(read, write, held);
         }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_NAVI_PICK) {
+        // fix-navi-swap-0140-2 (patch 0086, hos_coop_navi_pick.h, coop_navi_pos.h "Navi's OWN pick"): the receiver's
+        // n-th target of a category (x0 receiver, x1 -> category, x2 link, w3 n). Only Navi's own refill (return
+        // address main+0x498074, category 1, n 0): when entry 0 of the lock-on list is another player's body our ZL
+        // lock does not hold (TheParked), n goes to the next valid target that is not one, so she flies on to it as
+        // with stock Link. Not while ZL is held or her LockingOn reads 1 (a ZL lock on a player stays the game's).
+        // Hot (every lock-on query): anything else returns at once, before any read. The function always runs.
+        if (phase != 0 || x[30] != CoopRuntime::MainBase() + CoopNaviPos::pick::kNaviPickReturn) return 0;
+        const std::optional<std::int32_t> locking_on = CoopFairy::OwnLockingOn();
+        const bool held = CoopFairy::OwnZlHeld() || (locking_on && *locking_on != 0);
+        const bool skip_on = !held && !CoopNaviPos::TheParked().Empty();
+        const bool form = CoopNaviPos::TheOwnForm().Get().has_value();
+        if (!skip_on && !form) return 0;  // (solo, PvP off, no other player near: nothing read)
+        const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        std::uint32_t category = 0;
+        if (x[1] == 0 || !read(x[1], &category, sizeof category) ||
+            !CoopNaviPos::IsNaviPickCall(CoopRuntime::MainBase(), x[30], category, x[3])) {
+            return 0;
+        }
+        const std::vector<CoopNaviPos::PickEntry> list = CoopNaviPos::ReadLockOnList(read, x[0]);
+        CoopNaviPos::PickChoice choice;
+        if (skip_on) {
+            choice = CoopNaviPos::ChoosePick(list, [](std::uint32_t body) { return CoopNaviPos::TheParked().Has(body); });
+            if (choice.skip) x[3] = choice.index;
+        }
+        static std::mutex log_mutex;  // (her update may run on more than one thread)
+        static CoopNaviPos::PickLog log;
+        std::lock_guard lock(log_mutex);
+        if (const auto line = log.Line(SteadyMs(), list, choice, form, held)) LOG_INFO(Core, "{}", *line);
         return 0;
     }
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
