@@ -171,6 +171,12 @@ struct Kind {
     // design-form-move P1 (3) C3: the kind's move is one whole hop (Tektite: plain Run = its Jump module, one hop per
     // ask, design fact 19), so the stick asks `walk` as an ability (once, ended by the animation) and never per frame.
     bool hop = false;
+    // owner8 form control P1 (design-owner8-form-control-2 (a1)): the kind's own move turns it (Big Octo's circle), so
+    // the stick never heads its controller; it still stops at rest. Hop kinds (`hop`) are never headed either.
+    bool head_off = false;
+    // The most the head is turned off the body's facing in a frame, degrees (CoopFormDrive::Step); 0 = the default
+    // CoopFormDrive::kTurnDegPerFrame (no kind's own in-range angle is read yet).
+    float turn_deg = 0.0f;
     constexpr bool Hides() const { return sink != 0; }
     constexpr std::size_t PoseCount() const {
         std::size_t n = 0;
@@ -311,7 +317,7 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .run = 0, .attack = {.verb = 117}, .special = {.verb = 23, .needs_target = true}, .jump = {.verb = 13},
      .poses = {{{.ask = {.verb = 21}}}},
      .places = true, .reach_m = 4.0f, .camera_radius_m = 5.5f, .appear = 0,
-     .attack_frames = 108, .a_frames = 90, .r_frames = 0},
+     .attack_frames = 108, .a_frames = 90, .r_frames = 0, .head_off = true},
 }};
 
 // The row of form actor `actor` (none: not a kind).
