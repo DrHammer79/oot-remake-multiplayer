@@ -920,6 +920,19 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         Check (-not $script:i6ok -and ($out -match 'could not be put in place yet.*pack from before') -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -eq '{"old": 2}' -and (Test-Path -LiteralPath (Join-Path $pp.New 'coop_puppet.json')) -and (Read-Text $pp.Note) -match '^ready') "i6 round 2: made, held file -> kept ready for the next start [$($out -join ' / ')]"
         $line = Stop-SquadalaPackLeftover $pp $pkit
         Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New)) "i6 round 2: the next start puts it in [$line]"
+        # (e) Lane 2026-12-09: a game running (another profile's on the same PC) and NO pack in place: nothing to hold, so the
+        # made pack goes in at once, and a ready one left waiting goes in at the next start (was: left in _coop-puppet.new
+        # for good, and every start made none).
+        function Test-SquadalaGameRunning { return $true }
+        try {
+            Remove-Item -LiteralPath $pp.Mod -Recurse -Force
+            $out = @(& { $mm = Start-SquadalaPackMake $pkit $sqh $prof $game -Force; $script:i6ok = Wait-SquadalaPackMake $mm } 6>&1 | ForEach-Object { "$_" })
+            Check ($script:i6ok -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "lane: a game running, no pack in place -> the made pack goes in at once [$($out -join ' / ')]"
+            [System.IO.Directory]::Move($pp.Mod, $pp.New)
+            [System.IO.File]::WriteAllText($pp.Note, ('ready{1}{0}{1}' -f $pp.New, [char]10))
+            $line = Stop-SquadalaPackLeftover $pp $pkit
+            Check ($line -match 'in place now' -and (Read-Text (Join-Path $pp.Mod 'coop_puppet.json')) -match '^\{"made"' -and -not (Test-Path -LiteralPath $pp.New) -and -not (Test-Path -LiteralPath $pp.Note)) "lane: a game running, no pack in place -> a waiting ready pack goes in at the next start [$line]"
+        } finally { ${function:Test-SquadalaGameRunning} = $realGame }
         # 4. The lock is let go at every end: a maker in another window gets it now.
         $l2 = Start-Process powershell.exe -ArgumentList (Join-SquadalaArgs @('-NoProfile', '-Command', ". '$($scripts.Replace("'", "''"))\kit-paths.ps1'; . '$($scripts.Replace("'", "''"))\puppet-pack.ps1'; if (Enter-SquadalaPackLock '$($sqh.Replace("'", "''"))') { exit 0 } else { exit 5 }")) -WindowStyle Hidden -PassThru -Wait
         Check ($l2.ExitCode -eq 0) "i6 lock: let go after the make, another window gets it (exit $($l2.ExitCode))"
