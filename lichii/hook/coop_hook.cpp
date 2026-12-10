@@ -112,6 +112,7 @@
 #include "coop_every.h"
 #include "coop_event_owner.h"  // G1: whose the running event is
 #include "coop_event_result.h"  // row 98(2): another player's gimmick event gives our room its result, no replay
+#include "coop_switch_share.h"  // issue 194: a timed switch's later press re-pulses our asker's result
 #include "coop_dungeon.h"
 #include "coop_quest.h"
 #include "coop_carpenters.h"
@@ -1582,6 +1583,22 @@ public:
                     LOG_INFO(Core, "coop: dungeon: result: {}: another player played it: its result comes by the "
                              "shared flags (no asker output to set)", *name);
                 }
+            }
+        }
+        // Issue 194 (fix-194-asker-repulse): another player's later press of a timed switch whose asker survived our
+        // result (coop_switch_share.h Repulse): our asker's outputs go 0 then 1 again, so our room moves with it.
+        for (const auto& r : CoopSwitchShare::TheSharer().TakeRepulses()) {
+            if (!live_events_ || r.scene != hold_scene_) continue;
+            std::optional<std::array<float, 3>> link;
+            if (view.position) {
+                link = std::array<float, 3>{(*view.position)[0], (*view.position)[1], (*view.position)[2]};
+            }
+            if (event_result_.Repulse(r.event, hold_scene_, link)) {
+                LOG_INFO(Core, "coop: dungeon: result: {}: player {}'s later press: our asker's result again (re-pulse, "
+                         "no replay)", r.event, r.by);
+            } else {
+                LOG_INFO(Core, "coop: dungeon: result: {}: player {}'s press: no result of ours set this visit yet "
+                         "(its played flag sets it, no re-pulse)", r.event, r.by);
             }
         }
         // The scrub flags of issue 144 and the scrubs' one-time sales have their own log lines.
