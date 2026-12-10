@@ -30,6 +30,7 @@
 #include "coop_exit_thread.h"
 #include "coop_hookshot.h"
 #include "coop_null_page.h"
+#include "coop_longshot_menu.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_crash.h"
 #include "hos_coop_sound.h"
@@ -1430,11 +1431,37 @@ TEST_CASE("hookshot: Longshot's own menu opens by a want, not a posted key (patc
     const std::string pause = ReadFile(kRepo / "hookshot" / "src" / "coop_pause.h");
     CHECK(pause.find("kWantLongshotMenu = -3;") != std::string::npos);
     const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
-    CHECK(tab.find("CoopPause::WantLongshotMenu()") != std::string::npos);
+    CHECK(tab.find("&CoopPause::WantLongshotMenu") != std::string::npos);
     CHECK(tab.find("PostMessageA") == std::string::npos);
     CHECK(tab.find("WM_KEYDOWN") == std::string::npos);
     // The old header test (0012) still holds: the want is a new patch's line, not a change of 0012's file.
     CHECK(ReadFile(kRepo / "hookshot" / "src" / "hos_coop_menu.h").find("WANT_LONGSHOT") == std::string::npos);
+}
+
+namespace {
+int g_menu_shows = 0, g_menu_wants = 0;
+void FakeMenuShow() { ++g_menu_shows; }
+void FakeMenuWant() { ++g_menu_wants; }
+}  // namespace
+
+// v4 never read the want above (no hos_coop_menu tabs there): the button made its sound and nothing opened. Patch-v4
+// 0034 hands the module the game's game_insert_menu_show through host_sym; the module calls it when it is there.
+TEST_CASE("hookshot: Longshot Settings on v4 opens the Insert menu through host_sym (patches-v4 0034)") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0041-coop-v4-longshot-menu.patch");
+    CHECK(patch.find("+    {\"game_insert_menu_show\", (void *)game_insert_menu_show},") != std::string::npos);
+    CHECK(patch.find("+pub extern \"C\" fn game_insert_menu_show() {") != std::string::npos);
+    CHECK(patch.find("+    menu::with(menu::Menu::open);") != std::string::npos);
+    CHECK(patch.find("+void game_insert_menu_show(void);") != std::string::npos);
+    CHECK(std::string(CoopLongshotMenu::kShowName) == "game_insert_menu_show");
+    // v4: the game's open, no want. v3 (no such name): the want, as patch 0037 reads it.
+    CHECK(CoopLongshotMenu::Open(&FakeMenuShow, &FakeMenuWant));
+    CHECK(g_menu_shows == 1);
+    CHECK(g_menu_wants == 0);
+    CHECK_FALSE(CoopLongshotMenu::Open(nullptr, &FakeMenuWant));
+    CHECK(g_menu_shows == 1);
+    CHECK(g_menu_wants == 1);
+    const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
+    CHECK(tab.find("CoopHostSym::Find(CoopLongshotMenu::kShowName)") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the Insert menu takes the pads the game would, whichever window is in front (patch 0039, report 261)") {

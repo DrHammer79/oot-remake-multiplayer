@@ -14,6 +14,8 @@
 #include "coop_title.h"
 #include "coop_game_clock.h"
 #include "coop_show_step.h"
+#include "coop_longshot_menu.h"
+#include "coop_host_sym.h"
 
 #include <algorithm>
 #include <array>
@@ -4006,11 +4008,12 @@ BOOL CALLBACK FindGameWindow(HWND h, LPARAM out) {
 // HOS_COOP_MENU_WANT_LONGSHOT, patch 0037), which opens it as Insert does but without a key press: the menu reads its
 // keys only while the game's window is in front, so the F1 this used to post to the window did nothing with the window
 // behind (a pad in hand, a second screen) and had no way at all on Linux (SDL's window gets no messages). Now one
-// call for both systems and any window.
+// call for both systems and any window. Longshot v4 has no hos_coop_menu tabs and never reads that want: there the
+// game's own game_insert_menu_show (patches-v4 0041, through host_sym) opens its Insert menu (coop_longshot_menu.h).
 constexpr bool CanOpenLongshotMenu() { return true; }
 bool OpenLongshotMenu() {
-    CoopPause::WantLongshotMenu();
-    return true;
+    static const auto show = reinterpret_cast<CoopLongshotMenu::ShowFn>(CoopHostSym::Find(CoopLongshotMenu::kShowName));
+    return CoopLongshotMenu::Open(show, &CoopPause::WantLongshotMenu);
 }
 
 // (a test run's, LICHII_COOP_TEST_STATE=1 only: the left button as the file mouse.now in the game's folder says it,
@@ -5079,8 +5082,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             if (g_page.TakeOpenLongshotMenu()) {
                 const bool opened = OpenLongshotMenu();
                 LOG_INFO(Core, "coop: pause tab: Longshot Settings: {}",
-                         opened ? "Longshot's own menu asked for (hos_coop_menu_wanted, whichever window is in front)"
-                                : "Longshot's own menu could not be asked for");
+                         opened ? "Longshot's Insert menu opened (game_insert_menu_show, patches-v4 0041)"
+                                : "Longshot's own menu asked for (hos_coop_menu_wanted, whichever window is in front)");
             }
             if (g_page.TakeRefusedA()) {
                 LOG_INFO(Core, "coop: pause tab: an A on System's button of ours while the page cannot show (usable {}, "
