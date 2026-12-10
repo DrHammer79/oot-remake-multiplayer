@@ -3491,14 +3491,31 @@ public:
                 std::vector<CoopBossOrders::Member> members;
                 members.reserve(list.size());
                 for (const CoopBossNative::Boss& b : list) {
-                    members.push_back({b.actor,
-                                       b.role == CoopBossNative::Role::owner ? CoopBossOrders::Role::owner
-                                                                             : CoopBossOrders::Role::copy,
-                                       b.owner, b.name});
+                    const CoopBossOrders::Role part_role = b.role == CoopBossNative::Role::owner
+                                                               ? CoopBossOrders::Role::owner
+                                                               : CoopBossOrders::Role::copy;
+                    // S4 (design-boss-part-targets): the deciding game is the part's ROOT's owner's, also for an
+                    // own_owner part (OrdersRoot finds its root where BossPartRoot gives none). A part whose
+                    // owner is its root's (every part today) keeps the role it has.
+                    CoopBossOrders::Member m{b.actor, part_role, b.owner, b.name, part_role, 0, std::nullopt};
+                    if (const auto root = OrdersRoot(b.name, b.position.value_or(coop::protocol::Vec3{}), names,
+                                                     places);
+                        root && b.position) {
+                        m.root = seen[*root].address;
+                        m.part_index = OrdersPartIndex(names[*root], b.name);
+                        if (const auto root_owner = sync_.OwnerOf(m.root); root_owner && *root_owner != 0) {
+                            m.role = *root_owner == self ? CoopBossOrders::Role::owner : CoopBossOrders::Role::copy;
+                            m.owner = *root_owner;
+                        }
+                    }
+                    members.push_back(std::move(m));
                 }
                 orders.Publish(members);
                 for (const auto& [address, state] : sync_.BossOrdersIn()) {
                     orders.Receive(address, state);
+                }
+                for (const auto& [root, state] : sync_.BossPartOrdersIn()) {
+                    orders.ReceiveRoot(root, state);  // S4: the root owner's orders to its parts
                 }
                 for (const std::string& note : orders.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
@@ -6213,6 +6230,7 @@ private:
                     }
                     s.bsa = CoopBossNative::TheTable().OwnerState(a, &s.variants);
                     s.orders = CoopBossOrders::TheTable().OwnerOrders(a);  // row 222: its manager's orders, ours
+                    s.part_orders = CoopBossOrders::TheTable().RootOrders(a);  // S4: a root's orders per part, ours
                     s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());  // rows 222, 286: ours
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
                     if (own_hit_life) {

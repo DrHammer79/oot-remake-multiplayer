@@ -11384,3 +11384,38 @@ TEST_CASE("objects: the Skulltula turn probe line, on each turn start, owner and
         CHECK(lines[0].ends_with(" side=copy"));
     }
 }
+
+TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner part too (OrdersRoot)") {
+    using coop::protocol::Vec3;
+    using CoopObjects::OrdersPartIndex;
+    using CoopObjects::OrdersRoot;
+    const std::vector<std::string_view> names{"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"};
+    const std::vector<Vec3> places{Vec3{0, 0, 0}, Vec3{5, 0, 0}};
+    CHECK_FALSE(CoopObjects::BossPartRoot("Enemy_DungeonBoss_Morpha_Tentacle", places[1], names, places));
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Morpha_Tentacle", places[1], names, places) == 0u);
+    CHECK_FALSE(OrdersRoot("Enemy_DungeonBoss_Morpha", places[0], names, places));  // a root follows none
+    CHECK_FALSE(OrdersRoot("Enemy_Octorok", places[0], names, places));               // no boss part
+    // A plain part: the same root as BossPartRoot.
+    const std::vector<std::string_view> witches{"Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake",
+                                                "Enemy_DungeonBoss_Koume"};
+    const std::vector<Vec3> at{Vec3{0, 0, 0}, Vec3{5, 0, 0}, Vec3{-5, 0, 0}};
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) == 0u);
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) ==
+          CoopObjects::BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at));
+    // The part index: fixed per root, each name once, different for the two sisters.
+    const auto kotake = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake");
+    const auto koume = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Koume");
+    REQUIRE(kotake);
+    REQUIRE(koume);
+    CHECK(*kotake != *koume);
+    CHECK(OrdersPartIndex("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"));
+    CHECK_FALSE(OrdersPartIndex("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Kotake"));
+    // The send key changes with a part's newer order.
+    using coop::protocol::BossOrders;
+    using coop::protocol::BossPartOrders;
+    const BossPartOrders one{{{0, BossOrders{1, {}}}}};
+    const BossPartOrders two{{{0, BossOrders{2, {}}}}};
+    const BossPartOrders other{{{1, BossOrders{1, {}}}}};
+    CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
+    CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
+}

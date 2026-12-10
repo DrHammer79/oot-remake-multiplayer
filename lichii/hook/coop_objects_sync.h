@@ -132,6 +132,9 @@ struct Seen {
     // Row 222 (coop_boss_orders.h): for one of ours, the battle manager's orders our game gave it (sent in its
     // samples, component 23).
     std::optional<coop::protocol::BossOrders> orders;
+    // design-boss-part-targets S4 (coop_boss_orders.h): for a group root of ours, the orders our game gave each of
+    // its parts (sent in its samples, component 32).
+    std::optional<coop::protocol::BossPartOrders> part_orders;
     // Rows 222, 286 (coop_boss_shooter_table.h): for one of ours, the calls its Shooter took on our game (sent in its
     // samples, component 30).
     std::optional<coop::protocol::BossShooterCalls> shooter;
@@ -816,6 +819,17 @@ std::optional<std::size_t> BossPartRoot(std::string_view part, const coop::proto
 std::optional<std::size_t> PartOwnerRoot(const GroupPart& rule, const coop::protocol::Vec3& at,
                                          const std::vector<std::string_view>& names,
                                          const std::vector<coop::protocol::Vec3>& places);
+// design-boss-part-targets S4: the root whose owner's game decides a boss part's orders (coop_boss_orders.h): the
+// same walk as BossPartRoot, but an own_owner part has one too (its orders are its root's game's, its owner its own).
+// Nothing for no boss part or no root in the walk.
+std::optional<std::size_t> OrdersRoot(std::string_view part, const coop::protocol::Vec3& at,
+                                      const std::vector<std::string_view>& names,
+                                      const std::vector<coop::protocol::Vec3>& places);
+// S4: a part's place in its root's fixed part-name list (PartRules' order of the names naming `root` as a root, each
+// name once), the `to` of component 32 (BossPartOrders). Nothing when `part` is no part of `root`.
+std::optional<std::uint8_t> OrdersPartIndex(std::string_view root, std::string_view part);
+// S4: a key of a root's part orders that changes with any new order (a new one is sent at once).
+std::uint64_t PartOrdersKey(const coop::protocol::BossPartOrders& orders);
 // A plain enemy whose copy takes its owner's brain and action verbs as a boss's does (CoopBossNative,
 // Boss::plain; fable-g4-enemies): every Enemy_ that is no boss, except the ones each game runs of its own
 // (IsOwnPuzzle: the scrub puzzles and shops), an enemy's shot (CoopEnemyShots: made by the shooter's game) and
@@ -1603,6 +1617,9 @@ public:
     std::optional<coop::protocol::BossVariants> BossVariantsIn(std::uint64_t address) const;
     // Row 222: the owner's battle manager orders for our copies (by address), as BossVerbsIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossOrders>> BossOrdersIn() const;
+    // design-boss-part-targets S4: the root owner's orders to its parts, for the roots that are our copies (by the
+    // root's address), as BossOrdersIn.
+    std::vector<std::pair<std::uint64_t, coop::protocol::BossPartOrders>> BossPartOrdersIn() const;
     // Rows 222, 286: the owner's Shooter calls for our copies (by address), as BossOrdersIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossShooterCalls>> BossShooterIn() const;
     // Row 149 (coop_brain_state.h): the last owner's blackboard move state (by address), for our copies and for one
@@ -1701,6 +1718,8 @@ private:
         std::optional<coop::protocol::BossVariants> variants_in;  // row 222 part 2: a copy's, with bsa_in
         std::optional<coop::protocol::BossOrders> orders;     // row 222: ours, as last read
         std::optional<coop::protocol::BossOrders> orders_in;  // row 222: a copy's, the owner's latest
+        std::optional<coop::protocol::BossPartOrders> part_orders;     // S4: a root of ours, as last read
+        std::optional<coop::protocol::BossPartOrders> part_orders_in;  // S4: a root's copy, the owner's latest
         std::optional<coop::protocol::BossShooterCalls> shooter;     // rows 222, 286: ours, as last read
         std::optional<coop::protocol::ObjectLook> look;              // row 344: ours, as last read (not 0)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
@@ -1733,6 +1752,7 @@ private:
         std::optional<std::uint32_t> sent_bsa_seq;  // native boss sync: the boss verbs' seq last sent
         std::optional<std::uint32_t> sent_shots_seq;  // Twinrova hand-over: the shots' seq last sent
         std::optional<std::uint32_t> sent_orders_seq;  // row 222: the battle orders' seq last sent
+        std::optional<std::uint64_t> sent_part_orders_key;  // S4: PartOrdersKey of the part orders last sent
         std::optional<std::uint32_t> sent_shooter_seq;  // rows 222, 286: the Shooter calls' seq last sent
         std::uint32_t sequence = 0;
         // Protocol 14: the newest hit our game took on our own enemy (Seen::hit_record), in its samples until

@@ -5383,6 +5383,20 @@ TEST_CASE("a 0.13.x game (protocol 20) is refused at HELLO: it cannot read OBJEC
   CHECK(h.session.player_count() == 0);
 }
 
+TEST_CASE("a 0.14.0 game (protocol 21) is refused at HELLO: its server drops object component 32 part_orders") {
+  // A protocol 21 server keeps and relays the decoded ObjectState, which has no part_orders, so a root's orders per
+  // part would never reach the other games: a 0.14.1 server and a 0.14.0 game must never share a session.
+  Harness h;
+  h.connect(1);
+  Hello old = hello_from("Link");
+  old.protocol_version = 21;
+  h.receive(1, old, kChannelSession);
+  auto refused = only_message_to<Refused>(h, 1);
+  REQUIRE(refused);
+  CHECK(refused->reason == RefuseReason::wrong_protocol_version);
+  CHECK(h.session.player_count() == 0);
+}
+
 TEST_CASE("join password: the checks after it still run (a name taken is refused)") {
   Harness h(with_password("hunter2"));
   JoinNonce nonce = challenge_for(h, 1, "Link");
