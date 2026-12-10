@@ -185,6 +185,29 @@ TEST_CASE("status P0a: no component, a reused address and a scene change") {
     CHECK(p.Note(m, kActor, Facts("Enemy_Keese")).size() == 1);
 }
 
+TEST_CASE("status P0a: one body noted twice a walk under one name says on once (our form: Link branch + walk)") {
+    Memory m;
+    Body(m);
+    CoopStatus::Probe p;
+    auto f = Facts("Enemy_Stalchild");
+    f.form = true;
+    Set(m, 1u << 1);
+    std::vector<std::string> lines;
+    for (int walk = 0; walk < 50; ++walk) {
+        for (int note = 0; note < 2; ++note) {
+            for (auto& l : p.Note(m, kActor, f)) lines.push_back(l);
+        }
+    }
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].starts_with("look: freeze actor=Enemy_Stalchild side=owner form on type=1 "));
+    CHECK(p.Lines() == 1);
+    // Two names for one address (the old Form_ + walk notes) would erase and re-say on every note.
+    auto other = Facts("Form_Enemy_Stalchild");
+    CHECK(p.Note(m, kActor, other).size() == 1);
+    CHECK(p.Note(m, kActor, f).size() == 1);
+    CHECK(m.writes == 0);
+}
+
 TEST_CASE("status P0a: at most kMaxLines lines a session") {
     Memory m;
     CoopStatus::Probe p;

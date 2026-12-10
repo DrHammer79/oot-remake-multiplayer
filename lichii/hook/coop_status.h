@@ -125,6 +125,7 @@ public:
         std::string_view slot0;  // its AS slot 0's command now ("" none)
         std::optional<std::int32_t> life;
         std::optional<std::uint64_t> hit;  // its Life step's last taken record print
+        bool form = false;  // our form's actor (the line says " form" after side)
     };
     std::vector<std::string> Note(CoopPuppet::Guest& guest, std::uint64_t actor, const BodyFacts& f) {
         std::vector<std::string> lines;
@@ -162,7 +163,7 @@ public:
             if (const auto t = TimerOf(guest, c->component, type)) left = Float(t->total) + "/" + Float(t->second);
             ++lines_;
             lines.push_back("look: " + Word(type) + " actor=" + std::string(f.name) + " side=" + f.side +
-                            (on ? " on" : " off") + " type=" + std::to_string(type) + " left=" + left + " enable=" +
+                            (f.form ? " form" : "") + (on ? " on" : " off") + " type=" + std::to_string(type) + " left=" + left + " enable=" +
                             (enable ? Hex(std::optional<std::uint64_t>(*enable)) : std::string("?")) +
                             " mask=" + Hex(std::optional<std::uint64_t>(c->active)) + " slot0='" + std::string(f.slot0) +
                             "' dirty=" + dirty + " life=" + (f.life ? std::to_string(*f.life) : std::string("?")) +
