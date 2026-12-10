@@ -456,7 +456,9 @@ std::optional<std::string> PlayerReader::read_armor_link_name(std::uint32_t link
 // so the flag is never sent for a moment. A flag naming anything else stands
 // (Armor_Adult_Normal is no piece in a child's links).
 // An ADULT keeps the rule before row 148 (its gear on a puppet is not yet
-// checked against the links in a game): a flag with a name stands, an empty
+// checked against the links in a game; the game that draws the puppet logs
+// "coop: seen: gear of p<n> (adult): tunic <x>, boots <y>" after each change,
+// read by tools/seen_check.py): a flag with a name stands, an empty
 // or unknown flag is filled from a link piece of its kind. The one exception
 // (puppet-gear-148, the other direction): a flag naming a CHILD's piece
 // (Armor_Child_*: the bracelet, a mask) is decided by the links at any age,
