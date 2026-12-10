@@ -4232,17 +4232,22 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (phase == 0) {
             // owner8 form control P2: a slot holding OUR Link while we are in a form reads the form's root (she
             // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
-            if (CoopNaviPos::EnterOwnForm(read, write, x[0], CoopNaviPos::TheOwnForm().Get(), held)) {
+            // fix-navi-swap-0140: a parked slot, and one on another player's drawn body our ZL lock does not hold (in
+            // TheParked too), is measured from our form's root while a form is live (HomeRoot), else our Link's.
+            const auto own_form = CoopNaviPos::TheOwnForm().Get();
+            if (CoopNaviPos::EnterOwnForm(read, write, x[0], own_form, held)) {
                 CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
             } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
-                                         CoopNaviPos::TheLinkPlace().Get(), held)) {
+                                                CoopNaviPos::HomeRoot(own_form, CoopNaviPos::TheLinkPlace().Get()),
+                                                held)) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
                     const auto& p = held.points_was;
-                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player: "
-                             "measured from our Link (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
+                    LOG_INFO(Core, "coop: navi pos: her target slot holds body {}, parked away from its player or not held by "
+                             "our ZL lock: measured from our Link{} (she stays by our Link); slot root ({:.1f} {:.1f} {:.1f}), "
                              "mode-8 root ({:.1f} {:.1f} {:.1f}), attention ({:.1f} {:.1f} {:.1f}) -> ours", held.id,
-                             p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2]);
+                             own_form ? " (our form's root)" : "", p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0],
+                             p[2][1], p[2][2]);
                 }
             } else if (CoopNaviPos::Enter(read, write, x[0], CoopNaviPos::TheBodies(), held)) {
                 static std::atomic<std::uint32_t> said{CoopNaviPos::kNoId};

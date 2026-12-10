@@ -270,6 +270,15 @@ inline OwnForm& TheOwnForm() {
     return form;
 }
 
+// fix-navi-swap-0140: the root a parked (or unheld) slot is measured from. While our form is live (`form` valid) our
+// hidden Link is set on the form a frame late (P2 above: 0.09-0.18 m behind), so her wait place taken from his root
+// chopped after the form exactly as P2 found for her own slot: the form's root then; else our Link's (`link`).
+inline std::optional<std::array<float, 3>> HomeRoot(const std::optional<OwnFormPlace>& form,
+                                                    const std::optional<std::array<float, 3>>& link) {
+    if (form && form->link_id != kNoId && Finite(form->root)) return form->root;
+    return link;
+}
+
 // P2, phase 0: the slot is an actor slot holding OUR Link (`form->link_id`) with the Player byte: its three points are
 // stored as PointsFor(form root, was) (the attention point keeps Link's own lift over his root). Nothing held on this
 // thread first; a refused write puts back what was stored. Returns true when it stored (then `held` names the slot,
@@ -405,27 +414,61 @@ inline std::vector<std::uint32_t> ParkedBodyIds(const std::vector<Candidate>& bo
     return ids;
 }
 
+// fix-navi-swap-0140 (owner 0140-13: "I switched to an npc and Navi was really choppy and didn't fly to another target,
+// this happens while in a form too"). With no ZL lock, her OWN pick of another player's DRAWN body (the aim; owner5b u6
+// holds that pick back from the override and NAVI_STATE only) still took the game's Player branch of the fly-to
+// function, measured from THAT body's root: she flew to her wait place beside the other player's shoulder (owner log
+// 0140-13 game1: "navi own: on P2 (id 711): ... off body (0.79 1.16 -0.45; 0.91 m aside)"; game2: "on P1 (id 1045):
+// ... off body (... 0.48 m aside)") and back to ours each time her pick changed (game1: 32 "is Navi's own pick" /
+// "no longer held back" flips), and a player's body kept her pick instead of a real target. Each new body a character
+// swap or a lift makes re-enters her slots (game1 0x2c7 -> 0x362 -> 0x467 -> 0x476). Every other player's drawn body
+// that our ZL lock does NOT hold is answered like a parked one: she waits by our own Link (or our form) on it. The held
+// player's drawn body stays Enemy (HeldBodyIds); a player with no number is never listed.
+inline std::vector<std::uint32_t> UnheldBodyIds(std::uint8_t held, const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids;
+    for (const Candidate& c : bodies) {
+        if (c.parked || c.id == kNoId || c.player == 0 || c.player == held) continue;
+        if (std::find(ids.begin(), ids.end(), c.id) == ids.end()) ids.push_back(c.id);
+    }
+    return ids;
+}
+// The list the glue publishes as TheParked: ParkedBodyIds, then UnheldBodyIds not already in it.
+inline std::vector<std::uint32_t> WaitBodyIds(std::uint8_t held, const std::vector<Candidate>& bodies) {
+    std::vector<std::uint32_t> ids = ParkedBodyIds(bodies);
+    for (const std::uint32_t id : UnheldBodyIds(held, bodies)) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    return ids;
+}
+
 // One line each time what is published changes: "for P<n> (held)" or "none (no held lock)". Nothing before the first
-// held lock (solo, PvP off).
+// held lock (solo, PvP off). fix-navi-swap-0140: `unheld` (of the parked count) the other players' drawn bodies our ZL
+// lock does not hold, said only when there are some.
 class PublishLog {
 public:
-    std::optional<std::string> Line(std::uint8_t held, std::size_t count, std::size_t parked = 0) {
-        if (held == held_ && count == count_ && parked == parked_) return std::nullopt;
+    std::optional<std::string> Line(std::uint8_t held, std::size_t count, std::size_t parked = 0,
+                                     std::size_t unheld = 0) {
+        if (held == held_ && count == count_ && parked == parked_ && unheld == unheld_) return std::nullopt;
         held_ = held;
         count_ = count;
         parked_ = parked;
+        unheld_ = unheld;
         std::string line = held == 0 || count == 0
                                ? std::string("coop: navi pos: bodies published: none (") +
                                      (held == 0 ? "no held lock" : "the held player has no shown body") + ")"
                                : "coop: navi pos: bodies published for P" + std::to_string(held) +
                                      " (held): " + std::to_string(count) + " shown body(ies)";
-        return line + "; " + std::to_string(parked) + " parked body(ies): she waits by our Link on them";
+        return line + "; " + std::to_string(parked) + " parked body(ies): she waits by our Link on them" +
+               (unheld != 0 ? " (" + std::to_string(unheld) +
+                                  " of them drawn at their player's place, not held by our ZL lock: fix-navi-swap-0140)"
+                            : std::string());
     }
 
 private:
     std::uint8_t held_ = 0;
     std::size_t count_ = 0;
     std::size_t parked_ = 0;
+    std::size_t unheld_ = 0;
 };
 
 // The one snapshot the glue publishes and the wrap reads.
