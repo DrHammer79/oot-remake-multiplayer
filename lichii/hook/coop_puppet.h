@@ -2055,6 +2055,9 @@ struct Remote {
     std::uint16_t character = 0;
     // ... and their Customize options there (CoopLookShare::CustomOf): 0 is none set.
     std::uint32_t custom = 0;
+    // Issue 86: their DBNO state is not up (SetDownedPlayers; Publish fills it). Their crawl is then DBNO's, shown;
+    // otherwise a crawl is a crawlspace and their copy is hidden (coop::host::visibility).
+    bool downed = false;
 };
 
 struct PlannerSettings {
@@ -2568,6 +2571,8 @@ std::vector<Director::DressView> DressTargets();
 // zero time: none. It only reads (poses, animations, gear, looks): any number of callers a frame (the
 // lift / ride / form / fairy / dbno / pvp glue) see the same list. The received sounds are not in it: TakeSounds.
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us);
+// Issue 86: the players whose DBNO state is not up (bit n: player n), from CoopDbno's frame. Any thread.
+void SetDownedPlayers(std::uint32_t bits);
 // Collect from a presence the caller holds (its lock taken); the same list.
 std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us);
 // Publish only (the one owner of the hand-out): moves each remote's received sounds (LINK_SOUND / LINK_EFFECT, kept

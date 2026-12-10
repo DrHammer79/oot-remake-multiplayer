@@ -9,7 +9,7 @@ The game that DREW another player's action writes one line per event (lichii/hoo
   coop: seen: boulder <name> moved <m> m, from p<n>               #84
   coop: seen: pot <name> carried|broken by p<n>                   #84
   coop: seen: shot boomerang|hook|longshot of p<n> drawn <ms> ms, reach <m> m   #85
-  coop: seen: p<n> hidden (other area|our cutscene)              #86
+  coop: seen: p<n> hidden (other area|our cutscene|crawlspace)   #86
   coop: seen: p<n> held (their cutscene) / coop: seen: p<n> shown #86
   coop: seen: ocarina in hand of p<n> / ocarina note <k> of p<n>  #152
   coop: seen: gear of p<n> (adult|child): tunic <x>, boots <y>    adult gear on a puppet
@@ -109,6 +109,7 @@ def rows() -> list[Row]:
         Row("hookshot", "#85", SHOT, match=lambda m: m.group(1) != "boomerang", wrong=shot_wrong),
         Row("hidden in another area", "#86", HIDDEN, match=lambda m: m.group(2) == "other area"),
         Row("hidden in our cutscene", "#86", HIDDEN, match=lambda m: m.group(2) == "our cutscene"),
+        Row("hidden in a crawlspace", "#86", HIDDEN, match=lambda m: m.group(2) == "crawlspace"),
         Row("held in their cutscene", "#86", HELD),
         Row("shown again", "#86", SHOWN),
         Row("ocarina in hand", "#152", HAND),
