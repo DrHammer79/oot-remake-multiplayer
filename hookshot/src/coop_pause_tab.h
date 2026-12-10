@@ -981,8 +981,11 @@ struct DetailPaging {
     int page = 0, pages = 0;
 };
 DetailPaging DetailPages(const SessionView& v);
-// What a game's right column says: "2/4", "Full", "Other version" (it cannot be joined from here).
-std::string ListValue(int players, int max, bool same_version);
+// What a game's right column says: "2/4", "Full", or the version it runs when it is not ours ("Runs 0.13.7", "Newer
+// version": CoopVersionNames::Value), so the row says why it cannot be joined from here.
+std::string ListValue(int players, int max, int protocol, int my_protocol);
+// Why a game cannot be joined from here, for its row's help (CoopVersionNames::Why, or full); "" when it can.
+std::string ListWhy(int players, int max, int protocol, int my_protocol);
 // What a room's left column says: the name its host listed it under (the room name unless they picked one), with the
 // room name after it when that is another: "Saria's forest (forest-gang)".
 std::string ListName(const std::string& shown, const std::string& room);
