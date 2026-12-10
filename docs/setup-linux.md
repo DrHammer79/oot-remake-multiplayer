@@ -22,8 +22,11 @@ playing together (same server, same version) is not yet proven. Please report wh
    Longshot, with no Multiplayer tab.)
 2. Open a terminal in that folder and type `bash start-squadala.sh`. (Typing `bash` first works even when the unzip
    tool dropped the file's "executable" mark.)
-3. The first time it asks for your game: drag your `.nup` into the terminal and press Enter. (It finds it by itself
-   when it is in Downloads, Desktop, Documents or your home folder.) Then it builds the game, once.
+3. The first time it looks for your game's `.nup` by itself (from 0.14.1: Downloads, Desktop, Documents, your home
+   folder, beside the kit, your emulators' game folders, and SD cards and drives under /run/media, /media and /mnt, two
+   folders deep, for about 10 seconds; only this game in the right version counts) and says `Found your game file: ...`.
+   Two different copies: it lists them, Enter takes number 1. None found: it asks you to drag your `.nup` into the
+   terminal and press Enter. Then it builds the game, once.
 4. The game starts. **Host** or **Join** in the game's menu (the Multiplayer tab). Host gives you an invite code for
    your friends (it is also put on your clipboard); Join takes a room name or an address and the password.
 

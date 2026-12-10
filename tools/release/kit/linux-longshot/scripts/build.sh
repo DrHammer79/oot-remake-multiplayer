@@ -593,19 +593,11 @@ if [[ -z $game ]] && ((!ready || rebuild || check_only)); then
     fi
 fi
 if [[ -z $game ]] && ((!ready || rebuild || check_only)); then
-    # As Longshot's launcher: a .nup in Downloads, Desktop, Documents, the home folder or beside the kit.
-    mapfile -t found < <(find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" "$HOME" "$(dirname "$KIT")" \
-        -maxdepth 2 -iname '*.nup' -type f 2>/dev/null | sort -u)
-    if ((${#found[@]} == 1)); then
-        game=${found[0]}
-        say "Found your game: $game"
-    elif ((${#found[@]} > 1)) && kit_tty; then
-        say 'Several game files found:'
-        for i in "${!found[@]}"; do say "  $((i + 1))) ${found[$i]}"; done
-        read -r -p 'Which one is the game (number)? ' n || n=''
-        [[ $n =~ ^[0-9]+$ && $n -ge 1 && $n -le ${#found[@]} ]] || fail 'No game chosen. Start again.'
-        game=${found[$((n - 1))]}
-    fi
+    # (owner 12-10, 0.14.1: the PC's usual places, its drives and the emulators' game lists, the right game only;
+    # several: picked from a list. lib.sh kit_find_game_answer)
+    kit_nup_check "$PY" "$DATA/tools/puppet_pack" "$DATA"
+    kit_find_game_answer "$KIT" '' "${KIT_NUP_CHECK[@]}"
+    game=$KIT_NUP_PICK
 fi
 if [[ -z $game ]] && ((!ready || rebuild || check_only)); then
     kit_tty || fail 'The game is not built yet and needs your game file. Start start-squadala.sh from a terminal once (Steam Deck: in Desktop Mode, right-click it, "Run in Konsole"), then it starts from anywhere.'
@@ -828,19 +820,11 @@ if gone:
 # The game file gone or never named (pack-retry: players whose pack was never made): the usual places, the folder
 # the remembered file was in first; only a file dumpcheck.py says is the game (its header), the remembered name first.
 # Without dumpcheck.py nothing is taken: an unchecked file is never used (as on Windows).
+# (owner 12-10, 0.14.1: the PC's places of lib.sh kit_find_game_answer; several: picked from a list) KIT_NUP_PICK.
 find_pack_game() {
-    local places=() f same='' good=()
-    [[ -f $DATA/tools/puppet_pack/dumpcheck.py ]] || return 0
-    [[ -n $pack_from ]] && places+=("$(dirname -- "$pack_from")")
-    places+=("$KIT" "$(dirname "$KIT")" "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents")
-    while IFS= read -r f; do
-        "$PY" -I -B "$DATA/tools/puppet_pack/dumpcheck.py" --user-dir "$DATA" --romfs "$f" >/dev/null 2>&1 || continue
-        good+=("$f")
-        [[ -n $pack_from && $(basename -- "$f") == "$(basename -- "$pack_from")" ]] && same=$f
-    done < <(find "${places[@]}" -maxdepth 2 -iname '*.nup' -type f 2>/dev/null | sort -u)
-    if [[ -n $same ]]; then printf '%s\n' "$same"
-    elif ((${#good[@]} == 1)); then printf '%s\n' "${good[0]}"
-    fi
+    KIT_NUP_PICK=''
+    [[ -f $DATA/tools/puppet_pack/dumpcheck.py && -x $PY ]] || return 0
+    kit_find_game_answer "$KIT" "$pack_from" "$PY" -I -B "$DATA/tools/puppet_pack/dumpcheck.py" --user-dir "$DATA" --romfs
 }
 # The drag prompt is asked once, not at every start: data/pack-asked.txt keeps what it asked about (the game file named
 # and the pack tool's hash), so a new game file or tool asks again; start-squadala.sh --pack removes it and asks.
@@ -877,9 +861,10 @@ fi
 pack_asked=$DATA/pack-asked.txt
 ask_key="${pack_from:-}|${pack_stamp##* tool:}"
 if [[ ! -e ${pack_from:-} ]] && ! [[ -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$pack_stamp" && -z $(pack_gap) ]]; then
-    found=$(find_pack_game)
+    find_pack_game
+    found=$KIT_NUP_PICK
     if [[ -n $found ]]; then
-        say "  Found your game file: $found (saved in data/game-files.txt)"
+        say '  (saved in data/game-files.txt)'
         pack_from=$found
         printf '%s\n' "$pack_from" >"$remembered"
     elif [[ $(cat "$pack_asked" 2>/dev/null) == "$ask_key" ]]; then
