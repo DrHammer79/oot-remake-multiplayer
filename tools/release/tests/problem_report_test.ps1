@@ -51,6 +51,51 @@ Remove-Item -LiteralPath $early, $sa, $sb -Force
 Check (Test-ProblemLine $problems[2]) 'a failure is a problem'
 Check (-not (Test-ProblemLine $problems[1])) 'a routine counter (refused/s) is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: host: player 2 joined: Mido')) 'a join is not a problem'
+$lockLog = New-Log 'lock_log.txt' '33333333333333333333333333333333' @(
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 90 ms",
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 200 ms",
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 480 ms",
+    "[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock waited 160 ms")
+$lockEv = @((Read-ProblemRun $lockLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
+Check ($lockEv.Count -eq 1 -and $lockEv[0].Line -match 'held 480 ms') 'the menu lock lines: one line, the largest, from 150 ms'
+$lockLog2 = New-Log 'lock_log2.txt' '44444444444444444444444444444444' @("[hos sead::MainThread] warning: coop: multiplayer tab: the menu's lock held 149 ms")
+Check (@((Read-ProblemRun $lockLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values).Count -eq 0) 'a lock under 150 ms is no problem'
+# 0.14.1: routine notes that only contain problem words are not problems; real ones stay
+foreach ($l in @(
+    '[hos host] coop: flags: traffic: 415 not sent, 3 failures',
+    '[hos host] coop: host: stopping; relayed 12 not sent',
+    '[hos host] coop: host: flags relayed 4, refused 0',
+    '[hos host] coop: event run: Mido''s non-member pauses refused 3',
+    '[hos host] coop: event run: the first non-member pause refused',
+    '[hos host] coop: bosses: boss shots: 4 refused',
+    '[hos host] coop: bosses: shots: 9 refused',
+    '[hos host] coop: objects: copies: 7 own plays refused',
+    '[hos host] coop: pvp native: 2 refused',
+    '[hos host] coop: pvp stun: ended, not taken',
+    '[hos host] coop: drops: Rupee unloaded here, not taken',
+    '[hos host] coop: refused: server refused: server full',
+    '[hos host] coop: refused: server the host ended the session',
+    '[hos host] coop: actors: ''Octorok'' not made: a copy enemy''s own shot',
+    '[hos host] coop: save: our game''s gate took the autosave ask after 0 refusals',
+    '[hos host] coop: stuck load: it ended after all',
+    '[hos host] coop: title: a load never ended last time',
+    '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 0 refused',
+    '[hos host] coop: host: refused a connection, reason 11',
+    '[hos host] warning: coop: flags: a load window open for 12 s (title menu up: yes)',
+    '[hos host] CRASH:   x0 0000000000000001 x1 0000000000000002',
+    '[hos host] CRASH: [x1+00000] 00 11 22 33')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
+foreach ($l in @(
+    '[hos host] coop: puppet: P2 real Player''s poses, last 60 frames: 60 seen, 5 refused',
+    '[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)',
+    '[hos host] warning: coop: flags: a load window open for 12 s',
+    '[hos host] CRASH: exception 0xc0000005 (read 0x8) at longshot.exe+0x1a2b3c',
+    '[hos host] CRASH: guest backtrace 0x1 0x2',
+    '[hos host] CRASH: host backtrace longshot.exe+0x10',
+    '[hos host] coop: stuck load: the load has run 30 s',
+    '[hos host] coop: net: lost the link, no packets from the server for 10 s',
+    '[hos host] coop: lift: Pot has no Liftable, refused',
+    '[hos host] coop: owner: the owner''s move for Pot was not taken',
+    '[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)')) { Check (Test-ProblemLine $l) "still a problem: $l" }
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: actors: unfailing wrongness')) 'the words are whole words'
