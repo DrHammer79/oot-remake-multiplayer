@@ -4751,6 +4751,9 @@ $script:KitLocalDirsNotLinked = @('user', 'logs', 'local-players', 'nucleus-play
 # (as tools/nucleus/OoTCoop.js Game.FileSymlinkCopyInstead)
 $script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pipeline_states.bin', 'longshot_compute_variants.bin',
     'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
+# The player's own files in a 0.13 game folder (longshot-install.ps1 Test-SquadalaV3Keep: never removed by the 0.14 disk clean-up).
+$script:KitV3PlayerFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
+    'language.txt', 'control.json', 'game-files.txt')
 function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
 function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
 
