@@ -18,6 +18,7 @@
 //   "Lift", "OpenDoor", ...): Crawl is 14 there, the value issue 337 proved in a game.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -728,8 +729,8 @@ inline bool DeathEndsRestart(Leave l) {
 }
 
 // design-form-damage D1 (owner 12-03 06:09 "Their hp uses their native hp"; 12-04 02:18 "when you die as a form you
-// become link and get in the down but not out state"): the form's life is the enemy's own. Its Life component keeps the
-// enemy's MaxLife, DamageParameters and reactions; the game's hits take it and nothing is moved to Link or written back.
+// become link and get in the down but not out state"): the form's Life component keeps the enemy's DamageParameters and
+// reactions; the game's hits take it. Its life and max are our Link's (FormHearts, fix-form-hp-swap-0141), not the enemy's.
 // Each frame the caller reads the life and max ([life + 0x1c10] + 8, [life + 0x1c18] + 8: coop_objects.cpp kLifeValue /
 // kLifeMax, the same words read for our Link) and steps this. At life 0 the game's own death of that enemy plays
 // (kInterruptDie, asked by the game: coop_enemy_forms_game.h kInterruptVerbs); the death is over when the actor went,
@@ -768,6 +769,71 @@ private:
     bool done_ = false;
     bool die_seen_ = false;
     std::uint64_t died_ms_ = 0;
+};
+
+// fix-form-hp-swap-0141 (owner 12-03 06:0x "Their hp uses their native hp"; 12-10 07:5x "hp is still jacked up when
+// you swap to a form"): a form carries the player's OWN hearts. D1 gave it the enemy's life (a Wolfos 9 = 2 1/4 hearts on
+// a 20-heart row, a Stalchild half a heart). Life counts in one unit for both (design-form-damage D3: a quarter heart),
+// so on the form's first life read the caller writes our Link's life and max into the form's Life (Take, then Held with
+// the read-back). The game's own hits, flinches and death still run on the form (FormLife); its death is Link's lethal
+// loss as before. At an end without a death, Back gives Link's life moved by what the form lost or gained since.
+class FormHearts {
+public:
+    struct Pair {
+        std::int32_t life = 0;
+        std::int32_t max = 0;
+    };
+    static constexpr int kTakeFrames = 30;  // first reads of a form that wait for Link's pair before giving up
+    // Each life read of the form until it took (or gave up): the pair to write into the form's Life, or none (asked
+    // already, or Link's pair not known: tried again for kTakeFrames reads, then the form keeps the enemy's own life).
+    std::optional<Pair> Take(std::optional<Pair> link) {
+        if (asked_) return std::nullopt;
+        if (!link || link->life <= 0 || link->max <= 0) {
+            if (++tries_ >= kTakeFrames) asked_ = true;
+            return std::nullopt;
+        }
+        asked_ = true;
+        taken_ = std::min(link->life, link->max);
+        max_ = link->max;
+        return Pair{*taken_, link->max};
+    }
+    static constexpr int kKeepWrites = 5;
+    // Each later read after a take: the form's max word back on another value (the enemy's own set-up wrote its
+    // MaxLife again) -> the pair to write once more (the form's last life `last`, at most the max); at most
+    // kKeepWrites times a form, then the form keeps what the game set (Held(false): no hand-back).
+    std::optional<Pair> Keep(std::optional<std::int32_t> max_now, std::optional<std::int32_t> last) {
+        if (!taken_ || !max_now || *max_now == max_) return std::nullopt;
+        if (++keeps_ > kKeepWrites) {
+            taken_.reset();
+            return std::nullopt;
+        }
+        return Pair{std::clamp(last.value_or(*taken_), std::int32_t{1}, max_), max_};
+    }
+    // The written pair read back from the form: held or not (not: the form keeps its own life, no hand-back).
+    void Held(bool held) {
+        if (!held) taken_.reset();
+    }
+    bool Asked() const { return asked_; }
+    bool Taken() const { return taken_.has_value(); }
+    std::optional<std::int32_t> TakenLife() const { return taken_; }
+    // The form's end with its last life read `form`: Link's life to write (his life now `link_now` of `link_max`
+    // moved by what the form lost or gained since it took his, at least 1), or none (no take, a death: Link's lethal
+    // loss is its own path, no read, or no change).
+    std::optional<std::int32_t> Back(std::optional<std::int32_t> form, bool died, std::int32_t link_now,
+                                     std::int32_t link_max) const {
+        if (!taken_ || died || !form || *form <= 0 || link_now <= 0 || link_max <= 0) return std::nullopt;
+        const std::int32_t want = std::clamp(link_now + (*form - *taken_), std::int32_t{1}, link_max);
+        if (want == link_now) return std::nullopt;
+        return want;
+    }
+    void Reset() { *this = FormHearts{}; }
+
+private:
+    bool asked_ = false;
+    int tries_ = 0;
+    int keeps_ = 0;
+    std::int32_t max_ = 0;
+    std::optional<std::int32_t> taken_;
 };
 
 // design-form-damage D1 step 3 (design-oncall-0140-2 G1): from the form's death on the caller asks it nothing (no walk,
