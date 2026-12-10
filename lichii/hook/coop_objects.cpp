@@ -90,7 +90,6 @@
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"  // design-forms-native-463 P1 (c): IsForm, ChosenKind (our form's hits)
 #include "coop_form_copies_game.h"  // design-owner5c-u10: FoeCopyOf (a Foe's contact on a copy)
-#include "coop_form_scream_game.h"  // fix-redead-ability-effects-0141: our form's scream on real enemies
 #include "coop_emote_body.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
@@ -5641,7 +5640,6 @@ private:
         };
         std::optional<coop::protocol::Vec3> player;
         std::vector<coop::protocol::Vec3> foes;  // down but not out: living enemies, where they stand
-        std::vector<CoopFormScream::Foe> scream_foes;  // fix-redead-ability-effects-0141: the same, with their actors
         // Issue 144 and the scrubs' one-time sales: the scrubs whose flags may delete them from under
         // an event of ours (coop_scrub_talk.h, coop_scrub_sale.h).
         struct TalkScrub {
@@ -5735,8 +5733,6 @@ private:
                         at[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
                     }
                     foes.push_back(at);
-                    scream_foes.push_back(CoopFormScream::Foe{a, name_at, name_at ? r.Get<u64>(name_at).value_or(0) : 0,
-                                                              {at[0], at[1], at[2]}});
                 }
             }
             if (CoopDifficulty::IsEnemy(known.first, CoopEnemyShots::IsEnemyShot(known.first))) {
@@ -6239,7 +6235,6 @@ private:
         });
 #endif
         CoopDbno::NoteEnemiesNear(player && CoopDbno::AnyNear(*player, foes));
-        CoopFormScream::NoteEnemies(std::move(scream_foes));  // (our ReDead / Gibdo form's scream reads them)
         sync_.SetPlayer(player);
         NoteOurLinkHit();  // row 230: a Redead's or Gibdo's scream on our Link (its Life step's hits)
         sync_.SetLures(CoopProjectiles::TheLures().Get());  // issue 151: our cast lures
@@ -6814,12 +6809,6 @@ private:
             CoopSvc::AddCaller(kPvpStunCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
                                                        std::uint64_t result, std::uint64_t now_ms) {
                 return CoopPvpStunGame::Next(guest, after_call, result, now_ms, TheBossMain().load());
-            });
-            // fix-redead-ability-effects-0141: our ReDead / Gibdo form's scream asks the real enemies it reaches
-            // their own paralysis; asks nothing without a scream.
-            CoopSvc::AddCaller(CoopCallerOrders::kFormScream, [](CoopPuppet::Guest& guest, bool after_call,
-                                                                 std::uint64_t result, std::uint64_t now_ms) {
-                return CoopFormScream::Next(guest, after_call, result, now_ms, TheBossMain().load());
             });
             return true;
         }();

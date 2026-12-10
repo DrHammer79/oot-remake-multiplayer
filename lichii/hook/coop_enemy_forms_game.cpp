@@ -1854,6 +1854,13 @@ void UseCaller() {
                                                              std::uint64_t result, std::uint64_t now_ms) {
             return TheCaller().Next(guest, after_call, result, now_ms);
         });
+        // fix-redead-ability-effects-0141 round 2: our ReDead / Gibdo form's scream on the real enemies it reaches,
+        // registered here so it runs solo too (this caller runs with no session); asks nothing without a scream.
+        CoopSvc::AddCaller(CoopCallerOrders::kFormScream, [](CoopPuppet::Guest& guest, bool after_call,
+                                                             std::uint64_t result, std::uint64_t now_ms) {
+            return CoopFormScream::Next(guest, after_call, result, now_ms,
+                                        TheShared().main_base.load(std::memory_order_acquire));
+        });
         return true;
     }();
     (void)registered;
