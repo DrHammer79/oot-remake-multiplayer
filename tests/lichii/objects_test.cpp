@@ -8462,6 +8462,156 @@ TEST_CASE("objects: a boss copy that fell with its owner takes the owner's refil
     }
 }
 
+// fix-boss-refill-hits (known issue #150 tail, the guest's side): the owner's boss refilled, and before the copy here
+// took the raise our hit landed on it. Its own Life step cut the hit at the copy's old life (held at 1 by
+// CoopBossNative::HeldLifeStep: a copy never dies of its own), so only the fall it showed (none at 1) went to the
+// owner: the first hits after a refill were lost on every screen. The whole hit goes to the owner, whose game judges.
+namespace {
+bool Said(Sync& sync, std::string_view part);  // (defined further down)
+// The refill tests run well after the start: a copy holds every answer kHitHoldUs after its last hit, and a fresh
+// Sync's last hit reads as time 0 (the raise is asked only with no hit of ours on its way).
+constexpr std::uint64_t kRefillT0 = 20'000 * kMs;
+Step RTick(Sync& sync, std::uint64_t now, const std::vector<Seen>& seen) {
+    return Tick(sync, kRefillT0 + now, seen);
+}
+struct RefillCopy {
+    Sync sync;
+    proto::ObjectId id;
+    proto::ObjectSample s;
+    explicit RefillCopy(std::int32_t old_life, std::int32_t owner_life,
+                        const std::string& name = "Enemy_DungeonBoss_Ganondorf") {
+        sync.SetHurt(true);
+        sync.SetLifeEvents(true);
+        RTick(sync, 0, {Enemy(0x100, 0x11, old_life, 0.0f, name)});
+        id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        s.player_number = 2;
+        s.id = id;
+        s.epoch = 1;
+        s.state.life = proto::ObjectLife{old_life, 40};  // the phase before: the copy fell with its owner
+        sync.Receive(s);
+        RTick(sync, 10 * kMs, {Enemy(0x100, 0x11, old_life, 0.0f, name)});
+        s.state.life = proto::ObjectLife{owner_life, 40};  // the owner's refill (or its life where it never fell)
+        sync.Receive(s);
+        raised = RTick(sync, 15 * kMs, {Enemy(0x100, 0x11, old_life, 0.0f, name)});  // (samples are read after the walk)
+    }
+    Step raised;
+};
+std::int32_t SentUntil(Sync& sync, std::uint64_t from_ms, std::uint64_t to_ms, std::int32_t life,
+                       const std::string& name = "Enemy_DungeonBoss_Ganondorf") {
+    std::int32_t sent = 0;
+    for (std::uint64_t t = from_ms; t <= to_ms; t += 50) {
+        sent += DamageSent(RTick(sync, t * kMs, {Enemy(0x100, 0x11, life, 0.0f, name)}));
+    }
+    return sent;
+}
+} // namespace
+
+TEST_CASE("objects: refill: the guest's first hit on a copy held at 1 goes whole to the owner") {
+    RefillCopy c(1, 40);
+    const Step& raised = c.raised;
+    REQUIRE(std::count_if(raised.writes.begin(), raised.writes.end(),
+                          [](const CoopObjects::LifeWrite& w) { return w.heal && w.life == 40; }) == 1);
+    c.sync.TakeNotes();
+    // The raise is not taken yet: our hit of 3, held at 1 (nothing fell).
+    c.sync.GameHit(0x100, 3);
+    CHECK(SentUntil(c.sync, 30, 600, 1) == 3);
+    CHECK(c.sync.BehindHits() == 3);
+    // Its game took the raise: the next hit falls as any other, counted once.
+    RTick(c.sync, 700 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, "Enemy_DungeonBoss_Ganondorf")});
+    c.sync.TakeNotes();
+    c.sync.GameHit(0x100, 2);
+    CHECK(SentUntil(c.sync, 750, 1300, 38) == 2);
+    CHECK(c.sync.BehindHits() == 3);
+    CHECK_FALSE(Said(c.sync, "boss: hit dropped"));
+}
+
+TEST_CASE("objects: refill: a hit on a copy still at its old life counts whole, in any order of step and fall") {
+    SUBCASE("step and fall in the same walk") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 12);  // 8 fell (held at 1), 4 cut
+        CHECK(SentUntil(c.sync, 20, 600, 1) == 12);
+    }
+    SUBCASE("the step drained a walk before its fall: counted once") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 4);
+        std::int32_t sent = DamageSent(RTick(c.sync, 20 * kMs, {Enemy(0x100, 0x11, 9, 0.0f, "Enemy_DungeonBoss_Ganondorf")}));
+        sent += SentUntil(c.sync, 40, 800, 5);
+        CHECK(sent == 4);
+        CHECK(c.sync.BehindHits() == 0);
+    }
+    SUBCASE("the fall read a walk before its step") {
+        RefillCopy c(9, 40);
+        std::int32_t sent = DamageSent(RTick(c.sync, 20 * kMs, {Enemy(0x100, 0x11, 1, 0.0f, "Enemy_DungeonBoss_Ganondorf")}));
+        c.sync.GameHit(0x100, 12);
+        sent += SentUntil(c.sync, 40, 800, 1);
+        CHECK(sent == 12);
+        CHECK(c.sync.LooseDrops() == 0);
+    }
+    SUBCASE("a cut not at 1 (a stop of its own) goes when the step's wait ends") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 7);  // its game stopped it at 5
+        CHECK(SentUntil(c.sync, 20, 900, 5) == 7);
+        CHECK(c.sync.BehindHits() == 3);
+    }
+}
+
+TEST_CASE("objects: refill: two hits of ours in one walk both count") {
+    RefillCopy c(1, 40);
+    c.sync.GameHit(0x100, 2);
+    c.sync.GameHit(0x100, 3);
+    CHECK(SentUntil(c.sync, 20, 600, 1) == 5);
+}
+
+TEST_CASE("objects: a copy level with its owner keeps the cut of its own Life step (no refill: unchanged)") {
+    // The copy and its owner at the same life: the fall it shows is what goes, as before this fix (a stop of its
+    // phase, or its hold at 1, is the owner's too).
+    RefillCopy held(10, 10);
+    held.sync.GameHit(0x100, 12);  // held at 1: 9 fell
+    CHECK(SentUntil(held.sync, 20, 900, 1) == 9);
+    CHECK(held.sync.BehindHits() == 0);
+    RefillCopy stop(10, 10);
+    stop.sync.GameHit(0x100, 7);  // a stop at 5: 5 fell
+    CHECK(SentUntil(stop.sync, 20, 900, 5) == 5);
+    CHECK(stop.sync.BehindHits() == 0);
+    CHECK_FALSE(Said(stop.sync, "boss: hit dropped"));
+    // A plain enemy below its owner's life (no boss): its own game's cut stays (the native rule).
+    RefillCopy plain(9, 20, "Enemy_Stalfos");
+    plain.sync.GameHit(0x100, 12);
+    CHECK(SentUntil(plain.sync, 20, 900, 0, "Enemy_Stalfos") == 9);
+    CHECK(plain.sync.BehindHits() == 0);
+}
+
+TEST_CASE("objects: refill: hits of two other players in one pass both come off the owner's refilled life") {
+    // The owner's side: DAMAGE from players 2 and 3 in the same pass, right after its boss refilled.
+    const std::string kBoss = "Enemy_DungeonBoss_Ganondorf";
+    Sync owner;
+    owner.SetHurt(true);
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, kBoss)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 1);
+    Tick(owner, 10 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, kBoss)});  // its own refill
+    proto::Damage a;
+    a.id = id;
+    a.epoch = 1;
+    a.amount = 3;
+    a.player_number = 2;
+    proto::Damage b = a;
+    b.amount = 2;
+    b.player_number = 3;
+    owner.Receive(a);
+    owner.Receive(b);
+    const Step step = Tick(owner, 20 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, kBoss)});
+    std::int32_t hurt = 0;
+    std::int32_t lowest = 40;
+    for (const auto& w : step.writes) {
+        hurt += w.hurt;
+        lowest = std::min(lowest, w.life);
+    }
+    CHECK(hurt == 5);
+    CHECK(lowest == 35);
+}
+
 TEST_CASE("objects: a boss copy replays the owner's stand-in hit once per drop of its life, not every sample") {
     // Four players, 2026-11-20: her game refused the replay, every later sample asked again, and a copy of Gohma
     // took about 690 refused hits in one fight, reacting to each.

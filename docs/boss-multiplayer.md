@@ -45,6 +45,17 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   (`boss_hitter_cooldown_us`), counted from the last change that was no turn (`Object::hitter_changed_at`): with a
   turn at every attack, a count from every change refused nearly every stun.
 - The difficulty scales by the number of players (2 players: boss life 200%, damage 120%).
+- **A life refill (a phase change) is everyone's at once** (fix-boss-refill-hits, #150 tail): the owner's game alone
+  judges the boss's life; every other game holds its copy at life 1 or more and sends its hits to the owner. When the
+  owner's boss refills, each copy that has less takes the refilled life through its own Life step (never a write).
+  A hit that lands on a copy before it has (its own Life step cuts it at the old life: held at 1, or a stop of its
+  stale state) goes whole to the owner, at once when held at 1, else after the step's 300 ms wait; before, only the
+  fall the copy showed went, so the guest's first hits after a refill were lost. A copy level with its owner keeps
+  its own game's cut as before. The server raises the base of its hand-over cap with the life
+  (`session.cpp`, the hit window), so a hand-over right after a refill no longer gives the new owner the life from
+  before it. Log: `boss: life raise <actor> old=N new=N by=P` (server) and `boss: hit on a copy below its owner's
+  life counted whole` (client); `boss: hit dropped <name> life=N shared=N` should never show. Tests:
+  `objects_test.cpp` and `session_test.cpp` ("refill").
 
 What that does not give yet: **an attack aimed at more than one player at once**. The game's AI picks one target,
 and a shot or a grab is real only in the owner's game (a copy's own shots are refused, the owner's come as copies),

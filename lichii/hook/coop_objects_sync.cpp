@@ -2092,7 +2092,7 @@ void Sync::KeepGiven(std::uint64_t address, std::int32_t amount, std::uint64_t n
     o.step_given_until = std::max(o.step_given_until, now_us + kStepGivenUs);
 }
 
-std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us) {
+std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us, bool behind) {
     std::int32_t hits = 0;
     std::int32_t stepped = std::exchange(o.step_new, 0);
     if (o.loose > 0 && now_us >= o.loose_until) {
@@ -2103,7 +2103,16 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
         o.loose = 0;
     }
     if (o.step_wait > 0 && now_us >= o.step_wait_until) {
-        o.step_wait = 0;  // (the game clamped it, or took nothing)
+        // (the game clamped it, or took nothing)
+        if (const std::int32_t owed = std::min(o.step_wait, o.step_behind); owed > 0) {
+            hits += OwedBehind(o, owed, life);
+        } else if (behind && o.owner_life) {
+            // (a cut part that came before the copy stood below its owner's: should never be seen)
+            notes_.emplace_back("boss: hit dropped " + o.name + " life=" + std::to_string(life) +
+                                " shared=" + std::to_string(*o.owner_life));
+        }
+        o.step_wait = 0;
+        o.step_behind = 0;
     }
     if (o.step_given > 0 && now_us >= o.step_given_until) {
         o.step_given = 0;
@@ -2116,12 +2125,25 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
     if (stepped > 0) {
         o.step_wait += stepped;
         o.step_wait_until = now_us + kStepWaitUs;
+        if (behind) {
+            o.step_behind += stepped;
+        }
     }
     const std::int32_t now_hit = std::min(fell, o.step_wait);
     o.step_wait -= now_hit;
+    o.step_behind = std::min(o.step_behind, o.step_wait);
     hits += now_hit;
+    if (o.step_behind > 0 && life == 1) {
+        // Held at 1 by its own Life step (CoopBossNative::HeldLifeStep: a copy never dies of its own): no fall
+        // will come for the rest; the owner's game judges it now rather than kStepWaitUs later.
+        const std::int32_t owed = std::min(o.step_wait, o.step_behind);
+        o.step_wait -= owed;
+        o.step_behind = 0;
+        hits += OwedBehind(o, owed, life);
+    }
     if (life <= 0) {
         o.step_wait = 0;  // more than it had left: the rest never shows
+        o.step_behind = 0;
     }
     // What another game's change put through the step (Stepped) is no hit.
     std::int32_t rest = fell - now_hit;
@@ -2130,6 +2152,18 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
     rest -= given;
     o.step_rest = rest;
     return hits;
+}
+
+std::int32_t Sync::OwedBehind(Object& o, std::int32_t owed, std::int32_t life) {
+    // fix-boss-refill-hits (known issue #150 tail): after the owner's boss refilled (a phase change) the copy here still
+    // had its old, lower life until it took the raise, and its own Life step cut our hit at that life (held at 1, or a
+    // stop of its stale state): only the fall it showed went to the owner, so the first hits after a refill were lost
+    // (or short) until the copy took the raise. The game's whole hit is ours: it goes to the owner, whose game judges it.
+    behind_hits_ += static_cast<std::size_t>(owed);
+    notes_.emplace_back("boss: hit on a copy below its owner's life counted whole (" + std::to_string(owed) +
+                        " its own Life step cut; life=" + std::to_string(life) +
+                        " shared=" + std::to_string(o.owner_life.value_or(0)) + "): " + o.name);
+    return owed;
 }
 
 std::uint8_t Sync::OwnerOf(const proto::ObjectId& id) const {
@@ -2871,10 +2905,23 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (life) {
             const std::int32_t fell = o.life && life->life < *o.life ? *o.life - life->life : 0;
+            // fix-boss-refill-hits: a boss copy of another player's that stood below its owner's life before this
+            // walk's fall because the owner's life rose (refill_behind: its refill or raise not taken here yet;
+            // `loose`: a fall read before its step). Below it by our own hit the owner has not taken yet is not
+            // behind: that cut is the owner's too.
+            if (o.refill_behind && o.owner_life && o.life && *o.life + o.loose >= *o.owner_life) {
+                o.refill_behind = false;  // (its game took the raise, or fell level some other way)
+            }
+            const auto behind_owner = owners_.find(o.id);
+            const bool behind = o.refill_behind && IsBossOrPart(o.name) && behind_owner != owners_.end() &&
+                                behind_owner->second.player != 0 && behind_owner->second.player != self &&
+                                o.owner_life && o.life && *o.owner_life > *o.life + o.loose && o.dead_at == 0 &&
+                                !o.death_given;
             // The game's own Life step said its hits (SetLifeEvents): those
             // are this game's, whatever else the life lost.
             const std::optional<std::int32_t> stepped =
-                life_events_ ? std::optional<std::int32_t>(StepHits(o, fell, life->life, now_us)) : std::nullopt;
+                life_events_ ? std::optional<std::int32_t>(StepHits(o, fell, life->life, now_us, behind))
+                             : std::nullopt;
             if (fell > 0 || stepped.value_or(0) > 0) {
                 o.fight_until = now_us + kFightUs;
                 // design-enemy-sync phase 4: a hit id seen before with its fall read now took life (no stun).
@@ -4975,11 +5022,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->boss_stand_in_life = 0;
                 // (and a boss copy with less life takes the owner's below: its own life is where replays start)
                 o->owner_life_rose = IsBossOrPart(o->name);
+                o->refill_behind = o->owner_life_rose;
             }
             o->owner_life = life;
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
             if (life <= have) {
                 o->owner_life_rose = false;  // (nothing to raise: its own game refilled it too, or never fell)
+                o->refill_behind = false;
             }
             const bool holding =
                 o->hit_sum > 0 || now_us - o->hit_at < AnswerHoldUs(kHitHoldUs, sample->player_number);

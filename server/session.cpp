@@ -2112,6 +2112,20 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
         (o.hit_at == 0 || now_us - o.hit_at > config_.hit_window_us)) {
       o.owner_hit_at = stamp(now_us);
     }
+    if (life_changed && sample->state.life->life > o.last_state->life->life) {
+      // fix-boss-refill-hits: the owner's life went back up (a boss's refill for its next phase). A hit window open
+      // across it keeps its base below the refilled life, and a hand-over in it capped the new owner's life there:
+      // the refill lost. The base rises with the life; the hits passed on since stay off it.
+      const std::int32_t old_life = o.last_state->life->life;
+      const std::int32_t new_life = sample->state.life->life;
+      if (o.hit_base) *o.hit_base += new_life - old_life;
+      const auto root = o.root ? objects_.find(*o.root) : objects_.end();
+      if (o.boss || (root != objects_.end() && root->second.boss)) {
+        log("boss: life raise " + (o.actor.empty() ? std::string("an object") : o.actor) +
+            " old=" + std::to_string(old_life) + " new=" + std::to_string(new_life) +
+            " by=" + std::to_string(c.number));
+      }
+    }
     // Protocol 18: keyed values (25-28) are kept merged (a delta changes the keys it names, a list the sample
     // lacks stays), so the last state holds all of them; the sample is relayed as it came.
     ObjectState next = sample->state;
