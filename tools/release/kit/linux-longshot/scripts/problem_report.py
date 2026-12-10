@@ -59,7 +59,7 @@ PROBLEM_LINE = re.compile(
 PROBLEM_ROUTINE = re.compile(
     r"coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
-    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)", re.I)
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|coop: host: refused a connection, reason \d+: the host left before answering|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again|coop: puppet: P\d+.s real Player is taken out from under our thrown Link|coop: drops: .*, actor kept|coop: puppet: P\d+: Ocarina module 0x|worn again \(gear-refused-0130\)|coop: world: .*sign word .* not written: holds .*\(a pointer or two floats\)", re.I)
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
@@ -71,6 +71,13 @@ SEND_ASK_SECONDS = 20
 # The question's version kept with the answer ("ask" in problem-send.json): 2 = the default-yes question (owner
 # 2026-12-08). A kit whose answer is older (none, or the default-no question's) is asked once again.
 SEND_ASK_VERSION = 2
+RELEASE_TAG = re.compile(r"(?<![\w.])v\d+\.\d+\.\d+(?!\.\d)")
+
+
+def is_release_version(version):
+    """A kit sends by itself only when its VERSION.txt line holds a release tag (v0.14.1, v0.14.1-rc2); a dev/test
+    build ('lane-0141', none) writes its local report and sends nothing (the 'now' command by hand still can)."""
+    return bool(RELEASE_TAG.search(version or ""))
 SEND_TIMEOUT = 15
 # The address can change without a release: docs/problem-send-address.txt on main (first line not a # comment).
 ADDRESS_LOOKUP = "https://raw.githubusercontent.com/daurosk/oot-remake-multiplayer/main/docs/problem-send-address.txt"
@@ -1196,15 +1203,17 @@ def main(argv=None):
               if cmd == "note-on" else "The 'What happened?' window is off; reports are still sent as before.")
         return 0
     if cmd == "after-game-bg":
-        if ss["send"] == "on":
+        if ss["send"] == "on" and is_release_version(version):
             spawn(kit_path, "after-game")
         return 0
     if cmd == "after-game":
         time.sleep(float(os.environ.get("OOT_COOP_AFTER_GAME_WAIT", "20")))   # Longshot's crash watcher writes its record
-        if ss["send"] == "on":
+        if ss["send"] == "on" and is_release_version(version):
             after_game(kit, version, user, pc)
         return 0
     if cmd == "send-pending":
+        if not is_release_version(version):
+            return 0
         send_queue(kit, user=user, pc=pc)
         return 0
     if cmd == "at-start":
@@ -1217,7 +1226,7 @@ def main(argv=None):
             ss = set_choice(kit, yes)
             print("Sending is on. bash start-squadala.sh --problem-reports off turns it off." if yes
                   else "Not sent. bash start-squadala.sh --problem-reports send turns sending on later.")
-        if ss["send"] == "on":
+        if ss["send"] == "on" and is_release_version(version):
             last = kit.send_dir / "result.txt"
             try:
                 line = last.read_text(encoding="utf-8").splitlines()[0]
