@@ -444,6 +444,8 @@ private:
         int anim_frames_said = 0;                 // "form copy anim" lines of its first frames
         int anim_said = 0;                        // ... in all
         std::int32_t anim_verb = 0;               // the verb of the last line
+        std::string probe_cmd;                    // NEXT2-29 probe: the AS command last logged during an ability
+        int probe_said = 0;
         std::optional<float> anim_last_frame;     // its AS frame last read
         std::uint64_t gap_sets = 0;               // sets measured since the last gap line
         float gap_sum_m = 0, gap_max_m = 0;
@@ -885,12 +887,41 @@ private:
     }
 
     // design-form-move round 5 P2 (3), N4 (i)/(iii): what the copy plays: its AS command, the controller's commanded speed (fact 17) and its move state (CoopMoveProbe: the ground check).
+    // NEXT2-29 probe (read only, to be taken out): during a Moblin ability (verb 116 / 118) each change of the copy's
+    // AS command, with the copy's place, our Link's place, their ground distance and the place the move was sent with.
+    void ProbeAbility(CoopPuppet::Guest& guest, State& st, std::int32_t verb) {
+        if (st.actor == 0 || (verb != 116 && verb != 118)) {
+            st.probe_cmd.clear();
+            return;
+        }
+        if (st.probe_said >= 80) return;
+        const std::string cmd = CoopPuppet::Director::PlayingCommand(guest, st.actor).value_or(std::string("unread"));
+        if (cmd == st.probe_cmd) return;
+        st.probe_cmd = cmd;
+        ++st.probe_said;
+        std::array<float, 3> at{}, link{};
+        const bool at_ok = guest.Read(st.actor + fc::kSnapPosition, at.data(), sizeof at);
+        const auto l = CoopObjects::OurLinkActor();
+        const bool link_ok = l && *l != 0 && guest.Read(*l + fc::kSnapPosition, link.data(), sizeof link);
+        char text[256];
+        const auto place = st.repeat ? st.repeat->action.places[0] : std::nullopt;
+        std::snprintf(text, sizeof text,
+                      "probe row4: copy P%u verb %d command %s; copy (%.2f, %.2f, %.2f)%s, our Link (%.2f, %.2f, %.2f)%s, "
+                      "ground %.2f m; sent place %s(%.2f, %.2f, %.2f)",
+                      static_cast<unsigned>(st.player), verb, cmd.c_str(), at[0], at[1], at[2], at_ok ? "" : " unread",
+                      link[0], link[1], link[2], link_ok ? "" : " unread",
+                      std::hypot(at[0] - link[0], at[2] - link[2]), place ? "" : "none ",
+                      place ? (*place)[0] : 0.f, place ? (*place)[1] : 0.f, place ? (*place)[2] : 0.f);
+        Say(text);
+    }
+
     void NoteAnim(CoopPuppet::Guest& guest, State& st, std::int32_t verb) {
         if (st.actor == 0) {
             return;
         }
         // (design-forms-487: no "frame advancing" any more: slot +0xe8 is the default morph length, a constant on
         // form bodies, so it read "no" on 64 of 64 lines)
+        ProbeAbility(guest, st, verb);
         const bool first = st.anim_frames_said < kCopyAnimFirst;
         const bool changed = verb != st.anim_verb;
         if (st.anim_said >= kCopyAnimMax || (!first && !changed)) {
