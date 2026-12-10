@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -142,6 +143,18 @@ inline constexpr std::uint64_t kFreeEnter = 0x2791100;
 inline constexpr std::uint64_t kFreeLeave = 0x2791210;
 inline constexpr std::uint64_t kNodeActor = 0x1f0;
 inline constexpr std::uint64_t kCct = 0x10, kCctController = 0x8;
+// fix-form-control-0140: the controller's own rigid body [controller+0x20]. The game's OneshotChangeForceNoHitMode
+// (main+0x295f0d0, dump/generated/main/c_237.cpp f_710295f0d0 :42905, branch L_710295f564) makes THIS body no-hit first
+// (cct = [lists+0x10], controller = [cct+8], body = [controller+0x20], then the no-hit map and setter call at
+// 0x710295f770), before the entity and sensor lists. The Anchor did only the two lists, so Link's controller body
+// and the form's still pushed each other: the rest glide (owner 12-10 log: wanted speed 0, body 0.4-0.5 m/s, Link
+// 0.014-0.044 m off at the bearing opposite the glide on 3 of 4 DRIFT lines).
+inline constexpr std::uint64_t kControllerBody = 0x20;
+// fix-form-control-0140: our hidden Link is set this far ahead of the form along its facing (rows[2], rows[8], as
+// ef::FacingDeg), not on its exact spot. The kinds' attacks turn to their target (ExecuteASSetDirectionAngleToTarget,
+// design-form-kinds-a-tools/out/Enemy_Wolfos.txt:62/96/122), the player = our hidden Link; on the form's own spot the
+// direction to him is a few mm of push noise = "attacks aim randomly". Ahead, an attack goes where the form faces.
+inline constexpr float kLeadM = 0.35f;
 inline constexpr std::uint64_t kControllerStates = 0x48, kStateNow = 0x58;
 inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 
@@ -152,6 +165,16 @@ inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
 inline constexpr std::uint64_t kActorId = 0x18;
 inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 }  // namespace addr
+
+// fix-form-control-0140: Link's place while formed: the form's place plus addr::kLeadM along its flat facing
+// (rows[2], rows[8]); no rows, or a facing too short to read: the form's place.
+inline std::array<float, 3> LeadPlace(const std::array<float, 3>& at, const std::optional<std::array<float, 9>>& rows) {
+    if (!rows) return at;
+    const float fx = (*rows)[2], fz = (*rows)[8];
+    const float l = std::sqrt(fx * fx + fz * fz);
+    if (!std::isfinite(l) || l < 1e-3f) return at;
+    return {at[0] + fx / l * addr::kLeadM, at[1], at[2] + fz / l * addr::kLeadM};
+}
 
 // Case B check: our lock-on names our own form (the form's id read, the lock set and not none).
 inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
@@ -420,6 +443,8 @@ private:
     static std::vector<EntityOff::Body> Entities(CoopPuppet::Guest& guest, std::uint64_t actor);
     std::optional<std::int32_t> StateNow(CoopPuppet::Guest& guest) const;
     void CheckSelfLock(CoopPuppet::Guest& guest, std::optional<std::uint32_t> live_id);
+    // fix-form-control-0140: Link's character controller body (addr::kControllerBody), 0 when a link is unread.
+    static std::uint64_t ControllerBody(CoopPuppet::Guest& guest, std::uint64_t actor);
     void Hide(CoopPuppet::Guest& guest);
     void Show(CoopPuppet::Guest& guest);
     void Drop();
@@ -444,6 +469,7 @@ private:
     std::uint64_t main_ = 0, link_ = 0, form_ = 0;
     std::array<float, 3> form_at_{};
     std::optional<std::array<float, 9>> form_rows_;
+    std::array<float, 3> place_at_{};  // fix-form-control-0140: where Link is set (LeadPlace of the form's place)
     std::uint64_t block_ = 0;  // the fake node's game block (kept: freed with the game; dropped when main_ changes)
     Pending pending_ = Pending::none;
     bool malloc_tried_ = false, placed_ = false, state_done_ = false;
