@@ -99,6 +99,11 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a mod's saved values list is served",
                      "[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: No answer code found in what you copied",
                      "[hos host] coop: puppet: P2 lift: our Link's lift would take it, but its game is known to refuse (carrying Pot): not left to the game, placed again (no rise, no ask)",
+                     "[hos host] coop: puppet: P2's real Player is taken out from under our thrown Link (it stood 1.13 m under it, 0.15 m flat): parked until the throw is over, its donor stands in (the game's throw is one speed, lost at once by a Link that stands on something)",
+                     "[hos host] coop: drops: P1#0x2ade188 Obj_Rupee_Green lost to P2#0xf6b875a, actor kept",
+                     "[hos host] coop: puppet: P66: Ocarina module 0x108a9ef5a8, user +0x40 0x108a9ef908 '' accessor 0x0 flags 0x2 fails the user check, back link 0x108a9ef658, its +0x8 0x108a9ef6a8 'Ocarina' accessor 0x108a65f908 passes the user check",
+                     "[hos host] coop: puppet: P66 shield 'Weapon_Shield_Deku_Look1_A': its slot holds nothing (the game's equip from our save, after ours on a new actor): worn again (gear-refused-0130)",
+                     "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it",
                      "[hos host] CRASH: [x1+00000] 00 11 22 33"]:
             self.assertFalse(pr.is_problem(line), line)
         for line in ["[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
@@ -118,6 +123,8 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: net: lost the link, no packets from the server for 10 s",
                      "[hos host] coop: lift: Pot has no Liftable, refused",
                      "[hos host] coop: owner: the owner's move for Pot was not taken",
+                     "[hos host] coop: puppet: P66: the Ocarina sound user is lost",
+                     "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved",
                      "[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)"]:
             self.assertTrue(pr.is_problem(line), line)
 
