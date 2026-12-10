@@ -131,6 +131,17 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     const bool kept = KeptNow();
     const bool member = (load || kept) ? true : IsMember(Read, x[0]);
     if (EventRunPlan(true, kind, site, member, load, kept) != Answer::refuse) return 0;
+    // Owner8 minimap: the game's system actors keep the game's pause (coop_event_run.h SystemActorName). An actor
+    // whose name cannot be read is refused as before (the walk's NPCs and enemies all have one).
+    if (std::string name; ReadActorName(Read, x[0], &name) && SystemActorName(name)) {
+        static std::mutex said_lock;
+        static std::set<std::string> said;
+        if (std::unique_lock lock(said_lock, std::try_to_lock); lock.owns_lock() && said.insert(name).second) {
+            Log("coop: event run: " + name + " keeps the game's pause (kind " + std::to_string(kind) +
+                ": a system actor; the HUD follows its event pause)");
+        }
+        return 0;
+    }
     refused = true;
     CoopEventShield::GateLive().store(true, std::memory_order_relaxed);
     CoopEventRefused::TheSet().Add(x[0]);  // phase 3: this actor is no part of the event (it follows its owner)

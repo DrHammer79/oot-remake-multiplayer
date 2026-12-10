@@ -41,6 +41,8 @@ inline constexpr std::uint64_t kEventSlots[4] = {0x10, 0x48, 0x80, 0xb8};
 // from data (0x80b29c7c, 0x82ebcae0, 0x81149838, 0x802e8a20, 0x82dda294, 0x83af3d80, the AI OneShotRequestPauseOwn
 // 0x8293e9a8; reports/review-pause-run-v2-p2.md note 1) and are not proven never to pass 4.
 inline constexpr std::uint64_t kHideThoroughlySite = 0x80bae068 - 0x80020000;  // 0xb8e068
+// The actor's name: a char* at actor +0x260 (lichii/hook/coop_drops.cpp kActorName, coop_dbno_body.h kActorNameText).
+inline constexpr std::uint64_t kActorNameText = 0x260;
 }  // namespace addr
 
 // The pause kinds (bit kind + 10 of actor +0x30). Refused (for non-members, in force): 0 the event's non-member walk
@@ -88,6 +90,17 @@ constexpr Answer EventRunPlan(bool in_force, std::uint32_t kind, std::uint64_t s
 }
 
 using ReadFn = std::function<bool(std::uint64_t, void*, std::size_t)>;
+
+// Owner8 minimap (fix-owner8-minimap-3): the game's system actors (romfs Pack/Actor/*SystemActor: UISystemActor,
+// GameSystemActor, EventSystemActor, SoundSystemActor, PouchSystemActor, ChallengeSystemActor, TerrainSystemActor,
+// SupplyItemResetSystemActor, DevelopEventSystemActor) have no body in the world: their kind-0 pause is how the game's
+// systems follow an event (the HUD's minimap waits at alpha 0 for the event's end and fades in at its un-pause:
+// MapMenu_00's N_EventEndIn_00, anim EventEndIn, screen +0x348). A refused pause leaves the un-pause a no-op, so the
+// minimap never faded in after a save's DefaultBootEvent (owner8 g1/g2: 10972 refusals, root N_MiniMap_00 alpha with
+// parents 0 all session). They always keep the game's pause, as members do.
+bool SystemActorName(std::string_view actor_name);
+// The actor's name (addr::kActorNameText) into *name; false when it cannot be read.
+bool ReadActorName(const ReadFn& read, std::uint64_t actor, std::string* name);
 
 // Whether the actor is in an event (the game's own test, addr above). A read that fails = not known = a member (the
 // game's pause applies: never refuse on a wrong read).
