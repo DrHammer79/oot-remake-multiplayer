@@ -44,6 +44,10 @@
 namespace CoopPuppet {
 
 namespace {
+// The kinds of the Director's seen keys (CoopSeen::Key).
+constexpr std::uint32_t kSeenNote = 1;
+constexpr std::uint32_t kSeenActivity = 2;
+
 std::atomic<FairyOf>& TheFairyOf() {
     static std::atomic<FairyOf> of{nullptr};
     return of;
@@ -1509,7 +1513,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 if (anim_ && their != slot.their_anim) {
                     Say("P" + std::to_string(slot.number) + " their command '" + their + "'");
                 }
+                const std::uint8_t seen_player = SeenPlayer(slot);
+                if (seen_player != 0 && their != slot.their_anim && !their.empty() && t->show != Show::hide &&
+                    seen_.First(CoopSeen::Key(seen_player, kSeenActivity, CoopSeen::Hash(their)))) {
+                    Seen(CoopSeen::Activity(seen_player, their));  // once per command per player
+                }
                 slot.their_anim = their;
+                const bool was_held = slot.ocarina_hand.Held();
                 const std::string hand = slot.ocarina_hand.Step(
                     [&guest](std::uint64_t a) -> std::optional<std::uint64_t> {
                         std::uint64_t w = 0;
@@ -1521,6 +1531,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         CoopOcarina::HandBind::Playing(their.empty() ? slot.anim_name : their));
                 if (!hand.empty()) {
                     Say("P" + std::to_string(slot.number) + " " + hand + " ('" + their + "')");
+                }
+                if (seen_player != 0 && !was_held && slot.ocarina_hand.Held()) {
+                    Seen(CoopSeen::OcarinaHand(seen_player));
+                } else if (seen_player != 0 && was_held && !slot.ocarina_hand.Held()) {
+                    // Put away: the next play logs its notes again.
+                    for (std::uint64_t note = 0; note < 32; ++note) {
+                        seen_.Forget(CoopSeen::Key(seen_player, kSeenNote, note));
+                    }
                 }
             }
             break;
@@ -1667,6 +1685,20 @@ void Director::NoCopyFrame(std::uint32_t live, std::uint64_t now_ms) {
         }
     }
     no_copy_mask_.store(mask, std::memory_order_relaxed);
+}
+
+// A seen line for the slot's tunic and boots when they (or its age) changed since the last one.
+void Director::SeenGear(Slot& slot) {
+    const std::uint8_t player = SeenPlayer(slot);
+    if (player == 0 || (slot.equip_index != kGearArmor && slot.equip_index != kGearBoots)) return;
+    const bool adult = CoopPuppetBody::AdultName(slot.actor_name);
+    const std::string tunic = slot.worn[kGearArmor].empty() ? "none" : slot.worn[kGearArmor];
+    const std::string boots = slot.worn[kGearBoots].empty() ? "none" : slot.worn[kGearBoots];
+    std::uint64_t key = CoopSeen::Hash(tunic + "|" + boots + (adult ? "|adult" : "|child"));
+    if (key == 0) key = 1;
+    if (key == slot.seen_gear) return;
+    slot.seen_gear = key;
+    Seen(CoopSeen::Gear(player, adult, tunic, boots));
 }
 
 void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) {
@@ -1849,6 +1881,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.head_show = (result & 0xff) != 0 && ShowHeadArmor();   // then shown (#91)
             slot.head_hair_back = false;   // (the show call moves the hair for the new piece)
         }
+        SeenGear(slot);
         break;
     case Pending::unequip: {
         const std::size_t i = slot.equip_index;
@@ -1862,6 +1895,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                 slot.head_hair_back = slot.head_shown;   // the hair as without a mask (#91)
                 slot.head_shown = false;
             }
+            SeenGear(slot);
         } else {
             // Refused: the next Equip makes the puppet again without it.
             Say(who + " takes off " + kGearNames[i] + " '" + slot.worn[i] +
@@ -1949,9 +1983,17 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         slot.self_throw_kind = 0;
         if (result != 0) ReadValue(guest, result, slot.self_throw_kind);
         break;
-    case Pending::sound:
+    case Pending::sound: {
+        // (this path starts only the Ocarina notes, t.ocarina: their other sounds are Pending::link_sound)
+        const bool emitted = slot.sound.pending == CoopPuppetSound::State::Step::emit;
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
+        const std::uint8_t player = SeenPlayer(slot);
+        if (emitted && player != 0 && slot.sound.sounding != 0 &&
+            seen_.First(CoopSeen::Key(player, kSeenNote, slot.sound.sounding))) {
+            Seen(CoopSeen::OcarinaNote(slot.sound.sounding, player));  // once per note per hold
+        }
         break;
+    }
     case Pending::flame:
         CoopPuppetFlame::Finish(slot.flame, result, who, [this](const std::string& line) { Say(line); });
         break;
@@ -8250,6 +8292,8 @@ std::unique_ptr<Planner> g_planner;  // the present thread only
 std::mutex g_formed_mutex;
 std::set<std::uint8_t> g_formed;      // (g_formed_mutex)
 std::set<std::uint8_t> g_formed_said;  // the present thread only
+// Seen lines (#86): why each remote player was last hidden or held here ("" shown). The present thread only.
+std::map<std::uint8_t, std::string> g_seen_away;
 
 // Each remote player's newest animation, from the network thread.
 struct Received {
@@ -9017,6 +9061,33 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             g_director->Note("form copy: player " + std::to_string(n) + " shown again (their form's copy is gone)");
             return true;
         });
+    }
+    {
+        // Seen lines (#86): a player hidden for being in another area or for our cutscene, held for theirs, and
+        // shown again, as the Planner decided it (coop::host::visibility, the targets' show). Never while either
+        // scene is unknown (a load) or the player has no target yet; no "shown" when one first appears.
+        std::set<std::uint8_t> present;
+        for (const auto& r : remotes) {
+            if (r.number == 0 || r.number >= kDonorBase) continue;
+            present.insert(r.number);
+            if (!scene || scene->empty() || !r.scene || r.scene->empty()) continue;
+            std::string why;  // "": shown
+            if (!coop::host::same_place(std::optional<std::string_view>(*scene),
+                                        std::optional<std::string_view>(*r.scene))) {
+                why = "other area";
+            } else {
+                const auto t = std::find_if(input.targets.begin(), input.targets.end(),
+                                            [&](const Target& t) { return t.number == r.number; });
+                if (t == input.targets.end()) continue;  // (faded out or not planned yet: no change)
+                why = t->show == Show::hide ? "our cutscene" : t->show == Show::hold ? "their cutscene" : "";
+            }
+            const auto it = g_seen_away.find(r.number);
+            const std::string line =
+                CoopSeen::HideChange(it != g_seen_away.end() ? &it->second : nullptr, why, r.number);
+            g_seen_away[r.number] = why;
+            if (!line.empty()) g_director->Seen(line);
+        }
+        std::erase_if(g_seen_away, [&](const auto& e) { return !present.contains(e.first); });  // left: no line
     }
     input.made_ms = now_ms;
     StampDrawing(input, now_ms);

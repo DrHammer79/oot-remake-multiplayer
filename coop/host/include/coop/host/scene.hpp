@@ -60,7 +60,9 @@ inline bool in_cutscene(std::uint8_t status_flags) {
 // command in their main slot (PlayerSample field 7; docs/puppet.md, "Cases").
 // The names are the commands in AS/Player_Child and Player_Adult (romfs,
 // read 2026-11-09); that slot 0 plays them by these names is seen for
-// "Wait", "Walk", "Run" and "EvtWait", not yet for these.
+// "Wait", "Walk", "Run" and "EvtWait", not yet for these. The game that draws
+// a puppet logs "coop: seen: p<n> activity <name>" once per name (coop_seen.h),
+// and tools/seen_check.py lists the new names a player log proves.
 enum class Activity : std::uint8_t {
   none,
   riding,   // on a horse: "HorseMove", "HorseRide", "Evt_Horse_Talk_N", ...

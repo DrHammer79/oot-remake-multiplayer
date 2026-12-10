@@ -4,6 +4,7 @@
 #include <cstdio>  // std::snprintf (TurnLine)
 #include "coop/protocol/animation_words.hpp"
 #include "coop_core_switches.h"
+#include "coop_seen.h"
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
@@ -2728,6 +2729,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         if (b.seen_us == 0 && animation == kWebBurn) {
                             b.seen_us = now_us;
                             notes_.emplace_back(s.name + ": burns here");
+                            if (s.name.find("SpiderWebParts_") == std::string::npos) {
+                                notes_.emplace_back(CoopSeen::Web(s.name));  // proof line (#177), once per web
+                            }
                         }
                         if (b.seen_us != 0 ? now_us - b.seen_us < kWebBurnUs
                                            : now_us - b.since_us < kWebBurnTryUs) {
