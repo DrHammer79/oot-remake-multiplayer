@@ -451,6 +451,10 @@ if ([Environment]::UserInteractive) {
     $w = Read-ProblemNote $null 1 5
     Check ($null -eq $w -and ((Get-Date) - $t0).TotalSeconds -lt 15) 'the real window: empty, it closes itself (skip)'
 }
+# Auto-send only from a kit whose version line holds a release tag
+foreach ($c in @(@('v0.14.1', $true), @('v0.14.1-rc2', $true), @('Squadala kit v0.14.1', $true), @('lane-0141', $false), @('', $false), @('v0.14', $false))) {
+    Check ((Test-ProblemReleaseVersion $c[0]) -eq $c[1]) "version '$($c[0])' sends by itself: $($c[1])"
+}
 
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }

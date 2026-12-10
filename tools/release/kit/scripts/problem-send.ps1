@@ -557,6 +557,10 @@ function Send-ProblemQueue([string]$Kit, [string]$Url = (Get-ProblemSendUrl $Kit
     $results
 }
 
+# A kit sends by itself only when its VERSION.txt line holds a release tag (v0.14.1, v0.14.1-rc2): a dev/test build
+# ('lane-0141', no version) writes its local report and sends nothing (problem-report.cmd -Now by hand still can).
+function Test-ProblemReleaseVersion([string]$Version) { return [bool]($Version -match '(?<![\w.])v\d+\.\d+\.\d+(?!\.\d)') }
+
 # The report of the sessions since the last one (problem-report.ps1's New-ProblemReport, which also writes its
 # coop-report-<date>.zip as before) and the new crash records, queued as logs\problem-send\<date>-<id>.zip. Returns the
 # queued zip or $null (a quiet session: nothing). $Logs, $GameDirs: tests.
@@ -834,7 +838,7 @@ if ($Turn) {
 }
 
 if ($Watch) {
-    if ($sendState.send -ne 'on') { return }
+    if ($sendState.send -ne 'on' -or -not (Test-ProblemReleaseVersion $version)) { return }
     $p = Get-Process -Id $Watch -ErrorAction SilentlyContinue
     if (-not $p) { return }
     $started = 0
@@ -842,6 +846,8 @@ if ($Watch) {
     Start-ProblemSendHidden @('-AfterGame', '-GamePid', "$Watch", '-GameStart', "$started")
     return
 }
+
+if (($AfterGame -or $SendPending) -and -not (Test-ProblemReleaseVersion $version)) { return }   # a dev/test kit sends nothing by itself
 
 if ($AfterGame) {
     # Wait for this game (the same process: its start time too, as a process id is reused) to close, a crash too.
@@ -882,7 +888,7 @@ if ($AtStart) {
         if ($yes) { Write-Host 'Sending is on. scripts\problem-report.cmd off turns it off.' }
         else { Write-Host 'Not sent. scripts\problem-report.cmd send turns sending on later.' }
     }
-    if ($sendState.send -ne 'on') {
+    if ($sendState.send -ne 'on' -or -not (Test-ProblemReleaseVersion $version)) {   # (a dev/test kit: the local report only)
         & (Join-Path $PSScriptRoot 'problem-report.ps1') -AtStart
         return
     }
