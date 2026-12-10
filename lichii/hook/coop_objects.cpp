@@ -4821,6 +4821,7 @@ private:
         }
         std::vector<coop::protocol::SwitchState> out;
         std::vector<std::string> notes;
+        CoopSwitchShare::TheSharer().SetsPlugs(switch_share_mode_ == 1);  // issue 194: no re-pulse in probe mode
         const auto holds = CoopSwitchShare::TheSharer().Tick(scene, seen, !sync_.OthersHere(server_now_us).empty(),
                                                              sync_.Self(), SteadyNowMs(), out, notes, switch_away_);
         for (auto& m : out) {
