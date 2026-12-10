@@ -22,6 +22,9 @@
 # left for the next start from a terminal, and a game that is not built yet is said in a dialog.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# The kit's layout: KIT_TOP is the kit folder (start-squadala.sh, collect-logs.sh, Tools/, "Squadala files"), KIT its
+# "Squadala files" (an older kit: both the same folder).
+. "$(dirname "${BASH_SOURCE[0]}")/kit-layout.sh"
 
 no_update=0 pack_only=0 build_args=()
 # A restart from the game's menu (rows 472 + 473, reports/design-restart-472.md; the game's host/hos_relaunch.c, patch
@@ -56,6 +59,10 @@ while (($#)); do
     esac
     shift
 done
+
+# A new zip unzipped over an older kit, or an update that stopped half-way: the folder is tidied first (kit-layout.sh;
+# the player's data/game, saves, settings and logs move into "Squadala files", nothing of theirs is deleted).
+[[ $KIT == "$KIT_TOP" ]] || kit_layout_tidy_at_start "$KIT_TOP"
 
 # Without a terminal, what is said goes to data/logs/start.log too.
 mkdir -p "$LOGS" 2>/dev/null || true
@@ -150,7 +157,7 @@ if ((!no_update)) && [[ $mode != no ]] && [[ -z ${OOT_COOP_NO_UPDATE-} ]]; then
                 bash "$KIT/scripts/update.sh" --launch
                 code=$?
                 set -e
-                ((code == 3)) && exec bash "$KIT/start-squadala.sh" --no-update "${build_args[@]}"
+                ((code == 3)) && exec bash "$KIT_TOP/start-squadala.sh" --no-update "${build_args[@]}"
                 ((code == 0)) || warn 'the update did not finish (said why above); starting this version.'
             fi ;;
         'failed '*) warn "no update check this time (${status#failed })." ;;
@@ -165,17 +172,17 @@ kit_menu_entry() {
     entry=$apps/oot-coop.desktop
     # (written again when it starts another kit or still has its name up to v0.11.3, "OoT Co-op")
     if [[ -d $(dirname "$apps") && -z ${OOT_COOP_NO_SHORTCUT-} ]] &&
-        { ! grep -qF -- "$KIT/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null; }; then
+        { ! grep -qF -- "$KIT_TOP/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null; }; then
         mkdir -p "$apps"
         # (the desktop entry spec: inside "...", \ " ` $ are escaped with a backslash)
-        q=${KIT//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
+        q=${KIT_TOP//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
         {
             echo '[Desktop Entry]'
             echo 'Type=Application'
             echo 'Name=Squadala'
             echo 'Comment=Ocarina of Time co-op on Longshot: host or join in the game'
             echo "Exec=bash \"$q/start-squadala.sh\""
-            echo "Path=$KIT"
+            echo "Path=$KIT_TOP"
             [[ -f $1 ]] && echo "Icon=$1"
             echo "StartupWMClass=squadala"
             echo 'Terminal=false'
@@ -245,7 +252,7 @@ kit_run_game() {
         exec 9>&-
         cd "$KIT"
         export SQUADALA_RESTART=1   # (squadala_shader_retry: no shader retry on a restart from the game)
-        exec bash "$KIT/start-squadala.sh" "${restart_args[@]}"
+        exec bash "$KIT_TOP/start-squadala.sh" "${restart_args[@]}"
     fi
     exit "$code"
 }
