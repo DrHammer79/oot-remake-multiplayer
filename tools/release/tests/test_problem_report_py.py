@@ -90,11 +90,32 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: host: refused a connection, reason 11",
                      "[hos host] warning: coop: flags: a load window open for 12 s (title menu up: yes)",
                      "[hos host] CRASH:   x0 0000000000000001 x1 0000000000000002",
+                     "[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: the router drops it by itself within 60 minutes",
+                     "[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit []",
+                     "[hos host] coop: lift: P2's copy is left to our Link's lift (carrying Pot), not asked: asked already in this lift (refused or ended)",
+                     "[hos host] coop: drops: P2 Rupee lost, actor deleted",
+                     "[hos host] coop: puppet: P2: create refused 10 times; trying again every 5 s",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a randomizer seed is served (its placements may hold other items)",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: a mod's saved values list is served",
+                     "[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: No answer code found in what you copied",
+                     "[hos host] coop: puppet: P2 lift: our Link's lift would take it, but its game is known to refuse (carrying Pot): not left to the game, placed again (no rise, no ask)",
+                     "[hos host] coop: puppet: P2's real Player is taken out from under our thrown Link (it stood 1.13 m under it, 0.15 m flat): parked until the throw is over, its donor stands in (the game's throw is one speed, lost at once by a Link that stands on something)",
+                     "[hos host] coop: drops: P1#0x2ade188 Obj_Rupee_Green lost to P2#0xf6b875a, actor kept",
+                     "[hos host] coop: puppet: P66: Ocarina module 0x108a9ef5a8, user +0x40 0x108a9ef908 '' accessor 0x0 flags 0x2 fails the user check, back link 0x108a9ef658, its +0x8 0x108a9ef6a8 'Ocarina' accessor 0x108a65f908 passes the user check",
+                     "[hos host] coop: puppet: P66 shield 'Weapon_Shield_Deku_Look1_A': its slot holds nothing (the game's equip from our save, after ours on a new actor): worn again (gear-refused-0130)",
+                     "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: holds 42fec1154304d300 here (a pointer or two floats), 42dd6b2ec225545d not written over it",
                      "[hos host] CRASH: [x1+00000] 00 11 22 33"]:
             self.assertFalse(pr.is_problem(line), line)
-        for line in ["[hos host] coop: puppet: P2 real Player's poses, last 60 frames: 60 seen, 5 refused",
+        for line in ["[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
+                     "[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 1 did not start; restart asked [], restarted [], lost [], not refit []",
+                     "[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit []",
+                     "[hos host] coop: multiplayer tab: local co-op: launcher: 2 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit []: the launcher failed",
+                     "[hos host] coop: puppet: P2: create refused (most often the game does not know Octorok: no row); trying again each second",
+                     "[hos host] coop: puppet: P2 real Player's poses, last 60 frames: 60 seen, 5 refused",
                      "[hos host] warning: coop: flags: a load window open for 12 s (title menu up: no)",
                      "[hos host] warning: coop: flags: a load window open for 12 s",
+                     "[hos host] coop: hearts: save check: MaxLife 12 expected 14 (a b) -> refused: no one-time list with heart lines",
+                     "[hos host] coop: multiplayer tab: host: a pasted answer code was not taken: it could not be used",
                      "[hos host] CRASH: exception 0xc0000005 (read 0x8) at longshot.exe+0x1a2b3c",
                      "[hos host] CRASH: guest backtrace 0x1 0x2",
                      "[hos host] CRASH: host backtrace longshot.exe+0x10",
@@ -102,6 +123,8 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: net: lost the link, no packets from the server for 10 s",
                      "[hos host] coop: lift: Pot has no Liftable, refused",
                      "[hos host] coop: owner: the owner's move for Pot was not taken",
+                     "[hos host] coop: puppet: P66: the Ocarina sound user is lost",
+                     "[hos host] coop: world: efdc0a94a9a0cc67 sign word c+0x268+0x98 not written: the component moved",
                      "[hos host] coop: pvp native: the client refused to send message type 12 (1 so far)"]:
             self.assertTrue(pr.is_problem(line), line)
 
@@ -316,6 +339,29 @@ class Kit(unittest.TestCase):
         sent = (self.game / "bug-reports" / "coop-sent.txt").read_text().split()
         self.assertEqual(sorted(sent), ["crash-20261121T180000Z.txt", "crash-20261121T190000Z-12-1.txt"])
         self.assertEqual(list(self.kit.send_dir.glob("*.crashes")), [])
+
+    def test_stuck_record_sent_with_its_missing_files(self):
+        # fix-stuck-load-0141: the module's stuck-load record (coop-stuck beside pending) goes as a record, with
+        # Longshot's 'fs: ... not found' lines of that load only.
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.5.txt", "5" * 32, [
+            "[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        stuck = self.game / "bug-reports" / "coop-stuck"
+        stuck.mkdir(parents=True, exist_ok=True)
+        (stuck / "stuck-20261121T200000Z.txt").write_text("a scene load has run 120 s at /home/testuser/x\n")
+        z = self.add([log])
+        files = zip_text(z)
+        rec = files["crash-record-1.txt"]
+        self.assertTrue(rec.startswith("stuck-20261121T200000Z.txt"))
+        self.assertIn("/home/<user>/x", rec)
+        self.assertIn("not found' lines of that load: 1", rec)
+        self.assertIn("Mt_Missing_Alb", rec)
+        self.assertNotIn("Before_Alb", rec)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        self.assertIsNone(self.add([log]))
 
     def test_name_before_join(self):
         log = self.log("longshot_log.4.txt", "4" * 32, [

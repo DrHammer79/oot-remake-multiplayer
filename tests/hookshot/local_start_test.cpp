@@ -187,6 +187,27 @@ TEST_CASE("local start: row R2: the launcher's new answer keys, read by name") {
     CHECK(ParseResult("started=1,2\n")->started == std::vector<int>{2});
 }
 
+TEST_CASE("local start: rows 557/562: the launcher's working line, and the wait counts silence") {
+    CHECK(ParseWorking("working=Starting game 2...\r\n") == std::optional<std::string>("Starting game 2..."));
+    CHECK_FALSE(ParseWorking(""));                                   // (nothing yet)
+    CHECK_FALSE(ParseWorking("started=2\r\nworking=Starting game 2...\r\n"));   // (the answer is there)
+    CHECK_FALSE(ParseResult("working=Starting game 2...\r\n"));   // (to ParseResult, an older module's too, no answer)
+    const auto cut = ParseWorking("working=" + std::string(80, 'x') + "\n");
+    REQUIRE(cut);
+    CHECK(cut->size() == kWorkingChars);
+    // the launcher's process gone with no answer: did not answer, at once
+    CHECK(WaitVerdict(1000, 0, Launcher::kEnded) == Waited::kGone);
+    // still running: a long silence is fine (a first start of game 2 waits up to 120 s for its window alone)
+    CHECK(WaitVerdict(kAnswerMs + 1, 0, Launcher::kRunning) == Waited::kWait);
+    CHECK(WaitVerdict(kHungMs + 1, 0, Launcher::kRunning) == Waited::kSilent);
+    CHECK(WaitVerdict(kHungMs + 500, 1000, Launcher::kRunning) == Waited::kWait);   // (counted from the last word)
+    // not watched: the shorter silence
+    CHECK(WaitVerdict(kAnswerMs, 0, Launcher::kUnknown) == Waited::kWait);
+    CHECK(WaitVerdict(kAnswerMs + 1, 0, Launcher::kUnknown) == Waited::kSilent);
+    CHECK(WaitVerdict(0, 5000, Launcher::kUnknown) == Waited::kWait);   // (a clock behind the last word)
+    CHECK(kAnswerMs > 120000);   // (longer than any one wait of the kit's, which may have no working line between)
+}
+
 TEST_CASE("local start: row R2: the note's order and every line within 46 letters") {
     const auto note = [](const char* text) { return ResultNote(*ParseResult(text)); };
     // lost > failed > ask > restarted (+started) > started > notrefit > placed
