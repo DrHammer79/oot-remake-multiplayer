@@ -1628,6 +1628,9 @@ public:
     std::vector<std::pair<std::uint64_t, coop::protocol::BossShots>> BossShotsIn() const;
     // The actors of the enemies we own, with their names (for the test drive).
     std::vector<std::pair<std::uint64_t, std::string>> Owned() const;
+    // design-enemy-status-looks P0: whether the object at `address` is ours (true), another player's (false), or has
+    // no owner / is not known (nullopt). Two map finds.
+    std::optional<bool> Ours(std::uint64_t address) const;
     // Sync digest (coop_digest.h): every shared object we hold (owner known), once per id, by id: name, owner,
     // epoch, life, max, dead; for a copy also local.owner_life, its owner's last life as its samples said.
     std::vector<CoopDigest::Entry> DigestEntries() const;

@@ -62,6 +62,7 @@
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
+#include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_actor_events.h"
@@ -3028,6 +3029,7 @@ public:
             life_given_.clear();
             step_hits_.clear();
             boss_hit_ids_.clear();  // (actors of the scene before; an address reused here starts fresh)
+            status_probe_.Forget();  // design-enemy-status-looks P0a (the same)
             hit_lives_.clear();
             pvp_life_ = -1;  // (our Link of the scene before)
             pvp_watch_.Reset();
@@ -4306,7 +4308,7 @@ public:
         std::optional<s32> life;
     };
     std::vector<OwnMob> own_mobs_;
-    CoopColors::LookProbe look_probe_;  // design-enemy-sync phase 5 (N5): the frozen/burning/shocked looks' fields
+    CoopStatus::Probe status_probe_;  // design-enemy-status-looks P0a: the bodies' bad conditions, log only
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -4759,6 +4761,7 @@ private:
             block_retry_.clear();
             ForgetBosses();
             boss_hit_ids_.clear();
+            status_probe_.Forget();  // design-enemy-status-looks P0a
             hit_lives_.clear();
             pvp_life_ = -1;
             pvp_watch_.Reset();
@@ -5938,6 +5941,28 @@ private:
                     if (known.first == "Player_Child" || known.first == "Player_Adult") {
                         GiveDbno(r, a, value->first + 8, life,
                                  known.first == "Player_Adult");  // down but not out (coop_dbno_game.h)
+                        // design-enemy-status-looks P0a: our shown body's bad condition (our Link, and our form's
+                        // actor while we are formed), log only. U3: a formed player's hit on us shows here or not.
+                        ReaderGuest g(r);
+                        CoopStatus::Probe::BodyFacts f;
+                        f.name = known.first;
+                        f.side = "owner";
+                        if (life >= 0) f.life = life;
+                        for (const auto& line : status_probe_.Note(g, a, f)) {
+                            LOG_INFO(Core, "coop: objects: {}", line);
+                        }
+                        // Our form's actor is noted here only (the shared block below skips it), under its game
+                        // name (the walk's own name for that address), so the probe sees one name per address.
+                        if (const u64 form = CoopEnemyFormsGame::OurFormActor(); form != 0) {
+                            const std::string name = r.Name(form);
+                            CoopStatus::Probe::BodyFacts ff;
+                            ff.name = name;
+                            ff.side = "owner";
+                            ff.form = true;
+                            for (const auto& line : status_probe_.Note(g, form, ff)) {
+                                LOG_INFO(Core, "coop: objects: {}", line);
+                            }
+                        }
                     }
                     // On by default (=0 turns it off): a MaxLife raised by
                     // another player is put into the component the hearts are
@@ -6100,13 +6125,6 @@ private:
                 s.animation = PlaysByFrame(s.name)
                                   ? AnimationAt(r, a, 0, false, CoopNpcAnim::kSlotPlayFrame)
                                   : Animation(r, a);
-                {  // design-enemy-sync phase 5 (N5): where the frozen / burning / shocked looks live (log only)
-                    ReaderGuest g(r);
-                    for (const auto& line : look_probe_.Note(g, a, s.name, s.animation ? s.animation->name : "",
-                                                             CoopEvery::NowUs())) {
-                        LOG_INFO(Core, "coop: objects: {}", line);
-                    }
-                }
                 // Row 344: its model's stun look (a nut's, the boomerang's, the hookshot's blue), sent while not 0.
                 {
                     ReaderGuest g(r);
@@ -6139,6 +6157,22 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
+                // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
+                // form's actor is noted in the Link branch above (once a walk, one name), not here.
+                if (a != CoopEnemyFormsGame::OurFormActor()) {
+                    ReaderGuest g(r);
+                    const auto ours = sync_.Ours(a);
+                    const auto hit = boss_hit_ids_.find(a);
+                    CoopStatus::Probe::BodyFacts f;
+                    f.name = s.name;
+                    f.side = !ours ? "none" : *ours ? "owner" : "copy";
+                    f.slot0 = s.animation ? std::string_view(s.animation->name) : std::string_view{};
+                    f.life = life_read;
+                    if (hit != boss_hit_ids_.end()) f.hit = hit->second.print;
+                    for (const auto& line : status_probe_.Note(g, a, f)) {
+                        LOG_INFO(Core, "coop: objects: {}", line);
+                    }
+                }
                 // Row 138 (2)(7): whether our own hit took life (its life the walk before, and now).
                 bool own_hit_took_life = false;
                 {

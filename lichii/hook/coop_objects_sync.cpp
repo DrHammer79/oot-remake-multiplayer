@@ -1967,6 +1967,14 @@ std::vector<std::pair<std::uint64_t, std::string>> Sync::Owned() const {
     return out;
 }
 
+std::optional<bool> Sync::Ours(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    if (o == objects_.end()) return std::nullopt;
+    const auto owner = owners_.find(o->second.id);
+    if (owner == owners_.end() || owner->second.player == 0) return std::nullopt;
+    return owner->second.player == self_;
+}
+
 std::vector<CoopDigest::Entry> Sync::DigestEntries() const {
     std::map<proto::ObjectId, CoopDigest::Entry> by_id;
     for (const auto& [address, o] : objects_) {
