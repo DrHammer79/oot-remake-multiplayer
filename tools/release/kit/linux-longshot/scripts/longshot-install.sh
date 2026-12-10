@@ -874,10 +874,10 @@ squadala_stray_builders_say() {
 }
 
 # squadala_coop_said: what co-op did in a game, from its log lines (stdin): started (the module loaded), failed (it did not
-# load; its line says why), off (HOS_COOP=0), none (the game's own lines, "[hos ...]", but no co-op line: not a Squadala
+# load, lacks an export or stays off; its line says why), off (HOS_COOP=0), none (the game's own lines, "[hos ...]", but no co-op line: not a Squadala
 # game folder), nogame (no line of the game at all: it never started, or its log went elsewhere; nothing to tell from).
 squadala_coop_said() {
-    awk '/coop: .* did not load/ { f = 1 } /coop: module (loaded|found|started)/ { s = 1 } /coop: off/ { o = 1 } /\[hos / { g = 1 }
+    awk '/coop: .*(did not load|co-op off|stays off)/ { f = 1 } /coop: module (loaded|found|started)/ { s = 1 } /coop: off/ { o = 1 } /\[hos / { g = 1 }
          END { print f ? "failed" : s ? "started" : o ? "off" : g ? "none" : "nogame" }'
 }
 
@@ -897,7 +897,7 @@ squadala_coop_after_game() {
     printf '%s %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$state" >"$logs/coop-last-game.txt" 2>/dev/null || true
     case $state in
         failed)
-            why=$(printf '%s\n' "$text" | grep -m1 -o 'coop: .* did not load.*' || true)
+            why=$(printf '%s\n' "$text" | grep -m1 -o -E 'coop: .*(did not load|co-op off|stays off).*' || true)
             say "Co-op did not load in this game ($why). Send bash start-squadala.sh --logs with a problem report." ;;
         none)
             say "This game had no co-op (its log has no 'coop: module' line). Send bash start-squadala.sh --logs with a problem report." ;;
