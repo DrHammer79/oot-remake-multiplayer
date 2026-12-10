@@ -1002,9 +1002,13 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     // taken, as every other own ask of a copy) and the slot is free for it.
     const bool held_for_owner = !changed && node != 0 && OwnerMoveWaits(*e, ask_slot);
     if (held_for_owner) {
+        // (not Kept as skipped: the owner's next move replaces this repeat, so a hit's late moves must not bring it back)
         ++counts_.own_repeats_held;
+        e->own_last_verb[ask_slot] = ask_verb;
+        ++counts_.copy_skipped;
+        return true;
     }
-    if (!held_for_owner && !changed && node != 0 && e->put_action && e->put_action->slot == ask_slot &&
+    if (!changed && node != 0 && e->put_action && e->put_action->slot == ask_slot &&
         e->put_action->verb == ask_verb) {
         // Row 222: its own AI asks the owner's move on: the game runs it (see the header), with the owner's variation.
         // A start of its own (changed 1: the AI asks the move again after it ended) is skipped: only the owner's
