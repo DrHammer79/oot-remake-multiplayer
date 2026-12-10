@@ -58,6 +58,7 @@ add_executable(coop_tests
   lichii/puppet_test.cpp
   lichii/puppet_config_test.cpp
   lichii/manifest_cache_test.cpp
+  lichii/background_scan_test.cpp
   lichii/player_input_test.cpp
   lichii/native_guard_test.cpp
   lichii/cloth_test.cpp
