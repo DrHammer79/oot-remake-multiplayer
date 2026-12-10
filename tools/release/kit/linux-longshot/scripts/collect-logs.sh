@@ -60,13 +60,21 @@ for d in "${game_dirs[@]}"; do
     done
     if ((found > before)); then folders=$((folders + 1)); fi
 done
-for f in "$LOGS"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/copied/${f##*/}" && game_logs=$((game_logs + 1)); done
-pick "$coop_ini" game/coop.ini
-# (row 433: the game's own lines when started by start-squadala.sh, with or without a terminal: Longshot writes no
-# longshot_log.txt then, its output goes to game-output.log, so that is a game log too)
-for f in "$LOGS"/*.log; do
-    [[ -f $f ]] && pick "$f" "logs/${f##*/}" && [[ ${f##*/} == game-output*.log && -s $f ]] && game_logs=$((game_logs + 1))
+# The kit's log folder and, across the layout change (kit-layout.sh), the other one: the top's data/logs of a clean
+# kit not tidied yet, or "Squadala files/data/logs" of an old-layout kit (back from a clean one); the other's go under old/.
+other_logs=$KIT/Squadala\ files/data/logs
+[[ ${KIT##*/} == 'Squadala files' ]] && other_logs=$(dirname "$KIT")/data/logs
+for d in "$LOGS" "$other_logs"; do
+    sub=
+    [[ $d == "$LOGS" ]] || { [[ -d $d ]] || continue; sub=old/; }
+    for f in "$d"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/copied/$sub${f##*/}" && game_logs=$((game_logs + 1)); done
+    # (row 433: the game's own lines when started by start-squadala.sh, with or without a terminal: Longshot writes no
+    # longshot_log.txt then, its output goes to game-output.log, so that is a game log too)
+    for f in "$d"/*.log; do
+        [[ -f $f ]] && pick "$f" "logs/$sub${f##*/}" && [[ ${f##*/} == game-output*.log && -s $f ]] && game_logs=$((game_logs + 1))
+    done
 done
+pick "$coop_ini" game/coop.ini
 pick "$KIT/VERSION.txt" VERSION.txt
 pick "$DATA/coop-options.ini" coop-options.ini
 pick "$GAME/mods/contents/0400486024DEC000/coop-puppet/coop_puppet.json" game/coop_puppet.json

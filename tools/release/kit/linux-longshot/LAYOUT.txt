@@ -1,0 +1,2 @@
+# The Linux kit layout make_kit_linux.sh builds (design-kit-cleanup K6): clean, or old for the Linux bridge.
+layout=clean

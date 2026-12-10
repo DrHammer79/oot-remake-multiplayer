@@ -493,6 +493,16 @@ if ((cross)); then
 elif [[ -n $NEW_PFX ]]; then
     kit_layout_move "$TOP" update || restore   # (a clean kit whose top still has old items)
 fi
+# Going back, the version put back is in this kit's previous/: the move above took it along (home <-> top).
+if [[ ! -d $new ]]; then
+    case $new in
+        "$TOP/$KIT_HOME_NAME/"*) moved=$TOP/${new#"$TOP/$KIT_HOME_NAME/"} ;;
+        "$TOP/"*) moved=$TOP/$KIT_HOME_NAME/${new#"$TOP/"} ;;
+        *) moved= ;;
+    esac
+    [[ -n $moved && -d $moved ]] || { echo "The version to put back is not in $PREV/ any more; nothing more was changed."; restore; }
+    new=$moved newroot=$(kit_root_of "$moved")
+fi
 opt=$NEWH/data/coop-options.ini
 if [[ -f $newroot/data/coop-options.ini ]]; then
     if [[ ! -f $opt ]]; then
