@@ -2892,3 +2892,85 @@ TEST_CASE("form control P1: hop and circle kinds are never headed, stopped at re
         CHECK(e.Drive().want == fd::Want::stop);
     }
 }
+
+TEST_CASE("form hearts: a form takes Link's own life and max, and gives what it lost back (fix-form-hp-swap-0141)") {
+    FormHearts h;
+    // Link 80 of 80 (20 hearts) becomes a Wolfos (the enemy's own 9 of 9): the form gets 80 of 80, not 9.
+    const auto want = h.Take(FormHearts::Pair{80, 80});
+    REQUIRE(want);
+    CHECK(want->life == 80);
+    CHECK(want->max == 80);
+    h.Held(true);
+    CHECK(h.Asked());
+    CHECK(h.Taken());
+    CHECK_FALSE(h.Take(FormHearts::Pair{80, 80}));  // once a form
+    CHECK_FALSE(h.Keep(80, 80));                      // the max held: nothing to write again
+    // Hit for 3 hearts as the form, then swap back: Link 80 -> 68.
+    CHECK(h.Back(68, false, 80, 80) == 68);
+    // No loss: no write.
+    CHECK_FALSE(h.Back(80, false, 80, 80));
+    // A death is Link's lethal loss, never a hand-back.
+    CHECK_FALSE(h.Back(0, true, 80, 80));
+    CHECK_FALSE(h.Back(5, true, 80, 80));
+    // Link healed by co-op while formed (life 80 -> 72 when taken, 76 now): the form's loss moves his life now.
+    FormHearts g;
+    REQUIRE(g.Take(FormHearts::Pair{72, 80}));
+    g.Held(true);
+    CHECK(g.Back(70, false, 76, 80) == 74);
+    CHECK(g.Back(80, false, 76, 80) == 80);  // clamped to his max
+    CHECK(g.Back(1, false, 20, 80) == 1);    // never 0 by a hand-back (the form lived)
+}
+
+TEST_CASE("form hearts: Link hurt keeps his hearts in the form, and a form after a form takes the hand-back") {
+    FormHearts a;
+    REQUIRE(a.Take(FormHearts::Pair{30, 80}));
+    a.Held(true);
+    const auto back = a.Back(22, false, 30, 80);
+    REQUIRE(back == 22);
+    FormHearts b;  // the next form starts from Link's 22
+    const auto want = b.Take(FormHearts::Pair{*back, 80});
+    REQUIRE(want);
+    CHECK(want->life == 22);
+    CHECK(want->max == 80);
+    // A life above the max (never seen) is cut to it.
+    FormHearts c;
+    CHECK(c.Take(FormHearts::Pair{90, 80})->life == 80);
+}
+
+TEST_CASE("form hearts: no Link pair or a refused write keeps the enemy's own life and gives nothing back") {
+    FormHearts h;
+    for (int i = 0; i + 1 < FormHearts::kTakeFrames; ++i) {
+        CHECK_FALSE(h.Take(std::nullopt));
+        CHECK_FALSE(h.Asked());
+    }
+    CHECK_FALSE(h.Take(std::nullopt));
+    CHECK(h.Asked());  // gave up
+    CHECK_FALSE(h.Taken());
+    CHECK_FALSE(h.Take(FormHearts::Pair{80, 80}));
+    CHECK_FALSE(h.Back(5, false, 80, 80));
+    FormHearts r;
+    REQUIRE(r.Take(FormHearts::Pair{80, 80}));
+    r.Held(false);
+    CHECK_FALSE(r.Taken());
+    CHECK_FALSE(r.Back(40, false, 80, 80));
+    CHECK_FALSE(r.Keep(9, 9));
+    // Link waits a few reads, then is read: taken.
+    FormHearts w;
+    CHECK_FALSE(w.Take(FormHearts::Pair{0, 80}));
+    REQUIRE(w.Take(FormHearts::Pair{48, 80}));
+}
+
+TEST_CASE("form hearts: the enemy's set-up writing its max again gets Link's pair again, a few times at most") {
+    FormHearts h;
+    REQUIRE(h.Take(FormHearts::Pair{80, 80}));
+    h.Held(true);
+    for (int i = 0; i < FormHearts::kKeepWrites; ++i) {
+        const auto again = h.Keep(9, 72);
+        REQUIRE(again);
+        CHECK(again->life == 72);
+        CHECK(again->max == 80);
+    }
+    CHECK_FALSE(h.Keep(9, 72));  // given up: the form keeps the game's
+    CHECK_FALSE(h.Taken());
+    CHECK_FALSE(h.Back(5, false, 80, 80));
+}
