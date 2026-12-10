@@ -208,7 +208,7 @@ kit_window_env() {
     export HOS_WINDOW_TITLE=$title HOS_WM_CLASS=squadala
 }
 
-# Not exec'd: once the game closes (a crash too), its problems are sent when the player said yes (problem_report.py
+# Not exec'd: once the game closes (a crash too), its problems are sent unless the player said no (problem_report.py
 # after-game-bg starts it on its own and returns at once; nothing waits for the upload).
 # 9>&-: the game and everything after it get no copy of the start lock's file (fd 9): a background report still running
 # after a restart from the game's menu would hold the lock, and the start after it would say "starting already".
@@ -244,6 +244,7 @@ kit_run_game() {
         if command -v flock >/dev/null 2>&1; then flock -u 9 2>/dev/null || true; fi
         exec 9>&-
         cd "$KIT"
+        export SQUADALA_RESTART=1   # (squadala_shader_retry: no shader retry on a restart from the game)
         exec bash "$KIT/start-squadala.sh" "${restart_args[@]}"
     fi
     exit "$code"
@@ -355,7 +356,7 @@ if [[ -n $py && -f $KIT/scripts/discord_status.py ]]; then
     "$py" -I -B "$KIT/scripts/discord_status.py" --options "$GAME/longshot_options.ini" --version-file "$KIT/VERSION.txt" 2>&1 |
         sed 's/^/  /' || true
 fi
-# Problem reports (scripts/problem_report.py, docs/problem-reports.md): asked once (No in 20 s; only with a terminal):
+# Problem reports (scripts/problem_report.py, docs/problem-reports.md): asked once (Yes in 20 s or without a terminal; n is no):
 # send the masked report of a game that had a co-op problem or a crash to the Squadala! team after it closes. With
 # yes, the sessions since the last report are queued and sent in the background. Never stops the start.
 if [[ -n $py && -f $KIT/scripts/problem_report.py ]]; then
