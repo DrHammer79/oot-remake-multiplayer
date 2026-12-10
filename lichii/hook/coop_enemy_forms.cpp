@@ -188,7 +188,10 @@ std::optional<Ask> Driver::AskOf(Button b, Dir dir, bool aimed) const {
         a = k.special;
         break;
     case Button::jump:
-        a = k.Hides() ? Ask{} : k.jump;
+        // fix-owner8-form-attacks: a jump that needs a target (class T) with none held: the kind's jump without one.
+        a = k.Hides()                                                              ? Ask{}
+            : k.jump.needs_target && !(kTargetSlotLive && aimed) && !k.jump_free.Empty() ? k.jump_free
+                                                                                   : k.jump;
         break;
     case Button::evade:
         switch (dir) {
