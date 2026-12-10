@@ -2003,17 +2003,24 @@ void RefreshFound(std::uint64_t now) {
     if (both) {
         for (const CoopLan::Heard& h : CoopLanNet::Games(now)) {
             const bool full = h.game.max > 0 && h.game.players >= h.game.max;
-            games.push_back({h.game.name + "'s game", full ? std::string("Full") : CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol == mine),
+            games.push_back({h.game.name + "'s game",
+                             full && h.game.protocol == mine
+                                 ? std::string("Full")
+                                 : CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol, mine),
                              h.address, h.game.port, CoopLan::Joinable(h, mine), h.game.name, h.game.players,
-                             h.game.max, h.game.protocol == mine, false, false});
+                             h.game.max, h.game.protocol == mine, false, false,
+                             CoopPauseTab::ListWhy(h.game.players, h.game.max, h.game.protocol, mine)});
         }
         for (const CoopRoomList::Room& r : CoopRoomList::Now().rooms) {
             const bool full = r.max > 0 && r.players >= r.max;
-            const std::string count = r.protocol != mine ? CoopI18n::Tr("Other version")
+            // (another version: which one it runs, row fix-join-rows-blocked; the player's report read "Other version"
+            // on every room as the list being broken)
+            const std::string count = r.protocol != mine ? CoopI18n::Tr(CoopPauseTab::ListValue(r.players, r.max, r.protocol, mine))
                                       : full             ? CoopI18n::Tr("Full")
                                       : std::to_string(r.players) + "/" + std::to_string(r.max);
             games.push_back({CoopPauseTab::ListName(r.host, r.room), count, r.room, 0, CoopRoomList::Joinable(r, mine),
-                             r.host, r.players, r.max, r.protocol == mine, r.is_public, true});
+                             r.host, r.players, r.max, r.protocol == mine, r.is_public, true,
+                             CoopPauseTab::ListWhy(r.players, r.max, r.protocol, mine)});
         }
         // (a run's screenshots, LICHII_COOP_TEST_TITLE_GAMES=1: three made-up rooms after the real ones, a public one,
         // one that asks a password and a full one, never joinable for real: their rooms are not on any relay)
@@ -2036,15 +2043,16 @@ void RefreshFound(std::uint64_t now) {
             // (the same words as the Lobby tab's and the pause tab's Public games: CoopRoomList::DetailText)
             games.push_back({CoopPauseTab::ListName(r.host, r.room), CoopI18n::Tr(CoopRoomList::DetailText(r, mine)),
                              r.room, 0, CoopRoomList::Joinable(r, mine), r.host, r.players, r.max, r.protocol == mine,
-                             r.is_public});
+                             r.is_public, false, CoopPauseTab::ListWhy(r.players, r.max, r.protocol, mine)});
         }
         state = rooms.state.empty() ? std::string() : CoopI18n::Tr(rooms.state);
     } else {
         for (const CoopLan::Heard& h : CoopLanNet::Games(now)) {
             games.push_back({h.game.name + "'s game" + (h.game.room.empty() ? "" : " (" + h.game.room + ")"),
-                             CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol == mine), h.address,
+                             CoopPauseTab::ListValue(h.game.players, h.game.max, h.game.protocol, mine), h.address,
                              h.game.port, CoopLan::Joinable(h, mine), h.game.name, h.game.players, h.game.max,
-                             h.game.protocol == mine, false});
+                             h.game.protocol == mine, false, false,
+                             CoopPauseTab::ListWhy(h.game.players, h.game.max, h.game.protocol, mine)});
         }
     }
     g_menu.SetFound(std::move(games), std::move(state));
