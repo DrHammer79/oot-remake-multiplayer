@@ -1445,7 +1445,7 @@ void FakeMenuWant() { ++g_menu_wants; }
 }  // namespace
 
 // v4 never read the want above (no hos_coop_menu tabs there): the button made its sound and nothing opened. Patch-v4
-// 0034 hands the module the game's game_insert_menu_show through host_sym; the module calls it when it is there.
+// 0045 hands the module the game's game_insert_menu_show through host_sym; the module calls it when it is there.
 TEST_CASE("hookshot: Longshot Settings on v4 opens the Insert menu through host_sym (patches-v4 0045)") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0045-coop-v4-longshot-menu.patch");
     CHECK(patch.find("+    {\"game_insert_menu_show\", (void *)game_insert_menu_show},") != std::string::npos);
