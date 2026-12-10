@@ -118,6 +118,15 @@ struct Harness {
     return config;
   }
 
+  // Lets the clock run, ticking every 250 ms as the rules do.
+  void run(std::uint64_t us) {
+    for (std::uint64_t t = 0; t < us; t += 250'000) {
+      now += 250'000;
+      session.tick(now);
+      collect();
+    }
+  }
+
   void collect() {
     for (Action& a : session.take_actions()) {
       if (auto* s = std::get_if<SendAction>(&a)) {
@@ -2707,15 +2716,6 @@ struct OwnerHarness : Harness {
 
   void stand(ConnectionId id, float x) {
     receive(id, standing("Field", x), kChannelPlayerSamples);
-  }
-
-  // Lets the clock run, ticking every 250 ms as the rules do.
-  void run(std::uint64_t us) {
-    for (std::uint64_t t = 0; t < us; t += 250'000) {
-      now += 250'000;
-      session.tick(now);
-      collect();
-    }
   }
 
   std::size_t asks() const { return messages_to<HandoverAsk>(*this, 1).size(); }
@@ -7709,7 +7709,7 @@ TEST_CASE("boss scene: relayed to everyone else with the sender's number") {
 
 TEST_CASE("bsc-scenes-ledger: one boss end line per fight, a missing line per player that lacks a scene") {
   std::vector<std::string> lines;
-  SessionConfig config;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
   Harness h(config);
   h.join(1, "Link");
@@ -7753,7 +7753,7 @@ TEST_CASE("bsc-scenes-ledger: one boss end line per fight, a missing line per pl
 
 TEST_CASE("bsc-scenes-ledger: a solo fight logs no boss end line") {
   std::vector<std::string> lines;
-  SessionConfig config;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
   Harness h(config);
   h.join(1, "Link");
@@ -7766,7 +7766,7 @@ TEST_CASE("bsc-scenes-ledger: a solo fight logs no boss end line") {
 
 TEST_CASE("bsc-scenes-ledger: no boss room (Ganon): outro alone judged, a player who left is no one missing") {
   std::vector<std::string> lines;
-  SessionConfig config;
+  SessionConfig config = quiet_config();  // players stay while the clock runs
   config.log = [&lines](const std::string& line) { lines.push_back(line); };
   Harness h(config);
   h.join(1, "Link");
