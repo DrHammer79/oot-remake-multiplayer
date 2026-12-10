@@ -57,6 +57,7 @@
 #include "hos_coop_event_veto.h"
 #include "hos_coop_kill_count.h"
 #include "hos_coop_navi_pos.h"
+#include "hos_coop_navi_pick.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -66,6 +67,7 @@
 #include "coop_game_setting.h"
 #include "coop_i18n.h"
 #include "coop_boss_orders.h"
+#include "coop_navi_pos.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
 
@@ -1735,6 +1737,39 @@ TEST_CASE("hookshot: the game's kill count add (patch 0070, form-unlock-counts 2
     CHECK(branch.find("CoopKillGate::Line(") != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_KILL_COUNT", to) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_KILL_COUNT)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: Navi's own pick (patch 0086, fix-navi-swap-0140-2) is one row after 0075's, only her refill call") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0086-coop-navi-pick.patch");
+    CHECK(NewFile(patch, "host/hos_coop_navi_pick.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_navi_pick.h"));
+    // main+0xbc3e0's first words, from dump/main.plain (text at file offset 0x100): pacibsp; stp x29, x30, [sp, #-0x40]!;
+    // stp x24, x23, [sp, #0x10]; stp x22, x21, [sp, #0x20]; stp x20, x19, [sp, #0x30]; mov x29, sp.
+    CHECK(patch.find("+    (48, 0xbc3e0, (0xd503237f, 0xa9bc7bfd, 0xa9015ff8, 0xa90257f6, 0xa9034ff4, 0x910003fd)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (47, 0x467340,") != std::string::npos);  // after 0075's row 47
+    CHECK(HOS_COOP_WRAP_NAVI_PICK == 48);  // 47 (0075) taken; in the hello's 64 bits
+    // The call site: main+0x498070 is bl main+0xbc3e0 (97f090dc), so the return address is main+0x498074.
+    CHECK(CoopNaviPos::pick::kNaviPickReturn == 0x498074);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_NAVI_PICK) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Phase 0 of her refill only, the return address tested before anything is read; never while ZL is held or her
+    // LockingOn reads 1; the game's function always runs; only w3 is changed.
+    const std::size_t ret = branch.find("x[30] != CoopRuntime::MainBase() + CoopNaviPos::pick::kNaviPickReturn");
+    REQUIRE(ret != std::string::npos);
+    CHECK(ret < branch.find("ReadLockOnList("));
+    CHECK(branch.find("CoopFairy::OwnZlHeld()") != std::string::npos);
+    CHECK(branch.find("CoopFairy::OwnLockingOn()") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::IsNaviPickCall(") != std::string::npos);
+    CHECK(branch.find("CoopNaviPos::TheParked().Has(body)") != std::string::npos);
+    CHECK(branch.find("x[3] = choice.index;") != std::string::npos);
+    CHECK(branch.find("x[0] =") == std::string::npos);
+    CHECK(branch.find("return 1;") == std::string::npos);  // never skipped
+    CHECK(module.find("id == HOS_COOP_WRAP_NAVI_PICK", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_NAVI_PICK)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: Navi's fly-to point (patch 0075, design-fix-494 C) is one row after 0070's, another player's body reads Enemy there") {

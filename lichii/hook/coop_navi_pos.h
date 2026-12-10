@@ -482,4 +482,149 @@ inline Bodies& TheParked() {
     return bodies;
 }
 
+// --- fix-navi-swap-0140-2: Navi's OWN pick skips another player's body our ZL lock does not hold ---
+//
+// Owner 0140-13: "I switched to an npc and Navi ... didn't fly to another target, this happens while in a form too".
+// 2454f541d (WaitBodyIds) stopped the shoulder darts, but her pick itself stayed on the other player's body: she waited
+// by our Link instead of going on to the next real target. Her pick is not a search of her own (design-fix-493-2
+// section 3, game code read): her update main+0x497ea0 drops her target link (manager+0xa68) every frame and refills it
+// with main+0xbc3e0(receiver = our Link's attention receiver, &category 1, link, n = 0) at main+0x498070 (dump
+// c_026.cpp:21236-21250; main.plain: 97f090dc there, a bl to main+0xbc3e0). main+0xbc3e0 (c_004.cpp:8677) is "the
+// receiver's n-th target of one category": for category 1 (the lock-on list) it needs n < the count u32
+// receiver+0x78, takes the entry pointer [[receiver+0x80] + 8n] through main+0xbc250, and sets the link only when that
+// entry's record (entry[0]) has bit 0 (valid) of its u16 +0x20; the record's actor is [record+8] (main+0xbc960 compares
+// that actor's id [actor+0x18] with the link's +0x10). n = 0: she takes entry 0, the game's best lock-on target, or
+// nothing. Patch 0086 wraps main+0xbc3e0 (hos_coop_navi_pick.h); for THIS call only (return address main+0x498074,
+// category 1, n 0) the module may raise n before the game runs it: when entry 0 is valid and is a body in TheParked
+// (another player's parked body, or their drawn body our ZL lock does not hold: WaitBodyIds), n becomes the first later
+// entry that is valid and not such a body: the target the game ranks next (an enemy, an NPC, a sign, a chest), the one
+// she would take with stock Link and no other player there. No such entry: n stays 0 (she takes the body and waits by
+// our Link, 2454f541d). The game's own checks (n < count, valid) still run under its lock, so a list that changed since
+// our read only gives what the game's own call gives. Never while ZL is held or her LockingOn reads 1 (the glue): then
+// the game's own pick runs and a ZL lock on a player is as before (HeldPlayer needs her target to BE that body).
+// Solo, PvP off, no session: TheParked is empty, nothing is read.
+namespace pick {
+inline constexpr std::uint64_t kNaviPickReturn = 0x498074;  // main+: after the bl main+0xbc3e0 at main+0x498070
+inline constexpr std::uint32_t kLockOnCategory = 1;         // *x1 of that call
+inline constexpr std::uint64_t kLockOnCount = 0x78;         // receiver: u32 the lock-on list's count
+inline constexpr std::uint64_t kLockOnEntries = 0x80;       // receiver: -> the entry pointers (8 bytes each)
+inline constexpr std::uint64_t kRecordFlags = 0x20;         // record: u16, bit 0 valid
+inline constexpr std::uint64_t kRecordActor = 0x8;          // record: -> the actor
+inline constexpr std::uint64_t kActorId = 0x18;             // actor: u32 its id (CoopPvpNative::kActorId)
+inline constexpr std::uint32_t kMaxEntries = 32;            // at most this many entries are read
+}  // namespace pick
+
+struct PickEntry {
+    bool valid = false;
+    std::uint32_t id = kNoId;  // kNoId: no record / no actor / unread
+};
+// Whether a call of main+0xbc3e0 is Navi's own pick: return address main+kNaviPickReturn, category 1, n 0.
+inline bool IsNaviPickCall(std::uint64_t main_base, std::uint64_t return_address, std::uint32_t category,
+                           std::uint64_t n) {
+    return main_base != 0 && return_address == main_base + pick::kNaviPickReturn &&
+           category == pick::kLockOnCategory && (n & 0xffffffffu) == 0;
+}
+// The receiver's lock-on list as the game reads it (count, then each entry's record: valid bit, actor id). Empty when
+// the receiver or its count is unreadable; an entry that cannot be read is invalid with no id.
+template <class Read>
+std::vector<PickEntry> ReadLockOnList(Read&& read, std::uint64_t receiver) {
+    std::vector<PickEntry> list;
+    std::uint32_t count = 0;
+    std::uint64_t entries = 0;
+    if (receiver == 0 || !read(receiver + pick::kLockOnCount, &count, sizeof count) || count == 0 ||
+        !read(receiver + pick::kLockOnEntries, &entries, sizeof entries) || entries == 0) {
+        return list;
+    }
+    const std::uint32_t n = std::min(count, pick::kMaxEntries);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        PickEntry e;
+        std::uint64_t entry = 0, record = 0, actor = 0;
+        std::uint16_t flags = 0;
+        if (read(entries + 8ull * i, &entry, sizeof entry) && entry != 0 && read(entry, &record, sizeof record) &&
+            record != 0 && read(record + pick::kRecordFlags, &flags, sizeof flags)) {
+            e.valid = (flags & 1u) != 0;
+            if (read(record + pick::kRecordActor, &actor, sizeof actor) && actor != 0) {
+                read(actor + pick::kActorId, &e.id, sizeof e.id);
+            }
+        }
+        list.push_back(e);
+    }
+    return list;
+}
+struct PickChoice {
+    bool skip = false;              // n is raised to `index`
+    std::uint32_t index = 0;
+    std::uint32_t from_id = kNoId;  // entry 0's id when it is a waiting body
+    std::uint32_t to_id = kNoId;    // the id at `index`
+};
+// The rule above: `waits(id)` is TheParked().Has(id) in the glue.
+template <class Waits>
+PickChoice ChoosePick(const std::vector<PickEntry>& list, Waits&& waits) {
+    PickChoice c;
+    if (list.empty() || !list[0].valid || list[0].id == kNoId || !waits(list[0].id)) return c;
+    c.from_id = list[0].id;
+    for (std::uint32_t i = 1; i < list.size(); ++i) {
+        if (list[i].valid && list[i].id != kNoId && !waits(list[i].id)) {
+            c.skip = true;
+            c.index = i;
+            c.to_id = list[i].id;
+            return c;
+        }
+    }
+    return c;
+}
+// The pick's log: one line when a skip starts or its two ids change, one when it ends; and while our form is live
+// (the form half of 0140-13, no navi line in a form in that log) one line when the list's count, entry 0 or her pick
+// changes, at most every kFormEveryMs. Nothing in a form-less frame with no skip (solo stays silent).
+class PickLog {
+public:
+    static constexpr std::uint64_t kFormEveryMs = 1000;
+    std::optional<std::string> Line(std::uint64_t now_ms, const std::vector<PickEntry>& list, const PickChoice& c,
+                                    bool form, bool held) {
+        const std::uint32_t first = list.empty() ? kNoId : list[0].id;
+        const std::uint32_t picked = c.skip ? c.to_id : (!list.empty() && list[0].valid ? first : kNoId);
+        if (c.skip != skip_ || (c.skip && (c.from_id != from_ || c.to_id != to_))) {
+            const bool was = skip_;
+            skip_ = c.skip;
+            from_ = c.from_id;
+            to_ = c.to_id;
+            if (c.skip) {
+                return "coop: navi pick: her own pick was body " + std::to_string(c.from_id) +
+                       " (another player's, not held by our ZL lock): the next target id " + std::to_string(c.to_id) +
+                       " (entry " + std::to_string(c.index) + " of " + std::to_string(list.size()) + ") instead" +
+                       (form ? ", in our form" : "") + " (fix-navi-swap-0140-2)";
+            }
+            if (was) {
+                return "coop: navi pick: the game's own pick again (" + std::to_string(list.size()) +
+                       " lock-on targets, entry 0 id " + Id(first) + (held ? ", ZL lock held" : "") + ")";
+            }
+        }
+        if (!form) {
+            form_said_ = false;
+            return std::nullopt;
+        }
+        if (form_said_ && list.size() == form_count_ && first == form_first_ && picked == form_picked_) {
+            return std::nullopt;
+        }
+        if (form_said_ && now_ms >= form_ms_ && now_ms - form_ms_ < kFormEveryMs) return std::nullopt;
+        form_said_ = true;
+        form_ms_ = now_ms;
+        form_count_ = list.size();
+        form_first_ = first;
+        form_picked_ = picked;
+        return "coop: navi pick: in our form: " + std::to_string(list.size()) + " lock-on targets, entry 0 id " +
+               Id(first) + (!list.empty() && !list[0].valid ? " (not valid)" : "") + ", her pick id " + Id(picked) +
+               (held ? " (ZL lock held)" : "");
+    }
+
+private:
+    static std::string Id(std::uint32_t id) { return id == kNoId ? std::string("none") : std::to_string(id); }
+    bool skip_ = false;
+    std::uint32_t from_ = kNoId, to_ = kNoId;
+    bool form_said_ = false;
+    std::uint64_t form_ms_ = 0;
+    std::size_t form_count_ = 0;
+    std::uint32_t form_first_ = kNoId, form_picked_ = kNoId;
+};
+
 }  // namespace CoopNaviPos
