@@ -97,6 +97,14 @@ FlagKey key_of(const proto::FlagEntry& flag) { return flag.key; }
 
 }  // namespace
 
+bool raise_network_thread_priority() {
+#ifdef _WIN32
+  return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0;  // (enet.h brings windows.h)
+#else
+  return false;
+#endif
+}
+
 std::uint32_t packet_flags(std::uint8_t channel) {
   return channel < proto::kChannelPlayerSamples
              ? static_cast<std::uint32_t>(ENET_PACKET_FLAG_RELIABLE)
