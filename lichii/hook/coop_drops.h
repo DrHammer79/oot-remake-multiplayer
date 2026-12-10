@@ -122,7 +122,10 @@ public:
     // A winner we have no actor for is created after this wait, so that our
     // own game's roll for the same thing can be kept as it instead.
     static constexpr std::uint64_t kAdoptWaitUs = 500'000;
-    static constexpr std::uint64_t kCreateWaitUs = 5'000'000;  // then given up
+    // A create that gave no actor in this much play (our Link in the world) is given up (row 583).
+    static constexpr std::uint64_t kCreateWaitUs = 5'000'000;
+    // A step between two walks longer than this is not play: a load, or a walk that failed meanwhile.
+    static constexpr std::uint64_t kPlayStepUs = 250'000;
     static constexpr std::uint64_t kDeleteWaitUs = 3'000'000;  // a delete that never came true
     static constexpr std::uint64_t kKeepUs = 60'000'000;       // a gone drop is remembered
     static constexpr std::uint64_t kTellAfterUs = 500'000;     // after a DROP_ASK
@@ -181,7 +184,7 @@ private:
         std::uint64_t got_us = 0;   // when we learned of it
         std::uint64_t wait_us = 0;  // before a create
         std::uint64_t key = 0;      // the director's, once a create was asked
-        std::uint64_t asked_us = 0; // when
+        std::uint64_t waited_us = 0;  // play (kPlayStepUs) since the create was asked
         bool made = false;          // the director reported it
         unsigned missed = 0;
         std::uint64_t done_us = 0;  // when it stopped being live
