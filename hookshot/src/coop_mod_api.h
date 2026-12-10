@@ -28,13 +28,15 @@
      older co-op refuses it cleanly instead of it reading past that co-op's table.
    - Version 4: the data channel (docs/mods.md "Talking to the other players"): small values of the mod's own, by key,
      that every player's game in the session gets (data_set, data_get, on_data and the text helpers), and who is in the
-     session (players, my_number). A mod that uses them says "api": 4. */
+     session (players, my_number). A mod that uses them says "api": 4.
+   - Version 5: the game's own co-op functions by name (game_function), wherever this game build keeps them: Longshot v4
+     hands them to co-op instead of exporting them from its exe, so GetProcAddress on the exe finds none there. */
 #ifndef COOP_MOD_API_H
 #define COOP_MOD_API_H
 #include <stddef.h>
 #include <stdint.h>
 
-#define COOP_MOD_API_VERSION 4u
+#define COOP_MOD_API_VERSION 5u
 
 #ifdef _WIN32
 #define COOP_MOD_EXPORT __declspec(dllexport)
@@ -207,6 +209,14 @@ typedef struct CoopModApi {
        string (0 at the end, cut to cap - 1): its full length, -1 when none. */
     int (*data_set_text)(const struct CoopModApi *self, const char *key, const char *text);
     int (*data_get_text)(const struct CoopModApi *self, uint8_t player, const char *key, char *out, size_t cap);
+
+    /* ---- Version 5: read `version` >= 5 (or `size`) before using these. Any thread. ---- */
+
+    /* One of the game's co-op functions (a name that starts with "hos_coop_", for example hos_coop_fs_save_root), as
+       co-op itself finds it: from the game's table first (Longshot v4), its exe's exports after (v3). NULL when this
+       game build has none of that name, or the name does not start with "hos_coop_". Cast it to the function's type
+       as the game's patch declares it. */
+    void *(*game_function)(const struct CoopModApi *self, const char *name);
 } CoopModApi;
 
 /* The mod's exports. coop_mod_start: once, when the co-op module starts, before any callback; return 1 to stay on,

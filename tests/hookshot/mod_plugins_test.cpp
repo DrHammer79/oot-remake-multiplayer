@@ -824,3 +824,27 @@ TEST_CASE("mod plugins v4: without the game's data channel the calls answer as a
     CHECK(a->players(a, nullptr, 0) == 0);
     CHECK(a->my_number(a) == 0);
 }
+
+TEST_CASE("mod plugins v5: game_function finds the game's co-op functions by name, only hos_coop_ ones") {
+    static int save_root = 0;
+    std::vector<std::string> asked;
+    Run r([&](Run& run) {
+        run.game.game_function = [&](const std::string& name) -> void* {
+            asked.push_back(name);
+            return name == "hos_coop_fs_save_root" ? static_cast<void*>(&save_root) : nullptr;
+        };
+    });
+    const CoopModApi* a = g.api[0];
+    REQUIRE(a->version >= 5);
+    CHECK(a->game_function(a, "hos_coop_fs_save_root") == &save_root);
+    CHECK(a->game_function(a, "hos_coop_none") == nullptr);
+    CHECK(a->game_function(a, "CreateFileW") == nullptr);  // not a co-op function: never asked
+    CHECK(a->game_function(a, nullptr) == nullptr);
+    CHECK(asked == std::vector<std::string>{"hos_coop_fs_save_root", "hos_coop_none"});
+}
+
+TEST_CASE("mod plugins v5: without the game's lookup game_function finds nothing") {
+    Run r;
+    const CoopModApi* a = g.api[0];
+    CHECK(a->game_function(a, "hos_coop_fs_save_root") == nullptr);
+}

@@ -71,6 +71,9 @@ struct Game {
         std::vector<std::uint8_t> value;
     };
     std::function<std::vector<DataChange>()> take_data;
+    // (API v5) The game's co-op function of that name (coop_host_sym.h: host_sym, then the exe), nullptr when none.
+    // Only names that start with "hos_coop_" reach it. Unset: none.
+    std::function<void*(const std::string& name)> game_function;
 };
 
 // (API v2) One menu screen's update, as the runtime read it.

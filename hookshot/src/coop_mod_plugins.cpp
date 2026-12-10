@@ -468,6 +468,14 @@ int ApiMyNumber(const CoopModApi* self) {
     return s != nullptr && s->game->my_number ? s->game->my_number() : 0;
 }
 
+void* ApiGameFunction(const CoopModApi* self, const char* name) {
+    Slot* s = Slot::Of(self);
+    if (s == nullptr || name == nullptr || std::strncmp(name, "hos_coop_", 9) != 0 || !s->game->game_function) {
+        return nullptr;
+    }
+    return s->game->game_function(name);
+}
+
 int ApiDataSetText(const CoopModApi* self, const char* key, const char* text) {
     if (text == nullptr) {
         return 0;
@@ -643,6 +651,7 @@ bool Host::Begin(Slot& s, const CoopMods::Mod& m) {
     api.my_number = ApiMyNumber;
     api.data_set_text = ApiDataSetText;
     api.data_get_text = ApiDataGetText;
+    api.game_function = ApiGameFunction;
 
     s.starting = true;
     s.on = true;
