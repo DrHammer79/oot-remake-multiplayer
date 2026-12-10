@@ -283,7 +283,14 @@ std::vector<std::uint64_t> WatchedUsers() {
     }
     auto& s = TheSender();
     std::lock_guard lock(s.m);
-    return s.tracker.Users();
+    // The game's Ocarina user our notes went to is read every walk while the session is open, tracked or not: its
+    // entries are then known before a song is caught, so a replay already playing there is never bound as ours.
+    std::vector<std::uint64_t> users = s.tracker.Users();
+    if (const std::uint64_t own = g_own_user.load(std::memory_order_relaxed);
+        own != 0 && std::find(users.begin(), users.end(), own) == users.end()) {
+        users.push_back(own);
+    }
+    return users;
 }
 
 void Watch(std::uint64_t user, const Events& events, std::uint64_t now_ms) {
