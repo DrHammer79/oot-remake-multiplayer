@@ -613,3 +613,112 @@ TEST_CASE("fix-navi-swap-0140: the publish line names the unheld drawn bodies on
     CHECK(*two == "coop: navi pos: bodies published: none (no held lock); 3 parked body(ies): she waits by our Link on "
                   "them");
 }
+
+// fix-navi-swap-0140-2: Navi's own pick (patch 0086) skips another player's body our ZL lock does not hold.
+namespace {
+constexpr std::uint64_t kRecv = 0x50000, kEntries = 0x51000;
+// A receiver whose lock-on list holds `ids` in order (valid[i] its record's bit 0); records at 0x60000 + 0x100 i,
+// actors at 0x70000 + 0x100 i.
+PosMemory LockOnList(const std::vector<std::uint32_t>& ids, const std::vector<bool>& valid) {
+    PosMemory m;
+    m.Put<std::uint32_t>(kRecv + pick::kLockOnCount, static_cast<std::uint32_t>(ids.size()));
+    m.Put<std::uint64_t>(kRecv + pick::kLockOnEntries, kEntries);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const std::uint64_t entry = 0x58000 + 0x10 * i, record = 0x60000 + 0x100 * i, actor = 0x70000 + 0x100 * i;
+        m.Put<std::uint64_t>(kEntries + 8 * i, entry);
+        m.Put<std::uint64_t>(entry, record);
+        m.Put<std::uint16_t>(record + pick::kRecordFlags, valid[i] ? 0x81 : 0x80);
+        m.Put<std::uint64_t>(record + pick::kRecordActor, actor);
+        m.Put<std::uint32_t>(actor + pick::kActorId, ids[i]);
+    }
+    return m;
+}
+std::vector<PickEntry> ReadList(const PosMemory& m) {
+    return ReadLockOnList([&m](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); }, kRecv);
+}
+}  // namespace
+
+TEST_CASE("navi pick: only Navi's own refill call (main+0x498074, category 1, n 0)") {
+    constexpr std::uint64_t kMain = 0x80020000;
+    CHECK(IsNaviPickCall(kMain, kMain + 0x498074, 1, 0));
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x211034, 1, 0));  // another caller (the cursor's own)
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x498074, 0, 0));  // another category
+    CHECK_FALSE(IsNaviPickCall(kMain, kMain + 0x498074, 1, 1));  // another n
+    CHECK_FALSE(IsNaviPickCall(0, 0x498074, 1, 0));              // main unknown
+}
+
+TEST_CASE("navi pick: the lock-on list reads as the game's call does") {
+    const PosMemory m = LockOnList({kBody, 500, 600}, {true, false, true});
+    const auto list = ReadList(m);
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].valid);
+    CHECK(list[0].id == kBody);
+    CHECK_FALSE(list[1].valid);
+    CHECK(list[2].id == 600);
+    PosMemory empty;
+    CHECK(ReadList(empty).empty());                        // unreadable receiver
+    PosMemory zero = LockOnList({}, {});
+    CHECK(ReadList(zero).empty());                         // count 0
+    PosMemory broken = LockOnList({kBody, 500}, {true, true});
+    broken.bytes.erase(kEntries + 8);                      // entry 1 unreadable
+    const auto b = ReadList(broken);
+    REQUIRE(b.size() == 2);
+    CHECK_FALSE(b[1].valid);
+    CHECK(b[1].id == kNoId);
+}
+
+TEST_CASE("navi pick: another player's body at entry 0 gives way to the next valid real target") {
+    Bodies wait;
+    wait.Publish({kBody, 1330}, kOwn);  // WaitBodyIds: their drawn body (not held) and a parked one
+    const auto waits = [&wait](std::uint32_t id) { return wait.Has(id); };
+    // Body first, a parked body, an invalid enemy, then an NPC: the NPC (entry 3).
+    const PickChoice c = ChoosePick(ReadList(LockOnList({kBody, 1330, 500, 600}, {true, true, false, true})), waits);
+    CHECK(c.skip);
+    CHECK(c.index == 3);
+    CHECK(c.from_id == kBody);
+    CHECK(c.to_id == 600);
+    // Entry 0 a real target: the game's own pick.
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({600, kBody}, {true, true})), waits).skip);
+    // Entry 0 not valid: the game takes nothing, so do we.
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kBody, 600}, {false, true})), waits).skip);
+    // Only player bodies: n stays 0 (she takes the body and waits by our Link, 2454f541d).
+    const PickChoice only = ChoosePick(ReadList(LockOnList({kBody, 1330}, {true, true})), waits);
+    CHECK_FALSE(only.skip);
+    CHECK(only.from_id == kBody);
+    // Our own Link is never a waiting body (Bodies::Has), nor a body our ZL lock holds (not in WaitBodyIds).
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kOwn, 600}, {true, true})), waits).skip);
+    // Solo / PvP off: nothing published, nothing skipped.
+    Bodies none;
+    CHECK_FALSE(ChoosePick(ReadList(LockOnList({kBody, 600}, {true, true})),
+                           [&none](std::uint32_t id) { return none.Has(id); })
+                    .skip);
+}
+
+TEST_CASE("navi pick: the log says a skip once, its end once, and a line in our form") {
+    PickLog log;
+    Bodies wait;
+    wait.Publish({kBody}, kOwn);
+    const auto waits = [&wait](std::uint32_t id) { return wait.Has(id); };
+    const auto list = ReadList(LockOnList({kBody, 600}, {true, true}));
+    const PickChoice c = ChoosePick(list, waits);
+    const auto first = log.Line(0, list, c, false, false);
+    REQUIRE(first);
+    CHECK(first->find("next target id 600 (entry 1 of 2)") != std::string::npos);
+    CHECK(first->find("fix-navi-swap-0140-2") != std::string::npos);
+    CHECK_FALSE(log.Line(10, list, c, false, false));  // unchanged
+    const auto game = ReadList(LockOnList({600}, {true}));
+    const auto end = log.Line(20, game, PickChoice{}, false, false);
+    REQUIRE(end);
+    CHECK(end->find("the game's own pick again") != std::string::npos);
+    CHECK_FALSE(log.Line(30, game, PickChoice{}, false, false));  // no form, no skip: silent
+    // In our form: a line, again only after a change and kFormEveryMs.
+    const auto form = log.Line(40, game, PickChoice{}, true, false);
+    REQUIRE(form);
+    CHECK(*form == "coop: navi pick: in our form: 1 lock-on targets, entry 0 id 600, her pick id 600");
+    CHECK_FALSE(log.Line(50, game, PickChoice{}, true, false));
+    const std::vector<PickEntry> none;
+    CHECK_FALSE(log.Line(60, none, PickChoice{}, true, false));  // changed, but within 1 s
+    const auto later = log.Line(1100, none, PickChoice{}, true, true);
+    REQUIRE(later);
+    CHECK(*later == "coop: navi pick: in our form: 0 lock-on targets, entry 0 id none, her pick id none (ZL lock held)");
+}
