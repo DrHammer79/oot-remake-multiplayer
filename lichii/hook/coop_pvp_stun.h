@@ -68,6 +68,46 @@ inline constexpr int kMaxRefusals = 6;
 inline constexpr std::uint64_t kAnswerTaken = CoopBossNative::addr::kActionTaken;      // 0
 inline constexpr std::uint64_t kAnswerBusy = CoopBossNative::addr::kActionSlotBusy;    // 3: the slot took one
 
+// fix-owner8-form-attacks (owner 12-09: "Ice attacks dont freeze, redead freeze has no effects or does anything to
+// players"): a round holds one of the Player's own status reactions, each the verb his reaction scheduler asks
+// (Player.scheduler.reaction{paralyze,sleepparalysis,frozen,combust}.module, ExecuteBSASetActionVerb) for as long as
+// his ConditionParam keeps that state (Player_Base.pack.zs Player.game__component__ConditionParam: ElectricShock 60,
+// SleepParalysis 210, Frozen 65, Burn 65 frames), ended by the verb the game itself plays out of it (BreakFrozen out of
+// the ice, Wait else). A Foe copy's hit takes Link's hearts as the game's own hit (A3m) but no state comes with it, and
+// the ReDead scream's replayed no-life hit froze nobody (owner 12-09 g2: "our Link plays 'LockOnWait' 0.5 s after
+// P1's scream hit (NOT frozen)"): the state is asked here as the nut's Paralyze is (proven: "Paralyze asked -> 0").
+enum class Reaction : std::uint8_t { paralyze, sleep_paralysis, frozen, burning };
+inline constexpr std::int32_t kCombust = 147;         // InterruptCombust (Player.scheduler.reactioncombust 'Burning')
+inline constexpr std::int32_t kFrozen = 148;          // InterruptFrozen (Player.scheduler.reactionfrozen 'Frozen')
+inline constexpr std::int32_t kSleepParalysis = 239;  // InterruptSleepParalysis (the ReDead / Gibdo scream's)
+inline constexpr std::int32_t kBreakFrozen = 86;      // BreakFrozen (Player.scheduler.breakfrozen: out of the ice)
+// The game's frames at 60 a second, on the steady clock (fact 15: never counted in frames), rounded up.
+constexpr std::uint64_t FramesMs(std::uint64_t frames) { return (frames * 1000 + 59) / 60; }
+inline constexpr std::uint64_t kSleepParalysisFrames = 210;  // ConditionParam SleepParalysisDurationFrame
+inline constexpr std::uint64_t kFrozenFrames = 65;           // ConditionParam FrozenDurationFrame
+inline constexpr std::uint64_t kBurnFrames = 65;             // ConditionParam BurnDurationFrame
+struct ReactionRule {
+    std::int32_t verb = 0;        // asked (and asked again on the ground after a world verb)
+    std::uint64_t hold_ms = 0;    // held this long
+    std::uint64_t reask_ms = 0;   // asked again after the game's Walk / Wait from this long after taken (N1)
+    std::int32_t end_verb = 0;    // asked once at the end by time (or PvP off) of a Link round
+    const char* name = "";
+};
+constexpr ReactionRule RuleOf(Reaction r) {
+    switch (r) {
+    case Reaction::paralyze: break;
+    case Reaction::sleep_paralysis:
+        return {kSleepParalysis, FramesMs(kSleepParalysisFrames), FramesMs(kSleepParalysisFrames), kWait, "SleepParalysis"};
+    case Reaction::frozen:
+        return {kFrozen, FramesMs(kFrozenFrames), FramesMs(kFrozenFrames), kBreakFrozen, "Frozen"};
+    case Reaction::burning:
+        return {kCombust, FramesMs(kBurnFrames), FramesMs(kBurnFrames), kWait, "Combust"};
+    }
+    return {kParalyze, kStunMs, kReaskMs, kWait, "Paralyze"};  // (the nut's, the boomerang's, the hook's: as before)
+}
+static_assert(RuleOf(Reaction::paralyze).hold_ms == 2000 && RuleOf(Reaction::sleep_paralysis).hold_ms == 3500 &&
+              RuleOf(Reaction::frozen).hold_ms == 1084 && RuleOf(Reaction::burning).hold_ms == 1084);
+
 constexpr bool InterruptVerb(std::int32_t v) {
     for (const std::int32_t i : CoopEnemyFormsGame::kInterruptVerbs) {
         if (i == v) {
@@ -82,8 +122,13 @@ constexpr bool InputVerb(std::int32_t v) { return v == kGuard; }
 constexpr bool StunPasses(std::int32_t v) {
     return !InputVerb(v) && (CoopDbno::Body::Passes(v) || CoopEnemyFormsGame::WorldVerb(v));
 }
-// ... and of those, the ones that end it at once (no Wait after): every Interrupt* verb but Paralyze itself.
-constexpr bool StunEnds(std::int32_t v) { return v != kParalyze && !InputVerb(v) && InterruptVerb(v); }
+// ... and of those, the ones that end it at once (no Wait after): every Interrupt* verb but the round's own reaction
+// (Paralyze for the nut's).
+constexpr bool StunEnds(std::int32_t v, std::int32_t own = kParalyze) {
+    return v != own && !InputVerb(v) && InterruptVerb(v);
+}
+static_assert(StunEnds(kParalyze, kFrozen) && !StunEnds(kFrozen, kFrozen) && !StunEnds(kSleepParalysis, kSleepParalysis));
+static_assert(StunEnds(166, kFrozen));  // InterruptFrozenBreak: a hit breaks the ice, as the game's own
 static_assert(StunPasses(134) && StunPasses(135) && StunPasses(136) && StunEnds(134) && StunEnds(136));
 static_assert(StunPasses(kParalyze) && !StunEnds(kParalyze));
 static_assert(StunPasses(33) && !StunEnds(33) && StunPasses(32) && !StunEnds(32));  // Fall, Land: the world
@@ -154,12 +199,15 @@ public:
 
     // A nut's stun for our Link (or, `mode` form, our enemy form) from now. False: refused (one runs, or StunMercy).
     // `after_hit` (phase 4, the boomerang): the hit's own flinch passes once within kPvpHitWaitMs.
+    // fix-owner8-form-attacks: `reaction`, the Player state it holds (RuleOf).
     bool Start(std::uint64_t now_ms, std::uint8_t attacker, std::uint32_t seq, Mode mode = Mode::link,
-               bool after_hit = false) {
+               bool after_hit = false, Reaction reaction = Reaction::paralyze) {
         if (Refuses(now_ms)) {
             return false;
         }
         on_ = true;
+        reaction_ = reaction;
+        rule_ = RuleOf(reaction);
         mode_ = mode;
         after_hit_ = after_hit;
         free_used_ = false;
@@ -179,6 +227,8 @@ public:
     // The form's input door is shut (a form round on).
     bool FormHeld() const { return on_ && mode_ == Mode::form; }
     Mode mode() const { return mode_; }
+    Reaction reaction() const { return reaction_; }
+    const ReactionRule& rule() const { return rule_; }
     // Phase 2: our form went off while a form round is on (a swap back to Link): the round goes on as a Link round for
     // the time left (Paralyze asked at the next Frame).
     void FormGone() {
@@ -209,8 +259,8 @@ public:
         if (!on_ || !our_slot || mode_ == Mode::form) {  // (a form round asks nothing of our hidden Link)
             return Gate::leave;
         }
-        if (verb == kParalyze) {
-            // The game's own Paralyze (its reaction scheduler): it runs, the round goes on (it holds him too).
+        if (verb == rule_.verb) {
+            // The game's own reaction (its reaction scheduler): it runs, the round goes on (it holds him too).
             slot_taken_ = true;
             ++counts_.passed;
             return Gate::pass;
@@ -220,7 +270,7 @@ public:
             ++counts_.input_skipped;
             return Gate::skip;
         }
-        if (StunEnds(verb)) {
+        if (StunEnds(verb, rule_.verb)) {
             slot_taken_ = true;
             if (after_hit_ && !free_used_ && now_ms < start_ms_ + kPvpHitWaitMs) {
                 // phase 4: the boomerang hit's own flinch: it runs, then Paralyze is asked again on the ground
@@ -245,7 +295,7 @@ public:
         if (ground) {
             if (airborne_) {
                 airborne_ = false;  // back on the ground: Paralyze is asked (next frame) while time is left
-            } else if (held_ && now_ms >= taken_ms_ + kReaskMs) {
+            } else if (held_ && now_ms >= taken_ms_ + rule_.reask_ms) {
                 reask_due_ = true;
             }
         }
@@ -260,19 +310,19 @@ public:
         if (wait_due_) {
             wait_due_ = false;
             ++counts_.waits;
-            return kWait;
+            return end_verb_;
         }
         if (!on_) {
             return std::nullopt;
         }
-        if (now_ms >= start_ms_ + kStunMs) {
+        if (now_ms >= start_ms_ + rule_.hold_ms) {
             const bool link = mode_ == Mode::link;
             Finish(End::time, now_ms, false);
             if (!link) {
                 return std::nullopt;  // (a form round: Link is hidden, nothing to get up from)
             }
             ++counts_.waits;
-            return kWait;
+            return rule_.end_verb;
         }
         if (mode_ == Mode::form) {
             return std::nullopt;  // (the form's input door holds it; nothing is asked)
@@ -286,14 +336,14 @@ public:
             }
             reask_due_ = false;
             ++counts_.asked;
-            return kParalyze;
+            return rule_.verb;
         }
         return std::nullopt;
     }
 
     // The game's answer to our ask of `verb`.
     void Answer(std::int32_t verb, std::uint64_t result, std::uint64_t now_ms) {
-        if (verb != kParalyze || !on_ || mode_ != Mode::link) {
+        if (verb != rule_.verb || !on_ || mode_ != Mode::link) {
             return;
         }
         if (result == kAnswerTaken) {
@@ -340,12 +390,16 @@ private:
         reask_due_ = false;
         airborne_ = false;
         wait_due_ = wait;
+        end_verb_ = rule_.end_verb;
         mercy_.Ended(now_ms);
         ended_ = Ended{why, verb, now_ms >= start_ms_ ? now_ms - start_ms_ : 0, attacker_, seq_, mode_};
     }
 
     bool on_ = false;
     Mode mode_ = Mode::link;
+    Reaction reaction_ = Reaction::paralyze;
+    ReactionRule rule_ = RuleOf(Reaction::paralyze);
+    std::int32_t end_verb_ = kWait;  // the verb wait_due_ asks (the ended round's end_verb)
     bool after_hit_ = false;  // phase 4: a boomerang's stun (one free reaction pass)
     bool free_used_ = false;
     std::uint64_t start_ms_ = 0;
@@ -355,7 +409,7 @@ private:
     bool reask_due_ = false;   // N1: asked again next frame
     bool airborne_ = false;    // a world verb ran: wait for the ground
     bool slot_taken_ = false;  // the game's own request ran on our slot since the last Frame
-    bool wait_due_ = false;    // ask Wait at the next Frame
+    bool wait_due_ = false;    // ask end_verb_ (Wait, or BreakFrozen) at the next Frame
     bool input_noted_ = false;
     int refusals_ = 0;
     std::uint64_t taken_ms_ = 0;
