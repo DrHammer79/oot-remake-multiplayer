@@ -115,6 +115,8 @@
   {"name": "Linux kit problem reports (problem_report.py) tests", "area": "release", "run": ["python", "tools/release/tests/test_problem_report_py.py", "-v"], "cost": 10.1},
   {"name": "Content guard tests (test names with ';')", "area": "tests", "run": ["python", "tools/tests/test_check_content.py", "-v"], "cost": 8.9},
   {"name": "Build scope (python-only runs) tests", "area": "tests", "run": ["python", "tools/tests/test_ci_scope.py", "-v"], "xdist": 8, "cost": 83.2},
+  {"name": "Code tree hash and local gate helper tests (tools/dev/code_tree.py, dev-speed-4)", "area": "tests", "run": ["python", "tools/dev/tests/test_code_tree.py", "-v"], "cost": 16.0},
+  {"name": "One run per code tree (ci_dedup.py) tests", "area": "tests", "run": ["python", "tools/tests/test_ci_dedup.py", "-v"], "cost": 36.5},
   {"name": "Squadala window mod copy (squadala_ui_mod.py) tests", "area": "tests", "run": ["python", "tools/tests/test_squadala_ui_mod.py", "-v"], "cost": 1.4},
   {"name": "Study tools tests (main reader, vtables, callers)", "area": "game_scan", "run": ["python", "tools/game_scan/tests/test_game_scan.py", "-v"], "cost": 2.4},
   {"name": "Game names file tests", "area": "game_scan", "run": ["python", "tools/game_scan/tests/test_game_names.py", "-v"], "cost": 1.0},
