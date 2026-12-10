@@ -2449,6 +2449,62 @@ TEST_CASE("hookshot: co-op's log lines stay out of Longshot's crash report (patc
     CHECK_FALSE(hos_coop_crash_private(""));
 }
 
+TEST_CASE("hookshot: crash privacy: every co-op family with 0-4 tags and the pre-crash mark is private (fix-crash-privacy-filter)") {
+    // The families (reports/fix-crash-privacy-filter.md's table), each with a fake name, chat line, address or code.
+    const char* const families[] = {
+        "coop: on, server 203.0.113.5:9000, name 'Saria', join password hunter2",
+        "coop: player 2 'Mido' joined",
+        "coop: chat: Saria: meet at the well",
+        "coop: lobby: invite code ABCD-1234",
+        "coop voice: Saria is talking",
+        "fairy coop: P2 fairy at 1 2 3 (Saria)",
+        "fairy coop: puppet: P2: create Dm_Npc_Navi_Look1 requested",
+        "coop: fairy coop: navi state: P2 'Saria'",
+        "coop: restart: the Squadala window's question answered no",
+        "coop camera: node 0x1 flags 0 0, Saria's camera",
+        "Coop Lobby: Saria",
+        "coop-net: 198.51.100.7",
+    };
+    const char* const levels[] = {"", "debug: ", "warning: ", "error: ", "critical: ", "warning: debug: "};
+    const char* const tags[] = {"", "[hos Main] ", "[hos Main] [held] ", "[hos Main] [warn] [debug] ",
+                                "[a] [hos Main] [held] [debug] "};
+    for (const char* family : families)
+        for (const char* level : levels)
+            for (const char* tag : tags)
+                for (const char* mark : {"", "[longshot pre-crash] "}) {
+                    const std::string line = std::string(mark) + tag + level + family;
+                    INFO(line);
+                    CHECK(hos_coop_crash_private(line.c_str()));
+                    CHECK(hos_coop_crash_private((line + "\n").c_str()));
+                }
+    // patch-v4 0025's coop.rs cases, the same rule.
+    CHECK(hos_coop_crash_private("[longshot pre-crash] [hos Main] [held] coop: host: memory: 12 MB; server 203.0.113.5:9000"));
+    CHECK(hos_coop_crash_private("[hos Main] [a] [b] [c] [d] coop: invite code ABCD-1234"));
+    // Longshot's own lines always stay: the crash banner, the stack and registers, the renderer, maps, other words.
+    const char* const kept[] = {
+        "[hos main] CRASH: exception 0xc0000005 (read 0x8, guest 0x0) at hookshot_coop.dll+0x1a2b3c",
+        "[longshot pre-crash] [hos Main] [error] CRASH: thread sead::MainThread, sp 0x1000",
+        "[hos main] CRASH:   x0  0000000000000001  x1  0000000000000002",
+        "[hos main] CRASH: [x3+0x010] 0000000000000000 0000000000000000",
+        "[hos main] thread coop                     lr 0x0 sp 0x0 x0 0x0; frames 0x1 0x2",
+        "[hos main] thread sead::MainThread         lr 0x80123456 sp 0x1000 x0 0x0; frames",
+        "[hos main] thread sead::MainThread:   x3 0x1 -> \"coop: text in memory\"",
+        "[hos main] [held] vk: status: 3.1 of 15.9 GB",
+        "[hos main] [warn] vk: coop: not at the text's start",
+        "[hos Main] cooperative: not co-op's word",
+        "[hos Main] [error] coopx: another word",
+        "[hos Main] hookshot_coop.dll: loaded",
+        "[hos Main] info: coop: info is not a level word the module writes",
+        "[hos Main] coop and nothing after",
+        "[hos Main] audio in: co-op voice stream 0 started",
+        "[longshot pre-crash] [hos Main] map: Kokiri Forest",
+    };
+    for (const char* line : kept) {
+        INFO(line);
+        CHECK_FALSE(hos_coop_crash_private(line));
+    }
+}
+
 TEST_CASE("hookshot: a co-op build sends nothing to Longshot and is never a Longshot release (patch 0027)") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0027-coop-crash-report.patch");
     // No address is read, so neither Report automatically nor longshot_crash.ini's silent send is offered.
