@@ -411,6 +411,29 @@ rm "$kit/scripts/zstd"
 printf '{"v": 1, "platforms": {"windows-x64": {"full": {"sha256": "x"}}}}\n' >"$tmp/win.json"
 check 'a list without linux-x64 is not for this kit' bash -c '. "$1/lib.sh"; . "$1/longshot-install.sh"; ! squadala_builders "$2"' _ "$scripts" "$tmp/win.json"
 
+# --- fix-deck-no-mp-menu: the builder run by hand, and whether co-op was in a game ------------------------------------
+mkdir -p "$tmp/dl"
+touch "$tmp/dl/squadala-builder-1.0-linux-x64" "$tmp/dl/squadala-builder-1.0-linux-x64-from-v4.0.0.zst" "$tmp/dl/squadala-builder-1.0-windows-x64.exe"
+check 'a hand-downloaded builder is found once (not the deltas, not the Windows file, not Squadala'\''s own)' eq \
+    "$(squadala_stray_builders "$tmp/dl" "$tmp/dl" "$(squadala_home)" "$tmp/none")" "$(cd "$tmp/dl" && pwd -P)/squadala-builder-1.0-linux-x64"
+check 'co-op in a game: started' eq "$(printf '[hos host] coop: module found (/s/squadala/hookshot_coop.so): it starts\n' | squadala_coop_said)" started
+check 'co-op in a game: failed' eq "$(printf '[hos host] coop: /s/hookshot_coop.so did not load (x): co-op off\n' | squadala_coop_said)" failed
+check 'co-op in a game: failed (found, then stays off)' eq "$(printf '[hos host] coop: module found (/s/m.so): it starts\n[hos Main] coop: the module stays off\n' | squadala_coop_said)" failed
+check 'co-op in a game: failed (lacks an export)' eq "$(printf '[hos host] coop: /s/m.so lacks an export: co-op off\n' | squadala_coop_said)" failed
+check 'co-op in a game: none (the game ran, no co-op line)' eq "$(printf '[hos host] video: ok\n' | squadala_coop_said)" none
+check 'co-op in a game: nogame (builder lines only)' eq "$(printf 'Building 40%%\n' | squadala_coop_said)" nogame
+mkdir -p "$tmp/clogs"
+echo '[hos host] coop: module started (old)' >"$tmp/clogs/game-output.log"
+from=$(stat -c %s "$tmp/clogs/game-output.log")
+echo '[hos host] video: ok' >>"$tmp/clogs/game-output.log"
+said=$(squadala_coop_after_game "$tmp/clogs" "$from" "$tmp/clogs/.st" "")
+export -f squadala_coop_last_say say 2>/dev/null || true
+check 'after a game without co-op: said, and kept for the next start' bash -c '[[ $1 == *"had no co-op"* ]] && grep -q " none$" "$2/coop-last-game.txt"' _ "$said" "$tmp/clogs"
+check 'the next start says it once' bash -c '[[ $(squadala_coop_last_say "$1") == *"last game had no co-op"* && ! -f $1/coop-last-game.txt ]]' _ "$tmp/clogs"
+from=$(stat -c %s "$tmp/clogs/game-output.log")
+echo '[hos host] coop: module started (/s/squadala/hookshot_coop.so)' >>"$tmp/clogs/game-output.log"
+check 'after a game with co-op: nothing said' eq "$(squadala_coop_after_game "$tmp/clogs" "$from" "$tmp/clogs/.st" "")" ''
+
 # --- start.sh and the log zip (Linux only: start.sh refuses anything else) ------------------------------------------
 if [[ $(uname -s) == Linux && $(id -u) != 0 ]]; then
     : >"$ver/calls.txt"

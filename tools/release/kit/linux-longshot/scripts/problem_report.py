@@ -55,7 +55,7 @@ PROBLEM_LINE = re.compile(
 PROBLEM_ROUTINE = re.compile(
     r"coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"
-    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)", re.I)
+    r"coop: flags: traffic:|coop: host: (stopping; relayed|flags relayed)|coop: event run: .*non-member pauses? refused|the first non-member pause refused|coop: bosses: (boss )?shots?:|coop: objects: copies: \d+ own plays refused|coop: pvp native: (?!the client refused)|coop: pvp stun: ended|coop: drops: .*unloaded here, not taken|server refused: server full|server the host ended the session|coop: actors: '.*' not made: a copy enemy's own shot|coop: save: our game's gate took the autosave ask after 0 refusals|coop: stuck load: it ended after all|coop: title: a load never ended last time|coop: puppet: P\d+ real Player's poses, last \d+ frames: .*\b0 refused\b|coop: host: refused a connection, reason 11\b|a load window open for \d+ s(?=.*title menu up: (?!no))|CRASH:\s+(?:x\d+\b|\[x\d+)|coop: host: UPnP: could not remove the forward of UDP port \d+: the router drops it by itself|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*$|coop: lift: P\d+'s copy is left to our Link's lift \(.*\), not asked: asked already in this lift|coop: drops: .* lost, actor deleted|coop: puppet: P\d+: create refused \d+ times; trying again every 5 s|coop: hearts: save check: .*-> refused: a (?:randomizer seed|mod's saved values list) is served|coop: multiplayer tab: host: a pasted answer code was not taken: (?!.*could not be used)|coop: puppet: P\d+ lift: our Link's lift would take it, but its game is known to refuse \(.*\): not left to the game, placed again", re.I)
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 150 ms
 PROBLEM_LOCK = re.compile(r"multiplayer tab: the menu's lock (?:held|waited) (\d+) ms")
 PROBLEM_LOCK_MIN = 150
@@ -619,7 +619,7 @@ def crash_current(path, version, installed):
     if ver and version and ver.lower() in version.lower():
         return True
     if when is None:
-        m = re.match(r"^crash-(\d{8}T\d{6}Z)", Path(path).name)
+        m = re.match(r"^(?:crash|stuck)-(\d{8}T\d{6}Z)", Path(path).name)
         if m:
             when = calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%SZ"))
     if installed is not None and when is not None:
@@ -628,17 +628,47 @@ def crash_current(path, version, installed):
 
 
 def crash_records(game_dirs, known, version="", installed=None, old=None):
+    """Longshot's crash records (crash-<UTC>.txt in pending) and the module's stuck-load records (stuck-<UTC>.txt in
+    coop-stuck beside pending: a load that never ended, fix-stuck-load-0141) no report had yet, oldest first, at most 3."""
     found = []
     for d in game_dirs:
         for p in (Path(d) / "bug-reports" / "pending", Path(d) / "diagnostics" / "bug-reports" / "pending"):
             found += [f for f in p.glob("crash-*.txt") if re.match(r"^crash-\d{8}T\d{6}Z", f.name) and f.name not in known]
+            found += [f for f in (p.parent / "coop-stuck").glob("stuck-*.txt")
+                      if re.match(r"^stuck-\d{8}T\d{6}Z", f.name) and f.name not in known]
     cur = []
     for f in found:   # (an older record, of an earlier game version, is counted in old and not sent)
         if crash_current(f, version, installed):
             cur.append(f)
         elif old is not None:
             old.append(f)
-    return sorted(cur, key=lambda f: f.name)[-3:]
+    return sorted(cur, key=lambda f: re.sub(r"^(crash|stuck)-", "", f.name))[-3:]
+
+
+STUCK_FS_MAX = 40
+
+
+def stuck_fs_lines(logs):
+    """A stuck load's missing files (fix-stuck-load-0141): Longshot's 'fs: OpenFile(...): not found' lines between the
+    last 'scene load began' and the module's 'coop: stuck load: a scene load' line, in the newest log that has one.
+    Raw (the caller masks them); at most STUCK_FS_MAX."""
+    def mtime(p):
+        try:
+            return Path(p).stat().st_mtime
+        except OSError:
+            return 0
+    for log in sorted(logs, key=mtime, reverse=True):
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                lines = [l.rstrip("\r\n") for l in f]
+        except OSError:
+            continue
+        stuck = next((i for i in range(len(lines) - 1, -1, -1) if "coop: stuck load: a scene load" in lines[i]), -1)
+        if stuck < 0:
+            continue
+        start = next((i for i in range(stuck, -1, -1) if "scene load began" in lines[i]), 0)
+        return [l for l in lines[start:stuck + 1] if re.search(r"fs: OpenFile\(.*\): not found", l)][:STUCK_FS_MAX]
+    return []
 
 
 def crash_text(path, mask, user, pc, names=None):
@@ -701,9 +731,16 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 f"Kit: {protect(version, mask, user, pc)}",
                 "Addresses, names, codes and passwords are masked (as collect-logs masks them). Sent by the kit.", ""]
                 + ([f"{len(old)} older crash record(s) of earlier game versions were not sent."] if old else [])) + "\r\n"}
+        stuck_fs = stuck_fs_lines(logs) if any(c.name.startswith("stuck-") for c in crashes) else []
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
-            files[f"crash-record-{n}.txt"] = name + "\r\n" + crash_text(c, mask, user, pc, names)
+            text = name + "\r\n" + crash_text(c, mask, user, pc, names)
+            if c.name.startswith("stuck-"):   # (fix-stuck-load-0141: which files that load waited for, masked as the rest)
+                text += f"Longshot's 'fs: ... not found' lines of that load: {len(stuck_fs)}\r\n"
+                for l in stuck_fs:
+                    m = protect_names(protect(l, mask, user, pc), names)
+                    text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
+            files[f"crash-record-{n}.txt"] = text
         out = kit.send_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(16)}.zip"
         write_zip(files, out)
         if crashes:
