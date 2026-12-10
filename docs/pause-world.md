@@ -309,11 +309,12 @@ section 2's first offsets are the starts of the records; the value is the record
   only by its own open state (+0x1a6) and only while the + / - menu is in front, never under the R item choice or the
   ocarina, and it never gets a "screen open" line of its own.
 - The read (romfs Common blarc, `MenuBG_00.buil` and `PlusMenu_00.buil`, 2026-12-08): both panes are 3840x2160 and their
-  material has no texture (a plain full-screen fill, drawn above the frozen picture and under the panels). `MenuBG_00`'s
-  two-frame `IsMask` animation and the + menu's page steps move it with the same curve kind as `In` / `Out` (alpha),
-  so its visible bit is ours: it is hidden on every page (no page test, no race at a page change).
+  material has no texture (a plain full-screen fill, drawn above the frozen picture and under the panels). It is
+  hidden on every page (no page test). Corrected 2026-12-10 (design-owner8-pause-live): the animation target code
+  `60 02` that `IsMask` and the page steps key is the pane's VISIBLE bit, not alpha (`60 04` is alpha), so the game's
+  own animations do write these visible bits (`IsMask`: `P_Capture_00` 1 -> 0, `P_Equipment3DFade_00` 0 -> 1); see 6.
   `P_3DFade_01` / `P_3DFade_02` (`PlusMenu_00`, 1680x2000) draw `C_3DFade_00` / `C_3DFade_01`'s captures of the 3D
-  model and `ActorFade` takes them from 1 to 0 in 15 frames at a page change: the old model's fade, kept.
+  model and `ActorFade` takes them from 1 to 0 in 15 frames at a page change (hidden while the world runs since 6).
 - Check of that read, in every game: a held row whose pane reads visible again is hidden again and said once a session,
   `coop: pause world: <screen> <pane>: the game showed it again: hidden again`. Each + page change while the world runs
   says `coop: pause world: menu page change, page <n>, pouch type <t>, P_Equipment3DFade_00 <bit>, hid <screen/pane ...>`
