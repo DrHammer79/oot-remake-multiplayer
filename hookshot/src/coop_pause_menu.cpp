@@ -1175,7 +1175,7 @@ void Menu::TitleListLines(std::vector<Line>& out, bool off) const {
         const std::string value = !g.joinable ? g.players : g.players + "  " + kind;
         out.push_back({Action(TitleGameName(g.name, g.host, 2 + value.size()), value, off || !g.joinable), Act::kFindGame,
                        !g.joinable ? "This game is full, or runs another version of co-op."
-                                   : "A: Join   B: Back   Y: Refresh"});
+                                   : "Joins your friend's game."});   // (native-tabs P6: the keys are the footer's)
     }
     if (games.empty()) out.push_back({Note("Looking for games..."), Act::kNone, {}});
     out.push_back({PageRow("Enter a code or address", "", off), Act::kOpenJoin,
