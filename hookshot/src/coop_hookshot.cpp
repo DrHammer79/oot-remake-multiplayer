@@ -29,6 +29,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -1223,8 +1224,20 @@ struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave 
     std::uint64_t until_us = 0;
     std::uint64_t next_us = 0;
     unsigned refusals = 0;
+    float cooldown = 0.0f;         // row 583: the cooldown at the last refusal for it alone (0: none read yet)
+    std::uint64_t cooldown_us = 0;
 };
 AutoSaveAsk g_autosave_ask;
+
+// row 583: the gate's cooldown alone refuses (no off bit, the float above the gate's own FLT_EPSILON, movi
+// 0x34000000 at main+0xba7420): its value, else 0. The game sets it after its own save and counts it down.
+float AutoSaveCooldownOnly(std::uint64_t mgr) {
+    std::uint32_t off = 0;
+    float cooldown = 0.0f;
+    g_api->read(mgr + kAutoSaveMgrOff, &off, sizeof off);
+    g_api->read(mgr + kAutoSaveCooldown, &cooldown, sizeof cooldown);
+    return (off & 0xc) == 0 && cooldown > std::numeric_limits<float>::epsilon() ? cooldown : 0.0f;
+}
 
 std::uint64_t AutoSaveNowUs() {
     return static_cast<std::uint64_t>(
@@ -1322,6 +1335,28 @@ void RequestHostAutoSave(void* ctx) {
         LOG_INFO(Core, "coop: save: our game's gate refused the autosave ask ({}): asked again every {} ms for {} s",
                  AutoSaveRefusal(mgr), kAutoSaveRetryUs / 1000, (g_autosave_ask.until_us - now) / 1'000'000);
     }
+    // row 583: refused for its cooldown after a save alone. Two reads give how fast the game counts it down (its
+    // unit is not known here); when it outlasts the window, the game will not save in it: the guests get the save
+    // that started the cooldown at once (save::Planner::end_round_cooldown) instead of waiting the window out.
+    if (test) return;
+    const float cooldown = AutoSaveCooldownOnly(mgr);
+    if (cooldown <= 0.0f) {
+        g_autosave_ask.cooldown = 0.0f;
+        return;
+    }
+    if (g_autosave_ask.cooldown > 0.0f) {
+        const auto left = coop::host::save::Planner::cooldown_left_us(g_autosave_ask.cooldown,
+                                                                      g_autosave_ask.cooldown_us, cooldown, now);
+        if (left && *left > g_autosave_ask.until_us - now) {
+            LOG_INFO(Core, "coop: save: our game's autosave cooldown after its own save ({}) lasts about {} s more, "
+                           "past the {} s wait: the guests get that save on disk at once",
+                     cooldown, *left / 1'000'000, coop::host::save::Planner::kFreshSaveUs / 1'000'000);
+            CoopSave::EndSaveRoundCooldown();
+            return end(nullptr);
+        }
+    }
+    g_autosave_ask.cooldown = cooldown;
+    g_autosave_ask.cooldown_us = now;
 }
 
 }  // namespace
