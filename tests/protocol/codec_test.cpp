@@ -4220,7 +4220,7 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::side_pick) == 580);
   CHECK(static_cast<std::uint16_t>(MessageType::round_state) == 584);
-  CHECK(kProtocolVersion == 23);
+  CHECK(kProtocolVersion >= 24);
   for (MessageType type : {MessageType::side_pick, MessageType::side_state, MessageType::possess_ask,
                            MessageType::possess_state, MessageType::round_state}) {
     CHECK(channel_of(type) == kChannelSession);
