@@ -250,6 +250,29 @@ class Kit(unittest.TestCase):
         self.assertEqual(sorted(sent), ["crash-20261121T180000Z.txt", "crash-20261121T190000Z-12-1.txt"])
         self.assertEqual(list(self.kit.send_dir.glob("*.crashes")), [])
 
+    def test_stuck_record_sent_with_its_missing_files(self):
+        # fix-stuck-load-0141: the module's stuck-load record (coop-stuck beside pending) goes as a record, with
+        # Longshot's 'fs: ... not found' lines of that load only.
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.5.txt", "5" * 32, [
+            "[hos Resource Memory] fs: OpenFile(content:/Tex/Before_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: native ui: scene load began (Sequence_IsLoadingBanc): no screen's layout",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Mt_Missing_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        stuck = self.game / "bug-reports" / "coop-stuck"
+        stuck.mkdir(parents=True, exist_ok=True)
+        (stuck / "stuck-20261121T200000Z.txt").write_text("a scene load has run 120 s at /home/testuser/x\n")
+        z = self.add([log])
+        files = zip_text(z)
+        rec = files["crash-record-1.txt"]
+        self.assertTrue(rec.startswith("stuck-20261121T200000Z.txt"))
+        self.assertIn("/home/<user>/x", rec)
+        self.assertIn("not found' lines of that load: 1", rec)
+        self.assertIn("Mt_Missing_Alb", rec)
+        self.assertNotIn("Before_Alb", rec)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        self.assertIsNone(self.add([log]))
+
     def test_name_before_join(self):
         log = self.log("longshot_log.4.txt", "4" * 32, [
             "[hos host] coop: net: Nabooru timed out",
