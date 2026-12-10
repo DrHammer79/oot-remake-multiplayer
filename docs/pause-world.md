@@ -321,6 +321,27 @@ section 2's first offsets are the starts of the records; the value is the record
 - Not proven: whether the 3D model's own scene (`3DUICamera`, Pouch env) also covers the world behind Link. If the owner
   still sees no world on Equipment, owner question 3 a is ready: `PictureIn.keep_capture` for that page only.
 
+### 6. The menu's 3D model is the still picture (owner 2026-12-09, fix-owner8-pause-live)
+
+- The owner's test of 0.14.0 (kit owner-kit-0140-10): the world was live only on the System page; on every other page
+  a still picture of the moment the menu opened. The log had the world running there (`menu up: holds 0xb584333e,
+  released 1, world_runs 1, layer 1->1, hid P_Capture_00 P_Noise_00 P_Equipment3DFade_00`, then a `menu page change`
+  line on pages 0, 3, 4 and 5 with the same panes hidden), so neither the holds nor the panes made the still.
+- What differs is the pouch actor's display type (`f_80e01af0`, main+0xde1af0, read with capstone on `main.plain`):
+  types 0 to 3 (a model shown: Link on Equipment, the item on Collection and Items) make layer 6 of the layer table
+  visible and set bit 1 of the layer registry's `+0x118` (main+0xde1ed8..0xde1ff0: the menu's model scene); types 4
+  (System) and 5 hide layer 6 (main+0xde1ff4) and hide every visible layer of the model's tag through main+0xe7f810
+  (each with main+0x11745c0, the layer-visible write; kept in the registry's `+0x110`, `+0x118` bit 0). With the model
+  scene on, the world behind it is the scene's still picture, whatever our panes and the menu layer do.
+- Fix (design-pause-live-world Q3 b, on every page): while the world runs under the + / - menu, the module asks type 4
+  with the game's own call (`PouchPlan`, `coop_pause_world_module.cpp` `Pouch`, one line per call: `page <n>: the
+  menu's model (display type <t>) off while the world runs`). A page change sets the page's own type again; it is
+  asked off again at the next update. If the world is held again with the menu still on that page, the page's own type
+  is given back (`the world held again: the menu's model back`). A shut menu is never touched. Settings and look's Link
+  (`MenuModel`) keeps its type while it shows.
+- Cost: no 3D model on Equipment, Collection and Items while the world runs in a session (solo and "World runs in
+  menus" off keep it). Not proven by a run: the owner's check.
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause
