@@ -165,6 +165,9 @@ struct State {
     enum class Step : std::uint8_t { none, kill, search, emit };
     std::uint64_t actor = 0;     // the puppet these are for; a new one starts silent
     std::uint32_t serial_done = 0;
+    // When the note taken was received: a player who left and came back counts from serial 0 again, so a note
+    // with the old serial but a new time is new.
+    std::uint64_t at_done = 0;
     std::uint8_t want = 0;       // the note being started
     std::uint8_t sounding = 0;   // emitted; its handle may still play
     Step step = Step::none;      // the next call
