@@ -23,6 +23,7 @@
 #include "coop/net/client.hpp"
 #include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
+#include "coop_heroes_villains_game.h"
 #include "coop_enemy_forms_game.h"  // design-forms-pvp-hit P1: a strike on us while our own enemy form is on
 #include "coop_form_copies_game.h"  // design-form-attack A3m: a Foe copy's hit on our Link (FoeCopyOf)
 #include "coop_hit_replay.h"
@@ -888,6 +889,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 CoopPvp::NoteHurt(now_us);
                 const std::int32_t q = CoopPvpNative::FormTake(d->take, form_pair ? form_pair->max : 0);
                 CoopObjects::HurtOurForm(CoopEnemyFormsGame::OurFormActor(), q, s.at, s.from, s.kind);
+                CoopHvGame::NoteFormHit(a);  // Heroes vs Villains: the killer if the form dies of it
                 CoopEnemyFormsGame::AskReaction();  // design-forms-pvp-hit P2: the form flinches on every screen
                 if (CoopPvpStunGame::Struck()) {
                     // design-pvp-nut-stun phase 2: a struck stunned form flinches and is free (as a Link round ends on

@@ -1219,9 +1219,9 @@ bool Session::in_boss_room(const Connection& c, std::uint8_t boss_room) const {
 std::size_t Session::counted_players(std::uint8_t boss_room) const {
   return static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
     const Connection& c = entry.second;
-    // Paused, dead or downed: no sword in this fight.
+    // Paused, dead or downed: no sword in this fight. A Villain is not counted either, as in scaled_players().
     return in_boss_room(c, boss_room) && (c.status & (status::paused | status::dead)) == 0 &&
-           c.dbno == DbnoState::up;
+           c.dbno == DbnoState::up && hv_.side(c.number) != protocol::HvSide::villain;
   }));
 }
 

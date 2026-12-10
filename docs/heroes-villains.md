@@ -1,8 +1,8 @@
 # Heroes vs Villains (partly built, not playable yet)
 
 Status (2026-12-08): built and covered by unit tests: the messages, the server's rules (sides, takes, rounds, who may
-hurt whom), the host's options in the menus, and `/side` and `/round`. Not built: the game's side of it, the spirit and
-taking an enemy, so a Villain cannot fight yet. The mode is off unless the host turns it on. Every point marked
+hurt whom), the host's options in the menus, and `/side` and `/round`. Built, not yet proven in a game (MVP step 3):
+the spirit and taking an enemy. Not built: the life hand-over between the enemy and the form. The mode is off unless the host turns it on. Every point marked
 **[game]** can only be proven by a game run.
 
 ## The idea
@@ -513,6 +513,15 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
 3. **Game glue** (`coop_heroes_villains_game.cpp`, and `CoopSpiritFairy` in the pack): the spirit fairy (Link hidden
    and flown, no hit, pad, doors; the fairy on every game), the take (form at the
    enemy's place, hide the real enemy and carry it with the form), copies hidden from `POSSESS_STATE`, release, death.
+   Built (2026-12-08): a Villain's touch (the probe's 0.2 s rule) sends `POSSESS_ASK` with the enemy's object id;
+   on "possessed" the enemy gets brain verb 62 and `CoopEnemyFormsGame::StartFor(kind, villain, at)` makes
+   `CoopFormVillain_<X>` at the enemy's place; the hidden enemy is carried with the form. The form's end puts it at
+   the form's place with its old verb and sends "released"; the form's death kills it there through the game's hit
+   path and sends "died" with the last player who struck the form within 5 s (`CoopHvGame::NoteFormHit`). A release
+   the server turns down (a hit just before it) is sent again each second. Every other game sets brain verb 62 on
+   its copy of that object id while it is possessed and its old verb after. Not built yet: the enemy's life handed
+   to the form and back (`coop_hv_life.h`). Pure part: `coop_hv_possess.h`, test `tests/lichii/hv_possess_test.cpp`.
+   The pack: `tools/puppet_pack/enemy_forms.py` (`make_villain_variant`) and `spirit_fairy.py`.
 4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
    `tests/lichii/dbno_test.cpp` (Villains not up; a round's all-down is no Game Over).
@@ -541,6 +550,21 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     Stalchild, not B's Link, and the round's time left.
 12. Away: A opens a text box (reads a sign) next to B's Stalchild: B's swing does not hurt A and B cannot take an
     enemy within 6 m of A. This shows that a text box sets the status bit the server reads (`in_cutscene`).
+13. U4, death and drops: in step 5, watch the Stalchild B possessed: its whole death animation plays where B's form
+    fell (not where B took it), it drops what a Stalchild drops, on both screens, once. B's log has `coop: hv: died:`
+    with `killer P1`.
+14. U7, shut while hidden: Forest Temple, adult, a room whose bars wait on its enemies; kill all but the last
+    Stalfos; B takes it: the bars stay shut while it is hidden (on both screens); A kills B's form: the bars open.
+15. U8, one team: B takes a Stalchild next to two others for 30 s: the two never turn on B's form, and A's sword
+    still hurts B's form (its life drops on B's screen).
+16. U13, the fairy: B picks Villain on Hyrule Field: on both screens a fairy shows where B is, stays at B's place,
+    and moves on A's screen when B flies; no plain Link of B on either screen.
+17. U14 and U15, flight: B as a spirit: the stick flies along the camera, X rises, B sinks, B does not fall; Y, R,
+    items and the shield do nothing; A acts only where Link would crawl or climb. Back to Hero: B falls again.
+18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait does nothing.
+19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
+20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
+    test `tests/lichii/hv_spirit_test.cpp`). Not built: a boss door (no state yet for a Hero in the boss room).
 
 ## Design only (not built)
 

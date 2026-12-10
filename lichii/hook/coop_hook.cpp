@@ -69,7 +69,9 @@
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
+#include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
+#include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
@@ -956,6 +958,7 @@ public:
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
         CoopHvSideGame::OnEvent(event, client);  // Heroes vs Villains sides and rounds (docs/heroes-villains.md)
+        CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
         CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
@@ -2294,6 +2297,11 @@ public:
                                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()));
+        // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
+        CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
+                                view.game && reading && !reading->event_running.value_or(false) &&
+                                    !reading->in_menu.value_or(false),
+                                report.connected ? session_.get() : nullptr, report.server_now_us);
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
         coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;
@@ -2380,6 +2388,7 @@ public:
         for (auto& line : CoopHvSideGame::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
+        CoopHvGame::Frame(report.connected ? session_.get() : nullptr);  // POSSESS_ASK / POSSESS_STATE out
         // Native puppets phase 3, lifting another player (docs/native-puppets.md): on unless
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,

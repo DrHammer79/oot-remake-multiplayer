@@ -2423,6 +2423,7 @@ void Menu::Decide(Act act) {
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
         custom_from_ = page_;
         Go(Page::kCustomDifficulty);
+        break;
     case Act::kOpenGameModes:
         hv_page_ = 0;
         Go(Page::kGameModes);
