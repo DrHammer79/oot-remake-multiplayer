@@ -12,6 +12,7 @@
 // view_mutex. OnFrame never holds two at once.
 
 #include "coop_hook.h"
+#include "coop_mem_probe.h"
 #include "coop_fresh.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_caller_orders.h"
@@ -1707,6 +1708,9 @@ public:
         if (auto line = CoopSave::TakeNotice(); !line.empty()) {
             LOG_INFO(Core, "coop: notice: {}", line);
             chat_.Add(std::move(line), true);
+        }
+        if (auto line = CoopMemProbe::TakeNotice(); !line.empty()) {   // issue #242: the PC is nearly out of memory
+            chat_.Add(std::move(line), true);   // (logged where it was found: coop: memory: low)
         }
         if (auto line = CoopVoice::TakeNotice(); !line.empty()) {   // voice chat turned on: how it works
             LOG_INFO(Core, "coop: notice: {}", line);
