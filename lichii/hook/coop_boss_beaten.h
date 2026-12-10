@@ -69,7 +69,7 @@ bool InDungeon(std::uint8_t room, std::string_view scene);
 // The room whose boss `m` proves dead, or nothing. The same rule as the server's (server/session.cpp):
 // a BOSS_SCENE outro_start or outro_end: a game took the boss's death event itself (its own death setting or
 // Dm_<Dungeon>_BossOut, by name; a copy's game only once its owner died) and, for outro_end, that game's death event
-// ended (only the game that started it sends it). In that boss's DeathScene (not the boss rush, GanondorfStage or
+// ended (every game whose own death event ended sends it: bsc-scenes-ledger). In that boss's DeathScene (not the boss rush, GanondorfStage or
 // GanonStage). Its boss index 0 to 7 is the room (coop_boss_scenes.cpp kBosses), 8 and 9 are Ganondorf and Ganon. The server keeps the outro_starts and tells a joiner each as an
 // outro_end from the same player (its cutscene rules do nothing with an end of a death they never saw).
 // BOSS_ROOM defeated is never one: it only says that player's fight is over (maybe a guess: a long event, no
