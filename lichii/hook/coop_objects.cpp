@@ -5934,11 +5934,14 @@ private:
                         for (const auto& line : status_probe_.Note(g, a, f)) {
                             LOG_INFO(Core, "coop: objects: {}", line);
                         }
+                        // Our form's actor is noted here only (the shared block below skips it), under its game
+                        // name (the walk's own name for that address), so the probe sees one name per address.
                         if (const u64 form = CoopEnemyFormsGame::OurFormActor(); form != 0) {
-                            const std::string name = "Form_" + std::string(CoopEnemyFormsGame::ChosenKind());
+                            const std::string name = r.Name(form);
                             CoopStatus::Probe::BodyFacts ff;
                             ff.name = name;
                             ff.side = "owner";
+                            ff.form = true;
                             for (const auto& line : status_probe_.Note(g, form, ff)) {
                                 LOG_INFO(Core, "coop: objects: {}", line);
                             }
@@ -6137,7 +6140,9 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
-                {  // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only
+                // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
+                // form's actor is noted in the Link branch above (once a walk, one name), not here.
+                if (a != CoopEnemyFormsGame::OurFormActor()) {
                     ReaderGuest g(r);
                     const auto ours = sync_.Ours(a);
                     const auto hit = boss_hit_ids_.find(a);
