@@ -40,6 +40,8 @@
 #include "coop_local_start.h"
 #include "coop_longshot_settings.h"
 #include "coop_menu_handoff.h"
+#include "coop_menu_tint.h"
+#include "coop_puppet.h"
 #include "coop_menu_tabs_rule.h"
 #include "coop_look.h"
 #include "coop_look_view.h"
@@ -415,7 +417,10 @@ CoopPauseMenu::Session SessionNow() {
     if (s.hosting) {
         s.players = st.players;
         s.code = ShareCode(st, false);   // (shown: never with the join password)
-        s.code_done = st.invite_done != 0;
+        // (owner8: local co-op's host, 127.0.0.1 only, runs no invite round: its Copy invite code row said
+        // "Starting..." for ever. No round: done, with no code)
+        s.no_code = st.no_invite != 0;
+        s.code_done = st.invite_done != 0 || s.no_code;
         // (the Host page's Join password row, shown on A, and its Let in and Refuse rows; the password is never logged)
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
@@ -455,6 +460,17 @@ const std::string& ExefsList() {
                 for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0 && t.size() < (1u << 20);) t.append(buf, n);
                 std::fclose(f);
             }
+        }
+        // owner5b 5c: Longshot 4 writes no such file (its code mods are built in behind a switch): the same list from
+        // profile.json (the boot list) and trust.json (CoopProfileMods::BuiltCodeList).
+        if (const auto profile = CoopProfileMods::ProfileFromEnv(); t.empty() && !profile.empty()) {
+            const auto boot = CoopProfileMods::Boot();
+            t = CoopProfileMods::BuiltCodeList(profile, boot ? *boot : CoopProfileMods::Read(profile));
+            std::size_t code = 0;
+            for (std::size_t at = 0; (at = t.find("\tcode\t", at)) != std::string::npos; ++at) ++code;
+            LOG_INFO(Core, "coop: pause: Longshot 4: the game's code mods from profile.json and trust.json ({}): {} built in "
+                           "and on{}",
+                     boot ? "the boot list" : "read now", code, code != 0 ? "" : " (none)");
         }
         return t;
     }();
@@ -1052,7 +1068,8 @@ void Save() {
                 }
             }
             g_original_was_on = g_menu.options().original_game;
-        } else if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
+        } else if (!CoopOriginal::ApplyMods(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()),
+                                             g_menu.options().original_game, why)) {
             LOG_WARNING(Core, "coop: original game: {}", why);
             ok = false;
         }
@@ -2148,6 +2165,19 @@ CoopMenuHandoff::Page InLanguage(CoopPauseMenu::View v, bool back_taken, bool em
     page.view = std::move(v);
     page.back_taken = back_taken;
     page.empty_words_none = empty_words_none;
+    // design-menu-ux G6: the players' colours for rows tinted with one (the v4 window's `tint_rgb`), as the native
+    // list colours them (CoopPuppet::NameColor by the player's number, as the chat banner and the name tags).
+    const bool player_tint = std::any_of(page.view.rows.begin(), page.view.rows.end(),
+                                         [](const CoopPauseMenu::Row& r) { return CoopMenuTint::IsPlayer(r.tint); });
+    if (player_tint) {
+        std::uint8_t self = 0;
+        for (const auto& row : Players()) {
+            if (row.self) self = row.number;
+        }
+        for (std::uint8_t n = CoopMenuTint::kPlayerFirst; n <= CoopMenuTint::kPlayerLast; ++n) {
+            page.player_rgb[n - 1] = CoopPuppet::NameColor(n, self) & 0xFFFFFFu;
+        }
+    }
     return page;
 }
 
@@ -2252,6 +2282,7 @@ static void MenuStep() {
             g_handoff[kMultiplayerTab].Publish(std::move(page));
         }
     }
+    CoopLobbyTab::NativeTick();   // (design-menu-ux G3b: the - menu's Lobby tab, its presses and its snapshot)
     {
         const std::vector<CoopMenuHandoff::Event> events = g_handoff[kLobbyTab].Take();
         g_tab_shown[kLobbyTab] = ShownAfter(g_tab_shown[kLobbyTab], events);
@@ -2302,13 +2333,21 @@ void Tick() {
     }
 }
 
+// The page each thread's last Page call filled, per tab (Hookshot's present thread on v3, the Squadala window's server
+// thread on v4): held until that thread's next call (hos_coop_menu.h), and what HeldPage reads.
+thread_local CoopMenuHandoff::Held t_held[kTabsMax];
+
 // The present's thread (hos_coop_menu.h): the page last published, with no co-op lock (coop_menu_handoff.h).
 bool Page(int tab, HosCoopMenuPage* out) {
     if (tab < 0 || tab >= kTabsMax || (tab == kModsTab && !CoopModsTab::Available())) {
         return false;
     }
-    thread_local CoopMenuHandoff::Held held[kTabsMax];
-    return CoopMenuHandoff::Fill(g_handoff[tab], held[tab], out);
+    return CoopMenuHandoff::Fill(g_handoff[tab], t_held[tab], out);
+}
+
+std::shared_ptr<const CoopMenuHandoff::Page> HeldPage(int tab) {
+    if (tab < 0 || tab >= kTabsMax) return nullptr;
+    return t_held[tab].page;
 }
 
 // The present's thread: the Customize page's picture from the page last published; the live window's questions go to

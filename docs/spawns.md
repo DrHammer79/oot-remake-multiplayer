@@ -8,7 +8,7 @@ Turn it on with `LICHII_COOP_SPAWN=1`. That also patches the svc cave; the spawn
 
 | Actor | When gone, the copy | Seen live |
 |---|---|---|
-| `Item_Bomb`, `Item_Bombchu` | explodes (life set to 0); a held bomb is the stand-in `CoopShot_Bomb` until thrown (issue 169) | yes (two-game tests, 2026-11-11) |
+| `Item_Bomb`, `Item_Bombchu` | explodes (life set to 0); a held bomb is the stand-in `CoopShot_Bomb` until thrown (issue 169); a held bombchu is not made until let go (no liftless bombchu stand-in in the pack: the game's own one fell through the hands, fix-owner5b-u4); either one put back in the bag is deleted, no explosion (its own pouch's count rose: `picked_up`) | yes (two-game tests, 2026-11-11) |
 | `Shootable_DekuSeed`, `Item_DekuNut` | is deleted | names seen ([objects.md](objects.md)) |
 | `NormalArrow`, `Weapon_Boomerang`, `Shootable_Hook`, `Shootable_HookLong` | is deleted | names from the data files |
 | `FaroreWindWarpPoint` (Farore's Wind's point; design-farore-puppet) | is deleted | not yet (owner check) |
@@ -22,7 +22,8 @@ Turn it on with `LICHII_COOP_SPAWN=1`. That also patches the svc cave; the spawn
 - Actors already on the list at the first walk in a scene are nobody's and are never sent.
 - A new one that is not a copy is ours: `OBJECT_SPAWN` once (id kind made, maker = our player number, value = our counter, which starts at the server time so it stays unique after a reconnect), with time, position and velocity 0, and the projectile flag.
 - While it lives: `OBJECT_SAMPLE` (time, position, velocity from the last two walks) at most 30 a second while it moves, every 0.5 s while it is still.
-- Missing from two walks in a row: `OBJECT_REMOVE` at its last place, reason exploded for bombs and bombchus, gone for the rest.
+- Missing from two walks in a row: `OBJECT_REMOVE` at its last place, reason exploded for bombs and bombchus, gone for the rest; picked up for a bomb or bombchu put back in the bag (the pouch's `Bomb` or `Bombchu` count rose by one around then).
+- Our bombchu out of the hands within touch of another player's drawn puppet (`CoopBombShare::ChuTouches`: 0.6 m sideways, -0.5 to 1.9 m above its feet) is blown there through the game's own explosion, once (a puppet has no body, and with PvP off no sensor, so the game's own touch never set it off); its remove says exploded however young. Log: `coop: bombs: our bombchu #N touched P<n>'s puppet: blown`. Bombs go off by their fuse, not a touch.
 
 **The others** (no new message or field): the server relays these to the maker's scene ([protocol.md](protocol.md)).
 

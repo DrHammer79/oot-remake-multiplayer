@@ -714,7 +714,9 @@ TEST_CASE("player stuns: our own Link kept until ended, an early end, a body swa
 TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose, and ends once the pose leaves it") {
     using CoopColors::PlayerStuns;
     CHECK(CoopColors::IsParalysisPose("Paralysis_St"));
+    CHECK(CoopColors::IsParalysisPose("DamageShock"));  // owner5c: the Player's Paralyze plays DamageShock
     CHECK_FALSE(CoopColors::IsParalysisPose("Wait"));
+    CHECK_FALSE(CoopColors::IsParalysisPose("Damage_S"));
     PlayerStuns p;
     const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
     bool frozen = false;
@@ -723,9 +725,16 @@ TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose,
     CHECK(p.Wants(10, body_of, pose_ok).empty());  // the flinch first (or the round was refused): no look
     CHECK(p.Wants(200, body_of, pose_ok).empty());
     frozen = true;
+    CHECK(p.TakePoseNotes().empty());
     auto w = p.Wants(300, body_of, pose_ok);
     REQUIRE(w.size() == 1);
     CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();  // seen once: one note
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].key == 2);
+    CHECK(notes[0].seen);
+    CHECK(p.Wants(400, body_of, pose_ok).size() == 1);
+    CHECK(p.TakePoseNotes().empty());
     frozen = false;  // free again: the 0, then nothing
     w = p.Wants(1200, body_of, pose_ok);
     REQUIRE(w.size() == 1);
@@ -737,7 +746,99 @@ TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose,
     CHECK(p.Wants(5100, body_of, pose_ok).empty());
     CHECK(p.Wants(7100, body_of, pose_ok).empty());
     CHECK_FALSE(p.Any());
+    notes = p.TakePoseNotes();  // the time ended unseen: one not-seen note
+    REQUIRE(notes.size() == 1);
+    CHECK_FALSE(notes[0].seen);
     // a nut's look needs no pose
     p.Start(2, 8000, 2000);
     CHECK(p.Wants(8100, body_of, pose_ok).size() == 1);
+    CHECK(p.Wants(10100, body_of, pose_ok).size() == 1);  // its time over: the 0
+    CHECK(p.TakePoseNotes().empty());  // a nut's look makes no pose notes
+}
+
+TEST_CASE("player stuns F1: the pose is read on the shown body, a donor while the real Player is parked (owner5c u3)") {
+    using CoopColors::PlayerStuns;
+    using SlotView = CoopPuppet::Director::SlotView;
+    // P2's real Player (slot 2) parked with a stale 'Wait'; its _Pvp donor P66 is the shown body and plays the pose
+    std::vector<SlotView> slots(2);
+    slots[0].number = 2;
+    slots[0].actor = 0x200;
+    slots[0].anim_name = "Wait";
+    slots[0].parked = true;
+    slots[1].number = CoopPuppet::kDonorBase + 2;
+    slots[1].actor = 0x6600;
+    slots[1].anim_name = "Wait";
+    const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x6600 : 0; };  // LivePvpActor(2)
+    const auto pose_ok = [&](std::uint8_t k) {
+        const std::string* anim = CoopColors::ShownAnim(slots, body_of(k));
+        return anim != nullptr && CoopColors::IsParalysisPose(*anim);
+    };
+    CHECK(CoopColors::ShownAnim(slots, 0) == nullptr);
+    CHECK(CoopColors::ShownAnim(slots, 0x999) == nullptr);
+    PlayerStuns p;
+    p.Start(2, 0, 2000, true);
+    CHECK(p.Wants(10, body_of, pose_ok).empty());
+    slots[1].anim_name = "DamageShock";  // the donor plays the stun; the parked Player stays 'Wait'
+    auto w = p.Wants(300, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x6600);
+    CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].seen);
+    // the parked Player playing it while the donor is shown does not count
+    p.EndAll();
+    CHECK(p.TakePoseNotes().empty());
+    slots[1].anim_name = "Wait";
+    slots[0].anim_name = "DamageShock";
+    p.Start(2, 5000, 2000, true);
+    w = p.Wants(5100, body_of, pose_ok);  // (only the 0 for the earlier look)
+    CHECK(std::none_of(w.begin(), w.end(), [](const auto& x) { return x.look.has_value(); }));
+    CHECK(p.Wants(5200, body_of, pose_ok).empty());
+    // own body shown (twin, not parked): the same lookup finds slot 2
+    const auto own = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
+    const std::string* a = CoopColors::ShownAnim(slots, own(2));
+    REQUIRE(a != nullptr);
+    CHECK(*a == "DamageShock");
+}
+
+TEST_CASE("player stuns F1: a body the pose copy moves (anim_name cleared) shows the look on their command (owner8)") {
+    using CoopColors::PlayerStuns;
+    using SlotView = CoopPuppet::Director::SlotView;
+    // rc-0140 game 1: P2's real Player parked, donor P66 shown and moved by the pose copy: its anim_name is '' while it
+    // shows the stun ("never showed the stun pose in 2000 ms (last '')"); their command says DamageShock.
+    std::vector<SlotView> slots(2);
+    slots[0].number = 2;
+    slots[0].actor = 0x200;
+    slots[0].parked = true;
+    slots[1].number = CoopPuppet::kDonorBase + 2;
+    slots[1].actor = 0x6600;
+    slots[1].their_anim = "Wait";
+    const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x6600 : 0; };
+    const auto pose_ok = [&](std::uint8_t k) {
+        const std::string* anim = CoopColors::ShownAnim(slots, body_of(k));
+        return anim != nullptr && CoopColors::IsParalysisPose(*anim);
+    };
+    PlayerStuns p;
+    p.Start(2, 0, 2000, true);
+    CHECK(p.Wants(10, body_of, pose_ok).empty());
+    slots[1].their_anim = "DamageShock";
+    auto w = p.Wants(300, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x6600);
+    CHECK(w[0].look);
+    auto notes = p.TakePoseNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].seen);
+    // the stun over on their side: the look ends (the 0 once)
+    slots[1].their_anim = "Wait";
+    w = p.Wants(1500, body_of, pose_ok);
+    CHECK(std::none_of(w.begin(), w.end(), [](const auto& x) { return x.look.has_value(); }));
+    // their command wins over a stale last play; none: the last play is read
+    slots[1].anim_name = "Run";
+    slots[1].their_anim = "DamageShock";
+    REQUIRE(CoopColors::ShownAnim(slots, 0x6600) != nullptr);
+    CHECK(*CoopColors::ShownAnim(slots, 0x6600) == "DamageShock");
+    slots[1].their_anim.clear();
+    CHECK(*CoopColors::ShownAnim(slots, 0x6600) == "Run");
 }

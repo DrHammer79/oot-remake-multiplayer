@@ -1893,7 +1893,8 @@ TEST_CASE("spawn: row 390: our own bomb put away after its first second is picke
     // Only Item_Bomb is stashed; never a bomb flower's fruit, never without the rise.
     CHECK(CoopBombShare::Stashed("Item_Bomb", false, true));
     CHECK_FALSE(CoopBombShare::Stashed("Item_Bomb", true, true));
-    CHECK_FALSE(CoopBombShare::Stashed("Item_Bombchu", false, true));
+    CHECK(CoopBombShare::Stashed("Item_Bombchu", false, true));  // fix-owner5b-u4: by its own pouch's word
+    CHECK_FALSE(CoopBombShare::Stashed("Item_Bombchu", false, false));
     CHECK_FALSE(CoopBombShare::Stashed("Item_Bomb", false, false));
 }
 
@@ -1997,9 +1998,11 @@ TEST_CASE("spawn: a held copy is the bomb stand-in, and the owner's animation is
     namespace addr = CoopPuppet::addr;
     using R = StandInRig;
     CHECK(std::string(CoopSpawn::HeldStandIn("Item_Bomb")) == "CoopShot_Bomb");
-    CHECK(CoopSpawn::HeldStandIn("Item_Bombchu").empty());
+    CHECK(std::string(CoopSpawn::HeldStandIn("Item_Bombchu")) == "CoopShot_Bombchu");  // fix-owner5c-u6
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShot_Bomb\"}]}") ==
           std::set<std::string>{"CoopShot_Bomb"});
+    CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShot_Bomb\"}, {\"actor\": \"CoopShot_Bombchu\"}]}") ==
+          std::set<std::string>{"CoopShot_Bomb", "CoopShot_Bombchu"});
 
     StandInRig rig;
     CoopSpawn::Director d;
@@ -3056,4 +3059,247 @@ TEST_CASE("anim-sync-all P2: another player's hook copy takes that player's pose
     CHECK(targets[0].actor == live[targets[0].order]);
     // Not made yet (no actor): no target.
     CHECK(CoopSpawn::PoseTargetsOf(pose_of, {}).empty());
+}
+
+// fix-owner5b-u4-3 (review CHANGES 1): a bombchu is not liftable, so a read Lifter (holding nothing, or something
+// else) is no word on it: held by the box, let go out of the box after kLeaveHandsWalks. A bomb still goes by the Lifter.
+TEST_CASE("spawn: fix-owner5b-u4-3: a read Lifter does not let our held bombchu go, the box does") {
+    for (const bool lifter_other : {false, true}) {  // false: the Lifter holds nothing; true: something else
+        CAPTURE(lifter_other);
+        CoopSpawn::Sync sync;
+        std::vector<proto::Message> send;
+        std::vector<Copy> copies;
+        const std::map<std::uint64_t, std::uint64_t> none;
+        std::uint64_t now = 1'000'000;
+        sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        CoopLiftPlayer::GameHeld held;  // state 0: holds nothing
+        if (lifter_other) {
+            held.state = 1;
+            held.id = 0x77;
+        }
+        sync.SetOurHeld(held);
+        auto chu = [](proto::Vec3 at) {
+            Seen s = Bomb(0x6000, at);
+            s.name = "Item_Bombchu";
+            s.actor_id = 0x42;  // Explodes() gives a bombchu its id too
+            return s;
+        };
+        for (int walk = 0; walk < 6; ++walk) {
+            now += 33 * kMs;
+            sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 0.0f})}, none, send, copies);
+            CHECK(sync.HeldMine() == 1);
+        }
+        for (const auto& s : Of<proto::ObjectSample>(send)) {
+            CHECK(HeldBit(s.state));
+        }
+        // Out of the box: let go after kLeaveHandsWalks.
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 3.0f})}, none, send, copies);
+        CHECK(sync.HeldMine() == 1);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu({0.0f, 1.3f, 3.0f})}, none, send, copies);
+        CHECK(sync.HeldMine() == 0);
+    }
+    // A bomb with the same read Lifter is let go (row 390 unchanged).
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    sync.SetOurHeld(CoopLiftPlayer::GameHeld{});
+    Seen bomb = Bomb(0x6000, {0.0f, 1.3f, 0.0f});
+    bomb.actor_id = 0x42;
+    for (int walk = 0; walk < 3; ++walk) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {bomb}, none, send, copies);
+    }
+    CHECK(sync.HeldMine() == 0);
+}
+
+// fix-owner5b-u4 (owner5b symptom 3): P1 26206 our bombchu in the hands sent not held, P2 40271 its copy made free (it
+// fell through the hands), P1 26506 put away after 5049 ms sent as exploded, P2 41230 "copy 7 exploded".
+TEST_CASE("spawn: fix-owner5b-u4: our bombchu in the hands is sent held, and put away it is picked up by its own pouch") {
+    for (const int which : {0, 1, 2}) {  // 0: the bombchu pouch rose; 1: only the bomb pouch rose; 2: neither
+        CAPTURE(which);
+        CoopSpawn::Sync sync;
+        std::vector<proto::Message> send;
+        std::vector<Copy> copies;
+        const std::map<std::uint64_t, std::uint64_t> none;
+        std::uint64_t now = 1'000'000;
+        sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        sync.SetPouch(10, now);
+        sync.SetChuPouch(5, now);
+        Seen chu = Bomb(0x6000, {0.0f, 1.3f, 0.0f});
+        chu.name = "Item_Bombchu";
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu}, none, send, copies);
+        const auto spawns = Of<proto::ObjectSpawn>(send);
+        REQUIRE(spawns.size() == 1);
+        CHECK(spawns[0].actor == "Item_Bombchu");
+        CHECK(HeldBit(spawns[0].state));
+        CHECK(sync.HeldMine() == 1);
+        now += 5'000 * kMs;
+        sync.Tick(kScene, 1, now, {chu}, none, send, copies);
+        CHECK(sync.HeldMine() == 1);
+        sync.SetChuPouch(which == 0 ? 6 : 5, now + 10 * kMs);
+        sync.SetPouch(which == 1 ? 11 : 10, now + 10 * kMs);
+        send.clear();
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        const auto removes = Of<proto::ObjectRemove>(send);
+        REQUIRE(removes.size() == 1);
+        if (which == 0) {
+            CHECK(removes[0].reason == proto::RemoveReason::picked_up);
+        } else {
+            CHECK(removes[0].reason == proto::RemoveReason::exploded);
+        }
+    }
+}
+
+TEST_CASE("spawn: fix-owner5b-u4: another player's held bombchu is not made here until it is let go") {
+    BombRun run;
+    run.Tick();
+    proto::ObjectSpawn spawn;
+    spawn.id = kTheirs;
+    spawn.actor = "Item_Bombchu";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {run.now, 0};
+    spawn.state.position = proto::Vec3{10.0f, 1.3f, 2.0f};
+    spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+    spawn.state.state = proto::object_state::held;
+    run.sync.Receive(Wire(spawn, 1));
+    run.Tick();
+    CHECK(run.copies.empty());  // no game bombchu falling through the puppet's hands
+    CHECK(run.sync.HeldCopies() == 1);
+    run.Tick();
+    CHECK(run.copies.empty());
+    proto::ObjectSample let_go;
+    let_go.id = kTheirs;
+    let_go.state.time = {run.now, 1};
+    let_go.state.position = proto::Vec3{10.0f, 0.0f, 3.0f};
+    let_go.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+    let_go.state.state = std::uint8_t{0};
+    run.sync.Receive(Wire(let_go, 1));
+    run.Tick();
+    REQUIRE(run.copies.size() == 1);
+    CHECK(run.copies[0].actor == "Item_Bombchu");
+    CHECK_FALSE(run.copies[0].held);
+    CHECK(run.copies[0].act == Act::show);
+    CHECK(run.sync.HeldCopies() == 0);
+    // A bomb is still made in the hands (the stand-in or the game's bomb).
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bomb", true, false));
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bombchu", false, false));
+    CHECK(CoopBombShare::HiddenWhileHeld("Item_Bombchu", true, false));
+    CHECK_FALSE(CoopBombShare::HiddenWhileHeld("Item_Bombchu", true, true));  // fix-owner5c-u6: the stand-in
+}
+
+TEST_CASE("spawn: fix-owner5c-u6: another player's held bombchu is made in their hands when the pack has its stand-in") {
+    BombRun run;
+    run.sync.SetHeldChuStandIn(true);
+    run.Tick();
+    proto::ObjectSpawn spawn;
+    spawn.id = kTheirs;
+    spawn.actor = "Item_Bombchu";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {run.now, 0};
+    spawn.state.position = proto::Vec3{10.0f, 1.3f, 2.0f};
+    spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+    spawn.state.state = proto::object_state::held;
+    run.sync.Receive(Wire(spawn, 1));
+    run.Tick();
+    REQUIRE(run.copies.size() == 1);
+    CHECK(run.copies[0].actor == "Item_Bombchu");
+    CHECK(run.copies[0].held);  // the director makes it as CoopShot_Bombchu (HeldStandIn)
+    CHECK(run.copies[0].act == Act::show);
+}
+
+TEST_CASE("spawn: fix-owner5c-u6: a held bombchu copy is created as CoopShot_Bombchu, never the game's own one") {
+    using R = StandInRig;
+    CHECK_FALSE(CoopSpawn::Director{}.HeldStandInReady("Item_Bombchu"));  // pack list not read: none
+    StandInRig rig;
+    CoopSpawn::Director d;
+    d.SetStandIns({"CoopShot_Bomb", "CoopShot_Bombchu"});
+    CHECK(d.HeldStandInReady("Item_Bombchu"));
+    CHECK(d.HeldStandInReady("Item_Bomb"));
+    CHECK_FALSE(d.HeldStandInReady("Item_DekuNut"));
+    Copy copy;
+    copy.key = 9;
+    copy.actor = "Item_Bombchu";
+    copy.position = {1.0f, 2.0f, 3.0f};
+    copy.setter = true;
+    copy.held = true;
+    d.SetInput(R::base, {copy});
+    REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+    auto c = d.Step(rig.guest, true, R::block, 0);
+    REQUIRE(c);
+    REQUIRE(c->function == R::base + CoopPuppet::addr::kCreate);
+    CHECK(rig.Name(*c) == "CoopShot_Bombchu");
+}
+
+TEST_CASE("spawn: fix-owner5b-u4: our bombchu that touches another player's puppet is blown there, its remove exploded") {
+    for (const bool near : {true, false}) {
+        CAPTURE(near);
+        CoopSpawn::Sync sync;
+        std::vector<proto::Message> send;
+        std::vector<Copy> copies;
+        const std::map<std::uint64_t, std::uint64_t> none;
+        std::uint64_t now = 1'000'000;
+        sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        Seen chu = Bomb(0x6000, {0.0f, 0.0f, 3.0f});  // on the ground, out of the hands
+        chu.name = "Item_Bombchu";
+        chu.vtable = 0xC4C;
+        sync.SetPuppetPlaces({{std::uint8_t{2}, proto::Vec3{0.0f, 0.0f, near ? 3.3f : 6.0f}}});
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu}, none, send, copies);
+        CHECK(sync.HeldMine() == 0);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu}, none, send, copies);
+        if (near) {
+            REQUIRE(sync.BlowOwn().size() == 1);
+            CHECK(sync.BlowOwn()[0].address == 0x6000);
+            CHECK(sync.BlowOwn()[0].vtable == 0xC4C);
+        } else {
+            CHECK(sync.BlowOwn().empty());
+        }
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {chu}, none, send, copies);
+        CHECK(sync.BlowOwn().empty());  // once
+        send.clear();
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        const auto removes = Of<proto::ObjectRemove>(send);
+        REQUIRE(removes.size() == 1);
+        // Under a second: exploded only when blown at the puppet (else the help-box rule: gone).
+        CHECK((removes[0].reason == proto::RemoveReason::exploded) == near);
+    }
+    // Held in our hands, a puppet beside us is no touch.
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    Seen held = Bomb(0x6100, {0.0f, 1.3f, 0.0f});
+    held.name = "Item_Bombchu";
+    held.vtable = 0xC4C;
+    sync.SetPuppetPlaces({{std::uint8_t{2}, proto::Vec3{0.3f, 0.0f, 0.0f}}});
+    sync.Tick(kScene, 1, now += 33 * kMs, {held}, none, send, copies);
+    sync.Tick(kScene, 1, now += 33 * kMs, {held}, none, send, copies);
+    CHECK(sync.HeldMine() == 1);
+    CHECK(sync.BlowOwn().empty());
+    // The touch's reach; a bomb is never blown by a touch (its fuse).
+    CHECK(CoopBombShare::ChuTouches({0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}));
+    CHECK_FALSE(CoopBombShare::ChuTouches({0.0f, 0.0f, 0.0f}, {0.7f, 0.0f, 0.0f}));
+    CHECK_FALSE(CoopBombShare::ChuTouches({0.0f, 2.5f, 0.0f}, {0.0f, 0.0f, 0.0f}));
+    CHECK(CoopBombShare::ChuTouches({0.0f, 1.5f, 0.2f}, {0.0f, 0.0f, 0.0f}));
 }

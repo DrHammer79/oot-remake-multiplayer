@@ -218,40 +218,31 @@ TEST_CASE("life gauge runner: a hearts step that never ends stops at the cap") {
     CHECK(r.Idle());
 }
 
-// design-form-damage D1 step 4 (D15): while a form is on the heart gauge's own words carry the form's pair, written as
-// the game's refresh (f_71033bc100, its at-once path) writes them, only when they differ.
-TEST_CASE("life gauge: form damage D1: the form's pair written as the refresh writes it, only when it differs") {
+// Owner 12-09 (owner8 "when i form swap hp becomes weird"): the gauge's words are read, never written; Holds says
+// whether they carry a pair (the shown floats may still ease toward it: the game's own update draws that).
+TEST_CASE("life gauge: owner8: the gauge's words are only compared, life and max") {
     using CoopLifeGauge::FormPair;
-    using CoopLifeGauge::FormWords;
     using CoopLifeGauge::GaugeWords;
+    using CoopLifeGauge::Holds;
     CHECK(CoopLifeGauge::addr::kGaugeShownLife == 1872);
     CHECK(CoopLifeGauge::addr::kGaugeLife == 1876);
     CHECK(CoopLifeGauge::addr::kGaugeShownMax == 1880);
     CHECK(CoopLifeGauge::addr::kGaugeMax == 1884);
     CHECK(CoopLifeGauge::addr::kGaugeFlags == 1920);
-    GaugeWords link;  // Link's 3 hearts on the gauge, flag bits 0x10 and 0x100 set
-    link.life = 12;
-    link.max = 12;
-    link.shown_life = 12.0f;
-    link.shown_max = 12.0f;
-    link.flags = 0x0110;
-    const auto w = FormWords(link, FormPair{2, 2});  // a Stalchild: half a heart
-    REQUIRE(w);
-    CHECK(w->life == 2);
-    CHECK(w->max == 2);
-    CHECK(w->shown_life == 2.0f);
-    CHECK(w->shown_max == 2.0f);
-    CHECK(w->flags == 0x0121);  // 0x30 cleared, 0x21 set, the rest kept
-    CHECK_FALSE(FormWords(*w, FormPair{2, 2}));  // already shown: nothing written
-    GaugeWords hit = *w;
-    CHECK(FormWords(hit, FormPair{1, 2}));  // the form lost life: written again
-    GaugeWords refreshed = *w;  // the game's own refresh ran (a heart pickup): Link's pair back
-    refreshed.life = 12;
-    refreshed.max = 12;
-    CHECK(FormWords(refreshed, FormPair{2, 2}));
-    GaugeWords max_only = *w;  // only the max differs
-    max_only.max = 12;
-    CHECK(FormWords(max_only, FormPair{2, 2}));
+    GaugeWords link;  // Link's 20 hearts
+    link.life = 80;
+    link.max = 80;
+    link.shown_life = 80.0f;
+    link.shown_max = 80.0f;
+    CHECK(Holds(link, FormPair{80, 80}));
+    CHECK_FALSE(Holds(link, FormPair{2, 2}));   // a Tektite: half a heart
+    GaugeWords easing = link;                   // the update took the form's pair in; shown still easing
+    easing.life = 2;
+    easing.max = 2;
+    CHECK(Holds(easing, FormPair{2, 2}));
+    GaugeWords max_only = easing;
+    max_only.max = 80;
+    CHECK_FALSE(Holds(max_only, FormPair{2, 2}));
 }
 
 TEST_CASE("life gauge: form damage D1: the form's pair handed over, the refresh asked once at its end") {
@@ -320,26 +311,6 @@ TEST_CASE("life gauge: fix-496: a form's end owes one at-once write of Link's pa
     CHECK_FALSE(g.EndPending());
 }
 
-TEST_CASE("life gauge: fix-496: at-once words also when only the shown floats differ (a drain the update began)") {
-    using CoopLifeGauge::AtOnceWords;
-    CoopLifeGauge::GaugeWords w;
-    w.life = 9;
-    w.max = 9;
-    w.shown_life = 9.0f;
-    w.shown_max = 9.0f;
-    w.flags = 0x0110;
-    CHECK_FALSE(AtOnceWords(w, {9, 9}));
-    CoopLifeGauge::GaugeWords draining = w;  // the update took the form's 9 in first: shown still Link's 12
-    draining.shown_life = 12.0f;
-    draining.shown_max = 16.0f;
-    CHECK_FALSE(CoopLifeGauge::FormWords(draining, {9, 9}));  // life and max match: FormWords sees nothing
-    const auto at = AtOnceWords(draining, {9, 9});
-    REQUIRE(at);
-    CHECK(at->shown_life == 9.0f);
-    CHECK(at->shown_max == 9.0f);
-    CHECK(at->flags == 0x0121);
-}
-
 namespace {
 CoopLifeGauge::GaugeWords Words(std::int32_t life, std::int32_t max) {
     CoopLifeGauge::GaugeWords w;
@@ -351,36 +322,144 @@ CoopLifeGauge::GaugeWords Words(std::int32_t life, std::int32_t max) {
 }
 }  // namespace
 
-TEST_CASE("life gauge: fix-496: the caller writes at a start and a max change, never for a hit") {
+TEST_CASE("life gauge: owner8: a start, a max change, a hit and an end are the game's update's: nothing asked") {
     using W = CoopLifeGauge::FormGaugeSteps::Write;
     CoopLifeGauge::FormGaugeSteps s;
-    CHECK(s.Decide(Words(12, 16), {9, 9}) == W::kAtOnce);  // the form starts: its pair at once
-    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(9, 9), {9, 9}) == W::kNone);
-    // A hit: the form's life drops; the gauge still holds 9 until the game's update takes the 7 in (patch 0074).
-    CHECK(s.Decide(Words(9, 9), {7, 9}) == W::kNone);
-    CHECK(s.Decide(Words(9, 9), {7, 9}) == W::kNone);
-    CHECK(s.Decide(Words(7, 9), {7, 9}) == W::kNone);  // the game wrote it (and drains the shown life itself)
-    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(7, 9), {7, 9}) == W::kNone);
+    CHECK(s.Decide(Words(80, 80), {18, 18}) == W::kNone);  // the form starts: the update takes 18 of 18 in itself
+    CHECK(s.Decide(Words(80, 80), {18, 18}) == W::kNone);  // (the containers may still rest a frame)
+    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(18, 18), {18, 18}) == W::kNone);
+    // A hit: the form's life drops; the gauge still holds 18 until the game's update takes the 16 in (patch 0074).
+    CHECK(s.Decide(Words(18, 18), {16, 18}) == W::kNone);
+    CHECK(s.Decide(Words(18, 18), {16, 18}) == W::kNone);
+    CHECK(s.Decide(Words(16, 18), {16, 18}) == W::kNone);
+    CHECK(s.Decide(Words(16, 18), {16, 24}) == W::kNone);  // a max change: the update's too
+    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(16, 24), {16, 24}) == W::kNone);
     CHECK(s.Heals() == 0);
-    CHECK(s.Decide(Words(7, 9), {7, 12}) == W::kAtOnce);  // a max change: at once
-    CHECK(s.Decide(Words(7, 12), {7, 12}) == W::kNone);
-    s.Reset();                                             // the form ended
-    CHECK(s.Decide(Words(16, 16), {2, 2}) == W::kAtOnce);  // the next form's start
+    s.Reset();                                             // the form ended (Link's pair: the update's)
+    CHECK(s.Decide(Words(80, 80), {2, 2}) == W::kNone);    // the next form's start
 }
 
-TEST_CASE("life gauge: fix-496: a gauge another intake keeps on Link's pair is healed after it settles, then STILL FOUGHT once") {
+TEST_CASE("life gauge: owner8: a gauge another intake keeps on Link's pair gets the game's refresh, then STILL FOUGHT once") {
     using W = CoopLifeGauge::FormGaugeSteps::Write;
     CoopLifeGauge::FormGaugeSteps s;
-    CHECK(s.Decide(Words(12, 16), {9, 9}) == W::kAtOnce);
-    int heals = 0, fought = 0;
-    for (int i = 0; i < 40; ++i) {
-        const W w = s.Decide(Words(12, 16), {9, 9});  // something writes Link's pair back every frame
-        if (w == W::kSelfHeal) ++heals;
+    int refreshes = 0, fought = 0;
+    for (int i = 0; i < 60; ++i) {
+        const W w = s.Decide(Words(80, 80), {18, 18});  // something keeps Link's pair on the gauge
+        if (w == W::kRefresh) ++refreshes;
         if (s.TakeFought()) ++fought;
-        if (i < CoopLifeGauge::FormGaugeSteps::kSettleFrames - 1) CHECK(w == W::kNone);
+        if (i < CoopLifeGauge::FormGaugeSteps::kSettleFrames) CHECK(w == W::kNone);
     }
-    CHECK(heals > CoopLifeGauge::FormGaugeSteps::kFoughtWrites);
+    CHECK(refreshes > CoopLifeGauge::FormGaugeSteps::kFoughtWrites);
+    CHECK(refreshes <= 60 / CoopLifeGauge::FormGaugeSteps::kSettleFrames);  // one ask, then frames to take it in
     CHECK(fought == 1);
     s.Reset();
     CHECK(s.Heals() == 0);
+}
+
+// owner5b U5 (symptom 7): the magic gauge's half only for a co-op write of a magic flag.
+TEST_CASE("life gauge: the refresh says whether a magic flag was written") {
+    CoopLifeGauge::Refresher r;
+    r.SetInPlay(true);
+    r.Want(100, CoopLifeGauge::kLife);
+    REQUIRE(r.Due(100 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);  // life only: the magic gauge is left alone
+    r.Want(1000);               // Link's component / a form's end
+    REQUIRE(r.Due(1000 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);
+    r.Want(2000, CoopLifeGauge::kMP);
+    r.Want(2010, CoopLifeGauge::kMaxLife);  // a later hearts write keeps the magic one
+    CHECK_FALSE(r.Due(2000 + kDelayMs));
+    REQUIRE(r.Due(2010 + kDelayMs));
+    CHECK(r.DueMagic() == CoopLifeGauge::kMP);
+    r.Want(3000, CoopLifeGauge::kMaxLife);  // handed on once
+    REQUIRE(r.Due(3000 + kDelayMs));
+    CHECK(r.DueMagic() == 0u);
+    r.Want(4000, CoopLifeGauge::kMPMax);
+    REQUIRE(r.Due(4000 + kDelayMs));
+    CHECK(r.DueMagic() == CoopLifeGauge::kMPMax);
+}
+
+TEST_CASE("life gauge runner: a refresh for hearts only never calls the magic gauge") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK_FALSE(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kNone);  // no magic start: the start half done
+    CHECK(r.TakeEvent() == Event::kStarted);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);  // the magic gauge is there and unchanged
+    CHECK(r.Returned(1) == Call::kNone);                           // ends with the hearts step, no magic step
+    CHECK(r.TakeEvent() == Event::kEnded);
+    CHECK(r.MagicFrames() == 0);
+    CHECK(r.Idle());
+}
+
+TEST_CASE("life gauge runner: a magic want while a hearts-only run steps starts again with the magic half") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(true, true, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kMagicStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);
+    REQUIRE(r.Returned(1) == Call::kMagicStep);
+    CHECK(r.Returned(1) == Call::kNone);
+    CHECK(r.TakeEvent() == Event::kEnded);
+}
+
+TEST_CASE("life gauge runner: a hearts-only want after the magic start keeps the magic step (it alone ends that mode)") {
+    Runner r;
+    Start(r);  // with the magic half
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.UsesMagic());
+    REQUIRE(r.Returned(0) == Call::kMagicStart);
+    REQUIRE(r.Returned(0) == Call::kNone);
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStep);
+    REQUIRE(r.Returned(1) == Call::kMagicStep);
+    CHECK(r.Returned(1) == Call::kNone);
+    CHECK(r.TakeEvent() == Event::kEnded);
+    // The next run, for hearts only, has no magic half again.
+    REQUIRE(r.Frame(true, true, false) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK_FALSE(r.UsesMagic());
+}
+
+TEST_CASE("life gauge runner: a magic want whose start ran out mid-frame keeps the magic half") {
+    Runner r;
+    REQUIRE(r.Frame(true, true, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    // the frame's calls ran out here: the start half again next frame, still with magic
+    REQUIRE(r.Frame(false, true) == Call::kFind);
+    REQUIRE(r.Found(kHud, kHearts, kMagic) == Call::kHeartsStart);
+    CHECK(r.Returned(0) == Call::kMagicStart);
+}
+
+TEST_CASE("life gauge: the magic watch says each change, then only bounces") {
+    CoopLifeGauge::MagicWatch w;
+    const auto first = w.See(240, 480, 1000);
+    REQUIRE(first);
+    CHECK(*first == "magic: MP 240 of 480 (first reading)");
+    CHECK_FALSE(w.See(240, 480, 1016));  // unchanged: nothing
+    const auto spent = w.See(228, 480, 2000);
+    REQUIRE(spent);
+    CHECK(*spent == "magic: MP 240 of 480 -> 228 of 480 (change 1)");
+    // A value fought over: 4 changes inside one second is a bounce, said once that second.
+    CHECK(w.See(240, 480, 5000));
+    CHECK(w.See(228, 480, 5016));
+    CHECK(w.See(240, 480, 5032));
+    const auto bounce = w.See(228, 480, 5048);
+    REQUIRE(bounce);
+    CHECK(bounce->find("magic: BOUNCING: 4 changes in 1 s") == 0);
+    const auto again = w.See(240, 480, 5064);  // the same second: a plain change line, not a second bounce
+    REQUIRE(again);
+    CHECK(again->find("BOUNCING") == std::string::npos);
+    // After kChangeLines plain lines only bounces are said.
+    for (int i = 0; i < CoopLifeGauge::MagicWatch::kChangeLines; ++i) w.See(i, 480, 100000 + 2000 * i);
+    CHECK_FALSE(w.See(1, 480, 900000));
 }

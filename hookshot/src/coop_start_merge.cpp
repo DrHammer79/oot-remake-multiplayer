@@ -355,6 +355,99 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
     return out;
 }
 
+std::vector<std::string> BootSwitches(const fs::path& profile, bool confined, Io& io) {
+    std::vector<std::string> log;
+    const fs::path file = CoopProfileMods::SwitchFile(profile);
+    std::string saved;
+    if (!ReadAll(file, saved)) return log;   // (nothing asked)
+    const std::vector<CoopProfileMods::Switch> asked = CoopProfileMods::ParseSwitches(saved);
+    std::error_code ec;
+    if (asked.empty()) {
+        fs::remove(file, ec);
+        return log;
+    }
+    const auto ids = [&](const std::vector<CoopProfileMods::Switch>& v) {
+        std::string s;
+        for (const auto& x : v) s += (s.empty() ? "" : ", ") + x.id + (x.on ? " on" : " off");
+        return s;
+    };
+    if (confined) {
+        log.push_back("coop: mods: switches asked last run (" + ids(asked) +
+                      ") left to Squadala's window: a confined game writes no profile.json");
+        return log;
+    }
+    std::string error;
+    const Lock lock = io.TakeLock(profile, &error);
+    if (lock != Lock::kOk) {
+        log.push_back("coop: mods: switches asked last run (" + ids(asked) + ") not made now (" +
+                      (lock == Lock::kBusy ? std::string("another change to the profile is going on") : error) +
+                      "): the next start tries again");
+        return log;
+    }
+    const fs::path list_file = profile / CoopProfileMods::kFile;
+    std::string text;
+    const bool had = ReadAll(list_file, text);
+    const CoopProfileMods::List list = had ? CoopProfileMods::Parse(text) : CoopProfileMods::List{true, false, {}, {}};
+    if (!list.ok) {
+        io.ReleaseLock();
+        log.push_back("coop: mods: switches asked last run not made: profile.json is not a mods list (" + list.why + ")");
+        return log;
+    }
+    std::string next = text;
+    std::vector<CoopProfileMods::Switch> left, made;
+    for (const CoopProfileMods::Switch& s : asked) {
+        const CoopProfileMods::Entry* e = Find(list, s.id);
+        if (e != nullptr ? e->on == s.on : (!s.on && list.recorded)) continue;   // (as asked already)
+        // (the folder: the entry's, or the saved "mods/<folder>" of one with no entry; nothing outside mods/)
+        fs::path folder;
+        if (e != nullptr) {
+            folder = FolderOf(profile, *e);
+        } else if (s.path.rfind("mods/", 0) == 0 && s.path.find("..") == std::string::npos &&
+                   s.path.find('/', 5) == std::string::npos && s.path.size() > 5) {
+            folder = profile / FromUtf8(s.path);
+        }
+        if (!BootMay(folder, s.on)) {
+            left.push_back(s);
+            continue;
+        }
+        std::optional<std::string> t = e != nullptr
+                                           ? CoopProfileMods::SetOnText(next, s.id, s.on)
+                                           : CoopProfileMods::AddEntryText(next, CoopProfileMods::Entry{s.id, s.path, s.on});
+        if (!t) {
+            left.push_back(s);
+            continue;
+        }
+        next = std::move(*t);
+        made.push_back(s);
+    }
+    bool written = true;
+    if (next != text) {
+        const Write w = io.WriteInPlace(list_file, next, &error);
+        if (w != Write::kOk) {
+            written = false;
+            log.push_back("coop: mods: switches asked last run (" + ids(made) + ") not made: profile.json " +
+                          (w == Write::kDenied ? "cannot be written (" + error + ")"
+                                               : "write failed (" + error + "); its copy is " + Utf8(list_file) + ".bak"));
+        } else {
+            log.push_back("coop: mods: " + ids(made) + ": switched as this game asked last run, before the game read the list");
+        }
+    }
+    io.ReleaseLock();
+    if (!left.empty()) {
+        log.push_back("coop: mods: " + ids(left) +
+                      ": asked last run, but it has code or asks net/ipc (Longshot's to switch): left to Squadala's "
+                      "window, or switch it in Squadala's Mods tab");
+    }
+    if (!written) return log;   // (the file kept whole: the next start tries again)
+    if (left.empty()) {
+        fs::remove(file, ec);
+    } else {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << CoopProfileMods::SwitchesText(left);
+    }
+    return log;
+}
+
 bool SwitchOn(const fs::path& profile, const fs::path& home, CoopModsEdits::Edits& edits, std::string* why) {
     const CoopProfileMods::List list = CoopProfileMods::Read(profile);
     const fs::path saved_file = home / kOriginalFile;

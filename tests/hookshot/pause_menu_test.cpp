@@ -125,6 +125,24 @@ TEST_CASE("pause tab: the first page is Host, Join, Local co-op, Customize Link 
     CHECK_FALSE(m.TakeRequest().has_value());
 }
 
+TEST_CASE("pause tab: owner8: a local co-op host makes no invite code: no Copy invite code row stuck at Starting...") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Press(Input::kDecide);   // Host a game
+    m.Press(Input::kDecide);   // Start hosting
+    REQUIRE(m.TakeRequest().has_value());
+    Session online = Hosting(2, "");   // (an invite round still running: its row waits)
+    online.code_done = false;
+    m.SetSession(online);
+    CHECK(Names(m).front() == "Copy invite code");
+    CHECK(m.view().rows[0].value == "Starting...");
+    Session local = Hosting(2, "");    // (local co-op: 127.0.0.1 only, no invite round: coop_pause.cpp no_code)
+    local.no_code = true;
+    m.SetSession(local);
+    CHECK(Names(m) == std::vector<std::string>{"Players", "Who can join", "Game rules", "Connection", "Stop hosting"});
+    for (const auto& row : m.view().rows) CHECK(row.value != "Starting...");
+}
+
 TEST_CASE("pause tab: Host a game opens its page, Start hosting hosts, then Your game has Copy invite code first") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

@@ -390,6 +390,21 @@ private:
     std::uint64_t since_us_ = 0;
 };
 
+// Issue 150 + review-owner5c-u3-r2: player n's body that enemies see here, for their unseen (Crawl::SetPuppetActor):
+// the director's LiveSeenActor(n) (`seen`: the drawn copy or look donor with perception, never the parked real
+// Player a donor stands in for) while it is still a live slot's actor. Never looked up by slot number: slot n is the
+// parked real Player while their donor (kDonorBase + n) is shown, so its emitter was turned off and the donor's not.
+inline bool LiveBody(std::uint64_t actor, const std::vector<CoopPuppet::Director::SlotView>& slots) {
+    if (actor == 0) return false;
+    for (const auto& slot : slots) {
+        if (slot.actor == actor && slot.phase == CoopPuppet::Phase::live) return true;
+    }
+    return false;
+}
+inline std::uint64_t SeenBodyOf(std::uint64_t seen, const std::vector<CoopPuppet::Director::SlotView>& slots) {
+    return LiveBody(seen, slots) ? seen : 0;
+}
+
 // Our Link's crawl, shield and unseen. Want() from the frame; Skip() from the
 // action verb wrap (a game thread); Next() from the calc-thread caller.
 class Crawl {
@@ -414,10 +429,13 @@ public:
         std::vector<Unseen> unseen_puppets;
     };
     void Want(const Wanted& w);
-    // Player n's live puppet actor in our game (0: none). The calc thread, as
-    // Next (the module: the puppet director's slots).
+    // Player n's body enemies see in our game (0: none). The calc thread, as Next (the module: SeenBodyOf on the
+    // puppet director's LiveSeenActor and slots). `live`: that actor is still one of the director's live slots (its
+    // components not freed), so a body that stopped being the shown one (review-owner5c-u3-r2: donor <-> real
+    // Player <-> fresh spare) gets our key taken out of it; none: such a body is taken as gone.
     using PuppetActor = std::function<std::uint64_t(std::uint8_t number)>;
-    void SetPuppetActor(PuppetActor find);
+    using ActorLive = std::function<bool(std::uint64_t actor)>;
+    void SetPuppetActor(PuppetActor find, ActorLive live = {});
     // Any thread (row 177): player n's puppet is unseen in our game now (Wanted::unseen_puppets).
     bool PuppetUnseen(std::uint8_t number) const;
 
@@ -700,8 +718,9 @@ private:
     void ReleaseMover() noexcept { steer_work_.store(0, std::memory_order_release); }
     // A keyed state of ours on one component: on while lying.
     struct Hold {
-        std::uint64_t on_at = 0;  // the component it is on (0: off)
-        bool tried = false;       // this frame's step done
+        std::uint64_t on_at = 0;     // the component it is on (0: off)
+        std::uint64_t on_actor = 0;  // a teammate's hold: the body whose component that is
+        bool tried = false;          // this frame's step done
     };
     std::optional<CoopPuppet::Call> Ask(CoopPuppet::Guest& guest, std::int32_t verb, std::uint64_t main_base);
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, Hold& h, Pending kind, std::uint64_t now_at,
@@ -841,9 +860,12 @@ private:
     Hold unseen_;
     std::map<std::uint8_t, Hold> puppets_;  // by player number: their puppet's emitter
     PuppetActor puppet_actor_;
+    ActorLive actor_live_;
     GroundOf ground_of_;
     std::uint8_t pending_number_ = 0;  // the puppet hold call in flight
     std::string pending_why_;
+    std::uint64_t pending_actor_ = 0;  // the body of that call's component
+    bool pending_moved_ = false;       // that call takes our key out of a body no longer shown
     bool pending_on_ = false;    // the hold call in flight turns on (else off)
     std::uint64_t pending_at_ = 0;
     std::uint64_t block_ = 0;    // our request block in guest memory

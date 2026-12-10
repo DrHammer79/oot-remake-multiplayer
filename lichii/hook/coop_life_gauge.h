@@ -26,13 +26,19 @@
 // magic step (main+0x33be6a0), which alone clears bit 3 again; when it returns true the action ends. Row 238 ran the
 // start half only, so the magic gauge stayed in that mode for the life of the HUD. The Runner below runs the action
 // whole, in the game's own order (c_232.cpp f_71028625d0 / f_7102862630, c_296.cpp f_71033be680 / f_71033be6a0).
+// owner5b U5 (owner 12-08: "magic meter missing part blinks rapidly"): the magic half (its timed mode) runs only when
+// co-op wrote a magic flag (MP, MPMax). The magic refresh takes nothing in, so a write of life or max life (a join
+// snapshot, another player's container, a form's end) has no reason to put the magic gauge in that mode; the game's
+// own magic changes (a spell, a jar) never come here at all.
 // No emulator or Hookshot code here: standard C++ only (tests/lichii/life_gauge_test.cpp).
 #pragma once
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace CoopLifeGauge {
@@ -73,9 +79,11 @@ inline constexpr std::uint64_t kMostWaitMs = 2000;
 // When to ask the refresh. Any thread.
 class Refresher {
 public:
-    // A co-op write of life, max life or magic (the flag or Link's component).
-    void Want(std::uint64_t now_ms) {
+    // A co-op write of life, max life or magic (the flag or Link's component). hash: the flag written (0: Link's
+    // component or the form gauge's end, hearts only); a magic flag (MP, MPMax) also asks the magic gauge's half.
+    void Want(std::uint64_t now_ms, std::uint32_t hash = 0) {
         std::lock_guard lock(mutex_);
+        if (IsMagic(hash)) magic_hash_ = hash;
         if (due_ms_ == 0) first_ms_ = now_ms;
         due_ms_ = now_ms + kDelayMs;
         if (due_ms_ > first_ms_ + kMostWaitMs) due_ms_ = first_ms_ + kMostWaitMs;
@@ -100,15 +108,72 @@ public:
         if (!in_play_ || due_ms_ == 0 || now_ms < due_ms_) return false;
         if (!settled_ && now_ms < first_ms_ + kMostWaitMs) return false;
         due_ms_ = 0;
+        due_magic_ = std::exchange(magic_hash_, 0u);
         return true;
+    }
+    // owner5b U5 (symptom 7): the magic flag (MP or MPMax) whose co-op write is in the refresh Due last said yes to;
+    // 0: none (life or max life only: the magic gauge is left alone, see Runner::Frame).
+    std::uint32_t DueMagic() {
+        std::lock_guard lock(mutex_);
+        return due_magic_;
     }
 
 private:
+    static constexpr bool IsMagic(std::uint32_t hash) { return hash == kMP || hash == kMPMax; }
     std::mutex mutex_;
+    std::uint32_t magic_hash_ = 0;  // a magic flag written since the last refresh (0: none)
+    std::uint32_t due_magic_ = 0;   // the one Due handed on
     std::uint64_t due_ms_ = 0;    // 0: nothing wanted
     std::uint64_t first_ms_ = 0;  // the first write since the last refresh
     bool in_play_ = false;
     bool settled_ = true;
+};
+
+// owner5b U5 (symptom 7, NOT proven: which game blinked and why): our own magic as the game data holds it (MP of MPMax),
+// read by the session frame; read only. Each change is a line (the first kChangeLines), then only a bounce: at least
+// kBounceChanges changes within one second (a value two writers fight over draws as a blinking bar), said at most once
+// a second, kBounceLines times. The next owner log says whether the value moved under the blink.
+class MagicWatch {
+public:
+    static constexpr int kChangeLines = 12;
+    static constexpr std::size_t kBounceChanges = 4;
+    static constexpr int kBounceLines = 20;
+    // A reading; the line to log (without the "coop: " start), if any.
+    std::optional<std::string> See(std::int32_t mp, std::int32_t max, std::uint64_t now_ms) {
+        if (!seen_) {
+            seen_ = true;
+            mp_ = mp;
+            max_ = max;
+            return "magic: MP " + std::to_string(mp) + " of " + std::to_string(max) + " (first reading)";
+        }
+        if (mp == mp_ && max == max_) return std::nullopt;
+        const std::string what = "MP " + std::to_string(mp_) + " of " + std::to_string(max_) + " -> " +
+                                 std::to_string(mp) + " of " + std::to_string(max);
+        mp_ = mp;
+        max_ = max;
+        ++changes_;
+        times_.push_back(now_ms);
+        while (!times_.empty() && now_ms - times_.front() >= 1000) times_.pop_front();
+        if (times_.size() >= kBounceChanges && bounce_lines_ < kBounceLines &&
+            (last_bounce_ms_ == 0 || now_ms - last_bounce_ms_ >= 1000)) {
+            ++bounce_lines_;
+            last_bounce_ms_ = now_ms;
+            return "magic: BOUNCING: " + std::to_string(times_.size()) + " changes in 1 s (" + what + "; change " +
+                   std::to_string(changes_) + ")";
+        }
+        if (change_lines_ < kChangeLines) {
+            ++change_lines_;
+            return "magic: " + what + " (change " + std::to_string(changes_) + ")";
+        }
+        return std::nullopt;
+    }
+
+private:
+    bool seen_ = false;
+    std::int32_t mp_ = 0, max_ = 0;
+    int changes_ = 0, change_lines_ = 0, bounce_lines_ = 0;
+    std::uint64_t last_bounce_ms_ = 0;
+    std::deque<std::uint64_t> times_;
 };
 
 // The game's refresh action run whole (design-magic-flash phase 1), one step of the caller at a time. Pure: the
@@ -127,12 +192,17 @@ public:
     // never ends).
     static constexpr int kMostStepFrames = 1800;
 
-    // The first ask of a game frame. due: Refresher::Due said a refresh now.
-    Call Frame(bool due, bool in_play) {
+    // The first ask of a game frame. due: Refresher::Due said a refresh now; magic: that refresh is for a magic flag
+    // too (Refresher::DueMagic), so it runs the magic gauge's half. A run that started the magic half keeps it until
+    // it ends (only the magic step ends the timed mode the magic start switched on).
+    Call Frame(bool due, bool in_play, bool magic = true) {
         if (open_ && starting_) start_again_ = true;  // the last frame's calls ran out in the start half
         open_ = false;
         event_ = Event::kNone;
-        if (due) start_again_ = true;
+        if (due) {
+            start_again_ = true;
+            want_magic_ = want_magic_ || magic;
+        }
         if (!in_play) return Call::kNone;
         if (start_again_) {
             start_again_ = false;
@@ -152,6 +222,7 @@ public:
             hud_ = hud;
             hearts_ = hearts;
             magic_ = magic;
+            use_magic_ = use_magic_ || std::exchange(want_magic_, false);
             return cur_ = Call::kHeartsStart;
         }
         if (hud == 0 || hud != hud_ || hearts != hearts_ || magic != magic_) return Stop(Event::kDropped);
@@ -164,7 +235,7 @@ public:
         const bool done = (result & 1) != 0;
         switch (cur_) {
         case Call::kHeartsStart:
-            if (magic_ != 0) return cur_ = Call::kMagicStart;
+            if (UsesMagic()) return cur_ = Call::kMagicStart;
             [[fallthrough]];
         case Call::kMagicStart:  // the start half done: the update half from the next frame on
             stepping_ = true;
@@ -174,7 +245,7 @@ public:
             return Close();
         case Call::kHeartsStep:
             if (!done) return Close();
-            if (magic_ == 0) return Stop(Event::kEnded);
+            if (!UsesMagic()) return Stop(Event::kEnded);
             ++magic_frames_;
             return cur_ = Call::kMagicStep;
         case Call::kMagicStep:
@@ -193,6 +264,7 @@ public:
     Call Asked() const { return cur_; }  // the call last asked (its result comes next)
     std::uint64_t Hearts() const { return hearts_; }  // the gauges of this frame's calls
     std::uint64_t Magic() const { return magic_; }
+    bool UsesMagic() const { return use_magic_ && magic_ != 0; }  // this run calls the magic gauge
     int HeartsFrames() const { return hearts_frames_; }
     int MagicFrames() const { return magic_frames_; }
 
@@ -202,7 +274,7 @@ private:
         return cur_ = Call::kNone;
     }
     Call Stop(Event e) {
-        stepping_ = starting_ = false;
+        stepping_ = starting_ = use_magic_ = false;
         event_ = e;
         return Close();
     }
@@ -212,6 +284,8 @@ private:
     bool starting_ = false;   // this frame runs the start half
     bool start_again_ = false;
     bool stepping_ = false;   // the update half runs each frame
+    bool want_magic_ = false; // a due refresh for a magic flag, not started yet
+    bool use_magic_ = false;  // this run has the magic half (until it ends)
     std::uint64_t hud_ = 0, hearts_ = 0, magic_ = 0;
     int step_frames_ = 0, hearts_frames_ = 0, magic_frames_ = 0;
     Event event_ = Event::kNone;
@@ -224,13 +298,16 @@ private:
 // f_71033bc100). (design-form-damage D15, "the refresh is the only intake", was wrong: superseded by design-fix-496.)
 // Patch 0074 (hos_coop_gauge_intake.h, event 17) hands that pair to the module where the gauge has just read it;
 // FormGauge::Intake answers with the form's pair while one is on, so the game's own gauge code draws, drains and
-// flashes the form's hearts: a hit needs no write of ours. The life gauge caller (coop_hook.cpp AddLifeGaugeCaller)
-// writes the words only AT ONCE (G3): at a form start, a max change and a form end (then Link's pair), as the refresh's
-// at-once path L_71033bc204 writes them: flags +1920 = (flags & ~0x30) | 0x21, life +1876, shown life +1872 =
-// (float)life, max +1884, shown max +1880 = (float)max; so no drain, refill or container animation plays for a swap.
-// Any other write (FormGaugeSteps::kSelfHeal) means another intake took Link's pair in (STILL FOUGHT, the proof line for
-// sites 3-4 of the design). Without patch 0074 (the Lichii emulator, an older Hookshot) site 1 never calls,
-// Hooked() stays false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
+// flashes the form's hearts: a hit needs no write of ours. Owner 12-09 (owner8, "when i form swap hp becomes weird"):
+// the gauge's words are NEVER written by hand. G3's at-once write (flags, life, max and their shown floats, as the
+// refresh's L_71033bc204) skipped the rest of the update's own state (its heart panes' set f_71002d7070, the glow cache
+// +1888, the container timer +1916), so after "forms off" from a 2-of-2 Tektite the row kept the form's look on Link's
+// 20 hearts. Every start, max change and end is taken in by the game's own update (f_710017de20: a new pair while
+// the containers rest; the owner's log shows each form-to-form end already held Link's pair). Only when the pair has
+// stood still kSettleFrames frames and the gauge still holds another (another intake took Link's pair in) does the
+// life gauge caller ask the game's own refresh (FormGaugeSteps::kRefresh, Refresher), whose intakes (sites 2-3) hand
+// it the form's pair. Without patch 0074 (the Lichii emulator, an older Hookshot) site 1 never calls, Hooked() stays
+// false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
 // PlayerStatus and Link's Life are never written.
 struct FormPair {
     std::int32_t life = 0;
@@ -242,33 +319,9 @@ struct GaugeWords {
     float shown_life = 0.0f;     // +1872
     float shown_max = 0.0f;      // +1880
     std::int32_t max = 0;        // +1884
-    std::uint16_t flags = 0;     // +1920
 };
-inline constexpr std::uint16_t kRefreshClears = 0x30, kRefreshSets = 0x21;  // f_71033bc100's flag writes
-// The words of `pair` shown at once over `now` (the refresh's at-once path), whatever `now` holds.
-inline GaugeWords AtOnce(const GaugeWords& now, FormPair pair) {
-    GaugeWords w;
-    w.life = pair.life;
-    w.shown_life = static_cast<float>(pair.life);
-    w.max = pair.max;
-    w.shown_max = static_cast<float>(pair.max);
-    w.flags = static_cast<std::uint16_t>((now.flags & ~kRefreshClears) | kRefreshSets);
-    return w;
-}
-// The words to write over `now` for the form's pair; none when the gauge already holds it (life and max).
-inline std::optional<GaugeWords> FormWords(const GaugeWords& now, FormPair form) {
-    if (now.life == form.life && now.max == form.max) return std::nullopt;
-    return AtOnce(now, form);
-}
-// The at-once words for a start, a max change or an end: none only when life, max AND the shown floats already match
-// (the game's update may have taken the new pair in first and begun a drain or refill from the old shown life).
-inline std::optional<GaugeWords> AtOnceWords(const GaugeWords& now, FormPair pair) {
-    if (now.life == pair.life && now.max == pair.max && now.shown_life == static_cast<float>(pair.life) &&
-        now.shown_max == static_cast<float>(pair.max)) {
-        return std::nullopt;
-    }
-    return AtOnce(now, pair);
-}
+// True when the gauge's words hold `pair` (life and max; the shown floats may still be easing toward them).
+inline bool Holds(const GaugeWords& now, FormPair pair) { return now.life == pair.life && now.max == pair.max; }
 
 // The forms caller sets the pair each frame (none: no form); the intake hook and the life gauge caller take it. Any
 // thread (the hook runs on the game thread that runs the HUD).
@@ -320,43 +373,38 @@ private:
     std::atomic<bool> hooked_{false};
 };
 
-// The life gauge caller's choice each frame with a form on (the gauge's words just read): kAtOnce at the form's start
-// and at a max change (G3); kSelfHeal when the pair has stood still for kSettleFrames frames and the gauge still holds
-// another (with patch 0074 in the game's update takes a hit in within a frame, so this means another intake took Link's
-// pair in); kNone otherwise: a hit is drawn by the game's own update and drain, never written by us.
+// The life gauge caller's choice each frame with a form on (the gauge's words just read): kRefresh when the pair has
+// stood still for kSettleFrames frames and the gauge still holds another (with patch 0074 the game's update takes a new
+// pair in by itself, so this means another intake took Link's pair in: the game's refresh takes the form's back in);
+// kNone otherwise: a start, a max change and a hit are the game's own update's, never written by us.
 class FormGaugeSteps {
 public:
-    enum class Write { kNone, kAtOnce, kSelfHeal };
+    enum class Write { kNone, kRefresh };
     static constexpr int kSettleFrames = 3;
-    static constexpr int kFoughtWrites = 8;  // more self-heals than this in one form: STILL FOUGHT (logged once)
+    static constexpr int kFoughtWrites = 8;  // more refreshes than this in one form: STILL FOUGHT (logged once)
 
     Write Decide(const GaugeWords& now, FormPair pair) {
-        if (!shown_ || shown_->max != pair.max) {
-            shown_ = last_ = pair;
+        if (!seen_ || last_ != pair) {
+            seen_ = true;
+            last_ = pair;
             still_ = 0;
-            return AtOnceWords(now, pair) ? Write::kAtOnce : Write::kNone;
+            return Write::kNone;
         }
-        still_ = pair == last_ ? still_ + 1 : 0;
-        last_ = pair;
-        if (still_ < kSettleFrames || !FormWords(now, pair)) return Write::kNone;
+        if (++still_ < kSettleFrames || Holds(now, pair)) return Write::kNone;
+        still_ = 0;  // one refresh, then kSettleFrames more frames for the game to take it in
         ++heals_;
-        return Write::kSelfHeal;
+        return Write::kRefresh;
     }
     // A form ended (no pair): the next pair is a new form's start.
-    void Reset() {
-        shown_.reset();
-        still_ = 0;
-        heals_ = 0;
-        fought_said_ = false;
-    }
+    void Reset() { *this = FormGaugeSteps{}; }
     int Heals() const { return heals_; }
-    // True once per form, when its self-heals passed kFoughtWrites.
+    // True once per form, when its refreshes passed kFoughtWrites.
     bool TakeFought() { return heals_ > kFoughtWrites && !std::exchange(fought_said_, true); }
 
 private:
-    std::optional<FormPair> shown_;  // the pair of the last at-once write (start / max change)
-    FormPair last_;                  // the pair of the last frame
-    int still_ = 0;                  // frames the pair stood still
+    bool seen_ = false;  // a pair seen since the form started
+    FormPair last_;      // the pair of the last frame
+    int still_ = 0;      // frames the pair stood still
     int heals_ = 0;
     bool fought_said_ = false;
 };

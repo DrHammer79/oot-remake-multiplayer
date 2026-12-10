@@ -4,6 +4,7 @@
 // stalled, and the real endpoint (pipe / unix socket) in process.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -779,4 +780,140 @@ TEST_CASE("squadala ui: the module's restart goes through the kit only in a kit 
     for (const char* n : names) SetEnv(n, nullptr);
     std::error_code ec;
     std::filesystem::remove_all(kit, ec);
+}
+
+// design-menu-ux G6: the v4 window's `page` carries each row's tint, the page's `end` and the players' colours; a page
+// with no extra is the page it always was (no new field), so a v3 export and the old goldens are unchanged.
+TEST_CASE("squadala ui G6: rows carry tint, the page end and tint_rgb, no extra: no new field") {
+    HosCoopMenuRow rows[3]{};
+    rows[0].name = "Saria";
+    rows[0].value = "12:03";
+    rows[0].kind = HOS_COOP_MENU_HEADING;
+    rows[1].name = "hi";
+    rows[1].kind = HOS_COOP_MENU_NOTE;
+    rows[2].name = "Say something";
+    rows[2].kind = HOS_COOP_MENU_ACTION;
+    HosCoopMenuPage p{};
+    p.size = sizeof p;
+    p.rows = rows;
+    p.rows_n = 3;
+    p.selected = 2;
+    const std::string plain = PageJson(1, 5, p);
+    CHECK(plain.find("tint") == std::string::npos);
+    CHECK(plain.find("\"end\"") == std::string::npos);
+    CHECK(plain.find("\"cut\"") == std::string::npos);
+
+    PageExtra x;
+    x.tint = {3, 0};   // (the third row past the list: 0)
+    x.player_rgb[2] = 0x40C0FF;
+    x.end = true;
+    const auto v = CoopModJson::Parse(PageJson(1, 5, p, &x));
+    REQUIRE(v);
+    const auto* got = v->Get("rows");
+    REQUIRE(got != nullptr);
+    REQUIRE(got->array.size() == 3);
+    CHECK(got->array[0].Number("tint") == 3.0);
+    CHECK(got->array[0].Text("value") == std::string("12:03"));   // (a HEADING's value: the chat's time)
+    CHECK(got->array[1].Get("tint") == nullptr);
+    CHECK(got->array[2].Get("tint") == nullptr);
+    CHECK(v->Number("end") == 1.0);
+    CHECK(v->Number("selected") == 2.0);
+    CHECK(v->Get("cut") == nullptr);
+    const auto* rgb = v->Get("tint_rgb");
+    REQUIRE(rgb != nullptr);
+    REQUIRE(rgb->array.size() == 16);
+    CHECK(rgb->array[2].string == "#40c0ff");
+    CHECK(rgb->array[0].string == "#000000");
+
+    x.tint = {17, 0, 0};   // (CoopMenuTint::kDim; dim and gold: no tint_rgb)
+    x.end = false;
+    const std::string dim = PageJson(1, 5, p, &x);
+    CHECK(dim.find("tint_rgb") == std::string::npos);
+    CHECK(dim.find("\"end\"") == std::string::npos);
+}
+
+// design-menu-ux 3.3: an `end` page over kPageBudget loses its oldest messages (a name row and its text), never the entry
+// rows; the window's row numbers are shifted back by `cut` on select, click and text.
+TEST_CASE("squadala ui G6: the chat page over 50000 bytes drops its oldest messages, the window's rows map back") {
+    std::vector<std::string> words;
+    std::vector<HosCoopMenuRow> rows;
+    const std::string line(300, 'a');
+    words.reserve(400);
+    for (int m = 0; m < 100; ++m) {
+        words.push_back("Player " + std::to_string(m));
+        rows.push_back(HosCoopMenuRow{});
+        rows.back().kind = HOS_COOP_MENU_HEADING;
+        for (int k = 0; k < 2; ++k) {
+            words.push_back(line);
+            rows.push_back(HosCoopMenuRow{});
+            rows.back().kind = HOS_COOP_MENU_NOTE;
+        }
+    }
+    words.push_back("Say something");
+    rows.push_back(HosCoopMenuRow{});
+    words.push_back("Quick message");
+    rows.push_back(HosCoopMenuRow{});
+    rows.back().kind = HOS_COOP_MENU_CHOICE;
+    for (std::size_t i = 0; i < rows.size(); ++i) rows[i].name = words[i].c_str(), rows[i].value = "";
+    const int n = static_cast<int>(rows.size());
+    std::vector<std::vector<int>> inputs;
+    int text_row = -1;
+    MenuCalls m;
+    m.tabs = [] { return 2; };
+    m.tab_name = [](int tab) { return tab == 0 ? "Multiplayer" : "Lobby"; };
+    m.page = [&](int, HosCoopMenuPage* out) {
+        out->rows = rows.data();
+        out->rows_n = n;
+        out->selected = n - 2;   // (Say something)
+        out->help = "";
+        return 1;
+    };
+    m.page_extra = [&](int, PageExtra* out) {
+        out->tint.assign(rows.size(), 0);
+        for (int i = 0; i < n - 2; i += 3) out->tint[static_cast<std::size_t>(i)] = 2;   // (the name rows)
+        out->end = true;
+        return true;
+    };
+    m.input = [&](int tab, int event, int arg, int arg2) {
+        inputs.push_back({tab, event, arg, arg2});
+        return 1;
+    };
+    m.wanted = [] { return HOS_COOP_MENU_WANT_NOTHING; };
+    m.set_text = [&](int, int row, const std::vector<std::uint32_t>&) {
+        text_row = row;
+        return true;
+    };
+    Session s(std::move(m), "test 1");
+    REQUIRE(s.Receive("{\"t\":\"hello\",\"v\":1,\"mod\":\"0.1.0\",\"lang\":\"en\",\"pid\":7}"));
+    Drain(s.out());
+    REQUIRE(s.Receive("{\"t\":\"show\",\"tab\":1}"));
+    auto got = Drain(s.out());
+    REQUIRE(got.size() == 1);
+    REQUIRE(T(got[0]) == "page");
+    const auto* shown = got[0].Get("rows");
+    REQUIRE(shown != nullptr);
+    const int cut = static_cast<int>(got[0].Number("cut").value_or(0));
+    CHECK(cut > 0);
+    CHECK(cut % 3 == 0);                                            // (whole messages: a name row and its 2 text rows)
+    CHECK(static_cast<int>(shown->array.size()) == n - cut);
+    CHECK(shown->array[0].Number("kind") == static_cast<double>(HOS_COOP_MENU_HEADING));
+    CHECK(shown->array[0].Text("name") == "Player " + std::to_string(cut / 3));
+    CHECK(shown->array.back().Text("name") == std::string("Quick message"));   // (the entry rows stay)
+    CHECK(got[0].Number("selected") == static_cast<double>(n - 2 - cut));
+    CHECK(got[0].Number("end") == 1.0);
+    CHECK(got[0].Get("tint_rgb") != nullptr);
+
+    // The window's row numbers are its own: the module hears them with the cut added back.
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":1,\"tab\":1,\"ev\":\"select\",\"arg\":" +
+                      std::to_string(n - 1 - cut) + "}"));
+    REQUIRE(s.Receive("{\"t\":\"input\",\"seq\":2,\"tab\":1,\"ev\":\"down\",\"arg\":0}"));
+    REQUIRE(s.Receive("{\"t\":\"text\",\"tab\":1,\"row\":" + std::to_string(n - 2 - cut) + ",\"value\":\"hi\"}"));
+    REQUIRE(inputs.size() >= 3);
+    const auto select = std::find_if(inputs.begin(), inputs.end(), [](const auto& i) { return i[1] == HOS_COOP_MENU_SELECT; });
+    REQUIRE(select != inputs.end());
+    CHECK((*select)[2] == n - 1);
+    const auto down = std::find_if(inputs.begin(), inputs.end(), [](const auto& i) { return i[1] == HOS_COOP_MENU_DOWN; });
+    REQUIRE(down != inputs.end());
+    CHECK((*down)[2] == 0);   // (not a row number: unchanged)
+    CHECK(text_row == n - 2);
 }

@@ -102,7 +102,13 @@ jobs:
             echo "apply $(basename "$p")"
             git apply --index --whitespace=nowarn "$p"
           done
-          git -c user.name=squadala-ci -c user.email=ci@invalid commit -q -m "patches-v4"
+          # The Squadala window (mods/squadala-ui) as game/mods/squadala: embedded in the builder and the game it builds
+          # (docs/longshot4.md UI 3). Without it no window starts (owner5b 5a); the stamp goes into the manifest.
+          python3 -I "$GITHUB_WORKSPACE/tools/squadala_ui_mod.py" "$W/longshot"
+          python3 -I "$GITHUB_WORKSPACE/tools/squadala_ui_mod.py" "$W/longshot" --check
+          git add -A game/mods/squadala
+          test -n "$(git ls-files game/mods/squadala/mod.toml)"
+          git -c user.name=squadala-ci -c user.email=ci@invalid commit -q -m "patches-v4 + game/mods/squadala"
           git log --oneline -2
 
       # (patches-v4 0026: host/zs.c's shared cache writes, compiled as is; Longshot's tests are not ours to run here)
@@ -205,7 +211,7 @@ jobs:
           done
           python3 -I tools/release/squadala_builder.py manifest --pin hookshot/PIN-v4 --version "$SQ_VERSION" \
             --platform "$PLATFORM" --full "$FULL" --deltas "$W/out" --release-url "$SQ_RELEASE_URL" \
-            --out "$W/out/squadala-builders.json"
+            --out "$W/out/squadala-builders.json" --squadala-ui "$(python3 -I tools/squadala_ui_mod.py --stamp)"
           cat "$W/out/squadala-builders.json"
           ls -l "$STOCK" "$W/out"
           { echo "### Squadala builder $SQ_VERSION ($PLATFORM)"; echo '```'; ls -l "$STOCK" "$W/out"; tail -3 "$W/sources.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -285,8 +291,9 @@ jobs:
           import json
           lists = [json.load(open(p + "/squadala-builders.json", encoding="utf-8")) for p in ("windows", "linux")]
           m, other = lists
-          for key in ("v", "version", "url", "longshot", "decode"):
-              assert m[key] == other[key], "the two lists differ in " + key
+          for key in ("v", "version", "url", "longshot", "decode", "squadala_ui"):
+              assert m.get(key) == other.get(key), "the two lists differ in " + key
+          assert m.get("squadala_ui"), "no squadala_ui stamp: the builder has no Squadala window (tools/squadala_ui_mod.py)"
           m["platforms"].update(other["platforms"])
           assert sorted(m["platforms"]) == ["linux-x64", "windows-x64"]
           with open("squadala-builders.json", "w", encoding="utf-8", newline="\n") as f:
