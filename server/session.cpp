@@ -943,6 +943,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.relayed;
     return;
   }
+  if (const auto* name = std::get_if<PlayerName>(&message)) {
+    on_player_name(id, c, name->nickname);
+    return;
+  }
   if (const auto* lobby = std::get_if<LobbyAction>(&message)) {
     on_lobby(id, *lobby, now_us);
     return;
@@ -4572,6 +4576,40 @@ bool Session::same_game(ConnectionId a, ConnectionId b) const {
     return it != connections_.end() && it->second.parent ? *it->second.parent : x;
   };
   return game(a) == game(b);
+}
+
+// PLAYER_NAME: a new nickname in a running session, held to HELLO's rules (not blank, nothing hidden, nobody
+// else's, not banned). Taken, it goes to everyone; refused, the sender alone hears the name it still has.
+void Session::on_player_name(ConnectionId id, Connection& c, const std::string& nickname) {
+  if (nickname == c.nickname) {
+    send(id, kChannelSession, PlayerName{c.number, c.nickname});
+    return;
+  }
+  const auto holder = holder_of(nickname);
+  if (blank_name(nickname) || hidden_characters(nickname) || (holder && *holder != id) ||
+      lobby_banned(lobby_id(nickname, c.player_key, c.parent, c.seat), nickname, std::nullopt)) {
+    log("player " + std::to_string(c.number) + " (" + c.nickname + ") keeps its name: the new one is not allowed or in use");
+    send(id, kChannelSession, PlayerName{c.number, c.nickname});
+    return;
+  }
+  // The Lobby knows a player without a key by name (and its split-screen players by it too): their mutes go along.
+  std::vector<std::pair<ConnectionId, std::string>> known;
+  for (const auto& [other, oc] : connections_) {
+    if (oc.state == State::joined && same_game(other, id)) known.emplace_back(other, lobby_id(oc));
+  }
+  log("player " + std::to_string(c.number) + " is now " + nickname + " (was " + c.nickname + ")");
+  c.nickname = nickname;
+  for (const auto& [other, before] : known) {
+    const auto mute = lobby_mutes_.find(before);
+    const std::string after = lobby_id(connections_.at(other));
+    if (mute == lobby_mutes_.end() || after == before) continue;
+    const std::uint8_t bits = mute->second;
+    lobby_mutes_.erase(mute);
+    lobby_mutes_[after] |= bits;
+  }
+  const PlayerName changed{c.number, c.nickname};
+  send_to_others(id, kChannelSession, changed);
+  send(id, kChannelSession, changed);
 }
 
 std::optional<ConnectionId> Session::holder_of(const std::string& nickname) const {

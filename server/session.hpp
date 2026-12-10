@@ -1023,6 +1023,7 @@ class Session {
   };
   using Objects = std::map<protocol::ObjectId, Object>;
 
+  void on_player_name(ConnectionId id, Connection& c, const std::string& nickname);  // PLAYER_NAME
   void on_hello(ConnectionId id, Connection& c, const protocol::Hello& hello,
                 std::uint64_t now_us);
   void on_join_proof(ConnectionId id, Connection& c, const protocol::JoinProof& proof,
