@@ -3778,6 +3778,13 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
     return cached_ok;
 }
 
+int GameBoolNow(std::uint32_t hash) {
+    if (CoopRuntime::MainBase() == 0) return -1;
+    CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
+    const auto v = coop::host::GameFlags(memory).get_bool(hash);
+    return v ? (*v ? 1 : 0) : -1;
+}
+
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
