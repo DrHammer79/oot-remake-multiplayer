@@ -187,7 +187,15 @@ void Session::service() {
   client_.service(0);
   while (auto event = client_.next_event()) {
     handle(*event);
-    if (on_event_) on_event_(*event, client_);
+    if (!on_event_) continue;
+    // Row 544: the game's handlers run under the network lock, on the pump: one that waits on the game is seen.
+    const auto from = std::chrono::steady_clock::now();
+    on_event_(*event, client_);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from);
+    if (ms.count() >= kSlowHoldMs) {
+      note_slow_hold(static_cast<std::uint32_t>(ms.count()),
+                     "service: the handlers of event " + std::to_string(static_cast<int>(event->kind)));
+    }
   }
 }
 

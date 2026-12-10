@@ -1538,6 +1538,8 @@ TEST_CASE("rando: a puppet pack made after the seed: the seed's size table is ma
         const auto lines = rando.TakeLines();
         CHECK(Count(lines, RefreshLine("PACK1")) == 1);
         CHECK(rando.HoldPack());  // this run read the old table: no puppet until the restart
+        rando.SayHeld();  // fix-form-held-pack-0141: a form swap refused: the restart line again
+        CHECK(Count(rando.TakeLines(), RefreshLine("PACK1")) == 1);
         const auto why = loader.RestartNeeded().why;
         CHECK(std::find(why.begin(), why.end(), RefreshLine("PACK1")) != why.end());
         CHECK(On(loader, "randomizer-PACK1"));
@@ -2202,6 +2204,8 @@ TEST_CASE("rando: a run whose actor table lacks the pack's rows holds the pack a
         CHECK(rando.HoldPack());  // (the others show as fairies, not as nothing)
         const std::string line = ChatSafe(RowsLine("randomizer-S1", kActors.filename().string()), 300);
         CHECK(line.find("\"randomizer-S1\" has its own ActorInfo table") != std::string::npos);
+        CHECK(Count(rando.TakeLines(), line) == 1);
+        rando.SayHeld();  // fix-form-held-pack-0141: a form swap refused: the rows line again
         CHECK(Count(rando.TakeLines(), line) == 1);
         CHECK(RowsLine(std::string(80, 'x'), "ActorInfo.Product.111.rstbl.byml.zs").size() <= 300);
     }

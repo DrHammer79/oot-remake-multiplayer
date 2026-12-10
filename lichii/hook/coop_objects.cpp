@@ -8812,9 +8812,12 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
                            guest.Read(text, name, sizeof name) && std::memcmp(name, "Player_Child", 13) == 0;
         if (child && none_said_link != *link) {
             none_said_link = *link;
+            // fix-local-coop-profile-files-0141 (row 543): + what the start merge said of Player_Child (it gives a
+            // mod's pack the LiftableRef, merge_tables.py merge_members_one), the line the report keeps.
+            const std::string said = CoopPickups::StartMergeSaid("Actor packs:", "Player_Child");
             LOG_INFO(Core, "coop: lift: our Link (at {:#x}) has no Liftable (its Player pack has no LiftableRef: a "
-                           "mod's Player_Child pack): other players cannot carry it, every lift is refused",
-                     *link);
+                           "mod's Player_Child pack): other players cannot carry it, every lift is refused{}",
+                     *link, said.empty() ? std::string() : " (the start merge said: " + said + ")");
         }
         return;
     }

@@ -1828,6 +1828,15 @@ void Rando::SayLayouts() {
     if (!layouts_mod_.empty()) lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
 }
 
+void Rando::SayHeld() {
+    {
+        const std::lock_guard lock(mutex_);
+        if (!rows_mod_.empty()) lines_.push_back(ChatSafe(RowsLine(rows_mod_, rows_table_), 300));
+        if (!outside_mod_.empty()) lines_.push_back(ChatSafe(OutsideLine(outside_mod_), 300));
+    }
+    RepeatRestart();  // (the restart line: the seed's table made again this run)
+}
+
 void Rando::SayOutside() {
     const std::lock_guard lock(mutex_);
     if (!rows_mod_.empty()) lines_.push_back(ChatSafe(RowsLine(rows_mod_, rows_table_), 300));
