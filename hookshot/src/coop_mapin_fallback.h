@@ -13,6 +13,7 @@
 // main+0x3287c20 would once armed, under the same rule: only while no event runs.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace CoopMapInFallback {
@@ -72,6 +73,40 @@ private:
     std::uint64_t zero_since_ = 0;
     bool event_seen_ = false;
     std::uint64_t event_last_ = 0;   // ms: the last frame an event ran
+};
+
+// fix-crash-dodongo-0140: the play is handed to the HUD screen's own update. main+0x33dea80 plays MapIn with
+// main+0x2ce030, which unlinks and relinks the animation in its layout's list of playing animations ([[anim+0x18]+0x28]
+// +0x78). The HUD's own update walks and relinks that list on its thread (ModuleSystemWorker*, e.g. main+0x2d2d90 from
+// the HUD update main+0x33e12c0). Run from Frame's thread (sead::MainThread) the two raced: the list broke and the HUD's
+// next update read through a bad link (owner test 0140-14, Dodongo's Cavern: both games, 0xc0000005 on
+// ModuleSystemWorker1, x20 = the HUD screen, right after the fallback's play). The game plays MapIn only from its HUD
+// update (main+0x3287c20); so does the fallback now. Frame's thread asks (Ask), the HUD screen's update takes it (Take)
+// and plays there. An ask not taken in kAskMs (the HUD does not update: a menu, a load) is dropped.
+constexpr std::uint64_t kAskMs = 1000;
+
+class Handoff {
+public:
+    // Frame's thread: the HUD screen at `screen` should play MapIn.
+    void Ask(std::uint64_t screen, std::uint64_t now) {
+        at_.store(now, std::memory_order_relaxed);
+        screen_.store(screen, std::memory_order_release);
+    }
+    // Frame's thread: a load or the title: nothing asked any more.
+    void Drop() { screen_.store(0, std::memory_order_release); }
+    bool Pending() const { return screen_.load(std::memory_order_acquire) != 0; }
+    // The update of the screen at `screen` (its own thread): true once, for the screen asked, within kAskMs.
+    bool Take(std::uint64_t screen, std::uint64_t now) {
+        std::uint64_t want = screen_.load(std::memory_order_acquire);
+        if (want == 0 || want != screen) return false;
+        if (!screen_.compare_exchange_strong(want, 0, std::memory_order_acq_rel)) return false;
+        const std::uint64_t at = at_.load(std::memory_order_relaxed);
+        return now >= at && now - at <= kAskMs;
+    }
+
+private:
+    std::atomic<std::uint64_t> screen_{0};
+    std::atomic<std::uint64_t> at_{0};
 };
 
 }  // namespace CoopMapInFallback

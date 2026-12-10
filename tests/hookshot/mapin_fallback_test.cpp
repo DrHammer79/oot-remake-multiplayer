@@ -162,3 +162,31 @@ TEST_CASE("mapin fallback: no event at all plays at the 3 s mark (no grace)") {
     CHECK(g.Step(Hidden(1000)) == Act::none);
     CHECK(g.Step(Hidden(4000)) == Act::play);
 }
+
+// fix-crash-dodongo-0140: the play is never run on Frame's thread; the HUD screen's own update takes the ask once.
+TEST_CASE("mapin fallback: the hand-off to the HUD screen's update") {
+    using CoopMapInFallback::Handoff;
+    using CoopMapInFallback::kAskMs;
+    CHECK(kAskMs == 1000);
+    Handoff h;
+    CHECK_FALSE(h.Pending());
+    CHECK_FALSE(h.Take(0x1000, 5));                // nothing asked: no update plays
+    h.Ask(0x1000, 100);
+    CHECK(h.Pending());
+    CHECK_FALSE(h.Take(0x2000, 101));              // another screen's update: not that one
+    CHECK(h.Pending());
+    CHECK(h.Take(0x1000, 116));                     // the HUD's next update plays it
+    CHECK_FALSE(h.Pending());
+    CHECK_FALSE(h.Take(0x1000, 133));              // once
+    h.Ask(0x1000, 200);
+    CHECK_FALSE(h.Take(0x1000, 200 + kAskMs + 1));  // the HUD did not update for a second: dropped, not played late
+    CHECK_FALSE(h.Pending());
+    CHECK(h.Take(0x1000, 300) == false);
+    h.Ask(0x1000, 400);
+    h.Drop();                                       // a load: the ask of the old screen is gone
+    CHECK_FALSE(h.Pending());
+    CHECK_FALSE(h.Take(0x1000, 401));
+    h.Ask(0x1000, 500);
+    CHECK(h.Take(0x1000, 500 + kAskMs));            // (at the limit: still taken)
+}
+
