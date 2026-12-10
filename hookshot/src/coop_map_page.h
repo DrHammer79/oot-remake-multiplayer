@@ -204,6 +204,10 @@ std::optional<double> GameHudBottom();
 // the map panes in the screens' layouts once (and again for a new screen),
 // logging what it found.
 void Frame(void* ctx, const HosCoopApi* api);
+// Each game screen's update, on that screen's own thread (patch 0030's screen
+// hook, hos_coop_game_screen): plays the minimap MapIn fallback's MapIn in the
+// HUD screen's own update when Frame asked for it (fix-crash-dodongo-0140).
+void HudUpdate(void* ctx, const HosCoopApi* api, std::uint64_t screen);
 // While the Map page is shown with our place's map (PageWatch) and its pane,
 // found in a screen that still runs, is shown: the picture. `dungeon` picks
 // the pane (our place's map is a dungeon's). The present's thread (PageWatch).

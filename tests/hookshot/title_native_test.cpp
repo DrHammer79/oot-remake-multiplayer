@@ -31,6 +31,24 @@ TEST_CASE("title native: a row's words on a title button") {
     CHECK(RowText(c) == "Players when you host: < 4");
     CHECK(RowText(R("", "Hosting on port 27510", RowKind::kNote)) == "Hosting on port 27510");
     CHECK(RowText(R(std::string(60, 'x'))).size() <= kTextBytes);
+    Row p = R("Your game", "Hosting");   // (native-tabs P6: a row that opens a page reads as the tabs', its arrow after)
+    p.right = true;
+    CHECK(RowText(p) == "Your game: Hosting >");
+    p.value.clear();
+    CHECK(RowText(p) == "Your game >");
+}
+
+TEST_CASE("title native: the footer keys a page shows (native-tabs P6)") {
+    Look one;
+    CHECK(KeysFor(one, false, false) == (kKeyA | kKeyB));
+    CHECK(KeysFor(one, true, false) == (kKeyA | kKeyB | kKeyY));
+    Look paged;
+    paged.pages = 3;
+    CHECK(KeysFor(paged, true, false) == (kKeyA | kKeyB | kKeyY | kKeyZL | kKeyZR));
+    CHECK(KeysFor(paged, false, false) == (kKeyA | kKeyB | kKeyZL | kKeyZR));
+    CHECK(KeysFor(paged, true, true) == (kKeyA | kKeyB));   // (typing a field: its keys only)
+    CHECK(std::string(kKeyParts[0]) == "Pa_CoopKeyB_00");   // (title_menu.py KEYS' order)
+    CHECK(std::string(kKeyParts[4]) == "Pa_CoopKeyZL_00");
 }
 
 TEST_CASE("title native: a field typed into turns the four buttons into its keys") {
@@ -81,6 +99,7 @@ TEST_CASE("title native: three rows a page and Back, the page that holds the sel
     CHECK(l.top == 0);
     CHECK(l.pages == 2);
     CHECK(l.hint == "Page 1/2 (ZL/ZR)");   // (the buttons in words: the title has no icon pane of the game's, row 264)
+    CHECK(LookFor(v, 0, kButtons, nullptr, 0, true).hint == "Page 1/2");   // (the pack's footer keys show ZL and ZR)
     v.selected = 4;   // (Port: the fourth shown row, the next page; never a scroll)
     l = LookFor(v, l.top);
     CHECK(l.top == 3);

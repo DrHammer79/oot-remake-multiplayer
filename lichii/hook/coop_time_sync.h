@@ -199,4 +199,29 @@ private:
     std::optional<std::uint64_t> armed_at_;
 };
 
+// The game's own time locks, read for the log (fix-time-night-days, player
+// report 2026-12-08: "never night in Sacred Forest Meadow", "Biggoron keeps
+// saying wait 3 days"). None of these is ever written by co-op. Each read is
+// nullopt when the flag could not be read.
+struct GameTimeLocks {
+    std::optional<bool> first_night;          // Bool HrlField_HasEnteredFirstTime_Adult
+    std::optional<bool> arrived;              // Bool HyruleField_ArriveEntrance
+    std::optional<std::uint32_t> deku_quest;  // the quest the clock gate reads (Enum value hash)
+    std::optional<std::uint32_t> stamp;       // UInt GetSwordBigGoron_ElapsedTime (Claim Check stamp)
+    std::optional<std::uint32_t> trade_step;  // Enum Step_SubEvent_GetSwordBigGoron
+    bool operator==(const GameTimeLocks&) const = default;
+};
+inline constexpr std::uint32_t kFirstNightFlag = 0x8592aa82;
+inline constexpr std::uint32_t kArrivedFlag = 0x804aec99;
+inline constexpr std::uint32_t kDekuQuest = 0x4dbca27f;
+inline constexpr std::uint32_t kQuestReady = 0x17bfaa46;
+inline constexpr std::uint32_t kBiggoronStamp = 0x5f25cafb;
+inline constexpr std::uint32_t kTradeStep = 0x26a2e01c;
+
+// Whether the game's clock gate (docs/time.md "Clock gate", main+0x345c020)
+// holds the clock: speed 0, pinned to 20:00. It holds while the quest is not
+// at Ready and either Hyrule Field was never arrived at or the first adult
+// night's flag is set. nullopt when an input it needs was not read.
+std::optional<bool> ClockGateHolds(const GameTimeLocks& locks);
+
 } // namespace CoopTime

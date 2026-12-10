@@ -21,6 +21,12 @@ name: Build
 # A pull request from a branch of this repo into anything but main runs nothing:
 # the push already ran it. A pull request from a fork runs the branch tier.
 # Docs-only changes skip Build; Content guard still checks them.
+# ONE RUN PER CODE TREE (design-dev-speed 3.3, row dev-speed-5): a manual run (workflow_dispatch) first looks for a
+# full-tier Build (push or manual run on main / integrate-* / release-*) that is green or still running on the same code
+# tree (tools/dev/code_tree.py: the commit's tree without doc-only files; tools/ci_dedup.py). When there is one, this
+# run builds nothing: every build/test job is skipped and job same-tree waits for that run and ends with its result
+# (its summary links it). A red or cancelled run is never the proof. Input full_run=true builds anyway. A push to
+# release-* starts no Build (the push + dispatch pairs of 0.14.0); pushes to main and integrate-* are unchanged.
 # BRANCH TIER of a manual run (OWNER 2026-11-28 00:16 UTC via B #160): a workflow_dispatch on a work branch runs scope,
 # python-tools (ubuntu 3.12, windows 3.12), windows, linux (clang), and linux-longshot unless every changed
 # file is one it never reads (tools/ci_scope.py LONGSHOT_NEVER_READ_*; scope output `longshot`). asan, tsan, gcc and Python 3.10 run only on integrate-*/main/
@@ -42,13 +48,14 @@ name: Build
 
 on:
   push:
-    # Only main, integrate-*, release-* and tags: a push to a work branch starts nothing (every work-branch push used to start a
+    # Only main, integrate-* and tags (release-*: no push Build since dev-speed-5; a release branch is proven by its
+    # integrate Build on the same code tree, or by a manual run, which points at that Build: ONE RUN PER CODE TREE).
+    # A push to a work branch starts nothing (every work-branch push used to start a
     # full Build while the worker dispatched one on the same sha: 13 duplicate runs, 2026-11-25). A work branch gets
     # Build by workflow_dispatch (one full run on the sha logged ready); Content guard is its own workflow and still runs.
     branches:
       - main
       - "integrate-*"
-      - "release-*"
     tags:
       - "**"
     paths-ignore:
@@ -66,6 +73,11 @@ on:
         description: "Branch the scope job diffs against (merge-base); auto = the newest integrate-*; a python-only diff skips the C++ jobs"
         required: false
         default: auto
+      full_run:
+        description: "Build and test even when a Build on the same code tree is green or running (default: point at that run)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -85,24 +97,59 @@ jobs:
   # python-only. The C++ jobs need it, so it must never be skipped.
   scope:
     runs-on: ${{ (github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED_LINUX == 'on' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/'))))) && fromJSON('["self-hosted", "linux", "x64", "squadala-wsl"]') || 'ubuntu-latest' }}
+    # actions: read lets tools/ci_dedup.py list Build runs (ONE RUN PER CODE TREE in the header).
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      full: ${{ steps.scope.outputs.full }}
-      longshot: ${{ steps.scope.outputs.longshot }}
+      full: ${{ steps.dedup.outputs.run != '' && 'false' || steps.scope.outputs.full }}
+      longshot: ${{ steps.dedup.outputs.run != '' && 'false' || steps.scope.outputs.longshot }}
+      same_tree: ${{ steps.dedup.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
           filter: blob:none
+      - id: dedup
+        name: Same code tree as a green or running full-tier Build (manual runs only)
+        if: github.event_name == 'workflow_dispatch' && !inputs.full_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci_dedup.py --repo-slug "$GITHUB_REPOSITORY" find --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - id: scope
+        if: steps.dedup.outputs.run == ''
         env:
           SCOPE_BASE: ${{ inputs.base || 'auto' }}
         run: python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --base "$SCOPE_BASE" >> "$GITHUB_OUTPUT"
+
+  # ONE RUN PER CODE TREE (header): a manual run whose code tree equals a green or running full-tier Build builds
+  # nothing (scope: full=false, python-tools skipped) and this job ends with THAT run's conclusion, so this run is
+  # green only when the proof it points at is green. Hosted runner: it only polls the API (every 2 min).
+  same-tree:
+    needs: scope
+    if: needs.scope.outputs.same_tree != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          sparse-checkout: tools/ci_dedup.py
+          sparse-checkout-cone-mode: false
+      - name: Wait for the Build on the same code tree and take its result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_TREE_RUN: ${{ needs.scope.outputs.same_tree }}
+        run: python3 tools/ci_dedup.py --repo-slug "$GITHUB_REPOSITORY" wait --run "$SAME_TREE_RUN"
 
   # The puppet pack tool runs on the player's PC (Windows, any recent Python 3), so its
   # tests run there too, on the oldest and newest Python we support. The tests use
   # made-up data only; nothing from the game is needed. Fast tier: ubuntu, 3.12 only.
   python-tools:
-    if: (github.event_name != 'pull_request' || github.base_ref == 'main' || github.event.pull_request.head.repo.full_name != github.repository) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    needs: scope
+    if: needs.scope.outputs.same_tree == '' && ((github.event_name != 'pull_request' || github.base_ref == 'main' || github.event.pull_request.head.repo.full_name != github.repository) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')))
     strategy:
       fail-fast: false
       matrix:
@@ -141,6 +188,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_ui_pack.py -v
       - name: Pause menu Multiplayer tab and page tests
         run: python tools/puppet_pack/tests/test_pause_menu.py -v
+      - name: Native tabs' frame table tests (tab_layout.py; the frame on the game's files needs COOP_TEST_ROMFS)
+        run: python tools/puppet_pack/tests/test_tab_layout.py -v
       - name: Co-op's own - menu screen (CoopMenu_00) tests
         run: python tools/puppet_pack/tests/test_coop_menu.py -v
       - name: Mods tab layout inside its panels (owner6) tests
@@ -181,6 +230,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_story_effects.py -v
       - name: Save flags tests
         run: python tools/autotest/tests/test_save_flags.py -v
+      - name: Forms unlock saves tests
+        run: python tools/autotest/tests/test_forms_unlock_saves.py -v
       - name: Hookshot autotest driver tests
         run: python tools/autotest/tests/test_hookshot.py -v
       - name: Ocarina key/note table tests
@@ -261,6 +312,8 @@ jobs:
         run: python tools/hookshot/tests/test_cmdbuf_slot_guard.py -v
       - name: Loading screen kept (Longshot patch 0079, rows 516 to 518) tests
         run: python tools/hookshot/tests/test_loading_fade_keep.py -v
+      - name: Character Select's closed screens freed (Longshot patch 0087, patches-v4 0043, crash-0140-13) tests
+        run: python tools/hookshot/tests/test_charsel_screens_free.py -v
       - name: This PC's pad numbers (Longshot patch 0050, patches-v4 0029) tests
         run: python tools/hookshot/tests/test_pad_numbers.py -v
       - name: Release logs hold back repeated stats (Longshot patch 0084, patches-v4 0039) tests
@@ -325,8 +378,22 @@ jobs:
         run: python tools/tests/test_check_content.py -v
       - name: Build scope (python-only runs) tests
         run: python tools/tests/test_ci_scope.py -v
+      - name: One run per code tree (ci_dedup.py) tests
+        run: python tools/tests/test_ci_dedup.py -v
+      - name: Crash privacy log families (every log family decided) tests
+        run: python tools/tests/test_log_families.py -v
+      - name: No absolute path in a compile definition (shared sccache) tests
+        run: python tools/tests/test_no_baked_paths.py -v
       - name: Squadala window mod copy (squadala_ui_mod.py) tests
         run: python tools/tests/test_squadala_ui_mod.py -v
+      - name: Proof-line log checker (seen_check.py) tests
+        run: python tools/tests/test_seen_check.py -v
+      - name: Game-file tests runner (romfs_tests.py) tests
+        run: python tools/tests/test_romfs_tests.py -v
+      # No game files in CI (never uploaded): the tests that need them skip, and this prints how many ("ran 0, skipped N")
+      # so the skip is in the log. The offline gate (tools/dev-check.sh / .ps1) runs it with the files and fails on a skip.
+      - name: Game-file tests are counted (romfs_tests.py)
+        run: python tools/romfs_tests.py
       - name: Study tools tests (main reader, vtables, callers)
         run: python tools/game_scan/tests/test_game_scan.py -v
       - name: Game names file tests
@@ -347,9 +414,8 @@ jobs:
           clang --version | head -1
           python tools/switch_mod/build.py
           cat build/switch-proto/subsdk1.entries
-      # The kit's patch applier for Hookshot (hookshot-kit); skipped until that branch is merged.
+      # The kit's patch applier for Hookshot. No `if: hashFiles(...)` gate: a renamed test file must fail here, not skip.
       - name: Kit patch applier tests
-        if: hashFiles('tools/release/tests/test_apply_patch.py') != ''
         run: python tools/release/tests/test_apply_patch.py -v
       - name: Kit Discord status tests
         run: python tools/release/tests/test_discord_status.py -v
@@ -390,6 +456,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_self_tunic.py -v
       - name: Shared anchor tests
         run: python tools/puppet_pack/tests/test_shared_anchors.py -v
+      - name: Code tree hash and local gate helper tests (tools/dev/code_tree.py, dev-speed-4)
+        run: python tools/dev/tests/test_code_tree.py -v
       # The Windows kit's puppet pack tool staged as make_kit_hookshot.ps1 stages it (kit_pack.ps1) and run from that
       # copy alone: a module, data folder or strings file the pack needs and the kit misses fails here (the 0.11.12
       # integrate-01110 kit lacked charsel\data and coopmenu\data). Here, not in the windows job: that one may run on the
@@ -664,12 +732,20 @@ jobs:
           echo "runner $RUNNER_NAME: $(nproc) threads / $n runners = $j parallel jobs"
       - name: Install ccache
         run: sudo apt-get install -y -q ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
-      - name: ccache
+      # ccache (dev-speed-6): one key per job, CMake files and ISO week, no run id (one 368 MB copy per run filled the
+      # 10 GB Actions cache and evicted the windows sccache objects). Restored everywhere; SAVED only by a run on the
+      # integration branch (integrate-*, dev) or main, at most once per key; pull requests and work branches only read.
+      - name: ccache week
+        id: ccache-week
         if: runner.environment != 'self-hosted'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: ccache
+        id: ccache
+        if: runner.environment != 'self-hosted'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: .ccache
-          key: ccache-${{ matrix.job }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.run_id }}
+          key: ccache-${{ matrix.job }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ steps.ccache-week.outputs.week }}
           restore-keys: |
             ccache-${{ matrix.job }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
             ccache-${{ matrix.job }}-
@@ -726,13 +802,21 @@ jobs:
           cmake --build build-hook --target hookshot_coop --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
       - name: ccache stats
         run: ccache --show-stats
+      - name: ccache save (integration branch and main only)
+        if: ${{ !cancelled() && runner.environment != 'self-hosted' && steps.ccache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')) }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       # (one test per core at a time, as the windows job: ~6000 process starts, 24 min serial under ASan; on a WSL runner
       # CTEST_PARALLEL_LEVEL is the runner's share of the PC, ci-runners-more)
       - name: Test
         run: ctest --test-dir build --output-on-failure -j "${CTEST_PARALLEL_LEVEL:-$(nproc)}"
       - name: Linux Longshot kit tests
         if: matrix.job == 'gcc'
-        run: bash tools/release/tests/linux_longshot_kit_test.sh
+        run: |
+          bash tools/release/tests/linux_longshot_kit_test.sh
+          bash tools/release/tests/linux_update_layout_test.sh
       - name: Linux Longshot finder and installer tests (I3)
         if: matrix.job == 'gcc'
         run: |
@@ -807,16 +891,21 @@ jobs:
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
             --release "$release" --out "$RUNNER_TEMP/kit"
-          # Squadala-<tag>-linux.zip and its .sha256 only (no oot-coop-* copy from v0.11.4 on)
-          (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux.zip.sha256)
+          # Squadala-<tag>-linux.zip and its checksum only (no oot-coop-* copy from v0.11.4 on): Squadala-<tag>-linux.sha256
+          # for a clean-layout kit, Squadala-<tag>-linux.zip.sha256 for an old-layout one (the Linux bridge; design-kit-cleanup K6)
+          (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux*.sha256)
           if ls "$RUNNER_TEMP"/kit/oot-coop-* >/dev/null 2>&1; then echo "::error::the kit has an oot-coop-* asset"; exit 1; fi
           unzip -l "$RUNNER_TEMP"/kit/Squadala-*-linux.zip | tail -n +4 | head -n 60
           # every pack data file (charsel/data: the Characters tab and its code patch; coopmenu/data: CoopMenu_00), byte for byte
-          kitdir=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)
+          # (KIT: the kit's own folder, "Squadala files" in a clean kit, the top in an old one; KIT_TOP: where start-squadala.sh is)
+          kittop=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)
+          kitdir=$kittop
+          if [ -d "$kittop/Squadala files" ]; then kitdir="$kittop/Squadala files"; fi
           for f in tools/puppet_pack/*/data/*; do
             cmp -s "$f" "$kitdir/data/$f" || { echo "::error::the kit misses $f (or it differs)"; exit 1; }
           done
-          echo "KIT=$(ls -d "$RUNNER_TEMP"/kit/Squadala-*-linux)" >> "$GITHUB_ENV"
+          echo "KIT=$kitdir" >> "$GITHUB_ENV"
+          echo "KIT_TOP=$kittop" >> "$GITHUB_ENV"
       # (a Longshot 4 kit, with a stand-in builder list: its own static zstd is built and applies a delta)
       - name: The Linux kit with a builder list carries a working zstd
         run: |
@@ -824,7 +913,9 @@ jobs:
           printf '{"platforms": {"linux-x64": {}}}\n' > "$RUNNER_TEMP/builders.json"
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
             --builders "$RUNNER_TEMP/builders.json" --out "$RUNNER_TEMP/kit4" --no-zip
-          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)/scripts/zstd
+          z=$(ls -d "$RUNNER_TEMP"/kit4/Squadala-*-linux)
+          if [ -d "$z/Squadala files" ]; then z="$z/Squadala files"; fi
+          z=$z/scripts/zstd
           file "$z" | grep -q 'statically linked'
           "$z" -q -f --long=31 --patch-from=hookshot/PIN-v4 THIRD_PARTY_NOTICES.md -o "$RUNNER_TEMP/d.zst"
           "$z" -q -f -d --long=31 --patch-from=hookshot/PIN-v4 "$RUNNER_TEMP/d.zst" -o "$RUNNER_TEMP/d.out"
@@ -861,18 +952,18 @@ jobs:
       - name: A first start without a game stops in plain words
         run: |
           set +e
-          out=$(bash "$KIT/start-squadala.sh" --no-update </dev/null 2>&1)
+          out=$(bash "$KIT_TOP/start-squadala.sh" --no-update </dev/null 2>&1)
           code=$?
           printf '%s\n' "$out" | tail -n 15
           [ $code -ne 0 ] && printf '%s' "$out" | grep -q 'needs your game file' || { echo "::error::expected the no-game message"; exit 1; }
           # one start file: the old name (start-oot-coop.sh, up to v0.11.3) is not in the kit
-          [ ! -e "$KIT/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
+          [ ! -e "$KIT_TOP/start-oot-coop.sh" ] || { echo "::error::the kit still has start-oot-coop.sh"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: oot-coop-linux
           path: |
             ${{ runner.temp }}/kit/Squadala-*-linux.zip
-            ${{ runner.temp }}/kit/Squadala-*-linux.zip.sha256
+            ${{ runner.temp }}/kit/Squadala-*-linux*.sha256
           retention-days: 14
 
   # linux-longshot's tests on its own compiler (gcc-12, Ubuntu 22.04): the module's Linux clipboard tests and the Linux
@@ -891,11 +982,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Compilers and tools
         run: sudo apt-get update -q && sudo apt-get install -y -q g++-12 zip ccache
+      # ccache keys and saving as in the linux job (dev-speed-6): no run id, saved only on integrate-*, dev and main.
+      - name: ccache week
+        id: ccache-week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: ccache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        id: ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: .ccache
-          key: ccache-longshot-tests-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.run_id }}
+          key: ccache-longshot-tests-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ steps.ccache-week.outputs.week }}
           restore-keys: |
             ccache-longshot-tests-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
             ccache-longshot-tests-
@@ -906,7 +1002,14 @@ jobs:
           cmake --build build-tests --target coop_tests --parallel "$(nproc)"
           "$(find build-tests -name coop_tests -type f -perm -u+x | head -n1)" -tc='Linux clipboard*'
           bash tools/release/tests/linux_longshot_kit_test.sh
+          bash tools/release/tests/linux_update_layout_test.sh
           bash tools/release/tests/linux_longshot_find_test.sh
           bash tools/release/tests/linux_longshot_install_test.sh
       - name: ccache stats
         run: ccache --show-stats
+      - name: ccache save (integration branch and main only)
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/integrate-')) }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}

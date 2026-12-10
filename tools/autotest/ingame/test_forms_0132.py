@@ -3,7 +3,7 @@ LICHII_COOP_FORMS_ALL), the unlock notice, a swap through the strip, the other g
 
 | Test | Rows | Boot | Kind |
 |---|---|---|---|
-| test_forms_unlock_swap | forms kill gate (design-form-unlock-counts), unlock banner (design-form-unlock-banner), strip (row 467), copies (P3) | default kit (no LICHII_COOP_FORMS_ALL) | module log + LOOK shots of both games (4) |
+| test_forms_unlock_swap | forms kill gate (design-form-unlock-counts), unlock banner (design-form-unlock-banner), strip (row 467), copies (P3) | kit with LICHII_COOP_FORMS_ALL=0 (every form is open by default since fix-forms-locked-0140) | module log + LOOK shots of both games (4) |
 
 Steps:
 1. Both child in Kokiri Forest at FrontDekuTree (test_carry_talk_0132 OPEN). A's Moblin counter
@@ -40,7 +40,7 @@ MOVE = 6              # one RIGHT press inside the strip (repeat only after 400 
 FORM_FRAMES = 150     # the form made + the copy live on the other game (kMakeMs-scale wait, 5 s)
 MAX_SLOTS = 24        # slots tried in the strip (Link + every kind of the pack: coop_enemy_forms_kinds.h has 20)
 KILL_GATE = r"unlocked kinds \(kills/needed on this save\): (.*)"
-ALL_GATE = r"unlocked kinds \(all: LICHII_COOP_FORMS_ALL=1"
+ALL_GATE = r"unlocked kinds \(all forms open"
 EARNED = r"form unlock notice: Enemy_Moblin earned"
 BANNER = r"coop: native ui: form unlock notice: (.*)"
 OPENED = r"coop: enemy form: swap menu: opened on slot (\d+)"
@@ -89,7 +89,8 @@ def test_forms_unlock_swap(pair):
         pair.flag("A", COUNTER, NEED - 1)
     a0 = pair.log["A"].mark()
     pair.step_both(READ_FRAMES)
-    assert not found(pair, "A", ALL_GATE, 0), "A: the kit pair runs LICHII_COOP_FORMS_ALL=1: not the public kill gate"
+    assert not found(pair, "A", ALL_GATE, 0), (
+        "A: every form open (the default since fix-forms-locked-0140): this test needs LICHII_COOP_FORMS_ALL=0 in the kit")
     gate = wait_for(pair, "A", KILL_GATE, 0, READ_FRAMES)
     assert gate, "A: no 'unlocked kinds (kills/needed on this save)' line: the forms kill gate is not running"
     notes["kinds_before"] = gate[-1].group(1)[:200]
