@@ -417,7 +417,10 @@ CoopPauseMenu::Session SessionNow() {
     if (s.hosting) {
         s.players = st.players;
         s.code = ShareCode(st, false);   // (shown: never with the join password)
-        s.code_done = st.invite_done != 0;
+        // (owner8: local co-op's host, 127.0.0.1 only, runs no invite round: its Copy invite code row said
+        // "Starting..." for ever. No round: done, with no code)
+        s.no_code = st.no_invite != 0;
+        s.code_done = st.invite_done != 0 || s.no_code;
         // (the Host page's Join password row, shown on A, and its Let in and Refuse rows; the password is never logged)
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
