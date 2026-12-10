@@ -2,7 +2,7 @@
 # Tests for the Linux kit's local co-op (tools/release/kit/linux-longshot/scripts/local-coop.sh, design
 # reports/design-linux-local-coop.md phase 1): the ini helpers, profile names, the run-value list, each window's shape,
 # player N's profile and mods mirror and own files, and whole starts with a fake Squadala program (a script that notes
-# how it was started and runs a "longshot-game" child: a copy of sleep). Linux only (/proc, cp -al, find -printf).
+# how it was started and runs a "longshot-game" child: a copy of bash that sleeps). Linux only (/proc, cp -al, find -printf).
 #   bash tools/release/tests/linux_local_coop_test.sh
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -22,7 +22,9 @@ trap '[ -n "${KEEP_TMP-}" ] || rm -rf "$tmp"' EXIT
 export KIT=$tmp/kit SQUADALA_HOME=$tmp/sq
 mkdir -p "$KIT/data/logs" "$SQUADALA_HOME/profile/mods/coop-puppet/sub" "$SQUADALA_HOME/profile/settings" \
     "$SQUADALA_HOME/longshot-4.0.0" "$tmp/game" "$tmp/fake"
-cp "$(command -v sleep)" "$tmp/game/longshot-game"
+# A copy of bash, not of sleep: uutils coreutils (Ubuntu 25.10+, the ubuntu-26.04 runner) is one multi-call program that
+# picks its tool by its own name, so a sleep copied as longshot-game exits at once ("function/utility not found").
+cp "$(command -v bash)" "$tmp/game/longshot-game"
 printf '{"name": "Squadala", "game": "/games/oot.nup", "mods": ["coop-puppet"]}\n' >"$SQUADALA_HOME/profile/profile.json"
 printf '{"ok": 1}\n' >"$SQUADALA_HOME/profile/trust.json"
 printf 'a = 1\n' >"$SQUADALA_HOME/profile/settings/settings.toml"
@@ -45,7 +47,7 @@ pwd >"$out.cwd"
 date +%s.%N >>"$FAKE_DIR/order"; echo "${prof##*/}" >>"$FAKE_DIR/order"
 echo "the game of ${prof##*/}"
 [[ ${FAKE_DIE-} == "${prof##*/}" ]] && exit 3
-"$FAKE_GAME" "${FAKE_SECONDS:-3}" &
+"$FAKE_GAME" -c 'sleep "$1"; exit 0' longshot-game "${FAKE_SECONDS:-3}" &  # exit 0: bash stays the game, no exec
 wait $!
 [[ ${FAKE_EXIT-} == "${prof##*/}:"* ]] && exit "${FAKE_EXIT#*:}"
 exit 0
