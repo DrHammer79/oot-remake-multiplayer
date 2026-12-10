@@ -838,7 +838,8 @@ Issue 152 (testers, 2026-11-11): the puppet plays the ocarina animation, but the
 - **Sending** (`lichii/hook/coop_ocarina_sound.{h,cpp}`): each frame, while our reading's AS command is `DemoOcarina` (not `DemoOcarinaMelodyGet`), a note button pressed on player 1's pad (the test script's input included) sends `OCARINA_NOTE` with the note (table index + 1); letting the last one go sends 0. The newest press wins; letting it go while another is held sends that one. Log: `coop: ocarina note 4 (Ocarina_D) sent`. Not sent: pitch bends, notes the game plays for us.
 - **Playing** (`lichii/hook/coop_puppet_sound.{h,cpp}`, called by the director for a live, shown puppet): a new note stops the one sounding (the kill call on the handle in the puppet's block, +0x6b0), finds `Ocarina_<note>` in the puppet's sound user and plays it there. A note older than 1.5 s when the puppet can play it is dropped; a puppet made again starts silent. Logs: `P1's sound user 0x... is 'Player_Child' (SLink flags 0x...)` once, then `P1 plays sound 'Ocarina_D' (returned 0x..)` per note; `P1 has no sound user ...` (a pack without sound) or `P1: the sound 'Ocarina_D' is not in its sound user`.
 - **The game's own note user (branch `ocarina-notes`, 2026-11-14).** Every big run until then said `P1: the sound 'Ocarina_D' is not in its sound user`: the notes were searched in the puppet's `Player_Child` user, which has none of them. Read from the SLink resource (`SLink2/slink2.Product.111.bslnk`, user hashes are crc32 of the name): `Ocarina_<note>` and `System_Ocarina_<note>` belong only to the user **`Ocarina`** (crc32 0x42e676b8), not to `Player_Child` (0x4431db93) or `Player_Adult`. The game plays its own notes there: the sound probe (`LICHII_COOP_DEBUG_SOUND=1`, run 20261114-032845) saw A's game emit `Ocarina_A`, `_B`, `_D`, `_F`, `_HighD` through `searchAndEmit` 0x440630 on user 0x108a99f6a8, and B's Ocarina module line (run 20261114-033319) showed that same address as the word at **+0x8 of the module's +0x40 object** (that object is the `Ocarina.bars` bank's handle: no name, no accessor, flags 0x2, which is why it was never taken). `CoopPuppetSound::OcarinaModuleUser` takes the +0x40 object or its +0x8 user, only when it is a real SLink user (`LooksLikeUser`, an accessor) named `Ocarina`; the notes are then found with 0x43db00 on its accessor and played with 0x440630 on it, the calls and the user the game uses for our own Link's notes. Like the game's own notes they are not placed at the puppet. The note path is now **on by default** (`LICHII_COOP_OCARINA_SOUND=0` turns it off). Log: `P1: Ocarina notes go to sound user 0x... 'Ocarina' (Ocarina module at ..., field +0x40 -> +0x8)` once, then `P1 plays sound 'Ocarina_D'`. Test: `hs-ocarina` (A now turns to face B before playing).
-- **Songs** are sound only, as planned below: the other games hear the notes; no melody check, warp, sun, storm or door runs for a remote player. The song's own jingle (`Ocarina_Correct`, the melody played back) is not sent.
+- **Songs** are sound only, as planned below: the other games hear the notes; no melody check, warp, sun, storm or door runs for a remote player. Until design-ocarina-songs-heard the song's jingle and the melody played back were not sent.
+- **Songs heard (design-ocarina-songs-heard phase 1, `OCARINA_SOUND` 141).** Listen, do not guess: while our Link's Ocarina session is open (`CoopOcarinaSound::SessionRule`: the command is `DemoOcarina` without `MelodyGet`, or starts with `Ocarina`, and 12 s after; closed at once by a scene change, a form, down or co-op idle), `CoopLinkSound::OnEmit` hands every emit's name to `CoopOcarinaSound::Caught` before its not-our-Link return (one atomic read when no session is open). A listed playback whose asset cell is not inside a puppet block (`CoopPuppetSound::InBlock`, 8 atomic block bases, listed when a puppet first plays an Ocarina sound) goes out as a start; `SongTracker` binds it to its entry in the user's running list (+0x28; the entry new since the last read, so another player's replay is never taken for ours; the game's Ocarina user is read every walk while the session is open) and sends a stop when that entry leaves. Notes (ids 1 to 19) are caught and logged only; the pad path still sends them. Every distinct name seen in a session is logged once (`coop: ocarina heard: our game started '<name>' on user 0x.. (cmd '<command>'): ...`, first 40): this line names the jingle for phase 2. The receiver (`CoopPuppetSound::NextLong`) plays them on the game's `Ocarina` user with 3 long voices per puppet in their own block cells (`kLongHandle` 0xb88, `kLongAsset` 0xba0, `kLongText` 0xba8; `CoopPuppet::block::kSize` 0xbe0) and logs `P<n> ocarina sound '<name>' started | stopped (<why>)`. Branch `ocarina` (373a7a29, `kPartPlays`) is closed, never merged.
 - **Test**: `tools/autotest/run.ps1 -Scenario ocarina-notes` (A plays L R Y X A and Zelda's Lullaby). The proof is in the logs (no audio in the autotest): A's `ocarina note ... sent` lines, B's `plays sound` and `P1 sounds: Ocarina_*` lines.
 
 **Plan** (from `ocarina-sound`, before the above; types 140 to 144 for this, protocol 8):
@@ -989,6 +990,24 @@ parts to the game's own) is a change the wardrobe sees, so it puts the game's ow
 set he was no longer a site and kept the last colour). The mod's six option Ints stay held at 0.
 Not done: a character whose iris texture is not the common blue one (Impa, Sheik) gets an eye colour shifted by its
 texture's hue (the mod's per-character hue table is not read).
+
+### Your Epona's colours
+
+The Customize pages end with an Epona page on every character: Coat, Mane and Tail, Saddle and Eyes, any colour. They
+are look parts 33 to 36, saved as `look_horse_*` and sent in `PLAYER_LOOK` like the others ([protocol.md](protocol.md)).
+`CoopCharColours::HorseLook` puts them on your own `Animal_Epona_Adult` (solo too) and on each other player's copy of
+their horse (`CoopRide_Epona`, [Riding](#riding-issue-199)), ridden or not. No texture is painted: each part is a
+parameter of the horse model's own materials, set per model, so two horses in one scene differ.
+
+| Part | Materials | Parameter |
+|---|---|---|
+| Coat | `Mt_Body` | `p_model_blend_color`: the colour, blended over the texture by `kHorseBlend` |
+| Mane and tail | `Mt_Hair`, `Mt_DetailHair` | `ns_param_color0`, `ns_param_color1`, as Link's hair |
+| Saddle | `Mt_Saddle` | `p_model_blend_color`, as the coat |
+| Eyes | `Mt_Eye_Inner` | `ns_param_color2`, as Link's eyes |
+
+A part with no colour is never written, so what the game itself puts there stays. A colour taken off puts the file's
+value back. Before Epona is yours, the ranch's own Epona is the one found, so she shows your colours. Not done: young Epona, the leg hair and hooves, and a pick of another horse model.
 
 ### Character Select's options on Link (look-link-cs, player report 293)
 

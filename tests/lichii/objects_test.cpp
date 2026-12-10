@@ -22,6 +22,7 @@
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
+#include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
 #include "coop_hold.h"
@@ -8462,6 +8463,156 @@ TEST_CASE("objects: a boss copy that fell with its owner takes the owner's refil
     }
 }
 
+// fix-boss-refill-hits (known issue #150 tail, the guest's side): the owner's boss refilled, and before the copy here
+// took the raise our hit landed on it. Its own Life step cut the hit at the copy's old life (held at 1 by
+// CoopBossNative::HeldLifeStep: a copy never dies of its own), so only the fall it showed (none at 1) went to the
+// owner: the first hits after a refill were lost on every screen. The whole hit goes to the owner, whose game judges.
+namespace {
+bool Said(Sync& sync, std::string_view part);  // (defined further down)
+// The refill tests run well after the start: a copy holds every answer kHitHoldUs after its last hit, and a fresh
+// Sync's last hit reads as time 0 (the raise is asked only with no hit of ours on its way).
+constexpr std::uint64_t kRefillT0 = 20'000 * kMs;
+Step RTick(Sync& sync, std::uint64_t now, const std::vector<Seen>& seen) {
+    return Tick(sync, kRefillT0 + now, seen);
+}
+struct RefillCopy {
+    Sync sync;
+    proto::ObjectId id;
+    proto::ObjectSample s;
+    explicit RefillCopy(std::int32_t old_life, std::int32_t owner_life,
+                        const std::string& name = "Enemy_DungeonBoss_Ganondorf") {
+        sync.SetHurt(true);
+        sync.SetLifeEvents(true);
+        RTick(sync, 0, {Enemy(0x100, 0x11, old_life, 0.0f, name)});
+        id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        s.player_number = 2;
+        s.id = id;
+        s.epoch = 1;
+        s.state.life = proto::ObjectLife{old_life, 40};  // the phase before: the copy fell with its owner
+        sync.Receive(s);
+        RTick(sync, 10 * kMs, {Enemy(0x100, 0x11, old_life, 0.0f, name)});
+        s.state.life = proto::ObjectLife{owner_life, 40};  // the owner's refill (or its life where it never fell)
+        sync.Receive(s);
+        raised = RTick(sync, 15 * kMs, {Enemy(0x100, 0x11, old_life, 0.0f, name)});  // (samples are read after the walk)
+    }
+    Step raised;
+};
+std::int32_t SentUntil(Sync& sync, std::uint64_t from_ms, std::uint64_t to_ms, std::int32_t life,
+                       const std::string& name = "Enemy_DungeonBoss_Ganondorf") {
+    std::int32_t sent = 0;
+    for (std::uint64_t t = from_ms; t <= to_ms; t += 50) {
+        sent += DamageSent(RTick(sync, t * kMs, {Enemy(0x100, 0x11, life, 0.0f, name)}));
+    }
+    return sent;
+}
+} // namespace
+
+TEST_CASE("objects: refill: the guest's first hit on a copy held at 1 goes whole to the owner") {
+    RefillCopy c(1, 40);
+    const Step& raised = c.raised;
+    REQUIRE(std::count_if(raised.writes.begin(), raised.writes.end(),
+                          [](const CoopObjects::LifeWrite& w) { return w.heal && w.life == 40; }) == 1);
+    c.sync.TakeNotes();
+    // The raise is not taken yet: our hit of 3, held at 1 (nothing fell).
+    c.sync.GameHit(0x100, 3);
+    CHECK(SentUntil(c.sync, 30, 600, 1) == 3);
+    CHECK(c.sync.BehindHits() == 3);
+    // Its game took the raise: the next hit falls as any other, counted once.
+    RTick(c.sync, 700 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, "Enemy_DungeonBoss_Ganondorf")});
+    c.sync.TakeNotes();
+    c.sync.GameHit(0x100, 2);
+    CHECK(SentUntil(c.sync, 750, 1300, 38) == 2);
+    CHECK(c.sync.BehindHits() == 3);
+    CHECK_FALSE(Said(c.sync, "boss: hit dropped"));
+}
+
+TEST_CASE("objects: refill: a hit on a copy still at its old life counts whole, in any order of step and fall") {
+    SUBCASE("step and fall in the same walk") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 12);  // 8 fell (held at 1), 4 cut
+        CHECK(SentUntil(c.sync, 20, 600, 1) == 12);
+    }
+    SUBCASE("the step drained a walk before its fall: counted once") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 4);
+        std::int32_t sent = DamageSent(RTick(c.sync, 20 * kMs, {Enemy(0x100, 0x11, 9, 0.0f, "Enemy_DungeonBoss_Ganondorf")}));
+        sent += SentUntil(c.sync, 40, 800, 5);
+        CHECK(sent == 4);
+        CHECK(c.sync.BehindHits() == 0);
+    }
+    SUBCASE("the fall read a walk before its step") {
+        RefillCopy c(9, 40);
+        std::int32_t sent = DamageSent(RTick(c.sync, 20 * kMs, {Enemy(0x100, 0x11, 1, 0.0f, "Enemy_DungeonBoss_Ganondorf")}));
+        c.sync.GameHit(0x100, 12);
+        sent += SentUntil(c.sync, 40, 800, 1);
+        CHECK(sent == 12);
+        CHECK(c.sync.LooseDrops() == 0);
+    }
+    SUBCASE("a cut not at 1 (a stop of its own) goes when the step's wait ends") {
+        RefillCopy c(9, 40);
+        c.sync.GameHit(0x100, 7);  // its game stopped it at 5
+        CHECK(SentUntil(c.sync, 20, 900, 5) == 7);
+        CHECK(c.sync.BehindHits() == 3);
+    }
+}
+
+TEST_CASE("objects: refill: two hits of ours in one walk both count") {
+    RefillCopy c(1, 40);
+    c.sync.GameHit(0x100, 2);
+    c.sync.GameHit(0x100, 3);
+    CHECK(SentUntil(c.sync, 20, 600, 1) == 5);
+}
+
+TEST_CASE("objects: a copy level with its owner keeps the cut of its own Life step (no refill: unchanged)") {
+    // The copy and its owner at the same life: the fall it shows is what goes, as before this fix (a stop of its
+    // phase, or its hold at 1, is the owner's too).
+    RefillCopy held(10, 10);
+    held.sync.GameHit(0x100, 12);  // held at 1: 9 fell
+    CHECK(SentUntil(held.sync, 20, 900, 1) == 9);
+    CHECK(held.sync.BehindHits() == 0);
+    RefillCopy stop(10, 10);
+    stop.sync.GameHit(0x100, 7);  // a stop at 5: 5 fell
+    CHECK(SentUntil(stop.sync, 20, 900, 5) == 5);
+    CHECK(stop.sync.BehindHits() == 0);
+    CHECK_FALSE(Said(stop.sync, "boss: hit dropped"));
+    // A plain enemy below its owner's life (no boss): its own game's cut stays (the native rule).
+    RefillCopy plain(9, 20, "Enemy_Stalfos");
+    plain.sync.GameHit(0x100, 12);
+    CHECK(SentUntil(plain.sync, 20, 900, 0, "Enemy_Stalfos") == 9);
+    CHECK(plain.sync.BehindHits() == 0);
+}
+
+TEST_CASE("objects: refill: hits of two other players in one pass both come off the owner's refilled life") {
+    // The owner's side: DAMAGE from players 2 and 3 in the same pass, right after its boss refilled.
+    const std::string kBoss = "Enemy_DungeonBoss_Ganondorf";
+    Sync owner;
+    owner.SetHurt(true);
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, kBoss)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 1);
+    Tick(owner, 10 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, kBoss)});  // its own refill
+    proto::Damage a;
+    a.id = id;
+    a.epoch = 1;
+    a.amount = 3;
+    a.player_number = 2;
+    proto::Damage b = a;
+    b.amount = 2;
+    b.player_number = 3;
+    owner.Receive(a);
+    owner.Receive(b);
+    const Step step = Tick(owner, 20 * kMs, {Enemy(0x100, 0x11, 40, 0.0f, kBoss)});
+    std::int32_t hurt = 0;
+    std::int32_t lowest = 40;
+    for (const auto& w : step.writes) {
+        hurt += w.hurt;
+        lowest = std::min(lowest, w.life);
+    }
+    CHECK(hurt == 5);
+    CHECK(lowest == 35);
+}
+
 TEST_CASE("objects: a boss copy replays the owner's stand-in hit once per drop of its life, not every sample") {
     // Four players, 2026-11-20: her game refused the replay, every later sample asked again, and a copy of Gohma
     // took about 690 refused hits in one fight, reacting to each.
@@ -11027,4 +11178,244 @@ TEST_CASE("objects: fix-discord-u16-b1-3: only a part that died here names its b
     Tick(b, 4000 * kMs, walk(1));
     Tick(b, 4100 * kMs, walk(0));
     CHECK(b.BossesWithPartsDying() == std::vector<std::uint64_t>{0x300});
+}
+
+// fix-skulltula-ceiling-turn: a ceiling Skulltula's turn, owner and copy.
+namespace {
+
+// Upside down on a ceiling (turned 180 degrees about x), then turned `deg` about the world's up: rows of 3.
+CoopObjects::Mat3 CeilingTurned(float deg) {
+    const float a = deg / 57.29578f;
+    const float c = std::cos(a), s = std::sin(a);
+    return {c, 0.0f, -s, 0.0f, -1.0f, 0.0f, -s, 0.0f, -c};
+}
+
+Seen Skulltula(std::uint64_t address, float deg, std::string name = "Enemy_Skulltula_Gold") {
+    Seen s = Enemy(address, 0x51, 2, 0.0f, std::move(name));
+    s.position = {0.0f, 10.0f, 0.0f};
+    s.rotation = CeilingTurned(deg);
+    s.animation = proto::Animation{"CeilingWait", 0.0f, 1.0f};
+    return s;
+}
+
+std::vector<std::string> TurnLines(Sync& sync) {
+    std::vector<std::string> out;
+    for (const auto& n : sync.TakeNotes()) {
+        if (n.find("enemy: skulltula turn") != std::string::npos) out.push_back(n);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("objects: a ceiling Skulltula copy's 3x3 follows its owner's through CeilingWait and its turn") {
+    for (const char* name : {"Enemy_Skulltula_Gold", "Enemy_Skulltula"}) {
+        for (const char* wait : {"CeilingWait", "CeilingWait_ModelOnlyLOD"}) {
+            CAPTURE(name);
+            CAPTURE(wait);
+            Sync sync;
+            Tick(sync, 0, {Skulltula(0x100, 0.0f, name)});
+            const proto::ObjectId id = *sync.IdOf(0x100);
+            Own(sync, id, 2);
+            const auto sample = [&](std::uint64_t t, float deg, const char* anim) {
+                proto::ObjectSample s;
+                s.player_number = 2;
+                s.id = id;
+                s.state.time = {t, 0};
+                s.state.position = proto::Vec3{0.0f, 10.0f, 0.0f};
+                s.state.rotation = CoopObjects::QuatOf(CeilingTurned(deg));
+                s.state.animation = proto::Animation{anim, 0.0f, 1.0f};
+                sync.Receive(s);
+            };
+            sample(1000 * kMs, 0.0f, wait);
+            sample(1050 * kMs, 45.0f, "Move_L");  // the turn command: halfway
+            sample(1100 * kMs, 90.0f, wait);      // turned, waiting again
+            Tick(sync, 1100 * kMs, {Skulltula(0x100, 0.0f, name)});
+            std::vector<CoopObjects::PoseWrite> poses;
+            sync.Poses(1150 * kMs, poses);  // shows 1050: the turn's middle
+            REQUIRE(poses.size() == 1);
+            REQUIRE(poses[0].rotation);
+            CHECK(CoopObjects::YawDegrees(*poses[0].rotation) ==
+                  doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(45.0f))).epsilon(0.01));
+            CHECK((*poses[0].rotation)[4] == doctest::Approx(-1.0f).epsilon(0.01));  // still upside down
+            poses.clear();
+            sync.Poses(1300 * kMs, poses);  // shows 1200: past the last, held turned
+            REQUIRE(poses.size() == 1);
+            REQUIRE(poses[0].rotation);
+            CHECK(CoopObjects::YawDegrees(*poses[0].rotation) ==
+                  doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(90.0f))).epsilon(0.01));
+            // And a still owner's one sample a second keeps it there (no stale drop under kPoseStaleUs).
+            sample(2100 * kMs, 90.0f, wait);
+            poses.clear();
+            sync.Poses(3000 * kMs, poses);
+            REQUIRE(poses.size() == 1);
+            CHECK(CoopObjects::YawDegrees(*poses[0].rotation) ==
+                  doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(90.0f))).epsilon(0.01));
+        }
+    }
+}
+
+TEST_CASE("objects: the owner's ceiling Skulltula sends its turn at once, and a hand-over keeps the turn") {
+    Sync sync;
+    Tick(sync, 0, {Skulltula(0x100, 0.0f)});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1);
+    auto step = Tick(sync, 100 * kMs, {Skulltula(0x100, 0.0f)});
+    REQUIRE(All<proto::ObjectSample>(step).size() == 1);
+    // Still: nothing until a second has gone.
+    CHECK(All<proto::ObjectSample>(Tick(sync, 200 * kMs, {Skulltula(0x100, 0.0f)})).empty());
+    // Turned 10 degrees: at the next sample time, with its 3x3.
+    step = Tick(sync, 300 * kMs, {Skulltula(0x100, 10.0f)});
+    auto samples = All<proto::ObjectSample>(step);
+    REQUIRE(samples.size() == 1);
+    REQUIRE(samples[0].state.rotation);
+    CHECK(CoopObjects::YawDegrees(CoopObjects::MatOf(*samples[0].state.rotation)) ==
+          doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(10.0f))).epsilon(0.01));
+
+    // Handed to player 2 while turned: player 2's samples turn it on; handed back to us, our game's 3x3 (where the
+    // copy was written last) is what we send: the turn is kept across both hand-overs.
+    Own(sync, id, 2, 1);
+    proto::ObjectSample s;
+    s.player_number = 2;
+    s.id = id;
+    s.epoch = 1;
+    s.state.time = {400 * kMs, 0};
+    s.state.position = proto::Vec3{0.0f, 10.0f, 0.0f};
+    s.state.rotation = CoopObjects::QuatOf(CeilingTurned(10.0f));
+    s.state.animation = proto::Animation{"CeilingWait", 0.0f, 1.0f};
+    sync.Receive(s);
+    Tick(sync, 450 * kMs, {Skulltula(0x100, 10.0f)});
+    std::vector<CoopObjects::PoseWrite> poses;
+    sync.Poses(600 * kMs, poses);
+    REQUIRE(poses.size() == 1);
+    REQUIRE(poses[0].rotation);
+    CHECK(CoopObjects::YawDegrees(*poses[0].rotation) ==
+          doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(10.0f))).epsilon(0.01));
+    Own(sync, id, 1, 2);
+    step = Tick(sync, 700 * kMs, {Skulltula(0x100, 10.0f)});
+    poses.clear();
+    sync.Poses(710 * kMs, poses);
+    CHECK(poses.empty());  // ours: nothing written over our game's turn
+    samples = All<proto::ObjectSample>(step);
+    REQUIRE(samples.size() == 1);
+    CHECK(samples[0].epoch == 2);
+    REQUIRE(samples[0].state.rotation);
+    CHECK(CoopObjects::YawDegrees(CoopObjects::MatOf(*samples[0].state.rotation)) ==
+          doctest::Approx(CoopObjects::YawDegrees(CeilingTurned(10.0f))).epsilon(0.01));
+}
+
+TEST_CASE("objects: Gold Skulltulas Not shared send nothing, turned or not, a plain Skulltula still does") {
+    CoopGoldMode::ResetForTest();
+    CoopGoldMode::SetChoice(CoopGoldMode::Mode::own);
+    CoopGoldMode::OnConnection();
+    CoopGoldMode::OnHosting();
+    REQUIRE(CoopGoldMode::NotShared());
+    {  // a plain Skulltula beside it is still shared
+        Sync plain;
+        Tick(plain, 0, {Skulltula(0x100, 0.0f), Skulltula(0x200, 0.0f, "Enemy_Skulltula")});
+        CHECK_FALSE(plain.IdOf(0x100));
+        CHECK(plain.IdOf(0x200));
+    }
+    // The Gold one alone (a plain one leaving the list would send its own leave), turning: nothing at all.
+    Sync sync;
+    auto step = Tick(sync, 0, {Skulltula(0x100, 0.0f)});
+    CHECK_FALSE(sync.IdOf(0x100));
+    {  // its first walk sends only what a walk with no actors at all sends
+        Sync none;
+        CHECK(step.send.size() == Tick(none, 0, {}).send.size());
+    }
+    std::size_t gold = 0;
+    for (std::uint64_t t = 100; t <= 1500; t += 100) {
+        step = Tick(sync, t * kMs, {Skulltula(0x100, static_cast<float>(t) / 10.0f)});
+        gold += step.send.size();
+    }
+    CHECK(gold == 0);
+    CHECK(TurnLines(sync).empty());
+    CoopGoldMode::ResetForTest();
+}
+
+TEST_CASE("objects: the Skulltula turn probe line, on each turn start, owner and copy, never solo") {
+    CHECK(CoopObjects::IsSkulltula("Enemy_Skulltula_Gold"));
+    CHECK(CoopObjects::IsSkulltula("Enemy_Skulltula"));
+    CHECK(CoopObjects::IsSkulltula("Enemy_Skullwalltula"));
+    CHECK_FALSE(CoopObjects::IsSkulltula("Enemy_Stalchild"));
+    CHECK_FALSE(CoopObjects::IsSkulltula("Npc_Skulltula"));
+
+    // Solo (no owner known): no line.
+    {
+        Sync sync;
+        Tick(sync, 0, {Skulltula(0x100, 0.0f)});
+        Tick(sync, 100 * kMs, {Skulltula(0x100, 40.0f)});
+        CHECK(TurnLines(sync).empty());
+    }
+    // The owner's.
+    {
+        Sync sync;
+        Tick(sync, 0, {Skulltula(0x100, 0.0f), Enemy(0x300, 0x77, 2)});
+        Own(sync, *sync.IdOf(0x100), 1);
+        Own(sync, *sync.IdOf(0x300), 1);
+        Tick(sync, 50 * kMs, {Skulltula(0x100, 0.0f), Enemy(0x300, 0x77, 2)});
+        CHECK(TurnLines(sync).empty());  // first sight: its rest
+        Tick(sync, 100 * kMs, {Skulltula(0x100, 0.5f)});
+        CHECK(TurnLines(sync).empty());  // under 1 degree
+        Tick(sync, 150 * kMs, {Skulltula(0x100, 30.0f)});
+        auto lines = TurnLines(sync);
+        REQUIRE(lines.size() == 1);
+        char want[64];
+        std::snprintf(want, sizeof want, "enemy: skulltula turn owner=1 yaw=%.1f side=owner",
+                      CoopObjects::YawDegrees(CeilingTurned(30.0f)));
+        CHECK(lines[0] == want);
+        Tick(sync, 200 * kMs, {Skulltula(0x100, 50.0f)});  // the same turn going on
+        Tick(sync, 300 * kMs, {Skulltula(0x100, 50.0f)});
+        CHECK(TurnLines(sync).empty());
+        Tick(sync, 900 * kMs, {Skulltula(0x100, 80.0f)});  // a new turn, 700 ms after the last move
+        CHECK(TurnLines(sync).size() == 1);
+    }
+    // A copy's (its 3x3 as read back here after our writes), owner player 3.
+    {
+        Sync sync;
+        Tick(sync, 0, {Skulltula(0x100, 0.0f, "Enemy_Skullwalltula")});
+        Own(sync, *sync.IdOf(0x100), 3);
+        Tick(sync, 50 * kMs, {Skulltula(0x100, 0.0f, "Enemy_Skullwalltula")});
+        Tick(sync, 100 * kMs, {Skulltula(0x100, -20.0f, "Enemy_Skullwalltula")});
+        const auto lines = TurnLines(sync);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].find("owner=3 ") != std::string::npos);
+        CHECK(lines[0].ends_with(" side=copy"));
+    }
+}
+
+TEST_CASE("objects: S4: the orders root of a boss part is found for an own_owner part too (OrdersRoot)") {
+    using coop::protocol::Vec3;
+    using CoopObjects::OrdersPartIndex;
+    using CoopObjects::OrdersRoot;
+    const std::vector<std::string_view> names{"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"};
+    const std::vector<Vec3> places{Vec3{0, 0, 0}, Vec3{5, 0, 0}};
+    CHECK_FALSE(CoopObjects::BossPartRoot("Enemy_DungeonBoss_Morpha_Tentacle", places[1], names, places));
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Morpha_Tentacle", places[1], names, places) == 0u);
+    CHECK_FALSE(OrdersRoot("Enemy_DungeonBoss_Morpha", places[0], names, places));  // a root follows none
+    CHECK_FALSE(OrdersRoot("Enemy_Octorok", places[0], names, places));               // no boss part
+    // A plain part: the same root as BossPartRoot.
+    const std::vector<std::string_view> witches{"Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake",
+                                                "Enemy_DungeonBoss_Koume"};
+    const std::vector<Vec3> at{Vec3{0, 0, 0}, Vec3{5, 0, 0}, Vec3{-5, 0, 0}};
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) == 0u);
+    CHECK(OrdersRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at) ==
+          CoopObjects::BossPartRoot("Enemy_DungeonBoss_Kotake", at[1], witches, at));
+    // The part index: fixed per root, each name once, different for the two sisters.
+    const auto kotake = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Kotake");
+    const auto koume = OrdersPartIndex("Enemy_KotakeKoumeBattleManager", "Enemy_DungeonBoss_Koume");
+    REQUIRE(kotake);
+    REQUIRE(koume);
+    CHECK(*kotake != *koume);
+    CHECK(OrdersPartIndex("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle"));
+    CHECK_FALSE(OrdersPartIndex("Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Kotake"));
+    // The send key changes with a part's newer order.
+    using coop::protocol::BossOrders;
+    using coop::protocol::BossPartOrders;
+    const BossPartOrders one{{{0, BossOrders{1, {}}}}};
+    const BossPartOrders two{{{0, BossOrders{2, {}}}}};
+    const BossPartOrders other{{{1, BossOrders{1, {}}}}};
+    CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(two));
+    CHECK(CoopObjects::PartOrdersKey(one) != CoopObjects::PartOrdersKey(other));
 }

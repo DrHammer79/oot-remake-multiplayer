@@ -219,7 +219,20 @@ struct FoeHit {
     std::uint32_t strength = 0;
     bool on_form = false;
     std::optional<FoeMiss> miss;  // design-owner5c-u10: the touch took nothing, and why
+    std::int32_t verb = 0;  // fix-owner8-form-attacks: the move its Foe copy was asked last at the hit (0: unknown)
 };
+// fix-owner8-form-attacks (owner 12-09: "Ice attacks dont freeze"): the state a Foe copy's hit that took life puts on our
+// Link, from the enemy's own AttackParam DamageElements (its romfs pack, GameBalance/AttackParam; the element names are
+// murmur3 hashes: Frozen 2817341698, Fire 1305706849, SleepParalysis 3077636742, Bomb 3237216321):
+// - Enemy_Wolfos_White: both attacks Frozen (its claws); Enemy_Freezard: its breath (BasicAttack 112, the attack
+//   'フリザドの氷ブレス') Frozen, its body's touch none;
+// - Enemy_TorchSlug: both attacks Fire; Enemy_Dodongo: its breath (BasicAttack 112) Fire, its bite Bomb and its tail
+//   none;
+// - Enemy_ReDead / Enemy_Gibdo: the scream SleepParalysis (no life: asked at the scream, Caller::Scream), the grab none;
+// - Bomb (Dodongo, Baby Dodongo bites) and every other kind: plain damage, no state.
+enum class HitStatus : std::uint8_t { none, frozen, burning };
+HitStatus HitStatusOf(std::string_view enemy, std::int32_t verb);
+std::string_view HitStatusName(HitStatus s);
 // The PVP_HURT it sends (attacker = that player; died at life 0: a form's last life downs our Link, D1): none for a
 // hit that took nothing or names no player, except a guarded touch (design-owner5c-u10): amount 0, flags guarded, so
 // the attacker's game knows its swing was guarded.
