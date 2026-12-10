@@ -360,8 +360,10 @@ for f in sys.argv[1:]:
 # players, and the title menu's Host/Join rows) made from the game file into the profile's manual mod mods/coop-puppet,
 # which Longshot 4 loads as local/coop-puppet. Made into mods/_coop-puppet.new (Longshot skips a folder that starts with _)
 # and swapped in by renames, so a make that fails or is cut off leaves the pack from before. Made again only when its
-# stamp changes (the pack tool's files, Character Select's characters), or with SQUADALA_PACK_FRESH=1 (--pack). A pack
-# that was not in place before is switched on with `mod enable`; one the player switched off in the Mods tab stays off.
+# stamp changes (the pack tool's files, Character Select's characters), when a file its manifest names is gone
+# (squadala_pack_gap), or with SQUADALA_PACK_FRESH=1 (--pack). On every start a pack in place is switched on in Longshot's
+# list by squadala_enable_mod (so an enable that failed once is tried again); one the player switched off in the Mods tab
+# stays off.
 # Run before the build, which reads the pack. Never stops the start (a pack that cannot be made is said).
 # Not here yet (Windows has them): the make beside the build, kept packs for other Character Select sets (data/pack-variants).
 squadala_pack_python() {   # the first python that runs (Windows has a python3 stub that only opens the Store)
@@ -384,10 +386,36 @@ squadala_pack_stamp() {   # KIT PROFILE: one line that changes when the pack mus
     done
     printf '%s' "$stamp"
 }
+# squadala_pack_gap PY MOD: the first file the pack's manifest names that is gone (a make cut off half way, a hand-copied
+# pack): the look files and each tunic's files, as v3 build.sh pack_gap and Windows Get-KitPuppetPackGaps. Empty: none.
+squadala_pack_gap() {
+    [[ -f $2/coop_puppet.json ]] || return 0
+    "$1" -I -B -c '
+import json, os, sys
+d = sys.argv[1]
+try:
+    m = json.load(open(os.path.join(d, "coop_puppet.json"), encoding="utf-8"))
+except Exception:
+    print("coop_puppet.json"); sys.exit()
+if not isinstance(m, dict):
+    print("coop_puppet.json"); sys.exit()
+want = list((m.get("look_files") or {}).values())
+want += ["romfs/" + f for fs in (m.get("tunics") or {}).values() for f in (fs or [])]
+gone = [f for f in want if f and not os.path.isfile(os.path.join(d, f))]
+if gone:
+    print(gone[0])
+' "$2" 2>/dev/null </dev/null || true
+}
 SQUADALA_PACK_MADE=0   # 1 when the step ends with a current pack in place (--pack says so)
-squadala_pack_step() {
+squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place switched on in Longshot's list
+    local program=${SQUADALA_PROGRAM-}
+    squadala_pack_make "$@"
+    [[ -n $program && -f $2/mods/coop-puppet/coop_puppet.json ]] && squadala_enable_mod "$program" "$2" "$3" coop-puppet
+    return 0
+}
+squadala_pack_make() {
     SQUADALA_PACK_MADE=0
-    local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 code=0 program=${SQUADALA_PROGRAM-}
+    local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
     # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
     [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
@@ -402,9 +430,13 @@ squadala_pack_step() {
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
     [[ -f $mod/coop_puppet.json ]] && had=1
     if [[ -z ${SQUADALA_PACK_FRESH-} && -n $stamp && -f $mod/coop_puppet.json && $(cat "$mod/.coop-stamp" 2>/dev/null) == "$stamp" ]]; then
-        say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
-        SQUADALA_PACK_MADE=1
-        return 0
+        gap=$(squadala_pack_gap "$py" "$mod")
+        if [[ -z $gap ]]; then
+            say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
+            SQUADALA_PACK_MADE=1
+            return 0
+        fi
+        say "  puppet pack: $gap is missing from it, so it is made again."
     fi
     say '  Making the puppet pack (how you see the other players; 1 to 4 minutes; with the Character Select mod about 20 minutes the FIRST time: its characters'\'' voices are made from your game, then kept for later updates) ... The lines below count up: it is working, keep this window open.'
     # (numpy makes Character Select's voices from the game's own clips; without it they are silent, by design)
@@ -441,11 +473,6 @@ squadala_pack_step() {
     rm -rf "$old"
     SQUADALA_PACK_MADE=1
     say '  Puppet pack: made.'
-    if ((!had)) && [[ -n $program ]]; then
-        (cd "${program%/*}" && LONGSHOT_CACHE=$cache "$program" mod --profile "$profile" --output json enable local/coop-puppet) </dev/null >/dev/null 2>&1 9>&- || code=$?
-        if ((code == 0)); then say '  co-op pack: switched on'
-        else say "  co-op pack: not switched on (exit $code): switch it on in Squadala's Mods tab."; fi
-    fi
     return 0
 }
 

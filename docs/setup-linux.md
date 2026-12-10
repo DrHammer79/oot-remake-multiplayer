@@ -65,9 +65,9 @@ building the older game described on the rest of this page. **Your Longshot is o
 - The **puppet pack** (how you see the other players' Link) is made from your game file before the build, into your Squadala
   profile's `mods/coop-puppet` (1 to 4 minutes; with the Character Select mod about 20 minutes the first time, its voices
   need `numpy` for python3). It is made again when the pack tool or the Character Select characters change, or with
-  `bash start-squadala.sh --pack`, which makes it and builds the game with it, without starting the game. Without
-  python3 the other players show as their names without a Link. It is switched on once; if you switch it off in the Mods
-  tab it stays off.
+  `bash start-squadala.sh --pack`, which makes it and builds the game with it, without starting the game. It is also
+  made again when a file in it is missing. Without python3 the other players show as their names without a Link. Each
+  start switches it on if it is not on yet; if you switch it off in the Mods tab it stays off.
   `--game <your .nup>` names the game file. `--dlss` and `--fsr4` do nothing there yet.
 - To remove it: delete the kit folder, `~/.local/share/applications/oot-coop.desktop` and `~/.local/share/squadala`
   (keep `squadala/profile/saves` if you want your saves).
