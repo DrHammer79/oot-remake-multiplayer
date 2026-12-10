@@ -756,11 +756,12 @@ std::optional<std::size_t> BossPartRoot(std::string_view part, const proto::Vec3
     return PartOwnerRoot(*PartOf(part), at, names, places);
 }
 
-std::optional<std::size_t> PartOwnerRoot(const GroupPart& part, const proto::Vec3& at,
-                                         const std::vector<std::string_view>& names,
-                                         const std::vector<proto::Vec3>& places) {
-    // SH5: an own_owner part's owner is its own (the server's part_owner), never its root's.
-    if (part.own_owner || names.size() != places.size()) return std::nullopt;
+namespace {
+// The root a part of rule `rule` follows in a walk (BossPartRoot's and OrdersRoot's walk).
+std::optional<std::size_t> RootInWalk(const GroupPart& part, const proto::Vec3& at,
+                                      const std::vector<std::string_view>& names,
+                                      const std::vector<proto::Vec3>& places) {
+    if (names.size() != places.size()) return std::nullopt;
     const GroupPart* rule = &part;
     for (const std::string_view root : rule->roots) {
         std::optional<std::size_t> best;
@@ -781,6 +782,41 @@ std::optional<std::size_t> PartOwnerRoot(const GroupPart& part, const proto::Vec
         if (best) return best;
     }
     return std::nullopt;
+}
+}  // namespace
+
+std::optional<std::size_t> PartOwnerRoot(const GroupPart& part, const proto::Vec3& at,
+                                         const std::vector<std::string_view>& names,
+                                         const std::vector<proto::Vec3>& places) {
+    // SH5: an own_owner part's owner is its own (the server's part_owner), never its root's.
+    if (part.own_owner) return std::nullopt;
+    return RootInWalk(part, at, names, places);
+}
+
+std::optional<std::size_t> OrdersRoot(std::string_view part, const proto::Vec3& at,
+                                      const std::vector<std::string_view>& names,
+                                      const std::vector<proto::Vec3>& places) {
+    if (!IsBossPart(part)) return std::nullopt;
+    return RootInWalk(*PartOf(part), at, names, places);  // (own_owner too: S4)
+}
+
+std::optional<std::uint8_t> OrdersPartIndex(std::string_view root, std::string_view part) {
+    std::vector<std::string_view> names;
+    for (const PartRule& rule : PartRules()) {
+        if (std::find(rule.part.roots.begin(), rule.part.roots.end(), root) == rule.part.roots.end()) continue;
+        if (std::find(names.begin(), names.end(), rule.member) == names.end()) names.push_back(rule.member);
+    }
+    const auto it = std::find(names.begin(), names.end(), part);
+    if (it == names.end() || it - names.begin() > 255) return std::nullopt;
+    return static_cast<std::uint8_t>(it - names.begin());
+}
+
+std::uint64_t PartOrdersKey(const proto::BossPartOrders& orders) {
+    std::uint64_t key = orders.parts.size();
+    for (const proto::BossPartOrder& p : orders.parts) {
+        key = key * 1000003u + (std::uint64_t{p.to} << 32) + p.orders.seq;
+    }
+    return key;
 }
 
 std::vector<proto::ObjectGroupEntry> GroupsOf(
@@ -1759,6 +1795,20 @@ std::vector<std::pair<std::uint64_t, proto::BossOrders>> Sync::BossOrdersIn() co
     return out;
 }
 
+std::vector<std::pair<std::uint64_t, proto::BossPartOrders>> Sync::BossPartOrdersIn() const {
+    std::vector<std::pair<std::uint64_t, proto::BossPartOrders>> out;
+    for (const auto& [address, o] : objects_) {
+        if (!o.part_orders_in) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
+            out.emplace_back(address, *o.part_orders_in);
+        }
+    }
+    return out;
+}
+
 std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooterIn() const {
     std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> out;
     for (const auto& [address, o] : objects_) {
@@ -2154,6 +2204,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     }
     if (o.orders) {
         state.orders = o.orders;  // row 222: its battle manager's orders
+    }
+    if (o.part_orders) {
+        state.part_orders = o.part_orders;  // S4: a root's orders to each of its parts (component 32)
     }
     if (o.shooter) {
         state.shooter = o.shooter;  // rows 222, 286: its Shooter's calls
@@ -2829,6 +2882,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.bsa = s.bsa;
         o.variants = s.variants;
         o.orders = s.orders;
+        o.part_orders = s.part_orders;  // S4
         o.shooter = s.shooter;
         o.look = s.look;  // row 344
         o.brain = s.brain;
@@ -3261,6 +3315,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.bsa = s->bsa;
         o.variants = s->variants;
         o.orders = s->orders;
+        o.part_orders = s->part_orders;  // S4
         o.shooter = s->shooter;
         o.look = s->look;  // row 344
         o.brain = s->brain;
@@ -3787,6 +3842,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  animation != o.sent_animation || slots != o.sent_slots ||
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
+                                 (o.part_orders && o.sent_part_orders_key != PartOrdersKey(*o.part_orders)) ||  // S4
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look);  // row 344: a stun's start and end at once
@@ -3815,6 +3871,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
                 if (o.orders) {
                     o.sent_orders_seq = o.orders->seq;
+                }
+                if (o.part_orders) {
+                    o.sent_part_orders_key = PartOrdersKey(*o.part_orders);
                 }
                 if (o.shooter) {
                     o.sent_shooter_seq = o.shooter->seq;
@@ -4839,6 +4898,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->bsa_in.reset();
             o->variants_in.reset();
             o->orders_in.reset();
+            o->part_orders_in.reset();  // S4
             o->shooter_in.reset();
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
@@ -4898,6 +4958,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (sample->state.orders) {
                 o->orders_in = sample->state.orders;  // row 222: the owner's battle manager orders
+            }
+            if (sample->state.part_orders) {
+                o->part_orders_in = sample->state.part_orders;  // S4: the root owner's orders to its parts
             }
             if (sample->state.shooter) {
                 o->shooter_in = sample->state.shooter;  // rows 222, 286: the owner's Shooter calls
