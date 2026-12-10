@@ -1331,6 +1331,43 @@ TEST_CASE("world: a rock thrown and gone next to Link was broken, an unloaded on
     CHECK_FALSE(w.Broken(0x22));
 }
 
+TEST_CASE("world: our copy of a rock another player throws breaks here: the thrower's game says it (fix-rock-midair-0140)") {
+    // Owner 12-10: thrown rocks broke in mid air. The other game's stand-in dropped its copy, which landed and broke
+    // at once; that break was sent and deleted the thrower's rock while it still flew.
+    const char* rock = "Obj_LiftRock_A_01";
+    for (const bool life_zero : {false, true}) {
+        CAPTURE(life_zero);
+        WorldSync w;
+        Walk(w, 1000 * kMs, {Thing(0x100, 0x11, 1, rock)});
+        w.Receive(MoveOf(0x11, 1050 * kMs, 1.5f));
+        Walk(w, 1100 * kMs, {Thing(0x100, 0x11, 1, rock, {1.5f, 2.0f, 3.0f})});
+        w.Receive(MoveOf(0x11, 1150 * kMs, 2.0f));
+        Walk(w, 1200 * kMs, {Thing(0x100, 0x11, 1, rock, {2.0f, 2.0f, 3.0f})});
+        CHECK(w.MoverOf(0x11) == 1);
+        CHECK_FALSE(w.MovesHere(0x100));
+        std::size_t breaks = 0;
+        if (life_zero) {
+            breaks += Sent<proto::WorldBreak>(Walk(w, 1250 * kMs, {Thing(0x100, 0x11, 0, rock, {2.0f, 2.0f, 3.0f})})).size();
+        }
+        for (std::uint64_t t = 1300; t < 2600; t += 100) {
+            breaks += Sent<proto::WorldBreak>(Walk(w, t * kMs, {})).size();
+        }
+        CHECK(breaks == 0);
+        CHECK_FALSE(w.Broken(0x11));
+        // The thrower's own break, when its rock lands, is the one that counts.
+        w.Receive(BreakOf(0x11));
+        Walk(w, 2700 * kMs, {});
+        CHECK(w.Broken(0x11));
+    }
+    // A rock our own Link carries is ours: another game's life is not written into it (MovesHere).
+    WorldSync own;
+    Walk(own, 1000 * kMs, {Thing(0x100, 0x11, 1, rock)});
+    Walk(own, 1100 * kMs, {Thing(0x100, 0x11, 1, rock, {1.5f, 2.0f, 3.5f})});
+    CHECK(own.MovesHere(0x100));
+    CHECK_FALSE(own.MovesHere(0x200));
+    // And a rock nobody else moves still breaks here as before (the test above this one).
+}
+
 TEST_CASE("world: pots that leave with their whole area were not broken") {
     WorldSync w;
     std::vector<Seen> room;

@@ -757,6 +757,12 @@ public:
     void Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>& out) const;
     // This actor's place is ours to decide: the enemy sharing must not place it.
     bool Places(std::uint64_t address) const { return objects_.contains(address); }
+    // fix-rock-midair-0140: our own Link moves this actor (carried or thrown): another game's life for it is not
+    // written (its copy broke on its own: a stand-in's drop lands before our throw does).
+    bool MovesHere(std::uint64_t address) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && it->second.ours;
+    }
     // Issue 194: Poses moves this actor (a world object, or a moved block's base anchor):
     // no event's partner, so its pose goes on while our Link is in an event.
     bool Follows(std::uint64_t address) const {
@@ -853,6 +859,9 @@ private:
         std::uint64_t sent_us = 0;
         coop::protocol::Vec3 sent_position{};
         bool following = false;            // another game's moves are placed
+        // fix-rock-midair-0140: the last walk another game's move (or rest place) placed it. A break our copy shows
+        // this soon after is not ours to send: the mover's own game decides it (its rock still flies there).
+        std::uint64_t followed_us = 0;
         bool stirred = false;              // moved since the walk before
         bool roller = false;               // IsRoller: rolls on its own
         std::uint32_t place_seen = 0;      // the rest place we last took (Remote::place_serial)
