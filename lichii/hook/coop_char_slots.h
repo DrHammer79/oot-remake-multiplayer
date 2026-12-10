@@ -4,7 +4,7 @@
 // the game loads the player: a number whose files are not there would load missing files. So the hook reads the pick
 // every frame and puts a dead one back at once (the last installed pick, or 0: Link), with one chat line.
 // Installed, for our own pick (row 519 3.2): the Character Select mod's own romfs/Model/Player_<age>_C<file> files
-// (CoopPuppetConfig::OwnCharacterFiles); for another player's puppet: what the puppet pack found
+// (CoopPuppetConfig::CharacterScan::own); for another player's puppet: what the puppet pack found
 // (tools/puppet_pack/build.py find_characters; coop_puppet.json "characters": {"numbers": ...}).
 // Another player's pick we do not have: their puppet is Link already (Planner::ActorFor finds no file), and the
 // same line is said once per player number (not per frame), again only when they pick another missing one.
