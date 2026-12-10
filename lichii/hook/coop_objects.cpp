@@ -174,6 +174,7 @@
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
 #include "coop_copy_gate.h"
+#include "coop_frame_top.h"
 #include <set>
 
 namespace CoopObjects {
@@ -3055,9 +3056,11 @@ public:
         Reader r(system.ApplicationMemory());
         memory_ = &system.ApplicationMemory();
         std::vector<Seen> seen;
+        CoopFrameTop::Here("objects-share-start");  // fix-283: the part that just ran (coop_frame_top.h)
         if (!Collect(r, seen)) {
             return;
         }
+        CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
@@ -5709,6 +5712,7 @@ private:
         std::vector<std::string> rally_returned;  // rows 177/211: those our own Link sent back (RallyBallSentBackByUs)
         std::vector<u64> rally_returned_at;       // (their actors, for the log)
         const u64 world_frame = CoopWorldSnapshot::TheStore().Enabled() ? CoopWorldSnapshot::TheStore().Frame() : 0;
+        CoopFrameTop::Here("objects-collect-head");  // fix-283: the part that just ran (coop_frame_top.h)
         for (const u64 a : actors) {
             // Row 172 (run 053934): a scene change can put a new actor at an address an old one held without a
             // walk between (our adult Link where the last scene's TerrainScenePermanent was): the cached name
@@ -7604,6 +7608,8 @@ private:
     void EventLog(Reader& r, u64 now_us) {
         const bool running = TheLocalEvent().load();
         if (running && event_began_us_ == 0) {
+            // fix-283: our Link's event began: the slow presents of the next 10 s say which part (coop_frame_top.h)
+            CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::event_start, CoopFrameTop::NowUs());
             event_began_us_ = now_us;
             event_still_us_ = now_us;
             const auto ev = CoopEventMember::ReadRunning([&r](std::uint64_t at) { return r.Get<u64>(at); }, main_);
@@ -7715,7 +7721,9 @@ private:
         std::erase_if(removes, [&](u64 a) { return sync_.EventPartner(a, now_us); });
         std::erase_if(wish, [&](const Mover::Pose& p) { return sync_.EventPartner(p.actor, now_us); });
         std::erase_if(plays, [&](const PlayWish& p) { return sync_.EventPartner(p.address, now_us); });
+        CoopFrameTop::Here("objects-npc-anim-head");  // fix-283: the part that just ran (coop_frame_top.h)
         EventLog(r, now_us);
+        CoopFrameTop::Here("objects-event-log");  // fix-283: the part that just ran (coop_frame_top.h)
         const std::size_t claimed = sync_.EventPartners(now_us);
         if ((claimed == 0) != (npc_claimed_ == 0)) {
             if (claimed != 0) {
@@ -9295,6 +9303,10 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);
         if (s.life && s.life->life <= 0 && (was == nullptr || was->life > 0)) {
+            // fix-283: a boss body died here: the slow presents of the next 10 s say which part (coop_frame_top.h)
+            if (CoopFrameTop::MainBossBody(s.name)) {
+                CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::boss_kill, CoopFrameTop::NowUs());
+            }
             LOG_INFO(Core, "coop: bosses: {} {:#x} read at life 0 here ({}): its death", s.name, s.address,
                      was == nullptr ? std::string("first reading") : "from " + std::to_string(was->life));
         }
