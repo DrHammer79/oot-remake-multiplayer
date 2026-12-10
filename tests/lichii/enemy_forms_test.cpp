@@ -2818,6 +2818,10 @@ TEST_CASE("Row 4: with no lock-on the rush aims at the nearest other player in r
     const auto live = ef::NearestFoe(form, {{{0.f, 500.f, 1.f}}, {{0.f, 0.f, 2.f}}}, 8.f);
     REQUIRE(live.has_value());
     CHECK((*live)[1] == doctest::Approx(0.f));
+    // NearestFoeIndex names the body (its actor is the charge's target, NEXT2-32): the same pick as NearestFoe.
+    CHECK(ef::NearestFoeIndex(form, bodies, 8.f) == std::optional<std::size_t>(1));
+    CHECK(ef::NearestFoeIndex(form, {{{0.f, 500.f, 1.f}}, {{0.f, 0.f, 2.f}}}, 8.f) == std::optional<std::size_t>(1));
+    CHECK_FALSE(ef::NearestFoeIndex(form, {}, 8.f).has_value());
     // The Moblin's RushAttack, a foe off Link's facing, no lock-on: the place goes through the foe, 8 m out.
     const ef::Kind& k = Row("CoopForm_Moblin");
     ef::Driver d(k);

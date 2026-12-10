@@ -295,12 +295,14 @@ constexpr std::optional<std::size_t> VariantIndex(std::string_view name) {
 // (x, z), none when none is that near. A body more than kFoeMaxDyM above or below is skipped: a player's parked twin
 // (a native player's donor or copy, a hidden puppet) stands 500 m off on y at the same x, z. With no lock-on the form's moves aim at it, so the charge runs at the player in
 // reach, not at a spot ahead of the hidden Link (NEXT2-28: a RushAttack 45 degrees off ran into a wall for 360 frames).
-inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>& from,
-                                                      const std::vector<std::array<float, 3>>& bodies, float max_m) {
+// NearestFoeIndex gives which body (the form's charge also targets that body's actor, NEXT2-32).
+inline std::optional<std::size_t> NearestFoeIndex(const std::array<float, 3>& from,
+                                                  const std::vector<std::array<float, 3>>& bodies, float max_m) {
     constexpr float kFoeMaxDyM = 5.0f;
-    std::optional<std::array<float, 3>> best;
+    std::optional<std::size_t> best;
     float best_d2 = max_m * max_m;
-    for (const auto& b : bodies) {
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto& b = bodies[i];
         const float dy = b[1] - from[1];
         if (dy * dy > kFoeMaxDyM * kFoeMaxDyM) continue;
         const float dx = b[0] - from[0];
@@ -308,10 +310,15 @@ inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>
         const float d2 = dx * dx + dz * dz;
         if (d2 <= best_d2) {
             best_d2 = d2;
-            best = b;
+            best = i;
         }
     }
     return best;
+}
+inline std::optional<std::array<float, 3>> NearestFoe(const std::array<float, 3>& from,
+                                                      const std::vector<std::array<float, 3>>& bodies, float max_m) {
+    const auto i = NearestFoeIndex(from, bodies, max_m);
+    return i ? std::optional<std::array<float, 3>>(bodies[*i]) : std::nullopt;
 }
 
 struct Pad {
