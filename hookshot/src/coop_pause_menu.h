@@ -31,11 +31,11 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kSetYou, kSetVoice, kSetControls, kSetMap, kSetHosting, kSetGame,
                   // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join; Game rules > Down but not
                   // out, Shared items, Difficulty
-                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty,
+                  kWhoCanJoin, kDownButNotOut, kSharedItems, kDifficulty, kCustomDifficulty,
                   // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
                   // title, kFind is the list of one kind (Games near you or Public games: find_online_).
-                  kAddress, kFindOptions, kCustomDifficulty };
+                  kAddress, kFindOptions };
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
