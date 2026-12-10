@@ -2382,6 +2382,7 @@ public:
         }
         CoopFrameTop::Here("mod-share-data");  // fix-283: the part that just ran (coop_frame_top.h)
         Place(view);
+        CoopFrameTop::Here("place");  // fix-283: the part that just ran (coop_frame_top.h)
 
         std::lock_guard lock(view_mutex_);
         frame_ = std::move(view);
@@ -2596,7 +2597,6 @@ private:
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2/G3: at-once writes, self-heal count
         };
-        CoopFrameTop::Here("place-and-after");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
                                                              -> std::optional<CoopPuppet::Call> {
@@ -4903,6 +4903,7 @@ void OnFrameBody(Core::System& system) {
     switch (CoopSessionEnd::PathOf(coop != nullptr, g_mod_refused)) {
     case CoopSessionEnd::Path::session:
         coop->Frame(system);
+        CoopFrameTop::Here("session-frame");  // fix-283: the part that just ran (coop_frame_top.h)
         break;
     case CoopSessionEnd::Path::solo:
         CoopSave::SoloFrame();   // remount-leave: a guest that left goes back to its own saves on the title
