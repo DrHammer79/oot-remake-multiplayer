@@ -428,7 +428,7 @@ Why that parent is short (row 500 Part B) is not known yet. The module logs it (
 no game patch): once a minute and as each scene load starts, `coop: memory: ui screens' heap <heap> class main+<vtable>
 name "<name>" size <n> KB, free <n> KB, largest block <n> KB, screens <made> made of <kinds>` (the parent every screen
 heap comes out of; free and largest only for the heap classes whose numbers are plain fields or a bounded block list), and
-`coop: memory: screen heap "<screen>" <n> KB` / `... gone` for each screen heap that came, changed size or went since
+`coop: memory: screen heap "<screen>" <n> KB at 0x<start>-0x<end>` / `... gone` for each screen heap that came, changed size or went since
 the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
 build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
 
