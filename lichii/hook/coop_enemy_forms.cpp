@@ -914,6 +914,9 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.killed) {
         return NoStart::not_killed;
     }
+    if (w.pack_held) {
+        return NoStart::pack_held;  // fix-form-held-pack-0141: its actor would never be made this run
+    }
     if (!w.link_life || *w.link_life <= 0 || w.dying) {
         return NoStart::dead;
     }
@@ -963,6 +966,7 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::held: return "held by an enemy (riding its grab)";
     case NoStart::stunned: return "stunned (a PvP stun holds our Link)";
     case NoStart::downed: return "downed";
+    case NoStart::pack_held: return "the form's actor is held this run (the randomizer line in the chat says why)";
     }
     return "?";
 }
