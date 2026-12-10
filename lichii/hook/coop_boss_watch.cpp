@@ -2,6 +2,7 @@
 // bsc-watch (design-boss-sync-complete phase 1): see coop_boss_watch.h.
 #include "coop_boss_watch.h"
 
+#include <algorithm>
 #include <set>
 #include <type_traits>
 #include <utility>
@@ -43,15 +44,30 @@ std::string Watch::EndLine(const Tally& t, const char* why) {
     return "boss watch: " + t.actor + " end " + why + ": drifts anim=" + std::to_string(t.counts[0]) +
            " verb=" + std::to_string(t.counts[1]) + " life=" + std::to_string(t.counts[2]) +
            " parts=" + std::to_string(t.counts[3]) + " worst=" + (t.worst ? KindName(*t.worst) : "none") + " " +
-           Ms(t.worst_us) + " ms";
+           Ms(t.worst_us) + " ms" + ScenesText(t);
 }
 
-std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads) {
+// bsc-scenes-ledger: our game's scenes of the tally's fight (nothing when its fight is not known).
+std::string Watch::ScenesText(const Tally& t) {
+    if (!t.fight) return "";
+    const auto yes = [](bool v) { return v ? "yes" : "no"; };
+    return std::string(" intro=") + yes(t.scenes.intro) + " outro=" + yes(t.scenes.outro) + " beaten=" +
+           yes(t.scenes.beaten);
+}
+
+std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::span<const Read> reads,
+                                     std::span<const Scenes> scenes) {
     std::vector<std::string> lines;
     std::set<std::uint64_t> seen;
+    const auto known = [&scenes](const std::optional<std::uint8_t>& fight) {
+        return fight && *fight < scenes.size();
+    };
     for (const Read& r : reads) {
         seen.insert(r.key);
         auto it = tallies_.find(r.key);
+        if (it != tallies_.end() && it->second.died_at != 0) {
+            continue;  // its death seen: its end line waits for our scenes (below)
+        }
         if (it == tallies_.end()) {
             if (!r.copy || r.dead || tallies_.size() >= kMaxWatched) {
                 continue;  // ours (solo, or we run the fight): nothing to compare with
@@ -63,7 +79,14 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             it = tallies_.emplace(r.key, std::move(t)).first;
         }
         Tally& t = it->second;
+        if (!t.fight) {
+            t.fight = r.fight;
+        }
         if (r.dead) {
+            if (known(t.fight)) {
+                t.died_at = std::max<std::uint64_t>(now_us, 1);  // its line once our game played the death
+                continue;
+            }
             lines.push_back(EndLine(t, "died"));
             tallies_.erase(it);
             continue;
@@ -115,7 +138,25 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             }
         }
     }
+    for (auto& [key, t] : tallies_) {
+        if (known(t.fight)) {
+            const Scenes& s = scenes[*t.fight];
+            t.scenes.intro = t.scenes.intro || s.intro;
+            t.scenes.outro = t.scenes.outro || s.outro;
+            t.scenes.beaten = t.scenes.beaten || s.beaten;
+        }
+    }
     for (auto it = tallies_.begin(); it != tallies_.end();) {
+        const Tally& t = it->second;
+        if (t.died_at != 0) {
+            if ((t.scenes.outro && t.scenes.beaten) || now_us - t.died_at >= kSceneWaitUs) {
+                lines.push_back(EndLine(t, "died"));
+                it = tallies_.erase(it);
+            } else {
+                ++it;  // waits, in our walk or not
+            }
+            continue;
+        }
         if (seen.contains(it->first)) {
             ++it;
             continue;
