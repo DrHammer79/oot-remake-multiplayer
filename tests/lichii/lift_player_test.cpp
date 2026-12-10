@@ -3,6 +3,7 @@
 // Native puppets phase 3: lifting another player, the rules (coop_lift_player.h,
 // docs/native-puppets.md "Lifting another player").
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <filesystem>
 #include <fstream>

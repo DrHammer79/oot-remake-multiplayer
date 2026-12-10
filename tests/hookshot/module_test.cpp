@@ -2,6 +2,7 @@
 // The Hookshot module (hookshot/src) and our patch to Hookshot
 // (hookshot/patches): what can be checked without the game.
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <array>
 #include <thread>

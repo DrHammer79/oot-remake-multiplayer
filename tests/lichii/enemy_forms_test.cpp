@@ -1,5 +1,6 @@
 // Tests for enemy forms' pure part (lichii/hook/coop_enemy_forms.cpp, row 342).
 #include <doctest/doctest.h>
+#include "coop_test_paths.hpp"
 
 #include <array>
 #include <atomic>
