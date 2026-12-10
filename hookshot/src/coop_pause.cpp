@@ -58,6 +58,7 @@
 #include "coop_start_merge.h"
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
+#include "coop_problem_ask.h"
 #include "coop_pause_world.h"
 #include "coop_pvp_game.h"
 #include "coop_party_wait_game.h"
@@ -464,7 +465,7 @@ const std::string& ExefsList() {
     static const std::string text = [] {
         std::string t;
         std::error_code ec;
-        const std::filesystem::path p = CoopRuntime::GameDir() / "exefs_patches.txt";
+        const std::filesystem::path p = CoopPauseTab::ExefsListPath(CoopProblemAsk::ProgramFolder(), CoopRuntime::GameDir());
         if (std::filesystem::is_regular_file(p, ec)) {
             if (std::FILE* f = std::fopen(p.string().c_str(), "rb")) {
                 char buf[4096];
