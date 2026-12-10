@@ -181,6 +181,8 @@ std::string RequestList(CoopPuppet::Guest& guest, std::uint64_t actor);
 // 10 of those a spell), first kSpells spells of a session (an Anchor's life; a new game does not reset it).
 struct AttnLog {
     static constexpr int kSpells = 3, kEarly = 5, kEvery = 60, kLate = 10;
+    // owner8 form control (D1 N5 without the stagger, coordinator Q1): every kDenseEvery frames up to kDenseTo too.
+    static constexpr int kDenseEvery = 5, kDenseTo = 70;
     int spells = 0;
     int frame = -1;  // this spell's frame (-1: not in a logged spell)
     int late = 0;    // every-60 lines this spell
@@ -227,6 +229,24 @@ std::optional<std::vector<std::uint32_t>> SensorLayers(CoopPuppet::Guest& guest,
 std::string SensorLayersLine(const std::vector<std::uint32_t>& layers);
 // - all three for `form`: the line once its sensor bodies are there and read, else none (try again next frame).
 std::optional<std::string> FormSensorLayersNote(CoopPuppet::Guest& guest, std::uint64_t form);
+
+// owner8 form control P3 (design-owner8-form-control D1 section 3 P3, fact 11): while formed, our Link's attention
+// list is empty ("all 0" on 37 of 38 `anchor attn` lines = gate G3 with nothing seen, design-fix-493-2 s11.1/11.4).
+// Of the three Anchor steps that can make the game stop seeing him (place set, entity layers, sensor no-hit), the
+// sensor no-hit is the one taken from code: the no-hit flag drops a body from EVERY physics pair and query whose
+// config byte +0x4c has bit 3 (c_008.cpp f_7100166850 :4708-4710, f_710016dba0 :17747-17749; addr::kBodyNoHitBit),
+// and it was set on ALL his sensor bodies, so a contact/query-fed list loses every category at once (what "all 0"
+// shows; a range or line test would keep far/near targets apart). The place set leaves him on the player's own spot
+// among the same targets (a range test passes there), and the entity layers change only ENTITY masks (the Character
+// bit; sensors and queries of other layers untouched). Kept purpose: he takes no hit. Enemy attacks (EnemyAttack)
+// hit the sensor layer Player (addr::kLayerPlayer, the form's own "target sensors on Player", design-form-attack
+// A4), so the no-hit stays on his Player-layer sensors and on any whose layer is unread; his sensors on any other
+// layer (the attention receiver's, if it is a sensor) keep their hit. The other two steps stay as they were: if the
+// `anchor attn` lines still read `all 0`, the next round takes the place set (`placed 1` on the same lines), then the
+// entity layers. Pure.
+inline bool SensorNoHit(std::optional<std::uint32_t> layer) {
+    return !layer || *layer == addr::kLayerPlayer;
+}
 
 // The controller's Free move state: the call to make this frame.
 class MoveState {
@@ -431,6 +451,7 @@ private:
     bool hidden_ = false;
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     bool layers_said_ = false;  // this form's sensor layers were logged (SensorLayersLine)
+    bool link_layers_said_ = false;  // owner8 P3: Link's sensor layers / which kept their hit, once a spell
     int self_locks_ = 0;  // frames the live lock named our own form or Link this spell (logged: the first and every 600th)
     std::uint32_t failed_ = 0;  // kFail* bits already logged this spell
     std::optional<std::uint32_t> lock_;  // LockTarget

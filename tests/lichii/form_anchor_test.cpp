@@ -533,7 +533,7 @@ TEST_CASE("form anchor: the gate log line reads the receiver's gates, lists and 
     CHECK(AttnLine(g, kLink, 0, 0, 0, false).find(" recv none state 0") != std::string::npos);
 }
 
-TEST_CASE("form anchor: the gate log runs f -1..5 then every 60th frame, first 3 spells, request list once on G1") {
+TEST_CASE("form anchor: the gate log runs f -1..5, every 5th to 70 (owner8 N5 cadence), then every 60th, first 3 spells, request list once on G1") {
     Mem g;
     Lay(g);
     LayRecv(g);
@@ -546,11 +546,13 @@ TEST_CASE("form anchor: the gate log runs f -1..5 then every 60th frame, first 3
     };
     spell(130);
     CHECK(Count(said, "anchor attn: f -1 ") == 1);
-    for (const int f : {0, 1, 2, 3, 4, 5, 60, 120}) {
+    for (const int f : {0, 1, 2, 3, 4, 5, 10, 15, 30, 60, 65, 70, 120}) {
         CAPTURE(f);
         CHECK(Count(said, "anchor attn: f " + std::to_string(f) + " ") == 1);
     }
-    CHECK(Count(said, "anchor attn: f ") == 9);
+    CHECK(Count(said, "anchor attn: f 6 ") == 0);
+    CHECK(Count(said, "anchor attn: f 75 ") == 0);
+    CHECK(Count(said, "anchor attn: f ") == 1 + 6 + 13 + 1);
     CHECK(Count(said, "Link's requests") == 0);  // req464 0: no G1
     // At most 10 every-60 lines a spell; a G1 request mask lists his requests once.
     g.Put<std::uint32_t>(kLink + 0x464, 0x80);
@@ -559,7 +561,7 @@ TEST_CASE("form anchor: the gate log runs f -1..5 then every 60th frame, first 3
     g.Put<std::uint32_t>(0x27000 + 0x1c, 0x80);
     said.clear();
     spell(60 * 12 + 1);
-    CHECK(Count(said, "anchor attn: f ") == 1 + 6 + 10);
+    CHECK(Count(said, "anchor attn: f ") == 1 + 6 + 13 + 10);
     CHECK(Count(said, "Link's requests 00001234:00000080") == 1);
     said.clear();
     spell(10);
@@ -1322,4 +1324,12 @@ TEST_CASE("fix-493 R3.3 / R4.3: pad::Ground: neutral, eaten reads give Link only
     CHECK(r.close == 0);
     CHECK(r.buttons == 0);
     CHECK(s5[0] == 0);
+}
+
+TEST_CASE("form anchor: owner8 P3, only Link's damage sensors (layer Player) or unread ones are made no-hit") {
+    CHECK(SensorNoHit(addr::kLayerPlayer));
+    CHECK(SensorNoHit(std::nullopt));  // (unread: as before, no hit)
+    CHECK_FALSE(SensorNoHit(addr::kLayerPlayerAttack));
+    CHECK_FALSE(SensorNoHit(addr::kLayerEnemy));
+    CHECK_FALSE(SensorNoHit(19u));  // (any other sensor layer keeps its hit: the attention receiver's, if a sensor)
 }
