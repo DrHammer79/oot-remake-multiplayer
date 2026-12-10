@@ -134,6 +134,7 @@ std::atomic<bool> g_rows{false};
 // Everything below. Never held while calling into CoopPause (it calls in here: StartSaveWait, StopSaveWait).
 CoopTitleMenu::SaveListRefresh g_list;   // the title's step only (one thread)
 std::atomic<bool> g_mod_asked{false};    // a code mod asked for a re-read (AskSaveListRead), not taken yet
+std::atomic<bool> g_title_set_up{false};  // a title was set up (the open one left): RefreshSaveList's ask ends
 std::atomic<bool> g_list_open{false};    // a re-read is asked or running (a mod's or co-op's): not ready
 std::mutex g_mutex;
 CoopTitleMenu::SaveWait g_wait;   // Join at the title -> what the title says while the host's save comes
@@ -1383,6 +1384,12 @@ void RefreshSaveList(void* ctx) {
         const auto busy = GameCall(ctx, Main(kCaptionBusy), mgr);
         in.busy = !busy || (*busy & 1) != 0;
     }
+    if (g_title_set_up.exchange(false) && g_list.Left()) {
+        g_list_open = g_list.pending() || in.stale;   // (the way back read the list; a switch meanwhile is asked next)
+        LOG_INFO(Core, "coop: title: save list: the title was left during the re-read: the new title has the game's "
+                       "list ({}; state {})", found ? CaptionLine(mgr) : "no caption manager", state);
+    }
+    const std::uint64_t asked_ms = g_list.asked_ms();
     const R::Wait before = g_list.waiting();
     const R::Action action = g_list.Step(in);
     if (const R::Wait now = g_list.waiting(); now != before && now != R::Wait::none) {
@@ -1417,8 +1424,9 @@ void RefreshSaveList(void* ctx) {
         return;
     }
     case R::Action::done:
-        g_list_open = false;
-        LOG_INFO(Core, "coop: title: save list: read again by the game: {}", CaptionLine(mgr));
+        g_list_open = g_list.pending();   // (a switch during the read: asked again at the next step, not ready)
+        LOG_INFO(Core, "coop: title: save list: read again by the game after {} ms: {}", in.now_ms - asked_ms,
+                 CaptionLine(mgr));
         if (g_menu.load()) {
             std::lock_guard lock(g_mutex);   // (the title's own menu: its look, for the new list, at the next steps)
             g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
@@ -1433,10 +1441,14 @@ void RefreshSaveList(void* ctx) {
                            "list: {}", any != 0 ? "Continue, New Game, Options" : "New Game, Options");
         }
         return;
-    case R::Action::gave_up:
-        g_list_open = false;
-        LOG_WARNING(Core, "coop: title: save list: not read again after {} s (state {}; {})", R::kGiveUpMs / 1000,
-                    state, CaptionLine(mgr));
+    case R::Action::slow:   // (row 560: a slow disk; still watched, the done above arranges the title when it ends)
+        LOG_WARNING(Core, "coop: title: save list: not read again after {} s (state {}, the game {}; {}): still "
+                    "watched", R::kSlowMs / 1000, state, in.busy ? "reading" : "idle", CaptionLine(mgr));
+        return;
+    case R::Action::stopped:
+        g_list_open = g_list.pending();
+        LOG_WARNING(Core, "coop: title: save list: the game's re-read never ran after {} s (state {}; {}): the new "
+                    "list shows when the title opens again", R::kSlowMs / 1000, state, CaptionLine(mgr));
         return;
     }
 }
@@ -1591,6 +1603,7 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
     }
     g_screen = screen;
     if (event == HOS_COOP_TITLE_SETUP) {
+        g_title_set_up = true;
         LogButtons(screen);
         const std::int32_t count = ButtonCount(screen);
         const std::uint64_t layout = Read64(screen + kTitleLayout);

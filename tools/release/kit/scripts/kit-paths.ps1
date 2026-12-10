@@ -926,8 +926,9 @@ function Select-KitGameNup($Found, [int]$Seconds = 0, $ReadLine = $null, $Redire
         if ([int]::TryParse($a, [ref]$n) -and $n -ge 1 -and $n -le $f.Count) { return [string]$f[$n - 1].Path }
         $isFile = $false
         try { $isFile = Test-Path -LiteralPath $a -PathType Leaf } catch { }
-        if ($isFile) { return $a }
-        Write-Host "  Not one of the numbers 1 to $($f.Count), and no file at $a." -ForegroundColor Yellow
+        if ($isFile -and $a -like '*.nup') { return $a }
+        if ($isFile) { Write-Host "  $a is not a .nup game file." -ForegroundColor Yellow }
+        else { Write-Host "  Not one of the numbers 1 to $($f.Count), and no file at $a." -ForegroundColor Yellow }
     }
     return [string]$f[0].Path
 }
@@ -4967,6 +4968,9 @@ $script:KitLocalDirsNotLinked = @('user', 'logs', 'local-players', 'nucleus-play
 # (as tools/nucleus/OoTCoop.js Game.FileSymlinkCopyInstead)
 $script:KitLocalCopied = @('longshot_options.ini', 'language.txt', 'longshot_pipeline_states.bin', 'longshot_compute_variants.bin',
     'longshot_computes.bin', 'longshot_module_ids.bin', 'mkw_vk_pipelines.stamp', 'longshot_prepared.bin', 'longshot_pipelines.bin.built')
+# The player's own files in a 0.13 game folder (longshot-install.ps1 Test-SquadalaV3Keep: never removed by the 0.14 disk clean-up).
+$script:KitV3PlayerFiles = @('coop.ini', 'coop-options.ini', 'coop-player.ini', 'player-key.txt', 'longshot_options.ini',
+    'language.txt', 'control.json', 'game-files.txt')
 function Get-KitV3OptionsFile([string]$Folder) { return (Join-Path $Folder 'longshot_options.ini') }
 function Get-KitV3GameLog([string]$Folder) { return (Join-Path $Folder 'logs\longshot_log.txt') }
 

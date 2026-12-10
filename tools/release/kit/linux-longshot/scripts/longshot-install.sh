@@ -471,18 +471,23 @@ squadala_pack_step() {   # the make (squadala_pack_make), then the pack in place
     [[ -n $program && -f $2/mods/coop-puppet/coop_puppet.json ]] && squadala_enable_mod "$program" "$2" "$3" coop-puppet
     return 0
 }
+# fix-v4-pack-missing-0141: why this start has no pack, handed to the game by start.sh as SQUADALA_PACK_WHY (the module's
+# "no puppet pack at ..." line says it: a problem report carries no line of this window). Empty: none said.
+SQUADALA_PACK_WHY=
 squadala_pack_make() {
-    SQUADALA_PACK_MADE=0
+    SQUADALA_PACK_MADE=0 SQUADALA_PACK_WHY=
     local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
     # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
     [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
     if [[ ! -f $tool/build.py ]]; then
         say "  No puppet pack: this kit has no pack tool ($tool/build.py). The other players show as names only."
+        SQUADALA_PACK_WHY='this kit has no pack tool (data/tools/puppet_pack/build.py)'
         return 0
     fi
     py=$(squadala_pack_python) || {
         say "  No puppet pack this time (no python3 on this PC): the other players show as names only. The next start tries again."
+        SQUADALA_PACK_WHY='no python3 on this PC (the pack tool needs it)'
         return 0
     }
     stamp=$(squadala_pack_stamp "$kit" "$profile") || stamp=
@@ -506,8 +511,11 @@ squadala_pack_make() {
     rm -f "$rc"
     { "$py" -I -B -u "$tool/build.py" --romfs "$game" --mod-dir "$new" --title-rows --pause-tab --puppet-body=auto \
             --puppet-liftable=auto --puppet-pvp=auto --enemy-forms --puppet-carry --voice-cache "$kit/data/voice-cache" \
-            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | sed 's/^/    /'   # (the make's own exit code, not sed's)
+            </dev/null 9>&- 2>&1 && echo 0 >"$rc" || echo $? >"$rc"; } | tee "$kit/data/pack-make.log" | sed 's/^/    /'   # (the make's own exit code, not sed's)
     if [[ $(cat "$rc" 2>/dev/null) != 0 || ! -f $new/coop_puppet.json ]]; then
+        local last
+        last=$(grep -v '^[[:space:]]*$' "$kit/data/pack-make.log" 2>/dev/null | tail -n 1 | cut -c1-160) || last=
+        SQUADALA_PACK_WHY="the make failed (code $(cat "$rc" 2>/dev/null || echo '?'))${last:+; it said: $last}"
         rm -f "$rc"
         rm -rf "$new"
         if ((had)); then say '  The puppet pack could not be made (the lines above say why): the one from before stays. Every start tries again.'
@@ -520,12 +528,14 @@ squadala_pack_make() {
     if [[ -e $mod ]] && ! mv "$mod" "$old"; then
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place (is a file in it held open?): the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but the pack in place could not be moved aside (a file in it held open?)'
         return 0
     fi
     if ! mv "$new" "$mod"; then
         [[ -e $old ]] && mv "$old" "$mod"
         rm -rf "$new"
         say '  The puppet pack was made but could not be put in place: the one from before stays. Every start tries again.'
+        SQUADALA_PACK_WHY='made, but it could not be put in place (a rename failed)'
         return 0
     fi
     rm -rf "$old"
@@ -662,6 +672,13 @@ print(c + ": " + t if c else "")
     return 0
 }
 
+# squadala_is_nup FILE: FILE is a .nup package (it starts with NUP 01, as Longshot's builder and the pack tool read it).
+SQUADALA_NUP_WORDS='Your game file is the .nup your dumper wrote when you dumped the game: one big file (about 25 GB) whose name ends in .nup.'
+squadala_is_nup() {
+    [[ -f $1 ]] || return 1
+    [[ $(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n') == 4e555001 ]]
+}
+
 # squadala_install KIT [--game FILE] [--repair]: find, say, install, build. Leaves SQUADALA_PROGRAM, SQUADALA_PROFILE
 # and SQUADALA_CACHE for the start. Fails (said) when the game is not ready.
 squadala_install() {
@@ -740,16 +757,19 @@ squadala_install() {
     # (every stored path is checked before it is used: the profile's game file that is gone (moved, renamed, its drive not
     # mounted, a reinstall after an uninstall that kept the profile) is said and the next source is asked; the answer is
     # stored in the profile below, so a dead path is never taken again; Resolve-SquadalaGame on Windows)
+    # (a file is the game only when it is a .nup, NUP 01 at its start, as Longshot's builder reads it: report Sammy-Sama
+    # 12-10 (0.14.0, Windows) gave longshot.exe, which was stored and built from; Test-SquadalaNupFile on Windows)
     stored=$(squadala_profile_game "$profile") || stored=
     if [[ -z $game && -n $stored ]]; then
-        if [[ -f $stored ]]; then game=$stored
+        if squadala_is_nup "$stored"; then game=$stored
+        elif [[ -f $stored ]]; then say "Squadala's stored game file is wrong: $stored is not a .nup. $SQUADALA_NUP_WORDS"
         else say "Your game file is not at $stored any more (moved, renamed, or its drive is not mounted)."; fi
     fi
-    [[ -z $game && -n $base_game && -f $base_game ]] && game=$base_game
+    [[ -z $game && -n $base_game ]] && squadala_is_nup "$base_game" && game=$base_game
     if [[ -z $game && -f $kit/data/game-files.txt ]]; then
         IFS= read -r game <"$kit/data/game-files.txt" || true
         game=${game%$'\r'}
-        [[ $game == *.nup && -f $game ]] || game=
+        [[ $game == *.nup ]] && squadala_is_nup "$game" || game=
     fi
     if [[ -z $game ]] && declare -F kit_find_game_answer >/dev/null; then
         # (owner 12-10, 0.14.1: the PC is looked through before the question, lib.sh kit_find_game_answer; the right game
@@ -762,7 +782,11 @@ squadala_install() {
         read -r -p 'Drag your game file (the .nup) into this window, then press Enter: ' game || game=
         game=${game#[\"\']}; game=${game%[\"\' ]}; game=${game%[\"\']}
     fi
-    if [[ -z $game || ! -f $game ]]; then
+    if [[ -n $game && -f $game ]] && ! squadala_is_nup "$game"; then
+        say "$game is not your game file (not a .nup). $SQUADALA_NUP_WORDS"
+        game=
+    fi
+    if [[ -z $game ]]; then
         say 'Squadala needs your game file (the .nup) to build the game: start it from a terminal and drag the file in, or start with --game <your .nup>.'
         return 1
     fi

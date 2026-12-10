@@ -267,9 +267,21 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     t = s;
     t.stunned = false;
     CHECK(CanStart(t) == NoStart::none);
+    // fix-form-held-pack-0141 (row 576): the module holds the form's actor this run: no swap; pack and kills first
+    t = s;
+    t.pack_held = true;
+    CHECK(CanStart(t) == NoStart::pack_held);
+    t.killed = false;
+    CHECK(CanStart(t) == NoStart::not_killed);
+    t.form_in_pack = false;
+    CHECK(CanStart(t) == NoStart::not_in_pack);
+    t = s;
+    t.pack_held = true;
+    t.event = true;  // (held wins over a passing state: the hold lasts the run)
+    CHECK(CanStart(t) == NoStart::pack_held);
     for (NoStart n : {NoStart::none, NoStart::switch_off, NoStart::not_in_pack, NoStart::not_killed, NoStart::event,
                       NoStart::menu, NoStart::in_air, NoStart::adult, NoStart::dead, NoStart::carrying,
-                      NoStart::carried, NoStart::held, NoStart::stunned}) {
+                      NoStart::carried, NoStart::held, NoStart::stunned, NoStart::downed, NoStart::pack_held}) {
         CHECK(NoStartName(n) != "?");
     }
     CHECK(NoStartName(NoStart::held) == "held by an enemy (riding its grab)");
@@ -491,6 +503,23 @@ TEST_CASE("enemy forms: every missing part ends in plain Link") {
         CHECK_FALSE(o.want);
         CHECK(o.refused == NoStart::stunned);
         CHECK_FALSE(s.On());
+    }
+    {
+        Session s;  // fix-form-held-pack-0141 (row 576): a held actor starts no form: no making, no 4 s, no not_made
+        Session::In i = PlainIn();
+        i.toggle = true;
+        i.start.pack_held = true;
+        auto o = s.Step(i, 0);
+        CHECK_FALSE(o.want);
+        CHECK(o.refused == NoStart::pack_held);
+        CHECK_FALSE(s.On());
+        i.toggle = false;
+        o = s.Step(i, Session::kMakeMs + 1);
+        CHECK(o.left == Leave::none);  // (never started: nothing to leave)
+        i = PlainIn();
+        i.toggle = true;  // the hold gone (a restart): the same press starts it
+        CHECK(s.Step(i, Session::kMakeMs + 2).want);
+        CHECK(s.On());
     }
 }
 
