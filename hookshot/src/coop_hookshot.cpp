@@ -5556,6 +5556,11 @@ static int KeyPress(uint32_t vk, bool repeat) {
             }
             route = now.tab_shown ? CoopMenuTabsRule::F1::kLongshot : CoopMenuTabsRule::F1::kLongshotOnCoop;   // (refused now)
         }
+        // (Longshot v4, LONGSHOT_PROFILE set: its menu has no co-op tab, co-op's pages are the Squadala window's, so
+        // F1 stays Longshot's own there. v4's window offers keys only since patches-v4 0041, owner8 chat.)
+        if (route == CoopMenuTabsRule::F1::kLongshotOnCoop && !CoopProfileMods::ProfileFromEnv().empty()) {
+            route = CoopMenuTabsRule::F1::kLongshot;
+        }
         if (route == CoopMenuTabsRule::F1::kLongshotOnCoop) {
             LOG_INFO(Core, "coop: F1: Longshot's menu on co-op's Multiplayer tab (our - menu cannot open now)");
             CoopPause::WantMultiplayerTab();
