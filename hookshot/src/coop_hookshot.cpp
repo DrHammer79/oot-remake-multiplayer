@@ -14,6 +14,7 @@
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_game_clock.h"
+#include "coop_log_quiet.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1356,7 +1357,11 @@ bool Cas32(std::uint64_t address, std::uint32_t expected, std::uint32_t desired,
 }
 void Log(const std::string& line) {
     if (g_api != nullptr && g_api->log != nullptr) {
-        g_api->log(line.c_str());
+        // log-quiet phase 2 (coop_log_quiet.h): dev lines and repeated summaries go out as "debug: ", which a
+        // release game holds back (patch coop-log-quiet) and HOS_LOG_ALL=1 writes.
+        static CoopLogQuiet::SummaryGate gate;
+        const std::string marked = CoopLogQuiet::Mark(gate, line, static_cast<std::int64_t>(SteadyMs()));
+        g_api->log(marked.c_str());
     }
 }
 bool PadButtons(std::uint64_t& out) {
@@ -3794,6 +3799,13 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
     return cached_ok;
 }
 
+int GameBoolNow(std::uint32_t hash) {
+    if (CoopRuntime::MainBase() == 0) return -1;
+    CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
+    const auto v = coop::host::GameFlags(memory).get_bool(hash);
+    return v ? (*v ? 1 : 0) : -1;
+}
+
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
@@ -4237,7 +4249,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
         const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
         if (phase == 0) {
-            if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
+            // owner8 form control P2: a slot holding OUR Link while we are in a form reads the form's root (she
+            // follows the body, not the hidden Link set on it after it moved); our own Link is in no other list.
+            if (CoopNaviPos::EnterOwnForm(read, write, x[0], CoopNaviPos::TheOwnForm().Get(), held)) {
+                CoopNaviPos::TheFollowSeen().Note(held.points_was[0], held.points_put[0]);
+            } else if (CoopNaviPos::EnterParked(read, write, x[0], CoopNaviPos::TheParked(),
                                          CoopNaviPos::TheLinkPlace().Get(), held)) {
                 static std::atomic<std::uint32_t> said_parked{CoopNaviPos::kNoId};
                 if (said_parked.exchange(held.id, std::memory_order_relaxed) != held.id) {
@@ -5571,6 +5587,11 @@ static int KeyPress(uint32_t vk, bool repeat) {
                 return 1;
             }
             route = now.tab_shown ? CoopMenuTabsRule::F1::kLongshot : CoopMenuTabsRule::F1::kLongshotOnCoop;   // (refused now)
+        }
+        // (Longshot v4, LONGSHOT_PROFILE set: its menu has no co-op tab, co-op's pages are the Squadala window's, so
+        // F1 stays Longshot's own there. v4's window offers keys only since patches-v4 0041, owner8 chat.)
+        if (route == CoopMenuTabsRule::F1::kLongshotOnCoop && !CoopProfileMods::ProfileFromEnv().empty()) {
+            route = CoopMenuTabsRule::F1::kLongshot;
         }
         if (route == CoopMenuTabsRule::F1::kLongshotOnCoop) {
             LOG_INFO(Core, "coop: F1: Longshot's menu on co-op's Multiplayer tab (our - menu cannot open now)");

@@ -3707,12 +3707,15 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                                Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
             }
         if (session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
-        out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
-                              !session_.public_game && session_.code.empty()),
-                       Act::kCopyInvite,
-                       session_.public_game ? "Your public game's room name: friends find it in Join a game."
-                                            : "Puts the invite code on the clipboard. Share it in DMs only (it contains your "
-                                              "internet address); your friend pastes it in Join a game."});
+        // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
+        if (session_.public_game || !session_.no_code) {
+            out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
+                                  !session_.public_game && session_.code.empty()),
+                           Act::kCopyInvite,
+                           session_.public_game ? "Your public game's room name: friends find it in Join a game."
+                                                : "Puts the invite code on the clipboard. Share it in DMs only (it contains "
+                                                  "your internet address); your friend pastes it in Join a game."});
+        }
         out.push_back({PageRow("Players", std::to_string(session_.players > 0 ? session_.players : 1) + " of " +
                                               std::to_string(options_.max_players)),
                        Act::kOpenLobby, "Who is in your game: the Lobby tab."});

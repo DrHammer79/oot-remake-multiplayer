@@ -369,3 +369,112 @@ TEST_CASE("pvp stun phase 4: a reaction after 400 ms ends an after-hit round, a 
     CHECK_FALSE(r.Start(100, 3, 2, Mode::link, true));
     CHECK(kPvpHitWaitMs == 400);
 }
+
+// fix-owner8-form-attacks: a round holds one of the Player's own status reactions (a Foe copy's scream, ice, fire).
+TEST_CASE("fix-owner8-form-attacks: each reaction's verb, hold and end verb are the Player's own (ConditionParam)") {
+    CHECK(RuleOf(Reaction::paralyze).verb == kParalyze);
+    CHECK(RuleOf(Reaction::paralyze).hold_ms == kStunMs);
+    CHECK(RuleOf(Reaction::paralyze).reask_ms == kReaskMs);
+    CHECK(RuleOf(Reaction::paralyze).end_verb == kWait);
+    CHECK(RuleOf(Reaction::sleep_paralysis).verb == 239);  // InterruptSleepParalysis
+    CHECK(RuleOf(Reaction::sleep_paralysis).hold_ms == 3500);  // 210 frames
+    CHECK(RuleOf(Reaction::sleep_paralysis).end_verb == kWait);
+    CHECK(RuleOf(Reaction::frozen).verb == 148);  // InterruptFrozen
+    CHECK(RuleOf(Reaction::frozen).hold_ms == 1084);  // 65 frames
+    CHECK(RuleOf(Reaction::frozen).end_verb == 86);  // BreakFrozen: out of the ice
+    CHECK(RuleOf(Reaction::burning).verb == 147);  // InterruptCombust
+    CHECK(RuleOf(Reaction::burning).hold_ms == 1084);
+    CHECK(RuleOf(Reaction::burning).end_verb == kWait);
+}
+
+TEST_CASE("fix-owner8-form-attacks: a frozen round asks Frozen, holds 65 frames, ends with BreakFrozen") {
+    for (const std::uint64_t frame_ms : {16ull, 33ull}) {
+        CAPTURE(frame_ms);
+        Run run;
+        REQUIRE(run.r.Start(run.now, 3, 0, Mode::link, false, Reaction::frozen));
+        CHECK(run.r.reaction() == Reaction::frozen);
+        CHECK(run.Step(frame_ms) == kFrozen);
+        CHECK(run.r.Held());
+        std::optional<std::int32_t> end;
+        std::uint64_t ms = frame_ms;
+        for (; ms < 3000 && !end; ms += frame_ms) {
+            const auto v = run.Step(frame_ms);
+            if (v && *v != kFrozen) {
+                end = v;
+            }
+        }
+        REQUIRE(end);
+        CHECK(*end == kBreakFrozen);
+        CHECK(ms >= 1084);
+        CHECK(ms < 1084 + 2 * frame_ms);
+        CHECK_FALSE(run.r.On());
+        CHECK(run.r.counts().reasks == 0);  // (held as long as the game's own: never asked again)
+    }
+}
+
+TEST_CASE("fix-owner8-form-attacks: the game's own Frozen passes, a hit breaking the ice (FrozenBreak) ends it") {
+    Round r;
+    REQUIRE(r.Start(0, 2, 0, Mode::link, false, Reaction::frozen));
+    CHECK(r.OnGame(kFrozen, true, false, 10) == Gate::pass);
+    CHECK(r.On());
+    CHECK(r.OnGame(kParalyze, true, false, 20) == Gate::pass);  // another reaction: it ends the frozen round
+    CHECK_FALSE(r.On());
+    const auto e = r.TakeEnded();
+    REQUIRE(e);
+    CHECK(e->why == End::verb);
+    CHECK(e->verb == kParalyze);
+    Round b;
+    REQUIRE(b.Start(0, 2, 0, Mode::link, false, Reaction::frozen));
+    CHECK(b.OnGame(166, true, false, 10) == Gate::pass);  // InterruptFrozenBreak
+    CHECK_FALSE(b.On());
+    CHECK_FALSE(b.Frame(20));  // (no end verb after a reaction ended it)
+}
+
+TEST_CASE("fix-owner8-form-attacks: a scream's SleepParalysis is held 210 frames, the game's Walk asks it again never") {
+    Run run;
+    REQUIRE(run.r.Start(run.now, 2, 5, Mode::link, false, Reaction::sleep_paralysis));
+    CHECK(run.Step(16) == kSleepParalysis);
+    int again = 0;
+    std::optional<std::int32_t> end;
+    std::uint64_t ms = 16;
+    for (; ms < 6000 && !end; ms += 16) {
+        const auto v = run.Step(16);  // (the game's Walk every frame)
+        if (v && *v == kSleepParalysis) {
+            ++again;
+        } else if (v) {
+            end = v;
+        }
+    }
+    REQUIRE(end);
+    CHECK(*end == kWait);
+    CHECK(again == 0);
+    CHECK(ms >= 3500);
+    CHECK(ms < 3540);
+}
+
+TEST_CASE("fix-owner8-form-attacks: an ice hit's round lets the hit's flinch pass first, then asks Frozen on the ground") {
+    Run run;
+    REQUIRE(run.r.Start(run.now, 2, 0, Mode::link, true, Reaction::frozen));
+    run.now += 16;
+    CHECK(run.r.OnGame(kSmallHit, true, false, run.now) == Gate::pass);  // the hit's own flinch
+    CHECK(run.r.On());
+    CHECK_FALSE(run.Step(16, kAnswerTaken, false));  // in the flinch: nothing asked
+    CHECK(run.Step(16) == kFrozen);                  // the game's Walk: on the ground again, Frozen asked
+    CHECK(run.r.counts().free_reactions == 1);
+}
+
+TEST_CASE("fix-owner8-form-attacks: PvP off ends a frozen round with BreakFrozen, a form round with nothing") {
+    Round r;
+    REQUIRE(r.Start(0, 2, 0, Mode::link, false, Reaction::frozen));
+    CHECK(r.Frame(10) == kFrozen);
+    r.Answer(kFrozen, kAnswerTaken, 10);
+    r.Stop(End::pvp_off, 20);
+    CHECK(r.Frame(30) == kBreakFrozen);
+    Round f;
+    REQUIRE(f.Start(0, 2, 0, Mode::form, false, Reaction::sleep_paralysis));
+    CHECK(f.FormHeld());
+    CHECK_FALSE(f.Frame(3499));
+    CHECK(f.FormHeld());
+    CHECK_FALSE(f.Frame(3500));  // (Link is hidden: nothing to get up from)
+    CHECK_FALSE(f.On());
+}

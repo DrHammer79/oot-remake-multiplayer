@@ -200,7 +200,7 @@ module owns the selection and the page wins over the window's focus.
 | 0004 title Host/Join, 0030 pause tab, 0018 map state | native, as 0.13 (patch-v4 0017) |
 | 0012, 0031 menu tabs and column | the Squadala window |
 | 0019 menu picture | shapes are drawn in the window; the live Link is shown in the game beside it, camera from patch-v4 0018 |
-| 0022 typing | a real text field; the whole text is sent (`coop_menu_set_text`) |
+| 0022 typing | a real text field; the whole text is sent (`coop_menu_set_text`). The in-game chat box (T) keeps `hos_coop_key` / `hos_coop_char` / `hos_coop_keys_taken`: patches-v4 0041 offers the window's keys and typed text to the module first (Windows and Linux) |
 | 0028 skip title | v4's own setting. When it is on the title is passed by: Host and Join are in the pause tab and the window, and Co-op Settings says so |
 | 0032 settings | the game's own settings through the bridge (patch-v4 0019) |
 | 0037 Longshot Settings | the window opens Longshot's menu |

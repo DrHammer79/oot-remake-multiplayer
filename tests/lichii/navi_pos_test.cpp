@@ -443,3 +443,111 @@ TEST_CASE("navi pos round 3: our Link's root snapshot") {
     place.Clear();
     CHECK_FALSE(place.Get());
 }
+
+namespace {
+// owner8 form control P2: her slot holds OUR Link (kOwn) while we are in a form; the form's root is published.
+const std::array<float, 3> kFormRoot{-1.4f, 109.9f, 2.1f};
+struct OwnFormFixture {
+    PosMemory m;
+    Held held;
+    OwnFormFixture() {
+        Slot(m, kSlot, kActorSlot, kPlayer, kOwn);
+        m.Put(kSlot + addr::kSlotRoot, kLinkRoot);
+        m.Put(kSlot + addr::kSlotRootB, kLinkRoot);
+        m.Put(kSlot + addr::kSlotAttention, std::array<float, 3>{kLinkRoot[0], kLinkRoot[1] + 0.6f, kLinkRoot[2]});
+        m.writes = 0;
+    }
+    bool Enter(std::optional<OwnFormPlace> form, std::uint64_t slot = kSlot) {
+        return EnterOwnForm([this](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); },
+                            [this](std::uint64_t a, const void* i, std::size_t n) { return m.Write(a, i, n); }, slot,
+                            form, held);
+    }
+    bool Leave() {
+        return CoopNaviPos::Leave([this](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); },
+                                  [this](std::uint64_t a, const void* i, std::size_t n) { return m.Write(a, i, n); },
+                                  held);
+    }
+};
+OwnFormPlace Formed(std::uint32_t id = kOwn) {
+    OwnFormPlace p;
+    p.link_id = id;
+    p.root = kFormRoot;
+    return p;
+}
+}  // namespace
+
+TEST_CASE("navi pos P2: a slot on our own Link reads the form's root during the call, Link's again after") {
+    OwnFormFixture f;
+    SUBCASE("formed: the three points read the form's (attention keeps Link's lift), the byte stays Player") {
+        REQUIRE(f.Enter(Formed()));
+        CHECK(f.held.slot == kSlot);
+        CHECK(f.held.parked);
+        CHECK(Root(f.m, kSlot) == kFormRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kFormRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention)[1] == doctest::Approx(kFormRoot[1] + 0.6f));
+        CHECK(f.m.Byte(kSlot + addr::kSlotAffiliation) == kPlayer);
+        CHECK(f.m.writes == 3);
+        CHECK(f.Leave());
+        CHECK(Root(f.m, kSlot) == kLinkRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kLinkRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotAttention)[1] == doctest::Approx(kLinkRoot[1] + 0.6f));
+        CHECK(f.m.Byte(kSlot + addr::kSlotAffiliation) == kPlayer);
+        CHECK(f.held.slot == 0);
+    }
+    SUBCASE("no form (solo or co-op, nothing published): nothing, not one write") {
+        CHECK_FALSE(f.Enter(std::nullopt));
+        CHECK(f.m.writes == 0);
+        CHECK(Root(f.m, kSlot) == kLinkRoot);
+    }
+    SUBCASE("a slot on another actor, an enemy byte, another kind, a null slot: nothing") {
+        CHECK_FALSE(f.Enter(Formed(kBody)));
+        Slot(f.m, kSlot, kActorSlot, kEnemy, kOwn);
+        CHECK_FALSE(f.Enter(Formed()));
+        Slot(f.m, kSlot, 1, kPlayer, kOwn);
+        CHECK_FALSE(f.Enter(Formed()));
+        CHECK_FALSE(f.Enter(Formed(), 0));
+        CHECK(f.m.writes == 0);
+    }
+    SUBCASE("a refused write puts back what was stored, a held slot on this thread is never doubled") {
+        f.m.locked.insert(kSlot + addr::kSlotAttention);
+        CHECK_FALSE(f.Enter(Formed()));
+        CHECK(Root(f.m, kSlot) == kLinkRoot);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kLinkRoot);
+        f.m.locked.clear();
+        REQUIRE(f.Enter(Formed()));
+        CHECK_FALSE(f.Enter(Formed()));
+    }
+    SUBCASE("a value the game wrote meanwhile is its own") {
+        REQUIRE(f.Enter(Formed()));
+        const std::array<float, 3> game{9.0f, 9.0f, 9.0f};
+        f.m.Put(kSlot + addr::kSlotRoot, game);
+        f.Leave();
+        CHECK(Root(f.m, kSlot) == game);
+        CHECK(Point(f.m, kSlot + addr::kSlotRootB) == kLinkRoot);
+    }
+}
+
+TEST_CASE("navi pos P2: the own-form snapshot and the follow record") {
+    OwnForm form;
+    CHECK_FALSE(form.Get());
+    form.Publish(kOwn, kFormRoot);
+    REQUIRE(form.Get());
+    CHECK(form.Get()->link_id == kOwn);
+    CHECK(form.Get()->root == kFormRoot);
+    form.Publish(kNoId, kFormRoot);  // no id read: never valid
+    CHECK_FALSE(form.Get());
+    form.Publish(kOwn, {0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f});
+    CHECK_FALSE(form.Get());
+    form.Publish(kOwn, kFormRoot);
+    form.Clear();
+    CHECK_FALSE(form.Get());
+    FollowSeen seen;
+    CHECK(seen.Take().calls == 0);
+    seen.Note(kLinkRoot, kFormRoot);
+    seen.Note(kLinkRoot, kFormRoot);
+    const auto s = seen.Take();
+    CHECK(s.calls == 2);
+    CHECK(s.slot_root == kLinkRoot);
+    CHECK(s.put == kFormRoot);
+    CHECK(seen.Take().calls == 0);
+}

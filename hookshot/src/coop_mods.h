@@ -50,7 +50,6 @@ struct Row {
     bool has_files = false;
     bool has_code = false;
     bool can_switch = false;  // SetOn works; when not, `note` says why
-    bool can_move = false;    // Move works
     std::size_t settings = 0;
     std::string note;         // a problem or a hint in plain English; empty: none
 };
@@ -230,6 +229,7 @@ private:
     const Profile p4_;
     const bool v4_;
     bool list_ok_ = true;                           // v4: profile.json is a list
+    CoopProfileMods::List list_;                    // v4: profile.json as last read (PlaceOwnPacks)
     std::string read_only_;                         // v4: the window said edits cannot be made now (safe start)
     std::map<std::string, std::string> ids_;        // v4: row name -> profile id
     std::vector<std::pair<std::string, bool>> when_window_;   // v4: SetWhenWindow's, by row name

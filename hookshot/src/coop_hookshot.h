@@ -52,6 +52,8 @@ bool HasWrap(std::uint32_t id);
 // may ask. The result is kept for half a second under a lock of its own, so a menu frame costs one copy. False
 // before a game is loaded (no flag manager yet): nothing then.
 bool KeyItemTallyNow(coop::host::KeyItemTally& out);
+// Owner8 minimap probe: one game Bool's LIVE value (GameFlags::get_bool, read only); -1 when not readable (no manager).
+int GameBoolNow(std::uint32_t hash);
 // A wrapped game function (hos_coop_world.h): phase 0 before it (1: do not run it), 1 after; x = its registers.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx);
 // hos_coop_stop: CoopHook::Shutdown.
