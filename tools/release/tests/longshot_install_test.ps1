@@ -14,6 +14,7 @@ $scripts = Join-Path $release 'kit\scripts'
 . (Join-Path $scripts 'longshot-install.ps1')
 
 $failed = 0
+$fakeNup = "NUP$([char]1)fake"   # (a .nup starts with NUP 01: Test-SquadalaNupFile)
 function Check([bool]$Ok, [string]$What) {
     if ($Ok) { Write-Host "ok   $What" } else { Write-Host "FAIL $What"; $script:failed++ }
 }
@@ -268,7 +269,7 @@ public static class FakeLongshot {
     function Read-SquadalaLongshotFolder { $script:askedLongshot++; return '' }
     function Get-SquadalaGameFile([string]$Kit) { $script:askedGame++; return $script:gameAnswer }
     $script:askedLongshot = 0; $script:askedGame = 0
-    Write-File (Join-Path $profs 'p-0a1b2c3d\game.nup') 'nup'   # (the player's game file, where their profile names it)
+    Write-File (Join-Path $profs 'p-0a1b2c3d\game.nup') $fakeNup   # (the player's game file, where their profile names it)
     $before = Get-TreeState (Join-Path $lad 'Longshot')
     $code = Invoke-SquadalaV4Start $kit $source
     $vdir = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
@@ -348,7 +349,7 @@ public static class FakeLongshot {
     $env:SQUADALA_HOME = Join-Path $root 'home2\Squadala'
     $script:askedLongshot = 0; $script:askedGame = 0
     $script:gameAnswer = Join-Path $root 'my game.nup'
-    Write-File $script:gameAnswer 'nup'
+    Write-File $script:gameAnswer $fakeNup
     Check ((Invoke-SquadalaV4Start $kit $source) -eq 0) 'no Longshot: start exit 0'
     $vdir2 = Join-Path $env:SQUADALA_HOME 'longshot-4.0.0'
     $b = (Read-Text (Join-Path $vdir2 'build.txt')) -split "`n"
@@ -359,7 +360,7 @@ public static class FakeLongshot {
     # --- 14b. The profile's game file gone (moved, or a reinstall after "Uninstall Squadala.bat" kept the profile): said,
     # asked again, the new place stored in the profile, the next start asks nothing ---
     $moved = Join-Path $root 'moved games\my game.nup'
-    Write-File $moved 'nup'
+    Write-File $moved $fakeNup
     Remove-Item -LiteralPath $script:gameAnswer -Force
     $script:gameAnswer = $moved
     $all = @(Invoke-SquadalaV4Start $kit $source 6>&1)
@@ -471,6 +472,23 @@ public static class FakeLongshot {
     $said = ($o | ForEach-Object { "$_" }) -join "|"
     Check ("$($o[-1])" -eq $moved -and $said -match 'Nothing arrived' -and $said -match 'There is no file at' -and $script:answerAt -eq 3) "nup question: empty and wrong answers asked again, the dragged file taken [$($o[-1])] [$said] [$($script:answerAt)]"
     Check ((Read-SquadalaGameAnswer { '' } $true 6>$null) -eq '') 'nup question: a scripted start (input redirected) is asked once'
+    # (report Sammy-Sama 12-10, 0.14.0: longshot.exe given at the question was taken, stored in profile.json, and given to
+    # the builder and the pack: a file that is no .nup is said in plain words and asked again; a stored one is dropped)
+    $lsExe = Join-Path $root 'LongshotLauncher-data\builds\v3.0.0-rc.3\longshot.exe'
+    Write-File $lsExe 'MZ program'
+    $script:answers = @(('"' + $lsExe + '"'), (Split-Path -Parent $lsExe), ('"' + $moved + '"'))
+    $script:answerAt = 0
+    $o = @(Read-SquadalaGameAnswer { $script:answers[$script:answerAt]; $script:answerAt++ } $false 6>&1)
+    $said = ($o | ForEach-Object { "$_" }) -join "|"
+    Check ("$($o[-1])" -eq $moved -and $said -match "Longshot's own program, not your game" -and $said -match '\.nup your dumper wrote' -and $said -match 'is a folder' -and $script:answerAt -eq 3) "nup question: longshot.exe and a folder refused, asked again [$said]"
+    Check ((Read-SquadalaGameAnswer { $lsExe } $true 6>$null) -eq '') 'nup question: a scripted start given an exe gets nothing'
+    Check (-not (Test-SquadalaGameSource $lsExe) -and (Test-SquadalaGameSource $moved) -and -not (Test-SquadalaNupFile (Join-Path $root 'no such.nup'))) 'game source: an exe is no game, a .nup is'
+    $script:gameAnswer = $moved
+    $script:askedGame = 0
+    $g = Resolve-SquadalaGame $kit $lsExe $null 6>$null
+    Check ($g -eq [System.IO.Path]::GetFullPath($moved) -and $script:askedGame -eq 1) "stored longshot.exe: dropped, the .nup asked [$g]"
+    $said = (@(Resolve-SquadalaGame $kit $lsExe $null 6>&1) | ForEach-Object { "$_" }) -join '|'
+    Check ($said -match "stored game file is wrong" -and $said -notmatch 'not at .* any more') "stored longshot.exe: said as wrong, not as moved [$said]"
 
     # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
     $env:SQUADALA_LOCALAPPDATA = $lad
@@ -972,7 +990,7 @@ json.dump({"made": done + 1}, open(os.path.join(mod, "coop_puppet.json"), "w"))
 sys.exit(int(os.environ.get("FAKE_PACK_EXIT", "0")))
 '@
         $game = Join-Path $packRoot 'game.nup'
-        Write-File $game 'nup'
+        Write-File $game $fakeNup
         $pp = Get-SquadalaPackPaths $sqh $prof
         Write-File (Join-Path $pp.Mod 'coop_puppet.json') '{"old": 1}'
         # 1. Two makers, one Squadala home (CHANGES 1: another kit's start, make-puppet-pack): the first window's make runs

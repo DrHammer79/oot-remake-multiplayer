@@ -45,7 +45,7 @@ base_sha=$(sha256_of "$theirs/Longshot")
 printf '{"v":1,"version":"v4.0.0","platform":"linux-x64","full":{"name":"x","size":1,"sha256":"%s"},"program":"Longshot"}\n' \
     "$base_sha" >"$theirs/longshot_release.json"
 game="$root/my games/oot.nup"
-mkdir -p "$(dirname "$game")" && echo nup >"$game"
+mkdir -p "$(dirname "$game")" && printf 'NUP\001nup\n' >"$game"
 printf '{"v":1,"name":"p","last_played":"2026-12-01T00:00:00Z","language":"en","upscalers":["fsr3"],"game":"%s"}\n' \
     "$game" >"$data/profiles/default/profile.json"
 echo theirs >"$data/profiles/default/saves/save/acct/slot_1"
@@ -191,7 +191,7 @@ unset SQUADALA_HOME
 # --- The profile's game file gone (moved, or a reinstall that kept the profile): said, the next source asked (the kit's
 # game-files.txt here; a terminal asks), the new place stored in the profile, the next start takes it ---
 moved="$root/moved games/oot.nup"
-mkdir -p "$(dirname "$moved")" && echo nup >"$moved"
+mkdir -p "$(dirname "$moved")" && printf 'NUP\001nup\n' >"$moved"
 mv "$game" "$game.gone"
 printf '%s\n' "$moved" >"$kit/data/game-files.txt"
 out=$(inst); code=$?
@@ -203,6 +203,18 @@ rm "$kit/data/game-files.txt"
 out=$(inst); code=$?
 check 'dead game path: the next start takes the stored file and says nothing of it' bash -c '[[ $1 == 0 && $2 != *"any more"* && $(grep "^build " "$4" | tail -n1) == *"--game $3 --output"* ]]' _ "$code" "$out" "$moved" "$ver/calls.txt"
 mv "$game.gone" "$game"
+
+# --- A stored game file that is no .nup (report Sammy-Sama 12-10, 0.14.0: longshot.exe given and stored): said as wrong,
+# dropped, the next source (their Longshot profile's .nup here) taken and stored in its place ---
+exe="$root/LongshotLauncher-data/builds/v3.0.0-rc.3/longshot.exe"
+mkdir -p "$(dirname "$exe")" && printf 'MZ program\n' >"$exe"
+squadala_set_profile_game "$sq/profile" "$exe"
+printf '%s\n' "$moved" >"$kit/data/game-files.txt"
+out=$(inst); code=$?
+check 'stored exe: said as wrong, built from the .nup' bash -c '[[ $1 == 0 && $2 == *"stored game file is wrong"* && $2 != *"any more"* && $(grep "^build " "$4" | tail -n1) == *"--game $3 --output"* ]]' _ "$code" "$out" "$game" "$ver/calls.txt"
+((code == 0)) || printf '%s\n' "$out"
+check 'stored exe: the .nup stored in its place' eq "$(json_str "$sq/profile/profile.json" game)" "$game"
+rm "$kit/data/game-files.txt"
 mkdir -p "$tmp/pg" && printf '{\n  "v": 1,\n  "mods": [{"id": "x"}]\n}\n' >"$tmp/pg/profile.json"
 squadala_set_profile_game "$tmp/pg" '/a "b"/g.nup'
 check 'set game: put first when the profile had none, every other byte kept' eq "$(cat "$tmp/pg/profile.json")" "$(printf '{"game": "/a \\"b\\"/g.nup", \n  "v": 1,\n  "mods": [{"id": "x"}]\n}')"
