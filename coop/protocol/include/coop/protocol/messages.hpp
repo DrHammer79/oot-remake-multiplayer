@@ -55,6 +55,7 @@ namespace coop::protocol {
 // server keeps the decoded state, which has no 32, as an object's last state and re-encodes what it relays, so the
 // orders would never reach the other games, a new owner (HANDOVER_STATE) or a player who comes later; mixed versions
 // are refused at HELLO. Component 33 is kept for ocarina-songs-p1, which rides on this bump.
+// 23 (#363, on top of 0.14.1's 22; #365 takes the same step): DIFFICULTY's scaled byte and Custom level, BOSS_DIFFICULTY (481).
 // 23: Heroes vs Villains (SIDE_PICK 580 to ROUND_STATE 584, docs/heroes-villains.md; #363's difficulty change takes the
 // same step). An older game would skip POSSESS_STATE and keep showing, and fighting, an enemy a Villain has taken, and an
 // older server would not keep sides apart in PvP, so mixed versions are refused at HELLO.
@@ -208,6 +209,7 @@ enum class MessageType : std::uint16_t {
   dbno_revive = 472,
   dbno_threat = 473,
   difficulty = 480,  // 480 to 489: difficulty (docs/protocol.md, "Difficulty")
+  boss_difficulty = 481,
   voice_frame = 420,  // 420 to 424: proximity voice chat (docs/protocol.md, "Voice")
   mod_list = 490,  // 490 to 499: mods (docs/protocol.md, "Mods")
   mod_settings = 491,
@@ -2076,16 +2078,29 @@ struct PartyWaitMode {
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and
-// `set_by` is 0 while nobody has chosen (the automatic scaler), else the
-// host who chose. From a player: the host's choice (`set_by` 0; `values` are
-// the sliders, read only with the custom preset); the server ignores it from
-// anyone but the host and answers with what is in force.
+// `set_by` is 0 while nobody has chosen, else the host who chose. From a
+// player: the host's choice (`set_by` 0; `custom` holds the sliders, read
+// only with the custom level; `values` are not read); the server ignores it
+// from anyone but the host and answers with what is in force.
 struct Difficulty {
   std::uint8_t set_by = 0;  // 0 nobody, else a player
-  bool auto_scale = true;   // the values follow the number of players
-  DifficultyPreset preset = DifficultyPreset::normal;  // when not automatic
-  DifficultyValues values;  // each within its slider's ends
+  bool auto_scale = true;   // the level is multiplied by the player-count factor
+  DifficultyPreset preset = DifficultyPreset::normal;  // the level
+  DifficultyValues values;  // in force, each within its ends
+  DifficultyValues custom{};  // the host's Custom level, chosen or not
   bool operator==(const Difficulty&) const = default;
+};
+
+// BOSS_DIFFICULTY (protocol 22): a boss fight's values, fixed from the players
+// in the boss room when the boss took its first hit. From the server to a
+// player in that room: `players` counted (1 to 16) and the boss values to use
+// instead of DIFFICULTY's; `players` 0: DIFFICULTY's again. From a player
+// (all else at its default): a boss took a hit in its game.
+struct BossDifficulty {
+  std::uint8_t players = 0;
+  std::uint16_t boss_hp_pct = 100;
+  std::uint16_t boss_damage_pct = 100;
+  bool operator==(const BossDifficulty&) const = default;
 };
 
 // PVP_HIT: the sender's attack reached another player's Link on the sender's
@@ -2975,7 +2990,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
                              PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
-                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, VoiceFrame,
+                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,

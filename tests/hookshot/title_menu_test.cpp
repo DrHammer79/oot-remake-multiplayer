@@ -918,14 +918,67 @@ TEST_CASE("title menu: the save list waits for the title and the manager, retrie
     CHECK(r.pending());
     CHECK(r.Step(in) == R::Action::ask);     // asked again
     in.state = 0;                            // never read
-    in.now_ms = R::kGiveUpMs - 1;
+    in.now_ms = R::kSlowMs - 1;
     CHECK(r.Step(in) == R::Action::none);
     in.stale = true;                         // another switch meanwhile
-    in.now_ms = R::kGiveUpMs;
-    CHECK(r.Step(in) == R::Action::gave_up);
+    in.now_ms = R::kSlowMs;
+    CHECK(r.Step(in) == R::Action::stopped); // idle and cleared: the read never ran
     in.stale = false;
     in.state = R::kRead;
     CHECK(r.Step(in) == R::Action::ask);     // the later switch: asked again
+}
+
+TEST_CASE("title menu: a slow re-read is said once and still ends in done (row 560)") {
+    using R = SaveListRefresh;
+    R r;
+    R::Input in;
+    in.title = true;
+    in.manager = true;
+    in.busy = false;
+    in.state = R::kRead;
+    in.stale = true;
+    in.now_ms = 500;
+    CHECK(r.Step(in) == R::Action::ask);
+    CHECK(r.asked_ms() == 500);
+    in.stale = false;
+    in.busy = true;
+    in.state = 1;                            // the game still reading (a slow disk)
+    in.now_ms = 500 + R::kSlowMs;
+    CHECK(r.Step(in) == R::Action::slow);    // said once
+    CHECK(r.asked());
+    in.busy = false;                         // its own idle test between parts of the read: not cleared, not done
+    in.now_ms += 5000;
+    CHECK(r.Step(in) == R::Action::none);
+    in.busy = true;
+    in.now_ms += 60000;
+    CHECK(r.Step(in) == R::Action::none);    // not said again, not asked again
+    in.busy = false;
+    in.state = R::kRead;
+    CHECK(r.Step(in) == R::Action::done);    // the late read arranges the title
+    CHECK_FALSE(r.asked());
+    CHECK(r.Step(in) == R::Action::none);
+}
+
+TEST_CASE("title menu: leaving the title ends a watched re-read, a switch meanwhile is still asked") {
+    using R = SaveListRefresh;
+    R r;
+    R::Input in;
+    in.title = true;
+    in.manager = true;
+    in.busy = false;
+    in.state = R::kRead;
+    in.stale = true;
+    CHECK(r.Step(in) == R::Action::ask);
+    in.stale = true;                         // another switch while the game reads
+    in.busy = true;
+    in.state = 2;
+    CHECK(r.Step(in) == R::Action::none);
+    CHECK(r.Left());                         // a new title set up
+    CHECK_FALSE(r.Left());
+    in.stale = false;
+    in.busy = false;
+    in.state = R::kRead;
+    CHECK(r.Step(in) == R::Action::ask);     // the later switch: asked on the new title
 }
 
 TEST_CASE("title menu: after a re-read the open title gets OpenTitle's buttons for the list (report 124)") {
@@ -1036,6 +1089,21 @@ TEST_CASE("title menu: approve_joins (the host's) is read from coop-options.ini,
     o.approve_joins = true;
     o.Write(coop, options);
     CHECK(IniGet(options, "approve_joins") == "on");
+}
+
+TEST_CASE("title menu: damage_taken is 100 unless coop-options.ini says one of the steps") {
+    CHECK(Options::Read("", "").damage_taken == 100);
+    CHECK(Options::Read("", "damage_taken = 75\r\n").damage_taken == 75);
+    CHECK(Options::Read("", "damage_taken = 999\r\n").damage_taken == 150);
+    CHECK(Options::Read("", "damage_taken = half\r\n").damage_taken == 100);
+    Options o = Options::Read("", "");
+    o.damage_taken = 50;
+    std::string coop, options;
+    o.Write(coop, options);
+    CHECK(Options::Read(coop, options).damage_taken == 50);
+    o.damage_taken = 100;
+    o.Write(coop, options);
+    CHECK(Options::Read(coop, options).damage_taken == 100);   // (the line is commented out)
 }
 
 TEST_CASE("title menu: auto_rejoin is off unless coop-options.ini turns it on, and the page's row writes it") {

@@ -26,7 +26,7 @@ py=$(command -v "${TEST_PYTHON:-python3}")   # absolute: PATH gets $tmp/bin firs
 mkdir -p "$tmp/bin"
 printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$py" >"$tmp/bin/python3"
 chmod +x "$tmp/bin/python3"
-export PATH="$tmp/bin:$PATH" HOME=$tmp/home XDG_DATA_HOME=$tmp/xdg
+export PATH="$tmp/bin:$PATH" HOME=$tmp/home XDG_DATA_HOME=$tmp/xdg KIT_NUP_ROOTS=''   # (KIT_NUP_ROOTS: the .nup search never looks at this box's drives)
 # Hermetic: no start in this test asks GitHub for main's problem-report address (docs/problem-send-address.txt); the
 # test kits have none of their own, so no start asks the question or writes problem-send.json.
 export OOT_COOP_PROBLEM_ADDRESS_LOOKUP=off
@@ -220,7 +220,7 @@ code=$?
 check 'build: a first build ends well' [ $code -eq 0 ]
 check 'build: the builder is unpacked, its 95 MB file deleted' bash -c '[ -x "$1/builder/image/usr/python/bin/python3" ] && [ ! -e "$1/builder/Longshot-test.AppImage" ]' _ "$D"
 check 'build: the patch is applied to the source copy, not to the image' bash -c '[ -f "$1/builder/source/host/coop_test.c" ] && [ ! -e "$1/builder/image/usr/share/longshot/host/coop_test.c" ]' _ "$D"
-check 'build: the .nup in Downloads is found by itself' has "$tmp/build1.txt" 'Found your game:'
+check 'build: the .nup in Downloads is found by itself' has "$tmp/build1.txt" 'Found your game file:'
 check "build: the tools' downloads stay in the kit (LONGSHOT_BUILDER_HOME)" has "$log" "linux_tools home=$D/builder/home tools=-"
 check 'build: make_game checks the game first, then builds into data/game' bash -c 'grep -q "^make_game --nup .* --check" "$1" && grep -q "^make_game --nup .* --out $2/game --work $2/work" "$1"' _ "$log" "$D"
 check "build: make_game runs on the patched source with Longshot's tools, no LONGSHOT_TOOLS, no prebuilt renderer, no OOT_COOP_ variable" \
@@ -419,7 +419,7 @@ printf 'manual' >"$HOME/Downloads/Manual.nup"   # (a .nup that is not the game: 
 : >"$log"
 bash "$kit/scripts/build.sh" </dev/null >"$tmp/pack2.txt" 2>&1; export CODE=$?
 check 'pack: no pack and the .nup moved to the Desktop: found there, remembered, the pack made' bash -c '[ $CODE -eq 0 ] && grep -q "Found your game file: .*Desktop/games/OoT" "$1" && grep -q "Desktop/games/OoT" "$3" && grep -q "^puppet_pack --romfs .*Desktop/games/OoT" "$2"' _ "$tmp/pack2.txt" "$log" "$D/game-files.txt"
-mkdir -p "$tmp/away/far" && mv "$HOME/Desktop/games/OoT [04004860224DEC000].nup" "$tmp/away/far/"   # (deeper than the search looks)
+mkdir -p "$tmp/away/far/er" && mv "$HOME/Desktop/games/OoT [04004860224DEC000].nup" "$tmp/away/far/er/"   # (deeper than the search looks: 2 folders below a place)
 # (only Manual.nup is left in the search's places: it is not the game, so it is not taken; no dumpcheck.py: nothing is)
 rm -rf "$P"
 : >"$log"
@@ -432,7 +432,7 @@ bash "$kit/scripts/build.sh" </dev/null >"$tmp/pack3b.txt" 2>&1; export CODE=$?
 check 'pack: no dumpcheck.py: an unchecked .nup is never taken' bash -c '[ $CODE -eq 0 ] && ! grep -q "^puppet_pack" "$2" && ! grep -q Unchecked "$3"' _ "$tmp/pack3b.txt" "$log" "$D/game-files.txt"
 mv "$tmp/dumpcheck.py" "$D/tools/puppet_pack/dumpcheck.py"
 rm -f "$HOME/Downloads/Unchecked.nup" "$HOME/Downloads/Manual.nup"
-mv "$tmp/away/far/OoT [04004860224DEC000].nup" "$nup_was"
+mv "$tmp/away/far/er/OoT [04004860224DEC000].nup" "$nup_was"
 printf '%s\n' "$nup_was" >"$D/game-files.txt"
 cp "$D/tools/puppet_pack/build.py" "$tmp/build.py.good"
 printf 'import sys\nprint("BuildError: Tex/x.bntx.zs: broken")\nsys.exit(1)\n' >"$D/tools/puppet_pack/build.py"
@@ -1004,7 +1004,8 @@ check 'build: a wrong file on the mirror is not used; the text names each host, 
 # No game file and no terminal (Steam's Game Mode on a first start): said, nothing asked.
 rm -rf "$kit2" && cp -a "$kit" "$kit2" && rm -rf "$kit2/data/game" "$kit2/data/game-files.txt"
 mv "$HOME/Downloads" "$HOME/Downloads-away"
-bash "$kit2/scripts/build.sh" </dev/null >"$tmp/build6.txt" 2>&1; export CODE=$?
+# (KIT_NUP_PLACES empty: no .nup anywhere on this PC; the test's other .nup files, such as $tmp/bad.nup, are left out)
+KIT_NUP_PLACES='' bash "$kit2/scripts/build.sh" </dev/null >"$tmp/build6.txt" 2>&1; export CODE=$?
 check 'build: no game and no terminal: says to start it from a terminal once' bash -c '[ $CODE -ne 0 ] && grep -q "needs your game file" "$1"' _ "$tmp/build6.txt"
 mv "$HOME/Downloads-away" "$HOME/Downloads"
 rm -rf "$kit2"
@@ -1467,8 +1468,8 @@ if [[ $(uname -s) == Linux ]]; then
             'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qxF -- "${3}data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo" "$pre"
         check "make_kit_linux.sh $lay: scripts/kit-layout.sh is in it (the layout move, also in the bridge)" [ -f "$mkit/scripts/kit-layout.sh" ]
         if [[ $lay == clean ]]; then
-            check 'make_kit_linux.sh clean: the top is start-squadala.sh, collect-logs.sh, Tools, "Squadala files"' \
-                [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala.sh|' ]
+            check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
+                [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]
             check 'make_kit_linux.sh clean: Tools holds README.txt, revert.sh and the Character Select files, executable' bash -c \
                 '[ "$(cd "$1/Tools" && ls | tr "\n" "|")" = "README.txt|reinstall-character-select.sh|revert.sh|uninstall-character-select.sh|" ] && [ -x "$1/Tools/revert.sh" ] && [ -x "$1/collect-logs.sh" ]' _ "$mtop"
         else

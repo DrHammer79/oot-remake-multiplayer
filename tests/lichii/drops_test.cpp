@@ -754,8 +754,83 @@ TEST_CASE("drops: a create that never comes is given up") {
     b.Tick();
     b.Tick(600);
     REQUIRE(b.creates.size() == 1);
-    b.Tick(CoopDrops::Sync::kCreateWaitUs / kMs + 100);
+    for (std::uint64_t ms = 0; ms <= CoopDrops::Sync::kCreateWaitUs / kMs; ms += 100) {
+        b.Tick(100);
+    }
     CHECK(b.creates.empty());
+    CHECK(b.sync.Live() == 0);
+}
+
+TEST_CASE("drops: a drop told during our load is asked once our Link is in the world (row 583)") {
+    Game b(2);
+    b.player.reset();  // loading: no Link on the list
+    b.Tick();
+    b.sync.Receive(Told(1, 7, 5.0f, b.now, kGreen, proto::drop_spawn::again));
+    for (int i = 0; i < 100; ++i) {  // a long load: walks without our Link
+        b.Tick(100);
+        CHECK(b.creates.empty());
+    }
+    b.Tick(60'000);  // and a gap with no walk at all
+    CHECK(b.creates.empty());
+    CHECK(b.sync.Live() == 1);
+    b.player = Vec3{100.0f, 0.0f, 0.0f};
+    b.Tick();
+    REQUIRE(b.creates.size() == 1);
+    const std::uint64_t key = b.creates[0].key;
+    b.made[key] = 0x7000;
+    b.seen = {Lying(0x7000, 5.0f)};
+    b.Tick();
+    CHECK(b.sync.IdOf(0x7000) == Id(1, 7));
+}
+
+TEST_CASE("drops: a create asked just before a load is not given up over the load (row 583)") {
+    Game b(2);
+    b.Tick();
+    b.sync.Receive(Told(1, 7, 5.0f, b.now));
+    b.Tick();
+    b.Tick(600);
+    REQUIRE(b.creates.size() == 1);
+    const std::uint64_t key = b.creates[0].key;
+    b.player.reset();
+    for (int i = 0; i < 100; ++i) {
+        b.Tick(100);
+    }
+    b.Tick(30'000);  // no walk for 30 s
+    b.player = Vec3{100.0f, 0.0f, 0.0f};
+    b.Tick();
+    REQUIRE(b.creates.size() == 1);  // still asked
+    CHECK(b.creates[0].key == key);
+    b.made[key] = 0x7000;
+    b.seen = {Lying(0x7000, 5.0f)};
+    b.Tick();
+    CHECK(b.sync.IdOf(0x7000) == Id(1, 7));
+}
+
+TEST_CASE("drops: a real refusal in play is still given up after kCreateWaitUs, a late actor is not our roll") {
+    Game b(2);
+    b.Tick();
+    b.sync.Receive(Told(1, 7, 5.0f, b.now));
+    b.Tick();
+    b.Tick(600);
+    REQUIRE(b.creates.size() == 1);
+    for (int i = 0; i < 45; ++i) {
+        b.Tick(100);
+    }
+    CHECK(b.creates.size() == 1);  // 4.5 s of play: still waiting
+    for (int i = 0; i < 10; ++i) {
+        b.Tick(100);
+    }
+    CHECK(b.creates.empty());
+    CHECK(b.sync.Live() == 0);
+    bool noted = false;
+    for (const auto& n : b.sync.TakeNotes()) {
+        noted = noted || n.find("could not be made here") != std::string::npos;
+    }
+    CHECK(noted);
+    b.seen = {Lying(0x7000, 5.0f)};  // the director's actor came late: a ghost (it deletes it), never told
+    b.Tick();
+    b.Tick();
+    CHECK(Of<proto::DropSpawn>(b.send).empty());
     CHECK(b.sync.Live() == 0);
 }
 

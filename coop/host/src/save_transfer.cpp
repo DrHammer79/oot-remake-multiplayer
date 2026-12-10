@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -235,7 +236,12 @@ std::vector<Planner::Send> Planner::due(std::optional<Time> newest, std::uint64_
   bool fresh = false;
   if (round_) {
     fresh = *newest > round_->since;
-    if (!fresh && now_us - round_->start_us < kFreshSaveUs) return out;
+    const bool cooled = round_->cooled.has_value();
+    if (!fresh && cooled) {   // (row 583: the save that started the game's cooldown, if it is that recent)
+      fresh = *newest >= *round_->cooled - std::chrono::microseconds(kRecentSaveUs);
+    }
+    if (!fresh && !cooled && now_us - round_->start_us < kFreshSaveUs) return out;
+    last_round_cooled_ = cooled;
     round_.reset();
   }
   // Asks are answered at once with the newest save on disk, also while the send after a load waits.

@@ -495,6 +495,11 @@ struct Counts {
     // so the owner's next move for that slot, answered busy by such a repeat, goes in (OnActionVerb, OwnerMoveWaits).
     std::uint64_t action_busy_own_runs = 0;
     std::uint64_t own_repeats_held = 0;
+    // fix-enemy-late-move-busy-0141: a copy's own move made late (copy_own_late) answered busy because its AI's ask of
+    // that frame took the slot (Entry::game_asks): the same move (the game runs it: taken, not said), or another,
+    // newer one (the late one stale: dropped, not said).
+    std::uint64_t late_busy_own_runs = 0;
+    std::uint64_t late_busy_stale = 0;
     std::uint64_t action_refused = 0;
     // Row 222 part 2: the owner's action requests whose variation we keep to send (plain or a plug name); a copy's
     // put-ins named by the owner's variation (plain: no plug; a name: our pooled string), by its own AI's as before
@@ -1065,6 +1070,9 @@ private:
         bool roll_rechoose = false;
         // Row 222: per slot, the owner's move (verb) the copy's own AI last asked itself, and the step it did.
         std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> own_moves;
+        // fix-enemy-late-move-busy-0141: per slot, the newest ask of its own AI the game ran (verb, step): a copy's
+        // with no owner's state, in its own time or the row-222 repeat, or every one of ours (not our caller's).
+        std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> game_asks;
         // Per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's own_ask_same, every
         // boss, row 361; Twinrova hand-over: own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
         std::map<std::int32_t, std::int32_t> own_last_verb;
@@ -1216,7 +1224,10 @@ private:
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)
-    void Made(bool made);            // pending_bsa_'s asked change: out of its queue (made) or asked again
+    // pending_bsa_'s asked change: out of its queue (made) or asked again; late_ran: a late move the game ran
+    // (taken, or its AI's same ask of that frame), the only kind that sets own_action_ran.
+    void Made(bool made, bool late_ran = true);
+    void NoteGameAsk(Entry& e, const Request& request);  // its AI's ask the game runs: game_asks
 };
 
 Table& TheTable();
