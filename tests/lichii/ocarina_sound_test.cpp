@@ -251,6 +251,34 @@ TEST_CASE("an asset the user lacks, a puppet with no sound user, an old note") {
     }
 }
 
+TEST_CASE("a player who comes back gets their first note though its serial is the old one") {
+    FakeGuest g = PuppetWithSound();
+    Run run;
+    snd::State st;
+    // Their first note (serial 1) is searched and played.
+    REQUIRE(snd::Next(st, snd::Wanted{4, 1, 10}, g, kBase, kActor, kBlock, 10, "P1", run.say()).has_value());
+    snd::Finish(st, 1, "P1", run.say());
+    REQUIRE(snd::Next(st, snd::Wanted{4, 1, 10}, g, kBase, kActor, kBlock, 20, "P1", run.say()).has_value());
+    snd::Finish(st, 1, "P1", run.say());
+    REQUIRE(st.sounding == 4);
+    CHECK_FALSE(snd::Next(st, snd::Wanted{4, 1, 10}, g, kBase, kActor, kBlock, 30, "P1", run.say()).has_value());
+    // They leave (their serial goes back to 0) and come back: their new first note is serial 1 again, received
+    // later. It is taken: the old note stops first, then the new one is searched.
+    const snd::Wanted again{5, 1, 5000};
+    REQUIRE(snd::Next(st, again, g, kBase, kActor, kBlock, 5010, "P1", run.say()).has_value());
+    CHECK(st.serial_done == 1);
+    CHECK(st.at_done == 5000);
+    CHECK(st.want == 5);
+    snd::Finish(st, 0, "P1", run.say());  // the kill
+    CHECK(st.sounding == 0);
+    REQUIRE(snd::Next(st, again, g, kBase, kActor, kBlock, 5020, "P1", run.say()).has_value());  // search
+    snd::Finish(st, 1, "P1", run.say());
+    REQUIRE(snd::Next(st, again, g, kBase, kActor, kBlock, 5030, "P1", run.say()).has_value());  // emit
+    snd::Finish(st, 1, "P1", run.say());
+    CHECK(st.sounding == 5);
+    CHECK_FALSE(snd::Next(st, again, g, kBase, kActor, kBlock, 5040, "P1", run.say()).has_value());
+}
+
 TEST_CASE("a puppet made again starts silent") {
     FakeGuest g = PuppetWithSound();
     Run run;
