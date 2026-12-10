@@ -7377,13 +7377,14 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             coop::host::name_of(r.anim);
         Show show = Show::show;
         const char* why = "";
-        switch (coop::host::visibility(in.scene, local_event, theirs, r.status, anim)) {
+        // Issue 86: a downed player's crawl is shown (DBNO's own crawl in the open); only a crawlspace hides.
+        switch (coop::host::visibility(in.scene, local_event, theirs, r.status, anim, r.downed)) {
         case coop::host::Visibility::hide:
             if (!coop::host::same_place(in.scene, theirs)) {
                 continue;  // not here: no puppet (one made is deleted)
             }
-            show = Show::hide;  // our cutscene: kept, out of sight
-            why = "our cutscene";
+            show = Show::hide;  // our cutscene or their crawlspace: kept, out of sight
+            why = local_event ? "our cutscene" : "crawlspace";
             break;
         case coop::host::Visibility::ride:
             // Issue 199: shown in its riding animation; CoopRide draws a
@@ -9103,6 +9104,12 @@ void TakeSounds(std::vector<Remote>& remotes) {
     }
 }
 
+namespace {
+std::atomic<std::uint32_t> g_downed_players{0};  // SetDownedPlayers
+}  // namespace
+
+void SetDownedPlayers(std::uint32_t bits) { g_downed_players.store(bits, std::memory_order_relaxed); }
+
 void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
              const std::optional<Vec3>& position, bool local_event,
              coop::host::Session* session, std::uint64_t server_now_us) {
@@ -9110,6 +9117,10 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         return;  // puppets are off
     }
     std::vector<Remote> remotes = Collect(session, server_now_us);
+    {
+        const std::uint32_t downed = g_downed_players.load(std::memory_order_relaxed);
+        for (auto& r : remotes) r.downed = r.number < 32 && (downed & (1u << r.number)) != 0;
+    }
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {
         // One log line when a puppet starts playing an emote (its serial is the emote's own: kEmoteSerialBase up).
@@ -9184,7 +9195,10 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
                 const auto t = std::find_if(input.targets.begin(), input.targets.end(),
                                             [&](const Target& t) { return t.number == r.number; });
                 if (t == input.targets.end()) continue;  // (faded out or not planned yet: no change)
-                why = t->show == Show::hide ? "our cutscene" : t->show == Show::hold ? "their cutscene" : "";
+                // Hidden: the Planner's why ("our cutscene", "crawlspace", or HideFormed's kFormHiddenWhy: before,
+                // every hide read "our cutscene", so a formed player or a crawl gave a false proof of that row).
+                why = t->show == Show::hide ? (*t->why ? t->why : "our cutscene")
+                      : t->show == Show::hold ? "their cutscene" : "";
             }
             const auto it = g_seen_away.find(r.number);
             const std::string line =
