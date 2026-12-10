@@ -1468,8 +1468,8 @@ if [[ $(uname -s) == Linux ]]; then
             'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qxF -- "${3}data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo" "$pre"
         check "make_kit_linux.sh $lay: scripts/kit-layout.sh is in it (the layout move, also in the bridge)" [ -f "$mkit/scripts/kit-layout.sh" ]
         if [[ $lay == clean ]]; then
-            check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
-                [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]
+            check 'make_kit_linux.sh clean: the top is start-squadala.sh, collect-logs.sh, Tools, "Squadala files"' \
+                [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala.sh|' ]
             check 'make_kit_linux.sh clean: Tools holds README.txt, revert.sh and the Character Select files, executable' bash -c \
                 '[ "$(cd "$1/Tools" && ls | tr "\n" "|")" = "README.txt|reinstall-character-select.sh|revert.sh|uninstall-character-select.sh|" ] && [ -x "$1/Tools/revert.sh" ] && [ -x "$1/collect-logs.sh" ]' _ "$mtop"
         else

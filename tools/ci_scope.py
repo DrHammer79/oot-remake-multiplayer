@@ -273,9 +273,22 @@ def auto_base():
             t = int(git("show", "-s", "--format=%ct", mb).strip())
         except (subprocess.CalledProcessError, OSError, ValueError):
             continue
-        if best is None or t > best[0] or (t == best[0] and b > best[1]):
-            best = (t, b)
+        # A tie in committer seconds (commits made in the same second: CI's test repos) goes to the merge-base that
+        # descends from the other one, then to the later name (integrate-0121 over integrate-0120).
+        if best is None or t > best[0] or (t == best[0] and (_descends(mb, best[2]) or (mb == best[2] and b > best[1]))):
+            best = (t, b, mb)
     return best[1] if best else None
+
+
+def _descends(new, old):
+    """new is a later commit than old on old's line (old is its ancestor, not the same commit)."""
+    if new == old:
+        return False
+    try:
+        git("merge-base", "--is-ancestor", old, new)
+        return True
+    except (subprocess.CalledProcessError, OSError):
+        return False
 
 
 def parts_files(event, ref, branch, files, before):

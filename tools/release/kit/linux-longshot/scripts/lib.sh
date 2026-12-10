@@ -121,8 +121,8 @@ kit_pick_nup() {
         a=${a%"${a##*[![:space:]]}"}
         if [[ -z $a ]]; then KIT_NUP_PICK=${KIT_NUPS[0]}; return 0; fi
         if [[ $a =~ ^[0-9]+$ ]] && ((a >= 1 && a <= ${#KIT_NUPS[@]})); then KIT_NUP_PICK=${KIT_NUPS[$((a - 1))]}; return 0; fi
-        [[ -f $a ]] && { KIT_NUP_PICK=$a; return 0; }
-        say "  Not one of the numbers 1 to ${#KIT_NUPS[@]}, and no file at $a."
+        [[ -f $a && ${a,,} == *.nup ]] && { KIT_NUP_PICK=$a; return 0; }
+        if [[ -f $a ]]; then say "  $a is not a .nup game file."; else say "  Not one of the numbers 1 to ${#KIT_NUPS[@]}, and no file at $a."; fi
     done
     KIT_NUP_PICK=${KIT_NUPS[0]}
 }
